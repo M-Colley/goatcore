@@ -6357,3 +6357,19 @@ entries:
     read: docs/design/offboarding-one-driver.md
     matches:
       - "an operator-action entry cannot be written, so nothing was removed"
+
+  - code: GB-432
+    tool: goatbuilder
+    title: a machine nothing may reach over the mesh has no usable address declared for it
+    what: "A type with `reach: declared` (network-jump, ADR 1131) is finished by `join-node` (phases 11 to 14) at the address its site declares for the machine in the type's own inventory, `<machine> ansible_host=<address>` under the type's group, because nothing may reach it over the mesh. The run is refused at its first phase, before the machine changes, when that line or address is missing, when the value is not an IP address or a host name, when it is the machine's own mesh address, or when --address names another. A run that stops before phase 11 needs none. Nothing was changed."
+    causes:
+      - "the type's inventory (inventory/<site>-network-jump.ini for network-jump) is missing, or gives the machine no line or no ansible_host under the type's group"
+      - "the declared value is the mesh address phase 10 recorded, or not an address"
+      - "--address names a different address from the one declared"
+    fixes:
+      - "add `<machine> ansible_host=<its LAN or out-of-band address>` under the type's group in its inventory, then run again"
+      - "give --address the declared address, or leave it out"
+    read: ops/goatbuilder/targets/README.md
+    matches:
+      - "GB-432: "
+    exit: 1

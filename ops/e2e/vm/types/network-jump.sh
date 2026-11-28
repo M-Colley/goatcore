@@ -33,6 +33,11 @@ type_tree() {
   [ "$(git -C "$src" rev-parse HEAD)" = "$GOATSTUFF_REF" ] || return 1
   cp "$src/ops/ansible/herd-connector-deploy.yml" "$clone/ops/ansible/"
   cp -R "$src/ops/ansible/roles/herd-connector" "$clone/ops/ansible/roles/"
+  # Nothing may reach the jump box over the mesh (ADR 1131): join-node finishes
+  # it at the address its site declares in the type's own inventory (GB-432),
+  # and the mesh inventory has no line for it, as no enrolment wrote one.
+  printf '[%s]\n%s ansible_host=%s\n' "$GROUP" "$NODE" "$NODE" > "$clone/ops/ansible/inventory/$SITE-network-jump.ini"
+  printf '[%s]\n' "$GROUP" > "$clone/ops/ansible/inventory/mgmt-hosts-mesh.ini"
 }
 
 spiffe_stand_in() {
