@@ -436,6 +436,7 @@ ACL_SITE_Q="$(sh_quote "$ACL_SITE")"
 MGMT_URL_W="$(sh_word "https://$MGMT_FQDN")"
 JFS_Q="$(sh_quote "$JOIN_FOUNDER_SITE")"; JFG_Q="$(sh_quote "$JOIN_FOUNDER_GROUP")"; JFG_W="$(sh_word "$JOIN_FOUNDER_GROUP")"
 RELAY_HOSTS_W="$(sh_word "inventory/hosts-$JOIN_FOUNDER_SITE.ini")"
+JFS_W="$(sh_word "$JOIN_FOUNDER_SITE")"; JFS_TF_W="$(sh_word "terraform-$JOIN_FOUNDER_SITE")"
 RELAY_ALIAS_W="$(sh_word "inventory/$JOIN_FOUNDER_SITE-goat-relay-alias.ini")"
 FOUNDER_SITE_W="$(sh_word "founder_site=$JOIN_FOUNDER_SITE")"
 RELAY_MISSING_Q="$(sh_quote "founder relay inventory inventory/hosts-$JOIN_FOUNDER_SITE.ini missing — generate it first: inventory/generate-relays.sh $JOIN_FOUNDER_SITE terraform-$JOIN_FOUNDER_SITE")"
@@ -1075,6 +1076,10 @@ fi
 #     goes UP, not just wired — is the existing client play:
 #       <founder>-rathole-client.yml -e rathole_client_target=<site>_hosts
 if [ "$JOINER" = 1 ] && [ "$PROFILE" = internet ]; then
+# The founder's relay inventory first: the wiring below passes it to ansible,
+# and it is a generated, uncommitted file a fresh checkout does not hold.
+step 7 T "[joiner] generate the founder's (${JOIN_FOUNDER_SITE:-?}) relay inventory from terraform" \
+  "{ [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && '$REPO/ops/ansible/inventory/generate-relays.sh' $JFS_W $JFS_TF_W"
 step 7 A "[joiner] wire $SITE into the founder (${JOIN_FOUNDER_SITE:-?}) relay ingress + re-render" \
   "cd '$REPO/ops/ansible' && { [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && { ls $RELAY_HOSTS_W >/dev/null 2>&1 || { echo $RELAY_MISSING_Q; exit 1; }; } && $ANSIBLE_PRE -i $RELAY_HOSTS_W -i $RELAY_ALIAS_W ${INV[*]} relay-ingress-add-site.yml -e target=goat_relay_hosts -e $FOUNDER_SITE_W -e join_site=$SITE"
 fi

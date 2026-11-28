@@ -319,7 +319,7 @@ phases:
 - verb: standup
   phase: 7
   id: public-tls
-  kind: A
+  kind: A + T
   title: '[internet] public TLS + relay tier'
   what: 'On an internet site: the public TLS certificate through ACME (DNS-01), the relay inventory generated from terraform, and the relay tier (coturn, rathole, TLS renewal). A joiner is wired into its founder''s relay ingress. A LAN site skips this phase.'
   why: Peers on the internet reach the site through its relays and public names; without a valid certificate and relay tier they cannot enrol.
