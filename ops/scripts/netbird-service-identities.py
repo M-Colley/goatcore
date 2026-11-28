@@ -393,6 +393,45 @@ def onepassword_account(spec):
 OP_WAIT_SECONDS = int(os.environ.get("GOAT_OP_WAIT_SECONDS", "120"))
 
 
+def empty_stored_field(spec, ident, goatnet):
+    """Empty the registry's 1Password field for one identity and prove it is
+    empty. For a goatnet being taken back to its baseline: a token of an
+    account that no longer exists must not be read as present by the next
+    stand-up. Returns (ok, state); state is one of `no item declared`,
+    `no item`, `already empty`, `cleared`, or the failure. Never prints a value."""
+    op = spec.get(ITEM_STORE) or {}
+    where = ident.get(ITEM_STORE)
+    if not where or not op:
+        return True, "no item declared"
+    item, field = expand(where["item"], goatnet), where["field"]
+    base = ["op", "--account", onepassword_account(spec)]
+
+    def held():
+        got = subprocess.run(base + ["item", "get", item, "--vault", op["vault"], "--format", "json"],
+                             capture_output=True, text=True, timeout=OP_WAIT_SECONDS, stdin=subprocess.DEVNULL)
+        if got.returncode != 0:
+            return None
+        doc = json.loads(got.stdout)
+        return any(f.get("label") == field and (f.get("value") or "") for f in doc.get("fields") or [])
+    try:
+        before = held()
+        if before is None:
+            return True, "no item"
+        if not before:
+            return True, "already empty"
+        res = subprocess.run(base + ["item", "edit", item, "--vault", op["vault"], f"{field}[delete]"],
+                             capture_output=True, text=True, timeout=OP_WAIT_SECONDS, stdin=subprocess.DEVNULL)
+        if res.returncode != 0:
+            return False, f"NOT cleared: the 1Password CLI refused the edit of {op['vault']}/{item}"
+        after = held()
+    except subprocess.TimeoutExpired:
+        return False, (f"NOT cleared: the 1Password CLI did not answer in {OP_WAIT_SECONDS} s; approve its prompt "
+                       f"on this machine (the 1Password desktop app), then re-run")
+    if after:
+        return False, f"NOT cleared: {op['vault']}/{item} field {field} still holds a value after the edit"
+    return True, "cleared"
+
+
 def store_in_1password(spec, ident, goatnet, value, dead=None):
     """Make the registry's 1Password item hold `value`. Writes go through a JSON
     template on stdin so the secret never appears on disk or a command line.
@@ -490,6 +529,10 @@ def main():
     ap.add_argument("--sync-1password", action="store_true",
                     help="store every required token already in the environment into its 1Password item "
                          "(fills gaps, never overwrites a different value)")
+    ap.add_argument("--forget-stored", metavar="GOATNET",
+                    help="empty the stored token of every identity of this goatnet in the secret store and prove "
+                         "each is empty; for a goatnet taken back to its baseline. Repeat the goatnet's name as "
+                         "the value. Prints identities and states, never a value; names the identities whose token this shell still holds")
     ap.add_argument("--require-all", action="store_true",
                     help="with --emit-env: exit 1 (GB-394), naming them, when a required token is in neither "
                          "the environment nor the store; for a run resumed past the mint")
@@ -539,6 +582,28 @@ def main():
         missing = [r["env"] for r in rows if r["env"] not in values]
         if missing:
             values.update(reference_values(missing, envrc_dir, onepassword_account(spec)))
+
+    if a.forget_stored is not None:
+        if a.forget_stored != a.goatnet:
+            die(f"--forget-stored {a.forget_stored}: repeat the goatnet's own name ({a.goatnet}) to empty its stored tokens")
+        if store != "1password":
+            die(f"--forget-stored: the declared secrets posture is {store}; under it a token lives where that "
+                "posture keeps values, and removing it there is that store's own step")
+        bad = False
+        for r in rows:
+            ok, state = empty_stored_field(spec, r["ident"], a.goatnet)
+            bad |= not ok
+            print(f"  {r['key']:<22} {state}")
+        # Identities only: which variable each one reads is in the table this
+        # tool prints without a flag.
+        held = sorted(r["key"] for r in rows if os.environ.get(r["env"]))
+        if held:
+            print("this shell still holds the token of: " + " ".join(held) + "   (unset them, or start a new shell, before the next stand-up)")
+        if bad:
+            print("NOT DONE: a stored token could not be emptied (above).", file=sys.stderr)
+            return 1
+        print("done: every stored token of this goatnet is empty.")
+        return 0
 
     if a.emit_env:
         # A stand-up's later steps read their environment; the mint stored each
