@@ -783,6 +783,14 @@ def _deadman_placement(obs_gv, gv_root, inv_dir):
             if re.match(r"^[0-9A-Za-z][0-9A-Za-z.\-]*$", val):
                 url = re.sub(r"\{\{[^}]*\}\}", val, url, count=1)
                 break
+    # A URL that names one variable of the obs group itself ({{ relay_health_mesh_ip }})
+    # is that variable's value, when the group holds it as a literal: the address
+    # a stand-up's phase 8 records there for the goatnet's relay-health box.
+    own = re.search(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", url)
+    if own:
+        val = str(merged(obs_gv).get(own.group(1)) or "")
+        if re.match(r"^[0-9A-Za-z][0-9A-Za-z.\-]*$", val):
+            url = url.replace(own.group(0), val, 1)
     m = re.search(r"https?://([0-9A-Za-z][0-9A-Za-z.\-]*):\d+", url)
     if not m:
         return "same-site" if "{" in url else "unknown"
