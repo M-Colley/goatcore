@@ -93,6 +93,8 @@ on:
       - 'ops/scripts/test_standup_mesh_record.py'
       - 'ops/scripts/node-seed.py'
       - 'ops/scripts/test_node_seed.py'
+      - 'ops/scripts/netbird-service-identities.py'
+      - 'ops/scripts/test_netbird_service_identity_storage.py'
       - 'ops/scripts/external-service-finish.py'
       - 'ops/scripts/test_external_service_finish.py'
       - 'ops/scripts/lifecycle-sweep.py'
@@ -453,6 +455,10 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: python3 ops/scripts/test_node_seed.py
+      - name: si-mint stores, and mints again over a stored token this control plane does not authenticate only when its user holds none
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        run: python3 -W error::ResourceWarning ops/scripts/test_netbird_service_identity_storage.py
       - name: external-service-finish writes a governed scope's membership entry and names the group from the taxonomy's site_prefix
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

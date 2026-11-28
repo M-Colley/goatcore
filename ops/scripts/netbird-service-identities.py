@@ -38,7 +38,12 @@ under the declared secrets posture (ops/secrets/posture.py, ADR 1204):
               the export is appended to the envrc as above; the store holds no
               copy, and the report says so
 
-It never prints a token and never replaces a token that is already set.
+It never prints a token, and never replaces a stored token that this control
+plane authenticates. A stored token it does not (HTTP 401, 403 or 404: the
+goatnet torn down and stood up again, or its control plane rebuilt) counts as
+missing, and is minted again and stored over the old value, but only when the
+service user holds no token here; when it holds one, the stored value may be a
+wrong copy of a live token, so that identity fails and nothing is replaced.
 
 Exit: 0 every required identity present (and verified, with --live)
       1 at least one required identity missing, unverified or failed to mint
@@ -67,6 +72,8 @@ GV = REPO / "ops" / "ansible" / "group_vars"
 ROLES = REPO / "ops" / "ansible" / "roles"
 TOKEN_DAYS = 365
 EXPIRY_WARN_DAYS = 30
+# What this control plane answers a token it does not authenticate.
+DEAD_STATUS = (401, 403, 404)
 
 
 def die(msg):
@@ -575,11 +582,15 @@ def main():
     if a.mint:
         envrc_file = envrc_dir / "30-site-services.envrc"
         users = nb.users()
-        # A token that is set but that this goatnet's API answers 401 to belongs to
-        # no account here (the goatnet was torn down and stood up again): it is
-        # minted again, and its store item takes the new value.
+        # A token that is set but that this control plane does not authenticate
+        # (401, 403 or 404: the goatnet was torn down and stood up again, or its
+        # control plane rebuilt) belongs to no account here. When the service
+        # user holds no token on this control plane, it is minted again and its
+        # store item takes the new value. When the user does hold one, the
+        # stored value may be a wrong copy of a live token: that is refused,
+        # and nothing is minted or written.
         def dead(token):
-            return nb.call("GET", "/api/groups", token=token)[0] == 401
+            return nb.call("GET", "/api/groups", token=token)[0] in DEAD_STATUS
         for r in rows:
             if not r["required"] or r["ident"].get("bootstrap"):
                 continue
@@ -587,6 +598,12 @@ def main():
                 continue
             try:
                 user = users.get(r["user"])
+                if r["env"] in values and user is not None and nb.tokens(user["id"]):
+                    raise RuntimeError(f"GB-445: {r['env']} is stored but does not authenticate, and service user "
+                                       f"{r['user']} holds a token on this control plane: the stored value may "
+                                       f"be a wrong copy of a live token, so nothing is replaced. Put the right "
+                                       f"value in the store, or delete the user's token in the dashboard and "
+                                       f"run --mint again")
                 if user is None:
                     status, user = nb.call("POST", "/api/users", {
                         "name": r["user"], "role": "admin", "is_service_user": True, "auto_groups": []})

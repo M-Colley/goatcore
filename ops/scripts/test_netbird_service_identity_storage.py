@@ -172,5 +172,142 @@ class ReferencesOnly(unittest.TestCase):
         self.assertIn("continue", branch)
 
 
+
+class StaleStoredToken(unittest.TestCase):
+    """A rebuilt control plane (issue #1525): a stored token it does not
+    authenticate is minted again and stored over the old value when the
+    service user holds no token there; when the user holds one, nothing is
+    replaced and the run fails."""
+
+    def mint(self, status, user_tokens, user_exists=True, store="env-file"):
+        import contextlib
+        import io
+        import sys as _sys
+        registry = {"onepassword": {"account": "acct", "vault": "v"}, "identities": {
+            "boot": {"bootstrap": True, "token_env": "{SITE}_NB_API_TOKEN", "service_user": "svc-{goatnet}-boot", "required_when": "always"},
+            "portal": {"token_env": "{SITE}_PORTAL_NB_TOKEN", "service_user": "svc-{goatnet}-portal", "required_when": "always", "token_name": "portal",
+                       "onepassword": {"item": "{goatnet}-portal", "field": "token"}},
+        }}
+        stored = {}
+        users = {"svc-zagros-boot": {"id": "u0", "name": "svc-zagros-boot"}}
+        if user_exists:
+            users["svc-zagros-portal"] = {"id": "u1", "name": "svc-zagros-portal"}
+        tokens = {"u1": [{"id": "t-live"}] if user_tokens else []}
+        test = self
+
+        class NB:
+            def __init__(self, *a, **k):
+                pass
+
+            def call(self, method, path, body=None, token=None):
+                if path == "/api/groups":
+                    return (200 if token in ("boot-value", "new-value") else status), []
+                if method == "POST" and path == "/api/users":
+                    users[body["name"]] = {"id": "u1", "name": body["name"]}
+                    return 200, users[body["name"]]
+                if method == "POST" and path.endswith("/tokens"):
+                    test.assertTrue(path.startswith("/api/users/u1/"), path)
+                    tokens.setdefault("u1", []).append({"id": "t-new"})
+                    return 200, {"plain_token": "new-value", "id": "t-new"}
+                return 404, None
+
+            def users(self):
+                return dict(users)
+
+            def tokens(self, user_id):
+                return list(tokens.get(user_id, []))
+
+        class Posture:
+            VALUE_STORES = ("env-file",)
+
+            @staticmethod
+            def set_values(vals, _repo):
+                stored.update(vals)
+
+            @staticmethod
+            def store_file(_repo):
+                return str(identities.REPO / "s.env")
+
+            @staticmethod
+            def op_account(_repo):
+                return "acct"
+
+        # A stand-in `op`: the item holds the old value in its field, and an
+        # edit records the document it was given.
+        item = {"id": "item-1", "fields": [{"label": "token", "value": "old-value"}]}
+        self.op_edits = []
+
+        def op(argv, **kwargs):
+            if argv[:1] != ["op"]:
+                raise AssertionError(argv)
+            if "get" in argv:
+                return subprocess.CompletedProcess(argv, 0, json.dumps(item), "")
+            if "edit" in argv:
+                self.op_edits.append(json.loads(kwargs["input"]))
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            raise AssertionError(argv)
+
+        values = {"ZAGROS_NB_API_TOKEN": "boot-value", "ZAGROS_PORTAL_NB_TOKEN": "old-value"}
+        argv = ["netbird-service-identities.py", "zagros", "--mint"]
+        out = io.StringIO()
+        import tempfile as _tf
+        checkout = _tf.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, checkout)
+        with patch.object(identities, "load_registry", return_value=registry), \
+                patch.object(identities, "secrets_store", return_value=store), \
+                patch.object(identities, "posture", return_value=Posture), \
+                patch.object(identities, "load_group", return_value={"site_id": "zagros", "public_mgmt_fqdn": "netbird.zagros.example.org"}), \
+                patch.object(identities, "primary_checkout", return_value=pathlib.Path(checkout)), \
+                patch.object(identities.subprocess, "run", side_effect=op), \
+                patch.object(identities, "envrc_values", return_value=dict(values)), \
+                patch.object(identities, "NetBird", NB), \
+                patch.object(identities, "verify_owner", side_effect=lambda nb, tok, user, us, **k: (tok in ("boot-value", "new-value"), "stand-in")), \
+                patch.object(_sys, "argv", argv), contextlib.redirect_stdout(out):
+            rc = identities.main()
+        return rc, out.getvalue(), stored
+
+    def test_a_stored_token_this_control_plane_does_not_authenticate_is_minted_again(self):
+        for status in (401, 403, 404):
+            with self.subTest(status=status):
+                rc, out, stored = self.mint(status, user_tokens=False)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(stored, {"ZAGROS_PORTAL_NB_TOKEN": "new-value"}, "stored over the old value")
+                self.assertIn("minted portal", out)
+
+    def test_a_user_with_no_account_here_is_made_and_minted(self):
+        rc, out, stored = self.mint(404, user_tokens=False, user_exists=False)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(stored, {"ZAGROS_PORTAL_NB_TOKEN": "new-value"})
+
+    def test_a_user_that_holds_a_token_keeps_it_and_the_run_fails(self):
+        rc, out, stored = self.mint(404, user_tokens=True)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(stored, {}, "nothing written")
+        self.assertIn("FAILED to mint portal: GB-445: ZAGROS_PORTAL_NB_TOKEN is stored but does not authenticate, and "
+                      "service user svc-zagros-portal holds a token on this control plane", out)
+
+    def test_under_1password_a_field_holding_a_dead_token_is_replaced(self):
+        # The C1 stop: the item's field holds the old token, this control
+        # plane answers 404 for it, and the service user holds no token here.
+        rc, out, _ = self.mint(404, user_tokens=False, store="1password")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.op_edits), 1, out)
+        field = [f for f in self.op_edits[0]["fields"] if f.get("label") == "token"]
+        self.assertEqual(field, [{"label": "token", "type": "CONCEALED", "value": "new-value"}])
+        self.assertIn("minted portal", out)
+        self.assertNotIn("left untouched", out)
+
+    def test_under_1password_a_user_that_holds_a_token_leaves_the_field_untouched(self):
+        rc, out, _ = self.mint(404, user_tokens=True, store="1password")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.op_edits, [], "the field is not edited")
+        self.assertIn("FAILED to mint portal: GB-445:", out)
+
+    def test_a_server_error_is_not_read_as_a_dead_token(self):
+        rc, out, stored = self.mint(500, user_tokens=False)
+        self.assertEqual(stored, {})
+        self.assertNotIn("minted portal", out)
+
+
 if __name__ == "__main__":
     unittest.main()
