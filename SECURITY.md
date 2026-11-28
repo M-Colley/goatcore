@@ -23,6 +23,10 @@ Include: a description of the issue and its impact; reproduction steps or a proo
 | Fix or mitigation for a confirmed high or critical issue | 30 days, with a coordinated disclosure date agreed with you |
 | Public advisory | when the fix is released, crediting you unless you prefer otherwise |
 
+### A defect in an upstream project
+
+When goat is affected by a defect in a project it builds on, we report it privately to that project and tell it the date we intend to publish. Our own advisory then covers goat's exposure and leaves the detail of the defect to the upstream project's advisory. If the upstream project asks us to wait, we hold our public advisory and public fix for up to one month from our report. We do not hold longer: the fix lives in an open repository where related work must merge, and the people who run goat deployments would stay on a known defect.
+
 ## Scope
 
 In scope: the code in this repository and the images and release artifacts built from it. Out of scope: the upstream projects goat assembles (NetBird, Zenoh, Ory, SPIRE, Postgres, WireGuard) — report those to their maintainers, and tell us too if goat's integration is affected; any deployment you do not own.
