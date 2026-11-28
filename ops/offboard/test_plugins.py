@@ -204,5 +204,67 @@ class PluginTests(unittest.TestCase):
             self.call(account, "check", ["synthetic-user"], {"FIXTURE_AWS": "denied"})
 
 
+    # --- iac-map (accounts whose users are managed as code)
+
+    USERS_TF = 'locals {\n  admin_users = {\n    "ana.example" = {\n      Name = "Ana Example"\n    }\n  }\n\n  developer_users = {}\n\n  viewer_users = {\n    "bo.example" = {\n      Name = "Bo Example"\n    }\n    "cy.example" = {\n      Name = "Cy Example"\n    }\n  }\n\n  alumni_users = {}\n}\n'
+
+    def iac(self):
+        stub_dir = self.state / "bin"
+        stub_dir.mkdir()
+        stub = stub_dir / "gh"
+        stub.write_text('#!/usr/bin/env python3\n# A synthetic GitHub for the iac-map plug-in: one repository whose file,\n# refs and pull requests live in FIXTURE_STATE. No network.\nimport base64, json, os, pathlib, sys\nstate = pathlib.Path(os.environ["FIXTURE_STATE"])\nargs = sys.argv[1:]\nassert args[0] == "api", args\nendpoint = args[1]\nmethod = args[args.index("--method") + 1] if "--method" in args else "GET"\nbody = json.loads(sys.stdin.read()) if "--input" in args else None\nwith (state / "gh-calls.jsonl").open("a") as stream:\n    stream.write(json.dumps([method, endpoint]) + "\\n")\nfiles = state / "files"\npulls = state / "pulls.json"\nopen_pulls = json.loads(pulls.read_text()) if pulls.exists() else []\nif endpoint.startswith("repos/org/infra/contents/"):\n    path, _, query = endpoint[len("repos/org/infra/contents/"):].partition("?")\n    ref = query.split("ref=")[1] if "ref=" in query else body.get("branch", "main") if body else "main"\n    target = files / ref / path\n    if method == "PUT":\n        target.parent.mkdir(parents=True, exist_ok=True)\n        target.write_bytes(base64.b64decode(body["content"]))\n        print(json.dumps({"content": {"sha": "new"}}))\n    else:\n        print(json.dumps({"encoding": "base64", "sha": "s1",\n                          "content": base64.b64encode(target.read_bytes()).decode()}))\nelif endpoint.startswith("repos/org/infra/pulls?"):\n    head = endpoint.split("head=org:")[1]\n    print(json.dumps([p for p in open_pulls if p["head"] == head]))\nelif endpoint == "repos/org/infra/pulls":\n    pr = {"head": body["head"], "html_url": f"https://example.test/org/infra/pull/{len(open_pulls) + 1}"}\n    open_pulls.append(pr)\n    pulls.write_text(json.dumps(open_pulls))\n    print(json.dumps(pr))\nelif endpoint == "repos/org/infra/git/ref/heads/main":\n    print(json.dumps({"object": {"sha": "base"}}))\nelif endpoint == "repos/org/infra/git/refs":\n    print(json.dumps({"ref": body["ref"]}))\nelse:\n    print("unknown endpoint " + endpoint, file=sys.stderr)\n    sys.exit(1)\n')
+        stub.chmod(0o755)
+        main = self.state / "files" / "main" / "users.tf"
+        main.parent.mkdir(parents=True)
+        main.write_text(self.USERS_TF)
+        account = {"id": "cloud-users", "type": "iac-map", "match": "declared",
+                    "credential_env": [],
+                    "options": {"repo": "org/infra", "path": "users.tf",
+                                 "from_maps": ["admin_users", "developer_users", "viewer_users"],
+                                 "to_map": "alumni_users"}}
+        env = {"PATH": str(stub_dir) + os.pathsep + os.environ["PATH"]}
+        return account, env
+
+    def test_iac_map_check_reads_the_entry_in_an_access_map(self):
+        account, env = self.iac()
+        held = self.call(account, "check", ["bo.example"], env)
+        self.assertTrue(held["held"])
+        self.assertEqual(held["items"], ["viewer_users.bo.example"])
+        self.assertFalse(self.call(account, "check", ["no.one"], env)["held"])
+
+    def test_iac_map_remove_proposes_the_move_and_never_reports_it_done(self):
+        account, env = self.iac()
+        answer = self.call(account, "remove", ["bo.example"], env)
+        self.assertTrue(answer["held"])
+        self.assertEqual(answer["pending"], "merge and apply https://example.test/org/infra/pull/1")
+        proposed = (self.state / "files" / "offboard/bo.example" / "users.tf").read_text()
+        self.assertNotIn('"bo.example"', proposed.split("alumni_users")[0])
+        self.assertIn('"bo.example" = {', proposed.split("alumni_users")[1])
+        self.assertIn('"cy.example"', proposed.split("alumni_users")[0])
+        # The base branch, and so the live account behind it, is untouched.
+        self.assertEqual((self.state / "files" / "main" / "users.tf").read_text(), self.USERS_TF)
+
+    def test_iac_map_reuses_an_open_pull_request(self):
+        account, env = self.iac()
+        first = self.call(account, "remove", ["ana.example"], env)
+        second = self.call(account, "remove", ["ana.example"], env)
+        self.assertEqual(first["pending"], second["pending"])
+        calls = (self.state / "gh-calls.jsonl").read_text()
+        self.assertEqual(calls.count('["POST", "repos/org/infra/pulls"]'), 1)
+
+    def test_iac_map_reads_gone_once_the_change_is_on_the_base_branch(self):
+        account, env = self.iac()
+        self.call(account, "remove", ["bo.example"], env)
+        merged = (self.state / "files" / "offboard/bo.example" / "users.tf").read_text()
+        (self.state / "files" / "main" / "users.tf").write_text(merged)
+        self.assertFalse(self.call(account, "check", ["bo.example"], env)["held"])
+
+    def test_iac_map_refuses_a_file_it_cannot_read_as_maps(self):
+        account, env = self.iac()
+        account["options"]["from_maps"] = ["missing_users"]
+        with self.assertRaises(RuntimeError):
+            self.call(account, "check", ["bo.example"], env)
+
+
 if __name__ == "__main__":
     unittest.main()

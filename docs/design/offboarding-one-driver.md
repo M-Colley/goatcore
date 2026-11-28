@@ -5,7 +5,7 @@ apply mode every plane is executed and read back, and an atomic JSON receipt is
 saved on both success and failure. Decision: ADR 1187.
 **Departure record, reason class, confirmation, result table:** built
 ([ADR 1272](../adr/1272-every-offboarding-writes-a-departure-record-and-sweeps-declared-external-accounts.md), Proposed).
-**External accounts** (declaration, plug-in contract, `manual` rows, plug-ins `pagerduty` and `aws-iam`): built; the two plug-ins are unmeasured against the live services.
+**External accounts** (declaration, plug-in contract, `manual` rows, plug-ins `pagerduty`, `aws-iam` and `iac-map`): built; the plug-ins are unmeasured against the live services.
 **Id console:** the Offboard button takes the reason and day and `/departures` is the register: built. The console running every plane and every goatnet: designed, not built.
 **Access review** (`/access-review` in the id console): built.
 **`goat admin offboard`:** designed, not built.
@@ -80,7 +80,7 @@ Accounts outside the goatnets (a password manager account, a rescue network, a
 paging service, cloud accounts, device and site logins) are declared per
 deployment and swept after the goatnet planes. Built: the declaration, the
 plug-in contract, `manual` accounts, the driver's rows, and two plug-ins
-(`pagerduty`, `aws-iam`).
+(`pagerduty`, `aws-iam`, `iac-map`).
 
 **Declare.** `ops/offboard/accounts.yaml`, schema `goat-offboard-accounts/v1`
 (start from `ops/offboard/accounts.yaml.example`). No file means no accounts.
@@ -122,11 +122,12 @@ The plug-in contract (verbs, JSON in and out, rules) is `ops/offboard/README.md`
 |---|---|---|---|---|
 | `pagerduty` | `email`, compared exactly | the account's users with that login | deletes each user; a user still on a schedule or escalation policy is refused by the service and the run fails with its reason | built, unmeasured |
 | `aws-iam` | `declared` (the IAM user name) | a console password and each Active access key | deletes the console password and sets every access key Inactive; the IAM user and its policies are kept, and deleting the user is a separate decision. `options.aws_command` names the command, so a deployment can wrap it | built, unmeasured |
+| `iac-map` | `declared` (the entry's key in the code) | the person's entry in any access map of `options.path` in `options.repo`, read through the GitHub CLI on `options.base` | opens a pull request moving the entry to `options.to_map` (the no-access tier) or out, and answers `pending` with its address; an open pull request for the person is reused; the live account is never touched | built, unmeasured |
 
 Not built: a password-manager member account, a rescue network. Declare
 those `manual`. GitHub enterprise teams are part of the GitHub plane (below).
 
-**Accounts whose users are managed as code (designed, not built).** Where a
+**Accounts whose users are managed as code (built: plug-in `iac-map`).** Where a
 deployment declares an account's people in infrastructure code, for example a
 Terraform map of cloud users with a tier that holds no access, the plug-in's
 `remove` opens a pull request on that repository that moves the person to the
@@ -135,7 +136,10 @@ driver writes `pending` as an open by-hand row, "merge and apply"; the record
 stays open until the code is applied and a later `check` reads the person as
 not holding access. The plug-in never changes the live account behind the
 code. An account not yet managed as code is declared `manual` until it is
-(ADR 1272 §3).
+(ADR 1272 §3). The run's table shows such a row as `change proposed`, the record
+gains the by-hand row `<id>-apply`, and the run ends `incomplete`, never
+`success`, until a later run reads the person as gone. A plug-in may answer
+`pending` only to `remove`, and only while the person is still held.
 
 ## In the id console
 

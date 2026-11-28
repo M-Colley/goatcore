@@ -32,6 +32,9 @@ PLANES = (
 STORE_PLANES = PLANES[:11] + ("openbao",) + PLANES[11:]
 CHECKED, NOT_RUN, CHECK_FAILED = "removed-and-checked", "not-run", "check-failed"
 UNBOUND = "removed-login-unbound"
+# An account managed as code (ADR 1272 section 3): the removal is proposed as a
+# change to that code and stays open until it is applied and read back.
+PENDING = "change-proposed"
 NOT_APPLICABLE = "not-applicable-no-keys"
 # Planes that are one fact for the whole team, recorded under every goatnet.
 TEAM, TEAM_PLANES = "team", ("onepassword", "openbao", "github")
@@ -647,8 +650,12 @@ class Driver:
             if not who:
                 value = outcome(CHECKED, "absent", "absent", "declared: the person holds none")
             else:
-                if before["held"]:
-                    offboard_accounts.call(self.args.repo, account, "remove", who)
+                removal = (offboard_accounts.call(self.args.repo, account, "remove", who)
+                           if before["held"] else {})
+                if removal.get("pending"):
+                    value = outcome(PENDING, found, "pending", removal["pending"])
+                    self.record_account(account, value)
+                    return
                 after = offboard_accounts.call(self.args.repo, account, "check", who)
                 if after["held"]:
                     raise RuntimeError("still held after removal: "
@@ -889,6 +896,8 @@ class Driver:
                 result = "kept for teammates"
             elif status == UNBOUND:
                 result = "removed, login unbound"
+            elif status == PENDING:
+                result = "change proposed"
             elif status in VERIFIED_STATUSES:
                 result = "removed" if before == "present" else "none held"
             elif status == NOT_RUN:
@@ -1293,8 +1302,8 @@ class Driver:
                     for value in rows.values()]
         if code == 0 and all(status in VERIFIED_STATUSES for status in statuses):
             self.receipt["outcome"] = "success"
-        elif UNBOUND in statuses and not any(status in (CHECK_FAILED, NOT_RUN)
-                                             for status in statuses):
+        elif (UNBOUND in statuses or PENDING in statuses) and not any(
+                status in (CHECK_FAILED, NOT_RUN) for status in statuses):
             self.receipt["outcome"] = "incomplete"
         else:
             self.receipt["outcome"] = "failed"
@@ -1307,6 +1316,14 @@ class Driver:
         self.save()
         rows = self.table_rows()
         departure = getattr(self, "departure", None)
+        for identifier, value in self.receipt["accounts"].items():
+            if departure and value.get("status") == PENDING:
+                row_id = f"{identifier}-apply"
+                by_hand = departure[1].setdefault("by_hand", [])
+                if not any(item.get("id") == row_id for item in by_hand):
+                    by_hand.append({"id": row_id, "state": "open",
+                                    "what": f"{identifier}: {value.get('detail', '')}; close it "
+                                            "once a run reads the person as gone"})
         unaudited = sum(1 for row in rows if row.get("audit") is False)
         if departure and unaudited:
             by_hand = departure[1].setdefault("by_hand", [])

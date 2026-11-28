@@ -22,6 +22,18 @@ accounts:
     credential_env: []         # the aws command's own session
     options: {aws_command: [aws]}
 
+  # Users managed as code: the removal is a pull request on that code, and
+  # the record stays open until it is merged and applied.
+  - id: cloud-users
+    type: iac-map
+    match: declared            # identity.accounts.cloud-users: <the entry's key>
+    credential_env: []         # the gh login of the person running the finish
+    options:
+      repo: example-org/infra
+      path: environments/cloud/users.tf
+      from_maps: [admin_users, developer_users, viewer_users]
+      to_map: alumni_users
+
   # A service with no plug-in: the run lists it as "not automated: do by
   # hand" and the departure record stays open until someone closes the row.
   - id: site-device-logins

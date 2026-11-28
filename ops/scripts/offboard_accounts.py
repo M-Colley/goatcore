@@ -208,7 +208,15 @@ def call(repo: Path, account: dict, verb: str, who: list[str]) -> dict:
     if (not isinstance(answer, dict) or type(answer.get("held")) is not bool
             or not isinstance(answer.get("items", []), list)
             or any(not isinstance(item, str) for item in answer.get("items", []))
-            or (answer["held"] is False and answer.get("items"))):
+            or (answer["held"] is False and answer.get("items"))
+            or ("pending" in answer and (verb != "remove" or answer["held"] is not True
+                                         or not isinstance(answer["pending"], str)
+                                         or not answer["pending"].strip()))):
         raise RuntimeError(f"plug-in {account['type']} {verb} broke the answer contract")
-    return {"held": answer["held"], "items": answer.get("items", []),
-            "detail": str(answer.get("detail", ""))}
+    value = {"held": answer["held"], "items": answer.get("items", []),
+             "detail": str(answer.get("detail", ""))}
+    if "pending" in answer:
+        # A change proposed rather than made (ADR 1272 section 3): what is
+        # left to do, such as "merge and apply <pull request>".
+        value["pending"] = answer["pending"].strip()
+    return value

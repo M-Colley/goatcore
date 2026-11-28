@@ -1132,6 +1132,28 @@ fi
         self.assertEqual(record["state"], "open")
         self.assertNotIn("example.test", self.departure()[0].read_text())
 
+    def test_a_proposed_change_keeps_the_account_open_and_the_run_incomplete(self):
+        self.declare_accounts([self.SYNTHETIC])
+        proc, receipt = self.invoke(extra_env={**self.TOKEN, "FIXTURE_ACCOUNT": "pending"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(receipt["outcome"], "incomplete")
+        row = receipt["accounts"]["paging"]
+        self.assertEqual(row["status"], "change-proposed")
+        self.assertFalse(row["verified"])
+        self.assertIn("change proposed", proc.stdout)
+        record = self.departure()[1]
+        rows = {item["id"]: item for item in record["by_hand"]}
+        self.assertEqual(rows["paging-apply"]["state"], "open")
+        self.assertIn("merge and apply https://example.test/pull/1", rows["paging-apply"]["what"])
+        self.assertEqual(record["state"], "open")
+
+    def test_pending_from_check_breaks_the_contract(self):
+        self.declare_accounts([self.SYNTHETIC])
+        proc, receipt = self.invoke(extra_env={**self.TOKEN, "FIXTURE_ACCOUNT": "pending-on-check"})
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.mutations(self.calls()), [])
+        self.assertIn("broke the answer contract", " ".join(receipt["errors"]))
+
     def test_manual_account_is_listed_and_keeps_the_record_open(self):
         self.declare_accounts([{"id": "site-logins", "type": "manual",
                                 "what": "remove the login from each site device"}],
@@ -1392,6 +1414,10 @@ if mode == "garbage":
     print("not json"); sys.exit(0)
 if mode == "contract":
     print(json.dumps({"held": False, "items": ["user 7"]})); sys.exit(0)
+if mode == "pending" and verb == "remove":
+    print(json.dumps({"held": True, "items": ["user 7"], "pending": "merge and apply https://example.test/pull/1"})); sys.exit(0)
+if mode == "pending-on-check":
+    print(json.dumps({"held": True, "items": ["user 7"], "pending": "merge"})); sys.exit(0)
 gone = state / "plugin-removed"
 if verb == "remove":
     if mode != "lingering": gone.touch()
