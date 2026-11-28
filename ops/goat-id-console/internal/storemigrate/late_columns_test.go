@@ -17,10 +17,12 @@ func prePatchOnboardSchema(t *testing.T) string {
 	t.Helper()
 	s := Onboard.SQLiteSchema
 	for _, col := range []string{"offboard_requested_by_identity", "offboard_operator_audit",
-		"offboard_reason_class", "offboard_reason_text", "offboard_effective"} {
+		"offboard_reason_class", "offboard_reason_text", "offboard_effective",
+		"offboard_finished_at", "offboard_finished_by", "offboard_finish_outcome",
+		"offboard_finish_summary"} {
 		re := regexp.MustCompile(`(?m)^\s*` + col + ` [^\n]*\n`)
 		stripped := re.ReplaceAllString(s, "")
-		if stripped == s || strings.Contains(stripped, col+" TEXT") {
+		if stripped == s || strings.Contains(stripped, col+" TEXT") || strings.Contains(stripped, col+" INTEGER") {
 			t.Fatalf("could not strip %s from the schema", col)
 		}
 		s = stripped

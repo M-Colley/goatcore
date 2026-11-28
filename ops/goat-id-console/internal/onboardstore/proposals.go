@@ -54,6 +54,14 @@ type Proposal struct {
 	OffboardReasonClass string `db:"offboard_reason_class" json:"offboard_reason_class,omitempty"`
 	OffboardReasonText  string `db:"offboard_reason_text" json:"offboard_reason_text,omitempty"`
 	OffboardEffective   string `db:"offboard_effective" json:"offboard_effective,omitempty"`
+	// OffboardFinished* are the departure's finish step (ADR 1272 section 6):
+	// the run on an admin's own computer that covers the team-wide planes,
+	// host keys and every other goatnet, reported back here. 0 / '' until it
+	// reports.
+	OffboardFinishedAt    int64  `db:"offboard_finished_at" json:"offboard_finished_at,omitempty"`
+	OffboardFinishedBy    string `db:"offboard_finished_by" json:"offboard_finished_by,omitempty"`
+	OffboardFinishOutcome string `db:"offboard_finish_outcome" json:"offboard_finish_outcome,omitempty"`
+	OffboardFinishSummary string `db:"offboard_finish_summary" json:"offboard_finish_summary,omitempty"`
 	// OffboardOperatorAudit is the runner's report on the cut's
 	// operator-action record: "recorded", or "failed: <why>". '' until a
 	// runner that reports it writes the result back.
@@ -631,6 +639,40 @@ func (s *Store) ListDepartures(ctx context.Context) ([]Proposal, error) {
 		return nil, fmt.Errorf("list departures: %w", err)
 	}
 	return ps, nil
+}
+
+// FinishOutcomes are the outcomes a departure's finish step reports.
+var FinishOutcomes = []string{"success", "failed", "incomplete"}
+
+// ErrFinishNotDeparted is returned when a finish is reported for a row whose
+// cut was never queued.
+var ErrFinishNotDeparted = errors.New("this person has no departure on record here: the finish step follows an offboarding")
+
+// RecordOffboardFinish records the departure's finish step (ADR 1272 section
+// 6) on a row that holds a departure. A later report replaces an earlier
+// one, so a failed finish that is run again shows its last outcome.
+func (s *Store) RecordOffboardFinish(ctx context.Context, id, by, outcome, summary string) error {
+	ok := false
+	for _, o := range FinishOutcomes {
+		ok = ok || o == outcome
+	}
+	if !ok {
+		return fmt.Errorf("record offboard finish: %q is not one of success, failed, incomplete", outcome)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE onboard_proposals SET offboard_finished_at = $1, offboard_finished_by = $2,
+		   offboard_finish_outcome = $3, offboard_finish_summary = $4
+		 WHERE id = $5 AND status = ANY($6)`,
+		time.Now().Unix(), by, outcome, summary, id, DepartureStatuses)
+	if err != nil {
+		return fmt.Errorf("record offboard finish: %w", err)
+	}
+	n, raErr := res.RowsAffected()
+	_ = raErr
+	if n == 0 {
+		return ErrFinishNotDeparted
+	}
+	return nil
 }
 
 // SetOffboardResult records the offboard leg's terminal result in ONE

@@ -26,6 +26,15 @@ type departureRow struct {
 	// the runner finished, "open" while it is queued, running or failed.
 	State string
 	Note  string
+	// Finish is the departure's finish step (ADR 1272 section 6): the run on
+	// an admin's own computer that covers what the runner does not hold
+	// credentials for. FinishState is "done" after a successful report,
+	// "failed" or "incomplete" after another, "pending" before any.
+	FinishState   string
+	FinishedBy    string
+	FinishedAt    int64
+	FinishSummary string
+	FinishCommand string
 }
 
 // departuresVars is the page payload.
@@ -44,7 +53,17 @@ func departureRows(ps []onboardstore.Proposal) ([]departureRow, int) {
 			Effective: p.OffboardEffective, RequestedBy: p.OffboardRequestedBy,
 			RequestedAt: p.OffboardRequestedAt, State: "open",
 		}
-		if p.Status == onboardstore.ProposalOffboarded {
+		row.FinishState, row.FinishCommand = "pending", finishCommand(p)
+		row.FinishedBy, row.FinishedAt, row.FinishSummary = p.OffboardFinishedBy, p.OffboardFinishedAt, p.OffboardFinishSummary
+		switch p.OffboardFinishOutcome {
+		case "success":
+			row.FinishState = "done"
+		case "failed", "incomplete":
+			row.FinishState = p.OffboardFinishOutcome
+		}
+		// A departure is closed only when the runner's cut landed AND the
+		// finish step reported success: until then it counts as open.
+		if p.Status == onboardstore.ProposalOffboarded && row.FinishState == "done" {
 			row.State = "cut"
 		} else {
 			open++

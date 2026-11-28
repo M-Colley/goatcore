@@ -119,6 +119,11 @@ CREATE TABLE IF NOT EXISTS onboard_proposals (
     offboard_reason_class TEXT NOT NULL DEFAULT '',
     offboard_reason_text TEXT NOT NULL DEFAULT '',
     offboard_effective TEXT NOT NULL DEFAULT '',
+    -- The departure's finish step (ADR 1272 section 6).
+    offboard_finished_at INTEGER NOT NULL DEFAULT 0,
+    offboard_finished_by TEXT NOT NULL DEFAULT '',
+    offboard_finish_outcome TEXT NOT NULL DEFAULT '',
+    offboard_finish_summary TEXT NOT NULL DEFAULT '',
     -- When a runner claimed this row (onboarding/offboarding); the requeue
     -- sweep's anchor for a claim a dead runner abandoned (goat#977). 0 when
     -- unclaimed or requeued.

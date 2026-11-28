@@ -129,6 +129,14 @@ CREATE TABLE IF NOT EXISTS onboard_proposals (
     offboard_reason_class TEXT COLLATE "C" NOT NULL DEFAULT '',
     offboard_reason_text TEXT COLLATE "C" NOT NULL DEFAULT '',
     offboard_effective TEXT COLLATE "C" NOT NULL DEFAULT '',
+    -- The departure's finish step (ADR 1272 section 6): the run on an admin's
+    -- computer that covers the team-wide planes, host keys and every other
+    -- goatnet. When it reported, who ran it, its outcome (success | failed |
+    -- incomplete) and one line of summary. 0 / '' until it reports.
+    offboard_finished_at BIGINT NOT NULL DEFAULT 0,
+    offboard_finished_by TEXT COLLATE "C" NOT NULL DEFAULT '',
+    offboard_finish_outcome TEXT COLLATE "C" NOT NULL DEFAULT '',
+    offboard_finish_summary TEXT COLLATE "C" NOT NULL DEFAULT '',
     -- When a runner claimed this row (onboarding/offboarding); the requeue
     -- sweep's anchor for a claim a dead runner abandoned (goat#977). 0 when
     -- unclaimed or requeued.

@@ -139,8 +139,11 @@ func TestDepartures_ListsEveryCutWithItsReasonAndState(t *testing.T) {
 	body := rec.Body.String()
 	doneHandle, openHandle := mustGetProposal(t, s, done).Handle, mustGetProposal(t, s, open).Handle
 	for _, want := range []string{
-		`data-departures-open="1"`,
-		`data-departure="` + doneHandle + `" data-state="cut" data-status="offboarded" data-reason="left-service"`,
+		// The runner's cut landed, but no finish step has reported: still open.
+		`data-departures-open="2"`,
+		`data-departure="` + doneHandle + `" data-state="open" data-status="offboarded" data-reason="left-service"`,
+		`data-finish="pending"`,
+		"ops/scripts/offboard.sh " + doneHandle + " --finish",
 		`data-departure="` + openHandle + `" data-state="open" data-status="offboard-requested" data-reason="new-position"`,
 		`/offboard-verify?person=` + openHandle,
 		"2031-02-03",
@@ -175,5 +178,73 @@ func TestDeparture_ValidateHoldsToThreeClasses(t *testing.T) {
 		if err := d.Validate(); (err == nil) != tc.ok {
 			t.Errorf("%+v: err = %v, want ok=%v", tc.d, err, tc.ok)
 		}
+	}
+}
+
+// The finish step (ADR 1272 section 6): the run on an admin's own computer
+// reads the departure from the machine API and reports its outcome back; the
+// register closes a departure only when the cut landed and the finish
+// reported success.
+func TestDepartures_FinishStepClosesTheDeparture(t *testing.T) {
+	s := newOnboardTestServer(t)
+	h := s.Routes()
+	ctx := t.Context()
+	pid := onboardedProposalInState(t, s, h, "person-48@example.org", onboardstore.ProposalOnboarded)
+	never := onboardedProposalInState(t, s, h, "person-49@example.org", onboardstore.ProposalOnboarded)
+	if rec := postOffboardCutForm(t, h, s, pid, map[string]string{"reason_class": "left-service", "effective": "2031-02-03"}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("queue: %d", rec.Code)
+	}
+	if err := s.Onboard.ClaimOffboard(ctx, pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Onboard.SetOffboardResult(ctx, pid, onboardstore.ProposalOffboarded, "", "recorded"); err != nil {
+		t.Fatal(err)
+	}
+	handle := mustGetProposal(t, s, pid).Handle
+
+	list := machineReq(t, h, "runner-key", http.MethodGet, "/api/onboard/departures?handle="+handle, "")
+	if list.Code != http.StatusOK {
+		t.Fatalf("GET departures = %d: %s", list.Code, list.Body.String())
+	}
+	for _, want := range []string{`"handle":"` + handle + `"`, `"reason_class":"left-service"`,
+		`"effective":"2031-02-03"`, `"finish":"ops/scripts/offboard.sh ` + handle + ` --finish"`} {
+		if !strings.Contains(list.Body.String(), want) {
+			t.Errorf("departures JSON lacks %s: %s", want, list.Body.String())
+		}
+	}
+	if strings.Contains(list.Body.String(), "example.org") {
+		t.Error("the departures API carries a login email")
+	}
+
+	if w := machineReq(t, h, "runner-key", http.MethodPost, "/api/onboard/proposals/"+never+"/offboard-finish",
+		`{"outcome":"success"}`); w.Code != http.StatusConflict {
+		t.Errorf("finish on a person never cut = %d, want 409", w.Code)
+	}
+	if w := machineReq(t, h, "runner-key", http.MethodPost, "/api/onboard/proposals/"+pid+"/offboard-finish",
+		`{"outcome":"done"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("unknown outcome = %d, want 400", w.Code)
+	}
+	if w := machineReq(t, h, "runner-key", http.MethodPost, "/api/onboard/proposals/"+pid+"/offboard-finish",
+		`{"outcome":"failed","summary":"github: still a member"}`); w.Code != http.StatusOK {
+		t.Fatalf("finish failed = %d: %s", w.Code, w.Body.String())
+	}
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequestWithContext(ctx, http.MethodGet, "/departures", nil))
+	if !strings.Contains(page.Body.String(), `data-finish="failed"`) || !strings.Contains(page.Body.String(), "github: still a member") {
+		t.Errorf("a failed finish is not shown with its summary")
+	}
+	if w := machineReq(t, h, "runner-key", http.MethodPost, "/api/onboard/proposals/"+pid+"/offboard-finish",
+		`{"outcome":"success","summary":"every plane read back"}`); w.Code != http.StatusOK {
+		t.Fatalf("finish success = %d: %s", w.Code, w.Body.String())
+	}
+	p := mustGetProposal(t, s, pid)
+	if p.OffboardFinishOutcome != "success" || p.OffboardFinishedBy == "" || p.OffboardFinishedAt == 0 {
+		t.Errorf("finish recorded as %q by %q at %d", p.OffboardFinishOutcome, p.OffboardFinishedBy, p.OffboardFinishedAt)
+	}
+	page = httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequestWithContext(ctx, http.MethodGet, "/departures", nil))
+	body := page.Body.String()
+	if !strings.Contains(body, `data-departure="`+handle+`" data-state="cut"`) || !strings.Contains(body, `data-departures-open="0"`) {
+		t.Errorf("a departure whose cut landed and whose finish succeeded is not closed")
 	}
 }
