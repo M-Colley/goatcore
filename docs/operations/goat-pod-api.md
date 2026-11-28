@@ -16,8 +16,8 @@ the portal receives on reconnection.
 
 Releases: a `goat-pod-api/v<semver>` tag (repository admins only) runs `.github/workflows/goat-pod-api-release.yml`, which
 publishes `goat-pod-api-linux-amd64`, `goat-pod-api-linux-arm64` and `gatepost.html` with `SHA256SUMS` and a keyless cosign
-signature over it (the shape of every goatcore binary release, `.github/release-notes/goat-pod-api.md`). No release has been
-cut yet.
+signature over it (the shape of every goatcore binary release, `.github/release-notes/goat-pod-api.md`). The first release is
+`goat-pod-api/v0.1.0`.
 
 When the profile sets `POD_API_SIGNER_CERT`, the pod repository's `host/first-boot.sh` installs the release its
 `host/goat-pod-api.pin` names (`host/install-goat-pod-api.sh`): it checks the cosign signature against this workflow's
