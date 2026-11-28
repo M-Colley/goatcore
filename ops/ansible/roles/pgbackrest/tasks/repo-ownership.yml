@@ -22,6 +22,12 @@
       - "!"
       - -uid
       - "{{ pgbackrest_repo_owner_uid }}"
+      # The host's scheduler appends its own output to cron.log (the entries
+      # this role installs redirect there, as root). pgbackrest never opens
+      # that file, so it is not one of the files this guard is about.
+      - "!"
+      - -path
+      - "{{ pgbackrest_log_dir }}/cron.log"
       - -print
   register: _pgbr_foreign
   changed_when: false
