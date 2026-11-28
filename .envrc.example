@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1092 variables, 147 of them secret-bearing by name.
+# 1095 variables, 147 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -475,7 +475,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 945 variables.
+# 948 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -535,7 +535,7 @@ export ALLOW_UNPINNED=""
 # ops/ci/check-alertmanager-goatnets.py
 export AMTOOL=""
 
-# ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export ANSIBLE_COLLECTIONS_PATH=""
 
 # ops/ci/check-playbooks-parse.sh
@@ -1306,6 +1306,12 @@ export FED_VERBS=""
 # ops/federation-e2e/live-host.sh
 export FED_ZENOH_IMAGE=""
 
+# ops/e2e/feeds-release.sh
+export FEEDS_PIN_PREV=""
+
+# ops/e2e/feeds-release.sh
+export FEEDS_VERSION_PREV=""
+
 # ops/federation-e2e/units/forwarder-gb-two.sh
 export FG2_FWD_UP=""
 
@@ -1693,7 +1699,7 @@ export GOAT_VERSIONS_ASKED=""
 # ops/e2e/hermetic.sh
 export GOCACHE_DARWIN=""
 
-# ops/e2e/hermetic.sh, ops/e2e/pipe-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/hermetic.sh …
 export GOMODCACHE=""
 
 # ops/federation/standup/acceptance.sh
@@ -3130,16 +3136,16 @@ export VERSION_ID=""
 # ops/e2e/vm/vm.sh
 export VM_BASE=""
 
-# ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_BOOT_WAIT=""
 
 # ops/e2e/vm/vm.sh
 export VM_CONTAINER=""
 
-# ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_CPUS=""
 
-# ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_IMAGES=""
 
 # ops/vm-image/build.sh
@@ -3148,7 +3154,7 @@ export VM_IMAGE_SSH_PORT=""
 # ops/e2e/vm/vm.sh
 export VM_LINK=""
 
-# ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
+# ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_MEM=""
 
 # ops/e2e/vm/vm.sh
