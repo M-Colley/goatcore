@@ -5310,6 +5310,24 @@ entries:
     matches:
       - "GB-392: the secret store"
 
+  # Raised by ops/scripts/netbird-service-identities.py --emit-env --require-all,
+  # which both stand-up drivers call when a run starts past phase 12.
+  - code: GB-394
+    tool: goatbuilder
+    title: a stand-up resumed past phase 12 lacks a service token an earlier phase mints
+    what: "Phase 12 mints the goatnet's NetBird service identities and hands their tokens to the steps after it; the acceptance in phase 13 reads them. A run that starts at phase 13 or 14 runs no mint step, so it reads every required token once, from the environment or the secret store, before any step. One or more are in neither. Nothing was run."
+    causes:
+      - "phase 12 did not finish on this goatnet, so the identity was never minted"
+      - "the token was minted on another machine and its reference is not in this checkout's .envrc.local.d"
+      - "the stored field was cleared (a rebaseline or a teardown) and the site was not stood up again from phase 12"
+    fixes:
+      - "goatbuilder standup <env> --site <site> --from 12   (mints what is missing, then goes on)"
+      - "python3 ops/scripts/netbird-service-identities.py <site> --group <group>   (the table: which identity, which variable, set or not)"
+    read: docs/operations/goatnet-standup.md
+    exit: 1
+    matches:
+      - "GB-394: "
+
   - code: GB-312
     tool: goatbuilder
     title: a carrier rotation was asked for on a peering whose forwarder is declared by hand

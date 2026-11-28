@@ -1493,6 +1493,11 @@ gb-392-what = A stand-up or a join-node reads and writes the secret store during
 gb-392-cause-1 = the 1Password desktop app is locked, or its authorization for this terminal has lapsed
 gb-392-cause-2 = no session: op is not signed in to the declared account
 gb-392-cause-3 = the approval prompt is on a screen nobody is at
+gb-394-title = a stand-up resumed past phase 12 lacks a service token an earlier phase mints
+gb-394-what = Phase 12 mints the goatnet's NetBird service identities and hands their tokens to the steps after it; the acceptance in phase 13 reads them. A run that starts at phase 13 or 14 runs no mint step, so it reads every required token once, from the environment or the secret store, before any step. One or more are in neither. Nothing was run.
+gb-394-cause-1 = phase 12 did not finish on this goatnet, so the identity was never minted
+gb-394-cause-2 = the token was minted on another machine and its reference is not in this checkout's .envrc.local.d
+gb-394-cause-3 = the stored field was cleared (a rebaseline or a teardown) and the site was not stood up again from phase 12
 gb-312-title = a carrier rotation was asked for on a peering whose forwarder is declared by hand
 gb-312-what = `goatbuilder federate rotate <partner> carrier` makes the edge's new carrier key in phase 2, on the edge. The forwarder must then hold that key: its entry for the peering, peering_forwarder_peerings[name=<partner>].edge_carrier_public_key, applied by peering-forwarder.yml. This peering's forwarder is declared by hand (peering_wg_via_forwarder: true in its edge group's group_vars; goatbuilder.yaml does not declare it), so that entry is in the operator's own group_vars, which the rotation cannot change, and its new value cannot be known before the rotation runs. The rotation would leave the carrier down, so it stopped before anything ran: no key was set aside and no rotation id was kept.
 gb-312-cause-1 = the deployment declares its peering forwarder in hand-written group_vars rather than with forwarder: on the peering in goatbuilder.yaml

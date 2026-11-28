@@ -1294,6 +1294,22 @@ fn minted_tokens(repo: &Path, s: &Site, cmd: &str, rs: &RunState) -> Vec<(String
     }
 }
 
+/// The command a resume past phase 12 loads the site's service tokens with:
+/// one read of the store, every required token or a refusal naming the rest.
+fn resume_tokens_command(repo: &Path, s: &Site) -> String {
+    format!("python3 '{}/ops/scripts/netbird-service-identities.py' {} --group {} --emit-env --require-all", repo.display(), s.site, s.group)
+}
+
+/// The service tokens for a run that starts past the mint, or the refusal text.
+fn resumed_tokens(repo: &Path, s: &Site, rs: &RunState) -> Result<Vec<(String, String)>, String> {
+    let out = site_phase_command(repo, s, &resume_tokens_command(repo, s), rs).current_dir(repo).stdin(Stdio::null()).output();
+    match out {
+        Ok(o) if o.status.success() => Ok(parse_emitted(&o.stdout).into_iter().filter(|(k, _)| k != "GOAT_EMIT_COMPLETE").collect()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(format!("GB-394: could not read the site's service tokens: {e}")),
+    }
+}
+
 /// The goatbuilder a phase that calls goatbuilder runs, when the person set
 /// none: this one, on PATH or not, as join-node's phases do.
 fn phase_goatbuilder(set: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
@@ -1496,7 +1512,23 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         }
     }
     let mut exit = EXIT_OK;
+    // A run that starts past the mint (--from 13 or 14) runs no step that hands
+    // later steps the service tokens earlier phases minted, and the acceptance
+    // reads them. Load them once, before any step; a required token the store
+    // does not hold stops the run here, named (GB-394).
+    if !o.dry_run && !o.obs_only && o.from > 12 && o.to >= 13 {
+        match resumed_tokens(repo, &s, &rs) {
+            Ok(got) => rs.minted = got,
+            Err(missing) => {
+                checks.push(Check { name: "failed".into(), ok: false, detail: missing, fix: Some("resume from phase 12, which mints what is missing: --from 12".into()) });
+                exit = EXIT_REFUSED;
+            }
+        }
+    }
     'run: for ev in &events {
+        if exit != EXIT_OK {
+            break 'run;
+        }
         let leaving_12 = !matches!(ev, Event::Phase(ph) if ph.n == 12);
         if leaving_12 && !queue.is_empty() {
             let failed = flush_waves(repo, &s, &mut rs, &mut queue, &mut checks, &mut timings)?;

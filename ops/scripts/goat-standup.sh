@@ -1280,8 +1280,23 @@ step 12 T "mint the NetBird service identities this goatnet needs (creates only 
 # mint is queued, and the same call follows the waves' flush.
 carry_minted_tokens() {
   [ "$PLAN" = 1 ] && return 0
-  { [ 12 -ge "$FROM" ] && [ 12 -le "$TO" ]; } || return 0
+  [ "$TO" -ge 12 ] || return 0
   local rec
+  if [ "$FROM" -gt 12 ]; then
+    # A run that starts past the mint runs no step that makes the tokens, and
+    # the acceptance reads them: every required one, or stop here, named (GB-394).
+    [ "$TO" -ge 13 ] || return 0
+    # The tool ends a complete answer with one marker record; without it the
+    # answer is a refusal, already printed. Values pass over the pipe only.
+    local complete=0
+    while IFS= read -r -d '' rec; do
+      if [ "$rec" = "GOAT_EMIT_COMPLETE=1" ]; then complete=1; continue; fi
+      # shellcheck disable=SC2163  # rec is one NAME=value record: this exports NAME with its value.
+      case "$rec" in [A-Z]*=?*) export "$rec" ;; esac
+    done < <(python3 "$REPO/ops/scripts/netbird-service-identities.py" "$SITE" --group "$GROUP" --emit-env --require-all </dev/null || true)
+    [ "$complete" = 1 ] || exit 1
+    return 0
+  fi
   while IFS= read -r -d '' rec; do
     # shellcheck disable=SC2163  # rec is one NAME=value record: this exports NAME with its value.
     case "$rec" in [A-Z]*=?*) export "$rec" ;; esac
