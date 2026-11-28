@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Proposed** (2026-11-27). Built: the departure record, the reason class, the confirmation and the result table in `ops/scripts/offboard.sh`; the external-account declaration, plug-in contract and `manual` rows (§3). Built, unmeasured against the live services: plug-ins `pagerduty` and `aws-iam`. Built in the id console: the Offboard button takes the reason and day, and `/departures` is the register (§6). Built: the access review, `/access-review` in the id console (§5). Designed, not built: the console running every plane and every goatnet (§6), `goat admin offboard` |
+| Status | **Proposed** (2026-11-27). Built: the departure record, the reason class, the confirmation and the result table in `ops/scripts/offboard.sh`; the external-account declaration, plug-in contract and `manual` rows (§3). Built, unmeasured against the live services: plug-ins `pagerduty` and `aws-iam`. Built in the id console: the Offboard button takes the reason and day, and `/departures` is the register (§6). Built: the access review, `/access-review` in the id console (§5). Built: the split executor (§6): the runner's cut at the click, and the finish step `ops/scripts/offboard.sh <handle> --finish`, which reads the departure from the console and records its outcome there. Designed, not built: `goat admin offboard`; plug-ins that propose a change to infrastructure code (§3); transitions, a change of role or organisation instead of a departure (§8) |
 | Date | 2026-11-27 |
 | Deciders | operator |
 | Repo scope | goat core (`ops/scripts/offboard*.py`, `ops/offboard/`, `ops/errors/catalog.yaml`); each deployment's own checkout holds its records and declarations |
@@ -73,6 +73,8 @@ The driver's per-run receipt (ADR 1187 §5) and the per-plane `OperatorActionV1`
 
 Plug-ins goat ships are listed in the design document with each one's status.
 
+**Accounts whose users are managed as code.** The operator, 2026-11-28, on cloud and similar accounts: "those should manage users in IaC". Where a deployment declares an account's people in infrastructure code (a Terraform map of users, for example), offboarding changes that code: the plug-in's `remove` proposes the change (moves the person to the tier that holds no access, or removes them) as a pull request on the repository that holds the code, and answers `pending` with the pull request's address. The driver writes a `pending` answer as an open by-hand row, "merge and apply", and the record stays `open` until the code is applied and a later `check` reads the person as not holding access. The plug-in never changes the live account behind the code's back. An account that is not yet managed as code is declared `manual` until it is.
+
 ### 4. Confirmation and one table
 
 After the preflight has read every plane and before the first removal, the driver prints the person's handle and login, the reason, the goatnets, and in how many of the places access was found, and takes the handle typed back. `--yes` answers for a run with no terminal; with neither, nothing is removed.
@@ -94,23 +96,18 @@ One click on a person in the id console starts the whole offboarding and one pag
 | Ask | the Offboard button takes the reason class, its text and the effective day; a cut without a valid reason is refused before anything is queued. The confirmer is the signed-in admin, re-authenticated at the click | built |
 | Record | the reason and day are written in the same guarded update as the requester, travel to the runner, and appear in the `admin.offboard` operator-action record | built |
 | Register | `/departures` lists every person whose cut was queued, is running, finished or failed, by handle, with reason, day, state and a link to the per-plane verification page | built |
-| Cut every plane | the runner executes the full driver for the goatnet, not only the reversible native revoke it runs today, and writes one row per plane and account back to the console | designed, not built |
-| Other goatnets | the console that took the request queues the same departure on each goatnet the deployment declares, through that goatnet's console API; each goatnet's own runner cuts its own planes with its own credentials | designed, not built |
-| By hand | by-hand rows are shown on the departure and closed there, attributed to the admin who closed them | designed, not built |
+| Cut at the click | the goatnet's runner runs `goat admin onboard --revoke --native` with that goatnet's own credentials: NetBird devices, setup keys and user, the fabric slot, the Ory login and sessions, operator keys | built |
+| Finish | `ops/scripts/offboard.sh <handle> --finish`, run once by an admin on their own computer with their own logins: every plane of every goatnet that holds the person's manifest, host SSH keys, both directories, the team-wide planes and every declared account. It reads the departure from the console's machine API and records its outcome there | built |
+| Register | `/departures` shows both steps; a departure is closed when the cut landed and the finish reported `success` | built |
 
-What the console's cut reaches today, and what the full driver adds:
+**The executor is split (decided).** The operator, 2026-11-28, on the recommendation of a split executor: "finishe the work and deploy it. do the recommended". The runner on each goatnet holds only that goatnet's credentials. The team-wide planes, the declared accounts and anything that needs a broad credential run in the finish step, on an admin's computer, under the admin's own logins; no server holds a password-manager, GitHub-enterprise or store owner credential for offboarding.
 
-| Plane | Console cut today | With the full driver behind the console |
-|---|---|---|
-| NetBird devices, setup keys; fabric slot; Ory login and sessions | runner, `goat admin onboard --revoke --native` | same |
-| Operator keys | console, at the click | same |
-| Host SSH keys | not reached: the runner cannot run a play against hosts | needs an executor that can reach every host |
-| NetBird user, sponsorship | not reached | runner, `goat admin platform-admin revoke --full` |
-| Collaboration and public-door directories | not reached | driver, with each directory's administrator credential |
-| Password-manager groups, GitHub organisations, store sessions | not reached | driver, with each service's credential |
-| Declared external accounts | not reached | plug-ins; `manual` rows closed in the console |
+Two placements follow from the rule that no server holds a broad standing credential:
 
-**The executor's credentials are each deployment's decision.** A turnkey cut needs the executor to hold, or fetch for one run, a credential that can remove a person from every plane and account. The rule of §3 applies unchanged: a plane or account the executor cannot run fails the cut and stays open on the departure; a deployment that will not place a credential with the executor declares that account `manual` and closes it in the console. No plane is skipped to make the button succeed.
+- **Host SSH keys are removed in the finish.** Removing them is an Ansible play over ssh to every host; a runner holding a key that can edit every host's `authorized_keys` is exactly the standing broad credential this split avoids.
+- **The click cuts the goatnet it was made on; the finish covers the others.** One goatnet's console queuing work on another's needs a credential that crosses goatnets, which the deployment doctrine treats as a defect.
+
+The rule of §3 applies to both steps: a plane or account the step cannot run fails it and stays open on the departure. No plane is skipped to make a step succeed.
 
 `goat admin offboard` takes the driver's arguments and runs it from the checkout. Designed, not built.
 
@@ -126,6 +123,27 @@ Onboarding is gaining four facts per person. Each has its undo here, so the two 
 | enrolment in the secrets store | the store planes of ADR 1187 (password-manager groups, self-hosted store sessions) plus the store-account plug-in |
 
 A new thing onboarding grants needs its row in this table and its plane or plug-in before it ships.
+
+### 8. A change of role or organisation instead of a departure
+
+The operator asked, 2026-11-28 (paraphrased here, because the request names the deployment's own organisation): offboarding must also be able to move a person to a different organisation, or change their role, instead of removing them. The cases named: a member of the deployment's own organisation who becomes an outside contributor and is still trusted (in a source-code host, from organisation member to outside collaborator); a platform admin who becomes an external developer; and a contractor who holds platform admin.
+
+A **transition** is recorded beside departures, in the same file family, with `kind: transition` and the role and organisation the person moves to. It follows three rules:
+
+| Rule | Detail |
+|---|---|
+| Nothing of the old role stays by default | every plane is read; access the new role does not grant is removed with the departure machinery of §1 to §4 |
+| The new role is granted the normal way | through onboarding's grants (ADR 1062), the platform-admin command (ADR 1182) and the membership transfer (ADR 1088), under the new sponsor's ceiling (ADR 1071, ADR 1072); never by editing groups by hand |
+| Affiliation is not authority | an organisation or a contractor status never grants or denies a role on its own (identity grammar, ADR 1067). A contractor may hold platform admin when a sponsor grants it within their ceiling, and the record says so |
+
+| Case | Planes that change | Status |
+|---|---|---|
+| Organisation member to outside collaborator | source-code host: organisation and enterprise-team memberships removed; repository grants kept as an outside collaborator, or granted again per repository; the person's other access kept | designed, not built |
+| Platform admin to developer | the platform-admin demote (ADR 1182, the default of `platform-admin revoke`): host SSH keys, operator keys, admin groups and sponsorship removed; login, mesh and fabric access kept | built as a command; not yet recorded as a transition |
+| Move to another organisation | identity affiliation and organisation (ADR 1112) changed; membership moved (ADR 1088); sponsorship re-checked under the new sponsor | designed, not built |
+| Contractor holding platform admin | an ordinary platform-admin grant; the record notes the affiliation | the grant is built; recording it as a transition is designed, not built |
+
+The id console gains a "Change role" action beside Offboard, and `ops/scripts/offboard.sh` a `--transition` form, both designed, not built.
 
 ## Alternatives considered
 
@@ -149,4 +167,4 @@ A new thing onboarding grants needs its row in this table and its plane or plug-
 | How long a departure record is kept | kept without an end; the record holds no login and no credential |
 | Who may confirm a departure | any handle, unless the checkout declares `goat_offboard_confirmers` |
 | The rule for a move to a new position | all access removed; return by a new sponsorship at the new position's tier; the `handover` row covers what the person held for others |
-| Which credentials the console's executor may hold (§6) | none beyond today's until decided; every plane it cannot reach stays an open row |
+| Which credentials the console's executor may hold (§6) | **decided 2026-11-28: the split executor.** Each goatnet's runner holds that goatnet's credentials only; everything else runs in the finish step under an admin's own logins |

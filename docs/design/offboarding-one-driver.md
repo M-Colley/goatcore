@@ -126,6 +126,17 @@ The plug-in contract (verbs, JSON in and out, rules) is `ops/offboard/README.md`
 Not built: a password-manager member account, a rescue network. Declare
 those `manual`. GitHub enterprise teams are part of the GitHub plane (below).
 
+**Accounts whose users are managed as code (designed, not built).** Where a
+deployment declares an account's people in infrastructure code, for example a
+Terraform map of cloud users with a tier that holds no access, the plug-in's
+`remove` opens a pull request on that repository that moves the person to the
+no-access tier, and answers `pending` with the pull request's address. The
+driver writes `pending` as an open by-hand row, "merge and apply"; the record
+stays open until the code is applied and a later `check` reads the person as
+not holding access. The plug-in never changes the live account behind the
+code. An account not yet managed as code is declared `manual` until it is
+(ADR 1272 §3).
+
 ## In the id console
 
 One click on a person starts the offboarding; `/departures` shows where every
@@ -151,6 +162,24 @@ the console queuing the same departure on every declared goatnet; by-hand rows
 closed in the console. Until then the console's cut reaches the NetBird
 devices and setup keys, the fabric slot, the Ory login and the operator keys;
 run `ops/scripts/offboard.sh` for the other planes.
+
+## A change of role or organisation (designed, not built)
+
+Not every move is a departure. A person may stay as an outside contributor, step
+down from platform admin to developer, or move to another organisation; a
+contractor may hold platform admin. ADR 1272 §8 records these as a
+**transition**: a record with `kind: transition` and the role and organisation
+the person moves to. Every plane is read; access the new role does not grant is
+removed with this driver's machinery; the new role is granted the normal way
+(onboarding grants, `goat admin platform-admin`, the membership transfer) under
+the new sponsor's ceiling. Affiliation never grants or denies a role on its own.
+
+| Case | What changes |
+|---|---|
+| organisation member to outside collaborator | organisation and enterprise-team memberships removed in the source-code host; repository grants kept or granted again as an outside collaborator |
+| platform admin to developer | the demote of `goat admin platform-admin revoke` (no `--full`): host keys, operator keys, admin groups and sponsorship removed; login, mesh and fabric kept |
+| move to another organisation | affiliation and organisation changed; membership moved; sponsorship re-checked |
+| contractor holding platform admin | an ordinary platform-admin grant, the affiliation noted in the record |
 
 ## Access review
 
