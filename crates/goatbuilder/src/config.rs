@@ -1262,7 +1262,13 @@ mod tests {
         let probe: Vec<&String> = full.iter().map(|(l, _)| l).filter(|l| l.contains("the acceptance probe identity")).collect();
         assert_eq!(probe.len(), 1, "the grown plan installs the probe identity once: {probe:?}");
         assert!(lite.iter().all(|(l, _)| !l.contains("the acceptance probe identity")), "a goatlite plan without --check has no probe step");
-        let full: Vec<_> = full.into_iter().filter(|(l, _)| !l.contains("the acceptance probe identity")).collect();
+        // And one gate the goatlite's first run does not gain: the controller
+        // builds (a goatlite has a step budget of its own; its plays build what
+        // is absent). The grown plan has it once.
+        let builds: Vec<&String> = full.iter().map(|(l, _)| l).filter(|l| l.contains("[GATE] controller builds:")).collect();
+        assert_eq!(builds.len(), 1, "the grown plan builds on the controller once, in phase 1: {builds:?}");
+        assert!(lite.iter().all(|(l, _)| !l.contains("controller builds:")), "a goatlite plan gains no step");
+        let full: Vec<_> = full.into_iter().filter(|(l, _)| !l.contains("the acceptance probe identity") && !l.contains("[GATE] controller builds:")).collect();
         let differ: Vec<String> = lite
             .iter()
             .zip(full.iter())

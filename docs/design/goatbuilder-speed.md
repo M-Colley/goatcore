@@ -24,6 +24,7 @@ Ranked by the minutes each costs a founder standup:
 | 5 | Host baseline + LUKS per host (215 tasks) | 10–20 min per host (**modelled**) | **built, WIP**: an autoinstall seed per node class (`node-seed.py`); unproven until a seeded host is timed | **modelled**: 3–5 min per host |
 | 6 | Image pulls per role | unmeasured | **built**: every pinned image pulled on the box in parallel between phases 2 and 5; the obs host runs apt-cacher-ng and a registry mirror, and a core host that declares `site_cache_host` uses both, with fallback to upstream | pre-pull: phases 3–4 overlap the pulls. Cache: apt and Docker Hub pulls on rebuilds and joiners, not the first standup; ghcr.io images do not go through it (below) |
 | 7 | Fact gathering per play | small | `gathering = smart` with a one-hour cache | none needed |
+| 8 | A Go build on the operator's machine inside a phase (the time-hygiene agent, the certificate tools) | 265 s measured in phase 5 on a cold build cache | **built**: phase 1 runs `ops/scripts/controller-builds.sh`, which builds every such binary before any host changes and prints the time of each; the plays' own build-if-absent tasks then find them current. A goatlite's first run is exempt: it has a step budget of its own, gains no step, and its plays build what is absent | **measured**: the compile leaves the phases; a current tree costs under a second |
 
 Hosts in one play already run together: `ansible.cfg` sets `forks = 10`, and the
 obs leg runs beside the core host. Sink 5's saving is per host, not per site.

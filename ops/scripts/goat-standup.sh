@@ -778,6 +778,12 @@ step 1 GATE "every input the phases before the manual step will reach is set (on
 # ADR 1117 / docs/design/env-doors.md. The finish gate re-asserts it (--check).
 step 1 GATE "the NetBird ACL for ${ACL_SITE:-?} is declared, with no Default All->All (ADR 1185)" \
   "python3 '$REPO/ops/scripts/netbird-policy-posture.py' $ACL_SITE_Q --declared"
+# Every binary a later phase would compile on this machine, built here with
+# its time printed: a stand-up does not compile inside a phase.
+# A goatlite's first run has a step budget of its own and gains no step here.
+[ "$LITE" = 1 ] || \
+step 1 GATE "controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing)" \
+  "'$REPO/ops/scripts/controller-builds.sh'"
 step 1 GATE "establish the env-door (off-profile transport)" \
   "python3 '$REPO/ops/scripts/generate-door-inventory.py' $SITE"
 

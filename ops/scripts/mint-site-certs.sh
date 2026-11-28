@@ -154,6 +154,10 @@ resolve_san() {
 }
 
 CERT_SIGN="${CERT_SIGN:-cert-sign}"
+# A binary controller-builds.sh already built (standup phase 1) is used as it is.
+if ! command -v "$CERT_SIGN" >/dev/null && [ -x "$REPO_ROOT/ops/enrollment/bin/cert-sign" ]; then
+  CERT_SIGN="$REPO_ROOT/ops/enrollment/bin/cert-sign"
+fi
 if ! command -v "$CERT_SIGN" >/dev/null; then
   # Build-if-missing, like the site-bootstrap NTP pre-task.
   if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/cert-sign" ]; then
@@ -172,6 +176,7 @@ fi
 build_tool() {  # build_tool <name> -> prints the binary path, builds from ops/enrollment/cmd/<name> if absent
   local name="$1" bin
   bin="$(command -v "$name" 2>/dev/null || true)"
+  [ -n "$bin" ] || { [ -x "$REPO_ROOT/ops/enrollment/bin/$name" ] && bin="$REPO_ROOT/ops/enrollment/bin/$name"; }
   if [ -z "$bin" ]; then
     if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ]; then
       echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2

@@ -93,6 +93,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -820,6 +830,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'dev' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -1650,6 +1670,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -2377,6 +2407,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'preprod' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -3207,6 +3247,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -3934,6 +3984,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'alpha' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -4764,6 +4824,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -5491,6 +5561,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'alpha' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -6321,6 +6401,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -7048,6 +7138,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'beta' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -7878,6 +7978,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -8605,6 +8715,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'alpha' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -9435,6 +9555,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -10162,6 +10292,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'beta' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -10992,6 +11132,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -11719,6 +11869,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'alpha' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -12549,6 +12709,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -13276,6 +13446,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'beta' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -14106,6 +14286,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -14833,6 +15023,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'gamma' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -15663,6 +15863,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -16390,6 +16600,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'delta' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -17220,6 +17440,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -17947,6 +18177,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'zagros-dev' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -18777,6 +19017,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -19504,6 +19754,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'alpha' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -20334,6 +20594,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -21061,6 +21331,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'zagros-dev' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -21891,6 +22171,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -22618,6 +22908,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'dev' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -23448,6 +23748,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -24175,6 +24485,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'prod' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -25005,6 +25325,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -25732,6 +26062,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'dev' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -26562,6 +26902,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -27289,6 +27639,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'preprod' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",

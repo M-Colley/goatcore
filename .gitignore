@@ -260,3 +260,6 @@ ops/wave3/soak-gen/soak-gen
 # ops/oss: the derived dictionary concentrates every mesh address, host and operator e-mail
 # in one file; it is rebuilt at export time from the committed seed, never committed (ADR 1215)
 ops/oss/substitutions.yaml
+
+# Tools the deploy builds on the operator machine (ops/scripts/controller-builds.sh).
+ops/enrollment/bin/

@@ -11508,6 +11508,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -12280,6 +12290,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'zagros' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -13541,6 +13561,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 1 [GATE] establish the env-door (off-profile transport) ==="
     },
     {
@@ -14263,6 +14293,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'zagros' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",
@@ -15099,6 +15139,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "python3 '<repo>/ops/scripts/netbird-policy-posture.py' 'zagros-d' --declared"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/controller-builds.sh'"
     },
     {
       "name": "phase",

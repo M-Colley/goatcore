@@ -1505,6 +1505,11 @@ gb-394-what = Phase 12 mints the goatnet's NetBird service identities and hands 
 gb-394-cause-1 = phase 12 did not finish on this goatnet, so the identity was never minted
 gb-394-cause-2 = the token was minted on another machine and its reference is not in this checkout's .envrc.local.d
 gb-394-cause-3 = the stored field was cleared (a rebaseline or a teardown) and the site was not stood up again from phase 12
+gb-393-title = a binary the deploy builds on this machine did not build
+gb-393-what = Some artifacts a deploy copies to a host, and some tools it runs locally, are Go programs built from the tree on the machine that runs the deploy. Phase 1 builds every one of them before any host changes, so that no later phase compiles. One of those builds failed; its last lines are printed above this.
+gb-393-cause-1 = go or make is not installed on this machine, or is not on PATH
+gb-393-cause-2 = the module's dependencies could not be downloaded (no network, or a proxy that refuses)
+gb-393-cause-3 = the source does not compile on this checkout
 gb-312-title = a carrier rotation was asked for on a peering whose forwarder is declared by hand
 gb-312-what = `goatbuilder federate rotate <partner> carrier` makes the edge's new carrier key in phase 2, on the edge. The forwarder must then hold that key: its entry for the peering, peering_forwarder_peerings[name=<partner>].edge_carrier_public_key, applied by peering-forwarder.yml. This peering's forwarder is declared by hand (peering_wg_via_forwarder: true in its edge group's group_vars; goatbuilder.yaml does not declare it), so that entry is in the operator's own group_vars, which the rotation cannot change, and its new value cannot be known before the rotation runs. The rotation would leave the carrier down, so it stopped before anything ran: no key was set aside and no rotation id was kept.
 gb-312-cause-1 = the deployment declares its peering forwarder in hand-written group_vars rather than with forwarder: on the peering in goatbuilder.yaml

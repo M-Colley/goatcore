@@ -241,7 +241,7 @@ phases:
   why: A configuration can be complete and consistent for a machine that does not match it; every invariant these gates check otherwise fails late, during a play or after deployment. Checking them first means a run either has what it needs or changes nothing.
   changes: Nothing on a host. A goatlite's first gates write its config surface and its local secrets store; an edited file is reported, never overwritten, and a value already in the store is kept.
   verify: 'the config preflight prints `preflight OK`, the ACL gate prints `OK: ''<site>'' declares its ACL`, the host preflight prints `READY`; a failure names the file, host or invariant and what it read'
-  runs: ops/scripts/standup-config-preflight.py, ops/scripts/standup-required-inputs.py, ops/scripts/netbird-policy-posture.py, ops/scripts/generate-door-inventory.py, ops/scripts/inventory-hosts.py, ops/scripts/standup-host-preflight.py, ops/scripts/goatlite-render.py, ops/secrets/posture.py
+  runs: ops/scripts/standup-config-preflight.py, ops/scripts/controller-builds.sh, ops/scripts/standup-required-inputs.py, ops/scripts/netbird-policy-posture.py, ops/scripts/generate-door-inventory.py, ops/scripts/inventory-hosts.py, ops/scripts/standup-host-preflight.py, ops/scripts/goatlite-render.py, ops/secrets/posture.py
   by_hand: goatbuilder standup <env> --site <site> --from 1 --to 1 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: a declared value is missing or malformed, the goatnet declares no ACL, or a host does not meet an invariant

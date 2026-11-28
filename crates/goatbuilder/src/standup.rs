@@ -529,6 +529,13 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     // reads, so scanning all fourteen phases here refused every first run.
     ev.push(p(1, "GATE", "every input the phases before the manual step will reach is set (one static scan of the plays; changes nothing)".into(), format!("python3 '{r}/ops/scripts/standup-required-inputs.py' {site} --profile {} --to 11", s.profile)));
     ev.push(p(1, "GATE", format!("the NetBird ACL for {} is declared, with no Default All->All (ADR 1185)", or_q(&s.acl_site)), format!("python3 '{r}/ops/scripts/netbird-policy-posture.py' {} --declared", sh_quote(&s.acl_site))));
+    // Every binary a later phase would compile on this machine, built here
+    // with its time printed: a stand-up does not compile inside a phase.
+    // A goatlite's first run has a step budget of its own and keeps its plays'
+    // build-if-absent tasks; it gains no step here.
+    if !s.lite {
+        ev.push(p(1, "GATE", "controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing)".into(), format!("'{r}/ops/scripts/controller-builds.sh'")));
+    }
     ev.push(p(1, "GATE", "establish the env-door (off-profile transport)".into(), format!("python3 '{r}/ops/scripts/generate-door-inventory.py' {site}")));
     let obs_grp = if s.obs { og.as_str() } else { "" };
     // What the preflight is told about this run: phase 2 still ahead (its sysctls,

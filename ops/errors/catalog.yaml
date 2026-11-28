@@ -5357,6 +5357,24 @@ entries:
     matches:
       - "GB-394: "
 
+  # Raised by ops/scripts/controller-builds.sh (standup phase 1).
+  - code: GB-393
+    tool: goatbuilder
+    title: a binary the deploy builds on this machine did not build
+    what: "Some artifacts a deploy copies to a host, and some tools it runs locally, are Go programs built from the tree on the machine that runs the deploy. Phase 1 builds every one of them before any host changes, so that no later phase compiles. One of those builds failed; its last lines are printed above this."
+    causes:
+      - "go or make is not installed on this machine, or is not on PATH"
+      - "the module's dependencies could not be downloaded (no network, or a proxy that refuses)"
+      - "the source does not compile on this checkout"
+    fixes:
+      - "install go and make, then re-run"
+      - "ops/scripts/controller-builds.sh   (the same builds, by hand, with the compiler's own output)"
+      - "ops/scripts/controller-builds.sh --check   (names what a phase would compile, builds nothing)"
+    read: docs/design/goatbuilder-speed.md
+    exit: 1
+    matches:
+      - "GB-393: controller build"
+
   - code: GB-312
     tool: goatbuilder
     title: a carrier rotation was asked for on a peering whose forwarder is declared by hand
