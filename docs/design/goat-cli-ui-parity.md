@@ -192,6 +192,7 @@ The `goat admin` commands and the console call the same APIs (`/api/onboard/*`, 
 | `admin client onboard` | CLI-ONLY | Offline-CA bundle mint — CA material never touches a server |
 | `admin operator onboard` | CLI-ONLY | Shells an ansible playbook; infra provisioning, not a web action |
 | `admin platform-admin status\|grant\|revoke` | CLI-ONLY | Makes/unmakes a platform admin across every plane at once — ory, mesh, operator-key, sponsorship, and via ansible the ssh-key union + 1Password team (ADR 1182, [platform-admin-lifecycle.md](platform-admin-lifecycle.md)). Shells ansible and touches 1Password, so like `admin operator onboard` it is not a single web action; `status` is read-only |
+| `admin offboard <person> [driver args]` | PARTIAL (the console Offboard button runs the goatnet cut; the finish step and transitions are CLI) | The CLI avenue of the offboarding driver: runs the checkout's `ops/scripts/offboard.sh` unchanged (ADR 1187, ADR 1272). The console's Offboard button queues the runner's cut on its goatnet and `/departures` shows both steps; `--finish` (team planes, host keys, other goatnets) and `--transition` run under an admin's own logins by design (ADR 1272 §6, the split executor). Console "Change role" action: #1416 |
 | `admin storm brake` | CLI-ONLY | Break-glass during control-plane storm — the moment the web stack may itself be degraded |
 
 ## 8. Audit

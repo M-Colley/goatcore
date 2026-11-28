@@ -24,6 +24,7 @@ confirmed it, and what each plane's result was. `--apply` refuses without
 `--reason` and `--confirmed-by`.
 
 ```bash
+goat admin offboard <handle> --all-goatnets                          # the CLI avenue: the same driver, the same arguments
 ops/scripts/offboard.sh <handle> --all-goatnets                      # plan
 ops/scripts/offboard.sh <handle> --all-goatnets --apply \
   --reason left-service --confirmed-by <handle>                      # remove

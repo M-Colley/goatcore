@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Proposed** (2026-11-27). Built: the departure record, the reason class, the confirmation and the result table in `ops/scripts/offboard.sh`; the external-account declaration, plug-in contract and `manual` rows (§3). Built, unmeasured against the live services: plug-ins `pagerduty`, `aws-iam` and `iac-map` (users managed as code, §3). Built in the id console: the Offboard button takes the reason and day, and `/departures` is the register (§6). Built: the access review, `/access-review` in the id console (§5). Built: the split executor (§6): the runner's cut at the click, and the finish step `ops/scripts/offboard.sh <handle> --finish`, which reads the departure from the console and records its outcome there. Built: the platform admin to developer and organisation member to outside collaborator transitions (§8). Designed, not built: `goat admin offboard`; the move to another organisation (§8) and the console's "Change role" action |
+| Status | **Proposed** (2026-11-27). Built: the departure record, the reason class, the confirmation and the result table in `ops/scripts/offboard.sh`; the external-account declaration, plug-in contract and `manual` rows (§3). Built, unmeasured against the live services: plug-ins `pagerduty`, `aws-iam` and `iac-map` (users managed as code, §3). Built in the id console: the Offboard button takes the reason and day, and `/departures` is the register (§6). Built: the access review, `/access-review` in the id console (§5). Built: the split executor (§6): the runner's cut at the click, and the finish step `ops/scripts/offboard.sh <handle> --finish`, which reads the departure from the console and records its outcome there. Built: the platform admin to developer and organisation member to outside collaborator transitions (§8). Built: `goat admin offboard`, the CLI avenue that runs the same driver (ADR 1201). Designed, not built: the move to another organisation (§8) and the console's "Change role" action |
 | Date | 2026-11-27 |
 | Deciders | operator |
 | Repo scope | goat core (`ops/scripts/offboard*.py`, `ops/offboard/`, `ops/errors/catalog.yaml`); each deployment's own checkout holds its records and declarations |
@@ -109,7 +109,7 @@ Two placements follow from the rule that no server holds a broad standing creden
 
 The rule of §3 applies to both steps: a plane or account the step cannot run fails it and stays open on the departure. No plane is skipped to make a step succeed.
 
-`goat admin offboard` takes the driver's arguments and runs it from the checkout. Designed, not built.
+`goat admin offboard` takes the driver's arguments unchanged and runs `ops/scripts/offboard.sh` from the checkout (`--repo-root`, else the nearest `.git` ancestor), exiting with the driver's code. Built.
 
 ### 7. Offboarding undoes what onboarding does
 

@@ -1885,6 +1885,7 @@ Operator-only administration: org lifecycle, onboard/revoke/rotate, mesh-peer cu
 - [`goat admin client`](#goat-admin-client) — goat-client device lifecycle (admin-gated). Today: bundle minting via `goat admin client onboard <handle>` which reads the per-device manifest at `ops/devices/<handle>.yml` and translates it into a `bundle-create` invocation. Per-site fleet config (CA-id, mode, age-identity / piv-slot) comes from CLI flags + env vars, NOT the per-device manifest
 - [`goat admin peer`](#goat-admin-peer) — Mesh-peer lifecycle — the authoritative mesh-first cut. `ls` lists mesh peers; `cut` ejects one (deletes its NetBird peer, so its WireGuard tunnel drops). On a brokerless slot-pool fabric the Zenoh write-ACL is pre-baked for the whole pool, so deleting an org record does NOT stop a flooder — removing the *peer* does (a cert is inert without a mesh path). This is the one-command emergency cut: `goat health` finds the hog, `goat admin peer cut` ejects it. Needs the NetBird admin token in the environment ($<CONTEXT>_NB_API_TOKEN, e.g. ZAGROS_NB_API_TOKEN, or $GOAT_NB_API_TOKEN)
 - [`goat admin platform-admin`](#goat-admin-platform-admin) — Make someone a platform admin on a goatnet, or stop them being one, on every plane at once: Ory login group, NetBird dashboard role, their peers' mesh groups, host SSH keys, operator key, sponsorship, and the 1Password Platform group. `status` reads; `grant` / `revoke` plan and, with --apply, execute and re-read. Revoke demotes to developer by default; --full offboards. Canon: docs/design/platform-admin-lifecycle.md
+- [`goat admin offboard`](#goat-admin-offboard) — Offboard a person on every plane of every goatnet, with the departure record, or change their role instead (ADR 1187, ADR 1272). Runs the checkout's `ops/scripts/offboard.sh` with these arguments unchanged, so the CLI and the script are one driver (ADR 1201). Examples: `goat admin offboard alice --all-goatnets` (plan), `goat admin offboard alice --finish` (complete a console departure), `goat admin offboard alice --transition developer --goatnet g --confirmed-by bob --apply`. `goat admin offboard alice --help` lists the driver's flags
 - [`goat admin members`](#goat-admin-members) — Membership transfer engine (ADR 1088): move entities between canonical and satellite groups (probation, quarantine, exercise sets) — audited, coverage-gated, mirror-first, idempotent; dry-run by default
 - [`goat admin operator`](#goat-admin-operator) — Backend-OPERATOR tier provisioning (admin-gated). Distinct from `onboard` (the participant tier): `operator onboard <handle>` wraps `ops/ansible/operator-tier-onboard.yml` to mint the operator's `operator-trial-peer` Zenoh leaf (writes `ops/**`), install their host SSH key, grant the Ory admin group on their existing identity, render the operator bundle, and PRINT the two blast-radius additions (portal key, age recipient — never auto-edited). The manifest must carry an `operator:` block. See docs/operations/admin-operator-guide.md
 - [`goat admin pqc`](#goat-admin-pqc) — Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`; new processes latch it, long-running surfaces flip on restart) and intra-mesh Rosenpass (ADR 0602) — no setup key, no re-mint. The rosenpass leg runs `netbird down` then `netbird up` with the explicit flag (`--enable-rosenpass --rosenpass-permissive` for `on`, `--enable-rosenpass=false` for `off`). Both the `down` and the explicit-`false` matter: a bare `up` no-ops on a connected peer AND persists the prior setting, so it silently changes nothing. The toggle briefly drops + re-establishes the tunnel. Permissive means `on` never breaks connectivity to not-yet-enabled peers, and PQC only actually engages between two Rosenpass-enabled peers — so a mixed fleet is safe
@@ -2738,6 +2739,22 @@ Stop the person being a platform admin on this goatnet. Default is a DEMOTE to d
 | `--no-ory` | Leave the Ory plane to a surrounding lifecycle command. Intended for offboard.sh, which runs onboard --revoke without notification and verifies Ory independently afterwards |  |
 | `--apply` | Execute. Without it: plan only, nothing touched |  |
 | `--write-entry` | On a goatnet governed by warrant, write the mesh leg's entries into `ops/warrant/membership/<env>/` (in place where a peer already has an entry, else `people.yaml`) for a PR. Needs a checkout |  |
+
+## `goat admin offboard`
+
+Offboard a person on every plane of every goatnet, with the departure record, or change their role instead (ADR 1187, ADR 1272). Runs the checkout's `ops/scripts/offboard.sh` with these arguments unchanged, so the CLI and the script are one driver (ADR 1201). Examples: `goat admin offboard alice --all-goatnets` (plan), `goat admin offboard alice --finish` (complete a console departure), `goat admin offboard alice --transition developer --goatnet g --confirmed-by bob --apply`. `goat admin offboard alice --help` lists the driver's flags
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ARGS>` | The person (email or handle), then the driver's arguments |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--repo-root <REPO_ROOT>` | The checkout to run from (default: the nearest `.git` ancestor of the current directory) |  |
 
 ## `goat admin members`
 
