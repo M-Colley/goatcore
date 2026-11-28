@@ -479,6 +479,7 @@ tests:
     applies_when: obs_prometheus_host
     caught_would_have: "F-289 — every other rule assumes Prometheus is alive. The Watchdog is the only signal that survives Prometheus dying; if it is not firing, nothing is watching the watcher."
   - id: deadman-switch-has-external-receiver
+    requires: [prometheus, alertmanager]
     aspect: observability/alerting-deadman
     probe: cmd-assert
     params:
@@ -491,6 +492,7 @@ tests:
       expect: "external"
     applies_when: obs_prometheus_host
   - id: deadman-receiver-is-off-site
+    requires: [prometheus, alertmanager]
     aspect: observability/alerting-deadman
     probe: cmd-assert
     params:
