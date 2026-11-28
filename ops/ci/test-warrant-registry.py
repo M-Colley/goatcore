@@ -212,6 +212,33 @@ def main() -> int:
     else:
         print("  ok  a grant sourced from the host site's group meets the plain pair")
 
+    # 4b3. feed-delivery is granted when a deployment delivers feeds, never
+    #      required: a tree whose rules name INFRA and the console classes,
+    #      with no feed-delivery rule, passes.
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = Path(tmp) / "policy"
+        (bare / "rule-intents").mkdir(parents=True)
+        shutil.copy2(WARRANT_DIR / "port-sets.yaml", bare / "port-sets.yaml")
+        intents = bare / "rule-intents" / "netbird-acl.yaml"
+        text = (WARRANT_DIR / "rule-intents" / "netbird-acl.yaml").read_text()
+        anchor = text.index("port_set: web")
+        start = text.rindex("      - name:", 0, anchor)
+        block = ('      - name: "consoles → infra (https)"\n        description: "fixture: a deployment with console classes"\n'
+                 '        sources: [CONTROL, EFFECTOR-CUE, EFFECTOR-ARBITER]\n        destinations: [INFRA]\n        protocol: tcp\n'
+                 '        port_set: web\n        action: accept\n        bidirectional: false\n\n')
+        intents.write_text(text[:start] + block + text[start:])
+        rc, out = run_guard(bare)
+    sets_text = (WARRANT_DIR / "port-sets.yaml").read_text()
+    feed = sets_text[sets_text.index("  - name: feed-delivery"):]
+    nxt = feed.find("\n  - name:", 1)
+    feed = feed if nxt < 0 else feed[:nxt]
+    if "\n    required_by:" in feed:
+        FAILURES.append("port-set feed-delivery declares a required_by pair")
+    elif "port-set 'feed-delivery'" in out and "no rule grants" in out:
+        FAILURES.append(f"a deployment with consoles and no feed-delivery rule was refused.\n    got: {out.strip()[:400]}")
+    else:
+        print("  ok  a deployment with consoles and no feed-delivery rule is not refused for it")
+
     # 4c. --policy-dir moves only the registry: a directory holding just
     #     port-sets.yaml and rule-intents/ is judged with this repository's code.
     with tempfile.TemporaryDirectory() as tmp:

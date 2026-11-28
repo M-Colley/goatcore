@@ -177,7 +177,6 @@ port_sets:
     owner: platform-admin
     members:
       - { protocol: udp, ports: ["7005"] }
-    required_by:
-      - { src: INFRA, dst: CONTROL }
-      - { src: INFRA, dst: EFFECTOR-CUE }
-      - { src: INFRA, dst: EFFECTOR-ARBITER }
+    # No required_by: feed delivery is a grant a deployment makes when it
+    # delivers feeds, to the consoles it delivers them to. Nothing breaks on a
+    # goatnet that grants it to nobody.
