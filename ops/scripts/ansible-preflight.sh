@@ -594,50 +594,126 @@ fi
 # problem). Anything that is not a gap — no crane and no buildx, no network, a
 # credential that reads neither namespace — WARNS and proceeds, so island-mode
 # and airgap runs are never blocked by a check that could not reach the registry.
-if [ "${GOAT_SKIP_GHCR_PARITY:-}" != "1" ]; then
-  PARITY="$REPO_ROOT/ops/ci/check-ghcr-namespace-parity.sh"
+#
+# CREDENTIAL. The hosts pull private packages with GHCR_READ_TOKEN (the
+# docker-engine role logs each host in with it). The check asks the registry
+# with that same token when it is set, so it verifies what the hosts will be
+# able to pull; it is handed to the checker as GHCR_TOKEN, in the environment
+# only. Without it the checker keeps its own order: GHCR_TOKEN, then
+# MIRROR_GHCR_TOKEN, then `gh auth token`. The login user name plays no part:
+# the registry's token endpoint ignores it.
+#
+# ONCE PER TREE STATE. A stand-up runs many plays from one tree, and the answer
+# cannot change between them. A verified result, and a "could not verify"
+# result, are recorded under the cache directory keyed on the pinned references,
+# the namespace, the checker and the NAME of the credential variable, and are
+# honored for GOAT_PARITY_TTL_MIN minutes: the registry can change under an
+# unchanged tree, so no record is kept forever. A gap is never recorded: it is
+# checked and refused on every run.
+GOAT_PARITY_TTL_MIN=720
+goat_ghcr_parity_check() {
+  [ "${GOAT_SKIP_GHCR_PARITY:-}" != "1" ] || return 0
+  local parity="$REPO_ROOT/ops/ci/check-ghcr-namespace-parity.sh"
   # Same rule as group_vars/all.yml: GHCR_ORG wins, else the organisation of the
   # image namespace this checkout declares (repo.image_namespace in
   # ops/goatbuilder/goatbuilder.yaml, as the builder reads it). No declaration
   # under ghcr.io: there is no namespace to check, and the check is skipped.
-  RESOLVED_ORG="${GHCR_ORG:-}"
-  if [ -z "$RESOLVED_ORG" ]; then
-    DECLARED_NS="$("$SCRIPT_DIR/project-setting.sh" --repo "$REPO_ROOT" repo image_namespace 2>/dev/null || true)"
-    case "$DECLARED_NS" in ghcr.io/*) RESOLVED_ORG="${DECLARED_NS#ghcr.io/}" ;; esac
+  local org="${GHCR_ORG:-}" declared_ns=""
+  if [ -z "$org" ]; then
+    declared_ns="$("$SCRIPT_DIR/project-setting.sh" --repo "$REPO_ROOT" repo image_namespace 2>/dev/null || true)"
+    case "$declared_ns" in ghcr.io/*) org="${declared_ns#ghcr.io/}" ;; esac
   fi
-  if [ -x "$PARITY" ] && [ -n "$RESOLVED_ORG" ]; then
-    # `|| PARITY_RC=$?` rather than set +e: a failing command inside a bare
-    # assignment still fires the ERR trap above, which printed "INTERNAL ABORT"
-    # for every probe that merely could not decide (rc 75) and then went on.
-    # A command on the left of `||` fires no ERR trap.
-    PARITY_RC=0
-    PARITY_OUT="$("$PARITY" --live-only --require "$RESOLVED_ORG" --quiet 2>&1)" || PARITY_RC=$?
-    if [ "$PARITY_RC" = 1 ]; then
-      {
-        printf '%s\n' "$PARITY_OUT"
-        echo ""
-        echo "ansible-preflight: REFUSE — this checkout resolves ghcr_org to '$RESOLVED_ORG'"
-        echo "and at least one live pin does not exist under that namespace."
-        echo ""
-        echo "Two ways out, in order of preference:"
-        echo ""
-        echo "  1. Repair the registry (right fix, and it fixes every other deploy too):"
-        echo "       ops/ci/check-ghcr-namespace-parity.sh --backfill"
-        echo ""
-        echo "  2. Pull from the other namespace for this run only:"
-        echo "       GHCR_ORG=<other-org> <your command>"
-        echo ""
-        echo "Bypass entirely with GOAT_SKIP_GHCR_PARITY=1 — but read the refusal first:"
-        echo "the pull that fails is not the first task in the play, so the host does not"
-        echo "stay untouched."
-      } >&2
-      exit 3
-    elif [ "$PARITY_RC" != 0 ]; then
-      echo "ansible-preflight: WARN — could not verify ghcr namespace parity (rc=$PARITY_RC); proceeding." >&2
-      [ -n "$PARITY_OUT" ] && printf '%s\n' "$PARITY_OUT" | tail -4 >&2
+  [ -x "$parity" ] && [ -n "$org" ] || return 0
+
+  # The NAME of the variable the credential comes from; never its value.
+  local cred="gh auth token"
+  if   [ -n "${GHCR_READ_TOKEN:-}" ];   then cred="GHCR_READ_TOKEN"
+  elif [ -n "${GHCR_TOKEN:-}" ];        then cred="GHCR_TOKEN"
+  elif [ -n "${MIRROR_GHCR_TOKEN:-}" ]; then cred="MIRROR_GHCR_TOKEN"
+  fi
+
+  # The record's key. Every line that names a registry image in the paths the
+  # checker scans, so any pin change is a new key. No hashing tool or no
+  # writable cache directory: no record, and the check runs every time.
+  local sum="" stamp="" state_dir="${XDG_CACHE_HOME:-${HOME:-}/.cache}/goat/preflight"
+  if command -v shasum >/dev/null 2>&1; then sum="shasum -a 256"
+  elif command -v sha256sum >/dev/null 2>&1; then sum="sha256sum"
+  fi
+  if [ -n "$sum" ] && mkdir -p "$state_dir" 2>/dev/null; then
+    local key=""
+    key="$( {
+        printf 'org=%s\ncred=%s\n' "$org" "$cred"
+        $sum < "$parity"
+        (cd "$REPO_ROOT" && grep -rh --include='*.yml' --include='*.yaml' --include='*.j2' \
+            --include='*.ini' 'ghcr\.io/' ops/pins/fleet-pins.yaml ops/ansible 2>/dev/null) || true
+      } | $sum | cut -c1-32 )" || key=""
+    [ -n "$key" ] && stamp="$state_dir/ghcr-parity-$key"
+  fi
+  if [ -n "$stamp" ] && [ -f "$stamp" ]; then
+    if [ -n "$(find "$stamp" -mmin "-$GOAT_PARITY_TTL_MIN" 2>/dev/null)" ]; then
+      return 0
     fi
+    rm -f "$stamp"
   fi
-fi
+
+  # `|| rc=$?` rather than set +e: a failing command inside a bare assignment
+  # still fires the ERR trap above, which printed "INTERNAL ABORT" for every
+  # probe that merely could not decide (rc 75) and then went on. A command on
+  # the left of `||` fires no ERR trap.
+  local rc=0 out=""
+  if [ "$cred" = "GHCR_READ_TOKEN" ]; then
+    out="$(GHCR_TOKEN="$GHCR_READ_TOKEN" "$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
+  else
+    out="$("$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
+  fi
+
+  if [ "$rc" = 0 ]; then
+    [ -z "$stamp" ] || echo verified > "$stamp" 2>/dev/null || true
+    return 0
+  fi
+  if [ "$rc" = 1 ]; then
+    {
+      printf '%s\n' "$out"
+      echo ""
+      echo "ansible-preflight: REFUSE — this checkout resolves ghcr_org to '$org'"
+      echo "and at least one live pin does not exist under that namespace."
+      echo ""
+      echo "Two ways out, in order of preference:"
+      echo ""
+      echo "  1. Repair the registry (right fix, and it fixes every other deploy too):"
+      echo "       ops/ci/check-ghcr-namespace-parity.sh --backfill"
+      echo ""
+      echo "  2. Pull from the other namespace for this run only:"
+      echo "       GHCR_ORG=<other-org> <your command>"
+      echo ""
+      echo "Bypass entirely with GOAT_SKIP_GHCR_PARITY=1 — but read the refusal first:"
+      echo "the pull that fails is not the first task in the play, so the host does not"
+      echo "stay untouched."
+    } >&2
+    exit 3
+  fi
+
+  # Could not decide. Say so once for this tree state, then proceed: an
+  # unreachable registry or an unreadable package never blocks a run.
+  {
+    echo "ansible-preflight: WARN — ghcr namespace parity for '$org' was NOT verified (rc=$rc, credential: $cred); proceeding."
+    [ -z "$out" ] || printf '%s\n' "$out" | tail -4
+    if [ "$cred" = "GHCR_READ_TOKEN" ]; then
+      echo "GHCR_READ_TOKEN is the token the hosts pull with: if it cannot read a package"
+      echo "under '$org', the pull of that image on the host fails too."
+    else
+      echo "Set GHCR_READ_TOKEN to the token the hosts pull with (read access to the"
+      echo "packages under '$org') and this check verifies with it."
+    fi
+    if [ -n "$stamp" ]; then
+      echo "Said once for this tree state: later plays skip the check until the pins or the"
+      echo "credential variable change. To ask again now, remove $stamp"
+    fi
+  } >&2
+  [ -z "$stamp" ] || echo unverified > "$stamp" 2>/dev/null || true
+  return 0
+}
+goat_ghcr_parity_check
 
 # Only enforce whole-tree staleness on trunk branches. Feature-branch worktrees
 # are SUPPOSED to be ahead/behind of origin/<branch> — the safety-critical check

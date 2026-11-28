@@ -82,6 +82,21 @@ many private packages exist.
   `:sha-<...>` pins) work without re-running the login task. PAT
   rotation triggers a re-run.
 
+## The preflight verifies with the same token
+
+`ops/scripts/ansible-preflight.sh` asks the registry whether every live pin
+resolves under the namespace the play pulls from. When `GHCR_READ_TOKEN` is
+set it asks with that token, the one the hosts pull with, so a pass means the
+hosts can pull. Without it the checker uses `GHCR_TOKEN`, then
+`MIRROR_GHCR_TOKEN`, then `gh auth token`.
+
+The answer is recorded under `${XDG_CACHE_HOME:-$HOME/.cache}/goat/preflight`,
+keyed on the pinned references, the namespace, the checker and the name of the
+credential variable, and honored for 12 hours, so a stand-up asks the registry
+once and not once per play. A check that could not verify says so once for
+that tree state and never blocks the run. A pin that is missing from the
+namespace is never recorded: it is checked and refused on every run.
+
 ## When to add the pattern to a new role
 
 1. The image you want to pull is in a **private** `ghcr.io/<org>/*`

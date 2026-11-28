@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1096 variables, 147 of them secret-bearing by name.
+# 1098 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -26,7 +26,7 @@
 #
 # Every line here is credential material. Blast radius and rotation cost p
 # er class: docs/design/credential-inventory.md.
-# 147 variables.
+# 149 variables.
 # ==========================================================================
 
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
@@ -164,6 +164,9 @@ export FORGEJO_PUBSUB_TOKEN=""  # SECRET
 # docs/design/ghcr-private-pull.md, ops/ansible/roles/docker-engine/tasks/main.yml …
 export GHCR_READ_TOKEN=""  # SECRET
 
+# ops/scripts/ansible-preflight.sh
+export GHCR_TOKEN=""  # SECRET
+
 # ops/ansible/roles/goat-docs/defaults/main.yml, ops/ansible/roles/goat-get/defaults/main.yml …
 export GH_TOKEN=""  # SECRET
 
@@ -283,6 +286,9 @@ export MEMBERSHIP_UNUSED_KEY_DAYS=""  # SECRET
 
 # ops/observability/wide-events/spike/run-spike.sh
 export MINIO_PASS=""  # SECRET
+
+# ops/scripts/ansible-preflight.sh
+export MIRROR_GHCR_TOKEN=""  # SECRET
 
 # ops/ansible/roles/mesh-health/templates/mesh-health-snapshot.sh.j2, ops/ci/check-membership-reconcile.py …
 export NB_API_TOKEN=""  # SECRET
