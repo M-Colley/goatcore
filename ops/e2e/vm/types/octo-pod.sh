@@ -2,9 +2,13 @@
 # octo-pod (design section 3.2): an edge gateway, built by push. Phase 13 installs
 # octo-pod's published release, verified against this pin on the operator's
 # machine, with ops/ansible/octo-pod-deploy.yml: the package, then octo-pod's own
-# bootstrap, init, apply and verify.
+# bootstrap, init, apply and verify. Then the goatnet's pin moves to the next
+# release, and phase 13 updates the pod by push, keeping its identity.
 OCTO_POD_PIN="USAREUR-AF/octo-pod@octo-pod-v0.6.0@sha256:9a6db6919fad34486a6643066a30e26b487e7e4f9307ac6b62d61d7dcc86a538"
 OCTO_POD_DEB="octo-pod_0.6.0_all.deb"
+# The release the pod is updated to: its signed checksums file's digest.
+OCTO_POD_NEXT_PIN="USAREUR-AF/octo-pod@octo-pod-v0.6.1@sha256:391463346d3b33132af97e86c33a691b5fcaf9752abea349be84a8902ae22cfa"
+OCTO_POD_NEXT_DEB="octo-pod_0.6.1_all.deb"
 HOST_VARS="platform_family: host-class"
 [ "$VM_ARCH" != arm64 ] || HOST_VARS="platform_family: small-computer"
 # The pod's containers and their images.
@@ -40,6 +44,47 @@ pod_base() {
   vm_ssh 'sudo mkdir -p /etc/containers/registries.conf.d && printf "unqualified-search-registries = [\"docker.io\"]\n" | sudo tee /etc/containers/registries.conf.d/40-octo-pod-base.conf'
 }
 
+# The goatnet's pin moves to the next release, in a change to its own pins committed
+# to the run's source of record, as a person would make it; then phase 13 again.
+pod_update_join() {
+  python3 - "$CLONE" "$GROUP" "$OCTO_POD_PIN" "$OCTO_POD_NEXT_PIN" "$OCTO_POD_DEB" "$OCTO_POD_NEXT_DEB" <<'PY'
+import sys
+clone, group, old, new, old_deb, new_deb = sys.argv[1:7]
+for p in ("%s/ops/pins/fleet-pins.yaml" % clone, "%s/ops/ansible/group_vars/%s/pins.yml" % (clone, group)):
+    t = open(p).read()
+    assert old in t, p
+    open(p, "w").write(t.replace(old, new).replace(old_deb, new_deb))
+PY
+  git -C "$CLONE" add -A
+  git -C "$CLONE" -c user.name="vm harness" -c user.email=vm@localhost -c commit.gpgsign=false commit -q -m "vm harness: the pod moves to the next octo-pod release"
+  git -C "$CLONE" push -q origin HEAD:main
+  join_13
+}
+
+# doctor --target --live after the update, held strictly: it exits 1, the node's
+# automatic-updates row is ok, and the only row that is not ok is the encrypted root,
+# which doctor reads UNKNOWN from the checkout on a cloud image's machine (as for the
+# network tap), beside the end state it does not check. Any other FAIL or skip fails.
+pod_doctor_updated() {
+  local rc=0 out
+  out="$("${DOCTOR[@]}" --live 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  [ "$rc" = 1 ] || { echo "doctor exited $rc, not 1"; return 1; }
+  printf '%s\n' "$out" | python3 -c '
+import sys
+node = sys.argv[1]
+rows = [l for l in sys.stdin.read().splitlines() if l[:6] in ("ok    ", "FAIL  ", "skip  ", "warn  ", "WARN  ")]
+bad = [l for l in rows if not l.startswith("ok    ")]
+want_fail = [l for l in bad if l.startswith("FAIL  encryption ") and "UNKNOWN" in l]
+want_skip = [l for l in bad if l.startswith("skip  end state ")]
+ok_updates = [l for l in rows if l.startswith("ok    automatic security updates %s " % node)]
+other = [l for l in bad if l not in want_fail + want_skip]
+print("not ok: %d (encrypted root UNKNOWN %d, end state not checked %d, other %d); automatic updates ok: %d" % (len(bad), len(want_fail), len(want_skip), len(other), len(ok_updates)))
+for l in other: print("UNEXPECTED: " + l[:160])
+sys.exit(0 if len(want_fail) == 1 and len(ok_updates) == 1 and not other else 1)
+' "$NODE" && echo "only the encrypted root is not ok"
+}
+
 type_cases() {
   # On the published image as it is, octo-pod's apply cannot get that image: the play
   # fails, and removes the component's current link first, so verify reads no file.
@@ -56,4 +101,15 @@ type_cases() {
   step verify 0 "pod $NODE" -- vm_ssh 'sudo timeout 600 /opt/octo-pod/bin/octo-pod verify && sudo octo-pod status'
   # The type requires automatic security updates; on this machine they are not enabled.
   step doctor-live 1 "FAIL  automatic security updates $NODE" "not enabled: " "unattended-upgrades.service is masked" -- "${DOCTOR[@]}" --live
+  # Updated by push: the next release, verified on the operator's machine, installed
+  # over the pod by the same play; octo-pod turns automatic security updates back on
+  # after its bootstrap from 0.6.1 (its CHANGELOG, 0.6.1).
+  step phase-13-update 0 "release verified: $OCTO_POD_NEXT_DEB" "octo-pod | verify (octo-pod's own pass or fail)" "failed=0" "!fatal:" -- pod_update_join
+  # shellcheck disable=SC2016 # expanded on the VM
+  step updated 0 "$OCTO_POD_NEXT_PIN" "0.6.1" -- vm_ssh 'cat "$(dirname "$(readlink -e /opt/goat/releases/octo-pod/current)")/.ref"; echo; tail -1 /var/lib/goat/octo-pod/deploy-history.jsonl; dpkg-query --showformat "\${Version}\n" --show octo-pod'
+  step identity-kept-updated 0 -- vm_ssh 'sudo sh -euc "sha256sum --quiet -c /root/identity.sha256; find /etc/octo-pod -type f | sort | cmp - /root/identity.list"'
+  step verify-updated 0 "pod $NODE" -- vm_ssh 'sudo timeout 600 /opt/octo-pod/bin/octo-pod verify && sudo octo-pod status'
+  step doctor-live-updated 0 "ok    automatic security updates $NODE  enabled: unattended-upgrades is installed and enabled" "only the encrypted root is not ok" "!UNEXPECTED" -- pod_doctor_updated
+  step phase-13-updated-again 0 "failed=0" "!fatal:" -- join_13
+  step identity-kept-again 0 -- vm_ssh 'sudo sh -euc "sha256sum --quiet -c /root/identity.sha256; find /etc/octo-pod -type f | sort | cmp - /root/identity.list"'
 }
