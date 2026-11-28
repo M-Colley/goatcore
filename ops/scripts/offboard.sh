@@ -8,4 +8,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+# A change of role instead of a departure (ADR 1272 section 8).
+for arg in "$@"; do
+  if [ "$arg" = "--transition" ]; then
+    exec python3 "$SCRIPT_DIR/offboard_transition.py" "$@"
+  fi
+done
 exec python3 "$SCRIPT_DIR/offboard_driver.py" "$@"

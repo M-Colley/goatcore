@@ -9,3 +9,8 @@
   run python3 ops/offboard/test_plugins.py
   [ "$status" -eq 0 ]
 }
+
+@test "a change of role instead of a departure demotes, reads back and records" {
+  run python3 ops/scripts/test_offboard_transition.py
+  [ "$status" -eq 0 ]
+}

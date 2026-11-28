@@ -127,13 +127,19 @@ def write(path: Path, value: dict) -> None:
             pass
 
 
-def records(directory: Path, handle: str | None = None) -> list[tuple[Path, dict]]:
-    """Every record, oldest effective date first; one person's when named."""
+def records(directory: Path, handle: str | None = None,
+            kind: str | None = "departure") -> list[tuple[Path, dict]]:
+    """Every record, oldest effective date first; one person's when named.
+    Departures only unless another kind is asked for: a transition record
+    (ADR 1272 section 8) shares the directory and is never continued as a
+    departure."""
     if not directory.is_dir():
         return []
     found = []
     for path in sorted(directory.glob("*.yml")):
         value = read(path)
+        if kind is not None and value.get("kind", "departure") != kind:
+            continue
         if handle is None or value.get("handle") == handle:
             found.append((path, value))
     found.sort(key=lambda item: (str(item[1].get("effective", "")), item[0].name))

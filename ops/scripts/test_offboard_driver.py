@@ -1342,7 +1342,7 @@ elif name == "goat":
         print("router refused the certificate: unknown issuer", file=sys.stderr)
         sys.exit(1)
     if "status" in args:
-        platform_after = (root / "platform-mutated").exists()
+        platform_after = (root / "platform-mutated").exists() and mode != "admin-survives"
         onboard_after = (root / "onboard-mutated").exists()
         after = platform_after and onboard_after
         if after and mode == "unreadable":
@@ -1350,7 +1350,7 @@ elif name == "goat":
             sys.exit(1)
         peer_ids = ["peer-1"] if not onboard_after or mode == "lingering" else []
         print(json.dumps({
-          "ory": "inactive []" if onboard_after else "active [PLATFORM-ADMIN]",
+          "ory": "inactive []" if onboard_after else ("active []" if platform_after else "active [PLATFORM-ADMIN]"),
           "ory_status": {"read_ok": True, "identity_present": True,
                          "state": "inactive" if onboard_after else "active",
                          "session_count": 0 if onboard_after else 1, "errors": []},
