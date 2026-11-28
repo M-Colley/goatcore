@@ -66,7 +66,11 @@ NOT_OURS = {
 
 # Directories with no bearing on standing an environment up.
 SKIP_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build",
-             ".claude", "testdata", "fixtures", "fixture-e2e", "tests", "archived"}
+             ".claude", "testdata", "fixtures", "fixture-e2e", "tests", "archived",
+             # A frozen copy of another tree (a byte-for-byte record kept beside
+             # the tree it was taken from) reads nothing here: counting it lists
+             # every variable twice, and only where the copy has been unpacked.
+             "frozen"}
 
 PATTERNS = [
     # (compiled regex, capture group index, source label)
