@@ -119,6 +119,12 @@ pub struct PubArgs {
     /// spiffe://<trust-domain>/grant-keyd.
     #[arg(long)]
     pub key_service_id: Option<String>,
+    /// Sign the sample with this profile's leaf key: device-signed provenance
+    /// in the sample attachment (ADR 1251). The key must be under your own
+    /// slot. Your certificate is published once on `<anchor>/_goat/prov/cert`
+    /// so subscribers can verify (`goat sub --provenance`).
+    #[arg(long)]
+    pub sign: bool,
 }
 
 #[derive(Args, Debug)]
@@ -190,6 +196,13 @@ pub struct SubArgs {
     /// resolver exists for). `goat demo` sets this for its generated key.
     #[arg(long)]
     pub literal: bool,
+    /// Show each sample's provenance grade and verify its signature (ADR
+    /// 1251): device-signed, adapter-attested, pod-vouched only, unsigned, or
+    /// INVALID with the reason. Signer certificates are fetched from
+    /// `<anchor>/_goat/prov/cert` once and cached; they must chain to this
+    /// profile's goatnet CA.
+    #[arg(long, conflicts_with_all = ["open", "tui", "since"])]
+    pub provenance: bool,
 }
 
 /// The one place `goat sub` turns the operator's pattern into the key it
@@ -245,6 +258,14 @@ pub async fn run_pub(ctx: &super::Ctx, mut args: PubArgs) -> anyhow::Result<()> 
         eprintln!("sealed: payload encrypted to the granted audience for release-set {}", me.anchor);
     }
 
+    // --sign: device-signed provenance over the bytes that go on the wire
+    // (after sealing), carried in the sample attachment (ADR 1251 §7.2).
+    let attachment = if args.sign {
+        Some(super::provenance::sign_for_pub(&ctx.profile, &session, &args.key, &payload).await?)
+    } else {
+        None
+    };
+
     // --volatile-stream sets DROP congestion control so a high-rate firehose
     // never back-pressures the session; default is Zenoh's normal handling.
     let publisher = {
@@ -275,6 +296,9 @@ pub async fn run_pub(ctx: &super::Ctx, mut args: PubArgs) -> anyhow::Result<()> 
     let mut put = publisher.put(payload);
     if let Some(enc) = args.encoding.as_deref() {
         put = put.encoding(goat_encoding(enc));
+    }
+    if let Some(att) = attachment {
+        put = put.attachment(att);
     }
     put.await
         .map_err(|e| anyhow::anyhow!("put on `{}`: {e}", args.key))?;
@@ -510,11 +534,17 @@ pub async fn run_sub(ctx: &super::Ctx, args: SubArgs) -> anyhow::Result<()> {
         deadline_after,
         count_asked: args.count.is_some(),
     };
+    let provenance = if args.provenance {
+        Some(super::provenance::verifier_for(&ctx.profile, &session)?)
+    } else {
+        None
+    };
     let mut sink = SampleSink::Lines {
         reg: &reg,
         uuid: ctx.uuid,
         keys_only: args.keys_only,
         decoder: &mut decoder,
+        provenance,
     };
     let run = run_tail(&session, subscriber.handler(), &tail, &mut sink, 0).await;
     let _ = session.close().await;
@@ -587,6 +617,8 @@ enum SampleSink<'a> {
         uuid: bool,
         keys_only: bool,
         decoder: &'a mut Option<super::decode::DecodeCache>,
+        /// `--provenance`: grade and verify each sample.
+        provenance: Option<goat_provenance::Verifier>,
     },
     Opened {
         reg: &'a panoscope_core::alias::AliasRegistry,
@@ -599,17 +631,22 @@ impl SampleSink<'_> {
     async fn emit(&mut self, sample: &zenoh::sample::Sample) {
         let key = sample.key_expr().as_str().to_string();
         match self {
-            SampleSink::Lines { reg, uuid, keys_only, decoder } => {
+            SampleSink::Lines { reg, uuid, keys_only, decoder, provenance } => {
                 // Render the (canonical) incoming key back to its alias for
                 // display; decoding still keys on the canonical `key`.
                 // Volatile-aware so a `volatile/<uuid>/...` sample renders the
                 // peer, not the literal.
-                let shown_key = crate::alias::display_key_volatile_aware(reg, *uuid, &key);
+                let mut shown_key = crate::alias::display_key_volatile_aware(reg, *uuid, &key);
+                let payload = sample.payload().to_bytes();
+                if let Some(v) = provenance.as_mut() {
+                    let att = sample.attachment().map(|a| a.to_bytes().to_vec());
+                    let grade = v.grade(&key, &payload, att.as_deref()).await;
+                    shown_key = super::provenance::with_grade(&shown_key, &grade);
+                }
                 if *keys_only {
                     println!("{shown_key}");
                     return;
                 }
-                let payload = sample.payload().to_bytes();
                 match decoder.as_mut() {
                     Some(dec) => {
                         let decoded = dec.decode(&key, &payload).await;
@@ -1613,6 +1650,7 @@ mod tests {
             trust_domain: None,
             key_service_id: None,
             literal: false,
+            provenance: false,
         };
         assert_eq!(zero.count, Some(0));
         assert_eq!(sub_limit(zero.count), 0, "a zero bound would satisfy instantly");
@@ -1637,6 +1675,7 @@ mod tests {
             trust_domain: None,
             key_service_id: None,
             literal: true,
+            provenance: false,
         };
         assert_eq!(self_cmd_of(&args), "goat sub --literal 'ops/mesh/health/**'");
         args.literal = false;

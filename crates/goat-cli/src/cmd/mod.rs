@@ -45,6 +45,7 @@ pub mod plugin;
 pub mod pod;
 pub mod presence;
 pub mod profile;
+pub mod provenance;
 pub mod pubsub;
 pub mod replay;
 pub mod schema;

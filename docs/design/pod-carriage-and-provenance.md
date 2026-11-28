@@ -101,7 +101,7 @@ only those two prefixes.
 | Piece | Where | Status |
 |---|---|---|
 | Format, canonical JSON, sign and verify, certificate publication and fetch, chain check, cache | `ops/provenance/goat-provenance` | Built |
-| `goat pub --sign` (device-signed), `goat sub --provenance` (grade and verify each sample) | `crates/goat-cli` | CLI verification: built, held until crates/Cargo.lock can change |
+| `goat pub --sign` (device-signed), `goat sub --provenance` (grade and verify each sample) | `crates/goat-cli` | Built |
 | ASTERIX ingress adapter | `ops/provenance/goat-ingress`, operator page [`ingress-adapter.md`](../operations/ingress-adapter.md) | Built |
 | Keyless-source enrollment (`keyless: true`, `adapters`, `receive`) | portal, §7.3, §7.5 | Built |
 | CoT adapter | — | Not built |
@@ -461,7 +461,7 @@ without adapters and adapters or receive on an entry that is not keyless. Single
 | 0 | Guidance: no hand-edited pod ACL entries; interim key convention `<pod-slot>/routed/<source-slot>/…`, documented as unverified | Can do now |
 | 1 | Measure: duplicate delivery over two live paths, signature overhead per sample (ACL reload is settled: restart, F-156) | Measured 2026-11-19 (§6) |
 | 2 | Carriage rules and pod ACL rendering, reads included; bundle router hints; rules in the bulk enrollment file | Portal built: rule storage (registry migration 3), consent, expiry, reactivation, opt-out, the signed generation, keyless sources and `keyless`/`adapters`/`receive`/`pods` in single and bulk machine enrollment. Pod rendering built (`ops/goat-pod-api`: pull, verify, render, apply with rollback; tested against zenohd 1.9.0 in zagros-moon-pod `tests/pod-carriage-local.sh`). `goat carriage` verbs and the enrollment fields (single and bulk) built in the CLI. Bundle router hints not built |
-| 3 | Provenance: attachment signature, grades, keyless sources, ASTERIX ingress adapter, verification in the CLI | Built: signature, grades, ASTERIX adapter (§3 "What is built"). CLI verification: built, held until crates/Cargo.lock can change. Keyless-source enrollment built in the portal (phase 2) |
+| 3 | Provenance: attachment signature, grades, keyless sources, ASTERIX ingress adapter, verification in the CLI | Built: signature, grades, ASTERIX adapter (§3 "What is built"). CLI verification: built. Keyless-source enrollment built in the portal (phase 2) |
 | 4 | Core ACL rendering, carriage health, drift check | Built: `carry-<anchor>` subjects in the slot fragment bound to `slot-w-<anchor>` (`zenoh_carriage_core_enabled`, off by default), drift check, pod carriage health in the portal. Proved by `tests/carriage-core-check.py` (the router's decision rules, no live zenohd); not yet proved against a live zenohd |
 | 5 | Local authority: pod API and ledger, `goat pod`, ratification, then Gatepost | Portal built: ledger ingest, pending list, ratify and lapse, revocations win. Fieldkit Gatepost (against a mock pod) and the portal ratification page built ([`fieldkit-and-bleating-edge.md`](fieldkit-and-bleating-edge.md)). Pod API and ledger built (`ops/goat-pod-api`; serves Gatepost at `/`). `goat pod` and `goat carriage pending\|ratify\|lapse` built in the CLI |
 | 6 | Move existing devices: route-only updates, enrollment of identity-less sources, retirement of interim `routed/` prefixes | Designed; per pod, after phase 2 |

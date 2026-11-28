@@ -96,7 +96,6 @@ WantedBy=multi-user.target
 goat sub '00112233445566778899aabbccddeeff/stream/asterix/**' --provenance --count 5
 ```
 
-(`--provenance` is built and held until crates/Cargo.lock can change; until then the `Verifier` in
-`ops/provenance/goat-provenance` is the way to grade samples.) Each line reads `<key> [adapter-attested by <adapter-cn> (udp port 30048 from 192.0.2.10:5000)] <payload>`. `INVALID`
+Each line reads `<key> [adapter-attested by <adapter-cn> (udp port 30048 from 192.0.2.10:5000)] <payload>`. `INVALID`
 with a reason means the signature, digest, key or certificate did not check out; `INVALID: no signer certificate on <adapter-slot>/_goat/prov/cert`
 means the adapter's certificate is not readable there.

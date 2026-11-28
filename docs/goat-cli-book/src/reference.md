@@ -1724,6 +1724,7 @@ Publish a payload to a topic key.
 | `--key-service-bundle <KEY_SERVICE_BUNDLE>` | (with --sealed/--open) The key service's SPIRE trust bundle PEM — the root grant-keyd's bundle-signing SVID chains to. Fail-closed: an unverifiable signer is refused |  |
 | `--trust-domain <TRUST_DOMAIN>` | (with --sealed/--open) The goatnet's SPIFFE trust domain (e.g. zagros.zagros.example) |  |
 | `--key-service-id <KEY_SERVICE_ID>` | (with --sealed/--open) The key service's SPIFFE id. Defaults to spiffe://<trust-domain>/grant-keyd |  |
+| `--sign` | Sign the sample with this profile's leaf key: device-signed provenance in the sample attachment (ADR 1251). The key must be under your own slot. Your certificate is published once on `<anchor>/_goat/prov/cert` so subscribers can verify (`goat sub --provenance`) |  |
 
 ## `goat sub`
 
@@ -1752,6 +1753,7 @@ Subscribe to a topic key expression.
 | `--trust-domain <TRUST_DOMAIN>` | (with --open) The goatnet's SPIFFE trust domain |  |
 | `--key-service-id <KEY_SERVICE_ID>` | (with --open) The key service's SPIFFE id (default spiffe://<td>/grant-keyd) |  |
 | `--literal` | Subscribe on the key exactly as written — skip slot-alias resolution of the leading segment. For a namespace that is not a slot anchor on a slot-pool goatnet: a seeded per-vendor prefix such as `airdefenders/` (seeded beside the slot pool), where the resolver would refuse the segment as an unknown alias. Read-only, so a typo costs an empty tail, never a phantom write prefix (the F-177 case the fail-closed resolver exists for). `goat demo` sets this for its generated key |  |
+| `--provenance` | Show each sample's provenance grade and verify its signature (ADR 1251): device-signed, adapter-attested, pod-vouched only, unsigned, or INVALID with the reason. Signer certificates are fetched from `<anchor>/_goat/prov/cert` once and cached; they must chain to this profile's goatnet CA |  |
 
 ## `goat inspect`
 

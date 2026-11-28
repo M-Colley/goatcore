@@ -1719,6 +1719,7 @@ dependencies = [
  "goat-errors",
  "goat-federation",
  "goat-fun",
+ "goat-provenance",
  "goat-selfupdate",
  "grant-crypto",
  "grant-keyd",
@@ -1792,6 +1793,23 @@ name = "goat-fun"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+]
+
+[[package]]
+name = "goat-provenance"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "grant-crypto",
+ "p256",
+ "pem",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "x509-parser 0.16.0",
+ "zenoh",
 ]
 
 [[package]]

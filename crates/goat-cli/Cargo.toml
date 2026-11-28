@@ -30,6 +30,8 @@ goat-selfupdate = { path = "../goat-selfupdate" }
 # extra transport tree.
 grant-crypto = { path = "../../ops/grant-crypto/sdk/core" }
 grant-keyd = { path = "../../ops/grant-crypto/keyd", default-features = false }
+# Per-sample provenance (ADR 1251): `goat pub --sign`, `goat sub --provenance`.
+goat-provenance = { path = "../../ops/provenance/goat-provenance" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util", "process", "net"] }

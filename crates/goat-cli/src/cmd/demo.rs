@@ -133,6 +133,7 @@ async fn run_demo(ctx: &super::Ctx, name: &str, args: DemoArgs) -> anyhow::Resul
         // is a seeded vendor prefix, not a slot alias — on a slot-pool
         // goatnet the resolver would refuse it.
         literal: true,
+        provenance: false,
     };
     super::pubsub::run_sub(ctx, sub_args).await
 }
