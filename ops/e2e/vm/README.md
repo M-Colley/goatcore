@@ -76,7 +76,9 @@ with its group under `[mgmt_hosts:children]` and no mesh line before phase 12 wr
 it; the goatnet's mesh DNS zone (two services in the founder's `isitup_services`,
 then `ops/dns/generate-mesh-hosts.py --init`); the site's group_vars, copied from the
 founder's with the joining site's own facts (join-node reads a site's facts from the
-top level of its `vars.yml`), signing in at the founder's public `oauth2.` name with
+top level of its `vars.yml`), binding on the node's own LAN address (`lan_bind_ip` and
+`zenoh_listen_host_override`, which a goatlite's copied values set to the founder's
+box), signing in at the founder's public `oauth2.` name with
 the goatnet's CA in `netbird_mgmt_trust_certs`; and its certificate manifest under the
 goatnet's CA. For the founder it declares where machines enrol and the client they
 enrol with. For both, it declares the replication that join-node phase 13 wires, as a goatlite's

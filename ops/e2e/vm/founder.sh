@@ -240,6 +240,10 @@ site_id: $JSITE
 site_id_upper: $JUP
 site_dns_zone: $zone
 mesh_ip_a: TBD_${JUP}_MESH_IP_A
+# The node's own LAN address for what binds on it: the router's listener and the
+# LAN resolver. goatlite_host stays the founder's goatlite (resolver, STUN, registry).
+lan_bind_ip: $NODE_ADDR
+zenoh_listen_host_override: $NODE_ADDR
 has_breakglass_node: false
 breakglass_absent_reason: the lab's operator machine sits on the same segment
 has_network_jump_node: false
@@ -282,7 +286,7 @@ for line in open(src).read().split("\n"):
         kept.append(line)
 open(out, "w").write("\n".join(kept).rstrip("\n") + "\n\n# The joining site: what it says differently from the founder this was copied from.\n" + add)
 PY
-    DECLS+=("the site's group_vars: the founder's, with the joining site's own facts (founder, site, sign-in at the founder's public address, the goatnet's CA for management, signal federation off with its reason)")
+    DECLS+=("the site's group_vars: the founder's, with the joining site's own facts (founder, site, the node's own address for its binds, sign-in at the founder's public address, the goatnet's CA for management, signal federation off with its reason)")
     # Replication with the joining site, which a goatlite does not run: what growth
     # changes in the founder's group_vars first (docs/design/goatlite-growth.md §5).
     # Written after the copy above: a copied file sorts after the site's vars.yml and
