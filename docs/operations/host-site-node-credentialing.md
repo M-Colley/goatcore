@@ -25,7 +25,7 @@ a node that looks healthy and cannot participate:
 
 | Class | Behaviour if wrong | Examples |
 |---|---|---|
-| **Cluster-shared — copy** | generate a fresh value and the node silently fails to join: Spock will not replicate, NetBird cannot decrypt existing rows, Ory issues tokens the other nodes reject | `ZAGROS_NB_ENCKEY`, `ZAGROS_REPLICATOR_PASS`, `ZAGROS_RELAY_SECRET`, `ZAGROS_ORY_SHARED_NID`, `ZAGROS_KRATOS_CIPHER`, `ZAGROS_HYDRA_SYSTEM` |
+| **Cluster-shared — copy** | generate a fresh value and the node silently fails to join: Spock will not replicate, NetBird cannot decrypt existing rows, Ory issues tokens the other nodes reject | `ZAGROS_NB_ENCKEY`, `ZAGROS_REPLICATOR_PASS`, `ZAGROS_RELAY_SECRET`, `ZAGROS_RELAY_METRICS_BEARER_TOKEN` (the relays' bearer for the goatnet's one relay-health box: a fresh value and the relays' metrics are refused), `ZAGROS_ORY_SHARED_NID`, `ZAGROS_KRATOS_CIPHER`, `ZAGROS_HYDRA_SYSTEM` |
 | **Per-node — generate** | copy a value and two nodes share a credential; a compromise or rotation on one forces the other | `*_PG_PASS`, `*_BKP_KEY` |
 
 `newsite-secrets.sh` generates values for a **new fabric**. Its own header

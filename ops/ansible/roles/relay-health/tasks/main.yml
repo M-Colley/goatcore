@@ -82,6 +82,15 @@
     # the play, so a publisher change (e.g. a new extra target) reaches a
     # sunset Thor. The peer-name resolver and the zenoh probe are re-rendered
     # below for the same reason.
+    # A host declared with the dashboard off from its first deploy has never
+    # run the enabled path, so the directory the feeders below install into
+    # does not exist yet.
+    - name: relay-health | sunset — the feeders' directory exists on a host that never served
+      ansible.builtin.file:
+        path: "{{ relay_health_dir }}"
+        state: directory
+        mode: "0755"
+
     - name: relay-health | sunset — keep the cloud-feeder allowlist publisher current
       ansible.builtin.include_tasks: allowlist-publisher.yml
 

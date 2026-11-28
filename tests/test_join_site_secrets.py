@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARED = ["HYDRA_SYSTEM", "KRATOS_CIPHER", "NB_ENCKEY", "ORY_SHARED_NID", "RELAY_SECRET", "REPLICATOR_PASS"]
+SHARED = ["HYDRA_SYSTEM", "KRATOS_CIPHER", "NB_ENCKEY", "ORY_SHARED_NID", "RELAY_METRICS_BEARER_TOKEN", "RELAY_SECRET", "REPLICATOR_PASS"]
 FOUNDER = {x: f"founder-value-{x.lower()}-0123456789abcdef" for x in SHARED}
 SCRIPTS = ("newsite-secrets.sh", "newsite-secret-store.py", "join-site-secrets.py", "with-secrets")
 
@@ -197,7 +197,7 @@ class EnvStore(unittest.TestCase):
 
 
 class TheSharedClass(unittest.TestCase):
-    def test_the_spec_marks_the_six_names_the_credentialing_page_lists(self):
+    def test_the_spec_marks_the_names_the_credentialing_page_lists(self):
         out = subprocess.run(["bash", str(ROOT / "ops/scripts/newsite-secrets.sh"), "zagros-b", "--cluster-json"],
                              capture_output=True, text=True, env={"PATH": os.environ["PATH"], "GOAT_SECRET_STORE": "custom"})
         self.assertEqual(out.returncode, 0, out.stderr)

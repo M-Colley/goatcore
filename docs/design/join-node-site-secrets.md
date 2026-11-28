@@ -24,12 +24,13 @@ The class of each name has one home: a fourth field on each line of `newsite-sec
 | `NB_ENCKEY` | cluster | NetBird's `DataStoreEncryptionKey`; the replicated NetBird rows are encrypted with it. It has no rotation path. |
 | `REPLICATOR_PASS` | cluster | the Spock and streaming replicator role that both sides connect as |
 | `RELAY_SECRET` | cluster | NetBird relay authentication, shared by the goatnet's relays and every site's management |
+| `RELAY_METRICS_BEARER_TOKEN` | cluster | the bearer the goatnet's relays present to its one relay-health box (ADR 1058); a goatnet has one box, so every site holds the same value |
 | `ORY_SHARED_NID` | cluster | Ory's network id, stored in every replicated Kratos and Hydra row |
 | `KRATOS_CIPHER` | cluster | encrypts Kratos data in the replicated database |
 | `HYDRA_SYSTEM` | cluster | encrypts Hydra data in the replicated database |
 | every other name in the `SPEC` | site | Postgres superuser, pgBackRest cipher, service database roles, cookie and CSRF secrets, MinIO, the per-surface client secrets |
 
-The six cluster names are the ones [host-site-node-credentialing.md](../operations/host-site-node-credentialing.md) §1 already lists. Cookie secrets (`KRATOS_COOKIE`, `HYDRA_COOKIE`, `UI_COOKIE_SECRET`, `UI_CSRF_SECRET`) stay per site, because each site serves its identity pages under its own names (`oauth2.<site_id>.<zone>`), so a cookie never crosses sites. The admin surfaces' OAuth2 client secrets stay per site and are not used at a joiner until gate rows I1 and I4 turn those surfaces on there; when they are, that change decides their class.
+The seven cluster names are the ones [host-site-node-credentialing.md](../operations/host-site-node-credentialing.md) §1 already lists. Cookie secrets (`KRATOS_COOKIE`, `HYDRA_COOKIE`, `UI_COOKIE_SECRET`, `UI_CSRF_SECRET`) stay per site, because each site serves its identity pages under its own names (`oauth2.<site_id>.<zone>`), so a cookie never crosses sites. The admin surfaces' OAuth2 client secrets stay per site and are not used at a joiner until gate rows I1 and I4 turn those surfaces on there; when they are, that change decides their class.
 
 ## 3. The step
 
@@ -74,12 +75,12 @@ At a joiner, the input listing (`inputs/joinnode.rs`) says of `<SITE>_NB_ENCKEY`
 
 ## 5. The policy question this leaves
 
-In a references store, the joiner's deploy identity must be able to read the founder's entries for the six cluster names. With 1Password this is the same vault. With OpenBao each site's values sit in their own partition (`goat/goat-site-services/goat-site-<site-id>-services`), so the identity that deploys the joiner needs read access to six paths in the founder's partition. That is an access grant, which belongs to the operator, not to this design. Without it, step 1 still writes the reference and step 3 refuses with the first refusal above.
+In a references store, the joiner's deploy identity must be able to read the founder's entries for the seven cluster names. With 1Password this is the same vault. With OpenBao each site's values sit in their own partition (`goat/goat-site-services/goat-site-<site-id>-services`), so the identity that deploys the joiner needs read access to six paths in the founder's partition. That is an access grant, which belongs to the operator, not to this design. Without it, step 1 still writes the reference and step 3 refuses with the first refusal above.
 
 ## 6. Tests and the gate
 
-- Unit tests of the step against an `env-file` store and a `custom` store fixture: a joiner with no values gets the six references (or values) and its own fresh ones; a second run changes nothing; a founder value missing is the first refusal, and nothing is written; a joiner value that differs is the second refusal, and nothing is written; no value appears in the plan, the output or the step's command line.
-- A test holds the `SPEC`'s `cluster` names to the six in §2 and to [host-site-node-credentialing.md](../operations/host-site-node-credentialing.md) §1.
+- Unit tests of the step against an `env-file` store and a `custom` store fixture: a joiner with no values gets the seven references (or values) and its own fresh ones; a second run changes nothing; a founder value missing is the first refusal, and nothing is written; a joiner value that differs is the second refusal, and nothing is written; no value appears in the plan, the output or the step's command line.
+- A test holds the `SPEC`'s `cluster` names to the seven in §2 and to [host-site-node-credentialing.md](../operations/host-site-node-credentialing.md) §1.
 - The two-site join of gate row I3 (the federation end-to-end unit that stands up a founder and a single-host joiner) runs the step with an `env-file` store. Its measure is that Spock replicates, NetBird decrypts its replicated rows at the joiner, and Kratos and Hydra serve at the joiner.
 
 ## 7. Not covered

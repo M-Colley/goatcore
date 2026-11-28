@@ -25,6 +25,7 @@ ${S}_NB_ENCKEY|b64_32|netbird mgmt datastore key (Class-B: per-fabric)|cluster
 ${S}_BKP_KEY|b64_36|pgBackRest cipher pass
 ${S}_REPLICATOR_PASS|hex32|Spock/streaming replicator (Class-B: per-cluster)|cluster
 ${S}_RELAY_SECRET|b64_32|relay auth secret|cluster
+${S}_RELAY_METRICS_BEARER_TOKEN|hex32|the relays' bearer for the goatnet's relay-health box (metrics ingest, ADR 1058)|cluster
 ${S}_SLOT_POOL_SALT|hex48|zenoh per-uuid slot pool salt (ADR 1025)
 ${S}_PORTAL_OPERATOR_API_KEY|b64_32|legacy portal service bearer
 ${S}_PORTAL_OPERATOR_API_KEYS|pair:|optional named bootstrap pair; requires --bootstrap-operator
