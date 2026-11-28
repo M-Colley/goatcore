@@ -1078,11 +1078,21 @@
   # successful deploy 2026-05-15. Bind is on the host-side mesh IP
   # (goat_zenoh_rest_host); the host's 127.0.0.1:8000 has no
   # listener because the docker-compose port-map narrows to the mesh IP.
+  #
+  # The router is up when /@/local/router answers, the path the acceptance
+  # row zenoh-router-answers reads. /@/local/router/config answers for the
+  # first seconds after a start and then nothing until the storage manager
+  # has spawned every storage: about a thousand slot storages at a joining
+  # site take 45-60 s, so a wait on /config passed while the router was
+  # still loading and the next phase found it silent. /@/local/router does
+  # not answer until the plugins have loaded. Each try is bounded (timeout)
+  # and the tries cover several minutes, for a slow machine.
   ansible.builtin.uri:
-    url: "http://{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}/@/local/router/config"
+    url: "http://{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}/@/local/router"
     status_code: [200]
+    timeout: 10
   register: goat_zenoh_health
-  retries: 20
+  retries: 60
   delay: 3
   until: goat_zenoh_health.status == 200
 

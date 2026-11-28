@@ -105,6 +105,8 @@ Two Ansible roles can start a `zenohd`. Only one deploys a goatnet's router:
 
 **Redeploy hazard.** Re-running `zenoh-deploy.yml` re-renders `config.json5`. On a goatnet whose live ACL is hybrid (an Ansible seed plus runtime rules appended by the portal), a full re-render would drop the runtime rules; the role's pre-flight fails closed on that case (`roles/goat-zenoh/tasks/acl-migrate.yml`), and an image-only bump is the surgical path.
 
+**Started means loaded (built).** After `docker compose up`, the role waits until the router's REST plugin answers `/@/local/router`, the path the acceptance row `zenoh-router-answers` reads, with each try bounded and the tries covering several minutes. It does not wait on `/@/local/router/config`: that path answers for the first seconds after a start and then nothing until the storage manager has spawned every storage, about 45-60 s for the thousand slot storages of a joining site's first router. A wait on it passed while the router was still loading, and the next phase found the router silent. The container's healthcheck still reads `/config`, so `healthy` can precede loaded.
+
 ### Repository disposition — substrate in core, payload out of tree
 
 The fabric substrate lives in goatcore ([ADR 1005](../adr/1005-monorepo-separation-map.md)): it is glued to mesh identity, the management-host stack, the Ansible role tree and the same failure domain.
