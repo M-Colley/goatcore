@@ -18,6 +18,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import offboard_accounts
+import offboard_console
 import offboard_departure
 import offboard_subject
 
@@ -1366,6 +1367,74 @@ def declared_goatnets(repo):
     return [row["id"] for row in rows]
 
 
+def handle_of(value: str) -> str:
+    """A console records who asked as a login; the record names them by handle."""
+    candidate = (value or "").split("@", 1)[0].strip().lower()
+    return candidate if offboard_departure.HANDLE.fullmatch(candidate) else ""
+
+
+def read_console_departures(args) -> None:
+    """The finish step (ADR 1272 section 6) reads the departure each goatnet's
+    console recorded at the click: the reason, its text, the day and who asked.
+    A value given on the command line wins. With no departure on any console
+    and no --reason, the finish is refused: it completes a departure, it does
+    not start one."""
+    args.console_departures, problems = {}, []
+    for goatnet in args.goatnets:
+        try:
+            rows = offboard_console.departures(goatnet, args.subject)
+        except offboard_console.ConsoleError as exc:
+            problems.append(str(exc))
+            continue
+        if rows:
+            args.console_departures[goatnet] = rows[0]
+    for problem in problems:
+        print(f"    console: {problem}", file=sys.stderr)
+    first = next(iter(args.console_departures.values()), None)
+    if first is None:
+        if not args.reason:
+            raise offboard_departure.Refusal(
+                f"--finish: no departure for {args.subject} on the console of "
+                f"{', '.join(args.goatnets)}" + (f" ({'; '.join(problems)})" if problems else "")
+                + "; offboard the person from the id console first, or pass --reason "
+                "and --confirmed-by")
+        return
+    args.reason = args.reason or first.get("reason_class") or ""
+    if not args.reason_text and args.reason == first.get("reason_class"):
+        args.reason_text = first.get("reason_text") or ""
+    if args.effective is None and first.get("effective"):
+        args.effective = first["effective"]
+    if not args.confirmed_by:
+        args.confirmed_by = handle_of(first.get("requested_by", ""))
+    print(f"    departure from the console of {', '.join(args.console_departures)}: "
+          f"reason {args.reason or 'not recorded'}, effective {args.effective or 'not recorded'}, "
+          f"asked by {first.get('requested_by') or 'not recorded'}")
+
+
+def report_finish(args, driver) -> None:
+    """Write the finish step's outcome onto each console that holds the
+    departure. A report that cannot be written is printed, never silent."""
+    rows = driver.table_rows()
+    checked = [row for row in rows if row.get("verified") is not None]
+    verified = sum(1 for row in checked if row.get("verified") is True)
+    summary = f"{verified} of {len(checked)} places read back"
+    open_rows = [row["what"] for row in rows if row.get("verified") is None]
+    if open_rows:
+        summary += "; by hand: " + ", ".join(open_rows)
+    if driver.errors:
+        summary += "; " + driver.scrub(driver.errors[0])
+    outcome = driver.receipt.get("outcome", "failed")
+    if outcome not in ("success", "failed", "incomplete"):
+        outcome = "failed"
+    print("\n==> console")
+    for goatnet, row in getattr(args, "console_departures", {}).items():
+        try:
+            offboard_console.report(goatnet, str(row.get("id", "")), outcome, summary)
+            print(f"    {goatnet}: finish step recorded ({outcome})")
+        except offboard_console.ConsoleError as exc:
+            print(f"    {goatnet}: COULD NOT RECORD the finish step: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     repo_proc = run(["git", "rev-parse", "--show-toplevel"])
     if repo_proc.returncode:
@@ -1446,6 +1515,11 @@ what it does NOT do (ADR 1187 section 7):
                         help=("write this run into the open departure record of HANDLE, the "
                               "same person's other handle; this run's handle is listed under "
                               "other_handles (one record per person)"))
+    parser.add_argument("--finish", action="store_true",
+                        help=("complete a departure the id console started (ADR 1272 section 6): "
+                              "takes the reason and day from the console, runs every plane with "
+                              "--apply, and records the outcome on the console. Without --goatnet, "
+                              "every declared goatnet that holds a manifest for the handle"))
     parser.add_argument("--yes", action="store_true",
                         help="remove without the typed confirmation")
     parser.add_argument("--departure-dir", type=Path, default=None,
@@ -1474,6 +1548,11 @@ what it does NOT do (ADR 1187 section 7):
                               "$GOAT_PROFILE_DIR/offboard/<subject>-<stamp>.json, or "
                               "~/.goat/offboard/<subject>-<stamp>.json)"))
     args = parser.parse_args()
+    if args.finish:
+        args.apply = True
+        if not args.goatnets and not args.all_goatnets:
+            args.goatnets = [goatnet for goatnet in declared_goatnets(repo)
+                             if (repo / "ops/operators" / goatnet / f"{args.subject}.yml").is_file()]
     if args.all_goatnets:
         args.goatnets = declared_goatnets(repo)
     args.goatnets = list(dict.fromkeys(args.goatnets))
@@ -1492,6 +1571,8 @@ what it does NOT do (ADR 1187 section 7):
     args.github_source = "unresolved"
     args.departure_dir = args.departure_dir or repo / offboard_departure.DIRECTORY
     try:
+        if args.finish:
+            read_console_departures(args)
         if args.apply or args.reason:
             offboard_departure.check_reason(args.reason, args.reason_text)
         if args.apply:
@@ -1585,7 +1666,10 @@ what it does NOT do (ADR 1187 section 7):
         code = driver.execute(subjects)
     except Exception as exc:
         driver.fail(f"unexpected driver failure: {exc}")
-    return driver.finish(code)
+    result = driver.finish(code)
+    if args.finish:
+        report_finish(args, driver)
+    return result
 
 
 if __name__ == "__main__":

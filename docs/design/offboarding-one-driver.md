@@ -156,12 +156,32 @@ recorded reason. `GET /departures` (admins) lists every person whose cut was
 queued, is running, finished or failed: handle, reason, day, state, who asked,
 and a link to `/offboard-verify`. It shows no login email.
 
-**Designed, not built.** The runner executing the full driver (every plane of
-this document and every declared account) and writing one row per plane back;
-the console queuing the same departure on every declared goatnet; by-hand rows
-closed in the console. Until then the console's cut reaches the NetBird
-devices and setup keys, the fabric slot, the Ory login and the operator keys;
-run `ops/scripts/offboard.sh` for the other planes.
+**The split executor (ADR 1272 §6, built).** A departure has two steps, and
+`/departures` shows both.
+
+| Step | Who runs it | What it removes | Credentials |
+|---|---|---|---|
+| The cut | the goatnet's runner, at the click | NetBird devices, setup keys and user, the fabric slot, the Ory login and sessions, operator keys (`goat admin onboard --revoke --native`) | that goatnet's own, already on its runner |
+| The finish | an admin, once, on their own computer: `ops/scripts/offboard.sh <handle> --finish` | every plane of this document on every goatnet that holds the person's manifest (re-reading what the cut removed), host SSH keys, both directories, the password manager, the secrets store, GitHub, and every declared account | the admin's own logins; no server holds them |
+
+`--finish` implies `--apply`. It reads the departure (reason, text, day, who
+asked) from each goatnet's console through the machine API
+(`GET /api/onboard/departures?handle=`), using the operator profile of context
+`<goatnet>-op` (`onboard_endpoint` in `profile.toml`, the key in
+`portal.token`), so the admin types nothing the console already holds. A value
+on the command line wins. With no departure on any console and no `--reason`
+it refuses: it completes a departure, it does not start one. After the run it
+records the outcome (`success`, `failed` or `incomplete`) and one line of
+summary on each console that holds the departure
+(`POST /api/onboard/proposals/{id}/offboard-finish`). A departure is closed on
+the register only when the cut landed and the finish reported `success`.
+
+Host SSH keys are removed in the finish, not by the runner: removing them
+takes an Ansible play over ssh to every host, and a server holding a key that
+can edit every host's `authorized_keys` is the standing broad credential the
+split executor exists to avoid. The click cuts the goatnet it was made on;
+the finish covers the other goatnets, because one goatnet's console queuing
+work on another's would need a credential that crosses goatnets.
 
 ## A change of role or organisation (designed, not built)
 

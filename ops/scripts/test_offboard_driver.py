@@ -71,6 +71,41 @@ class DoorHandler(BaseHTTPRequestHandler):
         self.answer(204, None)
 
 
+class ConsoleHandler(BaseHTTPRequestHandler):
+    """A synthetic id console: the departures register and the finish report."""
+    departures = []
+    reports = []
+    auth = []
+
+    def log_message(self, *_args):
+        pass
+
+    def answer(self, code, value):
+        body = json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        type(self).auth.append(self.headers.get("Authorization"))
+        if self.path.startswith("/api/onboard/departures?handle="):
+            self.answer(200, {"departures": type(self).departures})
+        else:
+            self.answer(404, {"message": "no such route"})
+
+    def do_POST(self):
+        type(self).auth.append(self.headers.get("Authorization"))
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if self.path.endswith("/offboard-finish"):
+            type(self).reports.append((self.path, body))
+            self.answer(200, {"outcome": body.get("outcome")})
+        else:
+            self.answer(404, {"message": "no such route"})
+
+
 class DriverTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -79,7 +114,7 @@ class DriverTests(unittest.TestCase):
         scripts = self.root / "ops/scripts"
         scripts.mkdir(parents=True)
         for name in ("offboard.sh", "offboard_driver.py", "offboard_subject.py",
-                     "offboard_departure.py", "offboard_accounts.py"):
+                     "offboard_departure.py", "offboard_accounts.py", "offboard_console.py"):
             shutil.copy(HERE / name, scripts)
         manifest = self.root / "ops/operators/test/example-user.yml"
         manifest.parent.mkdir(parents=True)
@@ -121,7 +156,7 @@ class DriverTests(unittest.TestCase):
                goatnets=None, openbao_user=None, bao_addr=None, door_env=None,
                reason="left-service", reason_text=None, confirmed_by="test-confirmer",
                yes=True, effective=None, stdin=None, account_handles=(), extra_env=None,
-               record_as=None):
+               record_as=None, finish=False):
         receipt = self.root / "receipt.json"
         collab_url = f"http://127.0.0.1:{self.servers[0].server_port}"
         public_url = f"http://127.0.0.1:{self.servers[1].server_port}"
@@ -161,6 +196,8 @@ class DriverTests(unittest.TestCase):
             argv += ["--github-user-unverified"]
         if record_as is not None:
             argv += ["--record-as", record_as]
+        if finish:
+            argv += ["--finish"]
         if openbao_user is not None:
             argv += ["--openbao-user", openbao_user]
         if explicit_receipt:
@@ -877,6 +914,56 @@ fi
         _, record = self.departure()
         self.assertTrue(all(row["audit"] is True for row in record["runs"][-1]["rows"]
                             if row["result"] != "do by hand"))
+
+    def console(self, departures):
+        handler = type("Console", (ConsoleHandler,), {"departures": departures,
+                                                      "reports": [], "auth": []})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        profile = self.root / "goat-profile"
+        context = profile / "contexts" / "test-op"
+        context.mkdir(parents=True)
+        (context / "profile.toml").write_text(
+            f'goatnet = "test"\nonboard_endpoint = "http://127.0.0.1:{server.server_port}"\n')
+        (context / "portal.token").write_text("op-test-key\n")
+        return handler, profile
+
+    DEPARTURE = {"id": "prop-1", "handle": "example-user", "reason_class": "new-position",
+                 "reason_text": "", "effective": "2031-02-03",
+                 "requested_by": "admin-one@example.test"}
+
+    def test_finish_takes_the_departure_from_the_console_and_reports_back(self):
+        console, profile = self.console([self.DEPARTURE])
+        proc, receipt = self.invoke(finish=True, reason=None, confirmed_by=None,
+                                    goat_profile=profile)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        _, record = self.departure()
+        self.assertEqual(record["reason"]["class"], "new-position")
+        self.assertEqual(record["effective"], "2031-02-03")
+        self.assertEqual(record["confirmed_by"], "admin-one")
+        self.assertEqual(len(console.reports), 1)
+        path, body = console.reports[0]
+        self.assertEqual(path, "/api/onboard/proposals/prop-1/offboard-finish")
+        self.assertEqual(body["outcome"], "success")
+        self.assertIn("places read back", body["summary"])
+        self.assertTrue(all(value == "Bearer op-test-key" for value in console.auth))
+        self.assertIn("finish step recorded (success)", proc.stdout)
+        self.assertNotIn("op-test-key", proc.stdout + proc.stderr)
+
+    def test_finish_without_a_departure_on_the_console_refuses_before_any_call(self):
+        _, profile = self.console([])
+        proc, receipt = self.invoke(finish=True, reason=None, confirmed_by=None,
+                                    goat_profile=profile)
+        self.refused_before_any_call(proc, receipt, "no departure for example-user")
+
+    def test_finish_reports_a_failed_run_as_failed(self):
+        console, profile = self.console([self.DEPARTURE])
+        proc, receipt = self.invoke("lingering-invitation", finish=True, reason=None,
+                                    confirmed_by=None, goat_profile=profile)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual([body["outcome"] for _, body in console.reports], ["failed"])
 
     def test_other_reason_records_its_text(self):
         proc, _ = self.invoke(reason="other", reason_text="contract ended")
