@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-11-28). The operator rules on each row of Decision 2. The type-file key is the one the reader in #1386 (in review) takes, where break-glass declares its group; #1465 (in review) declares obs's. A type that declares no group is refused before its machine changes (GB-430) |
+| Status | Proposed (2026-11-28). Four rows of Decision 2 are decided, each by the line it quotes: obs, federation-boundary, octo-pod and goat-processors (2d). The operator rules on 2a, 2b and 2c. The type-file key is the one the reader in #1386 (in review) takes, where break-glass declares its group; #1465 (in review) declares obs's. A type that declares no group is refused before its machine changes (GB-430) |
 | Date | 2026-11-28 |
 | Repo scope | goat core (`ops/goatbuilder/targets/`, `crates/goatbuilder/src/joinnode.rs`, `ops/ansible/mesh-enroll-host.yml`); each deployment's rule intents hold the rules of the groups it uses |
 | Supersedes | — |
@@ -24,14 +24,14 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
 ## Decision
 
 1. **A type file names the group its machine joins.** A key in the type file, `mesh_groups: [<SUFFIX>, ...]`, a list of suffixes of the taxonomy; each row of Decision 2 names one. `join-node` phase 10 mints the setup key with exactly `PREFIX-<SUFFIX>` for each, for the machine's scope, and with no other group: never the founder peer's groups, never `P2P`. A type without the key keeps today's behaviour: refused before the machine changes (GB-430). Core and phone keep the founder peer's groups. The key changes no rule; it only places the machine. (The key's name and its list shape follow the reader built in #1386; an earlier draft of this ADR named it `mesh_group` with one value.)
-2. **The group of each type.** Four rows follow a line that already names the group, quoted below. The other three are open, each with options and a recommendation, and the operator rules.
+2. **The group of each type.** Four rows are decided: each follows a line that already names the group, quoted below, and so records existing behaviour or an existing decision rather than making a new one. The other three (2a, 2b, 2c) are open, each with options and a recommendation, and the operator rules.
 
    | Type | Group | Follows | Reached for phases 11 to 14 |
    |---|---|---|---|
    | obs | `INFRA` | `standup` phase 12, quoted below | over the mesh, as core is |
    | federation-boundary | `PEERING-EDGE`, alone | ADR 1219, quoted below | `PLATFORM-ADMIN` on tcp 22, ADR 1219 §3 |
    | octo-pod | `POD` | ADR 1122 and ADR 1092, quoted below | `INFRA` any port and admins through `P2P`, ADR 1092 |
-   | goat-processors | `FUSION` | the `goat` CLI's node classes, quoted below | open: see 2d |
+   | goat-processors | `FUSION` | the `goat` CLI's node classes, quoted below | over the mesh, by `infra → all` on tcp 22; see 2d |
    | simple-boundary | open: see 2a | ADR 1253 names no group | depends on the choice |
    | network-tap | open: see 2b | no decision names the tap | depends on the choice |
    | first-bite | open: see 2c | no accepted decision names it | depends on the choice |
@@ -65,7 +65,7 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
 
    **Recommendation: (i)** when it publishes onto the fabric, which is how the build-targets design describes the edge kinds. The row waits for ADR 1270's decision on capture, and must not contradict it.
 
-   **2d. goat-processors and phases 11 to 14.** The gear classes' rules are each deployment's own intents; the public matrix for `zagros` has none for `FUSION`. `join-node` can finish a `FUSION` machine over the mesh only where `INFRA` or `PLATFORM-ADMIN` reaches it on tcp 22. Wherever the substrate rules apply, `infra → all` gives that today. Open: whether a deployment's `FUSION` intents keep that reach, or the type is finished at a declared LAN address (`reach: declared`) as the jump box is. **Recommendation:** keep `reach: mesh` and add an acceptance row that `INFRA` reaches the machine on tcp 22, so that a narrowing shows before a join is attempted.
+   **2d. goat-processors and phases 11 to 14.** The gear classes' rules are each deployment's own intents; the public matrix for `zagros` has none for `FUSION`. `join-node` can finish a `FUSION` machine over the mesh only where `INFRA` or `PLATFORM-ADMIN` reaches it on tcp 22. Wherever the substrate rules apply, `infra → all` gives that today. Decided, by the substrate rule quoted: the type keeps `reach: mesh`, and an acceptance row (not built) checks that `INFRA` reaches the machine on tcp 22, so that a deployment whose `FUSION` intents narrow that reach shows it before a join is attempted. Finishing it at a declared LAN address (`reach: declared`), as the jump box is, stays the answer for a deployment that removes the reach.
 3. **Break-glass and the network-gear jump box stay as they are.** `BREAKGLASS` (ADR 1114) and `NETWORK-JUMP` (ADR 1131) are operator-enrolled classes whose rules those decisions fix. `join-node` finishes the jump box at its declared address (`reach: declared`, GB-432). This decision does not change either.
 4. **`PEERING-EDGE` is placed, not minted.** ADR 1219 places the class by the membership declaration (`exact: [PREFIX-PEERING-EDGE]`) and never mints it. For federation-boundary, `join-node` phase 10 therefore mints a key with no group, and a peer in no group reaches nothing. Before phase 11, a gate waits until the declaration has placed the machine in `PREFIX-PEERING-EDGE` and in no other group, and refuses if it has not.
 5. **Nothing new is granted by joining.** A row is built only once its group's rules exist in the scope's intents. `check-warrant-narrowing.py` and the ACL assertions (ADR 1126) then hold the machine to them. The machine's acceptance rows check it is in exactly its group.
@@ -95,7 +95,7 @@ This is access control by group membership (AC-3, AC-4, AC-6): a new machine's n
 
 ## Trigger conditions for revisit
 
-- The operator rules on 2a to 2d, or ADR 1270 is decided: the row is settled, by amendment.
+- The operator rules on 2a to 2c, or ADR 1270 is decided: the row is settled, by amendment.
 - A group a row settles on stops letting `INFRA` or `PLATFORM-ADMIN` reach the machine on tcp 22.
 - A type gains a second group, or a machine of one type needs two groups at once.
 - An obs class narrower than `INFRA` is proposed.
