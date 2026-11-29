@@ -5,6 +5,7 @@
 #
 #   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME]]
 #              [--avenue cli|scripts] [--acceptance] [--assay] [--keep]
+#   founder.sh ... --phase-11-self [--joiner-site NAME]
 #
 # DIR/laptop.qcow2 is `ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR`;
 # the image is ops/vm-image/build.sh's. Three VMs on one private segment, which is the
@@ -40,6 +41,14 @@
 # every applicable row PASS and none UNKNOWN is exit 0. It runs before the node is
 # named, so nothing the harness gives the box later (its resolver, the root) is in it.
 #
+# --phase-11-self is the run with no stand-in at all (gate row J7): phase 11 is the
+# standup's own step on the goatlite, a declared founder (ADR 1274), and must print no
+# MANUAL row. After the standup the run checks the bootstrap token through the API,
+# runs phase 11 again and requires that it mints nothing (the service user's token count
+# through the API is unchanged), and searches the record and the laptop's state for the
+# stored token, printing only how many files hold it, which must be none. The rest is
+# as --phase-11-stand-in.
+#
 # FOUNDER_HOOK names a command to run on this machine after the VMs are up and before
 # the standup, for an experiment; the record names it. A run with one is not a run of
 # the checkout as it is.
@@ -49,7 +58,7 @@
 # not; 2: usage or environment.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0
+WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; SELF11=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
@@ -57,11 +66,12 @@ while [ $# -gt 0 ]; do
     --record) RECORD="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --phase-11-stand-in) ANSWER11=1; shift ;;
+    --phase-11-self) SELF11=1; shift ;;
     --joiner-site) JSITE="$2"; shift 2 ;;
     --avenue) AVENUE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -69,6 +79,8 @@ die() { echo "founder: $*" >&2; exit 2; }
 [ -n "$WORK" ] && [ -f "$WORK/laptop.qcow2" ] || die "--work holds laptop.qcow2 (ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR)"
 [ -n "$IMAGE" ] && [ -f "$IMAGE" ] || die "--image names the goatlite image (ops/vm-image/build.sh)"
 [ -n "$RECORD" ] || die "--record names the directory for the run's record"
+[ "$SELF11$ANSWER11" != 11 ] || die "--phase-11-self and --phase-11-stand-in are two answers to phase 11: give one"
+[ "$SELF11" = 0 ] || ANSWER11=1   # what runs after phase 11 is the same
 for t in qemu-system-x86_64 qemu-img ssh scp curl python3 sha256sum xorriso; do command -v "$t" >/dev/null || die "$t is needed"; done
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "no usable /dev/kvm"
 WORK="$(cd "$WORK" && pwd)"; IMAGE="$(cd "$(dirname "$IMAGE")" && pwd)/$(basename "$IMAGE")"
@@ -78,8 +90,8 @@ NB_VERSION="0.75.1"   # the NetBird client every machine of the run is pinned to
 NODE_N=3; NODE_ADDR="10.88.0.$NODE_N"   # the node VM: seed() gives it 10.88.0.<n>
 PORT="${FOUNDER_SSH_PORT:-2331}"; SEG="${FOUNDER_SEGMENT_PORT:-23310}"; NET=zagros; NODE=zagros-node-2
 case "$AVENUE" in
-  cli) TO10="goatbuilder --offline standup $NET --to 10 --ack vm-founder --yes"; FROM12="goatbuilder --offline standup $NET --from 12 --ack vm-founder --yes$CHECK" ;;
-  scripts) TO10="bash ops/scripts/goat-standup.sh $NET --offline --to 10"; FROM12="bash ops/scripts/goat-standup.sh $NET --offline --from 12$CHECK" ;;
+  cli) TO10="goatbuilder --offline standup $NET --to 10 --ack vm-founder --yes"; P11="goatbuilder --offline standup $NET --from 11 --to 11 --ack vm-founder --yes"; FROM12="goatbuilder --offline standup $NET --from 12 --ack vm-founder --yes$CHECK" ;;
+  scripts) TO10="bash ops/scripts/goat-standup.sh $NET --offline --to 10"; P11="bash ops/scripts/goat-standup.sh $NET --offline --from 11 --to 11"; FROM12="bash ops/scripts/goat-standup.sh $NET --offline --from 12$CHECK" ;;
   *) die "--avenue is cli or scripts" ;;
 esac
 UPN="$(printf '%s' "$NET" | tr '[:lower:]' '[:upper:]')"
@@ -194,12 +206,41 @@ step founder-to-10 "$TO10" || STOPPED="the founder did not reach phase 10"
 
 # The person at standup phase 11, then the rest of the standup, before any line names the
 # node: a phase run over the site's group would reach a machine that has not joined.
-if [ -z "$STOPPED" ] && [ "$ANSWER11" = 1 ]; then
+if [ -z "$STOPPED" ] && [ "$SELF11" = 1 ]; then
+  # Phase 11 is the standup's own step on a declared founder (ADR 1274): no stand-in, and
+  # no MANUAL row may appear in it.
+  step founder-11 "$P11" || STOPPED="standup phase 11"
+  if [ -z "$STOPPED" ] && grep -q 'MANUAL' "$RECORD/founder-11.log"; then
+    STOPPED="standup phase 11 printed a MANUAL row"; FAILS=$((FAILS + 1)); echo "FAIL founder-11: a MANUAL row"
+  fi
+  [ -n "$STOPPED" ] || step founder-from-12 "$FROM12" || STOPPED="the founder from phase 12"
+  if [ -z "$STOPPED" ]; then
+    # Gate row J7's checks, each a recorded step. The token is never read here: the
+    # API check and the count run on the laptop under the posture, and the record's
+    # files are searched there for the stored value, printing only how many match.
+    step j7-token-through-api "python3 ops/scripts/netbird-service-identities.py $NET --group ${NET}_hosts --live --only netbird-infra" || STOPPED="J7: the token through the API"
+    before="$(on_laptop "cd ~/goatcore && python3 ops/secrets/posture.py exec -- python3 ops/e2e/vm/nb-token-count.py $NET ${NET}_hosts" 2>/dev/null || true)"
+    [ -n "$STOPPED" ] || step j7-phase-11-again "$P11" || STOPPED="J7: phase 11 run again"
+    after="$(on_laptop "cd ~/goatcore && python3 ops/secrets/posture.py exec -- python3 ops/e2e/vm/nb-token-count.py $NET ${NET}_hosts" 2>/dev/null || true)"
+    case "$before:$after" in
+      [1-9]*:[1-9]*) [ "$before" = "$after" ] && grep -q 'nothing to do' "$RECORD/j7-phase-11-again.log" ;;
+      *) false ;;
+    esac && echo "PASS j7-rerun-mints-nothing (tokens before $before, after $after)" \
+      || { STOPPED="J7: the re-run of phase 11 minted (tokens before '$before', after '$after')"; FAILS=$((FAILS + 1)); echo "FAIL j7-rerun-mints-nothing"; }
+    hits="$(tar -C "$RECORD" -cf - . | on_laptop "cd ~/goatcore && d=\$(mktemp -d) && tar -C \"\$d\" -xf - && python3 ops/secrets/posture.py exec -- sh -c 'grep -rlF -e \"\$${UPN}_NB_API_TOKEN\" \"\$1\" ~/.goat/state 2>/dev/null | wc -l' sh \"\$d\"; rm -rf \"\$d\"" 2>/dev/null || echo unknown)"
+    [ "$hits" = 0 ] && echo "PASS j7-token-in-no-log (0 files in the record or the laptop's state hold it)" \
+      || { STOPPED="J7: the token is in $hits file(s) of the record or the laptop's state"; FAILS=$((FAILS + 1)); echo "FAIL j7-token-in-no-log: $hits"; }
+    python3 -c 'import json,sys; print(json.dumps({"step": "j7-checks", "ok": sys.argv[1] == "", "tokens_before": sys.argv[2], "tokens_after": sys.argv[3], "files_holding_the_token": sys.argv[4]}))' "$STOPPED" "$before" "$after" "$hits" >> "$STEPS"
+  fi
+fi
+if [ -z "$STOPPED" ] && [ "$ANSWER11" = 1 ] && [ "$SELF11" = 0 ]; then
   # LAB STAND-IN for the person; the record says so. The harness's own copy runs.
   scp "${SSH_O[@]}" -q -i "$WORK/laptop-key" -P "$PORT" "$HERE/../../vm-image/zero-saas/laptop-phase11.sh" "$HERE/../../vm-image/zero-saas/phase11-answer.mjs" lab@127.0.0.1:/tmp/ || die "copying the phase 11 stand-in"
   step founder-11-stand-in "env GB_FLAGS=--offline PHASE10_AVENUE=$AVENUE bash /tmp/laptop-phase11.sh $NET $zone admin@example.org /tmp/phase11-answer.mjs" || STOPPED="the phase 11 stand-in"
   STAND_INS+=("the person at standup phase 11: ops/vm-image/zero-saas/laptop-phase11.sh (lab only), which signs in at the dashboard with the one-time password, re-runs phase 10 once and makes the service user and its token in the dashboard")
   [ -n "$STOPPED" ] || step founder-from-12 "$FROM12" || STOPPED="the founder from phase 12"
+fi
+if [ "$ANSWER11" = 1 ]; then
   step founder-status "goatbuilder --offline status --env $NET" || true
   on_laptop "cat ~/.goat/state/standup-$NET-timings.tsv 2>/dev/null" > "$RECORD/timings.tsv" || true
   if [ -z "$STOPPED" ] && [ "$ASSAY" = 1 ]; then
@@ -409,17 +450,18 @@ if [ -z "$STOPPED" ] && [ "$ANSWER11" = 0 ]; then
   NOT_RUN+=("join-node phase 15: its rows read a whole site, and this one stops before standup phase 11")
 fi
 HARNESS="$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)"; git -C "$HERE" diff --quiet HEAD -- . 2>/dev/null || HARNESS="$HARNESS+changes"
-AVENUE="$AVENUE" CLASS="$CLASS" NODE_SITE="$NODE_SITE" ANSWER11="$ANSWER11" HARNESS="$HARNESS" python3 - "$RECORD" "$STOPPED" "$VM_IMAGE_SHA256" "$(sha256sum "$IMAGE" | cut -d' ' -f1)" "$(cat "$WORK/laptop-commit")" "$(printf '%s\n' ${STAND_INS[@]+"${STAND_INS[@]}"})" "$(printf '%s\n' ${DECLS[@]+"${DECLS[@]}"})" ${NOT_RUN[@]+"${NOT_RUN[@]}"} <<'PY'
+AVENUE="$AVENUE" CLASS="$CLASS" NODE_SITE="$NODE_SITE" ANSWER11="$ANSWER11" SELF11="$SELF11" HARNESS="$HARNESS" python3 - "$RECORD" "$STOPPED" "$VM_IMAGE_SHA256" "$(sha256sum "$IMAGE" | cut -d' ' -f1)" "$(cat "$WORK/laptop-commit")" "$(printf '%s\n' ${STAND_INS[@]+"${STAND_INS[@]}"})" "$(printf '%s\n' ${DECLS[@]+"${DECLS[@]}"})" ${NOT_RUN[@]+"${NOT_RUN[@]}"} <<'PY'
 import json, os, sys
 rec, stopped, node, box, commit, stand, decls = sys.argv[1:8]
 steps = [json.loads(l) for l in open(os.path.join(rec, "steps.jsonl"))]
 json.dump({"schema": "goat-vm-founder-run/v1", "avenue": os.environ.get("AVENUE", "cli"), "class": os.environ.get("CLASS", "core"), "node_site": os.environ.get("NODE_SITE", ""), "hook": os.environ.get("FOUNDER_HOOK", ""),
-           "declared_stop": "none: a lab stand-in answered standup phase 11" if os.environ.get("ANSWER11") == "1" else "standup phase 11, a person's step",
+           "declared_stop": ("none: phase 11 is the standup's own step" if os.environ.get("SELF11") == "1" else "none: a lab stand-in answered standup phase 11") if os.environ.get("ANSWER11") == "1" else "standup phase 11, a person's step",
            "goatcore": commit, "harness": os.environ.get("HARNESS", ""), "box_image_sha256": box, "node_image_sha256": node, "steps": steps,
            "stopped_at": stopped, "stand_ins": stand.split("\n") if stand else [], "declarations": decls.split("\n") if decls else [], "not_run": sys.argv[8:], "passed": not stopped and all(s["ok"] for s in steps)},
           open(os.path.join(rec, "result.json"), "w"), indent=1)
 PY
 for n in ${NOT_RUN[@]+"${NOT_RUN[@]}"}; do echo "NOT RUN $n"; done
-if [ "$ANSWER11" = 1 ]; then stop="phase 11 answered by the lab stand-in"; else stop="DECLARED STOP before standup phase 11"; fi
+if [ "$SELF11" = 1 ]; then stop="phase 11 run by the standup itself, no stand-in"
+elif [ "$ANSWER11" = 1 ]; then stop="phase 11 answered by the lab stand-in"; else stop="DECLARED STOP before standup phase 11"; fi
 echo "founder: $(grep -c '"ok": true' "$STEPS") of $(wc -l < "$STEPS" | tr -d ' ') steps passed${STOPPED:+; stopped at $STOPPED}; $stop; record $RECORD/result.json"
 [ "$FAILS" = 0 ] && [ -z "$STOPPED" ]

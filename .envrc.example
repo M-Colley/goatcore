@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1104 variables, 149 of them secret-bearing by name.
+# 1105 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -481,7 +481,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 955 variables.
+# 956 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -2850,6 +2850,9 @@ export SCENARIO=""
 
 # ops/loadtest/rca-throughput-decomposition.sh
 export SCRATCH_ROCKSDB=""
+
+# ops/e2e/vm/founder.sh
+export SELF11=""
 
 # ops/compose/mgmt-host/docker-compose.ory.yml
 export SELFSERVICE_UI_HOST_PORT=""
