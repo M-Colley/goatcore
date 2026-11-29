@@ -2128,10 +2128,10 @@ export METRICS_FILE=""
 # ops/mgmt-host-bootstrap/cmd_integration_test.go
 export MGMT_BOOTSTRAP_DISABLE_GEOLOCATION=""
 
-# ops/mgmt-host-bootstrap/cmd_integration_test.go, ops/mgmt-host-bootstrap/service_user_bootstrap_integration_test.go
+# ops/mgmt-host-bootstrap/cmd_integration_test.go, ops/mgmt-host-bootstrap/service_user_bootstrap_integration_test.go …
 export MGMT_BOOTSTRAP_MANAGEMENT_IMAGE=""
 
-# ops/mgmt-host-bootstrap/service_user_bootstrap_integration_test.go
+# ops/mgmt-host-bootstrap/service_user_bootstrap_integration_test.go, ops/mgmt-host-bootstrap/service_user_compose_oneshot_integration_test.go
 export MGMT_BOOTSTRAP_REQUIRE_SERVICE_USER=""
 
 # docs/operations/ephemeral-env-preflight.md, ops/ansible/cgnat-validation.yml …
