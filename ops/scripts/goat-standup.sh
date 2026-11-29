@@ -736,6 +736,23 @@ if [ "$PLAN" != 1 ]; then
   if [ -n "$OPERATOR_SECS" ]; then printf '    phase 11 (the operator step) took %ss\n' "$OPERATOR_SECS"; fi
 fi
 
+# The controller is a measured input (docs/design/goatbuilder-speed.md): its cores,
+# load and free memory go into the timings file as the run's first row, with a
+# warning when its load would slow the run. Each step keeps a start-up trace in
+# $STATE_DIR/standup-$SITE-startup/ (layer names and times only; standup-phase-run).
+if [ "$PLAN" != 1 ]; then
+  CONTROLLER="$("$REPO/ops/scripts/controller-facts.sh" 2>/dev/null || true)"
+  CONTROLLER_FACTS="$(printf '%s\n' "$CONTROLLER" | sed -n 1p)"
+  CONTROLLER_WARN="$(printf '%s\n' "$CONTROLLER" | sed -n 's/^warn: //p')"
+  if [ -n "$CONTROLLER_FACTS" ]; then
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y%m%dT%H%M%SZ)" "$FROM" "controller: $CONTROLLER_FACTS" 0 0 controller >> "$STATE_DIR/standup-$SITE-timings.tsv" 2>/dev/null || true
+    echo "goat-standup: controller: $CONTROLLER_FACTS"
+  fi
+  [ -z "$CONTROLLER_WARN" ] || echo "goat-standup: WARN — the controller would slow this run: $CONTROLLER_WARN" >&2
+  GOAT_STARTUP_TRACE_DIR="$STATE_DIR/standup-$SITE-startup"; export GOAT_STARTUP_TRACE_DIR
+fi
+
 # A site whose config surface does not exist yet is the NORMAL state for a new
 # goatnet, not an error — but say so, because every phase below assumes it. The
 # phase-1 preflight refuses for real at execute time; this is the early warning so a

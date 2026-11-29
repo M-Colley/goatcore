@@ -17,6 +17,7 @@ mod assay;
 mod awake;
 mod complete;
 mod config;
+mod controller;
 mod converger;
 mod deprecation;
 mod docs;

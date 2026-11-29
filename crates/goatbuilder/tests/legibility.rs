@@ -2156,8 +2156,11 @@ fn c1_a_failed_standup_step_records_the_code_its_output_matched() {
     let (last, before) = rows.split_last().unwrap();
     assert_eq!(last.len(), 6, "{rows:?}");
     assert_eq!((last[4].as_str(), last[5].as_str()), ("4", "X-SSH-001"), "{rows:?}");
+    // The run's first row is the controller it ran from (cause `controller`).
+    let (controller, steps) = before.split_first().unwrap();
+    assert!(controller.len() == 6 && controller[2].starts_with("controller: cores=") && controller[5] == "controller", "{rows:?}");
     assert!(
-        before.iter().all(|r| r.len() == 6 && r[4] == "0" && r[5] == "ok"),
+        steps.iter().all(|r| r.len() == 6 && r[4] == "0" && r[5] == "ok"),
         "{rows:?}"
     );
 }

@@ -943,6 +943,33 @@ pub(crate) fn record_stop(state_dir: &str, file: &str, n: u32, label: &str, caus
     append_row(state_dir, file, &format!("{}\t{n}\t{label}\t-\t-\t{cause}", crate::push::stamp_pub()));
 }
 
+/// The controller as a measured input (docs/design/goatbuilder-speed.md, "The
+/// controller as a measured input"): its cores, load and free memory
+/// ([`crate::controller`], read in process, so the plan is unchanged), written
+/// as the run's first row of the timings file (phase = the run's first phase,
+/// cause `controller`), as goat-standup.sh writes it, and shown; with a note
+/// when the load or the memory would slow the run.
+fn record_controller(state_dir: &str, file: &str, from: u32, facts: &crate::controller::Facts) -> Vec<Check> {
+    let text = crate::controller::line(facts);
+    record_timing(state_dir, file, from, &format!("controller: {text}"), 0, 0, "controller");
+    let mut rows = vec![row("controller", text)];
+    if let Some(why) = crate::controller::warning(facts) {
+        rows.push(row("note", format!("WARN — the controller would slow this run: {why}")));
+    }
+    rows
+}
+
+/// The variable that names a run's start-up trace directory to
+/// ops/scripts/standup-phase-run. A helper command that is no step (reading the
+/// stored service tokens) is run without it.
+const STARTUP_TRACE_DIR: &str = "GOAT_STARTUP_TRACE_DIR";
+
+/// Where a run keeps each step's start-up trace: one file per step, mode 0600,
+/// made by ops/scripts/standup-phase-run, holding layer names and times only.
+pub(crate) fn startup_trace_dir(state_dir: &str, site: &str) -> String {
+    format!("{state_dir}/standup-{site}-startup")
+}
+
 fn append_row(state_dir: &str, file: &str, line: &str) {
     use std::io::Write;
     let dir = Path::new(state_dir);
@@ -1337,7 +1364,7 @@ fn parse_emitted(out: &[u8]) -> Vec<(String, String)> {
 /// missing identity by name.
 fn minted_tokens(repo: &Path, s: &Site, cmd: &str, rs: &RunState) -> Vec<(String, String)> {
     let emit = cmd.replacen(" --mint", " --emit-env", 1);
-    let out = site_phase_command(repo, s, &emit, rs).current_dir(repo).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let out = site_phase_command(repo, s, &emit, rs).env_remove(STARTUP_TRACE_DIR).current_dir(repo).stdin(Stdio::null()).stderr(Stdio::null()).output();
     match out {
         Ok(o) if o.status.success() => parse_emitted(&o.stdout),
         _ => Vec::new(),
@@ -1352,7 +1379,7 @@ fn resume_tokens_command(repo: &Path, s: &Site) -> String {
 
 /// The service tokens for a run that starts past the mint, or the refusal text.
 fn resumed_tokens(repo: &Path, s: &Site, rs: &RunState) -> Result<Vec<(String, String)>, String> {
-    let out = site_phase_command(repo, s, &resume_tokens_command(repo, s), rs).current_dir(repo).stdin(Stdio::null()).output();
+    let out = site_phase_command(repo, s, &resume_tokens_command(repo, s), rs).env_remove(STARTUP_TRACE_DIR).current_dir(repo).stdin(Stdio::null()).output();
     match out {
         Ok(o) if o.status.success() => Ok(parse_emitted(&o.stdout).into_iter().filter(|(k, _)| k != "GOAT_EMIT_COMPLETE").collect()),
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
@@ -1375,6 +1402,7 @@ fn phase_goatbuilder(set: Option<std::ffi::OsString>) -> Option<std::path::PathB
 fn site_phase_command(repo: &Path, s: &Site, cmd: &str, rs: &RunState) -> Cmd {
     let mut c = phase_command(repo, cmd);
     c.envs(phase_env(s));
+    c.env(STARTUP_TRACE_DIR, startup_trace_dir(&s.state_dir, &s.site));
     if let Some(exe) = phase_goatbuilder(std::env::var_os("GOATBUILDER_BIN")) {
         c.env("GOATBUILDER_BIN", exe);
     }
@@ -1576,6 +1604,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
             checks.push(row("time", format!("phase 11 (the operator step) took {secs}s")));
             timings.push((11, "the operator step".into(), secs));
         }
+        checks.extend(record_controller(&s.state_dir, &timing_file, o.from, &crate::controller::read()));
     }
     let mut exit = EXIT_OK;
     // A run that starts past the mint (--from 13 or 14) runs no step that hands
@@ -2386,6 +2415,35 @@ mod tests {
         assert!(s.ends_with("; slowest phases: 13 70s, 12 60s, 1 10s"), "{s}");
     }
 
+    /// The controller is a measured input: a run's first timings row carries
+    /// its cores, load and free memory, at the run's first phase, cause
+    /// `controller`; it is shown, with a warning when the load would slow the
+    /// run, and a phase-1 row after it is still the run's start (run_evidence).
+    #[test]
+    fn a_run_records_its_controller_first() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().to_str().unwrap();
+        let facts = crate::controller::Facts { cores: Some(2), load: Some([1.75, 1.0, 0.5]), mem_available_mb: Some(4000) };
+        let rows = record_controller(d, "f.tsv", 1, &facts);
+        assert_eq!(rows.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["controller", "note"], "{rows:?}");
+        assert_eq!(rows[0].detail, "cores=2 load1=1.75 load5=1.00 load15=0.50 mem_available_mb=4000");
+        assert!(rows[1].detail.starts_with("WARN — the controller would slow this run: the one-minute load is 1.75 on 2 cores"), "{}", rows[1].detail);
+        record_timing(d, "f.tsv", 1, "config preflight", 2, 0, "ok");
+        let text = std::fs::read_to_string(t.path().join("f.tsv")).unwrap();
+        let first: Vec<&str> = text.lines().next().unwrap().split('\t').collect();
+        assert_eq!(&first[1..], &["1", &format!("controller: {}", rows[0].detail), "0", "0", "controller"]);
+        let now = chrono::Utc::now().naive_utc() + chrono::Duration::seconds(5);
+        assert!(run_evidence(&text, now).unwrap().contains("no stops"), "the controller row is no stop");
+    }
+
+    /// Every step a run starts names where its start-up trace goes.
+    #[test]
+    fn a_step_names_its_startup_trace_directory() {
+        assert_eq!(startup_trace_dir("/s", "zagros"), "/s/standup-zagros-startup");
+        let sh = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/goat-standup.sh")).unwrap();
+        assert!(sh.contains("GOAT_STARTUP_TRACE_DIR=\"$STATE_DIR/standup-$SITE-startup\""), "both avenues name the same directory");
+    }
+
     #[test]
     fn a_row_carries_its_cause_and_an_open_stop_has_no_duration() {
         let t = tempfile::tempdir().unwrap();
@@ -2418,7 +2476,7 @@ mod tests {
     fn the_script_writes_the_cause_column_too() {
         let sh = std::fs::read_to_string(repo_root().join("ops/scripts/goat-standup.sh")).unwrap();
         let rows: Vec<&str> = sh.lines().filter(|l| l.contains("printf") && l.contains("standup-$SITE-timings.tsv")).collect();
-        assert_eq!(rows.len(), 3, "a step, a wave step and the operator step: {rows:?}");
+        assert_eq!(rows.len(), 4, "a step, a wave step, the operator step and the controller: {rows:?}");
         for l in rows {
             assert!(l.contains(r"'%s\t%s\t%s\t%s\t%s\t%s\n'"), "{l}");
         }

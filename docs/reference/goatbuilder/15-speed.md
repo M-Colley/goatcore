@@ -54,6 +54,22 @@ goatbuilder standup --mock ops/goatbuilder/fixtures/standup dev --site alpha --a
 Measured on the fixture: five components on four machines in 9 ms, and a second
 run writes no record.
 
+A real run also records the machine it runs from, and where each step's
+start-up goes:
+
+- The first row of `<state dir>/standup-<site>-timings.tsv` is the controller:
+  its cores, its load averages and its free memory, with the cause
+  `controller`. The run prints it, and warns when the one-minute load is above
+  75% of the cores or less than 1024 MB of memory is free: a run on a busy
+  machine is slower for reasons that are not the goatnet's.
+- `<state dir>/standup-<site>-startup/` holds one file per step: the time the
+  step passed each layer between its start and its first task, names and
+  times only. To see where start-up goes over a run:
+
+```bash
+python3 ops/goatbuilder/speed/startup-split.py ~/.goat/state/standup-zagros-startup
+```
+
 ## The required-input scan
 
 `ops/scripts/standup-required-inputs.py` reads every play the site's standup

@@ -299,15 +299,79 @@ remove it. Nothing here removes a check or changes what a play does.
 
 | # | Finding | Evidence |
 |---|---|---|
-| 1 | No run records a time per task. No callback is enabled, so a phase's time cannot be split into its tasks, and no later row in this table has a measured saving | `ansible.cfg` sets no `callbacks_enabled`; no driver sets it |
+| 1 | No run records a time per task, so a phase's time cannot be split into its tasks, and no later row in this table has a measured saving. The one callback enabled marks only a step's start-up (finding 4) | `ansible.cfg` enables `goat_startup_trace` and no per-task timer |
 | 2 | The relay tier is the longest single step and runs in sequence. It was 490 s and 630 s in two timed runs, which is over a third of phases 1 to 10. Its inputs are the relay inventory and two secrets, which exist before phase 2 | `step 7 A` in `goat-standup.sh`; `relay-server.yml` has 63 tasks |
 | 3 | The relay hosts use the session-manager connection plugin. It copies every module through an object-storage bucket and fetches it with `curl`, and it has no pipelining. That is several seconds for each task | `ansible_connection=community.aws.aws_ssm` in `ops/ansible/inventory/generate-relays.sh`; the plugin's documentation |
-| 4 | Every step pays a fixed cost before its first task: the credential wrapper, the phase runner, the preflight with several interpreter starts, the inventory parse and Ansible's own start. It is unmeasured. At 3 to 8 s a step it is 4 to 9 minutes of a run | `ANSIBLE_PRE` in `goat-standup.sh`; `ops/scripts/standup-phase-run`; `ops/scripts/ansible-preflight.sh` |
+| 4 | Every step pays a fixed cost before its first task: the credential wrapper, the phase runner, the preflight with several interpreter starts, the inventory parse and Ansible's own start. Each step now records where it goes ("Where a step's start-up goes", below); the split on a run with a reference store is not measured yet | `ANSIBLE_PRE` in `goat-standup.sh`; `ops/scripts/standup-phase-run`; `ops/scripts/ansible-preflight.sh` |
 | 5 | Readiness waits poll every 5 or 10 s. 34 waits use `delay: 5` and 19 use `delay: 10`. A service that is ready after 1 s is seen after 5 | `retries:` and `delay:` across `ops/ansible`; for example `site-bootstrap.yml` lines 624 to 626 and 816 to 818 |
 | 6 | Plays still pull images one service at a time after the pre-pull has run: 52 `compose pull` commands in the tree. Docker's default of three concurrent layer downloads is unchanged | `site-bootstrap.yml` line 558; the docker-engine role renders no `max-concurrent-downloads` |
 | 7 | Package installs refresh the index more than once in a play. 47 tasks set `update_cache`, 38 bound it with `cache_valid_time` | `relay-server.yml` lines 90, 171 and 232 |
 | 8 | Every play uses the default `linear` strategy, so in a play over several hosts the slowest host holds every other host at each task | no `strategy:` in `ops/ansible` |
 | 9 | Facts cached for an hour can be older than the host's state. A play read the mesh interface from facts gathered before the host was enrolled | the router play, found in a timed run |
+
+### Where a step's start-up goes
+
+Each step of a stand-up records, in a file of its own, the time it passes each
+layer between its start and its first task. The split shows which layer a
+saving should go after, before any of them is changed.
+
+Both avenues name the directory, `<state dir>/standup-<site>-startup/`, in
+`GOAT_STARTUP_TRACE_DIR`. `ops/scripts/standup-phase-run` makes one file per
+step there (mode 0600, the directory 0700) and names it to the step's layers in
+`GOAT_STARTUP_TRACE`. Each layer appends one line, its time and its name, and
+nothing else: no argument, variable or value.
+
+| Layer | Written by | When |
+|---|---|---|
+| `phase-run` | `standup-phase-run` | the step starts |
+| `store-loaded` | `standup-phase-run`, re-entered | a value store (env-file, sops, git-crypt) has been read for the step |
+| `command` | `standup-phase-run` | the checks of names have passed and the step's command starts |
+| `with-aws` | `ops/scripts/with-aws` | the credential wrapper starts |
+| `playbook` | the `goat_startup_trace` callback | Ansible has read the playbook |
+| `first-task` | the same callback | the first task starts |
+
+One stretch is not split yet: from `with-aws` to `playbook` it holds the
+credential wrapper, the preflight's checks, the resolution of references and
+Ansible's read of the playbook. One layer is not traced yet; when it is, the
+preflight marks its start, its re-entry after references are resolved, and the
+start of `ansible-playbook`.
+
+`ops/goatbuilder/speed/startup-split.py <dir>` prints each stretch between two
+layers with its median and total over the run's steps, and the median from a
+step's start to its first task.
+
+What is measured so far. On a 16-core controller at a load of 11,
+`ansible-preflight.sh` takes about 0.7 s before Ansible starts. Of that, the
+checks whose answer depends only on the tree take about 0.3 s. Ansible reads
+the largest plays in 0.9 to 1.5 s. In eight founder passes of the VM harness
+(`ops/e2e/vm/founder.sh`, an env-file store, no AWS), a step's whole time fits
+4.2 s plus 0.33 s for each task line, and the smallest steps take 2 s in all.
+About 17 steps of a pass run Ansible, so start-up there is at most about 35 s
+a pass. Facts were gathered 2 times in 56 playbook runs: the fact cache already
+spares the rest. The 11 s median from a step's start to its first task, found
+on a timed first-site run, comes from layers the harness does not use: the
+reference secret store, whose references are resolved on every step, and the
+credential wrapper's keychain.
+
+### The controller as a measured input
+
+The machine a stand-up runs from changes how long every step takes. Each run
+records it, so a slow run can be told from a slow product.
+
+When a run starts, `goatbuilder standup` reads the controller in process
+(`crates/goatbuilder/src/controller.rs`, so its plan gains no command) and
+`goat-standup.sh` runs `ops/scripts/controller-facts.sh`, which reads the same
+facts in the same words; a test holds the two to the same output. Each writes
+the line as the run's first row of the timings file: the run's first phase,
+the label `controller: cores=<n> load1=<x> load5=<y> load15=<z>
+mem_available_mb=<m>`, 0 seconds, exit 0 and the cause `controller`. The run
+shows the same line. When the one-minute load is above 75% of the cores, or
+less than 1024 MB of memory is available, the run prints a warning that names
+the reason, and goes on. On Linux both avenues read `/proc` (cpuinfo, loadavg,
+meminfo) and print the same line. On macOS `goatbuilder` reads the cores only
+and records the load and memory as `unknown`; the script reads the load with
+`sysctl`. Reading the load in `goatbuilder` on macOS is not built. A resumed run writes its own row, since the load at a resume is that
+part's input.
 
 ### Candidates, by saving for the effort
 

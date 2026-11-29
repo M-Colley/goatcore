@@ -35,6 +35,26 @@ if [ "${1:-}" = "--check" ]; then check_only=1; shift; fi
 [ $# -eq 1 ] || { echo "usage: standup-phase-run [--check] '<command>'" >&2; exit 2; }
 cmd="$1"
 
+# The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
+# start-up goes"): this layer's name and the time, appended to the file the run
+# named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
+goat_startup_mark() {
+  [ -n "${GOAT_STARTUP_TRACE:-}" ] || return 0
+  local t="${EPOCHREALTIME-}"; t="${t/,/.}"; [ -n "$t" ] || t="$(date +%s)"
+  ( umask 077; printf '%s\t%s\n' "$t" "$1" >> "$GOAT_STARTUP_TRACE" ) 2>/dev/null || true
+}
+# A run that keeps start-up traces names their directory (GOAT_STARTUP_TRACE_DIR,
+# under its state directory); each step gets its own file there, mode 0600. The
+# store's re-entry below keeps the step's file and marks the store as loaded.
+if [ "$check_only" = 0 ]; then
+  if [ -n "${GOAT_STARTUP_TRACE:-}" ] && [ "${GOAT_STANDUP_PHASE_LOADED:-}" = 1 ]; then
+    goat_startup_mark store-loaded
+  elif [ -n "${GOAT_STARTUP_TRACE_DIR:-}" ]; then
+    GOAT_STARTUP_TRACE="$( (umask 077; mkdir -p "$GOAT_STARTUP_TRACE_DIR" && mktemp "$GOAT_STARTUP_TRACE_DIR/step-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") 2>/dev/null || true)"
+    if [ -n "$GOAT_STARTUP_TRACE" ]; then export GOAT_STARTUP_TRACE; goat_startup_mark phase-run; else unset GOAT_STARTUP_TRACE; fi
+  fi
+fi
+
 before_store="^python3 '[^']*/ops/(scripts/goatlite-render\.py' --site|secrets/posture\.py' init --if-env-file --env) [A-Za-z0-9_-]+$"
 if [[ "$cmd" =~ $before_store ]]; then GOAT_STANDUP_PHASE_LOADED=before-store; fi
 
@@ -161,4 +181,5 @@ if [ -n "$unset_names" ]; then
   exit 3
 fi
 [ "$check_only" = 1 ] && exit 0
+goat_startup_mark command
 exec bash -euo pipefail -c "$cmd"

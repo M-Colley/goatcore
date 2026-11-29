@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1105 variables, 149 of them secret-bearing by name.
+# 1108 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -481,7 +481,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 956 variables.
+# 959 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -1498,6 +1498,9 @@ export GOAT_CONTEXT=""
 # ops/scripts/peering-standup.sh
 export GOAT_CONTEXT_DIR=""
 
+# ops/scripts/controller-facts.sh
+export GOAT_CONTROLLER_PROC=""
+
 # ops/backup.sh, ops/relay/deploy-relay.sh …
 export GOAT_DEPLOYMENT=""
 
@@ -1689,6 +1692,12 @@ export GOAT_STANDUP_PHASE_LOADED=""
 
 # ops/scripts/lib/standup_written.py
 export GOAT_STANDUP_STATE_DIR=""
+
+# ops/ansible/callback_plugins/goat_startup_trace.py, ops/scripts/standup-phase-run …
+export GOAT_STARTUP_TRACE=""
+
+# ops/scripts/standup-phase-run
+export GOAT_STARTUP_TRACE_DIR=""
 
 # ops/secrets/posture.py
 export GOAT_STORE_ANSWER_SECONDS=""
