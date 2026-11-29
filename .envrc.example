@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1108 variables, 149 of them secret-bearing by name.
+# 1110 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -481,7 +481,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 959 variables.
+# 961 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -1377,6 +1377,9 @@ export FOUNDER_LAPTOP_MB=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_NODE_MB=""
+
+# ops/e2e/vm/founder.sh
+export FOUNDER_OBS_MB=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_SEGMENT_PORT=""
@@ -3087,6 +3090,9 @@ export TEST_PG_DSN=""
 
 # ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh, ops/ansible/roles/mesh-membership-reconcile/files/mesh-membership-reconcile.sh …
 export TEXTFILE_DIR=""
+
+# ops/e2e/vm/founder.sh
+export THEN=""
 
 # ops/ansible/roles/luks-unlock/files/tpm2-enroll-helper.sh
 export TIMEOUT_S=""
