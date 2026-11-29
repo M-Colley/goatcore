@@ -113,7 +113,7 @@ fn world(row: &str) -> World {
     );
     w(
         "ops/pins/fleet-pins.yaml",
-        &format!("goatnets:\n  dev:\n    members: [{GROUP}]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL_REF}\"\n"),
+        &format!("goatnets:\n  dev:\n    members: [{GROUP}]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL_REF}\"\n"),
     );
     w(
         "ops/ansible/portal-deploy.yml",

@@ -420,7 +420,14 @@ if cur.get("value") == ref:
 m = re.search(rf'(?m)^  {re.escape(comp)}:\n', s); start = m.start()
 nxt = re.search(r'(?m)^  [A-Za-z0-9_-]+:\n', s[m.end():]); end = m.end() + (nxt.start() if nxt else len(s) - m.end())
 block = s[start:end]
-entry = f'      {g}:\n        value: "{ref}"\n        reason: >-\n          ' + "\n          ".join(reason.split("\n")) + "\n"
+# A row that says whether its image needs storage TLS (storage_tls:, the portal's)
+# gets that fact beside the new value, copied from the row: the candidate may be a
+# different image, so the reason says to check its label (issue #1555).
+st = d["components"][comp].get("storage_tls")
+st_line = f'        storage_tls: {st}\n' if st else ''
+if st:
+    reason = reason + "\nstorage_tls copied from the fleet row: check the image label."
+entry = f'      {g}:\n        value: "{ref}"\n{st_line}        reason: >-\n          ' + "\n          ".join(reason.split("\n")) + "\n"
 # an existing value deviation for this goatnet is replaced WHERE IT STANDS:
 # re-declaring the same value must leave the table byte-identical, so a re-run of
 # a landed step has nothing to land (moving it to the top reordered the map and

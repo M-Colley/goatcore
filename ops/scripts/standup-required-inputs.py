@@ -412,6 +412,66 @@ def group_vars(group):
     return vals
 
 
+STORAGE_TLS_CODE = "GB-452"
+
+
+def _merged_rows():
+    """fleet-pins.yaml with the lite sidecar's goatnets and deviations merged in."""
+    pins = ANS.parent / "pins"
+    fleet = load_yaml(pins / "fleet-pins.yaml") or {}
+    lite = load_yaml(pins / "lite-pins.yaml") or {}
+    goatnets = dict(fleet.get("goatnets") or {})
+    goatnets.update(lite.get("goatnets") or {})
+    rows = {}
+    for cname, spec in (fleet.get("components") or {}).items():
+        spec = dict(spec or {})
+        devs = dict(spec.get("deviations") or {})
+        devs.update(((lite.get("components") or {}).get(cname) or {}).get("deviations") or {})
+        spec["deviations"] = devs
+        rows[cname] = spec
+    return goatnets, rows
+
+
+def storage_tls_gap(group):
+    """The phase-1 refusal for issue #1555, or None.
+
+    The pinned portal image may read its audit storage over verified HTTPS only
+    (storage_tls: required on its pin, from the image's
+    io.goat.zenoh-portal.storage-tls label). Where the site runs MinIO, phase 3
+    mints the audit reader's secret, so the reader is provisioned, and the
+    portal step in phase 12 refuses unless the site declares storage TLS. Say
+    so here, before any host is touched. Reads the pins and group_vars only."""
+    goatnets, rows = _merged_rows()
+    row = next((s for s in rows.values() if s.get("var") == "portal_image"), None)
+    if row is None:
+        return None
+    goatnet = next((gn for gn, s in goatnets.items() if group in ((s or {}).get("members") or [])), None)
+    devs = row.get("deviations") or {}
+    picked, where = row, "the fleet value"
+    for scope in (group, goatnet):
+        if scope and scope in devs:
+            picked, where = devs[scope] or {}, f"deviation '{scope}'"
+            break
+    if picked.get("absent"):
+        return None
+    # A deviation that declares no storage_tls inherits the row's.
+    if picked.get("storage_tls", row.get("storage_tls")) != "required":
+        return None
+    gv = group_vars(group)
+    if not bool(gv.get("minio_enabled", True)):
+        return None
+    tls = gv.get("minio_tls_enabled", False)
+    endpoint = str(gv.get("minio_s3_endpoint", "https://"))
+    if tls is True and endpoint.startswith("https://"):
+        return None
+    return (f"{STORAGE_TLS_CODE}: the pinned portal image ({where} of the portal row in ops/pins/fleet-pins.yaml, "
+            f"storage_tls: required) reads audit storage over verified HTTPS only, and {group} runs MinIO, so "
+            f"phase 3 provisions the audit reader. Phase 12's portal step refuses without storage TLS. Set "
+            f"minio_tls_enabled: true (and keep minio_s3_endpoint https://) in ops/ansible/group_vars/{group}/, "
+            f"see docs/operations/audit-replay-cutover.md; or set minio_enabled: false there if the site keeps no "
+            f"audit storage.")
+
+
 def inventory_vars(group):
     """Host and group vars the INI inventories (and host_vars/) give members of `group`."""
     keys = {}
@@ -864,6 +924,10 @@ def main():
     if not phases:
         print(f"standup-required-inputs: no plan for {a.site}", file=sys.stderr)
         return 2
+    # Issue #1555: a site whose plan deploys the portal is judged on its storage
+    # TLS at every gate, whatever phase range this scan speaks for, so the first
+    # gate (before phase 2) already names what phase 12 would refuse.
+    tls_gap = storage_tls_gap(default_group) if any("portal-deploy.yml" in ph.get("cmd", "") for ph in phases) else None
 
     # An observability leg is named, not numbered, and runs beside the phases;
     # a range names numbered phases, so the legs are left to the full scan.
@@ -1044,8 +1108,10 @@ def main():
     if a.json:
         print(json.dumps({"site": a.site, "checked": checked, "missing": missing_rows, "secrets": unsupplied_rows,
                           "conditional": conditional_rows, "skipped": skipped_rows, "leaves": leaf_rows,
-                          "produced": produced_rows}, indent=2))
+                          "produced": produced_rows, "storage_tls": tls_gap}, indent=2))
     else:
+        if tls_gap:
+            print(f"FAIL  tls    {default_group}: {tls_gap}")
         for r in missing_rows:
             print(f"FAIL  input  {r['group']}: {r['var']} is required and not set — required by {', '.join(r['required_by'][:3])}")
         for r in unsupplied_rows:
@@ -1070,7 +1136,7 @@ def main():
             except Exception:  # a posture that cannot answer falls back to the generic fix line below
                 hint = []
             print("fix: " + (" ".join(hint) if hint else "supply each secret above under your secrets posture (ops/scripts/with-secrets <command>)"))
-    rc = 1 if (missing_rows or unsupplied_rows or leaf_rows) else 0
+    rc = 1 if (missing_rows or unsupplied_rows or leaf_rows or tls_gap) else 0
     # The run reads and writes the secret store later (phase 3 stores the site's
     # secrets, phase 12 the service tokens). Ask once, here, before any host is
     # touched, whether it answers without a person; never ask again mid-run.

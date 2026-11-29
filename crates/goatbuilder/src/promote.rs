@@ -819,7 +819,8 @@ fn cmd_open(t: &Tree, component: &str, reference: &str, reason: &str, o: &mut Ou
     write_record(&path, &rec)?;
     o.out(format!("record written: {}", t.rel(&path)));
     o.out(format!("\nnow make this edit in ops/pins/fleet-pins.yaml under components.{component}:"));
-    o.out(format!("    deviations:\n      {}:\n        value: {reference}\n        reason: \"RC ({today}): {reason} — record {}\"", rung_goatnet(&pre), path.file_name().unwrap_or_default().to_string_lossy()));
+    let (tls, copied) = storage_tls_copy(comp);
+    o.out(format!("    deviations:\n      {}:\n        value: {reference}\n{tls}        reason: \"RC ({today}): {reason} — record {}{copied}\"", rung_goatnet(&pre), path.file_name().unwrap_or_default().to_string_lossy()));
     o.out("\nthen: goatbuilder pins && deploy to preprod && fill evidence fields in the record as it soaks. `promote check` gates the PR.");
     Ok(0)
 }
@@ -941,6 +942,16 @@ fn cmd_graduate_set(t: &Tree, name: &str, ack: Option<&str>, o: &mut Out) -> Res
     Ok(0)
 }
 
+/// The `storage_tls:` line and reason tail for a deviation the operator is told
+/// to write: copied from the row when the row declares it (issue #1555), as
+/// rc.sh and pins::edit_set_deviation write it.
+fn storage_tls_copy(comp: &Value) -> (String, String) {
+    match comp.get("storage_tls").and_then(|v| v.as_str()) {
+        Some(t) => (format!("        storage_tls: {t}\n"), format!(" — {}", crate::pins::STORAGE_TLS_COPIED)),
+        None => (String::new(), String::new()),
+    }
+}
+
 pub fn cmd_hotfix(t: &Tree, component: &str, reference: &str, reason: &str, ack: Option<&str>, previous_ref: Option<&str>, o: &mut Out) -> Result<i32> {
     let (_ladder, _, live) = t.load_ladder()?;
     let pins = t.load_pins()?;
@@ -975,7 +986,8 @@ pub fn cmd_hotfix(t: &Tree, component: &str, reference: &str, reason: &str, ack:
     write_record(&path, &rec)?;
     o.out(format!("hotfix record written: {} (backfill owed — status shows hotfix-backfill-owed until this ref graduates normally)", t.rel(&path)));
     o.out(format!("\nnow make this edit in ops/pins/fleet-pins.yaml under components.{component}:"));
-    o.out(format!("    deviations:\n      {}:\n        value: {reference}\n        reason: \"HOTFIX ({today}, ack {ack}): {reason} — record {}\"", rung_goatnet(&prod), path.file_name().unwrap_or_default().to_string_lossy()));
+    let (tls, copied) = storage_tls_copy(comp);
+    o.out(format!("    deviations:\n      {}:\n        value: {reference}\n{tls}        reason: \"HOTFIX ({today}, ack {ack}): {reason} — record {}{copied}\"", rung_goatnet(&prod), path.file_name().unwrap_or_default().to_string_lossy()));
     let goatnets = get(&pins, "goatnets").cloned().unwrap_or(json!({}));
     let shadows = shadowing_members(comp, &rung_goatnet(&prod), &goatnets, Some(&json!(reference)));
     if !shadows.is_empty() {
@@ -2356,6 +2368,14 @@ pub fn run(repo: &Path, cmd: &Sub, yes: bool) -> Result<Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_printed_deviation_copies_the_rows_storage_tls() {
+        let (tls, copied) = storage_tls_copy(&json!({"var": "portal_image", "storage_tls": "required"}));
+        assert_eq!(tls, "        storage_tls: required\n");
+        assert_eq!(copied, format!(" — {}", crate::pins::STORAGE_TLS_COPIED));
+        assert_eq!(storage_tls_copy(&json!({"var": "other_image"})), (String::new(), String::new()));
+    }
 
     fn rh_record(block: Value, extra: Value) -> Record {
         let mut doc = json!({

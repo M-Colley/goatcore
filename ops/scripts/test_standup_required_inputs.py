@@ -348,5 +348,96 @@ class PhaseInventories(unittest.TestCase):
         self.assertEqual(sri.inventory_args("ansible-playbook -i localhost, x.yml -i 'inventory/a.ini'"), ["inventory/a.ini"])
 
 
+class StorageTlsBeforePhaseOne(unittest.TestCase):
+    """Issue #1555: a site whose pinned portal needs storage TLS, that runs MinIO
+    and declares no storage TLS, is refused before any host is touched (GB-452),
+    not by the portal step late in phase 12. Read from the pins and group_vars."""
+
+    def site(self, row, site_vars, sidecar=None):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        gv = d / "ansible" / "group_vars" / "zagros_hosts"
+        gv.mkdir(parents=True)
+        (d / "ansible" / "group_vars" / "all").mkdir()
+        (gv / "vars.yml").write_text(json.dumps(site_vars))
+        (d / "pins").mkdir()
+        fleet = {"goatnets": {"zagros": {"members": ["zagros_hosts"]}},
+                 "components": {"portal": dict({"var": "portal_image", "fleet": "x@sha256:1"}, **row)}}
+        (d / "pins" / "fleet-pins.yaml").write_text(json.dumps(fleet))
+        (d / "pins" / "lite-pins.yaml").write_text(json.dumps(sidecar or {"goatnets": {}, "components": {}}))
+        sri._YAML.clear()
+        old = sri.ANS
+        sri.ANS = d / "ansible"
+        try:
+            return sri.storage_tls_gap("zagros_hosts"), d
+        finally:
+            sri.ANS = old
+
+    def test_required_with_minio_and_no_tls_is_refused(self):
+        gap, _ = self.site({"storage_tls": "required"}, {})
+        self.assertIsNotNone(gap)
+        self.assertTrue(gap.startswith("GB-452"), gap)
+        self.assertIn("minio_tls_enabled: true", gap)
+        self.assertIn("ops/ansible/group_vars/zagros_hosts/", gap)
+        self.assertIn("the fleet value", gap)
+
+    def test_declared_storage_tls_passes(self):
+        gap, _ = self.site({"storage_tls": "required"}, {"minio_tls_enabled": True})
+        self.assertIsNone(gap)
+
+    def test_an_http_endpoint_is_still_refused(self):
+        gap, _ = self.site({"storage_tls": "required"}, {"minio_tls_enabled": True, "minio_s3_endpoint": "http://x:9000"})
+        self.assertIsNotNone(gap)
+
+    def test_an_image_with_no_requirement_passes(self):
+        gap, _ = self.site({"storage_tls": "none"}, {})
+        self.assertIsNone(gap)
+
+    def test_a_site_without_minio_never_meets_it(self):
+        gap, _ = self.site({"storage_tls": "required"}, {"minio_enabled": False})
+        self.assertIsNone(gap)
+
+    def test_the_deviation_the_site_resolves_decides(self):
+        row = {"storage_tls": "none",
+               "deviations": {"zagros": {"value": "y@sha256:2", "reason": "r", "storage_tls": "required"}}}
+        gap, _ = self.site(row, {})
+        self.assertIn("deviation 'zagros'", gap)
+        # A member deviation wins over the goatnet's.
+        row["deviations"]["zagros_hosts"] = {"value": "z@sha256:3", "reason": "r", "storage_tls": "none"}
+        gap, _ = self.site(row, {})
+        self.assertIsNone(gap)
+
+    def test_a_deviation_without_its_own_inherits_the_rows(self):
+        row = {"storage_tls": "required", "deviations": {"zagros": {"value": "y@sha256:2", "reason": "r"}}}
+        gap, _ = self.site(row, {})
+        self.assertIn("deviation 'zagros'", gap)
+
+    def test_a_sidecar_deviation_is_read(self):
+        sidecar = {"goatnets": {}, "components": {"portal": {"deviations": {
+            "zagros": {"value": "y@sha256:2", "reason": "r", "storage_tls": "required"}}}}}
+        gap, _ = self.site({"storage_tls": "none"}, {}, sidecar)
+        self.assertIn("deviation 'zagros'", gap)
+
+    def test_a_site_without_the_portal_never_meets_it(self):
+        row = {"storage_tls": "required", "deviations": {"zagros": {"absent": True, "reason": "r"}}}
+        gap, _ = self.site(row, {})
+        self.assertIsNone(gap)
+
+    def test_the_scan_refuses_at_the_first_gate_when_the_plan_deploys_the_portal(self):
+        _gap, d = self.site({"storage_tls": "required"}, {})
+        plan = d / "plan.txt"
+        plan.write_text("=== Phase 1 [GATE] inputs ===\n    python3 x.py zagros\n"
+                        "=== Phase 12 [A] portal ===\n    ansible-playbook portal-deploy.yml -e target=zagros_hosts\n")
+        run = lambda *rng: subprocess.run(
+            [sys.executable, str(SCRIPT), "zagros", "--ansible-dir", str(d / "ansible"), "--plan-file", str(plan),
+             "--json", "--no-secrets", *rng], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+        first = run("--to", "11")
+        self.assertEqual(first.returncode, 1, first.stdout + first.stderr)
+        self.assertTrue(json.loads(first.stdout)["storage_tls"].startswith("GB-452"))
+        plan.write_text("=== Phase 1 [GATE] inputs ===\n    python3 x.py zagros\n")
+        none = run()
+        self.assertIsNone(json.loads(none.stdout)["storage_tls"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -117,7 +117,7 @@ fn world_with(hosts: serde_json::Value) -> tempfile::TempDir {
     }
     std::fs::write(
         p.join("ops/pins/fleet-pins.yaml"),
-        format!("goatnets:\n  zagros:\n    members: [zagros_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL}\"\n  herd:\n    var: herd_image\n    fleet: \"{HERD}\"\n"),
+        format!("goatnets:\n  zagros:\n    members: [zagros_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL}\"\n  herd:\n    var: herd_image\n    fleet: \"{HERD}\"\n"),
     )
     .unwrap();
     std::fs::write(

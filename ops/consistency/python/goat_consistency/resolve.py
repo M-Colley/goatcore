@@ -112,6 +112,33 @@ def check_one_host(cname, spec):
             "a component runs on one host of each group by one of them" % cname)
 
 
+STORAGE_TLS_VAR = "portal_image"
+
+
+def check_storage_tls(cname, spec):
+    """`storage_tls:` says whether the pinned image reads its audit storage over
+    verified HTTPS only (required or none, from its io.goat.zenoh-portal.storage-tls
+    label); the portal row must declare it (issue #1555). goatbuilder's pins.rs
+    check_storage_tls refuses in the same words."""
+    bad = ("component '%s': `storage_tls:` is required or none, from the pinned "
+           "image's io.goat.zenoh-portal.storage-tls label" % cname)
+    if "storage_tls" not in spec:
+        if spec.get("var") == STORAGE_TLS_VAR:
+            die("component '%s' pins %s and declares no `storage_tls:`; set it to required or "
+                "none, from the pinned image's io.goat.zenoh-portal.storage-tls label, in "
+                "ops/pins/fleet-pins.yaml" % (cname, STORAGE_TLS_VAR))
+        return
+    if spec["storage_tls"] not in ("required", "none"):
+        die(bad)
+    # A deviation may declare its own `storage_tls:` beside its value (it pins a
+    # different image); one that does not inherits the row's. The tools that write a
+    # deviation copy the row's value with a reason that says to check the label.
+    for dev in (spec.get("deviations") or {}).values():
+        dev = dev or {}
+        if "storage_tls" in dev and dev["storage_tls"] not in ("required", "none"):
+            die(bad)
+
+
 def check_placement(components):
     """The two P13 placement rules, raised as SchemaError."""
     for cname, spec in components.items():
@@ -417,6 +444,7 @@ def validate(goatnets, components):
         if not isinstance(devs, dict):
             die("component '%s': `deviations:` must be a mapping" % cname)
         check_one_host(cname, spec)
+        check_storage_tls(cname, spec)
         if "opt_in" in spec and not isinstance(spec["opt_in"], bool):
             die("component '%s': `opt_in:` must be true or false" % cname)
         for scope, dev in devs.items():

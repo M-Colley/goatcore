@@ -53,7 +53,15 @@
     _secret_envvar: >-
       {{ portal_audit_s3_secret_key_envvar
          | default(site_id | upper | replace('-', '_') ~ '_PORTAL_AUDIT_S3_SECRET_KEY') }}
-    _reader_provisioned: "{{ lookup('env', _secret_envvar) | length > 0 }}"
+    # The reader is provisioned only where the site runs its audit storage
+    # (minio_enabled, the minio role's own default true) AND its secret is set.
+    # newsite-secrets.sh mints the secret for every site, so a site without
+    # MinIO (a goatlite, or one that declares minio_enabled false) would
+    # otherwise count as provisioned and meet this gate for a reader it never
+    # uses. portal.env.j2 renders the reader on the same test.
+    _reader_provisioned: >-
+      {{ (minio_enabled | default(true) | bool)
+         and (lookup('env', _secret_envvar) | length > 0) }}
   ansible.builtin.assert:
     that:
       - >-
@@ -63,7 +71,7 @@
     fail_msg: >-
       {{ _image }} reads audit storage over verified HTTPS only
       (io.goat.zenoh-portal.storage-tls={{ _requirement }}), and this goatnet
-      provisions the audit reader ({{ _secret_envvar }} is set).
+      provisions the audit reader (MinIO is on and {{ _secret_envvar }} is set).
       It does not start without minio_tls_enabled true and an https://
       minio_s3_endpoint. Follow docs/operations/audit-replay-cutover.md, or keep
       the previous image pin until the cutover. The running portal is

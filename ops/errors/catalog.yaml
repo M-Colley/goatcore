@@ -3001,6 +3001,22 @@ entries:
       - "GB-446: "
     exit: 1
 
+  - code: GB-452
+    tool: goatbuilder
+    title: the pinned portal needs storage TLS, and the site runs MinIO without it
+    what: "Standup's inputs gate (phase 1, and again before phase 12) refused the site before touching any host. The portal row of ops/pins/fleet-pins.yaml says the image this site resolves (the fleet value, or the deviation named in the message) has storage_tls: required: it reads audit storage over verified HTTPS only. The site runs MinIO (minio_enabled, default true), so phase 3 provisions the portal's audit reader, and the site does not declare storage TLS (minio_tls_enabled true with an https:// minio_s3_endpoint). Phase 12's portal step would refuse it late, after the hosts are built."
+    causes:
+      - "a new site stood up with the defaults: minio_tls_enabled is false unless the site sets it"
+      - "the portal pin moved to an image built with the storage-TLS requirement, and the site has not cut its audit storage over to TLS"
+    fixes:
+      - "set minio_tls_enabled: true in ops/ansible/group_vars/<site>_hosts/ and keep minio_s3_endpoint https:// (the default), following docs/operations/audit-replay-cutover.md"
+      - "if the site keeps no audit storage, set minio_enabled: false there: the audit reader is then not provisioned and the portal needs no storage TLS"
+      - "or keep the site on a portal image whose pin says storage_tls: none until the cutover (a deviation on the portal row, with its own storage_tls:)"
+    read: docs/operations/audit-replay-cutover.md
+    matches:
+      - "GB-452: "
+    exit: 1
+
   - code: GB-250
     tool: goatbuilder
     title: a joiner site names no founder

@@ -116,6 +116,19 @@ SET_STATES = {"open", "graduated", "abandoned"}
 CLASSES = {"ladder", "env-local", "exempt"}
 
 
+STORAGE_TLS_COPIED = "storage_tls copied from the fleet row: check the image label."
+
+
+def storage_tls_copy(comp):
+    """The `storage_tls:` line and reason tail for a deviation the operator is told
+    to write: copied from the row when the row declares it (issue #1555), as rc.sh
+    and goatbuilder write it."""
+    t = (comp or {}).get("storage_tls")
+    if not t:
+        return "", ""
+    return f"        storage_tls: {t}\n", f" — {STORAGE_TLS_COPIED}"
+
+
 def die(msg):
     print(f"graduate: {msg}", file=sys.stderr)
     sys.exit(1)
@@ -481,8 +494,9 @@ def cmd_open(args):
     path.write_text(yaml.safe_dump(rec, sort_keys=False))
     print(f"record written: {path.relative_to(REPO)}")
     print(f"\nnow make this edit in ops/pins/fleet-pins.yaml under components.{args.component}:")
-    print(f"    deviations:\n      {pre['goatnet']}:\n        value: {args.ref}\n"
-          f"        reason: \"RC ({today}): {args.reason} — record {path.name}\"")
+    tls, copied = storage_tls_copy(comp)
+    print(f"    deviations:\n      {pre['goatnet']}:\n        value: {args.ref}\n{tls}"
+          f"        reason: \"RC ({today}): {args.reason} — record {path.name}{copied}\"")
     print("\nthen: python3 ops/pins/generate-pins.py && deploy to preprod && fill "
           "evidence fields in the record as it soaks. `graduate.py check` gates the PR.")
     return 0
@@ -794,8 +808,9 @@ def cmd_hotfix(args):
     print(f"hotfix record written: {path.relative_to(REPO)} (backfill owed — "
           f"status shows hotfix-backfill-owed until this ref graduates normally)")
     print(f"\nnow make this edit in ops/pins/fleet-pins.yaml under components.{args.component}:")
-    print(f"    deviations:\n      {prod['goatnet']}:\n        value: {args.ref}\n"
-          f"        reason: \"HOTFIX ({today}, ack {args.ack}): {args.reason} — record {path.name}\"")
+    tls, copied = storage_tls_copy(comp)
+    print(f"    deviations:\n      {prod['goatnet']}:\n        value: {args.ref}\n{tls}"
+          f"        reason: \"HOTFIX ({today}, ack {args.ack}): {args.reason} — record {path.name}{copied}\"")
     shadows = shadowing_members(comp, prod["goatnet"], pins.get("goatnets") or {}, against=args.ref)
     if shadows:
         print("\n".join(shadow_advice(args.component, prod["goatnet"], args.ref, shadows)))

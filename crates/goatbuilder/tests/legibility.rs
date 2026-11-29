@@ -483,7 +483,7 @@ fn hollow() -> Hollow {
     // deploy portal --env dev: the goatnet, the play, the inventory, the pin.
     exe(
         &repo.join("ops/pins/fleet-pins.yaml"),
-        &format!("goatnets:\n  dev:\n    members: [dev_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL_REF}\"\n"),
+        &format!("goatnets:\n  dev:\n    members: [dev_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL_REF}\"\n"),
     );
     exe(
         &repo.join("ops/ansible/portal-deploy.yml"),
@@ -1666,7 +1666,7 @@ fn a_two_group_deploy_records_a_phase_per_group() {
     let r = h.repo();
     exe(
         &h.repo.join("ops/pins/fleet-pins.yaml"),
-        &format!("goatnets:\n  dev:\n    members: [dev_hosts, dev_edge]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL_REF}\"\n"),
+        &format!("goatnets:\n  dev:\n    members: [dev_hosts, dev_edge]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL_REF}\"\n"),
     );
     exe(
         &h.repo.join("ops/ansible/inventory/mgmt-hosts.ini"),

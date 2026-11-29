@@ -572,6 +572,7 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
             Some(_) => return die(format!("component '{cname}': `deviations:` must be a mapping")),
         };
         check_one_host(cname, spec)?;
+        check_storage_tls(cname, spec)?;
         if let Some(o) = get(spec, "opt_in") {
             if !o.is_boolean() {
                 return die(format!("component '{cname}': `opt_in:` must be true or false"));
@@ -775,6 +776,46 @@ pub fn check_one_host(cname: &str, spec: &Value) -> Result<()> {
     }
     if truthy(get(spec, "single_homed_role")) {
         return die(format!("component '{cname}' declares both `one_host_var:` and `single_homed_role:`; a component runs on one host of each group by one of them"));
+    }
+    Ok(())
+}
+
+/// The variable whose pinned image must say whether it reads audit storage over
+/// verified HTTPS only (`storage_tls:`, issue #1555).
+pub const STORAGE_TLS_VAR: &str = "portal_image";
+
+/// The reason line a tool adds when it copies the row's `storage_tls:` into a
+/// deviation it writes (rc.sh and the promote templates say the same).
+pub const STORAGE_TLS_COPIED: &str = "storage_tls copied from the fleet row: check the image label.";
+
+/// `storage_tls:` says whether the pinned image reads its audit storage over
+/// verified HTTPS only: `required` or `none`, from the image's
+/// io.goat.zenoh-portal.storage-tls label. The portal row must declare it, so a
+/// person moving that pin has to look; standup's phase-1 inputs gate reads it.
+/// resolve.py check_storage_tls, same words.
+/// A deviation may declare its own `storage_tls:` beside its value (it pins a
+/// different image); one that does not inherits the row's. The tools that write a
+/// deviation copy the row's value with a reason that says to check the label.
+pub fn check_storage_tls(cname: &str, spec: &Value) -> Result<()> {
+    let ok = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s == "required" || s == "none");
+    let bad = || die(format!("component '{cname}': `storage_tls:` is required or none, from the pinned image's io.goat.zenoh-portal.storage-tls label"));
+    let needed = get(spec, "var").and_then(|v| v.as_str()) == Some(STORAGE_TLS_VAR);
+    match get(spec, "storage_tls") {
+        Some(_) if !ok(get(spec, "storage_tls")) => return bad(),
+        None if needed => {
+            return die(format!(
+                "component '{cname}' pins {STORAGE_TLS_VAR} and declares no `storage_tls:`; set it to required or none, from the pinned image's io.goat.zenoh-portal.storage-tls label, in ops/pins/fleet-pins.yaml"
+            ))
+        }
+        None => return Ok(()),
+        Some(_) => {}
+    }
+    for (_scope, dev) in deviations(spec) {
+        if let Some(v) = get(&dev, "storage_tls") {
+            if !ok(Some(v)) {
+                return bad();
+            }
+        }
     }
     Ok(())
 }
@@ -1932,6 +1973,25 @@ mod tests {
     }
 
     #[test]
+    fn the_portal_row_says_whether_its_image_needs_storage_tls() {
+        let c = |v: Value| check_storage_tls("portal", &v).err().map(coded_text).unwrap_or_default();
+        assert_eq!(c(json!({"var": "portal_image", "storage_tls": "required"})), "");
+        assert_eq!(c(json!({"var": "portal_image", "storage_tls": "none"})), "");
+        assert_eq!(c(json!({"var": "other_image"})), "");
+        assert!(c(json!({"var": "portal_image"})).contains("component 'portal' pins portal_image and declares no `storage_tls:`; set it to required or none"));
+        for bad in [json!("yes"), json!(true), json!("")] {
+            assert!(c(json!({"var": "portal_image", "storage_tls": bad})).contains("component 'portal': `storage_tls:` is required or none"));
+        }
+        // A deviation that sets a value pins a different image and says so too.
+        let row = |dev: Value| json!({"var": "portal_image", "storage_tls": "none", "deviations": {"net1": dev}});
+        assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "required"}))), "");
+        assert_eq!(c(row(json!({"absent": true, "reason": "r"}))), "");
+        // A deviation that says nothing inherits the row's.
+        assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r"}))), "");
+        assert!(c(row(json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "on"}))).contains("`storage_tls:` is required or none"));
+    }
+
+    #[test]
     fn one_host_var_is_a_variable_name_and_not_beside_a_single_homed_role() {
         let c = |v: Value| check_one_host("map", &v).err().map(coded_text).unwrap_or_default();
         assert_eq!(c(json!({"one_host_var": "map_host"})), "");
@@ -2225,7 +2285,16 @@ pub fn edit_set_deviation(path: &Path, comp: &str, g: &str, reference: &str, rea
     if s[start..end].contains(&format!("      {g}:\n        value: \"{reference}\"\n")) {
         return Ok(());
     }
-    let entry = format!("      {g}:\n        value: \"{reference}\"\n        reason: >-\n          {}\n", reason.split('\n').collect::<Vec<_>>().join("\n          "));
+    // A row that says whether its image needs storage TLS (the portal's) gets that
+    // fact beside the new value, copied from the row: the candidate may be a
+    // different image, so the reason says to check its label (issue #1555; rc.sh
+    // `set_deviation` holds the same rule).
+    let row_tls = table.components.get(comp).and_then(|c| get(c, "storage_tls")).and_then(|v| v.as_str()).map(str::to_string);
+    let (tls_line, reason) = match &row_tls {
+        Some(t) => (format!("        storage_tls: {t}\n"), format!("{reason}\n{STORAGE_TLS_COPIED}")),
+        None => (String::new(), reason.to_string()),
+    };
+    let entry = format!("      {g}:\n        value: \"{reference}\"\n{tls_line}        reason: >-\n          {}\n", reason.split('\n').collect::<Vec<_>>().join("\n          "));
     // An existing value deviation for `g` is replaced where it stands: re-declaring
     // the same value must leave the table byte-identical, so a re-run of a landed
     // step has nothing to land (moving it to the top reordered the map and opened
@@ -2602,6 +2671,25 @@ mod edit_tests {
         edit_set_deviation(&p, "beta", "g", "b@sha256:3333333333333333333333333333333333333333333333333333333333333333", "r").unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(s.ends_with("  beta:\n    var: beta_image\n    fleet: \"b@sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n    deviations:\n      g:\n        value: \"b@sha256:3333333333333333333333333333333333333333333333333333333333333333\"\n        reason: >-\n          r\n"), "{s}");
+    }
+
+    #[test]
+    fn set_deviation_copies_the_rows_storage_tls_with_the_check_the_label_reason() {
+        let d = scratch("settls");
+        let p = d.join("ops/pins/fleet-pins.yaml");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "goatnets:\n  g:\n    members: [m]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"p@sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n").unwrap();
+        let r = "p@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+        edit_set_deviation(&p, "portal", "g", r, "RC x").unwrap();
+        let s = std::fs::read_to_string(&p).unwrap();
+        assert!(s.contains(&format!("      g:\n        value: \"{r}\"\n        storage_tls: none\n        reason: >-\n          RC x\n          {STORAGE_TLS_COPIED}\n")), "{s}");
+        // Re-declaring the same value leaves it as it stands.
+        let before = s.clone();
+        edit_set_deviation(&p, "portal", "g", r, "RC x, a later day").unwrap();
+        assert_eq!(before, std::fs::read_to_string(&p).unwrap());
+        // And the table still passes the row rule.
+        let t = load_table(&p).unwrap();
+        check_storage_tls("portal", t.components.get("portal").unwrap()).unwrap();
     }
 
     #[test]
