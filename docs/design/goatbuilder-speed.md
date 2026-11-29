@@ -125,6 +125,10 @@ each wave's steps run together with one log each. A failed step stops the run
 after its wave, and the message names every failed step and its log.
 `standup-dag.py --check` refuses a cycle or an unknown need.
 
+One graph for every phase, with a sequential and a maximum-speed mode and a
+drawing of the graph at the start of each run, is designed, not built, in
+[goatbuilder-run-graph.md](goatbuilder-run-graph.md).
+
 ### Pauses that became inputs (sink 3)
 
 The bot step in phase 12 used to stop the run so a person could export
