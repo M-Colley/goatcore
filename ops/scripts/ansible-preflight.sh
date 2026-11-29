@@ -67,6 +67,16 @@
 # `source_tree` (both avenues, clone or assembled).
 
 set -euo pipefail
+# The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
+# start-up goes"): this layer's name and the time, appended to the file the run
+# named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
+goat_startup_mark() {
+  [ -n "${GOAT_STARTUP_TRACE:-}" ] || return 0
+  local t="${EPOCHREALTIME-}"; t="${t/,/.}"; [ -n "$t" ] || t="$(date +%s)"
+  ( umask 077; printf '%s\t%s\n' "$t" "$1" >> "$GOAT_STARTUP_TRACE" ) 2>/dev/null || true
+}
+# The first entry, or the re-entry after with-secrets resolved the references.
+if [ -n "${GOAT_SECRETS_RESOLVED:-}" ]; then goat_startup_mark preflight-resolved; else goat_startup_mark preflight; fi
 # Hold the Mac awake for the whole run (#2122; ops/scripts/lib/keep-awake.sh).
 _keep_awake="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keep-awake.sh"
 # shellcheck source=ops/scripts/lib/keep-awake.sh
@@ -431,7 +441,7 @@ fi
 # The override bypasses staleness checks, not credential loading or argument guards.
 if [ "${GOAT_SKIP_ANSIBLE_PREFLIGHT:-}" = "1" ]; then
   echo "ansible-preflight: BYPASS (GOAT_SKIP_ANSIBLE_PREFLIGHT=1) — running ansible-playbook from possibly-stale tree." >&2
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
 fi
 
 # Current branch on the cwd's worktree. (cwd determines what
@@ -720,10 +730,10 @@ goat_ghcr_parity_check
 # above is what covers them.
 # An assembled tree has no trunk branch of its own: fresh-source.sh above judged
 # it against goatcore.ref and the overlay's main, which is the whole-tree check.
-[ "$ASSEMBLED" = 1 ] && exec ansible-playbook "$@"
+[ "$ASSEMBLED" = 1 ] && { goat_startup_mark ansible; exec ansible-playbook "$@"; }
 case "$BRANCH" in
   main|master) ;;
-  *) exec ansible-playbook "$@" ;;
+  *) { goat_startup_mark ansible; exec ansible-playbook "$@"; } ;;
 esac
 
 # Fetch <trunk-remote>/<branch>. Soft-fail: airgap / network blip shouldn't
@@ -747,12 +757,12 @@ if [ "$BRANCH" = main ] && [ -n "$trunk_sha" ]; then
   ORIGIN_SHA="$trunk_sha"; ORIGIN_REF="$trunk_sha"
 elif ! ORIGIN_SHA="$(git -C "$REPO_ROOT" rev-parse "$ORIGIN_REF" 2>/dev/null)"; then
   echo "ansible-preflight: WARN — no $ORIGIN_REF ref locally (never fetched?). Proceeding without check." >&2
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
 fi
 
 # Happy path.
 if [ "$HEAD_SHA" = "$ORIGIN_SHA" ]; then
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
 fi
 
 # HEAD is ancestor of the trunk remote → cleanly behind, can fast-forward.

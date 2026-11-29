@@ -327,14 +327,11 @@ nothing else: no argument, variable or value.
 | `store-loaded` | `standup-phase-run`, re-entered | a value store (env-file, sops, git-crypt) has been read for the step |
 | `command` | `standup-phase-run` | the checks of names have passed and the step's command starts |
 | `with-aws` | `ops/scripts/with-aws` | the credential wrapper starts |
+| `preflight` | `ops/scripts/ansible-preflight.sh` | the preflight starts |
+| `preflight-resolved` | `ansible-preflight.sh`, re-entered | `with-secrets` has resolved the references for the step |
+| `ansible` | `ansible-preflight.sh` | its checks have passed and `ansible-playbook` starts |
 | `playbook` | the `goat_startup_trace` callback | Ansible has read the playbook |
 | `first-task` | the same callback | the first task starts |
-
-One stretch is not split yet: from `with-aws` to `playbook` it holds the
-credential wrapper, the preflight's checks, the resolution of references and
-Ansible's read of the playbook. One layer is not traced yet; when it is, the
-preflight marks its start, its re-entry after references are resolved, and the
-start of `ansible-playbook`.
 
 `ops/goatbuilder/speed/startup-split.py <dir>` prints each stretch between two
 layers with its median and total over the run's steps, and the median from a

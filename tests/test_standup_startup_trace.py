@@ -6,7 +6,7 @@ controller as a measured input").
 - ops/scripts/standup-phase-run, given GOAT_STARTUP_TRACE_DIR, gives the step its
   own trace file (mode 0600, in a directory of mode 0700). Each layer the step
   passes through appends its name and the time: standup-phase-run, with-aws,
-  and Ansible's callback (playbook read, first task).
+  ansible-preflight.sh, and Ansible's callback (playbook read, first task).
   Nothing else reaches the file: a fake secret in the environment and the
   command's arguments are not in it.
 - ops/scripts/controller-facts.sh prints the controller's cores, load and free
@@ -74,7 +74,7 @@ class StartupTrace(unittest.TestCase):
         text = files[0].read_text()
         rows = text.splitlines()
         self.assertTrue(all(LINE.match(x) for x in rows), rows)
-        self.assertEqual([x.split("\t")[1] for x in rows], ["phase-run", "command", "with-aws", "playbook", "first-task"])
+        self.assertEqual([x.split("\t")[1] for x in rows], ["phase-run", "command", "with-aws", "preflight", "ansible", "playbook", "first-task"])
         times = [float(x.split("\t")[0]) for x in rows]
         self.assertEqual(times, sorted(times))
         self.assertNotIn(FAKE, text)
