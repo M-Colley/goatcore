@@ -35,6 +35,7 @@ usage:
   posture.py op-account                  print the 1Password account to pin (OP_ACCOUNT, else
                                          declared); exit 3 if unset and >1 account is configured
   posture.py doctor                      print `ok|FAIL <check> <detail>` rows for the posture
+  posture.py writable                    can the run write the store now (a scratch item, deleted; GB-453)
   posture.py exec -- CMD...              run CMD with the posture's values in its environment
   posture.py init --env GOATNET [--file PATH] [--force] [--if-env-file]
                                          write an env file with strong random values for every
@@ -57,6 +58,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -491,6 +493,105 @@ def answers(repo: str = REPO, run=subprocess.run) -> tuple:
     return True, "the secret store answered a read"
 
 
+# The scratch item the write check creates and deletes again. Its title says
+# what it is and when it was made (goatbuilder-write-check-<UTC time>-<random>,
+# no value inside), so one left behind by a failed delete is plainly safe to delete.
+WRITE_CHECK_PREFIX = "goatbuilder-write-check-"
+
+
+def token_vault(repo: str = REPO) -> str:
+    """The 1Password vault the stand-up's service tokens are written to: the
+    `onepassword: vault:` of ops/netbird/service-identities.yaml, '' if none."""
+    try:
+        text = _read(os.path.join(repo, "ops", "netbird", "service-identities.yaml"))
+    except OSError:
+        return ""
+    inside = False
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            inside = line.split("#", 1)[0].strip() == "onepassword:"
+        elif inside and line.strip().startswith("vault:"):
+            return line.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
+    return ""
+
+
+def writable(repo: str = REPO, vault: str = "", run=subprocess.run) -> tuple:
+    """(ok, text): can the run write what it will store, now, without a person?
+
+    Asked once before phase 1, beside answers(), and by `secrets doctor`. It
+    leaves the store as it found it and never touches a real secret's item:
+      1password   create a scratch item (WRITE_CHECK_PREFIX + UTC time + random) in `vault`,
+                  the vault the service tokens go to, then delete it. A delete
+                  that fails is a failure, naming the item to remove.
+      env-file, sops, git-crypt
+                  the values file's directory is writable by this user (the store
+                  writes a new file there and renames it into place), and
+                  git-crypt's file is unlocked. No write.
+      openbao, custom, env
+                  the run writes references to .envrc.local.d: that directory
+                  (or the checkout, before it exists) is writable. No write.
+    vaultwarden is not asked here; its own commands fail fast and say why."""
+    try:
+        s = store(repo)
+    except PostureError as err:
+        return False, str(err)
+    if os.environ.get("GOAT_STORE_PROBE") == "0":
+        return True, "not asked"
+    if s == "1password":
+        vault = vault or token_vault(repo)
+        if not vault:
+            return True, "not asked: no vault is declared for the service tokens"
+        acct, _err = op_account_resolve(repo)
+        base = ["op"] + (["--account", acct] if acct else [])
+        title = WRITE_CHECK_PREFIX + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + _secrets.token_hex(3)
+        what = "1Password (unlock the desktop app or approve its prompt on this machine, or sign in: eval $(op signin))"
+        kw = {"capture_output": True, "text": True, "timeout": STORE_ANSWER_SECONDS, "stdin": subprocess.DEVNULL}
+        try:
+            made = run(base + ["item", "create", "--vault", vault, "--category", "Secure Note",
+                               "--title", title, "--format", "json"], **kw)
+        except subprocess.TimeoutExpired:
+            return False, (f"the secret store did not take a write in the service tokens' vault in {STORE_ANSWER_SECONDS} s: "
+                           f"{what}. If an item titled {title} appears there later, delete it")
+        except OSError:
+            return True, "not asked"
+        if made.returncode != 0:
+            return False, (f"the secret store refused a write in the service tokens' vault (op exited {made.returncode}): "
+                           f"this account cannot create items there, or {what}")
+        try:
+            item_id = json.loads(made.stdout).get("id") or title
+        except ValueError:
+            item_id = title
+        try:
+            gone = run(base + ["item", "delete", item_id, "--vault", vault], **kw)
+            ok = gone.returncode == 0
+        except subprocess.TimeoutExpired:
+            ok = False
+        if not ok:
+            return False, (f"the write check created {title} in the service tokens' vault and could not delete it: "
+                           f"delete it by hand (op item delete {title} --vault <that vault>); the run did not start")
+        return True, "the secret store took a write in the service tokens' vault (a scratch item, deleted again)"
+    if s in VALUE_STORES:
+        path = store_file(repo)
+        if s == "git-crypt" and os.path.isfile(path) and _is_git_crypt_locked(path):
+            return False, "the git-crypt values file is still encrypted: git-crypt unlock"
+        # The store writes a new file beside the old one and renames it into place
+        # (_write_dotenv, _sops_reencrypt), so the directory decides, not the file's
+        # own mode. Before the directory exists, its nearest existing parent does.
+        target = os.path.dirname(path) or repo
+        while not os.path.isdir(target) and os.path.dirname(target) != target:
+            target = os.path.dirname(target)
+        if not os.access(target, os.W_OK | os.X_OK):
+            return False, "the values file cannot be written by this user: its directory is not writable"
+        return True, "the values file can be written (its directory is writable)"
+    if s in ("openbao", "custom", "env"):
+        d = os.path.join(_main_checkout(repo) or repo, ".envrc.local.d")
+        target = d if os.path.isdir(d) else os.path.dirname(d)
+        if not os.access(target, os.W_OK):
+            return False, ".envrc.local.d cannot be written by this user, and the run writes its references there"
+        return True, ".envrc.local.d can be written"
+    return True, "not asked"
+
+
 def doctor(repo: str = REPO) -> list:
     """(ok, check, detail, fix) rows for the posture in force."""
     rows = []
@@ -537,6 +638,12 @@ def doctor(repo: str = REPO) -> list:
             rows.append((False, "secrets:sops", "the sops CLI is not installed", "install sops and the key its .sops.yaml names (age or a cloud KMS)"))
         if not os.path.isfile(path):
             rows.append((False, "secrets:sops-file", f"{rel} does not exist", f"sops --input-type dotenv --output-type dotenv {rel}"))
+    # The run writes the store too (phase 3 the site's secrets, phase 12 the
+    # service tokens). Same check as the stand-up's gate before phase 1.
+    if os.environ.get("GOAT_STORE_PROBE") != "0":
+        wok, wtext = writable(repo)
+        if wtext != "not asked":
+            rows.append((wok, "secrets:writable", wtext, "" if wok else "GB-453: restore write access to the store (see the detail), then re-run"))
     rows += _rotation_leftover_rows(repo, s)
     return rows
 
@@ -820,18 +927,26 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
     for env, value in sorted(existing.items()):  # keep anything the operator added by hand
         if env not in names:
             lines.append(f"{env}={value}")
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".secrets-init-")
+    body = "\n".join(lines) + "\n"
+    # A re-run that would write the same file writes nothing: only its mode is set.
+    # A write that fails is the store refusing a write, said as such (GB-453).
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-    os.chmod(path, 0o600)
+        if not (os.path.isfile(path) and _read(path) == body):
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".secrets-init-")
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                os.replace(tmp, path)
+            except BaseException:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
+        os.chmod(path, 0o600)
+    except OSError as err:
+        raise PostureError(f"GB-453: the env-file values file cannot be written by this user ({err.strerror}): "
+                           "make its directory writable, then re-run") from err
     print(f"secrets init: {rel} (mode 0600, gitignored) for {goatnet}: "
           f"{len(generated)} generated, {len(kept)} kept, {len(external)} need an outside value")
     for env in external:
@@ -1021,6 +1136,10 @@ def main(argv: list) -> int:
             return 0
         elif cmd == "answers":
             ok, text = answers()
+            print(("ok    " if ok else "FAIL  ") + text)
+            return 0 if ok else 3
+        elif cmd == "writable":
+            ok, text = writable()
             print(("ok    " if ok else "FAIL  ") + text)
             return 0 if ok else 3
         elif cmd == "doctor":

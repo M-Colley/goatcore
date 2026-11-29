@@ -135,6 +135,14 @@ set up yet, `goatbuilder secrets init --env <env>` writes a local env file of
 generated values and names the few that only an outside service can issue
 (ADR 1204).
 
+A run of an hour or more depends on the store answering throughout. Before
+phase 1 the run checks that the store takes both a read and a write. A store
+with a session, such as 1Password's desktop app, can still lapse later: then
+phase 12 says so before it mints a service token. Without `--yes` it waits for
+you to restore the store; with `--yes` it stops with GB-453, and you resume
+from phase 12 once the store answers. [Secrets, a long run](../reference/goatbuilder/04-secrets.md#a-long-run-sessions-write-access-and-time)
+says what each store needs.
+
 Two phases wait for you and print exactly what to do: **8**, enrolling the
 host into its own mesh, and **11**, the first browser login on an
 internet-facing site. Do the step, then resume at the next phase (here, after

@@ -45,6 +45,13 @@ missing, and is minted again and stored over the old value, but only when the
 service user holds no token here; when it holds one, the stored value may be a
 wrong copy of a live token, so that identity fails and nothing is replaced.
 
+Before each token is minted, a store that holds a session (1Password's desktop
+app) is asked whether it still answers. When it does not, the step says which
+store and how to restore it, and waits on the operator's
+terminal (Enter retries; GOAT_STORE_RETRY_SECONDS between tries, up to
+GOAT_STORE_WAIT_SECONDS), so nothing is minted only to be deleted again. With
+--yes (GOAT_ASSUME_YES=1) or no terminal it fails at once, GB-453.
+
 --clear-stale <goatnet> is the teardown's step for the mint (teardown.yaml,
 action forget-stale). It lists each stored token as live, stale or not verified
 by the same test, and clears a stale one only where --mint wrote it: the value
@@ -62,6 +69,7 @@ import datetime as dt
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import time
@@ -392,6 +400,68 @@ def verify_owner(nb, token, expected_user, users):
 # ---------------------------------------------------------------------------
 # 1Password
 # ---------------------------------------------------------------------------
+
+# How long the token step waits for a secret store that stopped answering, and
+# how often it asks again. A person can retry at once with Enter.
+STORE_WAIT_SECONDS = int(os.environ.get("GOAT_STORE_WAIT_SECONDS", "900"))
+STORE_RETRY_SECONDS = int(os.environ.get("GOAT_STORE_RETRY_SECONDS", "30"))
+
+
+# The one store with a session the token step waits for, and how to bring it back,
+# in the step's own words.
+LAPSED_STORE = ("GB-453: the secret store (1Password) stopped answering before a token could be stored: "
+                "unlock the 1Password desktop app on this machine and approve its prompt, or sign in "
+                "(eval $(op signin))")
+
+
+def _terminal():
+    """The operator's terminal, for a wait the run's log would hide: the stand-up
+    runs this step with no standard input and its output in a log file. None
+    when there is no terminal, or the run said --yes (GOAT_ASSUME_YES=1)."""
+    if os.environ.get("GOAT_ASSUME_YES") == "1":
+        return None
+    try:
+        return open("/dev/tty", "r+", buffering=1)
+    except OSError:
+        return None
+
+
+def wait_for_store(p, store, terminal=_terminal, sleep_until=None, clock=time.monotonic):
+    """Before a token is minted: does the store that will hold it still answer?
+    A store with a session (1Password's desktop app) can lapse during a long run.
+    When it does not answer, say which store and how to restore it, in fixed
+    words (nothing the store returned is printed), then ask again every
+    STORE_RETRY_SECONDS (or at once on Enter), up to STORE_WAIT_SECONDS. With --yes, or no terminal, fail at once. Raises
+    RuntimeError (GB-453) when it gives up; nothing has been minted then."""
+    if store != "1password":
+        return
+    if p.answers(str(REPO))[0]:
+        return
+    say = LAPSED_STORE
+    tty = terminal()
+    if tty is None:
+        raise RuntimeError(say + ". Nothing was minted for it; restore the store, then resume from this phase")
+    deadline = clock() + STORE_WAIT_SECONDS
+    with tty:
+        tty.write(f"\n{say}\n  Waiting up to {STORE_WAIT_SECONDS} s: restore the store, then press Enter "
+                  f"(it is asked again every {STORE_RETRY_SECONDS} s).\n")
+        while clock() < deadline:
+            wait = min(STORE_RETRY_SECONDS, max(0, deadline - clock()))
+            if sleep_until is not None:
+                sleep_until(tty, wait)
+            else:
+                ready, _, _ = select.select([tty], [], [], wait)
+                if ready:
+                    tty.readline()
+            if p.answers(str(REPO))[0]:
+                tty.write("  The secret store answers again; minting continues.\n")
+                print("  GB-453: the secret store (1Password) stopped answering; it answered again after a wait, "
+                      "and minting continued")
+                return
+            tty.write("  Still not answering.\n")
+    raise RuntimeError(say + f". Waited {STORE_WAIT_SECONDS} s; nothing was minted for it. "
+                       "Restore the store, then resume from this phase")
+
 
 def onepassword_account(spec):
     """The 1Password account the item lives in: the one the secrets posture pins
@@ -868,6 +938,7 @@ def main():
         # and nothing is minted or written.
         def dead(token):
             return nb.call("GET", "/api/groups", token=token)[0] in DEAD_STATUS
+        store_gone = ""
         for r in rows:
             if not r["required"] or r["ident"].get("bootstrap"):
                 continue
@@ -891,6 +962,13 @@ def main():
                                        f"be a wrong copy of a live token, so nothing is replaced. Put the right "
                                        f"value in the store, or delete the user's token in the dashboard and "
                                        f"run --mint again")
+                if store_gone:
+                    raise RuntimeError(store_gone)
+                try:
+                    wait_for_store(p, store)
+                except RuntimeError as e:
+                    store_gone = str(e)
+                    raise
                 if user is None:
                     status, user = nb.call("POST", "/api/users", {
                         "name": r["user"], "role": "admin", "is_service_user": True, "auto_groups": []})

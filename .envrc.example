@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1101 variables, 149 of them secret-bearing by name.
+# 1104 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -481,7 +481,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 952 variables.
+# 955 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -1462,6 +1462,9 @@ export GOAT_AGE_IDENTITY=""
 # ops/scripts/ansible-preflight.sh, ops/scripts/fresh-source.sh
 export GOAT_ANSIBLE_TRUNK_REMOTE=""
 
+# ops/scripts/netbird-service-identities.py
+export GOAT_ASSUME_YES=""
+
 # ops/scripts/with-aws
 export GOAT_AWS_MODE=""
 
@@ -1692,6 +1695,12 @@ export GOAT_STORE_ANSWER_SECONDS=""
 
 # ops/secrets/posture.py
 export GOAT_STORE_PROBE=""
+
+# ops/scripts/netbird-service-identities.py
+export GOAT_STORE_RETRY_SECONDS=""
+
+# ops/scripts/netbird-service-identities.py
+export GOAT_STORE_WAIT_SECONDS=""
 
 # ops/enrollment/cmd/wg-cp0/bundle_create_invoke.go
 export GOAT_TLS_TRUST_ANCHOR=""

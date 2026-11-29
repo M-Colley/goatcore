@@ -236,6 +236,11 @@ class StaleStoredToken(unittest.TestCase):
             def values(_repo):
                 return dict(stored)
 
+            # The store answers: the token step's wait (GB-453) has its own tests.
+            @staticmethod
+            def answers(_repo):
+                return True, "the secret store answered a read"
+
             @staticmethod
             def unset_values(names, _repo):
                 return {n: ("removed" if stored.pop(n, None) is not None else "absent") for n in names}

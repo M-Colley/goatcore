@@ -143,6 +143,11 @@ const MAIN_ONLY: &[(&str, &str, &str)] = &[
         "--offline: the plays and scripts every child runs read it",
     ),
     (
+        "src/main.rs",
+        "set_var(\"GOAT_ASSUME_YES\"",
+        "--yes: a step that would wait at the terminal (the token step's secret-store wait) fails at once instead",
+    ),
+    (
         "src/awake.rs",
         "set_var(MARKER",
         "the keep-awake marker a nested goatbuilder reads, so it holds no second assertion",

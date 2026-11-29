@@ -1504,6 +1504,11 @@ fn main() {
         // goatbuilder writes the process environment (tests/no_process_env_in_unit_tests.rs).
         std::env::set_var("GOAT_DEPLOY_OFFLINE", "1");
     }
+    if cli.yes {
+        // A step that would wait on the operator's terminal (the token step, for a secret
+        // store that stopped answering) fails at once instead. Set here for the same reason.
+        std::env::set_var("GOAT_ASSUME_YES", "1");
+    }
     // `-v` (or RUST_LOG) raises goatbuilder's own events to stderr; off by default.
     trace::init(cli.verbose);
     // completion scripts, the reference and the candidate lists are machine-

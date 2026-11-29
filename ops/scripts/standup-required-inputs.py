@@ -1083,8 +1083,20 @@ def main():
         if not ok:
             print(f"FAIL  store  GB-392: {text}. Nothing was done on any host; fix it, then re-run.")
             rc = 1
-        elif text and text != "not asked":
-            print(f"ok    store  {text}")
+        else:
+            if text and text != "not asked":
+                print("ok    store  the secret store answered a read")
+            # A store that answers a read may still refuse the run's writes (no
+            # write access to the vault, a read-only values file). Ask now too.
+            try:
+                wok, wtext = p.writable(str(REPO)) if p and hasattr(p, "writable") else (True, "")
+            except Exception:  # noqa: BLE001 - a posture that cannot ask is not a refusal
+                wok, wtext = True, ""
+            if not wok:
+                print(f"FAIL  store  GB-453: {wtext}. Nothing was done on any host; fix it, then re-run.")
+                rc = 1
+            elif wtext and wtext != "not asked":
+                print("ok    store  the secret store can take the run's writes")
     return rc
 
 
