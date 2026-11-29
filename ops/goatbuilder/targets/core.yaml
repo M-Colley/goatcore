@@ -52,6 +52,14 @@ phases:
       - {play: names-collector-deploy.yml, args: "-e target={site_group}"}
       - {play: oci-substrate-deploy.yml, args: "-e target={site_group}"}
       - {play: host-net-publish-deploy.yml, args: "-e target={site_group}"}
+  # The node's own exporter, which an observability machine of the site scrapes
+  # over the mesh (INFRA to INFRA): bound to its mesh address only, never to every
+  # interface (node-exporter-deploy.yml, -e node_exporter_listen_on_mesh=true).
+  - tag: node exporter
+    when: joiner
+    label: "the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only: what an observability machine of the site scrapes"
+    plays:
+      - {play: node-exporter-deploy.yml, args: "-e target={site_group} -e node_exporter_listen_on_mesh=true"}
   - builtin: mesh-dns
     when: joiner
   - builtin: single-host-obs

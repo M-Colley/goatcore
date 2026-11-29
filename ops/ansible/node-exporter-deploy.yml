@@ -33,5 +33,29 @@
   become: true
   gather_facts: true
 
+  # -e node_exporter_listen_on_mesh=true binds the exporter to the host's mesh
+  # address (mesh_ip_a) and nothing else, as the role asks of new coverage: an
+  # observability machine scrapes it over the mesh, and no LAN-wide listener
+  # opens. join-node's core type runs it so (targets/core.yaml). A host whose
+  # mesh_ip_a is not an address yet is refused before anything is installed.
+  pre_tasks:
+    - name: bind to the host's mesh address, when asked
+      when: node_exporter_listen_on_mesh | default(false) | bool
+      block:
+        - name: the host's mesh address is an address
+          ansible.builtin.assert:
+            that:
+              - mesh_ip_a is defined
+              - (mesh_ip_a | string) is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$')
+            quiet: true
+            fail_msg: >-
+              node_exporter_listen_on_mesh asks for the exporter on the mesh
+              address, and {{ inventory_hostname }}'s mesh_ip_a is
+              {{ mesh_ip_a | default('not set') }}: enrol the host and fill its
+              mesh address first (join-node phase 12).
+        - name: the exporter listens on the mesh address only
+          ansible.builtin.set_fact:
+            node_exporter_listen_addr: "{{ mesh_ip_a }}"
+
   roles:
     - role: node-exporter

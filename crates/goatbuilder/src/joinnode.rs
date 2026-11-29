@@ -2913,6 +2913,27 @@ mod tests {
         assert!(stage.label.contains("audit-subscriber"), "{}", stage.label);
     }
 
+    /// A joiner's core node runs its own node_exporter in phase 13, for the site's
+    /// core group, limited to the node, bound to its mesh address only (the play
+    /// sets the role's listen address from mesh_ip_a when asked), so an
+    /// observability machine scrapes it over the mesh and no LAN-wide listener
+    /// opens. The plan never names a listen address itself.
+    #[test]
+    fn a_joiners_core_node_runs_its_own_exporter_on_its_mesh_address() {
+        let t = joiner_checkout();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ex: Vec<&Phase> = ph.iter().filter(|p| p.cmd.contains("node-exporter-deploy.yml")).collect();
+        assert_eq!(ex.len(), 1, "{:?}", ex.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert_eq!((ex[0].n, ex[0].kind), (13, "A"));
+        assert!(ex[0].cmd.ends_with("node-exporter-deploy.yml -e target=zagros_b_hosts -e node_exporter_listen_on_mesh=true -l node-x"), "{}", ex[0].cmd);
+        assert!(!ex[0].cmd.contains("node_exporter_listen_addr"), "{}", ex[0].cmd);
+        assert!(ex[0].label.contains("mesh address only"), "{}", ex[0].label);
+        let play = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/node-exporter-deploy.yml")).unwrap();
+        assert!(play.contains("when: node_exporter_listen_on_mesh | default(false) | bool") && play.contains("node_exporter_listen_addr: \"{{ mesh_ip_a }}\""), "the play binds the mesh address when asked");
+        let obs = plan(t.path(), &opts("zagros-b", "obs", "zagros"));
+        assert!(obs.map(|ph| !ph.iter().any(|p| p.cmd.contains("node-exporter-deploy.yml"))).unwrap_or(true), "the core type's step, not another type's");
+    }
+
     /// Gate row I3, the data router: a joiner's core node runs zenoh-deploy.yml
     /// for its site's core group, limited to the node, in phase 13 after the
     /// Spock wiring and signal federation (on, or declared off). A founder's
