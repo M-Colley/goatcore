@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-11-29). Not built: nothing reads or builds a site bundle until this record is decided |
+| Status | Accepted (2026-11-29). Decided by the program coordinator under the maintainer delegation of that day, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns it to Proposed. Not built |
 | Date | 2026-11-29 |
 | Repo scope | goat core (goatbuilder, the image pre-pull, the roles that install packages or download binaries) |
 | Supersedes | — |

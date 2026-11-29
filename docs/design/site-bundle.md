@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed.** No code reads or builds a site bundle yet. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) (Accepted, not built). [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) (Proposed) changes how a bundle is trusted, and nothing in this document is built until that record is accepted |
+| Status | **Designed.** No code reads or builds a site bundle yet. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) (Accepted, not built). [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) (Accepted, not built) changes how a bundle is trusted |
 | Tracks | [issue 1565](https://github.com/USAREUR-AF/goatcore/issues/1565) (what is wanted) · [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) (build order, item 3) |
 | Reads with | [cold-start-designs-reconciled.md](cold-start-designs-reconciled.md) (the earlier mechanisms this folds in) · [goatbuilder-speed.md](goatbuilder-speed.md) (the time budget) · [bootstrap-bundle.md](bootstrap-bundle.md) (the first content list) · [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) (row C1, group D "Zero-SaaS standup, measured") |
 
@@ -162,8 +162,7 @@ the bundle's packages first, so an offline run upgrades to the bundle's date.
 
 ## 8. Build order
 
-Each step is one pull request with a test that fails without it. Nothing
-starts before ADR 1279 is decided.
+Each step is one pull request with a test that fails without it.
 
 | Order | Step | Test |
 |---|---|---|
