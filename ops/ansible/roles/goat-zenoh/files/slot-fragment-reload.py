@@ -67,6 +67,30 @@ def region(config_text):
     return None if e < 0 else config_text[start:e]
 
 
+# The role's own render where no portal fragment exists yet (a fresh standup, or a
+# joining site's router before its site has a portal): templates/config.json5.j2
+# opens the region with this line and declares every pool slot with its
+# unassigned CN alone. No portal wrote it, so there is nothing to load.
+BOOTSTRAP_MARK = "      // No slot fragment on this host (fresh standup, zenoh_slot_fragment_bootstrap):"
+UNASSIGNED_RE = re.compile(r'"[0-9a-f]{32}\.unassigned"')
+
+
+def is_bootstrap(fragment):
+    """The region is exactly the role's bootstrap render: its opening line, no
+    fragment digest anywhere, at least one subject, and every subject naming
+    one CN, its unassigned one. Anything else is not."""
+    if not fragment.startswith(BOOTSTRAP_MARK + "\n") or HEAD.strip() in fragment:
+        return False
+    subjects = SUBJECT_RE.findall(fragment)
+    if not subjects or len(subjects) != fragment.count("cert_common_names:"):
+        return False
+    for _sid, cns in subjects:
+        names = [c.strip() for c in cns.split(",") if c.strip()]
+        if len(names) != 1 or not UNASSIGNED_RE.fullmatch(names[0]):
+            return False
+    return True
+
+
 def digest_ok(fragment):
     head, _, body = fragment.partition("\n")
     if not head.startswith(HEAD):
@@ -126,6 +150,9 @@ def main(argv):
         desired = region(fh.read())
     if desired is None:
         print(f"no slot-fragment region in {a.config}: nothing to load")
+        return 0
+    if is_bootstrap(desired):
+        print(f"slot subjects in {a.config} are the role's bootstrap render (every slot unassigned): nothing to load")
         return 0
     if not digest_ok(desired):
         print(f"slot fragment in {a.config} fails its digest: not reloading a config the portal did not write",
