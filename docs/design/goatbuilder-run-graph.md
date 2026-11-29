@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Designed, not built.** Built today, and kept: phase 12's step graph (`ops/goatbuilder/standup-dag.yaml`, run in waves with `--parallel`), and the side legs beside the phases (the observability host and the image pre-pull) in both avenues. Not built: every part of this record below that is not in that sentence |
+| Status | **Built in part.** Built: phase 12's step graph (`ops/goatbuilder/standup-dag.yaml`, run in waves with `--parallel`) and the side legs beside the phases (the observability host and the image pre-pull) in both avenues; the graph file with a node for every step of every phase (step 2a of the order of work), its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node. Not built: the overlap check over commands, the `writes:` declarations, `--mode`, `--graph`, the drawing, the scheduler, `join-node` and `teardown` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -34,8 +34,9 @@ file, as they read it today.
 |---|---|
 | `id` | unique, lower case with hyphens: `relay-tier`, `public-tls`, `acl` |
 | `phase` | the phase the step belongs to: 1 to 14 for `standup`, 1 to 15 for `join-node` |
-| `label` | matched against the start of the plan step's label after any `[internet] `, `[lan] ` or `[joiner] ` tag, as phase 12's nodes are matched now |
-| `leg` | optional: the side leg the step runs in (`obs`, `pull`, `relay`). A leg is a chain of nodes that may run beside the phases |
+| `label` | matched against the start of the plan step's label after its `[...] ` tags (`[internet] `, `[joiner] `, `[obs] `, `[signal federation] ` and the like). A label that starts with `*` is found anywhere in the step's label, for a step whose label starts with a site's name |
+| `leg` | optional: the side leg the step runs in (`obs-host`, `obs-stack`, `pull`, `relay`). A leg is a chain of nodes that may run beside the phases, from its `phase` |
+| `joins_before` | a leg's: the phase that waits for it (the image pull joins before 5, the observability host before 12, its stack before 13) |
 | `needs` | the ids it waits for. A need on a step the site does not run counts as met, as it does now |
 | `writes` | the shared things it changes, as tokens. Absent means the step may overlap nothing (see below) |
 | `serial` | optional: a reason. The step overlaps nothing in either mode, and the detailed view prints the reason |
@@ -52,9 +53,11 @@ once:
 | `netbird:<site>` | the site's NetBird account (groups, policies, setup keys, service users) |
 | `file:<path>` | a file of the checkout or the state directory, relative to the repository |
 
-Every step the plan emits is matched by exactly one node. A plan step that no
-node matches, or that two nodes match, is refused by the checker; so is a node
-that matches no step in any recorded plan.
+Every step the plan emits is matched by exactly one node (built for every recorded plan: `crates/goatbuilder/tests/standup_graph_covers_every_step.rs` reads the full-plans and target-type-plans records). A plan step that no
+node matches, or that two nodes match, is refused. A node may name a step no
+recorded plan reaches yet (the dashboard's fences, a joiner's relay wiring);
+refusing a node that matches no recorded step waits until the records reach
+every step, and is not built.
 
 ## When two steps may overlap
 

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """standup-dag.py — ops/goatbuilder/standup-dag.yaml for the scripts avenue.
 
-  standup-dag.py --shell   print bash 3.2 array assignments goat-standup.sh evals:
+  standup-dag.py --shell   print bash 3.2 array assignments goat-standup.sh evals,
+                           for phase 12's wave steps (phase 12, no leg, not serial):
                            DAG_N, DAG_LABEL[i], DAG_ID[i], DAG_NEEDS[i] (space-separated)
-  standup-dag.py --check   validate the graph: unique ids, needs name known ids, no cycle
+  standup-dag.py --check [FILE]
+                           validate the graph (FILE, else the repository's): unique ids, needs name known ids, no
+                           cycle, every node a phase (1 to 14) and a why, a leg's join
+                           after its phase, a serial pin with its reason, writes tokens
+                           of the declared kinds, and phase 12's wave steps needing
+                           only phase 12's wave steps
 """
 import sys
 from pathlib import Path
@@ -16,9 +22,18 @@ except ImportError:
 DAG = Path(__file__).resolve().parent / "standup-dag.yaml"
 
 
-def load():
-    doc = yaml.safe_load(DAG.read_text()) or {}
+LEGS = {"pull", "obs-host", "obs-stack", "relay"}
+WRITES = ("apt:", "compose:", "db:", "netbird:", "file:")
+
+
+def load(path=DAG):
+    doc = yaml.safe_load(Path(path).read_text()) or {}
     return doc.get("steps") or []
+
+
+def wave_steps(steps):
+    """Phase 12's steps that run in waves: not a leg, not pinned serial."""
+    return [s for s in steps if s.get("phase") == 12 and not s.get("leg") and not s.get("serial")]
 
 
 def check(steps):
@@ -33,6 +48,26 @@ def check(steps):
                 errs.append(f"{s['id']} needs unknown step {n}")
         if not s.get("why"):
             errs.append(f"{s['id']} has no why: every edge cites the dependency it encodes")
+        ph = s.get("phase")
+        if not isinstance(ph, int) or not 1 <= ph <= 14:
+            errs.append(f"{s['id']} has no phase from 1 to 14")
+        leg = s.get("leg")
+        if leg is not None:
+            if leg not in LEGS:
+                errs.append(f"{s['id']} names leg {leg!r}, not one of {sorted(LEGS)}")
+            j = s.get("joins_before")
+            if not isinstance(j, int) or not isinstance(ph, int) or j <= ph:
+                errs.append(f"{s['id']} is a leg with no joins_before after its phase")
+        if "serial" in s and not str(s.get("serial") or "").strip():
+            errs.append(f"{s['id']} is pinned serial with no reason")
+        for w in s.get("writes") or []:
+            if not str(w).startswith(WRITES) or str(w).endswith(":"):
+                errs.append(f"{s['id']} writes {w!r}, not a token of the kinds {', '.join(WRITES)}")
+    wave = {s["id"] for s in wave_steps(steps)}
+    for s in wave_steps(steps):
+        for n in s.get("needs") or []:
+            if n in known and n not in wave:
+                errs.append(f"{s['id']} is a phase-12 wave step and needs {n}, which is not one")
     # cycle check by repeated removal of steps whose needs are all removed
     left = {s["id"]: set(s.get("needs") or []) for s in steps}
     while left:
@@ -50,14 +85,16 @@ def q(s):
 
 
 def main(argv):
-    steps = load()
     if "--check" in argv:
+        rest = argv[argv.index("--check") + 1:]
+        steps = load(rest[0] if rest else DAG)
         errs = check(steps)
         for e in errs:
             print(f"standup-dag: {e}", file=sys.stderr)
         print(f"standup-dag: {'ok' if not errs else 'FAIL'} ({len(steps)} steps)")
         return 1 if errs else 0
     if "--shell" in argv:
+        steps = wave_steps(load())
         print(f"DAG_N={len(steps)}")
         for i, s in enumerate(steps):
             print(f"DAG_LABEL[{i}]={q(s['label'])}; DAG_ID[{i}]={q(s['id'])}; DAG_NEEDS[{i}]={q(' '.join(s.get('needs') or []))}")

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""ops/goatbuilder/standup-dag.py --check holds the stand-up's graph to its shape
+(docs/design/goatbuilder-run-graph.md): the repository's graph passes, and each
+kind of defect in a copy of it is refused, named."""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "ops/goatbuilder/standup-dag.py"
+GRAPH = ROOT / "ops/goatbuilder/standup-dag.yaml"
+
+
+def check(steps=None):
+    with tempfile.TemporaryDirectory() as d:
+        args = ["python3", str(TOOL), "--check"]
+        if steps is not None:
+            f = Path(d) / "graph.yaml"
+            f.write_text(yaml.safe_dump({"steps": steps}))
+            args.append(str(f))
+        return subprocess.run(args, capture_output=True, text=True)
+
+
+def graph():
+    return yaml.safe_load(GRAPH.read_text())["steps"]
+
+
+def changed(fn):
+    steps = graph()
+    fn({s["id"]: s for s in steps}, steps)
+    return check(steps)
+
+
+class Check(unittest.TestCase):
+    def refused(self, r, words):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(words, r.stderr)
+
+    def test_the_repository_graph_passes(self):
+        r = check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ok (", r.stdout)
+
+    def test_every_phase_has_nodes(self):
+        self.assertEqual({s["phase"] for s in graph()}, set(range(1, 15)))
+
+    def test_a_cycle(self):
+        def f(by, _):
+            by["acl"]["needs"] = ["portal"]
+        self.refused(changed(f), "cycle among")
+
+    def test_an_unknown_need(self):
+        def f(by, _):
+            by["portal"]["needs"] = ["no-such-step"]
+        self.refused(changed(f), "portal needs unknown step no-such-step")
+
+    def test_no_why(self):
+        def f(by, _):
+            by["secrets"]["why"] = ""
+        self.refused(changed(f), "secrets has no why")
+
+    def test_no_phase(self):
+        def f(by, _):
+            by["secrets"]["phase"] = 15
+        self.refused(changed(f), "secrets has no phase from 1 to 14")
+
+    def test_a_leg_with_no_join_after_its_phase(self):
+        def f(by, _):
+            by["image-pull"]["joins_before"] = 2
+        self.refused(changed(f), "image-pull is a leg with no joins_before after its phase")
+
+    def test_an_unknown_leg(self):
+        def f(by, _):
+            by["image-pull"]["leg"] = "elsewhere"
+        self.refused(changed(f), "image-pull names leg 'elsewhere'")
+
+    def test_a_serial_pin_with_no_reason(self):
+        def f(by, _):
+            by["pubsub-bot"]["serial"] = " "
+        self.refused(changed(f), "pubsub-bot is pinned serial with no reason")
+
+    def test_a_writes_token_of_no_declared_kind(self):
+        def f(by, _):
+            by["portal"]["writes"] = ["netbird:zagros", "the-database"]
+        self.refused(changed(f), "portal writes 'the-database'")
+
+    def test_a_wave_step_that_needs_a_step_outside_the_waves(self):
+        def f(by, _):
+            by["portal"]["needs"] = ["acl-gate", "si-gate", "inputs-after"]
+        self.refused(changed(f), "portal is a phase-12 wave step and needs inputs-after")
+
+    def test_the_shell_reads_only_phase_12s_wave_steps(self):
+        out = subprocess.run(["python3", str(TOOL), "--shell"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("DAG_N=16\n", out)
+        self.assertNotIn("pubsub-bot", out)
+        self.assertNotIn("image-pull", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

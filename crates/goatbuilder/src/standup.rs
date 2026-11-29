@@ -1105,14 +1105,20 @@ pub(crate) fn timing_summary(t: &[(u32, String, u64)], total: u64) -> String {
     format!("total {total}s ({} min) over {} phases; slowest: {}", total / 60, t.len(), top.join("; "))
 }
 
-/// One step of phase 12's dependency graph (ops/goatbuilder/standup-dag.yaml),
-/// the file goat-standup.sh reads too.
+/// One step of the stand-up's graph (ops/goatbuilder/standup-dag.yaml), the
+/// file goat-standup.sh reads too. A run reads phase 12's wave steps only.
 #[derive(Debug, Clone, Deserialize)]
 struct DagStep {
     id: String,
+    #[serde(default)]
+    phase: u32,
     label: String,
     #[serde(default)]
     needs: Vec<String>,
+    #[serde(default)]
+    leg: Option<String>,
+    #[serde(default)]
+    serial: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1121,11 +1127,13 @@ struct DagFile {
     steps: Vec<DagStep>,
 }
 
+/// Phase 12's wave steps (not a leg, not pinned serial), as standup-dag.py
+/// --shell gives goat-standup.sh.
 fn load_dag(repo: &Path) -> Vec<DagStep> {
     std::fs::read_to_string(repo.join("ops/goatbuilder/standup-dag.yaml"))
         .ok()
         .and_then(|t| serde_yaml::from_str::<DagFile>(&t).ok())
-        .map(|d| d.steps)
+        .map(|d| d.steps.into_iter().filter(|x| x.phase == 12 && x.leg.is_none() && x.serial.is_none()).collect())
         .unwrap_or_default()
 }
 

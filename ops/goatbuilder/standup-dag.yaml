@@ -1,84 +1,391 @@
-# standup-dag.yaml — which phase-12 steps need which, for both avenues
-# (goat-standup.sh and `goatbuilder standup`, ADR 1201).
+# standup-dag.yaml — the stand-up's graph: every step of every phase, for both
+# avenues (goat-standup.sh and `goatbuilder standup`, ADR 1201;
+# docs/design/goatbuilder-run-graph.md).
 #
-# Phase 12 runs sixteen steps one after another, though only some depend on
-# others. With `--parallel`, each avenue runs the steps whose needs are met
-# together, wave by wave; without it the order is the serial one it always was.
-# Both plans print each step's `needs:` line, so the standup parity gate checks
-# that the two avenues read the same graph.
+# Each node names its phase, the start of its label (after any "[...] " tag the
+# plan gives it; a label that starts with "*" is found anywhere in the label, for
+# a step whose label starts with a site's name), the steps it needs and why. A node with `leg:` runs beside the
+# phases from its phase and is joined before `joins_before`. A node declares
+# `writes:` when what it changes is shared; a node that declares none runs alone,
+# in the plan's order (the design record's rule). Only phase 12's needs are read
+# by a run today: with `--parallel` each avenue runs phase 12's steps whose needs
+# are met together, wave by wave; without it the order is the serial one it always
+# was. Both plans print each phase-12 step's `needs:` line, so the standup parity
+# gate checks that the two avenues read the same graph. The other phases' nodes
+# say what each step is; ops/goatbuilder/standup-dag.py --check holds the file to
+# its shape, and crates/goatbuilder/tests/standup_graph_covers_every_step.rs holds
+# every step of every recorded plan to exactly one node.
 #
-# A step is matched by the start of its label (after any "[internet] " tag). A
-# need on a step the site does not run (a joiner applies no ACL and seeds no
-# account) is met. A step not listed here is not part of the graph: it runs
-# serially where it stands (the Forgejo bot mint, which ends the run on purpose
-# so the operator can reload the token it wrote).
-#
-# Every edge cites the dependency the script itself states. Where the evidence
-# is "both write the same NetBird account", the edge serialises the writers
-# rather than guessing that concurrent writes are safe.
-phase: 12
+# A need on a step the site does not run (a joiner applies no ACL and seeds no
+# account) is met. Every edge cites the dependency the script itself states.
+# Where the evidence is "both write the same NetBird account", the edge
+# serialises the writers rather than guessing that concurrent writes are safe.
 steps:
+  - id: goatlite-render
+    phase: 1
+    label: "goatlite: render the config surface"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: goatlite-store
+    phase: 1
+    label: "goatlite: create the local secrets store"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: config-preflight
+    phase: 1
+    label: "config preflight"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: inputs-before
+    phase: 1
+    label: "every input the phases before the manual step will reach is set"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: acl-declared
+    phase: 1
+    label: "the NetBird ACL for "
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: controller-builds
+    phase: 1
+    label: "controller builds:"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: env-door
+    phase: 1
+    label: "establish the env-door"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: host-preflight
+    phase: 1
+    label: "host preflight"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: host-baseline
+    phase: 2
+    label: "host baseline + LUKS"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: obs-baseline
+    phase: 2
+    label: "observability host: baseline + LUKS"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: obs-utility
+    phase: 2
+    label: "observability host: utility (Forgejo)"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: secrets
+    phase: 3
+    label: "generate per-instance secrets"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: leaf-certs
+    phase: 4
+    label: "mint leaf certs"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: name-snapshot
+    phase: 4
+    label: "name-fallback snapshot"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: mgmt-stack
+    phase: 5
+    label: "mgmt-stack (site-bootstrap up to the account seed"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-inventory
+    phase: 5
+    label: "generate relay inventory from terraform"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-connect
+    phase: 5
+    label: "relay-connect"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: ory
+    phase: 6
+    label: "ory (kratos/hydra/ui)"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: bootstrap-rest
+    phase: 6
+    label: "the rest of site-bootstrap"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: seed-from-peer
+    phase: 6
+    label: "seed-from-peer"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: joiner-bootstrap
+    phase: 6
+    label: "re-run site-bootstrap with Spock on"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: founder-mirror
+    phase: 6
+    label: "founder-side mirror"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: joiner-spock-again
+    phase: 6
+    label: "the joiner's Spock wiring again"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: public-tls
+    phase: 7
+    label: "public TLS certificate"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-tier
+    phase: 7
+    label: "relay tier (coturn + rathole + TLS renewal)"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: founder-relay-inventory
+    phase: 7
+    label: "generate the founder's ("
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: joiner-relay-ingress
+    phase: 7
+    label: "wire "
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: mesh-enrol-hosts
+    phase: 8
+    label: "mesh-enroll the hosts"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: mesh-record
+    phase: 8
+    label: "record the mesh IPs"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-health-enrol
+    phase: 8
+    label: "mesh-enroll the goatnet's relay-health box"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-health-record
+    phase: 8
+    label: "record the relay-health box's mesh address"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-declared
+    phase: 9
+    label: "the repo declares it on both sides:"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-joiner-proxy
+    phase: 9
+    label: "token + dual-path proxy on the joiner"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-founder-proxy
+    phase: 9
+    label: "token + dual-path proxy on the founder"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-routers
+    phase: 9
+    label: "each node's federation router and its certificate"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-joiner-tunnel
+    phase: 9
+    label: "the joiner's tunnel to every "
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-founder-relays
+    phase: 9
+    label: "*'s relays: the "
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: sf-proven
+    phase: 9
+    label: "proven from both nodes:"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: zenoh-router
+    phase: 9
+    label: "zenoh router"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: spire
+    phase: 9
+    label: "SPIRE server on the founder"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: obs-stack
+    phase: 9
+    label: "observability host: stack (Prometheus/Alertmanager/Grafana)"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: lan-surface
+    phase: 10
+    label: "LAN service surface"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: lan-tls-routes
+    phase: 10
+    label: "TLS routes for the mgmt stack"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: dashboard
+    phase: 10
+    label: "dashboard"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: dashboard-fences
+    phase: 10
+    label: "fences in front of the dashboard"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: oidc-clients
+    phase: 10
+    label: "register OIDC clients"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: first-login
+    phase: 11
+    label: "first login, admin-promote, the bootstrap NetBird token"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: inputs-after
+    phase: 12
+    label: "every input the phases after the manual step will reach is set"
+    serial: "a gate before phase 12's writers: it reads the token phase 11 issued, and nothing may start before it passes"
+    needs: []
+    why: "it needs the token of phase 11, the phase before"
+  - id: pubsub-bot
+    phase: 12
+    label: "mint the pubsub-state mirror bot"
+    serial: "it ends the run on purpose so the operator can reload the token it wrote"
+    needs: []
+    why: "it needs the obs host's Forgejo, which the obs host leg brings up"
+  - id: acceptance
+    phase: 13
+    label: "acceptance suite"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: breakglass
+    phase: 14
+    label: "break-glass node"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: network-jump
+    phase: 14
+    label: "network-jump host"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: cross-goatnet
+    phase: 14
+    label: "join the cross-goatnet surfaces"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: image-pull
+    phase: 2
+    label: "every pinned image for "
+    leg: pull
+    joins_before: 5
+    needs: []
+    why: "pulls every pinned image on the hosts beside phases 3 and 4 (goatlite.md section 11, measure 2); joined before phase 5, whose plays start the containers"
+  - id: obs-host-leg
+    phase: 2
+    label: "observability host: baseline + LUKS, then utility (Forgejo)"
+    leg: obs-host
+    joins_before: 12
+    needs: []
+    why: "the observability host's own machine; joined before phase 12, whose INFRA step adds its peers"
+  - id: obs-stack-leg
+    phase: 9
+    label: "observability host: stack (Prometheus/Alertmanager/Grafana) — needs obs_scrape_targets"
+    leg: obs-stack
+    joins_before: 13
+    needs: []
+    why: "scrapes the site; joined before phase 13, whose acceptance reads it"
   - id: acl
+    phase: 12
     label: "declared NetBird ACL"
     needs: []
     why: "the declared ACL first (ADR 1185): groups, then policies, then enforce, one play run in that order"
   - id: founder-enrol
+    phase: 12
     label: "enrol the site's own hosts on its mesh"
     needs: [acl]
     why: "mints a setup key in the same NetBird account the ACL step writes; serialised after it"
   - id: infra-peers
+    phase: 12
     label: "the site's own hosts' peers in its INFRA group"
     needs: [acl, founder-enrol]
     why: "the INFRA group is made by the ACL step, and a LAN site's hosts have a peer only once enrolled"
   - id: acl-gate
+    phase: 12
     label: "the live NetBird account holds only the declared ACL"
     needs: [acl]
     why: "the gate reads the account the ACL step wrote"
   - id: si-mint
+    phase: 12
     label: "mint the NetBird service identities"
     needs: [acl]
     why: "the mint writes service users into the same NetBird account the ACL step writes; serialised after it"
   - id: si-gate
+    phase: 12
     label: "every required NetBird service identity"
     needs: [si-mint]
     why: "the gate verifies what the mint wrote"
   - id: account-baseline
+    phase: 12
     label: "netbird account baseline"
     needs: [acl]
     why: "writes the mesh-DNS nameserver group into the same account; serialised after the declared ACL"
   - id: mesh-dns
+    phase: 12
     label: "mesh CoreDNS"
     needs: [account-baseline]
     why: "\"after the account baseline created the mesh-DNS group it attaches to\""
   - id: portal
+    phase: 12
     label: "portal (registry"
     needs: [acl-gate, si-gate]
     why: "\"every later phase that crosses the mesh depends on [the declared ACL]\"; every consumer role \"refuses to deploy without its token\""
   - id: pubsub-mirror
+    phase: 12
     label: "pubsub-state Repl mirror"
     needs: [portal]
     why: "mirrors the portal registry to Forgejo"
   - id: intake
+    phase: 12
     label: "onboarding intake front desk"
     needs: [portal]
     why: "\"the grant rows the rest of phase 12 depends on (onboarding intake + runner, grant-keyd)\""
   - id: runner
+    phase: 12
     label: "onboard-runner"
     needs: [portal]
     why: "\"the grant rows the rest of phase 12 depends on (onboarding intake + runner, grant-keyd)\""
   - id: grant-keyd
+    phase: 12
     label: "grant-keyd"
     needs: [portal]
     why: "\"Needs the portal (above) and SPIRE (phase 9)\""
   - id: synth
+    phase: 12
     label: "notional pub/sub"
     needs: [portal]
     why: "mints a slot anchor and cert per synthetic peer via the portal; needs PORTAL_OPERATOR_API_KEY"
   - id: deadman-watch
+    phase: 12
     label: "dead-man watcher"
     needs: []
     why: "a systemd listener and timer on the goatnet's relay-health box, enrolled in phase 8; it needs nothing of phase 12"
   - id: assay-probe
+    phase: 12
     label: "the acceptance probe identity"
     needs: []
     why: "a leaf from the goatnet's CA and a goat context on the first management machine; it needs the router of phase 9 and nothing of phase 12"
