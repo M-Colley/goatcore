@@ -46,6 +46,14 @@ class ThenObs(unittest.TestCase):
             p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
             self.assertEqual((p.returncode, f.read_text()), (0, before), "a second run changes nothing and still passes")
 
+    def test_the_obs_group_declares_the_disk_facts_the_preflight_requires(self):
+        # standup-config-preflight row 27: an obs group must state its LUKS volumes
+        # and Docker's data root; the lab's image has no LUKS volume.
+        body = self.obs_block()
+        vars_block = body[body.index("obs_scrape_targets:"):body.index("\nEOF", body.index("obs_scrape_targets:"))]
+        self.assertIn("luks_volumes_mgmt_host: []", vars_block)
+        self.assertIn('docker_engine_data_root: "/var/lib/docker"', vars_block)
+
     def test_the_record_names_the_declaration(self):
         self.assertIn("the obs class at $JSITE in goatbuilder.yaml", self.obs_block())
 

@@ -474,8 +474,13 @@ SQL
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$OG]\n$OBS ansible_host=$OBS_ADDR ansible_user=ubuntu\n' >> inventory/mgmt-hosts.ini && printf 'has_obs_host: true\n' > group_vars/$JG/zz-vm-obs.yml && mkdir -p group_vars/$OG && cat > group_vars/$OG/vars.yml" <<EOF || STOPPED="declaring the obs machine"
 obs_scrape_targets:
   - {name: $NODE, addr: "$CORE_MESH:9100", job: node}
+# The machine's disk, as the goatlite declares its own: no LUKS volume (the lab's
+# cloud image is not encrypted) and Docker's data where the image keeps it. The
+# config preflight requires both in an obs group (row 27).
+luks_volumes_mgmt_host: []
+docker_engine_data_root: "/var/lib/docker"
 EOF
-    DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node)")
+    DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node), no LUKS volume and Docker data at /var/lib/docker, as the goatlite declares its own")
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
     done
