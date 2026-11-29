@@ -3679,30 +3679,73 @@ mod tests {
                 file.display()
             );
             let mut run = site_phase_command(&repo, &site, &probe, rs);
+            // The caller's own environment is not part of this test. Where the
+            // runner leaves a variable as it found it (nothing known yet), the
+            // child starts without it, as it does in CI.
+            if rs.pubsub_token.is_none() {
+                run.env_remove(PUBSUB_TOKEN);
+            }
+            if rs.trunk.is_none() {
+                run.env_remove(crate::fresh::TRUNK_ENV);
+            }
             run.current_dir(&repo).env("GOAT_SECRET_STORE", "env");
             assert!(run.status().unwrap().success(), "the runner ran the probe");
             std::fs::read_to_string(&file).unwrap()
         };
+        let check = |got: String, want: &str, what: &str| {
+            if let Some(m) = probe_mismatch(&got, want, what) {
+                panic!("{m}");
+            }
+        };
         // A phase that is not a reader: the trunk, no token.
-        assert_eq!(seen("", &rs), "|0123abcd");
+        check(seen("", &rs), "|0123abcd", "a phase that is not a reader");
         // The readers: the token and the trunk.
         for reader in PUBSUB_TOKEN_READERS {
-            assert_eq!(
+            check(
                 seen(&format!(": {reader}; "), &rs),
                 "t0ken|0123abcd",
-                "{reader}"
+                reader,
             );
         }
         // Before the token is known, a reader gets none; nothing is written to the process.
-        assert_eq!(
+        check(
             seen(": pubsub-state-mirror-deploy.yml; ", &RunState::default()),
-            "|"
+            "|",
+            "a reader before the token is known",
         );
         assert_ne!(std::env::var(PUBSUB_TOKEN).ok().as_deref(), Some("t0ken"));
         assert_ne!(
             std::env::var(crate::fresh::TRUNK_ENV).ok().as_deref(),
             Some("0123abcd")
         );
+    }
+
+    /// What the probe saw against what it should have seen, as a message that
+    /// carries no value: the probe reads environment variables, so a failure must
+    /// say how they differ without printing what was there.
+    fn probe_mismatch(got: &str, want: &str, what: &str) -> Option<String> {
+        (got != want).then(|| {
+            format!(
+                "{what}: the probe saw {} byte(s) where {} were expected (values not shown)",
+                got.len(),
+                want.len()
+            )
+        })
+    }
+
+    #[test]
+    fn a_probe_mismatch_never_prints_what_the_probe_saw() {
+        assert_eq!(probe_mismatch("|x", "|x", "same"), None);
+        let seen = "a-value-from-the-environment|0123abcd";
+        let m = probe_mismatch(seen, "|0123abcd", "reader").unwrap();
+        assert!(!m.contains("a-value-from-the-environment"), "{}", m.len());
+        assert!(!m.contains("0123abcd"), "{}", m.len());
+        let head = format!(
+            "reader: the probe saw {} byte(s) where {} were expected",
+            seen.len(),
+            "|0123abcd".len()
+        );
+        assert!(m.starts_with(&head), "{}", m.len());
     }
 
     /// Of the planned phases, exactly the mint step and the mirror play read the
