@@ -57,10 +57,17 @@ class MC:
         config_dir = []
         if ca_path:
             # HTTPS storage (GHSA-9qmp): mc verifies the server against the site CA
-            # it finds under <config-dir>/certs/CAs, plus the system roots. Never --insecure.
-            # mc writes its own config into --config-dir, and the image runs as a
-            # non-root user, so the directory is a private in-memory one.
-            argv += ["--tmpfs", "/mc-config:rw,mode=1777",
+            # alone. Never --insecure. mc reads <config-dir>/certs/CAs, and Go also
+            # reads SSL_CERT_FILE and SSL_CERT_DIR, falling back to the system roots
+            # when they are unset or empty, so SSL_CERT_FILE names the site CA and
+            # SSL_CERT_DIR an empty directory. mc writes its own config into
+            # --config-dir, and the image runs as a non-root user, so both
+            # directories are private in-memory ones, fresh per run.
+            argv += ["-e", "MC_CONFIG_DIR=/mc-config",
+                     "-e", "SSL_CERT_FILE=/mc-config/certs/CAs/storage-ca.crt",
+                     "-e", "SSL_CERT_DIR=/mc-no-system-certs",
+                     "--tmpfs", "/mc-config:rw,mode=1777",
+                     "--tmpfs", "/mc-no-system-certs:mode=0555",
                      "-v", ca_path + ":/mc-config/certs/CAs/storage-ca.crt:ro"]
             config_dir = ["--config-dir", "/mc-config"]
         argv += ["--entrypoint", "mc", self.config["mc_image"], *config_dir, "--json", *args]

@@ -1,0 +1,62 @@
+name: mc-trust
+# The scheduled mc clients (audit-fifo-evict, the pub/sub state snapshot mirror)
+# trust the site storage CA alone: every mc run sets MC_CONFIG_DIR, SSL_CERT_FILE
+# and SSL_CERT_DIR (ops/ci/check-mc-trust.py, over the files it covers), the
+# roles render those settings (tests/test_mc_trust.py), and against real MinIO
+# over TLS a server under another root in the client's system trust is refused
+# while the site CA's server is accepted (tests/mc_trust_rig.sh).
+on:
+  pull_request:
+    paths:
+      - 'ops/ci/check-mc-trust.py'
+      - 'ops/ansible/roles/audit-fifo-evict/**'
+      - 'ops/ansible/roles/pubsub-state-repo/**'
+      - 'ops/ansible/pubsub-state-mirror-deploy.yml'
+      - 'ops/ansible/roles/minio/defaults/main.yml'
+      - 'tests/test_mc_trust.py'
+      - 'tests/mc_trust_rig.sh'
+      - '.github/workflows/mc-trust.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ci/check-mc-trust.py'
+      - 'ops/ansible/roles/audit-fifo-evict/**'
+      - 'ops/ansible/roles/pubsub-state-repo/**'
+      - 'ops/ansible/pubsub-state-mirror-deploy.yml'
+      - 'ops/ansible/roles/minio/defaults/main.yml'
+      - 'tests/test_mc_trust.py'
+      - 'tests/mc_trust_rig.sh'
+      - '.github/workflows/mc-trust.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  lint-and-render:
+    name: check-mc-trust + rendered settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet pyyaml jinja2
+      - name: every covered mc run sets all three settings
+        run: python3 ops/ci/check-mc-trust.py
+      - name: the roles render the settings and the HTTPS endpoint
+        run: python3 tests/test_mc_trust.py
+  rig:
+    name: real MinIO over TLS (site CA accepted, other root refused)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet pyyaml jinja2
+      - name: evictor and mirror against two TLS MinIO servers
+        run: bash tests/mc_trust_rig.sh

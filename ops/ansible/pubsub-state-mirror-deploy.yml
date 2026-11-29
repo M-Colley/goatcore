@@ -105,17 +105,23 @@
                 mode: "0755"
                 force: false
 
-            - name: Prepare snapshot storage CA directory
+            # mc's own directory: certs/CAs holds the site CA and nothing else,
+            # and SSL_CERT_DIR names an empty directory (pubsub-state-repo
+            # defaults), so mc trusts that CA alone.
+            - name: Prepare the mirror's mc directories
               ansible.builtin.file:
-                path: /root/.mc/certs/CAs
+                path: "{{ item.path }}"
                 state: directory
-                mode: '0700'
-              when: minio_tls_enabled | default(false) | bool
+                mode: "{{ item.mode }}"
+              loop:
+                - { path: "{{ pubsub_state_mc_config_dir }}", mode: '0700' }
+                - { path: "{{ pubsub_state_mc_config_dir }}/certs/CAs", mode: '0700' }
+                - { path: "{{ pubsub_state_mc_no_system_certs_dir }}", mode: '0555' }
 
-            - name: Install public storage root for snapshot tools
+            - name: Install the site storage CA the mirror trusts alone
               ansible.builtin.copy:
                 src: "{{ minio_tls_ca_src }}"
-                dest: /root/.mc/certs/CAs/organization.crt
+                dest: "{{ pubsub_state_mc_config_dir }}/certs/CAs/site-root.crt"
                 mode: '0600'
               when: minio_tls_enabled | default(false) | bool
 
@@ -127,7 +133,9 @@
                   {{ lookup('env', pubsub_state_minio_root_user_envvar) }}
                   {{ lookup('env', pubsub_state_minio_root_pass_envvar) }}
               environment:
-                MC_CONFIG_DIR: /root/.mc
+                MC_CONFIG_DIR: "{{ pubsub_state_mc_config_dir }}"
+                SSL_CERT_FILE: "{{ pubsub_state_mc_config_dir }}/certs/CAs/site-root.crt"
+                SSL_CERT_DIR: "{{ pubsub_state_mc_no_system_certs_dir }}"
               no_log: true
               changed_when: false
 
@@ -135,7 +143,9 @@
               ansible.builtin.command:
                 cmd: /usr/local/bin/mc mb --ignore-existing {{ pubsub_state_minio_alias }}/{{ pubsub_state_minio_bucket }}
               environment:
-                MC_CONFIG_DIR: /root/.mc
+                MC_CONFIG_DIR: "{{ pubsub_state_mc_config_dir }}"
+                SSL_CERT_FILE: "{{ pubsub_state_mc_config_dir }}/certs/CAs/site-root.crt"
+                SSL_CERT_DIR: "{{ pubsub_state_mc_no_system_certs_dir }}"
               register: _mb
               changed_when: "'created' in _mb.stdout | lower"
 
