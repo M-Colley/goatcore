@@ -12,7 +12,7 @@ components:
     var: netbird_mgmt_image
     image_workflow: .github/workflows/netbird-mgmt.yml
     deploy_playbook: mgmt-host.yml
-    fleet: ghcr.io/{{ ghcr_org }}/netbird-mgmt@sha256:0122a19060141e573e02e4faf1581406ce2e6059965661383c80cd7475f7fe73
+    fleet: ghcr.io/{{ ghcr_org }}/netbird-mgmt@sha256:7174a067664d70758930a34ce2b63a11740d45c06bcfd88d1fbf430274f1b87d
   postgres-spock:
     owns_state: true
     rollback: restore-required
