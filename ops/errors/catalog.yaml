@@ -5703,7 +5703,9 @@ entries:
       - "gh repo view <owner>/<repo>"
     read: CONTRIBUTING.md
     matches:
-      - "HTTP 404"
+      - "gh: Not Found \\(HTTP 404\\)"
+      - "HTTP 404[^\\n]*github\\.com"
+      - "github\\.com[^\\n]*HTTP 404"
       - "Could not resolve to a Repository"
 
   - code: X-GH-002
@@ -5818,6 +5820,21 @@ entries:
     matches:
       - "daemon is not running"
       - "failed to connect to daemon"
+
+  - code: X-NETBIRD-003
+    tool: netbird
+    title: a service-identity token does not authenticate to NetBird management
+    what: "netbird-service-identities.py --live (also standup phase 12, si-mint) sent a service identity's stored token to the goatnet's NetBird management API, and the API answered 401, 403 or 404 instead of 200. NetBird management answers 404 for a token it does not know, so the 404 comes from NetBird, not from GitHub."
+    causes:
+      - "the goatnet's control plane was torn down and stood up again, or rebuilt, so the stored token belongs to no account there"
+      - "the token was deleted or has expired in the NetBird dashboard"
+      - "the store holds a wrong copy of the token"
+    fixes:
+      - "ops/scripts/netbird-service-identities.py <goatnet> --live   (lists each identity and its state)"
+      - "ops/scripts/netbird-service-identities.py <goatnet> --mint   (mints a new token where the service user holds none on this control plane)"
+    read: docs/design/netbird-service-identities.md
+    matches:
+      - "UNVERIFIED, token does not authenticate \\(HTTP \\d+\\)"
 
   - code: X-HTTP-001
     tool: http

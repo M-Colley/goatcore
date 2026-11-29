@@ -683,6 +683,42 @@ mod tests {
         }
     }
 
+    /// A NetBird management 404 (a token that control plane does not know) is
+    /// X-NETBIRD-003, never X-GH-001: the 404 did not come from GitHub, and
+    /// GitHub's fix sends the reader to the wrong system (#1526).
+    #[test]
+    fn a_netbird_service_identity_404_is_not_github() {
+        let text = "NetBird service identities: zagros (https://netbird.zagros.example.org), group_vars/zagros_hosts\n\
+                    identity     required             service user   token variable        state\n\
+                    peer-sync    yes: peer inventory  svc-peer-sync  NETBIRD_SYNC_TOKEN    UNVERIFIED, token does not authenticate (HTTP 404)\n\
+                    \n\
+                    FAIL: a required identity is missing or unverified. Create what is missing with\n  \
+                    ops/scripts/netbird-service-identities.py zagros --mint\n";
+        let i = interpret(text);
+        let codes: Vec<&str> = i.hits.iter().map(|h| h.code.as_str()).collect();
+        assert!(!codes.contains(&"X-GH-001"), "{codes:?}");
+        assert_eq!(codes, vec!["X-NETBIRD-003"]);
+        assert_eq!(i.hits[0].layer, Layer::Pattern);
+        assert!(i.hits[0].evidence.contains("HTTP 404"), "{}", i.hits[0].evidence);
+        assert!(i.hits[0].entry.fixes.iter().any(|f| f.contains("netbird-service-identities.py")), "{:?}", i.hits[0].entry.fixes);
+    }
+
+    /// The gh CLI's own 404 lines still read as X-GH-001.
+    #[test]
+    fn a_gh_cli_404_is_still_x_gh_001() {
+        for t in [
+            "HTTP 404: Not Found (https://api.github.com/repos/example-org/example-repo/releases/tags/v9.9.9)",
+            "gh: Not Found (HTTP 404)",
+            "GraphQL: Could not resolve to a Repository with the name 'example-org/example-repo'. (repository)",
+        ] {
+            let i = interpret(t);
+            assert_eq!(i.hits.first().map(|h| h.code.as_str()), Some("X-GH-001"), "{t}: {:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+            assert_eq!(i.hits[0].layer, Layer::Pattern, "{t}");
+        }
+        // A bare 404 that names no GitHub is not GitHub's.
+        assert!(!interpret("GET /api/groups: HTTP 404").hits.iter().any(|h| h.code == "X-GH-001"));
+    }
+
     #[test]
     fn lexical_nearest_neighbour_hits_above_threshold() {
         let i = interpret("ssh: the host refused the key, permission denied for publickey when connecting");
