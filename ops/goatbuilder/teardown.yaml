@@ -71,6 +71,10 @@ steps:
     component: mesh-coredns
     dirs: [{var: mesh_coredns_dir, default: /opt/goat/dns}]
     why: "the nameserver group that points peers at it is a NetBird account row; it stays with the account baseline"
+  - label: "the dashboard's admin reconcile"
+    action: systemd-stop
+    component: netbird-admin-reconcile
+    units: ["netbird-admin-reconcile.timer", "netbird-admin-reconcile.service"]
   - label: "netbird account baseline"
     action: refused
     why: "writes rows into the NetBird account; removing them is an account change, not a service stop"
