@@ -45,6 +45,14 @@ missing, and is minted again and stored over the old value, but only when the
 service user holds no token here; when it holds one, the stored value may be a
 wrong copy of a live token, so that identity fails and nothing is replaced.
 
+--clear-stale <goatnet> is the teardown's step for the mint (teardown.yaml,
+action forget-stale). It lists each stored token as live, stale or not verified
+by the same test, and clears a stale one only where --mint wrote it: the value
+store's entry, or the reference (1password) or export it appended to
+.envrc.local.d. It never edits a 1Password item and never clears the bootstrap
+token. A teardown keeps the NetBird account, so on a standing control plane
+every token reads live and stays.
+
 Exit: 0 every required identity present (and verified, with --live)
       1 at least one required identity missing, unverified or failed to mint
       2 usage, registry or group_vars error
@@ -262,12 +270,13 @@ def append_reference(refs_file, name, reference, identity, user):
     os.chmod(refs_file, 0o600)
 
 
-def reference_values(names, envrc_dir, account):
-    """Values for `names` that the checkout's *.refs files declare as op://
-    references, read from 1Password with `op read`. Returned, never printed;
-    a reference that does not resolve is left out."""
+def reference_values(names, envrc_dir, account, files=None):
+    """Values for `names` that the checkout's *.refs files (or `files`) declare
+    as op:// references, read from 1Password with `op read`. Returned, never
+    printed; a reference that does not resolve is left out."""
     found = {}
-    files = sorted(envrc_dir.glob("*.refs")) if envrc_dir.is_dir() else []
+    if files is None:
+        files = sorted(envrc_dir.glob("*.refs")) if envrc_dir.is_dir() else []
     for f in files:
         for line in f.read_text().splitlines():
             m = re.match(r'\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=["\']?(op://[^"\'\s]+)["\']?\s*$', line)
@@ -338,8 +347,10 @@ class NetBird:
         return {u["name"]: u for u in body}
 
     def tokens(self, user_id):
+        """The user's token records, or None when the listing failed: a failed
+        listing is never read as "the user holds no token"."""
         status, body = self.call("GET", f"/api/users/{user_id}/tokens")
-        return body if status == 200 and isinstance(body, list) else []
+        return body if status == 200 and isinstance(body, list) else None
 
 
 def parse_ts(value):
@@ -364,7 +375,7 @@ def verify_owner(nb, token, expected_user, users):
         return False, f"authenticates, but service user {expected_user} does not exist"
     for _ in range(3):
         time.sleep(1)
-        for t in nb.tokens(user["id"]):
+        for t in nb.tokens(user["id"]) or []:
             used = parse_ts(t.get("last_used"))
             if used and used >= before:
                 expires = parse_ts(t.get("expiration_date"))
@@ -515,6 +526,196 @@ def store_in_1password(spec, ident, goatnet, value, dead=None):
 
 
 # ---------------------------------------------------------------------------
+# Teardown: stale stored tokens
+# ---------------------------------------------------------------------------
+
+MARK = "by ops/scripts/netbird-service-identities.py"
+
+
+def value_store_copy(name):
+    """The value store's own value for `name`, or None (no store file yet, or
+    the store cannot be read)."""
+    p = posture()
+    try:
+        return p.values(str(REPO)).get(name) or None
+    except p.PostureError:
+        return None
+
+
+def written_line(path, name, identity):
+    """The index of the export line --mint appended to `path` for `name`, or
+    None when no line declares it. Raises RuntimeError for a declaration --mint
+    did not write: it sits under no comment of this script's for `identity`,
+    or the name is declared more than once."""
+    if not path.is_file():
+        return None, []
+    lines = path.read_text().splitlines(keepends=True)
+    decl = re.compile(rf"^\s*(export\s+)?{re.escape(name)}=")
+    at = [i for i, ln in enumerate(lines) if decl.match(ln)]
+    if not at:
+        return None, lines
+    mine = f"# NetBird service identity '{identity}' "
+    if len(at) > 1 or at[0] == 0 or not (lines[at[0] - 1].startswith(mine) and MARK in lines[at[0] - 1]):
+        raise RuntimeError(f"{path} declares {name} in a line this tool did not write; left untouched")
+    return at[0], lines
+
+
+def drop_written_block(path, name, identity):
+    """Remove the block --mint appended to `path` for `name`: this script's own
+    comment line for `identity`, the export under it, and the blank line before.
+    Returns True when removed, False when no line declares the name. The file
+    is rewritten through a 0600 temporary file beside it, then renamed."""
+    i, lines = written_line(path, name, identity)
+    if i is None:
+        return False
+    drop = {i, i - 1} | ({i - 2} if i >= 2 and not lines[i - 2].strip() else set())
+    target = path.resolve()
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=".clear-stale-")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("".join(ln for j, ln in enumerate(lines) if j not in drop))
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return True
+
+
+def mint_file(store, envrc_dir):
+    """Where --mint writes under a store that keeps no value of its own."""
+    return envrc_dir / ("30-site-services.refs" if store == "1password" else "30-site-services.envrc")
+
+
+def copy_location(store, envrc_dir):
+    """Where --mint keeps a copy under `store`, for the report (never a value)."""
+    p = posture()
+    value_store = store in p.VALUE_STORES
+    if value_store:
+        # The store's name is left out: the report names the file, which is
+        # what a person opens.
+        return f"the value store ({os.path.relpath(p.store_file(str(REPO)), REPO)})"
+    return str(mint_file(store, envrc_dir))
+
+
+def stored_copy(r, store, envrc_dir, account):
+    """The copy --mint wrote for this identity, read from that place itself, or
+    None when there is none. The value tested is the value cleared."""
+    p = posture()
+    value_store = store in p.VALUE_STORES
+    if value_store:
+        return value_store_copy(r["env"])
+    f = mint_file(store, envrc_dir)
+    i, lines = written_line(f, r["env"], r["key"])
+    if i is None:
+        return None
+    if store == "1password":
+        return reference_values([r["env"]], envrc_dir, account, files=[f]).get(r["env"])
+    return p.parse_dotenv(lines[i]).get(r["env"]) or None
+
+
+def clear_copy(r, store, envrc_dir):
+    """Clear the copy stored_copy found. Raises RuntimeError when the store
+    refuses."""
+    p = posture()
+    value_store = store in p.VALUE_STORES
+    if value_store:
+        try:
+            p.unset_values([r["env"]], str(REPO))
+        except p.PostureError as e:
+            raise RuntimeError(str(e)) from e
+        return
+    drop_written_block(mint_file(store, envrc_dir), r["env"], r["key"])
+
+
+def clear_stale(rows, values, store, mgmt, goatnet, envrc_dir, account):
+    """For a teardown: each copy --mint wrote is live (this control plane
+    authenticates it: left), stale (401, 403 or 404 while the bootstrap token
+    authenticates, and the service user's token list reads empty: the test
+    --mint uses) or not verified (left). A stale copy is cleared. Prints
+    identities and states, never a value. Exit 1 when a stale copy was not
+    cleared (GB-447)."""
+    print(f"stored NetBird service-identity tokens of {goatnet} ({mgmt}):")
+    boot = next(r for r in rows if r["ident"].get("bootstrap"))
+    nb, users, why = None, {}, ""
+    if boot["env"] not in values:
+        why = f"{boot['env']} (the bootstrap identity) is not set, so a rejected token cannot be told from a broken control plane"
+    else:
+        nb = NetBird(mgmt, values[boot["env"]], site=goatnet)
+        try:
+            users = nb.users()
+        except Exception as e:  # noqa: BLE001 — any failure here proves nothing
+            why = f"the control plane did not answer the bootstrap token ({e})"
+            nb = None
+    failed = stale = cleared = 0
+    stale_in_shell = []
+    where = copy_location(store, envrc_dir)
+    for r in rows:
+        if r["ident"].get("bootstrap"):
+            if r["env"] in values:
+                print(f"  {r['key']:<22} bootstrap identity: minted by hand, never cleared here")
+            continue
+        try:
+            value = stored_copy(r, store, envrc_dir, account)
+        except RuntimeError as e:
+            # Not the mint's line: not tested, not cleared, not this step's to fail.
+            print(f"  {r['key']:<22} not verified: {e}")
+            continue
+        except (OSError, ValueError) as e:
+            failed += 1
+            print(f"  {r['key']:<22} GB-447: {r['env']} is stale or unknown but was not cleared: the copy could not be read ({e})")
+            continue
+        if value is None:
+            if os.environ.get(r["env"]):
+                stale_in_shell.append(r["key"])
+            continue
+        if nb is None:
+            print(f"  {r['key']:<22} not verified: {why}; left in place")
+            continue
+        try:
+            status = nb.call("GET", "/api/groups", token=value)[0]
+            held = None
+            if status in DEAD_STATUS:
+                user = users.get(r["user"])
+                held = nb.tokens(user["id"]) if user is not None else []
+        except Exception as e:  # noqa: BLE001 — a failed probe proves nothing
+            print(f"  {r['key']:<22} not verified ({e}); left in place")
+            continue
+        if status == 200:
+            print(f"  {r['key']:<22} live: this control plane authenticates it; left in place")
+            continue
+        if status not in DEAD_STATUS or held is None:
+            detail = f"HTTP {status}" if status not in DEAD_STATUS else f"HTTP {status}, and the tokens of {r['user']} could not be listed"
+            print(f"  {r['key']:<22} not verified ({detail}); left in place")
+            continue
+        stale += 1
+        if held:
+            print(f"  {r['key']:<22} stale (HTTP {status}), but service user {r['user']} holds a token here: the stored "
+                  f"value may be a wrong copy of a live one; left in place (GB-445)")
+            continue
+        try:
+            clear_copy(r, store, envrc_dir)
+        except (RuntimeError, OSError, ValueError) as e:
+            failed += 1
+            print(f"  {r['key']:<22} GB-447: {r['env']} is stale (HTTP {status}) but was not cleared from {where}: {e}")
+            continue
+        cleared += 1
+        print(f"  {r['key']:<22} stale (HTTP {status}): cleared from {where}")
+        if os.environ.get(r["env"]):
+            stale_in_shell.append(r["key"])
+    if store == "1password" and cleared:
+        print("  the 1Password items are untouched: the next --mint replaces a value this control plane rejects "
+              "(or --forget-stored empties them)")
+    if stale_in_shell:
+        print("this shell holds a token the store no longer does, for: " + " ".join(stale_in_shell)
+              + "   (start a new shell before the next stand-up)")
+    print(f"{stale} stale, {cleared} cleared, {failed} not cleared; a live token stays with the NetBird account it belongs to.")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------------------
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -533,6 +734,11 @@ def main():
                     help="empty the stored token of every identity of this goatnet in the secret store and prove "
                          "each is empty; for a goatnet taken back to its baseline. Repeat the goatnet's name as "
                          "the value. Prints identities and states, never a value; names the identities whose token this shell still holds")
+    ap.add_argument("--clear-stale", metavar="GOATNET",
+                    help="for a teardown: list every stored service-identity token of this goatnet as live, stale or "
+                         "not verified against its control plane, and clear each stale one where this tool wrote it "
+                         "(a value store's entry, or under 1password the reference it appended; never a 1Password "
+                         "item, never the bootstrap token). Repeat the goatnet's name as the value. Never prints a value")
     ap.add_argument("--require-all", action="store_true",
                     help="with --emit-env: exit 1 (GB-394), naming them, when a required token is in neither "
                          "the environment nor the store; for a run resumed past the mint")
@@ -605,6 +811,12 @@ def main():
         print("done: every stored token of this goatnet is empty.")
         return 0
 
+    if a.clear_stale is not None:
+        if a.clear_stale != a.goatnet:
+            die(f"--clear-stale {a.clear_stale}: repeat the goatnet's own name ({a.goatnet}) to clear its stale tokens")
+        return clear_stale(rows, values, store, mgmt, a.goatnet, envrc_dir,
+                           onepassword_account(spec) if store == "1password" else "")
+
     if a.emit_env:
         # A stand-up's later steps read their environment; the mint stored each
         # new token and wrote a reference. This hands the driver the values over
@@ -663,7 +875,17 @@ def main():
                 continue
             try:
                 user = users.get(r["user"])
-                if r["env"] in values and user is not None and nb.tokens(user["id"]):
+                held = nb.tokens(user["id"]) if r["env"] in values and user is not None else []
+                if held is None:
+                    raise RuntimeError(f"{r['env']} is stored but does not authenticate, and the tokens of service user "
+                                       f"{r['user']} could not be listed; nothing is replaced. Run --mint again")
+                # The value store's own copy is what gets replaced: it must be
+                # the value just proved dead, or another this control plane rejects.
+                held_copy = value_store_copy(r["env"]) if store in p.VALUE_STORES else None
+                if held_copy and held_copy != values.get(r["env"]) and not dead(held_copy):
+                    raise RuntimeError(f"the {store} store holds a value for {r['env']} other than the one tested, and "
+                                       f"this control plane does not reject it; nothing is minted or replaced")
+                if held:
                     raise RuntimeError(f"GB-445: {r['env']} is stored but does not authenticate, and service user "
                                        f"{r['user']} holds a token on this control plane: the stored value may "
                                        f"be a wrong copy of a live token, so nothing is replaced. Put the right "
@@ -699,9 +921,15 @@ def main():
                     continue
                 if store in p.VALUE_STORES:
                     try:
-                        p.set_values({r["env"]: value}, str(REPO))
+                        # set_values keeps a name that already holds a value;
+                        # the value here was proved dead above, so it goes first.
+                        if held_copy:
+                            p.unset_values([r["env"]], str(REPO))
+                        kept = p.set_values({r["env"]: value}, str(REPO)).get(r["env"]) != "written"
                     except p.PostureError as e:
                         raise RuntimeError(f"token minted but not stored under the {store} posture: {e}") from e
+                    if kept:
+                        raise RuntimeError(f"token minted but the {store} store kept the value it held for {r['env']}")
                     where = f"the {store} store ({os.path.relpath(p.store_file(str(REPO)), REPO)})"
                 else:
                     append_export(envrc_file, r["env"], value, r["key"], r["user"])

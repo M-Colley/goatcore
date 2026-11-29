@@ -898,6 +898,42 @@ def set_values(new: dict, repo: str = REPO) -> dict:
     return result
 
 
+def unset_values(names: list, repo: str = REPO) -> dict:
+    """Remove each of `names` from the value store in force: the one way to
+    replace a value set_values keeps. For a caller that has proved the stored
+    value dead (a token the service it is for no longer accepts). Returns
+    {NAME: 'removed'|'absent'}. Refuses where set_values refuses. Values are
+    never printed."""
+    s = store(repo)
+    bad = [n for n in names if not NAME.match(n)]
+    if bad:
+        raise PostureError(f"unset: not a variable name: {', '.join(sorted(bad))}")
+    if s not in VALUE_STORES:
+        raise PostureError(f"unset: the {s} store holds no values this tool wrote — remove each one with "
+                           "the store's own tooling")
+    path = store_file(repo)
+    if not os.path.isfile(path):
+        return {n: "absent" for n in names}
+    if s == "sops":
+        current = values(repo)
+        lines = [f"{k}={v}" for k, v in current.items()]
+    else:
+        if s == "git-crypt" and _is_git_crypt_locked(path):
+            raise PostureError(f"git-crypt store: {path} is still encrypted — run: git-crypt unlock")
+        current = parse_dotenv(_read(path))
+        lines = _read(path).rstrip("\n").splitlines()
+    result = {n: ("removed" if n in current else "absent") for n in names}
+    gone = [n for n in names if result[n] == "removed"]
+    if gone:
+        pattern = re.compile(r"^(export\s+)?(" + "|".join(re.escape(n) for n in gone) + r")\s*=")
+        lines = [ln for ln in lines if not pattern.match(ln.strip())]
+        if s == "sops":
+            _sops_reencrypt(path, lines)
+        else:
+            _write_dotenv(path, lines)
+    return result
+
+
 # --------------------------------------------------------------------------- cli
 
 def main(argv: list) -> int:

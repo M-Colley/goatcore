@@ -1,7 +1,9 @@
 """Credential transport regressions; all commands and tokens are synthetic."""
 import importlib.util
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -220,9 +222,23 @@ class StaleStoredToken(unittest.TestCase):
         class Posture:
             VALUE_STORES = ("env-file",)
 
+            class PostureError(Exception):
+                pass
+
+            # As ops/secrets/posture.py: a name that holds a value is kept.
             @staticmethod
             def set_values(vals, _repo):
-                stored.update(vals)
+                done = {k: ("kept" if stored.get(k) else "written") for k in vals}
+                stored.update({k: v for k, v in vals.items() if done[k] == "written"})
+                return done
+
+            @staticmethod
+            def values(_repo):
+                return dict(stored)
+
+            @staticmethod
+            def unset_values(names, _repo):
+                return {n: ("removed" if stored.pop(n, None) is not None else "absent") for n in names}
 
             @staticmethod
             def store_file(_repo):
@@ -307,6 +323,257 @@ class StaleStoredToken(unittest.TestCase):
         rc, out, stored = self.mint(500, user_tokens=False)
         self.assertEqual(stored, {})
         self.assertNotIn("minted portal", out)
+
+
+    def test_a_dead_value_in_a_real_value_store_is_replaced_not_kept(self):
+        rc, out, text = self.mint_real_store("ZAGROS_PORTAL_NB_TOKEN=old-value\nOTHER=kept\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(identities.posture().parse_dotenv(text), {"OTHER": "kept", "ZAGROS_PORTAL_NB_TOKEN": "new-value"})
+
+    def test_a_live_value_in_the_store_other_than_the_one_tested_is_not_replaced(self):
+        # The shell's copy is dead; the store's own copy authenticates.
+        rc, out, text = self.mint_real_store("ZAGROS_PORTAL_NB_TOKEN=store-live\n")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(text, "ZAGROS_PORTAL_NB_TOKEN=store-live\n")
+        self.assertIn("other than the one tested", out)
+        self.assertEqual(self.minted, [], "nothing minted")
+
+    def mint_real_store(self, store_text):
+        # posture.set_values keeps a name that already holds a value; the
+        # stand-in above overwrites, so this runs the mint against the real
+        # posture module and an env-file store holding the dead token.
+        import contextlib
+        import io
+        import os
+        import sys as _sys
+        import tempfile as _tf
+        real = identities.posture()
+        d = _tf.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        f = pathlib.Path(d) / "s.env"
+        f.write_text(store_text)
+        users = {"svc-zagros-boot": {"id": "u0"}, "svc-zagros-portal": {"id": "u1"}}
+        self.minted = minted = []
+
+        class NB:
+            def __init__(self, *a, **k):
+                pass
+
+            def call(self, method, path, body=None, token=None):
+                if path == "/api/groups":
+                    return (200 if token in ("boot-value", "new-value", "store-live") else 404), []
+                if method == "POST" and path.endswith("/tokens"):
+                    minted.append(path)
+                    return 200, {"plain_token": "new-value", "id": "t-new"}
+                return 404, None
+
+            def users(self):
+                return dict(users)
+
+            def tokens(self, user_id):
+                return []
+
+        registry = {"identities": {
+            "boot": {"bootstrap": True, "token_env": "{SITE}_NB_API_TOKEN", "service_user": "svc-{goatnet}-boot", "required_when": "always"},
+            "portal": {"token_env": "{SITE}_PORTAL_NB_TOKEN", "service_user": "svc-{goatnet}-portal", "required_when": "always", "token_name": "portal"}}}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GOAT_SECRET")}
+        env.update(GOAT_SECRET_STORE="env-file", GOAT_SECRET_ENV_FILE=str(f))
+        out = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(identities, "load_registry", return_value=registry), \
+                patch.object(identities, "load_group", return_value={"site_id": "zagros", "public_mgmt_fqdn": "netbird.zagros.example.org"}), \
+                patch.object(identities, "primary_checkout", return_value=pathlib.Path(d)), \
+                patch.object(identities, "envrc_values", return_value={"ZAGROS_NB_API_TOKEN": "boot-value", "ZAGROS_PORTAL_NB_TOKEN": "old-value"}), \
+                patch.object(identities, "NetBird", NB), \
+                patch.object(identities, "verify_owner", side_effect=lambda nb, tok, user, us, **k: (tok in ("boot-value", "new-value"), "stand-in")), \
+                patch.object(_sys, "argv", ["netbird-service-identities.py", "zagros", "--mint"]), contextlib.redirect_stdout(out):
+            self.assertEqual(real.store(str(identities.REPO)), "env-file")
+            rc = identities.main()
+        return rc, out.getvalue(), f.read_text()
+
+
+class ClearStale(unittest.TestCase):
+    """Teardown's step for the mint (issue #1525, part 2): each stored token is
+    live, stale or not verified against the standing control plane, and a
+    stale one is cleared only where --mint wrote it."""
+
+    REGISTRY = {"onepassword": {"account": "acct", "vault": "v"}, "identities": {
+        "boot": {"bootstrap": True, "token_env": "{SITE}_NB_API_TOKEN", "service_user": "svc-{goatnet}-boot", "required_when": "always"},
+        "portal": {"token_env": "{SITE}_PORTAL_NB_TOKEN", "service_user": "svc-{goatnet}-portal", "required_when": "always", "token_name": "portal",
+                   "onepassword": {"item": "{goatnet}-portal", "field": "token"}},
+        "guard": {"token_env": "{SITE}_GUARD_NB_TOKEN", "service_user": "svc-{goatnet}-guard", "required_when": "always", "token_name": "guard"},
+    }}
+
+    def run_clear(self, values, store="env-file", answers=None, user_tokens=(), users_status=200, store_text=None, refs_text=None,
+                  envrc_text=None, tokens_fail=False, shell=None):
+        import contextlib
+        import io
+        import os
+        import sys as _sys
+        import tempfile as _tf
+        answers = answers or {}
+        d = pathlib.Path(_tf.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, str(d))
+        (d / ".envrc.local.d").mkdir()
+        f = d / "s.env"
+        if store_text is not None:
+            f.write_text(store_text)
+        refs = d / ".envrc.local.d" / "30-site-services.refs"
+        if refs_text is not None:
+            refs.write_text(refs_text)
+        self.refs = refs
+        envrc = d / ".envrc.local.d" / "30-site-services.envrc"
+        if envrc_text is not None:
+            envrc.write_text(envrc_text)
+            os.chmod(envrc, 0o600)
+        self.envrc = envrc
+        users = {"svc-zagros-boot": {"id": "u0"}, "svc-zagros-portal": {"id": "u1"}, "svc-zagros-guard": {"id": "u2"}}
+        calls = []
+
+        class NB:
+            def __init__(self, *a, **k):
+                pass
+
+            def call(self, method, path, body=None, token=None):
+                calls.append((method, path))
+                if method != "GET":
+                    raise AssertionError(f"teardown changed the account: {method} {path}")
+                return answers.get(token, 200), []
+
+            def users(self):
+                if users_status != 200:
+                    raise RuntimeError(f"listing service users returned HTTP {users_status}")
+                return dict(users)
+
+            def tokens(self, user_id):
+                if tokens_fail:
+                    return None
+                return [{"id": "t"}] if user_id in user_tokens else []
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GOAT_SECRET", "ZAGROS_"))}
+        env.update(GOAT_SECRET_STORE=store, GOAT_SECRET_ENV_FILE=str(f), **(shell or {}))
+        out = io.StringIO()
+
+        def no_op(argv, **kwargs):
+            raise AssertionError(f"teardown ran {argv[:3]}")
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(identities, "load_registry", return_value=self.REGISTRY), \
+                patch.object(identities, "load_group", return_value={"site_id": "zagros", "public_mgmt_fqdn": "netbird.zagros.example.org"}), \
+                patch.object(identities, "primary_checkout", return_value=d), \
+                patch.object(identities, "envrc_values", return_value=dict(values)), \
+                patch.object(identities, "reference_values", side_effect=lambda names, *a, **k: {x: values[x] for x in names if x in values}), \
+                patch.object(identities.subprocess, "run", side_effect=no_op), \
+                patch.object(identities, "NetBird", NB), \
+                patch.object(_sys, "argv", ["netbird-service-identities.py", "zagros", "--clear-stale", "zagros"]), \
+                contextlib.redirect_stdout(out):
+            rc = identities.main()
+        self.out_envrc = envrc.read_text() if envrc.exists() else None
+        return rc, out.getvalue(), (f.read_text() if f.exists() else None), (refs.read_text() if refs.exists() else None)
+
+    BOTH = {"ZAGROS_NB_API_TOKEN": "boot", "ZAGROS_PORTAL_NB_TOKEN": "p-old", "ZAGROS_GUARD_NB_TOKEN": "g-live"}
+
+    def test_a_stale_token_is_cleared_from_the_value_store_and_a_live_one_stays(self):
+        rc, out, store, _ = self.run_clear(self.BOTH, answers={"p-old": 404},
+                                           store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\nZAGROS_GUARD_NB_TOKEN=g-live\nZAGROS_NB_API_TOKEN=boot\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_GUARD_NB_TOKEN=g-live\nZAGROS_NB_API_TOKEN=boot\n")
+        self.assertIn("portal                 stale (HTTP 404): cleared from the value store", out)
+        self.assertIn("guard                  live: this control plane authenticates it; left in place", out)
+        self.assertIn("boot                   bootstrap identity: minted by hand, never cleared here", out)
+        self.assertNotIn("p-old", out)
+        self.assertNotIn("g-live", out)
+
+    def test_every_rejecting_status_is_stale_and_a_server_error_is_not(self):
+        for status, gone in ((401, True), (403, True), (404, True), (500, False), (502, False)):
+            with self.subTest(status=status):
+                rc, out, store, _ = self.run_clear(self.BOTH, answers={"p-old": status}, store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual("ZAGROS_PORTAL_NB_TOKEN" not in store, gone, out)
+
+    def test_a_user_that_holds_a_token_keeps_the_stored_value(self):
+        rc, out, store, _ = self.run_clear(self.BOTH, answers={"p-old": 404}, user_tokens=("u1",), store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertIn("holds a token here", out)
+
+    def test_nothing_is_cleared_when_the_control_plane_cannot_be_trusted(self):
+        # A control plane that rejects the bootstrap token too may be broken,
+        # not rebuilt: a rejected token proves nothing.
+        rc, out, store, _ = self.run_clear(self.BOTH, answers={"p-old": 401}, users_status=401, store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertIn("not verified: the control plane did not answer the bootstrap token", out)
+        no_boot = {k: v for k, v in self.BOTH.items() if k != "ZAGROS_NB_API_TOKEN"}
+        rc, out, store, _ = self.run_clear(no_boot, answers={"p-old": 401}, store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+
+    def test_a_stale_bootstrap_token_is_never_cleared(self):
+        rc, out, store, _ = self.run_clear({"ZAGROS_NB_API_TOKEN": "boot"}, answers={"boot": 401}, store_text="ZAGROS_NB_API_TOKEN=boot\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_NB_API_TOKEN=boot\n")
+        self.assertIn("never cleared here", out)
+
+    def test_under_1password_only_the_reference_the_mint_wrote_is_removed(self):
+        mine = ("\n# NetBird service identity 'portal' (service user svc-zagros-portal), minted 2026-11-01 by "
+                "ops/scripts/netbird-service-identities.py; the value is in 1Password\n"
+                'export ZAGROS_PORTAL_NB_TOKEN="op://v/zagros-portal/token"\n')
+        other = '# put here by hand\nexport ZAGROS_GUARD_NB_TOKEN="op://v/zagros-guard/token"\n'
+        values = {"ZAGROS_NB_API_TOKEN": "boot", "ZAGROS_PORTAL_NB_TOKEN": "p-old", "ZAGROS_GUARD_NB_TOKEN": "g-old"}
+        rc, out, _, refs = self.run_clear(values, store="1password", answers={"p-old": 404, "g-old": 404}, refs_text=other + mine)
+        self.assertEqual(refs, other, "the mint's block is gone; the hand-written line is untouched")
+        self.assertIn("portal                 stale (HTTP 404): cleared from", out)
+        self.assertIn("guard                  not verified: ", out)
+        self.assertIn("declares ZAGROS_GUARD_NB_TOKEN in a line this tool did not write; left untouched", out)
+        self.assertIn("the 1Password items are untouched", out)
+        self.assertEqual(rc, 0, "a line the mint did not write is not this step's")
+        self.assertEqual(stat.S_IMODE(os.stat(self.refs).st_mode), 0o600)
+
+    def test_a_failed_token_listing_is_not_read_as_no_token(self):
+        rc, out, store, _ = self.run_clear(self.BOTH, answers={"p-old": 404}, tokens_fail=True, store_text="ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_PORTAL_NB_TOKEN=p-old\n")
+        self.assertIn("portal                 not verified (HTTP 404, and the tokens of svc-zagros-portal could not be listed)", out)
+
+    def test_the_value_tested_is_the_copy_in_the_store_not_the_shell(self):
+        # The shell still exports an old token the control plane rejects; the
+        # store holds the live one. The live one is what is tested, and stays.
+        values = dict(self.BOTH, ZAGROS_PORTAL_NB_TOKEN="p-old-shell")
+        rc, out, store, _ = self.run_clear(values, answers={"p-old-shell": 404}, store_text="ZAGROS_PORTAL_NB_TOKEN=p-live\n",
+                                           shell={"ZAGROS_PORTAL_NB_TOKEN": "p-old-shell"})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(store, "ZAGROS_PORTAL_NB_TOKEN=p-live\n")
+        self.assertIn("portal                 live:", out)
+
+    def test_under_an_envrc_store_only_the_identitys_own_block_is_removed(self):
+        mine = ("\n# NetBird service identity 'portal' (service user svc-zagros-portal), minted 2026-11-01 by "
+                "ops/scripts/netbird-service-identities.py\nexport ZAGROS_PORTAL_NB_TOKEN=\"p-old\"\n")
+        # A hand-written export placed under another identity's comment is not
+        # that identity's block.
+        borrowed = ("\n# NetBird service identity 'portal' (service user svc-zagros-portal), minted 2026-11-01 by "
+                    "ops/scripts/netbird-service-identities.py\nexport ZAGROS_GUARD_NB_TOKEN=\"g-old\"\n")
+        values = {"ZAGROS_NB_API_TOKEN": "boot"}
+        for store in ("openbao", "env"):
+            with self.subTest(store=store):
+                rc, out, _, _ = self.run_clear(values, store=store, answers={"p-old": 401, "g-old": 401}, envrc_text="A=1\n" + mine + borrowed)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.out_envrc, "A=1\n" + borrowed)
+                self.assertEqual(stat.S_IMODE(os.stat(self.envrc).st_mode), 0o600)
+                self.assertIn("portal                 stale (HTTP 401): cleared from", out)
+                self.assertIn("guard                  not verified: ", out)
+                self.assertNotIn("g-old", out)
+
+    def test_the_goatnet_name_must_be_repeated(self):
+        import sys as _sys
+        with patch.object(_sys, "argv", ["x", "zagros", "--clear-stale", "other"]), \
+                patch.object(identities, "load_registry", return_value=self.REGISTRY), \
+                patch.object(identities, "secrets_store", return_value="env-file"), \
+                patch.object(identities, "load_group", return_value={"site_id": "zagros", "public_mgmt_fqdn": "n.example.org"}), \
+                patch.object(identities, "primary_checkout", return_value=pathlib.Path("/nonexistent")), \
+                patch.object(identities, "envrc_values", return_value={}), \
+                self.assertRaises(SystemExit) as e:
+            identities.main()
+        self.assertEqual(e.exception.code, 2)
 
 
 if __name__ == "__main__":

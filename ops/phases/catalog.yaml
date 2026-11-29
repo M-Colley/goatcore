@@ -1133,14 +1133,14 @@ phases:
   id: control-plane
   kind: A + GATE
   title: 'phase 12: the services stop; the declared ACL and the account baseline are refused'
-  what: 'Takes down what standup''s phase 12 applied, in reverse: the portal, onboard-runner, the onboarding intake, the notional pub/sub, mesh CoreDNS and grant-keyd come down (compose-down, volumes kept), and the pub/sub state mirror is kept (it stops with the portal). The declared NetBird ACL and the account baseline are refused: reversing them changes who can reach whom, for every site. A joiner''s mesh CoreDNS replica is undeclared, so a full teardown that reaches it refuses.'
+  what: 'Takes down what standup''s phase 12 applied, in reverse: the portal, onboard-runner, the onboarding intake, the notional pub/sub, mesh CoreDNS and grant-keyd come down (compose-down, volumes kept), and the pub/sub state mirror is kept (it stops with the portal). On the operator machine, each stored service-identity token the standing control plane no longer authenticates is cleared where the mint wrote it, under --services too; a live one stays with the account. The declared NetBird ACL and the account baseline are refused: reversing them changes who can reach whom, for every site. A joiner''s mesh CoreDNS replica is undeclared, so a full teardown that reaches it refuses.'
   why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
-  changes: 'On the core hosts: each service''s compose project stopped, volumes kept.'
+  changes: 'On the core hosts: each service''s compose project stopped, volumes kept. On the operator machine: a stale stored service-identity token removed from the value store, or the reference or export the mint appended.'
   verify: each service's project lists no container; a record per component in teardown.jsonl
   runs: ops/ansible/teardown-compose.yml
   by_hand: goatbuilder teardown <env> --site <site> --from 12 --to 12 [--services]
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
-  failed_because: a stop failed, or the ACL or the account baseline is refused
+  failed_because: a stop failed, a stale token could not be cleared (GB-447), or the ACL or the account baseline is refused
   then: read the play's failed task; change the ACL through its declaration instead of tearing it down
 - verb: teardown
   phase: 14

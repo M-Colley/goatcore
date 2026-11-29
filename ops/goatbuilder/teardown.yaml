@@ -1,7 +1,7 @@
 # teardown.yaml — how each standup step comes down, for `goatbuilder teardown`
 # and ops/scripts/goat-teardown.sh (ADR 1201: both avenues read this file).
 #
-# A teardown walks the standup's applied steps in reverse. Each step is matched
+# A teardown walks the standup's applied steps ([A]) in reverse. Each step is matched
 # by the start of its label (after any "[internet] ", "[lan] " or "[joiner] "
 # tag) and declared as one of:
 #
@@ -19,6 +19,13 @@
 #                 and `{site}` are filled in). Not a service stop, so
 #                 `--services` lists it as left in place; a full teardown whose
 #                 range reaches no refused step runs it.
+#   forget-stale  run the declared `run` line on the operator machine, in a full
+#                 teardown and under `--services` alike. For a step whose only
+#                 trace outside the NetBird account is a copy the operator
+#                 machine keeps (a stored token): the line clears a copy only
+#                 when the standing control plane proves it stale, and touches
+#                 no host and no account. The one action a tool step ([T]) can
+#                 carry: teardown walks a [T] step only when it is declared so.
 #   keep          nothing to reverse here (a gate, a file written on the laptop,
 #                 the host baseline the next standup reuses).
 #   refused       reversing it destroys data (the NetBird account, the identity
@@ -68,8 +75,10 @@ steps:
     action: refused
     why: "writes rows into the NetBird account; removing them is an account change, not a service stop"
   - label: "mint the NetBird service identities"
-    action: refused
-    why: "service users live in the NetBird account and their tokens in the secrets store"
+    action: forget-stale
+    component: service-identity-tokens
+    run: "python3 '{repo}/ops/scripts/netbird-service-identities.py' {site} --clear-stale {site} </dev/null"
+    why: "the service users stay in the NetBird account; a stored token it no longer authenticates is cleared where the mint wrote it"
   - label: "the site's own hosts' peers in its INFRA group"
     action: refused
     why: "group membership lives in the NetBird account"

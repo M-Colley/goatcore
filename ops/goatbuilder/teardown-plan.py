@@ -65,16 +65,20 @@ def step_cmd(prefix, site, d):
     if act == "systemd-stop":
         units = json.dumps(d.get("units", []), separators=(",", ":"))
         return f"{prefix} teardown-systemd.yml -e target={group} -e teardown_component={d['component']} -e 'teardown_units={units}'"
-    if act == "command":
+    if act in ("command", "forget-stale"):
         return d["run"].replace("{repo}", str(REPO)).replace("{site}", site)
     return None
 
 
 SERVICE_ACTIONS = ("compose-down", "service-stop", "systemd-stop")
+# Actions --services runs as well: a service stop, or a stale copy cleared on
+# the operator machine.
+SERVICES_RUN = SERVICE_ACTIONS + ("forget-stale",)
 WHAT = {"compose-down": "stop {c}, volumes kept",
         "service-stop": "stop {c} in its shared compose project, containers and volumes kept",
         "systemd-stop": "stop and disable {c}, unit files kept",
-        "command": "{c} on the operator machine"}
+        "command": "{c} on the operator machine",
+        "forget-stale": "clear {c} the standing control plane proves stale, on the operator machine"}
 # The background observability legs, and the phase each starts with.
 LEG_PHASE = {"host": 2, "stack": 9}
 
@@ -116,15 +120,18 @@ def main(argv):
     m = re.search(r"(cd '[^']+/ops/ansible' && .*?ansible-preflight\.sh -i inventory/mgmt-hosts\.ini -i inventory/mgmt-hosts-mesh\.ini)", text)
     prefix = m.group(1) if m else f"cd '{REPO}/ops/ansible' && ansible-playbook -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini"
 
-    # Phases ([A] only) and the observability legs, in plan order.
+    # Phases ([A], and a [T] step declared forget-stale) and the observability
+    # legs, in plan order.
     applied = []
-    for h in re.finditer(r'^=== (?:Phase (\d+) \[A\]|Observability leg "(\w+)" \[A ∥\]) (.*?) ===\n(.*)$', text, re.M):
-        if h.group(4).strip().startswith("SKIPPED"):
+    for h in re.finditer(r'^=== (?:Phase (\d+) \[(A|T)\]|Observability leg "(\w+)" \[A ∥\]) (.*?) ===\n(.*)$', text, re.M):
+        if h.group(5).strip().startswith("SKIPPED"):
             continue   # a rescue class the site does not declare: never applied, nothing to take down
-        n = int(h.group(1)) if h.group(1) else LEG_PHASE.get(h.group(2), 2)
-        head = f"phase {n} [A]" if h.group(1) else f'observability leg "{h.group(2)}" [A ∥]'
+        if h.group(2) == "T" and (declaration(decls, h.group(4)) or {}).get("action") != "forget-stale":
+            continue   # a tool step leaves nothing on a host
+        n = int(h.group(1)) if h.group(1) else LEG_PHASE.get(h.group(3), 2)
+        head = f"phase {n} [{h.group(2)}]" if h.group(1) else f'observability leg "{h.group(3)}" [A ∥]'
         if a.frm <= n <= a.to:
-            applied.append((n, head, h.group(3)))
+            applied.append((n, head, h.group(4)))
 
     out, cmds, blocking = [], [], []
     for n, head, label in reversed(applied):
@@ -140,7 +147,7 @@ def main(argv):
         if c is not None:
             out.append(f"    {act}: " + WHAT[act].format(c=d["component"]) + (f" ({d['why']})" if d.get("why") else ""))
             out.append(f"    {c}")
-            if act in SERVICE_ACTIONS or not a.services:
+            if act in SERVICES_RUN or not a.services:
                 cmds.append(c)
             else:
                 blocking.append(f"{tag} ({act})")

@@ -2000,8 +2000,10 @@ struct TeardownDecl {
     run: String,
 }
 
-/// The actions `--services` runs: each stops something and keeps its data.
-const SERVICE_ACTIONS: [&str; 3] = ["compose-down", "service-stop", "systemd-stop"];
+/// The actions `--services` runs: each stops something and keeps its data, or
+/// (`forget-stale`) clears a copy on the operator machine that the standing
+/// control plane proves stale.
+const SERVICE_ACTIONS: [&str; 4] = ["compose-down", "service-stop", "systemd-stop", "forget-stale"];
 
 /// The command that takes a runnable step down (the same string
 /// ops/goatbuilder/teardown-plan.py prints), or None for keep/refused/designed.
@@ -2016,7 +2018,7 @@ fn teardown_cmd(s: &Site, d: &TeardownDecl) -> Result<Option<String>> {
         }
         "service-stop" => Some(format!("{pre} teardown-service-stop.yml -e target={group} -e teardown_component={} -e teardown_project={} -e 'teardown_services={}'", d.component, d.project, serde_json::to_string(&d.services).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?)),
         "systemd-stop" => Some(format!("{pre} teardown-systemd.yml -e target={group} -e teardown_component={} -e 'teardown_units={}'", d.component, serde_json::to_string(&d.units).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?)),
-        "command" => Some(d.run.replace("{repo}", &s.repo).replace("{site}", &s.site)),
+        "command" | "forget-stale" => Some(d.run.replace("{repo}", &s.repo).replace("{site}", &s.site)),
         _ => None,
     })
 }
@@ -2026,6 +2028,7 @@ fn teardown_what(action: &str, component: &str) -> String {
         "compose-down" => format!("stop {component}, volumes kept"),
         "service-stop" => format!("stop {component} in its shared compose project, containers and volumes kept"),
         "systemd-stop" => format!("stop and disable {component}, unit files kept"),
+        "forget-stale" => format!("clear {component} the standing control plane proves stale, on the operator machine"),
         _ => format!("{component} on the operator machine"),
     }
 }
@@ -2082,10 +2085,12 @@ pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
     let decls = load_teardown(repo)?;
     let events = plan(repo, &s, &Options { from: 1, to: 14, ..*o }, &resume);
     let mut checks = vec![row("banner", format!("teardown: site={}  group={}  {}", s.site, s.group, if o.dry_run { "(DRY RUN — nothing executes)" } else { "" }))];
-    // The applied phases ([A] only) and the observability legs, in plan order;
-    // a leg counts as the phase it starts with (host 2, stack 9).
+    // The applied phases ([A], and a [T] step declared forget-stale: a tool
+    // step leaves nothing on a host) and the observability legs, in plan
+    // order; a leg counts as the phase it starts with (host 2, stack 9).
     let applied: Vec<(u32, String, &str)> = events.iter().filter_map(|e| match e {
         Event::Phase(p) if p.kind == "A" => Some((p.n, format!("phase {} [A]", p.n), p.label.as_str())),
+        Event::Phase(p) if p.kind == "T" && teardown_decl(&decls, &p.label).is_some_and(|d| d.action == "forget-stale") => Some((p.n, format!("phase {} [T]", p.n), p.label.as_str())),
         Event::LegStart { leg, label, .. } => { let n = if *leg == "stack" { 9 } else { 2 }; Some((n, format!("observability leg \"{leg}\" [A ∥]"), label.as_str())) }
         _ => None,
     }).filter(|(n, _, _)| *n >= o.from && *n <= o.to).collect();
@@ -2532,6 +2537,28 @@ mod tests {
         assert!(svc.checks.iter().any(|c| c.detail.contains("0 step(s) come down, volumes kept; 1 step(s) left in place")), "--services leaves the cross-env removal in place");
         let full = teardown(&repo_root(), &Options { from: 13, ..o }, false).unwrap();
         assert!(full.checks.iter().any(|c| c.detail.contains("1 step(s) come down")), "a full teardown of phase 14 runs the cross-env removal");
+    }
+
+    /// The service-identity mint is a tool step ([T]): teardown walks it only
+    /// because it is declared forget-stale, and runs its stale-token clear in a
+    /// full teardown and under `--services` alike (issue #1525). No other tool
+    /// step is walked.
+    #[test]
+    fn teardown_clears_stale_service_identity_tokens_under_services() {
+        let decls = load_teardown(&repo_root()).unwrap();
+        let d = teardown_decl(&decls, "mint the NetBird service identities this goatnet needs (creates only what is missing)").unwrap();
+        assert_eq!(d.action, "forget-stale");
+        let o = Options { ack: "", env: "zagros_dev", site: "zagros-dev", profile: None, from: 12, to: 12, skip_obs: false, obs_only: false, dry_run: true, parallel: false, check: false };
+        let clear = "/ops/scripts/netbird-service-identities.py' zagros-dev --clear-stale zagros-dev </dev/null";
+        let svc = teardown(&repo_root(), &o, true).unwrap();
+        assert!(svc.checks.iter().any(|c| c.detail.starts_with("=== Teardown of phase 12 [T] mint the NetBird service identities")), "{:#?}", svc.checks);
+        assert!(svc.checks.iter().any(|c| c.name == "cmd" && c.detail.ends_with(clear)), "{:#?}", svc.checks);
+        assert!(!svc.checks.iter().any(|c| c.detail.contains("mint the NetBird service identities this goatnet needs (creates only what is missing) (forget-stale)")), "--services runs it, not leaves it");
+        let walked_tools: Vec<&str> = svc.checks.iter().filter(|c| c.detail.contains(" [T] ")).map(|c| c.detail.as_str()).collect();
+        assert_eq!(walked_tools.len(), 1, "{walked_tools:#?}");
+        let full = teardown(&repo_root(), &o, false).unwrap();
+        assert!(full.checks.iter().any(|c| c.name == "cmd" && c.detail.ends_with(clear)));
+        assert!(!full.checks.iter().any(|c| c.detail.contains("mint the NetBird service identities this goatnet needs (creates only what is missing) (")), "not a blocking step");
     }
 
     /// `--to` bounds the observability legs as it bounds the phases: a run of the

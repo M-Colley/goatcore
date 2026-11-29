@@ -2968,6 +2968,21 @@ entries:
       - "GB-445: .* is stored but does not authenticate"
     exit: 1
 
+  - code: GB-447
+    tool: goatbuilder
+    title: a stale service-identity token was not cleared where the mint stores it
+    what: "netbird-service-identities.py --clear-stale (the teardown's step for standup phase 12, si-mint) found a stored service-identity token the goatnet's NetBird management no longer authenticates (HTTP 401, 403 or 404, while the bootstrap token authenticates and the service user holds no token there), and could not read or clear it where the mint stores it: the value store's entry, or the reference or export the mint appended to .envrc.local.d. A line the mint did not write is never touched and is not this refusal: it is listed as not verified. The teardown stops at this step; the steps before it are down."
+    causes:
+      - "the value store refused the write (a git-crypt file still locked, or sops unable to decrypt or encrypt)"
+      - "the file the mint wrote under .envrc.local.d cannot be read or replaced (permissions, or not text)"
+    fixes:
+      - "unlock the store (git-crypt unlock, or the sops key), then run the teardown again; every step is idempotent"
+      - "or fix the file's permissions, or remove the stale value by hand where it is held, then run the teardown again"
+    read: ops/scripts/netbird-service-identities.py
+    matches:
+      - "GB-447: .* is stale .* but was not cleared"
+    exit: 1
+
   - code: GB-446
     tool: goatbuilder
     title: the certificate authority refused the public certificate order with a rate limit

@@ -96,6 +96,21 @@ class EnvFile(Base):
         with self.env(GOAT_SECRET_STORE="1password", B_SECRET="op://v/i/f"):
             self.assertIn("B_SECRET", self.p.available())
 
+    def test_unset_removes_only_the_names_given(self):
+        # set_values keeps a held value; unset_values is how a caller that
+        # proved a value dead replaces it.
+        f = self.write("s.env", "# head\nexport A_SECRET='one'\nB_SECRET=two\n")
+        with self.env(GOAT_SECRET_STORE="env-file", GOAT_SECRET_ENV_FILE=f):
+            self.assertEqual(self.p.set_values({"A_SECRET": "new"}), {"A_SECRET": "kept"})
+            self.assertEqual(self.p.unset_values(["A_SECRET", "C_SECRET"]), {"A_SECRET": "removed", "C_SECRET": "absent"})
+            self.assertEqual(self.p.values(), {"B_SECRET": "two"})
+            self.assertEqual(self.p.set_values({"A_SECRET": "new"}), {"A_SECRET": "written"})
+            self.assertEqual(self.p.values(), {"B_SECRET": "two", "A_SECRET": "new"})
+        self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
+        with self.env(GOAT_SECRET_STORE="1password"):
+            with self.assertRaises(self.p.PostureError):
+                self.p.unset_values(["A_SECRET"])
+
     def test_doctor_refuses_a_world_readable_file(self):
         # The doctor reads the file's mode; a group-readable mode is fed to it here
         # rather than written to disk.
