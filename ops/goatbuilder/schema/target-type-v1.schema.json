@@ -82,7 +82,7 @@
       }
     },
     "inputs": {
-      "description": "Values a machine of the type needs from the site's configuration before it is changed: each an Ansible variable, read where Ansible would for the machine (its host_vars, its inventory line, its group's group_vars, group_vars/all, the [group:vars] sections). One that is not set, or is one of `refuse`, is refused before any phase (GB-414); a templated value is taken as set.",
+      "description": "Values a machine of the type needs from the site's configuration before it is changed: each an Ansible variable, read where Ansible would for the machine (its host_vars, its inventory line, its group's group_vars, group_vars/all, the [group:vars] sections). One that is not set, is one of `refuse`, or (for `kind: list`) is an empty list or not a list, is refused before any phase (GB-414); a templated value is taken as set.",
       "type": "array",
       "items": {
         "type": "object",
@@ -91,7 +91,8 @@
         "properties": {
           "var": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
           "refuse": { "type": "array", "items": { "type": "string" } },
-          "why": { "type": "string", "minLength": 1, "pattern": "^[^\\n\\r]+$" }
+          "why": { "type": "string", "minLength": 1, "pattern": "^[^\\n\\r]+$" },
+          "kind": { "description": "string (the default): one value; list: a YAML list in host_vars or group_vars with at least one entry, where an empty list is refused as the role's default", "enum": ["string", "list"] }
         }
       }
     },
