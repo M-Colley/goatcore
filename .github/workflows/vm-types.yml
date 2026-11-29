@@ -27,6 +27,7 @@ on:
       - 'crates/goatbuilder/src/joinnode.rs'
       - 'crates/goatbuilder/src/targets.rs'
       - 'crates/goatbuilder/src/source.rs'
+      - 'crates/goatbuilder/src/services.rs'
       - 'crates/goatbuilder/src/tap_machine.rs'
       - '.github/workflows/vm-types.yml'
   schedule:
@@ -48,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, goat-processors, network-jump]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, goat-processors, network-jump, example-services]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
