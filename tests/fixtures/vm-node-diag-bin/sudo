@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stand-in for sudo in tests/test_vm_node_diag.py: runs the command as is.
+exec "$@"

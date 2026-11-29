@@ -163,6 +163,13 @@ step() {
   python3 -c 'import json,sys; print(json.dumps({"step": sys.argv[1], "ok": sys.argv[2] == "0", "exit": int(sys.argv[2]), "seconds": int(sys.argv[3])}))' "$1" "$rc" "$(( $(date +%s) - t0 ))" >> "$STEPS"
   if [ "$rc" = 0 ]; then echo "PASS $1 ($(( $(date +%s) - t0 )) s)"; else echo "FAIL $1: exit $rc"; mask "$RECORD/$1.log"; tail -25 "$RECORD/$1.log" | cut -c1-240 | sed 's/^/     | /'; FAILS=$((FAILS + 1)); return 1; fi
 }
+# node_diag <step>: from phase 13 on the node runs the site's data plane, so a failed
+# phase there keeps what the node looked like (its router's state, log and REST
+# answers; node-diag.sh, which redacts credentials) in the record, before the VMs go.
+node_diag() {
+  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$NODE_ADDR 'bash -s -- 8000'" < "$HERE/node-diag.sh" > "$RECORD/$1-node-diag.log" 2>&1 || true
+  echo "     | the node's state at the failure: $RECORD/$1-node-diag.log"
+}
 zone="$NET.lan"
 on_laptop "cat > ~/goatcore/goatlite.yaml" <<EOF
 schema: goatbuilder/v1
@@ -392,7 +399,7 @@ SQL
   # goatlite.yaml's admin: a person declares it.
   LAST=12; [ "$ANSWER11" = 0 ] || LAST=15
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
-    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder --offline --yes join-node $NET --site $NODE_SITE --node $NODE --class $CLASS --address $NODE_ADDR --from $n --to $n" || { STOPPED="join-node phase $n"; break; }
+    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder --offline --yes join-node $NET --site $NODE_SITE --node $NODE --class $CLASS --address $NODE_ADDR --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
 fi

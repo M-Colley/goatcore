@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stand-in for ss in tests/test_vm_node_diag.py: a probe that fails, which the
+# script records and goes on from.
+exit 3

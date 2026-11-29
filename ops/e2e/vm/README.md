@@ -84,7 +84,7 @@ the goatnet's CA in `netbird_mgmt_trust_certs`; and its certificate manifest und
 goatnet's CA. For the founder it declares where machines enrol and the client they
 enrol with. For both, it declares the replication that join-node phase 13 wires, as a goatlite's
 growth declares it ([goatlite-growth.md](../../../docs/design/goatlite-growth.md#5-the-database-one-site-to-two)):
-`participates_in_spock`, an explicit topology naming the other site, and `ory_spock_enabled`. `--keep` leaves the VMs up after the run, to read or resume by hand.
+`participates_in_spock`, an explicit topology naming the other site, and `ory_spock_enabled`. When a `join-node` phase from 13 on fails, the run reads the node before the VMs go (`ops/e2e/vm/node-diag.sh`: its containers, the router's start time, restart count and recent log, timed answers of its REST admin paths, the zenoh units and their journal, its listeners), with every credential-shaped value redacted, into `join-<n>-node-diag.log` in the record. `--keep` leaves the VMs up after the run, to read or resume by hand.
 
 Measured on KVM here, 26 Nov 2026, from a checkout that was main of that afternoon
 plus this harness, the phase 11 stand-in's fixes, the client-hold retry, and a

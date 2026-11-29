@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Stand-in for curl in tests/test_vm_node_diag.py: answers as a router's /config
+# would, with a credential in the body, whatever the arguments ask for.
+echo '{"transport": {"auth": {"usrpwd": {"user": "r", "password": "FAKE-SECRET-TWO"}}}, "tls": {"private_key": "FAKE-SECRET-THREE"}}'
+echo "200 0.004s"
