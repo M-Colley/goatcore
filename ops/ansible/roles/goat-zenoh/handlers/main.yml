@@ -16,3 +16,23 @@
       - -d
       - --force-recreate
   changed_when: true
+
+# The restart above runs at the end of the play, after the role's own
+# 'Wait for zenoh REST endpoint' task has already passed against the old
+# router. Without this, the play ended on a freshly recreated router still
+# spawning its storages (45-60 s at a joining site) and the next phase's probe
+# of /@/local/router timed out. It listens to the same notification and is
+# defined after the restart, so it runs right after it, and the play ends only
+# once the recreated router answers. It polls exactly as the task wait does.
+# It is a handler, not a flush in the tasks: a flush would also run
+# rollback-ledger's promote handler early (ADR 1060).
+- name: Wait for zenoh router after restart
+  ansible.builtin.uri:
+    url: "http://{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}/@/local/router"
+    status_code: [200]
+    timeout: 10
+  register: goat_zenoh_health_after_restart
+  retries: 60
+  delay: 3
+  until: goat_zenoh_health_after_restart.status == 200
+  listen: Restart zenoh router
