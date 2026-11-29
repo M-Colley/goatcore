@@ -18,6 +18,9 @@ held by tests, so a new verb cannot drift.
 ## Non-goals
 
 - It does not change `-o json` or `-o yaml`. Those keep their versioned schemas.
+- It does not cover what a command prints while it runs (its steps, a running
+  line, the output levels and the run's log).
+  [goatbuilder-output-levels.md](goatbuilder-output-levels.md) designs that.
 - It does not restyle every verb at once. Verbs that do not meet a rule yet are
   listed in the test's allowlist, which may only shrink.
 
