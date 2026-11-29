@@ -2968,6 +2968,24 @@ entries:
       - "GB-445: .* is stored but does not authenticate"
     exit: 1
 
+  - code: GB-446
+    tool: goatbuilder
+    title: the certificate authority refused the public certificate order with a rate limit
+    what: "traefik-acme.yml (standup phase 7) recreates Traefik and waits for the certificate of the public management name to appear in the certificate store. Traefik's log since it was recreated shows that the certificate authority refused the order for that name with a rate limit (urn:ietf:params:acme:error:rateLimited). Traefik orders again every few seconds and every order is refused until the time the server names, so the wait stopped at once and the play failed. The message carries the server's own retry-after time."
+    causes:
+      - "the certificate store was removed or emptied several times in a short period, so each run ordered a new certificate for the same name"
+      - "the step was run again and again while the order was failing for another reason"
+      - "another host or tool ordered certificates for the same name in the same period"
+    fixes:
+      - "wait until the retry-after time in the message, then run the step once"
+      - "if a saved copy of the certificate store (acme.json) holds a valid certificate for the name, restore it to the host's letsencrypt directory with mode 0600, then run the step: Traefik serves the stored certificate and places no order"
+      - "do not run the step in a loop: every run before the retry-after time is refused"
+      - "docker logs traefik 2>&1 | grep rateLimited   (the refusals, with the limit that was reached)"
+    read: docs/operations/goatnet-standup.md
+    matches:
+      - "GB-446: "
+    exit: 1
+
   - code: GB-250
     tool: goatbuilder
     title: a joiner site names no founder

@@ -548,6 +548,15 @@
     # Without it, a base compose file that changed recreates that whole chain:
     # on 2026-11-03 this task restarted Postgres on a production router A and started the
     # stopped standby stack on Router-B. Only Traefik is meant to move here.
+    # The wait in step 6 reads only the log lines this run's Traefik wrote, so
+    # a refusal an earlier container logged cannot end it. The host's own
+    # clock is used because `docker logs --since` compares against it.
+    - name: Note the time before Traefik is recreated
+      ansible.builtin.command:
+        cmd: date -u +%Y-%m-%dT%H:%M:%SZ
+      register: _traefik_recreate_at
+      changed_when: false
+
     - name: Recreate Traefik with the ACME overlay
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.yml -f docker-compose.acme.yml up -d --no-deps --force-recreate traefik
@@ -571,28 +580,59 @@
       # Traefik to mint.
       ansible.builtin.shell:
         cmd: |
-          test -s {{ le_dir }}/acme.json || exit 1
-          python3 - <<'PY'
+          # /bin/bash. One attempt: 0 = the certificate is in the store,
+          # 1 = not yet (the task tries again), 3 = the certificate authority
+          # refused the order with a rate limit (the task stops trying).
+          store={{ le_dir }}/acme.json
+          name={{ public_mgmt_fqdn | quote }}
+          since={{ _traefik_recreate_at.stdout | quote }}
+          if test -s "$store" && python3 - "$store" "$name" <<'PY'
           import json, sys
-          d = json.load(open("{{ le_dir }}/acme.json"))
+          d = json.load(open(sys.argv[1]))
           certs = (d.get("le") or {}).get("Certificates") or []
           for c in certs:
-              if (c.get("domain") or {}).get("main") == "{{ public_mgmt_fqdn }}" \
+              if (c.get("domain") or {}).get("main") == sys.argv[2] \
                  and c.get("certificate"):
                   sys.exit(0)
           sys.exit(1)
           PY
+          then
+            exit 0
+          fi
+          # A rate-limit refusal cannot clear inside this wait: Traefik orders
+          # again every few seconds and each order is refused until the time
+          # the server names. Only a line that carries THIS name counts; the
+          # name must stand alone, so a refusal for another name, or for a
+          # name that merely contains this one, does not end the wait.
+          pattern="(^|[^A-Za-z0-9.-])$(printf '%s' "$name" | sed 's/[.]/[.]/g')([^A-Za-z0-9.-]|\$)"
+          refused=$(docker logs --since "$since" traefik 2>&1 \
+            | grep -F 'urn:ietf:params:acme:error:rateLimited' \
+            | grep -E -- "$pattern" | tail -n 1)
+          test -n "$refused" || exit 1
+          retry=$(printf '%s\n' "$refused" | grep -oE 'retry after [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]+ UTC' | tail -n 1)
+          test -n "$retry" || retry="retry after a time the log line does not state; read: docker logs traefik"
+          echo "GB-446: the certificate authority refused the certificate order for $name with a rate limit; $retry. Running this step again before that time cannot succeed; do not run it in a loop." >&2
+          exit 3
       args:
         executable: /bin/bash
       register: _acme_ready
       retries: 30
       delay: 10
-      until: _acme_ready.rc == 0
+      # rc 3 ends the wait at once: no later attempt can pass.
+      until: _acme_ready.rc in [0, 3]
       changed_when: false
       # Not fatal here: the served-certificate check below judges every
       # declared name, this one included, and repairs a stale DNS-01 record
-      # before it fails.
+      # before it fails. A rate-limit refusal is the exception, failed by
+      # the next task.
       failed_when: false
+
+    # The repair in 6b cannot help a refused order, and its restart of
+    # Traefik would place one more order against the same limit.
+    - name: Fail when the certificate authority refused the order with a rate limit
+      ansible.builtin.fail:
+        msg: "{{ _acme_ready.stderr_lines | select('match', '^GB-446: ') | list | last }}"
+      when: _acme_ready.rc | default(0) == 3
 
     - name: Show Traefik logs (last 50 lines) for the audit trail
       ansible.builtin.command:
