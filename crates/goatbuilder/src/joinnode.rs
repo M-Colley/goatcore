@@ -235,8 +235,13 @@ fn gv_matches(file: &Path, key: &str, value: &str) -> bool {
 /// declares no matrix for the founder (nothing to judge).
 fn founder_infra_reach_missing(repo: &Path, founder: &str) -> Option<String> {
     let rel = "ops/ansible/netbird_acl_matrix.yml";
-    let text = std::fs::read_to_string(repo.join(rel)).ok()?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    // Read as Ansible reads it (a repeated key keeps its last value); a file that
+    // is not YAML is said so, never taken as "nothing to judge".
+    let doc = match crate::ansible_yaml::read(repo, rel) {
+        Ok(Some(d)) => d,
+        Ok(None) => return None,
+        Err(e) => return Some(format!("GB-442: {e}, so whether the founder {founder}'s rules let INFRA reach INFRA cannot be read. Nothing was changed.")),
+    };
     let rules = doc.get("netbird_acl_matrix")?.get(founder)?.get("rules")?.as_sequence()?;
     let has = |r: &serde_yaml::Value, k: &str| r.get(k).and_then(|v| v.as_sequence()).is_some_and(|v| v.iter().any(|g| g.as_str() == Some("INFRA")));
     let accepts = |r: &serde_yaml::Value| r.get("action").and_then(|a| a.as_str()).is_none_or(|a| a == "accept");
@@ -262,7 +267,7 @@ fn preflight_ca(repo: &Path, gv: &Path, ca_site: &str) -> String {
 }
 
 fn declares_joiner(file: &Path) -> bool {
-    let Some(doc) = std::fs::read_to_string(file).ok().and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok()) else {
+    let Some(doc) = std::fs::read_to_string(file).ok().and_then(|t| crate::ansible_yaml::parse(&t).ok()) else {
         return false;
     };
     let Some(v) = doc.get("goatnet_founder") else {
@@ -727,17 +732,26 @@ fn declared_group_problem(repo: &Path, site: &str, class: &str, suffix: &str) ->
         let may = DECLARABLE_GROUPS.iter().map(|(g, t)| format!("{g} for {t} only")).collect::<Vec<_>>().join(", ");
         return Some(format!("{suffix} is not a group a {class} type may declare (only {may})"));
     }
-    let read = |f: &str, key: &str| -> Option<serde_yaml::Value> {
-        let t = std::fs::read_to_string(repo.join("ops/ansible").join(f)).ok()?;
-        serde_yaml::from_str::<serde_yaml::Value>(&t).ok()?.get(key)?.get(site).cloned()
+    // Read as Ansible reads them (a repeated key keeps its last value, as a
+    // goatlite's appended block does); a file that is not YAML is the problem.
+    let read = |f: &str, key: &str| -> Result<Option<serde_yaml::Value>, String> {
+        Ok(crate::ansible_yaml::read(repo, &format!("ops/ansible/{f}"))?.and_then(|d| d.get(key)?.get(site).cloned()))
     };
-    let in_taxonomy = read("netbird_acl_taxonomy.yml", "netbird_acl_taxonomy")
+    let taxonomy = match read("netbird_acl_taxonomy.yml", "netbird_acl_taxonomy") {
+        Ok(t) => t,
+        Err(e) => return Some(e),
+    };
+    let matrix = match read("netbird_acl_matrix.yml", "netbird_acl_matrix") {
+        Ok(m) => m,
+        Err(e) => return Some(e),
+    };
+    let in_taxonomy = taxonomy
         .and_then(|e| e.get("groups").and_then(|g| g.as_sequence()).map(|g| g.iter().any(|x| x.get("suffix").and_then(|v| v.as_str()) == Some(suffix))))
         .unwrap_or(false);
     if !in_taxonomy {
         return Some(format!("the taxonomy of {site} has no {suffix} group, so the declared ACL never made it"));
     }
-    let reached = read("netbird_acl_matrix.yml", "netbird_acl_matrix")
+    let reached = matrix
         .and_then(|e| e.get("rules").and_then(|r| r.as_sequence()).map(|r| r.iter().any(|x| reaches(x, REACHED_BY, suffix))))
         .unwrap_or(false);
     if !reached {
@@ -788,14 +802,14 @@ fn reaches(rule: &serde_yaml::Value, from: &str, to: &str) -> bool {
 }
 
 /// The taxonomy prefix of a site's NetBird groups (`site_prefix` in
-/// ops/ansible/netbird_acl_taxonomy.yml), as the ACL plays name them; the
-/// site's name upper-cased when the taxonomy has no entry for it.
-fn taxonomy_prefix(repo: &Path, site: &str) -> String {
-    std::fs::read_to_string(repo.join("ops/ansible/netbird_acl_taxonomy.yml"))
-        .ok()
-        .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+/// ops/ansible/netbird_acl_taxonomy.yml, read as Ansible reads it), as the ACL
+/// plays name them; the site's name upper-cased when the taxonomy has no entry
+/// for it. A taxonomy that is not YAML is an error, never the fallback.
+fn taxonomy_prefix(repo: &Path, site: &str) -> Result<String, String> {
+    let doc = crate::ansible_yaml::read(repo, "ops/ansible/netbird_acl_taxonomy.yml")?;
+    Ok(doc
         .and_then(|d| d.get("netbird_acl_taxonomy")?.get(site)?.get("site_prefix")?.as_str().map(String::from))
-        .unwrap_or_else(|| site.to_uppercase())
+        .unwrap_or_else(|| site.to_uppercase()))
 }
 
 /// GB-440: a core joined to the founder's own site, which declares no standby.
@@ -947,8 +961,15 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // only the obs type may declare (ADR 1275). A core or phone
     // type takes the founder peer's groups, so a declaration there is refused
     // rather than left unread.
-    let declared_groups: Vec<String> = target.mesh_groups.iter().map(|g| format!("{}-{g}", taxonomy_prefix(repo, enrol_at))).collect();
-    let problems = declared_groups_problems(repo, enrol_at, o.class, groups_from_founder, &target.mesh_groups);
+    let (prefix, prefix_problem) = match taxonomy_prefix(repo, enrol_at) {
+        Ok(p) => (p, None),
+        Err(e) => (enrol_at.to_uppercase(), Some(e)),
+    };
+    let declared_groups: Vec<String> = target.mesh_groups.iter().map(|g| format!("{prefix}-{g}")).collect();
+    let mut problems = declared_groups_problems(repo, enrol_at, o.class, groups_from_founder, &target.mesh_groups);
+    if let Some(e) = prefix_problem.filter(|e| !target.mesh_groups.is_empty() && !problems.contains(e)) {
+        problems.push(e);
+    }
     let refused = !problems.is_empty() || (!groups_from_founder && declared_groups.is_empty());
     let refusal = if !problems.is_empty() { format!("GB-431: --class {} declares the NetBird groups {}, and {}. Nothing was changed.", o.class, target.mesh_groups.join(", "), problems.join("; ")) } else { format!("GB-430: join-node enrols a --class {} node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder's own peer (the site's INFRA group), and that is not this class's to take. Nothing was changed.", o.class) };
     // A core or phone joiner replicates with the founder's management host over
@@ -1803,6 +1824,37 @@ mod tests {
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("a founder site's obs node enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]") && !p10.cmd.contains("mesh_enroll_groups_from_peer"), "{}", p10.cmd);
+    }
+
+    /// A goatlite named after a goatnet the checkout already lists appends its
+    /// own block after the checkout's (goatlite-render's marker block), so the
+    /// taxonomy and the ACL matrix repeat that goatnet's key. Ansible takes the
+    /// last; join-node reads them the same way, where a strict read refused the
+    /// whole file and said the taxonomy had no INFRA group (GB-431). A file that
+    /// is not YAML is refused with the parser's words, never as a missing group.
+    #[test]
+    fn a_repeated_goatnet_key_reads_its_last_block_and_a_broken_file_says_so() {
+        let t = joiner_checkout();
+        let acl = t.path().join("ops/ansible");
+        std::fs::write(
+            acl.join("netbird_acl_taxonomy.yml"),
+            "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: OBSERVER\n  # BEGIN goatlite zagros\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n  # END goatlite zagros\n",
+        )
+        .unwrap();
+        std::fs::write(
+            acl.join("netbird_acl_matrix.yml"),
+            "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules: []\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {name: in, sources: [PLATFORM-ADMIN], destinations: [INFRA], protocol: all, action: accept, bidirectional: false}\n",
+        )
+        .unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        assert!(!ph.iter().any(|p| p.cmd.contains("GB-431")), "{}", ph[0].cmd);
+        let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("obs enrols");
+        assert!(p10.cmd.contains("[\"ZG-INFRA\"]"), "the last block's prefix: {}", p10.cmd);
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros: [unclosed\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431") && ph[0].cmd.contains("ops/ansible/netbird_acl_taxonomy.yml is not readable YAML"), "{}", ph[0].cmd);
+        assert!(!ph[0].cmd.contains("has no INFRA group"), "a broken file is not a missing group: {}", ph[0].cmd);
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
     }
 
     /// A core joiner replicates with the founder over the mesh, so the

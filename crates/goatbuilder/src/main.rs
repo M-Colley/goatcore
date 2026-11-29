@@ -11,6 +11,7 @@
 //! later verb lands in this binary and deletes the script it replaces, behind
 //! the parity gate (docs/design/goatbuilder-conformance.md).
 
+mod ansible_yaml;
 #[cfg(test)]
 mod argv_secrets;
 mod assay;
