@@ -24,6 +24,9 @@
 # usage: feeds-release.sh --goatbuilder BIN [--work DIR] [--record DIR] [--keep]
 # Exit 0 when every case passed; 1 otherwise; 2 for a usage error or a missing tool.
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 WORK=""; RECORD=""; GB=""; KEEP=0
 while [ $# -gt 0 ]; do

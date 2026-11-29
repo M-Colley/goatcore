@@ -13,7 +13,8 @@ help-flag-offline = An islanded site: do not fetch the trunk; judge the checkout
 help-flag-mock = Run against a fixture directory instead of hosts: no registry, no transport, deterministic (goatbuilder-conformance.md §"The fixture")
 help-flag-lang = Language for help and error explanations (a tag such as fr, uk, de); output a pipeline reads stays English. Default: the OS locale
 help-flag-color = Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto` colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML are never colored
-help-flag-verbose = Log what a run does — the external commands it shells out to, and the network phase of `update` — to stderr, so `-o json|yaml` stays a clean document. Or set RUST_LOG=goatbuilder=debug
+help-flag-verbose = Show more while a command runs, on stderr: -v adds the full output of the tools underneath (ansible, the scripts), -vv also every command run and the name and source of each setting and input it reads, never a value. The default shows one line per step. The whole output always goes to the run's log, output.log, whose path prints at the start of a run with steps and on any failure. -o json|yaml stays a clean document at every level. RUST_LOG still sets the trace filter
+help-flag-quiet = Show only failures on stderr, and only the verdict and the problems in the table. Each failure prints in full, as at every level
 help-flag-timeout = Seconds to bound the connect/reach phase before failing fast — the one phase that can block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
 help-cmd-validate = Check a config against the versioned schema and the cross-field rules, offline
 help-cmd-doctor = Probe what a run needs before anything is cut: deps, checkout freshness, each environment's transport, and that every component's playbook resolves to a definite target mode
@@ -175,6 +176,12 @@ tutor-l10-text =
     This lesson builds a whole goatnet in a practice copy. The example goatnet is `zagros`. Its first site, `alpha`, has two core machines, one monitoring machine and one rescue machine.
 
     The goatbuilder `standup` command sets up every machine in a fixed order and checks every record. Its last line says the site is done. On real machines, that line also shows how long it took.
+
+    On real machines, `standup` first prints where it keeps its log, then one line when each step starts and one when it ends, with its time. You choose how much more it shows:
+    - `-q` shows only failures. Pick it in a script.
+    - `-v` adds the full output of Ansible and the scripts. Pick it to watch a long step work.
+    - `-vv` also shows every command and each setting it reads. Pick it to see exactly what runs.
+    A failure prints the same at every level: what failed, why, the fix and the log. The log always holds everything.
 
     The full tutorial is `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Build the first site, alpha

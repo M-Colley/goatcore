@@ -149,6 +149,12 @@ goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core
   --address <its LAN address> --yes
 ```
 
+Like `standup`, `join-node` prints the path of its log, then each phase's
+heading and `ok in <time>`. Add `-q` for failures only, `-v` to see the full
+output of Ansible and the scripts, or `-vv` to see every command as well; the
+log always holds everything
+([chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows)).
+
 A laptop that is not on the goatnet's mesh adds `--via door`. Every play then
 takes `inventory/mgmt-hosts.ini` with `inventory/doors-groupvars.ini`, never the
 mesh inventory as well, and the plan's first line opens the door

@@ -14,6 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "common/test_home.rs"]
+mod test_home;
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -87,6 +90,8 @@ fn checkout(with_model: bool) -> tempfile::TempDir {
 
 fn dry_run(r: &Path, json: bool) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
+    // Its own home: the dry run writes a run's log under the state directory.
+    test_home::isolate(&mut c);
     if json {
         c.args(["-o", "json"]);
     }

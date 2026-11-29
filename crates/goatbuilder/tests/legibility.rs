@@ -2100,8 +2100,8 @@ fn c11_each_check_can_pass_when_the_tool_does_what_it_asks() {
     );
 }
 
-/// Under `-o json` stdout is the report alone: what a child prints goes to
-/// stderr and its log, never into the document a script parses.
+/// Under `-o json` stdout is the report alone: what a child prints goes to its
+/// log, and at `-v` also to stderr, never into the document a script parses.
 #[test]
 fn a_json_run_keeps_its_children_off_stdout() {
     let w = federate_world::world();
@@ -2113,6 +2113,7 @@ fn a_json_run_keeps_its_children_off_stdout() {
     // Every phase's own command (`bash -euo pipefail -c ...`) talks on stdout.
     const SAID: &str = "a phase's command printing on stdout";
     c.env("GB_REC_SAY_FOR", "bash -euo").env("GB_REC_SAY", SAID);
+    c.arg("-v");
     let (out, procs) = run_recorded(c, &root.join("rec/json"));
     ran("federate --to 4 -o json", &out, &procs, &[0]);
     let stdout = String::from_utf8_lossy(&out.stdout);

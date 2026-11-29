@@ -87,6 +87,7 @@ goatbuilder secrets init --env <goatnet>         # zero-SaaS posture, or use you
 goatbuilder doctor --site <site>                 # every missing input, at once
 goatbuilder standup <goatnet> --site <site> --dry-run
 goatbuilder standup <goatnet> --site <site> --ack "<your name>" --parallel --yes
+# one line per phase at start and end; -v shows Ansible's output, -q failures only
 # stops at phase 8 (enrol the host) and 11 (first browser login): do the step, then
 goatbuilder standup <goatnet> --site <site> --ack "<your name>" --from 9 --parallel --yes
 ```

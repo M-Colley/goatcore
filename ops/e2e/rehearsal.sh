@@ -10,6 +10,9 @@
 #
 # usage: ops/e2e/rehearsal.sh [--goatbuilder BIN] [--record DIR]
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 GB=""; RECORD=""
 while [ $# -gt 0 ]; do

@@ -660,6 +660,8 @@ drive() { # $1 sovereign, $2 them, $3 avenue, $4 from, $5 to
     -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"
     -e "FED_CORE_CONFIG_PATH=$(core_config "$s")"
     -e GOAT_AWS_MODE=none -e GOAT_BIN=/usr/local/bin/goat -e HOME=/root -e GOAT_ANSIBLE_TRUNK_REMOTE=origin
+    # The checks read the tools' output, which goatbuilder shows at verbose.
+    -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     # The directory on the boundary network (start_directory), trusted through its TLS
     # front's local CA.
     -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem

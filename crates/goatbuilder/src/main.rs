@@ -39,6 +39,7 @@ mod ladder;
 mod output;
 mod pins;
 mod preflight;
+mod progress;
 mod promote;
 mod push;
 mod release;
@@ -139,11 +140,20 @@ pub struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = output::ColorChoice::Auto)]
     pub color: output::ColorChoice,
 
-    /// Log what a run does — the external commands it shells out to, and the
-    /// network phase of `update` — to stderr, so `-o json|yaml` stays a clean
-    /// document. Or set RUST_LOG=goatbuilder=debug.
-    #[arg(long, short = 'v', global = true)]
-    pub verbose: bool,
+    /// Show more while a command runs, on stderr: -v adds the full output of
+    /// the tools underneath (ansible, the scripts), -vv also every command run
+    /// and the name and source of each setting and input it reads, never a
+    /// value. The default shows one line per step. The whole
+    /// output always goes to the run's log, output.log, whose path prints at
+    /// the start of a run with steps and on any failure. -o json|yaml stays a
+    /// clean document at every level. RUST_LOG still sets the trace filter.
+    #[arg(long, short = 'v', global = true, action = clap::ArgAction::Count, conflicts_with = "quiet")]
+    pub verbose: u8,
+
+    /// Show only failures on stderr, and only the verdict and the problems in
+    /// the table. Each failure prints in full, as at every level.
+    #[arg(long, short = 'q', global = true)]
+    pub quiet: bool,
 
     /// Seconds to bound the connect/reach phase before failing fast — the one
     /// phase that can block on an unreachable host (`update`'s fetch of the
@@ -1433,6 +1443,34 @@ fn run_verb(cmd: &Cmd) -> &'static str {
     }
 }
 
+/// The verbs whose output follows the levels and goes to a run's log
+/// (goatbuilder-output-levels.md, "Where it applies").
+fn shows_progress(cmd: &Cmd) -> bool {
+    long_running(cmd)
+        || matches!(
+            cmd,
+            Cmd::Validate { .. }
+                | Cmd::Doctor { .. }
+                | Cmd::Status { .. }
+                | Cmd::Preflight { .. }
+                | Cmd::Image { .. }
+                | Cmd::Grow { .. }
+        )
+}
+
+/// The verb's name in its run log's id.
+fn progress_verb(cmd: &Cmd) -> &'static str {
+    match cmd {
+        Cmd::Validate { .. } => "validate",
+        Cmd::Doctor { .. } => "doctor",
+        Cmd::Status { .. } => "status",
+        Cmd::Preflight { .. } => "preflight",
+        Cmd::Image { .. } => "image",
+        Cmd::Grow { .. } => "grow",
+        _ => run_verb(cmd),
+    }
+}
+
 /// The verbs that drive hosts for minutes to an hour; a fixture run takes
 /// milliseconds and needs no sleep assertion.
 fn long_running(cmd: &Cmd) -> bool {
@@ -1510,8 +1548,23 @@ fn main() {
         // store that stopped answering) fails at once instead. Set here for the same reason.
         std::env::set_var("GOAT_ASSUME_YES", "1");
     }
-    // `-v` (or RUST_LOG) raises goatbuilder's own events to stderr; off by default.
-    trace::init(cli.verbose);
+    // The output level every verb shares (goatbuilder-output-levels.md). At
+    // debug (-vv) goatbuilder's own events go to stderr; RUST_LOG otherwise.
+    // A harness that keeps a run's output sets GOATBUILDER_LEVEL once; a flag wins.
+    let level = match progress::Level::resolve(cli.quiet, cli.verbose, std::env::var("GOATBUILDER_LEVEL").ok().as_deref()) {
+        Ok(l) => l,
+        Err(text) => {
+            eprintln!("goatbuilder: {text}");
+            if goat_errors::explain_on_stderr() {
+                eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-433", &text), "goatbuilder"));
+            } else {
+                eprintln!("  (GB-433 \u{2014} goatbuilder explain GB-433)");
+            }
+            std::process::exit(EXIT_USAGE);
+        }
+    };
+    progress::set_level(level);
+    trace::init(level == progress::Level::Debug);
     // completion scripts, the reference and the candidate lists are machine-
     // consumed stdout: no human notice, no translation warning.
     let machine_surface = matches!(cli.cmd, Cmd::Completion { .. } | Cmd::Docs { .. } | Cmd::Complete { .. });
@@ -1622,6 +1675,17 @@ fn main() {
     // A verb that drives hosts runs inside a run: every process it starts is framed,
     // logged and recorded under <state>/runs/<id>/ (runner.rs).
     // A run that changes nothing (a dry run, a listing, a read) leaves no record.
+    // Every verb that shows progress writes its whole output to the run's log
+    // (goatbuilder-output-levels.md): <state>/runs/<id>/output.log, or under the
+    // system's temporary directory for a --mock run.
+    if shows_progress(&cli.cmd) {
+        let root = match &cli.mock {
+            Some(_) => progress::mock_runs_root(),
+            None => std::path::Path::new(&settings::state_dir_abs(&repo)).join("runs"),
+        };
+        progress::start(&root, progress_verb(&cli.cmd));
+        progress::log(&format!("goatbuilder {}", std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+    }
     if cli.mock.is_none() && long_running(&cli.cmd) && !writes_no_record(&cli.cmd) {
         runner::begin(std::path::Path::new(&settings::state_dir_abs(&repo)), run_verb(&cli.cmd), std::env::args().skip(1).collect(), runs::tree_commit(&repo));
     }

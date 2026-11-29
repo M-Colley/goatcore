@@ -38,6 +38,7 @@ oc_env() { # $1 us, $2 them
     -e "FED_CORE_CN=core-$s" -e "FED_CORE_SAN=$(core_ip "$s")"
     -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"
     -e GOAT_AWS_MODE=none -e GOAT_BIN=/usr/local/bin/goat -e HOME=/root -e GOAT_ANSIBLE_TRUNK_REMOTE=origin
+    -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem
     -e "FED_DIRECTORY_URL=https://$DIRECTORY_IP:8443"
     -e FED_SLOT_CHECK=skip

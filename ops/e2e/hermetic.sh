@@ -27,6 +27,9 @@
 # The record: $RECORD/report.jsonl (ops/e2e/report.schema.json), one log per
 # case, ledgers.jsonl, and the stubs' call logs; ops/e2e/report.py renders it.
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 WORK=""; RECORD=""; GB=""; HOSTS=1; KEEP=0; DISTRO=ubuntu; THROWAWAY=0
 while [ $# -gt 0 ]; do

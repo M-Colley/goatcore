@@ -65,7 +65,6 @@ tutor-prereq = Para se të nisësh: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Ngjyros simbolin ok/FAIL dhe verdiktin e tabelës (auto|always|never). `auto` ngjyros vetëm në terminal; NO_COLOR dhe CLICOLOR_FORCE kanë përparësi. JSON dhe YAML nuk ngjyrosen kurrë
-help-flag-verbose = Regjistro çfarë bën një ekzekutim — komandat e jashtme që thërret dhe fazën e rrjetit të `update` — në stderr, që `-o json|yaml` të mbetet dokument i pastër. Ose vendos RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekonda për kufizimin e fazës së lidhjes/arritjes para dështimit të shpejtë — faza e vetme që mund të bllokohet te një host i paarritshëm (marrja e versionit të shërbyer nga `update`). NUK kufizon ekzekutimin e vetë një play-i as shkarkimin e binarit (kufizohet me bllokim). Lexon edhe GOATBUILDER_TIMEOUT
 help-cmd-completion = Printo në stdout një skript plotësimi për shell (`goatbuilder completion zsh >> ~/.zshrc`). Për kandidatët e gjallë që një skript statik nuk i njeh — sitet, komponentët dhe goatnet-et që deklaron ky checkout — lidh një hook me `goatbuilder _complete` (shih kokën e skriptit të gjeneruar)
 help-cmd-docs = Referenca e komandave: `goatbuilder docs` të çon te ajo; `--markdown` nxjerr të gjithën, të përshkruar nga pema e gjallë e komandave, kështu që nuk shkëputet kurrë nga `--help`
@@ -148,12 +147,6 @@ tutor-l9-title = Shpjego një gabim
 tutor-l9-s2 = Shpjego gabimin me kodin e tij
 tutor-l9-s3 = Shpjegoje me tekstin e tij
 tutor-l10-title = Tutoriali 1: ndërto site-in e parë të një goatnet-i të ri
-tutor-l10-text =
-    Ky mësim ndërton një goatnet të tërë në një kopje praktike. Goatnet-i shembull është `zagros`. Site-i i tij i parë, `alpha`, ka dy makina kryesore, një makinë vëzhgimi dhe një makinë shpëtimi.
-
-    Komanda goatbuilder `standup` ngre çdo makinë në një rend fiks dhe kontrollon çdo regjistrim. Rreshti i tij i fundit thotë që site-i është kryer. Në makina reale, ai rresht tregon edhe sa kohë mori.
-
-    Tutoriali i plotë është `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Ndërto site-in e parë, alpha
 tutor-l10-s2 = Kontrollo rezultatin
 tutor-l11-title = Tutoriali 2: shto një site të dytë

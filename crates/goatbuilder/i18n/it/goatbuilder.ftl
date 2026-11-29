@@ -65,7 +65,6 @@ tutor-prereq = Prima di iniziare: { $prereq }
 help-flag-color = Colora il glifo ok/FAIL e il verdetto della tabella (auto|always|never). `auto` colora solo se è un terminale; NO_COLOR e CLICOLOR_FORCE hanno la precedenza. JSON e YAML non sono mai colorati
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
-help-flag-verbose = Scrive su stderr cosa fa un'esecuzione — i comandi esterni che lancia e la fase di rete di `update` — così `-o json|yaml` resta un documento pulito. Oppure imposta RUST_LOG=goatbuilder=debug
 help-flag-timeout = Secondi di limite per la fase di connessione/raggiungibilità prima di fallire subito — l'unica fase che può bloccarsi su un host irraggiungibile (il fetch della versione servita da `update`). NON limita l'esecuzione di un play né il download del binario (limitato dallo stallo). Legge anche GOATBUILDER_TIMEOUT
 help-cmd-completion = Stampa su stdout uno script di completamento per la shell (`goatbuilder completion zsh >> ~/.zshrc`). Per i candidati dinamici che uno script statico non può conoscere — i siti, i componenti e le goatnet dichiarati da questo checkout — collega un hook a `goatbuilder _complete` (vedi l'intestazione dello script generato)
 help-cmd-docs = Il riferimento dei comandi: `goatbuilder docs` rimanda a esso; `--markdown` emette tutto, ricavato dall'albero dei comandi attivo, così non può mai divergere da `--help`
@@ -148,12 +147,6 @@ tutor-l9-title = Spiega un errore
 tutor-l9-s2 = Spiega l'errore con il suo codice
 tutor-l9-s3 = Spiega l'errore con il suo testo
 tutor-l10-title = Tutorial 1: costruisci il primo site di un nuovo goatnet
-tutor-l10-text =
-    Questa lezione costruisce un intero goatnet in una copia di prova. Il goatnet di esempio è `zagros`. Il suo primo site, `alpha`, ha due macchine core, una macchina di monitoraggio e una macchina di rescue.
-
-    Il comando goatbuilder `standup` configura ogni macchina in un ordine fisso e controlla ogni ledger. La sua ultima riga dice che il site è fatto. Su macchine reali, quella riga mostra anche quanto tempo ci è voluto.
-
-    Il tutorial completo è `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Costruisci il primo site, alpha
 tutor-l10-s2 = Controlla il risultato
 tutor-l11-title = Tutorial 2: aggiungi un secondo site

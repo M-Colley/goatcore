@@ -65,7 +65,6 @@ tutor-prereq = Başlamadan önce: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Tablodaki ok/FAIL simgesini ve sonucu renklendirir (auto|always|never). `auto` yalnızca terminalde renklendirir; NO_COLOR ve CLICOLOR_FORCE bunu geçersiz kılar. JSON ve YAML asla renklendirilmez
-help-flag-verbose = Bir çalıştırmanın ne yaptığını — çağırdığı harici komutları ve `update` komutunun ağ aşamasını — stderr'e yazar; böylece `-o json|yaml` temiz bir belge olarak kalır. Ya da RUST_LOG=goatbuilder=debug ayarlayın
 help-flag-timeout = Hızlıca başarısız olmadan önce bağlanma/erişim aşamasının sınırlanacağı saniye — erişilemeyen bir ana makinede takılabilen tek aşama (`update` komutunun sunulan sürümü çekmesi). Bir play'in kendi çalışmasını veya ikili dosya indirmesini SINIRLAMAZ (takılmaya karşı sınırlıdır). GOATBUILDER_TIMEOUT değişkenini de okur
 help-cmd-completion = Kabuk tamamlama betiğini stdout'a yazar (`goatbuilder completion zsh >> ~/.zshrc`). Statik bir betiğin bilemeyeceği canlı adaylar için — bu checkout'un tanımladığı siteler, bileşenler ve goatnet'ler — bir hook'u `goatbuilder _complete` komutuna bağlayın (oluşturulan betiğin başlığına bakın)
 help-cmd-docs = Komut başvurusu: `goatbuilder docs` ona yönlendirir; `--markdown` tamamını üretir, canlı komut ağacından çıkarıldığı için `--help` ile asla ayrışmaz
@@ -148,12 +147,6 @@ tutor-l9-title = Bir hatayı açıklayın
 tutor-l9-s2 = Hatayı koduyla açıklayın
 tutor-l9-s3 = Onu metniyle açıklayın
 tutor-l10-title = Öğretici 1: yeni bir goatnet'in ilk sitesini kurun
-tutor-l10-text =
-    Bu ders bir pratik kopyada bütün bir goatnet kurar. Örnek goatnet `zagros`'dir. Onun ilk sitesi, `alpha`, iki çekirdek makineye, bir izleme makinesine ve bir kurtarma makinesine sahiptir.
-
-    goatbuilder `standup` komutu, her makineyi sabit bir sırayla kurar ve her kaydı kontrol eder. Son satırı sitenin tamamlandığını söyler. Gerçek makinelerde, o satır ne kadar sürdüğünü de gösterir.
-
-    Öğreticinin tamamı `docs/tutorials/01-new-goatnet.md`'dir.
 tutor-l10-s1 = İlk siteyi, alpha'yı, kurun
 tutor-l10-s2 = Sonucu kontrol edin
 tutor-l11-title = Öğretici 2: ikinci bir site ekleyin

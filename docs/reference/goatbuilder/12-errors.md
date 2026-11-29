@@ -43,6 +43,24 @@ goatbuilder: deploy FAILED — log <path>/goat-deploy-<component>-<group>-<stamp
 | `GOAT_EXPLAIN=0` | never print it |
 | `-o json` or `-o yaml` | the full interpretation on stdout as `goatbuilder.error/v1` |
 
+## A phase that fails
+
+A phase that fails prints one block, the same at every output level (`-q`, the
+default, `-v`, `-vv`; [chapter 10](10-sites.md#what-a-run-shows)):
+
+```text
+Phase 5 · mgmt-stack
+  FAILED: exit 2 in 3m12s
+  why:
+    fatal: [alpha-core-a]: FAILED! => {"msg": "Missing sudo password"}
+  X-ANSIBLE-002: sudo on the host wants a password
+    fix: run ops/ansible/mgmt-host-baseline.yml against the host once
+  log ~/.goat/state/runs/<run>/output.log (this step: ~/.goat/state/runs/<run>/logs/005-5.log)
+```
+
+`why` is the lines of the phase's output that matched the error catalog, or its
+last 15 lines when none did. The resume command follows in the run's result.
+
 ## `explain`
 
 ```bash

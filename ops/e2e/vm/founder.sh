@@ -95,7 +95,7 @@ NB_VERSION="0.75.1"   # the NetBird client every machine of the run is pinned to
 NODE_N=3; NODE_ADDR="10.88.0.$NODE_N"   # the node VM: seed() gives it 10.88.0.<n>
 PORT="${FOUNDER_SSH_PORT:-2331}"; SEG="${FOUNDER_SEGMENT_PORT:-23310}"; NET=zagros; NODE=zagros-node-2
 case "$AVENUE" in
-  cli) TO10="goatbuilder --offline standup $NET --to 10 --ack vm-founder --yes"; P11="goatbuilder --offline standup $NET --from 11 --to 11 --ack vm-founder --yes"; FROM12="goatbuilder --offline standup $NET --from 12 --ack vm-founder --yes$CHECK" ;;
+  cli) TO10="goatbuilder -v --offline standup $NET --to 10 --ack vm-founder --yes"; P11="goatbuilder -v --offline standup $NET --from 11 --to 11 --ack vm-founder --yes"; FROM12="goatbuilder -v --offline standup $NET --from 12 --ack vm-founder --yes$CHECK" ;;
   scripts) TO10="bash ops/scripts/goat-standup.sh $NET --offline --to 10"; P11="bash ops/scripts/goat-standup.sh $NET --offline --from 11 --to 11"; FROM12="bash ops/scripts/goat-standup.sh $NET --offline --from 12$CHECK" ;;
   *) die "--avenue is cli or scripts" ;;
 esac
@@ -255,12 +255,12 @@ if [ -z "$STOPPED" ] && [ "$ANSWER11" = 1 ] && [ "$SELF11" = 0 ]; then
   [ -n "$STOPPED" ] || step founder-from-12 "$FROM12" || STOPPED="the founder from phase 12"
 fi
 if [ "$ANSWER11" = 1 ]; then
-  step founder-status "goatbuilder --offline status --env $NET" || true
+  step founder-status "goatbuilder -v --offline status --env $NET" || true
   on_laptop "cat ~/.goat/state/standup-$NET-timings.tsv 2>/dev/null" > "$RECORD/timings.tsv" || true
   if [ -z "$STOPPED" ] && [ "$ASSAY" = 1 ]; then
     step founder-trusts-root "sudo cp ops/enrollment/ca/$NET/root-cert.pem /usr/local/share/ca-certificates/$NET-root.crt && sudo update-ca-certificates" || STOPPED="the laptop trusting the root"
     [ -n "$STOPPED" ] || step founder-assay-values "python3 ops/validation/generate-values.py $NET && ops/scripts/create-assay-probe-identity.sh $NET" || STOPPED="the assay values and probe identity"
-    [ -n "$STOPPED" ] || step founder-assay "goatbuilder --offline assay $NET" || STOPPED="goatbuilder assay"
+    [ -n "$STOPPED" ] || step founder-assay "goatbuilder -v --offline assay $NET" || STOPPED="goatbuilder assay"
   fi
 fi
 
@@ -397,7 +397,7 @@ if not any("infra ↔ infra" in l for l in lines[start:]):
     lines[at + 1:at + 1] = rule
 open(path, "w").write("\n".join(lines))
 PY
-    step founder-acl-growth "goatbuilder --offline standup $NET --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the founder's ACL with INFRA reaching INFRA"
+    step founder-acl-growth "goatbuilder -v --offline standup $NET --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the founder's ACL with INFRA reaching INFRA"
     DECLS+=("the founder's rule intents: INFRA reaches INFRA on any port (ADRs 1131, 1114), regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
     # Written after the joining site's copy, as the replication keys are: a copied
     # isitup_services would make the joining site a second writer of the goatnet's zone.
@@ -454,9 +454,9 @@ SQL
   # goatlite.yaml's admin: a person declares it.
   LAST=12; [ "$ANSWER11" = 0 ] || LAST=15
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
-    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder --offline --yes join-node $NET --site $NODE_SITE --node $NODE --class $CLASS --address $NODE_ADDR --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
+    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $NODE_SITE --node $NODE --class $CLASS --address $NODE_ADDR --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
   done
-  [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
+  [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
   # --then obs: an observability machine joins the site once its core has, declared as a
   # person adds one to an existing site: the site says it has one, its group (not a child
   # of [mgmt_hosts], as obs-host-bootstrap.yml requires) with its inventory line, and what
@@ -477,9 +477,9 @@ obs_scrape_targets:
 EOF
     DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node)")
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
-      step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder --offline --yes join-node $NET --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
+      step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
     done
-    [ -n "$STOPPED" ] || step obs-doctor-target "goatbuilder --offline doctor --target obs --site $JSITE --node $OBS --all --live" || STOPPED="doctor --target obs"
+    [ -n "$STOPPED" ] || step obs-doctor-target "goatbuilder -v --offline doctor --target obs --site $JSITE --node $OBS --all --live" || STOPPED="doctor --target obs"
   fi
 fi
 if [ -z "$STOPPED" ] && [ "$ANSWER11" = 0 ]; then

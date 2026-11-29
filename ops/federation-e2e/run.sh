@@ -62,6 +62,9 @@
 # roles and scripts are what run; the harness is this directory. The names, subnets and
 # party ids the run creates come from FE2E_* (lib/engine.sh).
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 WORK=""; RECORD=""; GOAT=""; GB=""; KEEP=0; ONLY=""; PREPARE=0; SRC=""; IMAGES_OUT=""; IMAGES_IN=""
 # KEEP is read by lib/engine.sh (final); exported for the units it starts.

@@ -15,6 +15,9 @@
 #                        [--host-distro ubuntu|debian]
 # Exit 0 when every case passed; 1 otherwise.
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 WORK=""; RECORD=""; GB=""; KEEP=0; DISTRO=ubuntu
 while [ $# -gt 0 ]; do

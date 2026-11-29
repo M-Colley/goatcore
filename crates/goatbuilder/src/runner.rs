@@ -14,13 +14,22 @@
 //!   duration, and keeps a [`CommandEntry`] that the run record writes;
 //! - outside a run (read-only verbs, unit tests), does exactly what `Command` does.
 //!
-//! The frame for a phase that succeeds is three lines:
+//! What prints follows the output level (crate::progress,
+//! docs/design/goatbuilder-output-levels.md). At the default, normal, a phase
+//! that succeeds is two lines, its heading and its time; the command line is
+//! debug's (`-vv`), and the child's output reaches the terminal only at verbose
+//! (`-v`) and debug, always on stderr. Every line, the child's output included,
+//! goes to the run's log, `output.log`, whatever the level. At debug a phase that
+//! succeeds reads:
 //!
 //! ```text
 //! Phase 5 · mgmt-stack: site-bootstrap up to the account seed
 //!   $ cd ops/ansible && ../scripts/with-aws default -- ...   (on alpha_hosts; log ~/.goat/state/runs/…/logs/003-5.log)
 //!   ok in 12s
 //! ```
+//!
+//! A phase that fails prints the failure block at every level
+//! (`progress::failure_block`).
 //!
 //! A command outside a phase (a probe such as the fresh-source check or a `git`
 //! read) prints nothing when it succeeds: it is in the record, and logged under
@@ -44,6 +53,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::Serialize;
+
+use crate::progress::Level;
 
 /// One process the tool started, as the run record keeps it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -112,6 +123,8 @@ pub struct Finished {
 struct Run {
     dir: PathBuf,
     seq: u32,
+    /// Whether the run's log path has printed: with the first phase heading.
+    log_shown: bool,
     phase: Option<Phase>,
     commands: Vec<CommandEntry>,
     verb: String,
@@ -165,6 +178,15 @@ fn lock_run() -> std::sync::MutexGuard<'static, Option<Run>> {
     RUN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A line of the frame at level `at` (goatbuilder-output-levels.md): always in
+/// the run's log, and on stderr when the level in force shows it.
+fn say_at(at: Level, line: &str) {
+    crate::progress::log(line);
+    if crate::progress::shows(at) {
+        say(line);
+    }
+}
+
 fn say(line: &str) {
     let sink = SINK.lock().unwrap_or_else(|e| e.into_inner());
     match sink.as_ref() {
@@ -197,10 +219,13 @@ pub fn begin(
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
         std::process::id()
     );
-    let dir = state_dir.join("runs").join(id);
+    // The run's log (progress.rs) opened the run's directory already when the
+    // verb shows progress; the record goes beside it.
+    let dir = crate::progress::run_dir().unwrap_or_else(|| state_dir.join("runs").join(id));
     *lock_run() = Some(Run {
         dir: dir.clone(),
         seq: 0,
+        log_shown: false,
         phase: None,
         commands: Vec::new(),
         verb: verb.to_string(),
@@ -462,7 +487,7 @@ impl Cmd {
         } else {
             self.streamed(&entry)
         };
-        self.close(&mut entry, t0, status.as_ref().ok().map(|s| s.code()));
+        self.close(&mut entry, t0, status.as_ref().ok().map(|s| s.code()), false);
         status
     }
 
@@ -483,7 +508,14 @@ impl Cmd {
                 let _ = f.write_all(&o.stderr);
             }
         }
-        self.close(&mut entry, t0, out.as_ref().ok().map(|o| o.status.code()));
+        // The run's log holds a captured command's output too, under its step.
+        if let Ok(o) = &out {
+            let step = entry.phase.as_deref().unwrap_or("probe");
+            for l in String::from_utf8_lossy(&o.stdout).lines().chain(String::from_utf8_lossy(&o.stderr).lines()) {
+                crate::progress::log(&format!("[{step}] {l}"));
+            }
+        }
+        self.close(&mut entry, t0, out.as_ref().ok().map(|o| o.status.code()), true);
         out
     }
 
@@ -506,6 +538,7 @@ impl Cmd {
         if !self.stderr_set {
             self.inner.stderr(Stdio::piped());
         }
+        let step = entry.phase.clone().unwrap_or_else(|| "probe".to_string());
         let child = self.inner.spawn();
         match child {
             Ok(mut c) => {
@@ -513,12 +546,12 @@ impl Cmd {
                 // caller set (`stdout`, `stderr`) stays on the child for the caller.
                 if !self.stdout_set {
                     if let Some(o) = c.stdout.take() {
-                        copy_in_background(o, log.clone(), stdout_to_stderr());
+                        copy_in_background(o, log.clone(), step.clone());
                     }
                 }
                 if !self.stderr_set {
                     if let Some(e) = c.stderr.take() {
-                        copy_in_background(e, log, true);
+                        copy_in_background(e, log, step.clone());
                     }
                 }
                 entry.log_note = Some("started in the background; its end is not recorded".into());
@@ -582,9 +615,15 @@ impl Cmd {
                 } else {
                     format!(": {}", p.purpose)
                 };
-                say(&format!("Phase {} \u{b7} {}{purpose}", p.id, p.name));
+                if !run.log_shown {
+                    run.log_shown = true;
+                    if let Some(l) = crate::progress::log_path() {
+                        say_at(Level::Normal, &format!("log {}", shown(&l)));
+                    }
+                }
+                say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}", p.id, p.name));
             }
-            say(&format!("  $ {line}   ({at})"));
+            say_at(Level::Debug, &format!("  $ {line}   ({at})"));
         }
         // A stream the caller set is the caller's own: the runner neither copies
         // nor logs it, and the record says so rather than naming an empty log.
@@ -622,7 +661,8 @@ impl Cmd {
         })
     }
 
-    fn close(&self, entry: &mut CommandEntry, t0: Instant, code: Option<Option<i32>>) {
+    /// `captured`: the command's output was read by goatbuilder, not streamed.
+    fn close(&self, entry: &mut CommandEntry, t0: Instant, code: Option<Option<i32>>, captured: bool) {
         let secs = t0.elapsed().as_secs_f64();
         entry.ended = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         entry.secs = Some((secs * 10.0).round() / 10.0);
@@ -640,17 +680,38 @@ impl Cmd {
         } else {
             format!("\u{b7} FAILED: {}", entry.command)
         };
+        // A failure prints the same at every level (progress::failure_block):
+        // inside a phase, the step's outcome, why, the catalog's fix and the logs.
+        // At quiet the heading did not print, so the block starts with it.
+        let heading = lock_run().as_ref().and_then(|r| r.phase.as_ref()).map(|p| {
+            let purpose = if p.purpose.is_empty() { String::new() } else { format!(": {}", p.purpose) };
+            format!("Phase {} \u{b7} {}{purpose}", p.id, p.name)
+        });
+        let failed = |outcome: String| {
+            if in_phase {
+                if let Some(h) = heading.as_deref().filter(|_| !crate::progress::shows(Level::Normal)) {
+                    say_at(Level::Quiet, h);
+                }
+                let step_log = entry.log.as_deref().map(Path::new);
+                let run_log = crate::progress::log_path();
+                for l in crate::progress::failure_block(&outcome, step_log, run_log.as_deref(), captured, shown) {
+                    say_at(Level::Quiet, &l);
+                }
+            } else {
+                say_at(Level::Quiet, &format!("{what}: {outcome}{log}"));
+            }
+        };
         match code {
-            Some(Some(0)) if in_phase => say(&format!("  ok in {took}")),
+            Some(Some(0)) if in_phase => say_at(Level::Normal, &format!("  ok in {took}")),
             Some(Some(0)) => {}
             // Exit 3 is the contract's "not converged" (C10): a phase that is
             // waiting or incomplete, not one that broke.
-            Some(Some(3)) if in_phase => say(&format!("  not converged (exit 3) in {took}{log}")),
-            Some(Some(n)) => say(&format!("{what}: exit {n} in {took}{log}")),
-            Some(None) => say(&format!("{what}: killed by a signal after {took}{log}")),
+            Some(Some(3)) if in_phase => say_at(Level::Normal, &format!("  not converged (exit 3) in {took}{log}")),
+            Some(Some(n)) => failed(format!("exit {n} in {took}")),
+            Some(None) => failed(format!("killed by a signal after {took}")),
             None => {
+                failed("did not start".to_string());
                 entry.log_note = Some("did not start".into());
-                say(&format!("{what}: did not start{log}"));
             }
         }
         self.record(entry.clone());
@@ -675,13 +736,14 @@ impl Cmd {
         if !self.stderr_set {
             self.inner.stderr(Stdio::piped());
         }
+        let step = entry.phase.clone().unwrap_or_else(|| "probe".to_string());
         let mut child = self.inner.spawn()?;
         let mut threads = Vec::new();
         if let Some(o) = child.stdout.take() {
-            threads.push(copy_in_background(o, log.clone(), stdout_to_stderr()));
+            threads.push(copy_in_background(o, log.clone(), step.clone()));
         }
         if let Some(e) = child.stderr.take() {
-            threads.push(copy_in_background(e, log, true));
+            threads.push(copy_in_background(e, log, step.clone()));
         }
         let status = child.wait();
         for t in threads {
@@ -746,42 +808,45 @@ fn interactive_in(list: &str, line: &str) -> Option<String> {
         })
 }
 
-/// Where a child's stdout goes as it streams inside a run. Under `-o json` or
-/// `-o yaml` stdout is the report a script parses, so a child's output goes to
-/// stderr (and to its log, as always); at a terminal or `-o table` it stays on
-/// stdout. Outside a run, and for a command that keeps the terminal, the child
-/// inherits stdout as `Command` gives it.
-fn stdout_to_stderr() -> bool {
-    crate::output::machine_output()
-}
-
-/// Copy a child's stream to our stdout (or stderr) and to the log, as it arrives.
+/// Copy a child's stream to the per-command log and the run's log as it
+/// arrives, and to stderr at verbose and debug (goatbuilder-output-levels.md):
+/// at normal and quiet the tools' output is in the logs only. In the run's log
+/// each line carries its step (`[5] ...`), so concurrent steps stay readable.
 fn copy_in_background<R: Read + Send + 'static>(
     mut from: R,
     log: Option<Arc<Mutex<std::fs::File>>>,
-    to_stderr: bool,
+    step: String,
 ) -> std::thread::JoinHandle<()> {
+    let to_terminal = crate::progress::shows(Level::Verbose);
     std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
+        let mut line: Vec<u8> = Vec::new();
         loop {
             let n = match from.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if to_stderr {
+            if to_terminal {
                 let mut e = std::io::stderr();
                 let _ = e.write_all(&buf[..n]);
                 let _ = e.flush();
-            } else {
-                let mut o = std::io::stdout();
-                let _ = o.write_all(&buf[..n]);
-                let _ = o.flush();
             }
             if let Some(l) = &log {
                 if let Ok(mut f) = l.lock() {
                     let _ = f.write_all(&buf[..n]);
                 }
             }
+            for b in &buf[..n] {
+                if *b == b'\n' {
+                    crate::progress::log(&format!("[{step}] {}", String::from_utf8_lossy(&line)));
+                    line.clear();
+                } else {
+                    line.push(*b);
+                }
+            }
+        }
+        if !line.is_empty() {
+            crate::progress::log(&format!("[{step}] {}", String::from_utf8_lossy(&line)));
         }
     })
 }
@@ -861,6 +926,10 @@ mod tests {
         let g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let f = tempfile::NamedTempFile::new().unwrap();
         *SINK.lock().unwrap() = Some(f.path().to_path_buf());
+        // The frame tests read every line the runner can print: debug.
+        crate::progress::set_level_in_test(Some(Level::Debug));
+        // A test that panicked mid-run leaves its run open; it is not this one's.
+        let _ = end();
         (g, f)
     }
 
@@ -955,16 +1024,16 @@ mod tests {
         // its failure; the probe that failed prints one line naming itself.
         assert_eq!(lines[0], "Phase 3 \u{b7} playbook: the play", "{f}");
         assert!(lines[1].starts_with("  $ exit 4   (log "), "{f}");
+        // A phase's failure is the failure block (progress::failure_block): its
+        // outcome, then its log; the output said nothing, so there is no why.
+        assert!(lines[2].starts_with("  FAILED: exit 4 in "), "{f}");
+        assert!(lines[3].starts_with("  log ") && lines[3].contains("-3.log"), "{f}");
         assert!(
-            lines[2].starts_with("  FAILED: exit 4 in ") && lines[2].contains("; log "),
+            lines[4].starts_with("\u{b7} FAILED: exit 2: exit 2 in ")
+                && lines[4].contains("; log "),
             "{f}"
         );
-        assert!(
-            lines[3].starts_with("\u{b7} FAILED: exit 2: exit 2 in ")
-                && lines[3].contains("; log "),
-            "{f}"
-        );
-        assert_eq!(lines.len(), 4, "{f}");
+        assert_eq!(lines.len(), 5, "{f}");
         let fin = end().unwrap();
         let cmds = fin.commands;
         assert_eq!(cmds[0].phase, None);
@@ -1073,6 +1142,74 @@ mod tests {
             "{f}"
         );
         assert_eq!(end().unwrap().phases[0].exit, Some(3));
+    }
+
+    /// The default level (goatbuilder-output-levels.md): a step that passes is
+    /// two lines, its heading and its time; the command is debug's.
+    #[test]
+    fn at_normal_a_step_is_its_heading_and_its_time() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        phase("5", "mgmt-stack", "site-bootstrap up to the account seed");
+        Cmd::new("sh").args(["-c", "echo from-the-child"]).status().unwrap();
+        let f = frame();
+        let lines: Vec<&str> = f.lines().collect();
+        assert_eq!(lines[0], "Phase 5 \u{b7} mgmt-stack: site-bootstrap up to the account seed", "{f}");
+        assert!(lines[1].starts_with("  ok in "), "{f}");
+        assert_eq!(lines.len(), 2, "{f}");
+        let c = &end().unwrap().commands[0];
+        let log = std::fs::read_to_string(c.log.as_ref().unwrap()).unwrap();
+        assert!(log.contains("from-the-child"), "the step's log keeps what the screen does not: {log}");
+    }
+
+    /// A run whose verb shows progress keeps its record beside its log: one
+    /// directory, whose output.log holds the frame and the child's output under
+    /// its step, at every level.
+    #[test]
+    fn the_record_goes_beside_the_runs_log_and_the_log_holds_everything() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Quiet));
+        let t = tempfile::tempdir().unwrap();
+        let logdir = crate::progress::start(&t.path().join("runs"), "standup");
+        let dir = begin(t.path(), "standup", vec![], None);
+        phase("5", "mgmt-stack", "");
+        Cmd::new("sh").args(["-c", "echo from-the-child"]).status().unwrap();
+        end();
+        crate::progress::reset();
+        assert_eq!(dir, logdir);
+        let log = std::fs::read_to_string(dir.join("output.log")).unwrap();
+        assert!(log.contains("Phase 5 \u{b7} mgmt-stack"), "{log}");
+        assert!(log.contains("[5] from-the-child"), "{log}");
+        assert!(log.contains("  ok in "), "{log}");
+        assert_eq!(frame(), "", "quiet shows nothing of a step that passed");
+    }
+
+    /// Quiet prints nothing for a step that passes, and the whole failure block
+    /// for one that fails, as every level does.
+    #[test]
+    fn at_quiet_only_a_failure_prints_and_it_prints_in_full() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Quiet));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        phase("4", "certs", "");
+        Cmd::new("sh").args(["-c", "true"]).status().unwrap();
+        phase("5", "mgmt-stack", "");
+        Cmd::new("sh")
+            .args(["-c", "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2"])
+            .status()
+            .unwrap();
+        let f = frame();
+        let lines: Vec<&str> = f.lines().collect();
+        assert_eq!(lines[0], "Phase 5 \u{b7} mgmt-stack", "{f}");
+        assert!(lines[1].starts_with("  FAILED: exit 2 in "), "{f}");
+        assert_eq!(lines[2], "  why:", "{f}");
+        assert!(lines[3].contains("Missing sudo password"), "{f}");
+        assert!(f.contains("X-ANSIBLE-002"), "{f}");
+        assert!(!f.contains("Phase 4") && !f.contains("ok in"), "{f}");
+        end();
     }
 
     #[test]

@@ -152,8 +152,15 @@ phase 8):
 goatbuilder standup <env> --site <founder-site> --from 9 --ack "<your name>" --yes
 ```
 
-A phase that fails says which phase, what state the site is in, and the resume
-command. Every phase is idempotent: fix the cause, resume from that number.
+The run first prints the path of its log, then two lines per phase: its heading
+and `ok in <time>`. That is the default output level. Add `-q` for failures
+only, `-v` to see the full output of Ansible and the scripts, or `-vv` to see
+every command as well; the log always holds everything
+([chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows)).
+
+A phase that fails says which phase, why, the fix and the log at every level;
+the result then names what state the site is in and the resume command. Every
+phase is idempotent: fix the cause, resume from that number.
 
 **The scripts avenue.** The same run, unsupported but documented:
 `ops/scripts/goat-standup.sh <founder-site> --plan`, then without `--plan`, and

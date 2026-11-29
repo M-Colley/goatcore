@@ -18,7 +18,8 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 | `--mock <MOCK>` | Run against a fixture directory instead of hosts: no registry, no transport, deterministic (goatbuilder-conformance.md §"The fixture") |  |
 | `--lang <LANG>` | Language for help and error explanations (a tag such as fr, uk, de); output a pipeline reads stays English. Default: the OS locale |  |
 | `--color <COLOR>` | Color the table's ok/FAIL glyph and verdict (auto\|always\|never). `auto` colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML are never colored | `auto` |
-| `--verbose, -v` | Log what a run does — the external commands it shells out to, and the network phase of `update` — to stderr, so `-o json\|yaml` stays a clean document. Or set RUST_LOG=goatbuilder=debug |  |
+| `--verbose, -v` | Show more while a command runs, on stderr: -v adds the full output of the tools underneath (ansible, the scripts), -vv also every command run and the name and source of each setting and input it reads, never a value. The default shows one line per step. The whole output always goes to the run's log, output.log, whose path prints at the start of a run with steps and on any failure. -o json\|yaml stays a clean document at every level. RUST_LOG still sets the trace filter |  |
+| `--quiet, -q` | Show only failures on stderr, and only the verdict and the problems in the table. Each failure prints in full, as at every level |  |
 | `--timeout <TIMEOUT>` | Seconds to bound the connect/reach phase before failing fast — the one phase that can block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT |  |
 
 **Subcommands**

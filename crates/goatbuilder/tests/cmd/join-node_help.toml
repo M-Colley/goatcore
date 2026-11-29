@@ -46,24 +46,30 @@ Options:
                              never]
       --to <TO>              Stop after this phase [default: 99]
       --dry-run              Print every phase and command; run nothing
-  -v, --verbose              Log what a run does — the external commands it shells out to, and the
-                             network phase of `update` — to stderr, so `-o json|yaml` stays a clean
-                             document. Or set RUST_LOG=goatbuilder=debug
+  -v, --verbose...           Show more while a command runs, on stderr: -v adds the full output of
+                             the tools underneath (ansible, the scripts), -vv also every command run
+                             and the name and source of each setting and input it reads, never a
+                             value. The default shows one line per step. The whole output always
+                             goes to the run's log, output.log, whose path prints at the start of a
+                             run with steps and on any failure. -o json|yaml stays a clean document
+                             at every level. RUST_LOG still sets the trace filter
+  -q, --quiet                Show only failures on stderr, and only the verdict and the problems in
+                             the table. Each failure prints in full, as at every level
       --reseed               Rebuild the node from its founder after a slot it needs was lost (a
                              joiner site or a phone cut off past its slot cap): eight steps,
                              journaled, resumed where one refused. Rows only the node holds are
                              exported first and replayed after the copy, never dropped silently.
                              `--from`/`--to` count those steps. Takes the node's mesh address from
                              the mesh inventory
+      --slots                List every Spock subscription and slot of the node, each slot's
+                             wal_status read where it lives (the node, its founder, each --peer),
+                             and name the ones that cannot recover (refused GB-387 when one is
+                             lost). Reads only; needs no --yes
       --timeout <SECS>       Seconds to bound the connect/reach phase before failing fast — the one
                              phase that can block on an unreachable host (`update`'s fetch of the
                              served version). Does NOT cap a play's own run or the binary download
                              (stall-bounded). Also reads GOATBUILDER_TIMEOUT [env:
                              GOATBUILDER_TIMEOUT=]
-      --slots                List every Spock subscription and slot of the node, each slot's
-                             wal_status read where it lives (the node, its founder, each --peer),
-                             and name the ones that cannot recover (refused GB-387 when one is
-                             lost). Reads only; needs no --yes
       --peer <PEER>          Another site the node replicates with, whose side of the slots
                              `--slots` and `--reseed` also read (at its first host in the mesh
                              inventory). Repeat for each

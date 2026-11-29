@@ -26,6 +26,9 @@
 # No GitHub runner reaches a goatnet, so this runs where the operator is:
 # a laptop on the goatnet's mesh or holding its door (docs/design/env-doors.md).
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 GB=""; RECORD=""; BUMP=0; ENV=""; HOST=""; COMP=e2e-canary
 while [ $# -gt 0 ]; do

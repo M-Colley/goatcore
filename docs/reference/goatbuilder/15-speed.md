@@ -44,7 +44,9 @@ administrator's browser login.
 
 ## Measuring a run
 
-Both avenues print the time each phase took. On a fixture, `standup --mock`
+Both avenues print the time each phase took: at the default output level each
+phase ends with `ok in <time>`, and `-q` still keeps the times in the run's log
+(`output.log`; [chapter 10](10-sites.md#what-a-run-shows)). On a fixture, `standup --mock`
 reports declared-to-verified time for the whole rehearsal.
 
 ```bash

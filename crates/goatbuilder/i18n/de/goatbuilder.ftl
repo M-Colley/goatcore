@@ -67,7 +67,6 @@ tutor-prereq = Vorab: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Färbt das ok/FAIL-Zeichen und das Fazit der Tabelle (auto|always|never). `auto` färbt nur ein Terminal; NO_COLOR und CLICOLOR_FORCE haben Vorrang. JSON und YAML werden nie gefärbt
-help-flag-verbose = Protokolliert, was ein Lauf tut — die externen Befehle, die er aufruft, und die Netzwerkphase von `update` — nach stderr, damit `-o json|yaml` ein sauberes Dokument bleibt. Oder setze RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunden zur Begrenzung der Verbindungs-/Erreichbarkeitsphase vor schnellem Abbruch — die einzige Phase, die bei einem nicht erreichbaren Host blockieren kann (`update`s Abruf der bereitgestellten Version). Begrenzt NICHT den Lauf eines Plays oder den Binär-Download (durch Stillstand begrenzt). Liest auch GOATBUILDER_TIMEOUT
 help-cmd-completion = Gibt ein Shell-Completion-Skript nach stdout aus (`goatbuilder completion zsh >> ~/.zshrc`). Für dynamische Kandidaten, die ein statisches Skript nicht kennen kann — die Sites, Komponenten und Goatnets, die dieser Checkout deklariert — binde einen Hook an `goatbuilder _complete` (siehe den Kopf des erzeugten Skripts)
 help-cmd-docs = Die Befehlsreferenz: `goatbuilder docs` verweist darauf; `--markdown` gibt das Ganze aus, aus dem lebenden Befehlsbaum durchlaufen, sodass es nie von `--help` abweichen kann
@@ -150,12 +149,6 @@ tutor-l9-title = Einen Fehler erklären
 tutor-l9-s2 = Erkläre den Fehler über seinen Code
 tutor-l9-s3 = Erkläre den Fehler über seinen Text
 tutor-l10-title = Tutorial 1: den ersten Standort eines neuen goatnets bauen
-tutor-l10-text =
-    Diese Lektion baut ein ganzes goatnet in einer Übungskopie. Das Beispiel-goatnet ist `zagros`. Sein erster Standort, `alpha`, hat zwei Kernmaschinen, eine Monitoring-Maschine und eine Rettungsmaschine.
-
-    Das Kommando goatbuilder `standup` richtet jede Maschine in fester Reihenfolge ein und prüft jedes Ledger. Seine letzte Zeile sagt, dass der Standort fertig ist. Auf echten Maschinen zeigt diese Zeile auch, wie lange es gedauert hat.
-
-    Das vollständige Tutorial ist `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Baue den ersten Standort, alpha
 tutor-l10-s2 = Prüfe das Ergebnis
 tutor-l11-title = Tutorial 2: einen zweiten Standort hinzufügen

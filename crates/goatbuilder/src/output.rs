@@ -58,6 +58,9 @@ pub fn render(report: &Report, format: OutputFormat, color: ColorChoice) -> Stri
     match format {
         OutputFormat::Json => serde_json::to_string_pretty(report).unwrap_or_default(),
         OutputFormat::Yaml => serde_yaml::to_string(report).unwrap_or_default(),
+        // Quiet (-q): the verdict and the rows that did not pass, nothing else
+        // (goatbuilder-output-levels.md). JSON and YAML keep every row.
+        OutputFormat::Table if crate::progress::level() == crate::progress::Level::Quiet => quiet_page(report, want_color(color)),
         OutputFormat::Table => {
             let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
             let on = want_color(color);
@@ -76,6 +79,34 @@ pub fn render(report: &Report, format: OutputFormat, color: ColorChoice) -> Stri
             page.unwrap_or_else(|| table(report, on, terminal))
         }
     }
+}
+
+/// The table at quiet: each row that did not pass, with its fix, then the
+/// verdict line with the count of checks and of problems.
+fn quiet_page(report: &Report, color: bool) -> String {
+    let mut out = String::new();
+    let failed: Vec<&Check> = report.checks.iter().filter(|c| !c.ok).collect();
+    for c in &failed {
+        out.push_str(&format!("{}  {}  {}\n", paint(color, RED, "FAIL"), c.name, plain(&c.detail)));
+        if let Some(fix) = &c.fix {
+            out.push_str(&format!("      fix: {}\n", plain(fix)));
+        }
+    }
+    let n = report.checks.iter().filter(|c| heading(c).is_none() && c.name != report.verb).count();
+    // Problems are counted as checks are: no heading, and not the verb's own
+    // summary row, which is the verdict.
+    let k = failed.iter().filter(|c| heading(c).is_none() && c.name != report.verb).count();
+    let checks = if n == 1 { "1 check".to_string() } else { format!("{n} checks") };
+    let problems = match k {
+        0 => String::new(),
+        1 => ", 1 problem".to_string(),
+        _ => format!(", {k} problems"),
+    };
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(&format!("{}: {} ({checks}{problems})", report.verb, verdict_words(report, color)));
+    out
 }
 
 /// What table mode prints after a view the verb printed itself: the rows
@@ -2108,6 +2139,24 @@ mod tests {
         let v: serde_yaml::Value = serde_yaml::from_str(&render(&r, OutputFormat::Yaml, ColorChoice::Never)).unwrap();
         assert_eq!(v["schema"].as_str(), Some("goatbuilder.output/v1"));
         assert_eq!(v["exit"].as_i64(), Some(0));
+    }
+
+    /// Quiet (-q, goatbuilder-output-levels.md): the table is the problems and the
+    /// verdict; JSON keeps every row.
+    #[test]
+    fn at_quiet_the_table_is_the_problems_and_the_verdict() {
+        crate::progress::set_level_in_test(Some(crate::progress::Level::Quiet));
+        let r = Report::new("doctor", vec![c("alpha", true, None), c("b", false, Some("run y")), c("gamma", true, None)], EXIT_REFUSED);
+        let t = render(&r, OutputFormat::Table, ColorChoice::Never);
+        let j = render(&r, OutputFormat::Json, ColorChoice::Never);
+        crate::progress::set_level_in_test(None);
+        assert_eq!(t, "FAIL  b  b detail\n      fix: run y\n\ndoctor: refused (3 checks, 1 problem)", "{t}");
+        assert!(j.contains("\"alpha\"") && j.contains("\"gamma\""), "{j}");
+        let ok = Report::new("validate", vec![c("alpha", true, None)], EXIT_OK);
+        crate::progress::set_level_in_test(Some(crate::progress::Level::Quiet));
+        let t = render(&ok, OutputFormat::Table, ColorChoice::Never);
+        crate::progress::set_level_in_test(None);
+        assert_eq!(t, "validate: ok (1 check)");
     }
 
     #[test]

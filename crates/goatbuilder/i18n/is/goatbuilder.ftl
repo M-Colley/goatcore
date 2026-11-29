@@ -63,7 +63,6 @@ tutor-prereq = Áður en þú byrjar: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Litar ok/FAIL-tákn og niðurstöðu töflunnar (auto|always|never). `auto` litar aðeins í útstöð; NO_COLOR og CLICOLOR_FORCE ráða yfir. JSON og YAML eru aldrei lituð
-help-flag-verbose = Skráir hvað keyrsla gerir — ytri skipanirnar sem hún ræsir og netfasa `update` — á stderr, svo `-o json|yaml` haldist hreint skjal. Eða stilltu RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekúndur sem tengi-/aðgangsfasinn má taka áður en hann bregst strax — eini fasinn sem getur hangið á óaðgengilegum hýsli (sókn `update` á útgefinni útgáfu). Takmarkar EKKI keyrslu eigin play né niðurhal tvíundarskrárinnar (afmarkað við stöðnun). Les líka GOATBUILDER_TIMEOUT
 help-cmd-completion = Prentar skeljarlokunarskriftu á stdout (`goatbuilder completion zsh >> ~/.zshrc`). Fyrir lifandi tillögur sem föst skrifta þekkir ekki — staðina, íhlutina og goatnet sem þetta checkout skilgreinir — tengdu krók við `goatbuilder _complete` (sjá haus skriftunnar)
 help-cmd-docs = Skipanahandbókin: `goatbuilder docs` vísar á hana; `--markdown` skilar henni allri, gengið úr lifandi skipanatrénu svo hún geti aldrei vikið frá `--help`
@@ -146,12 +145,6 @@ tutor-l9-title = Útskýra villu
 tutor-l9-s2 = Útskýrðu villuna með kóðanum hennar
 tutor-l9-s3 = Útskýrðu villuna með textanum hennar
 tutor-l10-title = Leiðarvísir 1: byggja fyrsta stað nýs goatnet
-tutor-l10-text =
-    Þessi lexía byggir heilt goatnet í æfingaraafriti. Dæmið um goatnet er `zagros`. Fyrsti staður þess, `alpha`, hefur tvær kjarnavélar, eina vöktunarvél og eina björgunarvél.
-
-    Skipunin goatbuilder `standup` setur upp hverja vél í fastri röð og athugar hverja færslu. Síðasta lína hennar segir að staðnum sé lokið. Á raunverulegum vélum sýnir sú lína einnig hversu langan tíma það tók.
-
-    Allur leiðarvísirinn er `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Byggðu fyrsta staðinn, alpha
 tutor-l10-s2 = Athugaðu niðurstöðuna
 tutor-l11-title = Leiðarvísir 2: bæta við öðrum stað

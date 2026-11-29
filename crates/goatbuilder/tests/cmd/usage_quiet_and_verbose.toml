@@ -1,0 +1,10 @@
+# -q and -v are opposite output levels (goatbuilder-output-levels.md): asking for
+# both is a usage refusal, GB-242, exit 2.
+bin.name = "goatbuilder"
+args = ["-q", "-v", "validate"]
+status.code = 2
+stdout = ""
+stderr = """
+...
+  (GB-242 — goatbuilder explain GB-242)
+"""

@@ -108,7 +108,7 @@ td_ctl() {
 # The edge driver's, the same way.
 td_edge() {
   local s="$1" them="$2"; shift 2
-  docker exec -e "FED_WORK=/var/lib/goat-federation/$them" -e HOME=/root -w /opt/goat "$HP-$s-edrv" goatbuilder -C /opt/goat --yes "$@"
+  docker exec -e "FED_WORK=/var/lib/goat-federation/$them" -e HOME=/root -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}" -w /opt/goat "$HP-$s-edrv" goatbuilder -C /opt/goat --yes "$@"
 }
 
 # The edge driver's checkout at the controller's commit: a bundle of the controller's checkout,

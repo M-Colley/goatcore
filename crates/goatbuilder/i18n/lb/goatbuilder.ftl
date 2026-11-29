@@ -61,7 +61,6 @@ help-cmd-update = Ersetzt dës Binärdatei duerch de Release, deen d'goatnet ën
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Tabell-ok/FAIL-Glyph an Uerteel faarweg maachen (auto|always|never). `auto` faarwt nëmmen en Terminal; NO_COLOR a CLICOLOR_FORCE hunn Virrang. JSON an YAML ginn ni gefaarft
-help-flag-verbose = Protokolléieren, wat e Lauf mécht — déi extern Kommandoen, déi en opruff, an déi Netzwierk-Phas vun `update` — op stderr, sou dass `-o json|yaml` en sauberen Dokument bleift. Oder RUST_LOG=goatbuilder=debug setzen
 help-flag-timeout = Sekonne fir d'Connect-/Reach-Phas ze begrenzen, ier se séier feelt — déi eng Phas, déi op engem onerreechbaren Host blockéiere kann (`update` seng Ofro vun der ugebuedener Versioun). Begrenzt NET dem Play säi Lauf oder den Binary-Download (stall-begrenzt). Liest och GOATBUILDER_TIMEOUT
 help-cmd-completion = E Shell-Completion-Skript op stdout ausginn (`goatbuilder completion zsh >> ~/.zshrc`). Fir live Kandidaten, déi e statescht Skript net kann wëssen — d'Siten, Komponenten a Goatnets, déi dëse Checkout deklaréiert — en Hook un `goatbuilder _complete` hänken (kuck de Header vum generéierte Skript)
 help-cmd-docs = D'Kommando-Referenz: `goatbuilder docs` weist drop hin; `--markdown` gëtt dat Ganzt aus, duerch de liewege Kommando-Bam gaange, sou dass et ni vun `--help` ofwäiche kann
@@ -144,12 +143,6 @@ tutor-l9-title = Erklär e Feeler
 tutor-l9-s2 = Erklär de Feeler mat sengem Code
 tutor-l9-s3 = Erklär en mat sengem Text
 tutor-l10-title = Tutorial 1: bau de éischten Site vun engem neie Goatnet
-tutor-l10-text =
-    Dës Lektioun baut e ganzen Goatnet an enger Üebungskopie. Den Beispill-Goatnet ass `zagros`. Säin éischten Site, `alpha`, huet zwou Käre-Maschinnen, eng Iwwerwaachungsmaschinn an eng Rettungsmaschinn.
-
-    De Kommando goatbuilder `standup` setzt all Maschinn an enger fixer Reihenfolleg op a kontrolléiert all Record. Seng lescht Zeil seet, datt de Site gemaach ass. Op richtege Maschinnen weist déi Zeil och, wéi laang et gedauert huet.
-
-    Den ganzen Tutorial ass `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Bau den éischten Site, alpha
 tutor-l10-s2 = Kontrolléier d'Resultat
 tutor-l11-title = Tutorial 2: setz en zweeten Site bäi

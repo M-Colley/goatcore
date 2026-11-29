@@ -304,15 +304,15 @@ fn the_count_skips_test_modules_and_comments() {
     assert_eq!(spawns(text), 2);
 }
 
-/// `-v` logs every command, on any verb: the runner traces each one, so a verb
-/// that drives no host shows its commands too (doctor reads git and more).
+/// `-vv` (debug) logs every command, on any verb: the runner traces each one, so
+/// a verb that drives no host shows its commands too (doctor reads git and more).
 #[test]
-fn every_command_is_logged_under_v() {
+fn every_command_is_logged_under_vv() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = test_home::isolate(&mut std::process::Command::new(env!(
         "CARGO_BIN_EXE_goatbuilder"
     )))
-    .args(["-v", "doctor", "-C"])
+    .args(["-vv", "doctor", "-C"])
     .arg(&repo)
     .env("GOAT_MESH_PROBE", "0")
     .output()
@@ -320,6 +320,6 @@ fn every_command_is_logged_under_v() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         err.lines().any(|l| l.contains("exec: ")),
-        "no command was logged under -v:\n{err}"
+        "no command was logged under -vv:\n{err}"
     );
 }

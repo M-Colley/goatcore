@@ -1,0 +1,12 @@
+# GOATBUILDER_LEVEL takes quiet, normal, verbose or debug
+# (goatbuilder-output-levels.md); anything else stops before any verb runs.
+bin.name = "goatbuilder"
+args = ["validate"]
+env.add.GOATBUILDER_LEVEL = "loud"
+env.add.GOAT_EXPLAIN = "0"
+status.code = 2
+stdout = ""
+stderr = """
+goatbuilder: GOATBUILDER_LEVEL=loud names no output level: set quiet, normal, verbose or debug, or unset it
+  (GB-433 — goatbuilder explain GB-433)
+"""

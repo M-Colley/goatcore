@@ -66,7 +66,6 @@ tutor-prereq = Pirms sākat: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Krāso tabulas ok/FAIL simbolu un verdiktu (auto|always|never). `auto` krāso tikai terminālī; NO_COLOR un CLICOLOR_FORCE ir augstākas prioritātes. JSON un YAML nekad netiek krāsoti
-help-flag-verbose = Raksta uz stderr, ko palaišana dara — ārējās komandas, ko tā izsauc, un `update` tīkla fāzi —, lai `-o json|yaml` paliktu tīrs dokuments. Vai iestati RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekundes, cik ilgi ierobežot savienošanās/sasniedzamības fāzi pirms ātras kļūmes — vienīgā fāze, kas var iestrēgt pie nesasniedzama resursdatora (`update` apkalpotās versijas ielāde). NEierobežo paša play izpildi vai binārā faila lejupielādi (to ierobežo apstāšanās). Nolasa arī GOATBUILDER_TIMEOUT
 help-cmd-completion = Izvada čaulas pabeigšanas skriptu uz stdout (`goatbuilder completion zsh >> ~/.zshrc`). Dzīviem kandidātiem, ko statisks skripts nevar zināt — vietnēm, komponentiem un goatnet, ko deklarē šis checkout — pieslēdz āķi pie `goatbuilder _complete` (skat. ģenerētā skripta galveni)
 help-cmd-docs = Komandu atsauce: `goatbuilder docs` norāda uz to; `--markdown` izvada visu, izejot cauri dzīvajam komandu kokam, tāpēc tā nekad nevar atšķirties no `--help`
@@ -149,12 +148,6 @@ tutor-l9-title = Paskaidro kļūdu
 tutor-l9-s2 = Paskaidro kļūdu pēc tās koda
 tutor-l9-s3 = Paskaidro to pēc tās teksta
 tutor-l10-title = 1. apmācība: izveido jauna goatnet pirmo vietni
-tutor-l10-text =
-    Šī nodarbība izveido veselu goatnet prakses kopijā. Piemēra goatnet ir `zagros`. Tā pirmajai vietnei, `alpha`, ir divas pamata mašīnas, viena novērošanas mašīna un viena glābšanas mašīna.
-
-    Komanda goatbuilder `standup` sagatavo katru mašīnu noteiktā secībā un pārbauda katru ierakstu. Tā pēdējā rinda saka, ka vietne ir izdarīta. Uz reālām mašīnām tā rinda arī parāda, cik ilgi tas prasīja.
-
-    Pilnā apmācība ir `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Izveido pirmo vietni, alpha
 tutor-l10-s2 = Pārbaudi rezultātu
 tutor-l11-title = 2. apmācība: pievieno otru vietni

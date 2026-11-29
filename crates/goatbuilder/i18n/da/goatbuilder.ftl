@@ -66,7 +66,6 @@ tutor-prereq = Før du starter: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Farv tabellens ok/FAIL-symbol og dom (auto|always|never). `auto` farver kun i en terminal; NO_COLOR og CLICOLOR_FORCE har forrang. JSON og YAML farves aldrig
-help-flag-verbose = Log hvad en kørsel gør — de eksterne kommandoer den kalder, og netværksfasen i `update` — til stderr, så `-o json|yaml` forbliver et rent dokument. Eller sæt RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunder at begrænse forbindelses-/nåbarhedsfasen til, før den fejler hurtigt — den ene fase, der kan blokere på en uopnåelig vært (`update`s hentning af den udbudte version). Begrænser IKKE et plays egen kørsel eller download af binæren (stall-begrænset). Læser også GOATBUILDER_TIMEOUT
 help-cmd-completion = Udskriv et shell-completion-script til stdout (`goatbuilder completion zsh >> ~/.zshrc`). Til live-forslag, som et statisk script ikke kan kende — de sites, komponenter og goatnets, som denne checkout deklarerer — kobl en hook til `goatbuilder _complete` (se det genererede scripts header)
 help-cmd-docs = Kommandoreferencen: `goatbuilder docs` peger på den; `--markdown` udskriver det hele, gennemgået fra det levende kommandotræ, så den aldrig kan afvige fra `--help`
@@ -149,12 +148,6 @@ tutor-l9-title = Forklar en fejl
 tutor-l9-s2 = Forklar fejlen ved dens kode
 tutor-l9-s3 = Forklar fejlen ved dens tekst
 tutor-l10-title = Tutorial 1: byg et nyt goatnets første site
-tutor-l10-text =
-    Denne lektion bygger et helt goatnet i en øvelseskopi. Eksempel-goatnettet er `zagros`. Dets første site, `alpha`, har to kernemaskiner, en overvågningsmaskine og en redningsmaskine.
-
-    Kommandoen goatbuilder `standup` sætter hver maskine op i en fast rækkefølge og tjekker hver post. Dens sidste linje siger, at sitet er færdigt. På rigtige maskiner viser den linje også, hvor lang tid det tog.
-
-    Hele tutorialen er `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Byg det første site, alpha
 tutor-l10-s2 = Tjek resultatet
 tutor-l11-title = Tutorial 2: tilføj et andet site

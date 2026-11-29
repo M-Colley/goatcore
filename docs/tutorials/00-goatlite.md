@@ -269,9 +269,9 @@ The doctor reads your `goatlite.yaml`. With `--all` it prints every row; without
 goatbuilder standup pasture
 ```
 
-`goatbuilder` first writes the goatnet's configuration files into your checkout from your four facts, then runs the phases. What each prints, in plain words:
+`goatbuilder` first writes the goatnet's configuration files into your checkout from your four facts, then runs the phases. It prints the path of its log first, then each phase's heading and how long it took. That is the default; [chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows) lists the levels that show less or more. The log always holds everything, and a phase that fails prints what failed, why, the fix and the log. The table says what each phase does and what its output says when it worked: that output is in the log, or on the screen at the verbose level (-v).
 
-| Phase | What happens                                                                                                   | What you see when it worked                                                                                                   |
+| Phase | What happens                                                                                                   | What its output says when it worked                                                                                           |
 | ----- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | 1     | Gates: the configuration files are written from your four facts, including the goatnet's access policy; the local secrets file is created; the configuration is checked; every input the phases before the browser step need is set, or is named with the later phase that produces it; the box is measured, and what phase 2 will set on a fresh box is named as pending, not failed | `secrets init: .envrc.local.d/secrets.env (mode 0600, gitignored)`, `OK: all standup-config checks pass`, lines ending `produced by phase 4 of this run (mint leaf certs)`, `OK: 'pasture' declares its ACL`, lines ending `set by phase 2 of this run`, then `READY` |
 | 2     | The box is baselined; the data disk is encrypted if you asked for it                                           | the container engine's data lives on the declared disk                                                                        |
@@ -323,7 +323,7 @@ goatbuilder standup pasture --site pasture --from 12
 
 Your laptop is almost certainly on another mesh already, and this section is where people break that setup, so read the warning before any command. ⚠️ `netbird up` without `--profile` applies to whichever profile was last used. Run it bare and you enrol your existing profile into this goatnet, overwriting its login. Every command below names its profile, so none of them can touch your other mesh.
 
-Every command here runs on your laptop. Phase 6 printed the single-use setup key this section uses.
+Every command here runs on your laptop. Phase 6 made the single-use setup key this section uses. At the default output level it is not on the screen: it is in the run's log, whose path the run printed first, under the words "bootstrap setup key".
 
 **First, trust the goatnet's root certificate.** `netbird up` reaches the goatnet's management service over TLS, with a certificate the goatnet's own authority issued, so the laptop must trust that authority before it enrols; until then the enrolment times out. Phase 1 wrote the root into your checkout at `ops/enrollment/ca/pasture/root-cert.pem` (with your goatnet's name in place of `pasture`). Install it once.
 

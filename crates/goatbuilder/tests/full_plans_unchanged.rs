@@ -12,6 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "common/test_home.rs"]
+mod test_home;
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repo root")
 }
@@ -61,7 +64,8 @@ fn plan(fixture: &str, env: &str, site: &str, profile: &str) -> Vec<serde_json::
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("ops/goatbuilder")).unwrap();
     std::fs::copy(repo().join("ops/goatbuilder/fixtures").join(fixture).join("goatbuilder.yaml"), dir.path().join("ops/goatbuilder/goatbuilder.yaml")).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
+    // Its own home: the dry run writes a run's log under the state directory.
+    let o = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
         .args(["-o", "json", "standup", "-C", dir.path().to_str().unwrap(), env, "--site", site, "--profile", profile, "--dry-run"])
         .env("GOAT_MESH_PROBE", "0")
         .env_remove("GOAT_AWS_PROFILE")
@@ -70,7 +74,8 @@ fn plan(fixture: &str, env: &str, site: &str, profile: &str) -> Vec<serde_json::
         .expect("run goatbuilder");
     let out = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(o.status.success(), "{fixture} {env}/{site} ({profile}): {out}{}", String::from_utf8_lossy(&o.stderr));
-    let home = std::env::var("HOME").unwrap_or_default();
+    // The run's home is the test's own (test_home::isolate above).
+    let home = test_home::path().to_string_lossy().into_owned();
     let mut text = out.replace(dir.path().to_str().unwrap(), "<repo>");
     if !home.is_empty() {
         text = text.replace(&home, "<home>");

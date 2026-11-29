@@ -71,7 +71,6 @@ tutor-prereq = Než začnete: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Obarví glyf ok/FAIL a verdikt v tabulce (auto|always|never). `auto` barví jen terminál; NO_COLOR a CLICOLOR_FORCE mají přednost. JSON a YAML se nikdy nebarví
-help-flag-verbose = Loguje, co běh dělá — externí příkazy, které spouští, a síťovou fázi `update` — na stderr, takže `-o json|yaml` zůstane čistý dokument. Nebo nastav RUST_LOG=goatbuilder=debug
 help-flag-timeout = Počet sekund, po které se omezí fáze připojení/dosažení, než selže hned — jediná fáze, která může viset na nedostupném hostiteli (`update` při stahování nabízené verze). Neomezuje běh samotného playe ani stahování binárky (hlídá se stagnace). Čte také GOATBUILDER_TIMEOUT
 help-cmd-completion = Vypíše skript pro doplňování shellu na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Pro živé kandidáty, které statický skript znát nemůže — sites, components a goatnets deklarované v tomto checkoutu — napoj hook na `goatbuilder _complete` (viz hlavička vygenerovaného skriptu)
 help-cmd-docs = Referenční příručka příkazů: `goatbuilder docs` na ni odkáže; `--markdown` vypíše celou, procházením živého stromu příkazů, takže se nikdy nerozejde s `--help`
@@ -154,12 +153,6 @@ tutor-l9-title = Vysvětlení chyby
 tutor-l9-s2 = Vysvětlete chybu podle jejího kódu
 tutor-l9-s3 = Vysvětlete ji podle jejího textu
 tutor-l10-title = Tutoriál 1: postavte první site nového goatnetu
-tutor-l10-text =
-    Tato lekce postaví celý goatnet v cvičné kopii. Ukázkový goatnet je `zagros`. Jeho první site, `alpha`, má dva core stroje, jeden monitorovací stroj a jeden záchranný stroj.
-
-    Příkaz goatbuilder `standup` nastaví každý stroj v pevně daném pořadí a zkontroluje každý záznam. Jeho poslední řádek řekne, že site je hotová. Na skutečných strojích ten řádek také ukáže, jak dlouho to trvalo.
-
-    Celý tutoriál je `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Postavte první site, alpha
 tutor-l10-s2 = Zkontrolujte výsledek
 tutor-l11-title = Tutoriál 2: přidejte druhou site

@@ -68,7 +68,6 @@ tutor-prereq = Antes de empezar: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Colorea el glifo ok/FAIL y el veredicto de la tabla (auto|always|never). `auto` colorea solo en un terminal; NO_COLOR y CLICOLOR_FORCE tienen prioridad. JSON y YAML nunca se colorean
-help-flag-verbose = Registra lo que hace una ejecución —los comandos externos que lanza y la fase de red de `update`— en stderr, para que `-o json|yaml` siga siendo un documento limpio. O define RUST_LOG=goatbuilder=debug
 help-flag-timeout = Segundos máximos para la fase de conexión/alcance antes de fallar rápido: la única fase que puede bloquearse ante un host inaccesible (la consulta de `update` a la versión servida). NO limita la ejecución
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
@@ -153,12 +152,6 @@ tutor-l9-title = Explica un error
 tutor-l9-s2 = Explica el error por su código
 tutor-l9-s3 = Explica el error por su texto
 tutor-l10-title = Tutorial 1: construye el primer site de un goatnet nuevo
-tutor-l10-text =
-    Esta lección construye un goatnet entero en una copia de práctica. El goatnet de ejemplo es `zagros`. Su primer site, `alpha`, tiene dos máquinas principales, una máquina de monitoreo y una máquina de rescate.
-
-    El comando goatbuilder `standup` configura cada máquina en un orden fijo y comprueba cada ledger. Su última línea dice que el site está hecho. En máquinas reales, esa línea también muestra cuánto tardó.
-
-    El tutorial completo es `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Construye el primer site, alpha
 tutor-l10-s2 = Comprueba el resultado
 tutor-l11-title = Tutorial 2: añade un segundo site

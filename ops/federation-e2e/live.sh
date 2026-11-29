@@ -41,6 +41,9 @@
 #
 # --dry-run prints every SSH call and every recorded step and runs nothing, here or there.
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
 GHCR_TOKEN_ENV="${FED_LIVE_GHCR_TOKEN_ENV:-GHCR_READ_TOKEN}"; GHCR_USER="${FED_LIVE_GHCR_USER:-x-access-token}"
 DRY=0; SCEN="${FED_LIVE_SCENARIO:-both}"; RECORD="${FED_LIVE_RECORD:-}"; KEEP=0; PRESENT="${FED_LIVE_IMAGES_PRESENT:-0}"

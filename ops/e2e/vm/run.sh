@@ -22,6 +22,9 @@
 # Writes <record>/result.json, one log per step and the VM's console. Exit 0 when
 # every step read as expected, 1 otherwise, 2 for a usage error or a missing tool.
 set -euo pipefail
+# Keep the full output of the tools goatbuilder runs in this harness's records
+# (goatbuilder-output-levels.md: the default shows one line per step).
+export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../../.." && pwd)"
 TYPE=""; GB=""; VM_ARCH=amd64; VM_UBUNTU=24.04; WORK=""; RECORD=""; KEEP=0
 while [ $# -gt 0 ]; do

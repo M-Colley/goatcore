@@ -12,7 +12,20 @@ fn declared(repo: &Path) -> Option<serde_json::Value> {
 }
 
 fn deploy_field(v: &serde_json::Value, key: &str) -> Option<String> {
-    v.get("deploy")?.get(key)?.as_str().filter(|s| !s.is_empty()).map(String::from)
+    let got = v.get("deploy")?.get(key)?.as_str().filter(|s| !s.is_empty()).map(String::from);
+    if got.is_some() {
+        crate::progress::setting(&format!("deploy.{key}"), "ops/goatbuilder/goatbuilder.yaml");
+    }
+    got
+}
+
+/// The environment variable `k`, noted at debug when it is set (its name only).
+fn env_noted(env: &dyn Fn(&str) -> Option<String>, k: &str) -> Option<String> {
+    let got = env(k).filter(|s| !s.is_empty());
+    if got.is_some() {
+        crate::progress::setting(k, "the environment");
+    }
+    got
 }
 
 /// The AWS profile a run uses: `GOAT_AWS_PROFILE`, then `deploy.aws_profile`,
@@ -24,8 +37,7 @@ pub fn aws_profile(repo: &Path) -> String {
 /// `aws_profile` with the environment read through `env`, so a test can pass its
 /// own instead of changing the process's, which other tests read in parallel.
 pub fn aws_profile_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> String {
-    env("GOAT_AWS_PROFILE")
-        .filter(|s| !s.is_empty())
+    env_noted(env, "GOAT_AWS_PROFILE")
         .or_else(|| declared(repo).and_then(|v| deploy_field(&v, "aws_profile")))
         .unwrap_or_else(|| "default".to_string())
 }
@@ -149,7 +161,7 @@ pub fn ghcr_org(repo: &Path) -> Option<String> {
 
 /// `ghcr_org` with the environment read through `env` (see `aws_profile_with`).
 pub fn ghcr_org_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    env("GHCR_ORG").filter(|s| !s.is_empty()).or_else(|| {
+    env_noted(env, "GHCR_ORG").or_else(|| {
         let v = declared(repo)?;
         v.get("repo")?.get("image_namespace")?.as_str()?.strip_prefix("ghcr.io/").map(String::from)
     })

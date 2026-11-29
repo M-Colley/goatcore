@@ -64,7 +64,6 @@ tutor-prereq = Ennen aloitusta: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Väritä taulukon ok/FAIL-symboli ja tuomio (auto|always|never). `auto` värittää vain terminaalin; NO_COLOR ja CLICOLOR_FORCE ohittavat. JSON ja YAML eivät koskaan väritetä
-help-flag-verbose = Kirjaa stderriin, mitä ajo tekee — kutsutut ulkoiset komennot ja `update`-komennon verkkovaihe — jotta `-o json|yaml` pysyy puhtaana dokumenttina. Tai aseta RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekuntia, joihin yhteyden muodostus- ja tavoitettavuusvaihe rajataan ennen nopeaa epäonnistumista — ainoa vaihe, joka voi jäädä odottamaan tavoittamatonta isäntää (`update`-komennon palvelemansa version haku). EI rajaa playn omaa ajoa eikä binäärin latausta (jumiutumisraja). Lukee myös GOATBUILDER_TIMEOUT
 help-cmd-completion = Tulosta komentotulkin täydennyskomentosarja stdoutiin (`goatbuilder completion zsh >> ~/.zshrc`). Ajantasaisille ehdokkaille, joita staattinen skripti ei voi tietää — tämän checkoutin määrittelemät sitet, komponentit ja goatnetit — kytke koukku komentoon `goatbuilder _complete` (katso luodun skriptin otsake)
 help-cmd-docs = Komentoviite: `goatbuilder docs` osoittaa siihen; `--markdown` tulostaa koko viitteen, joka kävellään läpi elävästä komentopuusta, joten se ei voi koskaan erota `--help`-tulosteesta
@@ -147,12 +146,6 @@ tutor-l9-title = Selitä virhe
 tutor-l9-s2 = Selitä virhe koodilla
 tutor-l9-s3 = Selitä virhe tekstillä
 tutor-l10-title = Opastus 1: rakenna uuden goatnetin ensimmäinen sivusto
-tutor-l10-text =
-    Tämä oppitunti rakentaa kokonaisen goatnetin harjoituskopioon. Esimerkkigoatnet on `zagros`. Sen ensimmäisessä sivustossa, `alpha`, on kaksi ydinkonetta, yksi valvontakone ja yksi pelastuskone.
-
-    Goatbuilderin `standup`-komento asettaa jokaisen koneen kiinteässä järjestyksessä ja tarkistaa joka kirjauksen. Sen viimeinen rivi sanoo, että sivusto on valmis. Oikeilla koneilla se rivi näyttää myös, kuinka kauan se kesti.
-
-    Koko opastus on `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Rakenna ensimmäinen sivusto, alpha
 tutor-l10-s2 = Tarkista tulos
 tutor-l11-title = Opastus 2: lisää toinen sivusto

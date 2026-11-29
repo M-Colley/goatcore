@@ -66,7 +66,6 @@ tutor-prereq = Mielőtt elkezdenéd: { $prereq }
 help-flag-color = A táblázat ok/FAIL jelét és az ítéletet színezi (auto|always|never). Az `auto` csak terminálon színez; a NO_COLOR és a CLICOLOR_FORCE felülbírálja. A JSON és a YAML soha ninc
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
-help-flag-verbose = Naplózza, mit csinál egy futás — az általa indított külső parancsokat és az `update` hálózati fázisát — az stderr-re, így az `-o json|yaml` tiszta dokumentum marad. Vagy állítsd be: RUST_LOG=goatbuilder=debug
 help-flag-timeout = Másodpercben korlátozza a csatlakozási/elérési fázist, mielőtt gyorsan hibával leáll — ez az egyetlen fázis, amely elérhetetlen gazdagépen blokkolhat (az `update` lekéri a kiszolgált verziót). NEM korlátozza a play saját futását és a bináris letöltését (megakadás-korlátos). Olvassa a GOATBUILDER_TIMEOUT változót is
 help-cmd-completion = Shell-kiegészítő szkriptet ír az stdout-ra (`goatbuilder completion zsh >> ~/.zshrc`). Élő jelöltekhez, amelyeket statikus szkript nem ismerhet — az ebben a checkoutban deklarált site-ok, komponensek és goatnetek — kösd be a hookot a `goatbuilder _complete` parancsra (lásd a generált szkript fejlécét)
 help-cmd-docs = A parancsreferencia: a `goatbuilder docs` erre mutat; a `--markdown` az egészet kiírja, az élő parancsfából bejárva, így sosem térhet el a `--help`-től
@@ -149,12 +148,6 @@ tutor-l9-title = Magyarázz meg egy hibát
 tutor-l9-s2 = Magyarázd meg a hibát a kódja alapján
 tutor-l9-s3 = Magyarázd meg a hibát a szövege alapján
 tutor-l10-title = 1. tutorial: építsd meg egy új goatnet első site-ját
-tutor-l10-text =
-    Ez a lecke egy teljes goatnetet épít fel egy gyakorló másolatban. A példa goatnet a `zagros`. Az első site-ja, az `alpha`, két fő gépből, egy megfigyelő gépből és egy mentő gépből áll.
-
-    A goatbuilder `standup` parancs fix sorrendben állít be minden gépet, és ellenőriz minden nyilvántartást. Az utolsó sora azt mondja, hogy a site kész. Valódi gépeken az a sor azt is megmutatja, mennyi ideig tartott.
-
-    A teljes tutorial a `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Építsd fel az első site-ot, az alphát
 tutor-l10-s2 = Ellenőrizd az eredményt
 tutor-l11-title = 2. tutorial: adj hozzá egy második site-ot

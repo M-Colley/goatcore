@@ -66,7 +66,6 @@ tutor-prereq = Prije početka: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Oboji ok/FAIL glif i presudu u tablici (auto|always|never). `auto` boji samo terminal; NO_COLOR i CLICOLOR_FORCE imaju prednost. JSON i YAML nikad se ne boje
-help-flag-verbose = Zapiši na stderr što pokretanje radi — vanjske naredbe koje poziva i mrežnu fazu naredbe `update` — da `-o json|yaml` ostane čist dokument. Ili postavi RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunde ograničenja za fazu povezivanja/dosega prije brzog neuspjeha — jedina faza koja se može blokirati na nedostupnom hostu (dohvat poslužene verzije u naredbi `update`). NE ograničava izvođenje samog playa ni preuzimanje binarne datoteke (ograničeno zastojem). Čita i GOATBUILDER_TIMEOUT
 help-cmd-completion = Ispiši skriptu za dovršavanje naredbi ljuske na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Za žive kandidate koje statička skripta ne može znati — lokacije, komponente i goatnete koje ovaj checkout deklarira — poveži hook na `goatbuilder _complete` (vidi zaglavlje generirane skripte)
 help-cmd-docs = Referenca naredbi: `goatbuilder docs` upućuje na nju; `--markdown` ispisuje cijelu referencu, generiranu iz živog stabla naredbi pa se nikad ne može razlikovati od `--help`
@@ -149,12 +148,6 @@ tutor-l9-title = Protumači pogrešku
 tutor-l9-s2 = Protumači pogrešku prema njezinu kodu
 tutor-l9-s3 = Protumači je prema njezinu tekstu
 tutor-l10-title = Vodič 1: izgradi prvi site novog goatneta
-tutor-l10-text =
-    Ova lekcija gradi cijeli goatnet u kopiji za vježbu. Primjer goatneta je `zagros`. Njegov prvi site, `alpha`, ima dva core stroja, jedan nadzorni stroj i jedan spasilački stroj.
-
-    Naredba goatbuilder `standup` postavlja svaki stroj određenim redoslijedom i provjerava svaki zapis. Njegov zadnji red kaže da je site gotov. Na stvarnim strojevima taj red i pokazuje koliko je to trajalo.
-
-    Cijeli vodič je `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Izgradi prvi site, alpha
 tutor-l10-s2 = Provjeri rezultat
 tutor-l11-title = Vodič 2: dodaj drugi site

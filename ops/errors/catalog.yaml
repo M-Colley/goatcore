@@ -6503,6 +6503,21 @@ entries:
       - "GB-432: "
     exit: 1
 
+  - code: GB-433
+    tool: goatbuilder
+    title: GOATBUILDER_LEVEL names no output level
+    what: "GOATBUILDER_LEVEL sets the output level of a run that gives no -q or -v (docs/design/goatbuilder-output-levels.md). It takes quiet, normal, verbose or debug; its value was something else, so nothing ran."
+    causes:
+      - "a misspelt level, or a number where a word is wanted"
+      - "a value meant for another tool's variable"
+    fixes:
+      - "export GOATBUILDER_LEVEL=verbose   (or quiet, normal, debug)"
+      - "unset GOATBUILDER_LEVEL   (the default, normal)"
+    read: docs/design/goatbuilder-output-levels.md
+    matches:
+      - "GOATBUILDER_LEVEL=.* names no output level"
+    exit: 2
+
   # Raised by the stand-up's store gate before phase 1 (ops/scripts/standup-required-inputs.py,
   # posture.writable) and by the token step (ops/scripts/netbird-service-identities.py --mint).
   - code: GB-453

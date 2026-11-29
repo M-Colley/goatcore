@@ -875,7 +875,8 @@ fn assay_plan_writes_nothing_in_the_checkout() {
 }
 
 /// `assay --plan` is a dry run: its derivations start through the runner, but it
-/// begins no run, so it prints no `run record:` line and writes no record. This is
+/// begins no run, so it prints no `run record:` line and writes no record (its
+/// output still goes to a run's log, output.log, which is no record). This is
 /// the goatlite tutorial's rehearsal, whose checkpoint has no such line
 /// (ops/tutorials/check.sh).
 #[test]
@@ -889,7 +890,7 @@ fn assay_plan_leaves_no_run_record() {
     assert_eq!(code(&o), 0, "{}", text(&o));
     assert!(!text(&o).contains("run record:"), "assay --plan printed a run record:\n{}", text(&o));
     let runs = test_home::path().join(".goat/state/runs");
-    assert!(!runs.exists(), "assay --plan wrote {}", runs.display());
+    assert!(records(&runs).is_empty(), "assay --plan wrote a record: {:?}", records(&runs));
 }
 
 /// `rollback --list` and `--status` only report, so they write no run record: they
@@ -928,7 +929,15 @@ fn rollback_list_and_status_leave_no_run_record() {
         assert!(!t.contains("· FAILED: ssh"), "rollback {mode} printed a runner frame:\n{t}");
     }
     let runs = test_home::path().join(".goat/state/runs");
-    assert!(!runs.exists(), "rollback --list/--status wrote {}", runs.display());
+    assert!(records(&runs).is_empty(), "rollback --list/--status wrote a record: {:?}", records(&runs));
+}
+
+/// The run records (`run.json`) under `runs`. A run's log alone (output.log,
+/// goatbuilder-output-levels.md) is not a record.
+fn records(runs: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(runs)
+        .map(|rd| rd.flatten().map(|e| e.path().join("run.json")).filter(|p| p.exists()).collect())
+        .unwrap_or_default()
 }
 
 /// A throwaway repo and a `gh` that logs its arguments and knows one tag.
