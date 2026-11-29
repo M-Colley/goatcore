@@ -40,7 +40,7 @@
 
 - name: "[Block 78E] Ensure jq is installed (required by watcher's metric-emit step)"
   ansible.builtin.apt:
-    name: jq
+    name: "{{ mgmt_host_compose_watch_packages }}"
     state: present
     update_cache: false
   when: ansible_os_family == 'Debian'

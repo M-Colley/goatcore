@@ -28,7 +28,7 @@
 
 - name: Install chrony (Ubuntu 22.04 ships 4.2 — NTS-capable)
   ansible.builtin.apt:
-    name: chrony
+    name: "{{ ntp_hygiene_packages }}"
     state: present
     update_cache: true
   notify: restart chrony
@@ -186,7 +186,7 @@
 # it, so on an RTC-equipped host (already-correct clock) it is a no-op.
 - name: "[fake-hwclock] Install (RTC-less cold-boot clock persistence)"
   ansible.builtin.apt:
-    name: fake-hwclock
+    name: "{{ ntp_hygiene_packages_fake_hwclock }}"
     state: present
   when: ntp_fake_hwclock_enabled | bool
 

@@ -158,7 +158,7 @@
 
 - name: host-net-publish | install iperf3 (cross-node capacity target)
   ansible.builtin.apt:
-    name: iperf3
+    name: "{{ host_net_publish_packages }}"
     state: present
   when: host_net_iperf3_target_enabled | bool
 

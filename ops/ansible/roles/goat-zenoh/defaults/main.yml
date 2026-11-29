@@ -722,3 +722,8 @@ goat_zenoh_memory_reservation: 512M  # the router container's memory reservation
 # count that store as undeclared; ops/ansible/zenoh-drop-partner-store.yml deletes
 # it once the router runs without it. Empty: nothing is being dropped.
 goat_zenoh_drop_partner_store: ""
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_zenoh_packages:
+  - unzip

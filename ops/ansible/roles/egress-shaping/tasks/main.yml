@@ -30,7 +30,7 @@
 # ============================================================================
 - name: egress-shaping | ensure nftables is present (DSCP-steering table)
   ansible.builtin.apt:
-    name: nftables
+    name: "{{ egress_shaping_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

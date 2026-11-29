@@ -1,7 +1,7 @@
 ---
 - name: Ensure usg is installed (via Pro service enabled in ubuntu-pro-fips role)
   ansible.builtin.apt:
-    name: usg
+    name: "{{ usg_stig_packages }}"
     state: present
 
 - name: Auto-select STIG profile by Ubuntu version

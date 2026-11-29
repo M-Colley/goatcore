@@ -67,9 +67,7 @@
 
 - name: Install WireGuard
   ansible.builtin.apt:
-    name:
-      - wireguard
-      - wireguard-tools
+    name: "{{ wg_cp0_client_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -97,7 +95,7 @@
 
 - name: Install wireguard-go userspace fallback (Tegra / kernel-without-module)
   ansible.builtin.apt:
-    name: wireguard-go
+    name: "{{ wg_cp0_client_packages_userspace }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

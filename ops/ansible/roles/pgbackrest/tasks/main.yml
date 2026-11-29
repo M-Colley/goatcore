@@ -562,7 +562,7 @@
 
 - name: cron is installed (the schedules below are crontab entries; a minimal image has no cron)
   ansible.builtin.apt:
-    name: cron
+    name: "{{ pgbackrest_packages }}"
     state: present
     cache_valid_time: 3600
 

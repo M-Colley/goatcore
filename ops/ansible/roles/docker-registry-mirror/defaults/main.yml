@@ -68,3 +68,8 @@ docker_registry_mirror_gc_schedule: "0 4 * * 0"
 # Emit a Prometheus textfile-collector metric so Prometheus on the
 # obs-host substrate can graph cache size + container health.
 docker_registry_mirror_emit_node_exporter_metrics: true
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+docker_registry_mirror_packages:
+  - cron

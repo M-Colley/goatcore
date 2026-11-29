@@ -327,3 +327,8 @@ ntfy_admin_user: admin
 ntfy_admin_password: ""                         # env-sourced in group_vars; 24+ chars
 ntfy_alertmanager_user: alertmanager            # write-only publisher; Alertmanager's basic_auth
 ntfy_alertmanager_password: ""                  # env-sourced in group_vars; 24+ chars
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+relay_health_packages:
+  - iperf3

@@ -73,7 +73,7 @@
 
 - name: H1 — Install cpupower (linux-tools)
   ansible.builtin.apt:
-    name: linux-tools-common
+    name: "{{ goat_relay_host_tuning_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

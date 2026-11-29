@@ -61,5 +61,5 @@
 
     - name: simple-bn | ipsec absent - strongSwan packages
       ansible.builtin.apt:
-        name: [charon-systemd, strongswan-swanctl]
+        name: "{{ simple_bn_packages_ipsec }}"
         state: absent

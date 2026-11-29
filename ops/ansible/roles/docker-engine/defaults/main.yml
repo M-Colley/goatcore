@@ -127,3 +127,11 @@ ghcr_private_probe_image: ""
 # /etc/sysctl.d so it survives reboot; only raised, never lowered.
 docker_engine_inotify_max_user_instances: 1024
 docker_engine_inotify_max_user_watches: 524288
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+docker_engine_packages_prereq:
+  - ca-certificates
+  - curl
+  - gnupg
+  - lsb-release

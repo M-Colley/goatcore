@@ -433,7 +433,7 @@
 # --- iperf3 capacity-probe target (cloud box only; mesh-bound) ---
 - name: relay-health | install iperf3 (capacity-probe target)
   ansible.builtin.apt:
-    name: iperf3
+    name: "{{ relay_health_packages }}"
     state: present
     update_cache: true
   when: relay_health_iperf3_target_enabled | bool

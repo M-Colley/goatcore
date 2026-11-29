@@ -191,3 +191,10 @@ chrony_serve_plain_ntp: false
 # Default to a common LAN subnet. Override per-site.
 chrony_serve_plain_ntp_allow_cidrs:
   - "192.168.1.0/24"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+ntp_hygiene_packages:
+  - chrony
+ntp_hygiene_packages_fake_hwclock:
+  - fake-hwclock

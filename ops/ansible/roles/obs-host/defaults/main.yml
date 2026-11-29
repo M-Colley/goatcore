@@ -377,3 +377,8 @@ obs_blackbox_resolve_ip: ""
 # 302 to the identity provider grades Ory while wearing the target's label
 # (ADR 1133). Modules are defined in ops/compose/goat-obs/blackbox/blackbox.yml.
 obs_blackbox_module: "http_gate"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+obs_host_packages:
+  - nftables

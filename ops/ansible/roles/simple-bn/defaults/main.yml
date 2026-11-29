@@ -17,3 +17,11 @@ simple_bn_monitor_port: 8740
 # input: fabric - the Python zenoh client, pinned with the fleet (zenoh-version-pinning.md)
 simple_bn_zenoh_version: "1.10.2"
 simple_bn_encryption_by_stage: {0: none, 1: wireguard, 2: receiver-transport}
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+simple_bn_packages_ipsec:
+  - charon-systemd
+  - strongswan-swanctl
+simple_bn_packages_fabric:
+  - python3-venv

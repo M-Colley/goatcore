@@ -69,3 +69,14 @@ spock_drift_watch_tables:
 # that should not run drift-watch (e.g. when this role is installed
 # but a different orchestrator is the canonical drift-watch runner).
 spock_drift_watch_enabled: true
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+# `postgresql-client` is the distro-default version (Ubuntu 22.04 → pg14,
+# Ubuntu 24.04 → pg16). The Postgres wire protocol is backward-compatible, so a
+# pg14 client talking to a pg16 server is fine for the drift-watch script's
+# read-only queries. Avoids adding the PGDG apt repo just to pull a
+# version-matched client.
+spock_drift_watch_packages:
+  - postgresql-client
+  - jq

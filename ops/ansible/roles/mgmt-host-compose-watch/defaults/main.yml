@@ -27,3 +27,8 @@ mgmt_host_compose_watch_services: ""
 # verify with `ps -o args= -C node_exporter | grep textfile.directory` rather
 # than by checking the file appeared.
 mgmt_host_compose_watch_metrics_dir: /var/lib/node_exporter/textfile
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+mgmt_host_compose_watch_packages:
+  - jq

@@ -85,7 +85,7 @@
 - name: cron is installed (the entry below is a crontab entry; a minimal image has no cron)
   become: true
   ansible.builtin.apt:
-    name: cron
+    name: "{{ docker_registry_mirror_packages }}"
     state: present
     cache_valid_time: 3600
 

@@ -8,7 +8,7 @@
 # a stale cache when nft is already there.
 - name: host-firewall | nftables is installed
   ansible.builtin.apt:
-    name: nftables
+    name: "{{ goat_host_firewall_packages }}"
     state: present
   when:
     - _hf_state.nft_missing | bool

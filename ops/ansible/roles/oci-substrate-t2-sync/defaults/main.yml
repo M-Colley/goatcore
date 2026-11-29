@@ -67,3 +67,8 @@ oci_sync_log_path: /var/log/oci-goat-sync.jsonl
 # (just docker socket access via group membership), but root keeps the
 # log file ownership clean.
 oci_sync_cron_user: root
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+oci_substrate_t2_sync_packages:
+  - cron

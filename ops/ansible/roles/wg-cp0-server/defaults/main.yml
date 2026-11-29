@@ -45,3 +45,10 @@ wg_cp0_enable_nftables_ratelimit: true
 # Persistent keepalive (seconds). WireGuard sends keepalive packets if peer
 # has been silent this long. Helps NAT keep state alive. 0 = disabled.
 wg_cp0_persistent_keepalive: 25
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+wg_cp0_server_packages:
+  - wireguard
+  - wireguard-tools
+  - nftables

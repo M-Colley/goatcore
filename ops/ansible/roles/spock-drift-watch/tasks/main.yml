@@ -5,14 +5,7 @@
 
 - name: Ensure psql client + jq are present
   ansible.builtin.apt:
-    name:
-      # `postgresql-client` is the distro-default version (Ubuntu 22.04 →
-      # pg14, Ubuntu 24.04 → pg16). The Postgres wire protocol is
-      # backward-compatible, so a pg14 client talking to a pg16 server
-      # is fine for the drift-watch script's read-only queries. Avoids
-      # adding the PGDG apt repo just to pull a version-matched client.
-      - postgresql-client
-      - jq
+    name: "{{ spock_drift_watch_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

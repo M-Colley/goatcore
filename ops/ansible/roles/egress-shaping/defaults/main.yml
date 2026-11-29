@@ -86,3 +86,8 @@ egress_shaping_tcp_congestion_control: bbr
 egress_shaping_script_path: /usr/local/sbin/goat-egress-shaping.sh
 egress_shaping_teardown_path: /usr/local/sbin/goat-egress-shaping-teardown.sh
 egress_shaping_sysctl_path: /etc/sysctl.d/60-goat-egress-bbr.conf
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+egress_shaping_packages:
+  - nftables

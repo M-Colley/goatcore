@@ -7,7 +7,7 @@
   block:
     - name: obs-host | nftables is present (exposure guard)
       ansible.builtin.apt:
-        name: nftables
+        name: "{{ obs_host_packages }}"
         state: present
         update_cache: true
         cache_valid_time: 3600

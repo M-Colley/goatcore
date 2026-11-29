@@ -103,7 +103,7 @@
 
     - name: cron is installed (the entry below is a crontab entry; a minimal image has no cron)
       ansible.builtin.apt:
-        name: cron
+        name: "{{ oci_substrate_t2_sync_packages }}"
         state: present
         cache_valid_time: 3600
 

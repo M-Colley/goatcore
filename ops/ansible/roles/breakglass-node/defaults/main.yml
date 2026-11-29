@@ -152,3 +152,12 @@ breakglass_oob_networkd_dropin_root: /etc/systemd/network
 # reconfigured (retries x delay seconds).
 breakglass_oob_route_check_retries: 10
 breakglass_oob_route_check_delay: 3
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+breakglass_node_packages:
+  - tailscale
+breakglass_node_packages_htpdate:
+  - htpdate
+breakglass_node_packages_fake_hwclock:
+  - fake-hwclock

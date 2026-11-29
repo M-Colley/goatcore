@@ -12,7 +12,7 @@
 
 - name: Ensure jq and curl are present
   ansible.builtin.apt:
-    name: [jq, curl]
+    name: "{{ spock_hub_directives_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

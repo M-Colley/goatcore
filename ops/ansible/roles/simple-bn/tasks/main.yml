@@ -213,7 +213,7 @@
 
 - name: simple-bn | fabric - python venv support
   ansible.builtin.apt:
-    name: python3-venv
+    name: "{{ simple_bn_packages_fabric }}"
     state: present
     update_cache: true
     cache_valid_time: 86400

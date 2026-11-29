@@ -3,3 +3,8 @@ usg_fix_enabled: true
 usg_exception_path: /var/log/stig-exceptions.yml
 usg_audit_report_path_pre: "/var/log/stig-audit-{{ ansible_date_time.date }}-pre.html"
 usg_audit_report_path_post: "/var/log/stig-audit-{{ ansible_date_time.date }}-post.html"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+usg_stig_packages:
+  - usg

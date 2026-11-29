@@ -52,3 +52,11 @@ ca_signing_host_workdir: "/opt/goat-ca"
 
 # Group operators are placed in. SSH access is gated on membership.
 ca_signing_host_group: "goat-ca-operators"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+ca_signing_host_packages:
+  - git
+  - auditd
+  - golang-go
+  - acl

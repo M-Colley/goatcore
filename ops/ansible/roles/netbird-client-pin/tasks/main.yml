@@ -148,7 +148,7 @@
     # silent dependency.
     - name: Ensure logrotate exists (the stanza below is inert without it)
       ansible.builtin.apt:
-        name: logrotate
+        name: "{{ netbird_client_pin_packages }}"
         state: present
         update_cache: true
         cache_valid_time: 3600

@@ -104,3 +104,8 @@ goat_relay_h4_pgo_bolt_marker: false
 goat_relay_docker_log_bounds_enable: true
 goat_relay_docker_log_max_size: "100m"
 goat_relay_docker_log_max_file: "3"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_relay_host_tuning_packages:
+  - linux-tools-common

@@ -27,3 +27,8 @@ netbird_version: ""
 netbird_log_rotate_enabled: true
 netbird_log_rotate_maxsize: "200M"
 netbird_log_rotate_keep: 3
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+netbird_client_pin_packages:
+  - logrotate

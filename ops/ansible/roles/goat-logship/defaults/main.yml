@@ -342,3 +342,8 @@ logship_expose_guard_ct: auto
 # -- Healthcheck timing ------------------------------------------------------
 logship_health_retries: 30
 logship_health_delay_seconds: 2
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_logship_packages:
+  - nftables

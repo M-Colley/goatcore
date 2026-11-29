@@ -23,7 +23,7 @@
 
     - name: breakglass-node | tailscale installed
       ansible.builtin.apt:
-        name: tailscale
+        name: "{{ breakglass_node_packages }}"
         state: present
         update_cache: true
 
@@ -87,7 +87,7 @@
   block:
     - name: breakglass-node | htpdate installed
       ansible.builtin.apt:
-        name: htpdate
+        name: "{{ breakglass_node_packages_htpdate }}"
         state: present
         update_cache: true
         cache_valid_time: 3600
@@ -139,7 +139,7 @@
   block:
     - name: breakglass-node | fake-hwclock installed (cold boot starts at last-known-good)
       ansible.builtin.apt:
-        name: fake-hwclock
+        name: "{{ breakglass_node_packages_fake_hwclock }}"
         state: present
         update_cache: true
         cache_valid_time: 3600

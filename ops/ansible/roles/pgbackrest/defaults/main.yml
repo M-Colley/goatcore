@@ -84,3 +84,8 @@ pgbackrest_cron_diff_weekday: "1-6" # Mon-Sat (Sunday = full)
 pgbackrest_cron_incr_minute: "0"
 pgbackrest_cron_incr_hour: "8,14,20"  # Three extra wake-ups per day
 pgbackrest_cron_incr_weekday: "*"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+pgbackrest_packages:
+  - cron

@@ -97,3 +97,8 @@ goat_host_firewall_confirm_timeout: 30
 goat_host_firewall_dir: /etc/goat-host-firewall
 goat_host_firewall_service: goat-host-firewall.service
 goat_host_firewall_rollback_unit: goat-host-firewall-rollback
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_host_firewall_packages:
+  - nftables

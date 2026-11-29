@@ -387,7 +387,7 @@
 
 - name: Ensure unzip is present (rocksdb backend ships as a zip; minimal server installs lack it)
   ansible.builtin.apt:
-    name: unzip
+    name: "{{ goat_zenoh_packages }}"
     state: present
   when: not goat_zenoh_fips_variant | bool
 

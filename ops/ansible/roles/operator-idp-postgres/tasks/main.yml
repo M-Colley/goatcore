@@ -143,7 +143,7 @@
 
 - name: cron is installed (the entry below is a crontab entry; a minimal image has no cron)
   ansible.builtin.apt:
-    name: cron
+    name: "{{ operator_idp_postgres_packages }}"
     state: present
     cache_valid_time: 3600
 

@@ -29,3 +29,8 @@ coturn_max_port: 65535
 # static-auth-secret. Leave unset to reuse an existing /etc/turnserver.conf
 # secret or generate one. STUN doesn't need it, but a valid coturn config does.
 # coturn_turn_secret: ""
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+coturn_packages:
+  - coturn

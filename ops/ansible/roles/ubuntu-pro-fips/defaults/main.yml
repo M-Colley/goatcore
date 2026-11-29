@@ -6,3 +6,8 @@ ubuntu_pro_services_expected:
   - esm-infra
   - fips-updates
   - usg
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+ubuntu_pro_fips_packages:
+  - ubuntu-advantage-tools

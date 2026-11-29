@@ -68,3 +68,8 @@ operator_idp_pg_dump_retention_days: 30
 # Local dump directory + age-encrypted suffix.
 operator_idp_pg_dump_dir: "{{ operator_idp_data_root }}/dumps"
 operator_idp_pg_dump_filename_pattern: "operator-idp-%Y%m%dT%H%M%SZ.sql.age"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+operator_idp_postgres_packages:
+  - cron

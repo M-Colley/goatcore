@@ -77,3 +77,8 @@ host_net_mgmt_container: "management-a"
 # self-resolve on the host's own resolver. Dict of name -> ip; rendered into
 # /etc/hosts (idempotent lineinfile). Empty = no entries managed.
 host_net_selfhost_entries: {}
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+host_net_publish_packages:
+  - iperf3
