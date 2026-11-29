@@ -1,0 +1,182 @@
+# Site bundle: everything a site downloads, gathered before the visit
+
+| Field | Value |
+|---|---|
+| Status | **Designed.** No code reads or builds a site bundle yet. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) (Accepted, not built). [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) (Proposed) changes how a bundle is trusted, and nothing in this document is built until that record is accepted |
+| Tracks | [issue 1565](https://github.com/USAREUR-AF/goatcore/issues/1565) (what is wanted) · [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) (build order, item 3) |
+| Reads with | [cold-start-designs-reconciled.md](cold-start-designs-reconciled.md) (the earlier mechanisms this folds in) · [goatbuilder-speed.md](goatbuilder-speed.md) (the time budget) · [bootstrap-bundle.md](bootstrap-bundle.md) (the first content list) · [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) (row C1, group D "Zero-SaaS standup, measured") |
+
+Status words: **measured** (a run produced the number), **built** (the code is
+on `main` and something calls it), **designed** (decided here, no code),
+**not built**.
+
+## 1. Why
+
+A stand-up starts from a plain operating-system install and downloads what it
+needs while it runs. One timed first-site run spent about 9 minutes of its
+clock downloading (measured, issue 1565):
+
+| What | Time |
+|---|---|
+| Every pinned container image, pulled on the site's hosts | 5 min 07 s |
+| Operating-system security and kernel updates (the baseline's `full-upgrade`) | 1 min 38 s |
+| Packages the roles install | about 2 min |
+| A helper binary | 12 s |
+
+Because of the same downloads, a site cannot stand up without internet,
+although `standup --offline` exists for the source checkout. A site bundle
+moves all of it before the clock: the operator builds it at their desk, and
+the run reads from it.
+
+## 2. What a bundle holds
+
+A bundle is built for one goatnet, one site and one architecture. It is a
+directory, which may be carried as one `tar` file:
+
+```text
+site-bundle-zagros-alpha-amd64/
+  manifest.json      every item: kind, name, digest, source, size
+  images/            one OCI image layout holding every image the site's pins name
+  apt/               a partial mirror of the site's Ubuntu release
+    dists/noble{,-updates,-security}/InRelease   copied unchanged from the archive
+    dists/.../Packages.xz                         copied unchanged from the archive
+    pool/...                                      only the .deb files the site needs
+  bin/<sha256>       each binary a role downloads, named by its digest
+```
+
+- **Images** are copied by digest from the pin table, the same list the image
+  pre-pull reads today (`ops/scripts/standup-images.py --member <group>`).
+  One OCI layout stores each shared layer once.
+- **Packages** are the site's declared package set plus every dependency
+  (section 4). The archive's signed `InRelease` and its `Packages` indexes are
+  kept as they are, so the hosts' own `apt` checks the archive's signature and
+  each file's digest exactly as it does against the internet. Only the `.deb`
+  files the site needs are included; `apt` installs those and has no others.
+- **Binaries** are the files a role fetches with `get_url` or the
+  `release-file` role, each stored under its digest.
+- **No data, no identity, no secret.** As ADR 1277 decides, a bundle holds
+  nothing a site creates. Enrollment bundles and a rebuild's extract stay
+  separate.
+
+`manifest.json` also records the checkout commit, the digest of the pin table
+it was built from, the Ubuntu release and architecture, and when each `InRelease`
+was fetched.
+
+## 3. How a bundle is trusted
+
+This is the change ADR 1279 proposes. Every item is checked against something
+the run already trusts, so a bundle needs no signature of its own:
+
+| Item | Checked against |
+|---|---|
+| An image | its digest in the pin table of the checkout the run uses (the pin table is already signed intent, checked in phase 1) |
+| A package | Ubuntu's signed `InRelease`, by the hosts' own `apt` and the archive key the OS ships |
+| A binary | the checksum the role declares beside its URL, or the `release-file` verifier for a signed release |
+
+`manifest.json` is an index for people and for the coverage check. Nothing is
+trusted because the manifest lists it. A bundle is therefore safe to build at
+an operator's desk, copy from another site or carry on a drive, and a changed
+or swapped item is refused when it is used.
+
+An operator may still sign the bundle (`goatbuilder bundle --sign`), so that a
+person receiving a drive can check who built it. The run does not require that
+signature. The public example goatnet's bundle is signed by the release path,
+keylessly, as ADR 1277 decided.
+
+**Prerequisite.** Every binary a role downloads declares its checksum or goes
+through `release-file`; the bundle build refuses one that doesn't and names
+its task.
+
+## 4. The package set
+
+The node seed already names each machine class's packages in
+`ops/goatbuilder/node-classes.yaml`: `packages` outright, and `package_lists`
+naming a role's own default list (`role:variable`), so the seed cannot drift
+from the role. The bundle uses the same mechanism, extended to every role a
+stand-up or a join runs:
+
+1. **Declared per role.** Each role that installs a package lists it in one
+   default variable (`<role>_packages`), and its task installs from that
+   variable. A role installs nothing it does not list.
+2. **Resolved on the builder.** `goatbuilder bundle` resolves the site's
+   classes to roles, collects the lists, and computes the dependencies in a
+   clean container of the site's Ubuntu release and architecture
+   (`apt-get install --download-only` against an empty package cache). The
+   files that command downloads are the bundle's `pool/`.
+3. **Checked by a test with no network.** A CI test applies each role to a
+   container of the release with the network switched off and only the
+   bundle's `apt/` as a package source. A role that installs a package it did
+   not declare fails, by name. That test is what keeps the declarations true.
+
+## 5. Where the bundle sits during a run
+
+- **The controller** (the operator's machine) holds the bundle. `standup
+  --bundle <path>` names it; a `site-bundle-*` directory beside the checkout
+  is found without the flag.
+- **Images** are copied to each host that runs them, over the run's existing
+  SSH connection, and loaded by digest (`docker load` of an OCI archive). The
+  image pre-pull step does this in place of `docker pull`; with no bundle it
+  pulls as it does today. Where the site declares a site cache, the cache is
+  filled from the bundle once and the other hosts read from the cache
+  (ADR 1277 decision 6).
+- **Packages**: the bundle's `apt/` directory is copied to the host for the
+  run and added as the first package source (`file:` URI). The internet
+  sources stay listed after it unless the run is offline. The source is
+  removed when the run ends, so the host's normal sources are unchanged
+  afterwards.
+- **Binaries** are copied from `bin/` to the path the role expects. The role
+  checks the checksum as it does after a download.
+- Anything the bundle lacks is fetched as today. The run's result lists each
+  such item, by kind and name, so the next bundle can include it.
+
+`join-node` takes the same `--bundle` and reads it the same way, for the one
+host it adds.
+
+## 6. Offline runs and staleness
+
+- **`standup --offline --bundle <path>`** compares the bundle with the run
+  before phase 1: every image digest the site's pins name, every declared
+  package and every declared binary. If anything is missing, it refuses before
+  touching a host and lists each missing item. This is a new catalog code.
+- **Against the pins.** A pin changed after the bundle was built is a missing
+  item: an online run fetches it and names it, and an offline run refuses.
+  Nothing is compared by date for images; the digest decides.
+- **Against the package archive.** A bundle's packages are as current as its
+  `InRelease` fetch. An online run with an older bundle installs from it and
+  then takes any newer security updates from the internet, as today. An
+  offline run prints the age of the bundle's package indexes in its result.
+- **Size.** Not measured. `goatbuilder bundle` prints the total and the size
+  per kind, and the first build's figures are recorded here. The image half
+  is bounded by the pin table and is expected to be most of it.
+
+## 7. The operating-system image
+
+The 1 min 38 s of `full-upgrade` happens because the base image is older than
+the archive's updates. The documented base image (the cloud image or the node
+seed's install) records when its packages were last upgraded in
+`/etc/goat/image-upgraded-at`. The baseline phase skips `full-upgrade` when
+that file is younger than `baseline_upgrade_max_age_days` (default 7, one
+week of Ubuntu security updates) and says so in its output. An older image, or
+one without the file, is upgraded as today. With a bundle, the upgrade reads
+the bundle's packages first, so an offline run upgrades to the bundle's date.
+
+## 8. Build order
+
+Each step is one pull request with a test that fails without it. Nothing
+starts before ADR 1279 is decided.
+
+| Order | Step | Test |
+|---|---|---|
+| 1 | Every role's packages in one declared variable; every downloaded binary with a checksum | the no-network role test (section 4), and a check that every `get_url` carries a checksum |
+| 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
+| 3 | `standup --bundle`: the pre-pull loads from it, the package source, the binaries, and the result's list of fetched items | a stand-up rehearsal with a bundle missing one image names that image as fetched |
+| 4 | `standup --offline --bundle` refuses an incomplete bundle before phase 1 | a bundle with one image removed is refused, naming it, with no host touched |
+| 5 | `join-node --bundle` | as step 3, for one joined host |
+| 6 | The image's upgrade stamp and the baseline's skip | a fresh stamp skips `full-upgrade`; an old one or none does not |
+| 7 | The proof: the founder VM harness passes with the VMs' network cut after the bundle is built | the harness pass itself; the time saved is read from its timings file against a pass without a bundle |
+
+When step 3 is built, the earlier producers listed in
+[cold-start-designs-reconciled.md](cold-start-designs-reconciled.md)
+(`ops/bootstrap/publish-containers.sh`, `ops/scripts/goat-image-bundle-build.sh`
+and `goat-image-import.sh`) are folded into `goatbuilder bundle`, as ADR 1277
+requires.
