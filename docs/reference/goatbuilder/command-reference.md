@@ -245,6 +245,7 @@ A site from nothing to verified: the standup's phases in the doctrine's order wi
 | `--parallel` | Kept for one release: --mode max-speed |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (one node per phase, the legs and their joins; a run's default) or detailed (every step, and which run together; --dry-run's default) |  |
 | `--check` | Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder assay <site>` runs it on its own. Every other goatnet runs it always |  |
+| `--show-setup-key` | Show the single-use setup key phase 6 makes, once, at the end of the run, to this terminal only. Without it the key is never shown; no log ever holds it. Refused when stderr is not a terminal (GB-434) |  |
 
 ## `goatbuilder teardown`
 

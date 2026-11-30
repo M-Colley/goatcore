@@ -502,16 +502,18 @@ impl Cmd {
         // start still names a file that is there.
         let _ = entry.log.as_deref().and_then(log_file);
         let out = self.inner.output();
+        // The caller gets the output as it is; the logs get it redacted.
         if let (Ok(o), Some(log)) = (&out, &entry.log) {
             if let Some(mut f) = log_file(log) {
-                let _ = f.write_all(&o.stdout);
-                let _ = f.write_all(&o.stderr);
+                let _ = f.write_all(crate::redact::text(&String::from_utf8_lossy(&o.stdout)).as_bytes());
+                let _ = f.write_all(crate::redact::text(&String::from_utf8_lossy(&o.stderr)).as_bytes());
             }
         }
         // The run's log holds a captured command's output too, under its step.
         if let Ok(o) = &out {
             let step = entry.phase.as_deref().unwrap_or("probe");
-            for l in String::from_utf8_lossy(&o.stdout).lines().chain(String::from_utf8_lossy(&o.stderr).lines()) {
+            let (so, se) = (crate::redact::text(&String::from_utf8_lossy(&o.stdout)), crate::redact::text(&String::from_utf8_lossy(&o.stderr)));
+            for l in so.lines().chain(se.lines()) {
                 crate::progress::log(&format!("[{step}] {l}"));
             }
         }
@@ -819,6 +821,24 @@ fn copy_in_background<R: Read + Send + 'static>(
 ) -> std::thread::JoinHandle<()> {
     let to_terminal = crate::progress::shows(Level::Verbose);
     std::thread::spawn(move || {
+        // Whole lines, each redacted before it is shown or kept: no credential
+        // value reaches the terminal or a log at any level (crate::redact).
+        let mut redactor = crate::redact::Redactor::new();
+        let mut emit = |raw: &[u8], newline: bool| {
+            let text = redactor.line(&String::from_utf8_lossy(raw));
+            let nl = if newline { "\n" } else { "" };
+            if to_terminal {
+                let mut e = std::io::stderr();
+                let _ = write!(e, "{text}{nl}");
+                let _ = e.flush();
+            }
+            if let Some(l) = &log {
+                if let Ok(mut f) = l.lock() {
+                    let _ = write!(f, "{text}{nl}");
+                }
+            }
+            crate::progress::log(&format!("[{step}] {text}"));
+        };
         let mut buf = [0u8; 8192];
         let mut line: Vec<u8> = Vec::new();
         loop {
@@ -826,19 +846,9 @@ fn copy_in_background<R: Read + Send + 'static>(
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if to_terminal {
-                let mut e = std::io::stderr();
-                let _ = e.write_all(&buf[..n]);
-                let _ = e.flush();
-            }
-            if let Some(l) = &log {
-                if let Ok(mut f) = l.lock() {
-                    let _ = f.write_all(&buf[..n]);
-                }
-            }
             for b in &buf[..n] {
                 if *b == b'\n' {
-                    crate::progress::log(&format!("[{step}] {}", String::from_utf8_lossy(&line)));
+                    emit(&line, true);
                     line.clear();
                 } else {
                     line.push(*b);
@@ -846,7 +856,7 @@ fn copy_in_background<R: Read + Send + 'static>(
             }
         }
         if !line.is_empty() {
-            crate::progress::log(&format!("[{step}] {}", String::from_utf8_lossy(&line)));
+            emit(&line, false);
         }
     })
 }

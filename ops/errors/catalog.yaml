@@ -6554,6 +6554,21 @@ entries:
     matches:
       - "GB-453: "
 
+  - code: GB-434
+    tool: goatbuilder
+    title: --show-setup-key needs a terminal
+    what: "standup --show-setup-key shows the single-use setup key phase 6 makes, once, at the end of the run, and only to a terminal: a pipe, a file or a log never gets it. stderr was not a terminal, so nothing ran."
+    causes:
+      - "the run's output goes to a file, a pipe or a harness"
+      - "the flag was passed in a script"
+    fixes:
+      - "run the stand-up at a terminal with --show-setup-key"
+      - "or leave the flag out, and make another setup key in the NetBird dashboard under Setup Keys when you need one"
+    read: docs/design/goatbuilder-output-levels.md
+    matches:
+      - "GB-434: --show-setup-key"
+    exit: 2
+
   # Raised by crates/goatbuilder/src/joinnode.rs (obs_site_facts), before any phase.
   - code: GB-454
     tool: goatbuilder

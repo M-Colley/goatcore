@@ -130,6 +130,11 @@ Options:
           Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder
           assay <site>` runs it on its own. Every other goatnet runs it always
 
+      --show-setup-key
+          Show the single-use setup key phase 6 makes, once, at the end of the run, to this terminal
+          only. Without it the key is never shown; no log ever holds it. Refused when stderr is not
+          a terminal (GB-434)
+
   -h, --help
           Print help (see a summary with '-h')
 """

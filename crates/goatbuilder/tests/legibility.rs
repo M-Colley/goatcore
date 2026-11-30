@@ -2125,6 +2125,56 @@ fn a_json_run_keeps_its_children_off_stdout() {
     assert!(logged, "the child's line is not in its log");
 }
 
+/// The output never carries a credential value (#1586): a phase's command that
+/// prints a setup key (here a synthetic one, in the shape phase 6's
+/// mgmt-host-bootstrap prints) is run at -q, the default, -v and -vv, and the key
+/// is on neither stream and in no file under the run's directories, the run's
+/// output.log and each per-command log included. Its marker is there instead.
+#[test]
+fn no_level_and_no_log_carries_a_credential_value() {
+    const KEY: &str = "3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11";
+    for level in ["-q", "", "-v", "-vv"] {
+        let w = federate_world::world();
+        std::fs::write(w.work.join("keys.txt"), "xaa=QUJD\nxab=QUJE\n").unwrap();
+        let root = w.root.path().to_path_buf();
+        let shims = install_shims(&root);
+        let mut c = w.command(&["hello-ally", "--to", "4"]);
+        behind_recorder(&mut c, &shims, "pass", &elsewhere(&root));
+        c.env("GB_REC_SAY_FOR", "bash -euo").env("GB_REC_SAY", format!("plaintext:    {KEY}"));
+        if !level.is_empty() {
+            c.arg(level);
+        }
+        let (out, procs) = run_recorded(c, &root.join(format!("rec/key{level}")));
+        ran(&format!("federate --to 4 {level}"), &out, &procs, &[0]);
+        assert!(!text(&out).contains(KEY), "{level}: the key is on the screen:\n{}", text(&out));
+        let mut files = Vec::new();
+        fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(d) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        walk(&root, &mut files);
+        let logs: Vec<&PathBuf> = files
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "log") && p.components().any(|c| c.as_os_str() == "runs"))
+            .collect();
+        assert!(logs.iter().any(|p| p.ends_with("output.log")), "{level}: no run log was written: {files:?}");
+        let mut marked = false;
+        for f in &logs {
+            let t = std::fs::read_to_string(f).unwrap_or_default();
+            assert!(!t.contains(KEY), "{level}: the key is in {}", f.display());
+            marked |= t.contains("plaintext:    [setup key withheld: pass --show-setup-key");
+        }
+        assert!(marked, "{level}: no log holds the marker where the key was");
+    }
+}
+
 // --- gate row C1's evidence: the timings record of a founder run ---------------
 
 /// The rows of the hollow world's standup timings file, split on tabs.

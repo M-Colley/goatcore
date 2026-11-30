@@ -1460,6 +1460,7 @@ fn flush_waves(repo: &Path, s: &Site, rs: &mut RunState, q: &mut Vec<Queued>, ch
         // A wave that held the mint: the waves after it get the tokens it made.
         if let Some(i) = idx.iter().find(|i| is_identity_mint(&q[**i].cmd)) {
             rs.minted = minted_tokens(repo, s, &q[*i].cmd, rs);
+            rs.withhold();
         }
     }
     q.clear();
@@ -1575,6 +1576,14 @@ struct RunState {
 }
 
 impl RunState {
+    /// The secret values this run holds, withheld from every line of output
+    /// from now on (crate::redact, #1586).
+    fn withhold(&self) {
+        for v in self.pubsub_token.iter().chain(self.minted.iter().map(|(_, v)| v)) {
+            crate::redact::known(v);
+        }
+    }
+
     /// A run's state before its first phase: the token, when the operator's
     /// environment already holds it.
     fn from_operator() -> Self {
@@ -1823,6 +1832,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         checks.push(row("probe", crate::fresh::command(repo).line()));
     }
     let mut rs = RunState::from_operator();
+    rs.withhold();
     if !o.dry_run {
         let f = crate::fresh::check(repo)?;
         let refused = f.refused();
@@ -1859,7 +1869,10 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     // does not hold stops the run here, named (GB-394).
     if !o.dry_run && !o.obs_only && o.from > 12 && o.to >= 13 {
         match resumed_tokens(repo, &s, &rs) {
-            Ok(got) => rs.minted = got,
+            Ok(got) => {
+                rs.minted = got;
+                rs.withhold();
+            }
             Err(missing) => {
                 checks.push(Check { name: "failed".into(), ok: false, detail: missing, fix: Some("resume from phase 12, which mints what is missing: --from 12".into()) });
                 exit = EXIT_REFUSED;
@@ -2011,11 +2024,13 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
                 // read their environment. Hand them the tokens from here on.
                 if is_identity_mint(&ph.cmd) {
                     rs.minted = minted_tokens(repo, &s, &ph.cmd, &rs);
+                    rs.withhold();
                 }
                 // The bot step loaded its token into its own shell; this process runs every
                 // later phase in a fresh one, so load the same one variable here and go on.
                 if ph.stop_after && rs.pubsub_token.is_none() {
                     rs.pubsub_token = envrc_export(repo, PUBSUB_TOKEN);
+                    rs.withhold();
                 }
                 if ph.stop_after && rs.pubsub_token.is_none() {
                     checks.push(row("note", format!("stopped after this phase on purpose: reload the environment it wrote, then resume: {resume} --from {}", ph.n)));

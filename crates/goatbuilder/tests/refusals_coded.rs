@@ -115,6 +115,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ("update_unknown_site", "GB-072"),
     ("update_unknown_site_json", "GB-072"),
     ("update_verify_release_nothing_to_verify", "GB-261"),
+    ("standup_show_setup_key_needs_a_terminal", "GB-434"),
     ("usage_bad_level_env", "GB-433"),
     ("usage_bad_output_format", "GB-242"),
     ("usage_join_node_needs_class", "GB-242"),

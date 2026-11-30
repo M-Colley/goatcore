@@ -220,7 +220,9 @@ pub fn log_path() -> Option<PathBuf> {
 pub fn log(line: &str) {
     if let Some(r) = RUN_LOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         if let Some(f) = r.file.as_mut() {
-            let _ = writeln!(f, "{line}");
+            // No credential value in the log (#1586): a line already redacted
+            // passes unchanged.
+            let _ = writeln!(f, "{}", crate::redact::line(line));
         }
     }
 }

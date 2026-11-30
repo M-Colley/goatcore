@@ -1,0 +1,11 @@
+# --show-setup-key shows the key to a terminal only (goatbuilder-output-levels.md,
+# "No credential value"); here stderr is a pipe, so it is refused before anything runs.
+bin.name = "goatbuilder"
+args = ["standup", "zagros", "--site", "alpha", "--show-setup-key"]
+env.add.GOAT_EXPLAIN = "0"
+status.code = 2
+stdout = ""
+stderr = """
+goatbuilder: GB-434: --show-setup-key shows the key to a terminal only, and stderr is not one: run it at a terminal, or leave the flag out and make another key in the NetBird dashboard under Setup Keys
+  (GB-434 — goatbuilder explain GB-434)
+"""

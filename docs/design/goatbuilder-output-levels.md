@@ -176,6 +176,35 @@ At quiet, the failure block is the whole of stderr. A failure at normal and at
 quiet therefore reads the same, and a person who reruns with `-v` sees the same
 block after the tools' output.
 
+### No credential value
+
+The output never carries a credential value, at any level and in no log
+(#1586). Every line a child prints passes through one redaction
+(`crates/goatbuilder/src/redact.rs`) before it reaches the terminal, the run's
+`output.log` or a per-command log; a command's captured output reaches the
+verb that asked for it unchanged, and its logs redacted. Two lists decide what
+is withheld, and each value becomes `[credential withheld]`:
+
+- the values the run itself knows to be secret: the service tokens a stand-up
+  minted or loaded from the store, and the token it holds from the operator's
+  environment;
+- the shapes of the credentials goatcore's tools print: a NetBird setup key
+  (an upper-case UUID, as `mgmt-host-bootstrap create-setup-key` mints it), a
+  NetBird personal access token (`nbp_…`), a GitHub token (`ghp_…`, `gho_…`,
+  `github_pat_…`), and a PEM private key, line by line or inside one line of
+  Ansible's JSON. A lower-case UUID is an identifier and is kept.
+
+A child's output is handled in whole lines, so a line shows when it ends. A
+line a child leaves open (a prompt with no newline) shows when the child exits;
+a program that prompts keeps the terminal instead (the interactive list).
+A setup key reads `[setup key withheld: …]`, naming where to get one. A person
+who needs it asks: `standup --show-setup-key` shows each key the run withheld
+once, at the run's end, to a terminal only; off a terminal the flag is refused
+(GB-434). Without the flag the key is never shown. Keeping the key in the
+declared secret store instead is a follow-up. **Built**, and tested by `no_level_and_no_log_carries_a_credential_value`
+(`crates/goatbuilder/tests/legibility.rs`): a phase prints a synthetic setup key,
+and at `-q`, the default, `-v` and `-vv` it is on neither stream and in no log.
+
 ### The log file
 
 Every run of a verb in scope writes its whole output to one file:
@@ -288,7 +317,7 @@ accept them too.
 | The tutor | The stand-up lesson is in goatbuilder's own tutor (`crates/goatbuilder/src/tutor.rs`), which the issue's comment names through `goat tutor`: `goat`'s tutor (`crates/goat-cli/src/cmd/tutor.rs`) has no stand-up lesson. The goatbuilder lesson shows the levels and when to pick each, and its translations are regenerated. |
 | The gym modules | They live in goatstuff (ADR 1132). A goatstuff PR moves any module that runs `standup` or `join-node`, after the goatcore PR that changes the default lands. |
 | Harnesses that keep a run's output as evidence | **Built**: the ones that run goatbuilder on this machine export `GOATBUILDER_LEVEL=verbose` unless already set (`ops/e2e/hermetic.sh`, `rehearsal.sh`, `live-canary.sh`, `feeds-release.sh`, `runner-release.sh`, `pipe-release.sh`, `release-file.sh`, `ops/e2e/vm/run.sh`, `ops/federation-e2e/run.sh` and `live.sh`). The VM founder harness (`ops/e2e/vm/founder.sh`) starts goatbuilder on another machine over SSH, where that variable does not reach, so each of its goatbuilder commands passes `-v`: its step logs keep the phase headings and the tools' output. **Built**. |
-| A value a step prints for the person to keep | Phase 6 prints the goatnet's single-use setup key through Ansible. At normal it is in the run's log, not on the screen; the goatlite tutorial says where to find it (under the words "bootstrap setup key" in the log), and `-v` shows it. |
+| A value a step prints for the person to keep | Phase 6 prints the goatnet's single-use setup key through Ansible. It is withheld from every level and every log ("No credential value"); `--show-setup-key` shows it once at the run's end, on a terminal only. The goatlite tutorial's stand-up does not pass it, since an agent's terminal keeps a transcript; section 6 names the flag and the dashboard at the moment the key is needed. |
 | `--help` | Every verb's help names `-q`, `-v`, `-vv` and `--progress`; `command-reference.md` is regenerated from it. |
 
 ## The PRs

@@ -49,6 +49,7 @@ mod release;
 mod release_deploy;
 mod release_file;
 mod release_play;
+mod redact;
 mod reseed;
 mod rollback;
 mod runner;
@@ -475,6 +476,11 @@ pub enum Cmd {
         /// goatnet runs it always.
         #[arg(long)]
         check: bool,
+        /// Show the single-use setup key phase 6 makes, once, at the end of
+        /// the run, to this terminal only. Without it the key is never shown;
+        /// no log ever holds it. Refused when stderr is not a terminal (GB-434).
+        #[arg(long)]
+        show_setup_key: bool,
     },
     /// A site from verified to nothing — standup's mirror, records kept (a
     /// burn-down appends teardown rows, never erases). On a fixture (`--mock`)
@@ -1510,6 +1516,22 @@ fn shows_progress(cmd: &Cmd) -> bool {
         )
 }
 
+/// A setup key the run withheld from every output (redact.rs, #1586) is shown
+/// once here, at the end, when the person asked with `standup
+/// --show-setup-key`, to a terminal only: it is in no log, and a pipe or a file
+/// never gets it.
+fn show_setup_keys_once() {
+    let keys = redact::setup_keys();
+    if !redact::showing_setup_keys() || keys.is_empty() || !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        return;
+    }
+    let (what, it) = if keys.len() == 1 { ("key", "it") } else { ("keys", "them") };
+    eprintln!("\nThe single-use setup {what} this run made, shown once and kept in no log. Copy {it} now:");
+    for k in &keys {
+        eprintln!("  {k}");
+    }
+}
+
 /// The verb's name in its run log's id.
 fn progress_verb(cmd: &Cmd) -> &'static str {
     match cmd {
@@ -1616,6 +1638,20 @@ fn main() {
         }
     };
     progress::set_level(level);
+    // standup --show-setup-key: shown once at the end, to a terminal only (#1586).
+    if let Cmd::Standup { show_setup_key: true, .. } = &cli.cmd {
+        if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+            let text = "--show-setup-key shows the key to a terminal only, and stderr is not one: run it at a terminal, or leave the flag out and make another key in the NetBird dashboard under Setup Keys";
+            eprintln!("goatbuilder: GB-434: {text}");
+            if goat_errors::explain_on_stderr() {
+                eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-434", text), "goatbuilder"));
+            } else {
+                eprintln!("  (GB-434 \u{2014} goatbuilder explain GB-434)");
+            }
+            std::process::exit(EXIT_USAGE);
+        }
+        redact::show_setup_keys(true);
+    }
     trace::init(level == progress::Level::Debug);
     // completion scripts, the reference and the candidate lists are machine-
     // consumed stdout: no human notice, no translation warning.
@@ -1947,7 +1983,7 @@ fn main() {
             Some(dir) => verbs::Fixture::open(dir).and_then(|f| inspect::adopt_mock(&f, env, cli.yes)),
             None => inspect::adopt(&repo, env, cli.yes),
         },
-        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, check } => match &cli.mock {
+        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, check, .. } => match &cli.mock {
             // The site is derived when --site is left out (one box, ADR 1213), and a
             // rehearsal still honours --dry-run, --from and --to.
             Some(dir) => verbs::Fixture::open(dir).and_then(|mut f| {
@@ -2177,6 +2213,7 @@ fn main() {
             if let Some(done) = &tutor_done {
                 eprintln!("{done}");
             }
+            show_setup_keys_once();
             std::process::exit(report.exit);
         }
         Err(e) => {
@@ -2225,6 +2262,7 @@ fn main() {
                 }
             }
             let exit = code.as_deref().and_then(goat_errors::explain).and_then(|e| e.exit).unwrap_or(EXIT_USAGE);
+            show_setup_keys_once();
             std::process::exit(exit);
         }
     }
