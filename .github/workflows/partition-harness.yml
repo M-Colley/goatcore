@@ -2,7 +2,9 @@ name: partition-harness
 
 # ADR 1165 D5, docs/design/island-mode-multi-writer.md §6. Two Spock sites
 # with the real NetBird management, Kratos and Hydra schemas at the fleet's
-# pinned versions are cut apart, written on both sides, healed, and checked:
+# pinned versions, plus the portal registry and the id console with an
+# onboard-runner per site (admin-stores.sh), are cut apart, written on both
+# sides, healed, and checked:
 # drift-watch equal on every replicated table, every Spock exception or
 # resolution accounted for, nothing issued to two subjects. One scenario per
 # name in docs/design/island-mode-write-inventory.md §10; the job prints the
@@ -13,8 +15,12 @@ on:
     paths:
       - 'ops/postgres/spock/**'
       - 'ops/goat-zenoh-portal/internal/registry/**'
-      - 'ops/goat-id-console/internal/store/**'
-      - 'ops/goat-id-console/internal/orgstore/**'
+      - 'ops/goat-zenoh-portal/internal/pgstore/**'
+      - 'ops/goat-zenoh-portal/go.mod'
+      - 'ops/goat-zenoh-portal/go.sum'
+      - 'ops/goat-zenoh-portal/Dockerfile'
+      - 'ops/goat-id-console/**'
+      - 'ops/permissions/group-permissions.yml'
       - 'ops/onboard-runner/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       - 'ops/ansible/roles/ory-narrow-repset/**'

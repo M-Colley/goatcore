@@ -8,7 +8,10 @@
 # management, Kratos and Hydra schemas at the fleet's pinned versions, joined
 # by Spock subscriptions both ways over the repsets the roles declare
 # (spock-mesh-peering: netbird_mgmt; ory-narrow-repset: ory_narrow), with the
-# ADR 1193 revocation guard installed as those roles install it.
+# ADR 1193 revocation guard installed as those roles install it. The admin
+# stores ride along (admin-stores.sh): the portal registry at the portal's
+# schema, and the id console with an onboard-runner at each site, their
+# databases replicated over repsets no role declares yet.
 #
 # Each scenario in scenarios/<name>.sh (named exactly as inventory §10):
 #   seed        optional, at A before the cut, replicated to B
@@ -36,7 +39,8 @@
 #   containers under its own prefix): HARNESS_PFX (default ph), HARNESS_NET
 #   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (55432),
 #   HARNESS_PORT_PG_B (55433), HARNESS_PORT_KRATOS_A (54434),
-#   HARNESS_PORT_KRATOS_B (54534), HARNESS_PORT_HYDRA (54445).
+#   HARNESS_PORT_KRATOS_B (54534), HARNESS_PORT_HYDRA (54445),
+#   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081).
 #   A host port held by a client connection (open, or in TIME-WAIT) is waited
 #   for, up to TS_PORT_WAIT seconds (default 120); see ts_run_published in
 #   ../lib/two-site.sh.
@@ -68,6 +72,8 @@ SHARED_NID="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]
 PRESEED_TS="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["ory_shared_preseed_ts"])' "$REPO/ops/ansible/roles/ory/defaults/main.yml")"
 
 EXTRA=("$PFX-nb-a" "$PFX-nb-b" "$PFX-kratos-a" "$PFX-kratos-b" "$PFX-hydra-a")
+# shellcheck source=admin-stores.sh
+source "$HERE/admin-stores.sh"
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { echo "KEEP=1, leaving containers up"; return; }
   ts_down "${EXTRA[@]}"
@@ -83,6 +89,7 @@ echo "         $HYDRA_IMAGE"
 docker pull -q "$NB_IMAGE" >/dev/null &
 docker pull -q "$KRATOS_IMAGE" >/dev/null &
 docker pull -q "$HYDRA_IMAGE" >/dev/null &
+admin_stores_build &
 
 echo "== bring up two sites"
 ts_up
@@ -200,6 +207,9 @@ for s in a b; do
 done
 echo "  migrated; shared nid $SHARED_NID pre-seeded"
 
+echo "== admin stores: the portal registry and the id console, each site"
+admin_stores_schema
+
 # ---------------------------------------------------------------- spock
 echo "== Spock: nodes, repsets from the role defaults, revocation guard, subscriptions"
 wire() { # wire <db> <repset> [sql file ...]   (the files the roles install before curating the repset)
@@ -226,6 +236,7 @@ wire netbird netbird_mgmt "$REPO/ops/postgres/spock/revocation-guard/netbird.sql
 wire kratos  ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/kratos.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/kratos.sql"
 wire hydra   ory_narrow
+admin_stores_wire
 ts_wait_replicating "${DBS[@]}"
 echo "  replicating: ${DBS[*]}"
 # Each site's own configuration names the hub (ADR 1205 D8), as the server

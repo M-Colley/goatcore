@@ -1,57 +1,55 @@
 # Inventory §10 scenarios registered but not run yet: <name>TAB<why>.
 # A name moves out of this file when its scenario file lands in this directory.
-portal-c1-topic-create-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c1-schema-upload-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c1-access-request-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c1-grant-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c1-govern-nominate-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-slot-claim-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-vendor-edit-owner-only	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-collect-once-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-machine-enroll-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-budget-edit-owner-only	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c2-decide-off-owner-refused	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c3-offboard-at-a-edit-at-b	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c3-grant-revoke-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c4-alias-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c4-prefix-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c4-probation-hold-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c5-slot-pool-init-once	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c5-boot-migration-once	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c5-affiliation-repair-hub-only	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-c5-acl-render-after-heal	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x1-rotate-at-a-edit-at-b	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x3-quota-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x3-remove-last-admins-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x5-revoke-at-a-mint-at-b	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x6-network-admin-remove-at-a-edit-at-b	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x7-subject-edit-either-side	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x8-first-multipub-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x8-govern-reconcile-both-sides	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-portal-x9-runtime-write-vs-rekey	portal registry is SQLite (registry.db); runs once the portal port to Postgres lands (ADR 1165 step A, not yet opened)
-console-c1-invite-mint-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c1-reactivation-request-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c1-negative-pair-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c2-decide-off-owner-refused	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c2-claim-both-runners	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c2-invite-edit-owner-only	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c2-operator-key-approve-owner-only	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c2-org-edit-owner-only	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c3-offboard-runs-at-both-sites	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c3-invite-revoke-vs-consume	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c3-operator-key-revoke-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c4-same-email-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c4-invite-token-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c4-ssh-key-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c4-operator-key-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c4-org-slug-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-c5-operator-key-dir-converges	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x3-two-reissues-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x3-parent-cycle-both-sides	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x9-installer-report-vs-revoke	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x10-expiry-is-derived	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x10-lease-reaper-owner-only	console stores move to Postgres in PR #2076 (open); runs once it merges
-console-x12-merge-refused-while-cut-off	console stores move to Postgres in PR #2076 (open); runs once it merges
+portal-c1-schema-upload-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c1-access-request-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c1-grant-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c1-govern-nominate-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-slot-claim-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-vendor-edit-owner-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-collect-once-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-machine-enroll-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-budget-edit-owner-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c2-decide-off-owner-refused	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c3-offboard-at-a-edit-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c3-grant-revoke-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c4-alias-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c4-prefix-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c4-probation-hold-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c5-slot-pool-init-once	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c5-boot-migration-once	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c5-affiliation-repair-hub-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-c5-acl-render-after-heal	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x1-rotate-at-a-edit-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x3-quota-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x3-remove-last-admins-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x5-revoke-at-a-mint-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x6-network-admin-remove-at-a-edit-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x7-subject-edit-either-side	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x8-first-multipub-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x8-govern-reconcile-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+portal-x9-runtime-write-vs-rekey	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
+console-c1-invite-mint-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c1-reactivation-request-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c1-negative-pair-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c2-decide-off-owner-refused	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c2-invite-edit-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c2-operator-key-approve-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c2-org-edit-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c3-offboard-runs-at-both-sites	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c3-invite-revoke-vs-consume	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c3-operator-key-revoke-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c4-same-email-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c4-invite-token-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c4-ssh-key-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c4-operator-key-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c4-org-slug-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-c5-operator-key-dir-converges	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x3-two-reissues-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x3-parent-cycle-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x9-installer-report-vs-revoke	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x10-expiry-is-derived	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x10-lease-reaper-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
+console-x12-merge-refused-while-cut-off	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 cross-c3-offboard-at-a-reissue-at-b	console offboard runs on SQLite until PR #2076 merges; ledger kind netbird.subject not built (inventory X5)
 cross-c3-hold-at-a-release-at-b	ledger kind netbird.hold and the hold record in Postgres not built (inventory X6, design §5 B3); console C17 is in PR #2076
 cross-x5-revoke-at-a-mint-at-b	ledger kind netbird.subject not built (inventory X5)

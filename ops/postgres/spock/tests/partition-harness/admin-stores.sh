@@ -1,0 +1,172 @@
+# shellcheck shell=bash disable=SC2034  # sourced by run.sh; DBS and EXTRA are its arrays
+# The admin stores in the partition harness: the portal registry and the id
+# console (design island-mode-multi-writer.md §2.1 and §6; gate row I2).
+#
+# No role puts these databases in a replication set yet (program step 6). The
+# harness does, with the tables each store declares in Go (harness.py,
+# STORE_TABLES), so a scenario shows what a write does when one does:
+#   - portal_registry, at the schema the portal runs on: the registry's own
+#     Open applies every migration (portal-schema/main.go), repset portal_registry;
+#   - id_console_onboard and id_console_orgs, made by the console's own
+#     migrations when it starts, repset id_console. The console runs at each
+#     site, built from ops/goat-id-console;
+#   - an onboard-runner per site, built from ops/onboard-runner, run one cycle at
+#     a time against its site's console. Its mint is mint-standin.sh, and the
+#     harness makes the mint's writes at that site (admin_stores_apply_mints).
+#
+# Sourced by run.sh after DBS and EXTRA are declared and two-site.sh is loaded.
+# Inputs, each optional: CONSOLE_IMAGE (built here when unset), RUNNER_BIN
+# (built here when unset), HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B
+# (58081). Images built here are tagged with the run's prefix.
+
+DBS+=(portal_registry id_console_onboard id_console_orgs)
+EXTRA+=("$PFX-console-a" "$PFX-console-b")
+CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
+CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
+CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
+CONSOLE_ENV="zagros"
+STORES_BUILT="$WORK/admin-stores.built"
+
+admin_stores_build() { # in the background while the sites come up; writes $STORES_BUILT on success
+  exec > "$WORK/admin-stores-build.log" 2>&1
+  local portal="$REPO/ops/goat-zenoh-portal" go_image c
+  # The portal's own build image, read from its Dockerfile.
+  go_image="$(awk '$1 == "FROM" && $3 == "AS" && $4 == "build" { print $2; exit }' "$portal/Dockerfile")"
+  [[ -n "$go_image" ]] || { echo "::error::no build stage image in $portal/Dockerfile"; return 1; }
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 \
+    -v "$portal:/src:ro" -v "$HERE/portal-schema/main.go:/helper.go:ro" -v "$WORK:/out" "$go_image" \
+    sh -ec 'cp -r /src /tmp/m && mkdir -p /tmp/m/cmd/harness-schema &&
+            grep -v "^//go:build ignore" /helper.go > /tmp/m/cmd/harness-schema/main.go &&
+            cd /tmp/m && go build -o /out/harness-schema ./cmd/harness-schema' >/dev/null
+  if [[ -z "${CONSOLE_IMAGE:-}" ]]; then
+    CONSOLE_IMAGE="goat-id-console:partition-harness-$PFX"
+    docker build -q -t "$CONSOLE_IMAGE" "$REPO/ops/goat-id-console" >/dev/null
+  fi
+  if [[ -z "${RUNNER_BIN:-}" ]]; then
+    RUNNER_BIN="$WORK/onboard-runner"
+    docker build -q --target build -t "onboard-runner-build:partition-harness-$PFX" "$REPO/ops/onboard-runner" >/dev/null
+    c="$(docker create "onboard-runner-build:partition-harness-$PFX")"
+    docker cp -q "$c:/onboard-runner" "$RUNNER_BIN"
+    docker rm "$c" >/dev/null
+  fi
+  printf 'CONSOLE_IMAGE=%q\nRUNNER_BIN=%q\n' "$CONSOLE_IMAGE" "$RUNNER_BIN" > "$STORES_BUILT"
+}
+
+admin_stores_schema() { # each site: the portal's schema, then its console on its own two databases
+  local s db port
+  if [[ ! -f "$STORES_BUILT" ]]; then
+    echo "::error::the portal schema helper, console image or onboard-runner did not build"
+    tail -20 "$WORK/admin-stores-build.log" 2>/dev/null || true
+    exit 1
+  fi
+  # shellcheck disable=SC1090
+  source "$STORES_BUILT"
+  for s in a b; do
+    for db in portal_registry id_console_onboard id_console_orgs; do q "$s" "$db" "CREATE EXTENSION IF NOT EXISTS spock;"; done
+    docker run --rm --network "$NET" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+      --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+      "host=$PFX-$s user=postgres password=$PW dbname=portal_registry sslmode=disable"
+  done
+  echo "  portal registry at the portal's schema at both sites: $("${PY[@]}" tables portal_registry | wc -l | tr -d ' ') declared tables"
+  for s in a b; do
+    port="CONSOLE_PORT_$s"
+    ts_run_published "${!port}" docker run -d --name "$PFX-console-$s" --network "$NET" -p "127.0.0.1:${!port}:8080" \
+      -e ONBOARD_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_onboard sslmode=disable" \
+      -e ORG_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_orgs sslmode=disable" \
+      -e ONBOARD_OPERATOR_API_KEYS="onboard-runner:$CONSOLE_TOKEN" \
+      -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
+      -e STEP_UP_ENFORCED=false \
+      -e PERMISSIONS_YAML_PATH=/etc/goat-id-console/group-permissions.yml \
+      -v "$REPO/ops/permissions/group-permissions.yml:/etc/goat-id-console/group-permissions.yml:ro" \
+      "$CONSOLE_IMAGE" >/dev/null
+  done
+  for s in a b; do
+    port="CONSOLE_PORT_$s"
+    for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:${!port}/healthz" && break; sleep 1; done
+    curl -fsS -o /dev/null "http://127.0.0.1:${!port}/healthz" \
+      || { echo "::error::the console at site $s did not come up"; docker logs "$PFX-console-$s" 2>&1 | tail -20; exit 1; }
+  done
+  echo "  console at both sites, its two stores migrated by the console"
+}
+
+admin_stores_wire() {
+  wire portal_registry    "$("${PY[@]}" repset portal_registry)"
+  wire id_console_onboard "$("${PY[@]}" repset id_console_onboard)"
+  wire id_console_orgs    "$("${PY[@]}" repset id_console_orgs)"
+}
+
+# ---------------------------------------------------------------- helpers for scenarios
+reg() { q "$1" portal_registry "$2"; }
+cdb() { q "$1" id_console_onboard "$2"; }
+now_s() { date +%s; }
+
+reg_org() { # reg_org <site> <prefix>   an approved org, as CreateVendor then ApproveVendor leave it
+  reg "$1" "INSERT INTO vendors (prefix, api_key_hash, display_name, approved_at, approver, created_at)
+            VALUES ('$2', 'not-a-hash', '$2', $(now_s), 'partition-harness', $(now_s));"
+}
+reg_topic() { # reg_topic <site> <org> <key pattern>  -> the new topic's id, or "refused: <reason>"
+  # CreateTopic: the id is the table's own sequence; a unique violation is
+  # what the portal reports as "topic exists".
+  local out
+  if out="$(reg "$1" "INSERT INTO topics (vendor_prefix, key_pattern, format, created_at)
+                      VALUES ('$2', '$3', 'json', $(now_s)) RETURNING id;" 2>&1)"; then
+    echo "$out"
+  else
+    echo "refused: $(grep -E 'ERROR|DETAIL' <<<"$out" | sed -E 's/^.*(ERROR|DETAIL): *//' | paste -sd ' ' -)"
+  fi
+}
+
+con() { # con <site> <METHOD> <path> [json]   the console's machine API, with the runner's token
+  local port="CONSOLE_PORT_$1"
+  curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \
+    -H 'Content-Type: application/json' ${4:+-d "$4"}
+}
+con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-approved and approved at that site
+  local body id
+  body="$(jq -cn --arg h "$2" --arg e "$3" --arg env "$CONSOLE_ENV" '{env: $env, manifest: {
+    identity: {handle: $h, email: $e, name: $h, status: "active", added_by: "admin@example.org"},
+    affiliation: {id: "harness-unit", kind: "organic", nation: "USA"},
+    netbird: {enabled: true, sites: [$env], role: "peer", usage_limit: 1, auto_groups: ["OBSERVER"]},
+    ory_site: {enabled: true, sites: [$env], groups: [], credentials: {password: true, passkey: false}},
+    ory_idp: {enabled: false, sites: [], groups: [], fido2_required: false},
+    zenoh: {enabled: false}}}')"
+  id="$(con "$1" POST /api/onboard/intake "$body" | jq -r .id)"
+  [[ -n "$id" && "$id" != null ]] || { echo "con_admit: the console at site $1 returned no proposal id" >&2; return 1; }
+  con "$1" POST "/api/onboard/proposals/$id/sponsor-approve" '{}' >/dev/null
+  con "$1" POST "/api/onboard/proposals/$id/approve" '{}' >/dev/null
+  echo "$id"
+}
+
+runner_cycle() { # runner_cycle <site>   one poll cycle of that site's runner, then its mints are written there
+  local root="$SCRATCH/runner-$1"
+  mkdir -p "$root"
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -e HOME=/work \
+    -v "$RUNNER_BIN:/usr/local/bin/onboard-runner:ro" \
+    -v "$HERE/mint-standin.sh:/usr/local/bin/mint-standin:ro" \
+    -v "$root:/work" -e ONBOARD_API_TOKEN="$CONSOLE_TOKEN" \
+    --entrypoint /usr/local/bin/onboard-runner "$IMAGE" \
+    --once --portal http://portal.invalid --onboard "http://$PFX-console-$1:8080" \
+    --goat-bin /usr/local/bin/mint-standin --repo-root /work --runner-id "onboard-runner-site_$1" \
+    --only-env "$CONSOLE_ENV" > "$SCRATCH/runner-$1.log" 2>&1
+  admin_stores_apply_mints "$1" "$root/mints.tsv"
+}
+
+admin_stores_apply_mints() { # admin_stores_apply_mints <site> <mints.tsv>   each mint's NetBird key and Kratos identity
+  local s="$1" handle email key code
+  [[ -f "$2" ]] || return 0
+  while IFS=$'\t' read -r handle email key; do
+    nb "$s" "INSERT INTO setup_keys (id, account_id, key, key_secret, name, type, created_at, expires_at, updated_at,
+                                     revoked, used_times, auto_groups, usage_limit, ephemeral, allow_extra_dns_labels)
+             VALUES ('$(xid)', '$ACCT', '$key', 'HARN****', '$handle', 'one-off',
+                     now(), now() + interval '1 day', now(), false, 0, '[]', 1, false, false);" >/dev/null
+    local port="KRATOS_ADMIN_$s"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${!port}/admin/identities" \
+      -H 'Content-Type: application/json' \
+      -d "$(jq -cn --arg e "$email" --arg n "$handle" --arg o "site_$s" \
+            '{schema_id: "default", traits: {email: $e, name: $n}, metadata_admin: {owner_site: $o}}')")"
+    case "$code" in
+      201|409) ;;  # 409: the identity is already at this site, as the native mint's Ory leg allows
+      *) echo "admin_stores_apply_mints: Kratos at site $s answered $code for $email" >&2; return 1 ;;
+    esac
+  done < "$2"
+}

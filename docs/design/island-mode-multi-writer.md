@@ -1,6 +1,6 @@
 # Island mode, every site writes: portal, console, NetBird and Kratos on Spock
 
-**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra; its portal and console scenarios are listed in `scenarios/pending.tsv`. Step B (§5), the per-class turn-on (gate G3) and the drills (gate G4) are designed, not built. Until a write class passes gate G3, the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
+**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra, and runs the portal registry and the id console beside them; two of their scenarios run and fail as §3.1 and the inventory say they do today, and the rest are listed in `scenarios/pending.tsv`. Step B (§5), the per-class turn-on (gate G3) and the drills (gate G4) are designed, not built. Until a write class passes gate G3, the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
 
 Any site of a goatnet that is cut off from the others must keep working fully —
 admitting people, enrolling machines, changing and revoking access — and merge cleanly
@@ -240,6 +240,18 @@ twice.
   Base: `ops/postgres/spock/tests/partition-revoke/run.sh` and its CI job `partition-revoke`
   (PR #1538), which already proves class 3 for NetBird and Kratos with `GUARD=0`/`GUARD=1`.
 - Partition by disabling both subscriptions; heal by enabling.
+- Status of the admin stores in the harness (`admin-stores.sh`). Built: the portal
+  registry at each site, at the schema the portal runs on (the registry's own `Open`
+  applies every migration), and the id console at each site on its own two databases,
+  with an onboard-runner per site. The runner's mint is a stand-in that records each
+  request; the harness then makes the mint's NetBird setup key and Kratos identity at
+  that site. The three databases replicate over repsets `portal_registry` and
+  `id_console`, holding the tables each store declares in Go; no role declares them
+  yet. Measured: `portal-c1-topic-create-both-sides` fails because the second site
+  refuses its first topic while cut off, with a duplicate key on the integer `topics.id`;
+  `console-c2-claim-both-runners` fails because both runners claim and mint the one
+  proposal, leaving two setup keys and two identities. Both are listed in
+  `scenarios/expected-failing.tsv`.
 - One scenario per class per store, plus the cross-store cases: the same email onboarded
   at both sites; a revoke at A while B reissues the key; a slot claimed at both sites;
   the same org slug registered at both sites.
