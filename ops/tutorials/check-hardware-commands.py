@@ -5,8 +5,9 @@
 
 Gate row C2 (docs/design/goatbuilder-v1-gate.md) is each tutorial followed on
 real machines from its published text. Before that run, every command the text
-asks for must at least be one the binary accepts. For tutorials 2 and 3, the
-two row C2 follows on hardware (or the tutorials named), this reads the sections headed "Before
+asks for must at least be one the binary accepts. For tutorials 1, 2 and 3
+(2 and 3 are the two row C2 follows on hardware), or the tutorials named, this
+reads the sections headed "Before
 the real run" and "Run it on your hardware", and every section under them, and:
 
   * runs every `goatbuilder ...` command in them, in a fenced block or an
@@ -33,6 +34,19 @@ import sys
 import tempfile
 
 C2_TUTORIALS = ("02-first-federated-node.md", "03-boundary-node.md")
+# Read too, though row C2 does not follow it on hardware.
+DEFAULT_TUTORIALS = ("01-new-goatnet.md",) + C2_TUTORIALS
+
+# Commands known not to parse with `--help`, each with its open issue. A known
+# command that fails is reported and not counted; one that starts to pass is a
+# failure, so the entry is removed with the fix.
+KNOWN = {
+    "goatbuilder secrets init": "#1609, `secrets init` hands `--help` to posture.py, which refuses it",
+}
+
+
+def known(cmd):
+    return next((why for prefix, why in KNOWN.items() if cmd == prefix or cmd.startswith(prefix + " ")), None)
 SHIPPED = ("ops/scripts/", "ops/validation/", "ops/tutorials/", "ops/ansible/playbooks/")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SECTIONS = ("Before the real run", "Run it on your hardware")
@@ -137,7 +151,13 @@ def check(binary, tutorial):
                 text=True,
                 timeout=60,
             )
-            if r.returncode != 0:
+            issue = known(cmd)
+            if issue and r.returncode != 0:
+                print(f"known {name}: `{cmd}` exits {r.returncode} ({issue})")
+            elif issue:
+                print(f"FAIL {name}: `{cmd}` now parses; remove its entry from KNOWN ({issue})")
+                bad += 1
+            elif r.returncode != 0:
                 why = (r.stderr or r.stdout).strip().splitlines()
                 print(f"FAIL {name}: `{cmd}` exits {r.returncode}: {why[0] if why else ''}")
                 for w in why[1:4]:
@@ -165,7 +185,7 @@ def main(argv):
     if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
         print(f"check-hardware-commands: {argv[1]} is not an executable goatbuilder", file=sys.stderr)
         return 2
-    tutorials = argv[2:] or [os.path.join(ROOT, "docs/tutorials", t) for t in C2_TUTORIALS]
+    tutorials = argv[2:] or [os.path.join(ROOT, "docs/tutorials", t) for t in DEFAULT_TUTORIALS]
     total = failed = 0
     for t in tutorials:
         n, bad = check(binary, t)

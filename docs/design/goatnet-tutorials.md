@@ -144,7 +144,7 @@ the whole exchange.
    (`ops/e2e/doc-as-test.py`). When it lands, the tutorials' "Run it on your
    hardware" sections join it with `--only-dry-run` and the harness's own
    goatnet substitutions, so the hardware commands are checked as well as the
-   rehearsal. Until then, for tutorials 2 and 3,
+   rehearsal. Until then, for tutorials 1, 2 and 3,
    `ops/tutorials/check-hardware-commands.py <goatbuilder>` runs on every pull
    request in `goatbuilder-pr.yml` (built): it reads the "Before the real run"
    and "Run it on your hardware" sections and their subsections, runs every
@@ -154,7 +154,10 @@ the whole exchange.
    `ops/validation/`, `ops/tutorials/` or `ops/ansible/playbooks/` exists. It
    takes the binary as its argument, so the same check runs against a release
    candidate before row C2's run on hardware. It does not prove a command
-   works, only that the binary accepts it; tutorials 1 and 4 are not read.
+   works, only that the binary accepts it. Tutorial 4 is not read. A command
+   known not to parse with `--help` is listed in the check with its open issue,
+   reported and not counted, and fails the check once it parses (tutorial 1's
+   `secrets init`, issue 1609).
 3. **The live canary.** Where a runner can reach a goatnet, the nightly canary
    re-proves the worked example's verbs live. No such runner exists today; the
    canary is the harness's `live-canary.sh`, run from an operator laptop.
