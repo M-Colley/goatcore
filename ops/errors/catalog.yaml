@@ -751,7 +751,7 @@ entries:
   - code: GB-430
     tool: goatbuilder
     title: this machine class declares no NetBird groups of its own, so join-node does not enrol it
-    what: "`join-node` mints a node's setup key with the groups the founder's own peer holds, which are the site's INFRA group: what a management host joins, a core node or a phone node (which converges as core). No other class may take them: a break-glass node reaches only INFRA and NETWORK on port 22, and INFRA on udp 5353 (ADR 1114), a network-jump host is kept out of INFRA (ADR 1131), an observability host takes INFRA alone through its own type file's declaration (ADR 1275), not the founder peer's groups, and a goat-processors machine takes FUSION alone the same way (ADR 1275 2d), and a simple-boundary or network-tap machine takes its own class, SIMPLE-BOUNDARY or TAP (ADR 1275 2a, 2b). Until its type file declares the groups its node joins (`mesh_groups:`), the run is refused at its first phase, before the node changes, and phase 10 refuses on its own. Nothing was changed."
+    what: "`join-node` mints a node's setup key with the groups the founder's own peer holds, which are the site's INFRA group: what a management host joins, a core node or a phone node (which converges as core). No other class may take them: a break-glass node reaches only INFRA and NETWORK on port 22, and INFRA on udp 5353 (ADR 1114), a network-jump host is kept out of INFRA (ADR 1131), an observability host takes INFRA alone through its own type file's declaration (ADR 1275), not the founder peer's groups, and a goat-processors machine takes FUSION alone the same way (ADR 1275 2d), a simple-boundary or network-tap machine takes its own class, SIMPLE-BOUNDARY or TAP (ADR 1275 2a, 2b), and a federation-boundary machine is placed in PEERING-EDGE by the membership declaration after enrolling with no group (ADR 1219; ADR 1275 Decision 4). Until its type file declares the groups its node joins (`mesh_groups:`), the run is refused at its first phase, before the node changes, and phase 10 refuses on its own. Nothing was changed."
     causes:
       - "join-node --class <class> for a class other than core or phone, over a range that includes phase 10"
     fixes:
@@ -766,7 +766,7 @@ entries:
   - code: GB-431
     tool: goatbuilder
     title: the NetBird group a machine's type declares cannot be minted at this site
-    what: "The type file declares the NetBird groups its node joins (`mesh_groups:`), and join-node phase 10 mints the node's key with exactly those. One of them is not a group this type may declare (BREAKGLASS, by the breakglass type only, ADR 1114; INFRA, by the obs type only, ADR 1275; FUSION, by the goat-processors type only, ADR 1275 2d; SIMPLE-BOUNDARY by the simple-boundary type only and TAP by the network-tap type only, ADR 1275 2a and 2b; never a person tier), or the site's taxonomy (ops/ansible/netbird_acl_taxonomy.yml) has no such group, so the declared ACL never made it, or no rule of the site's rule intents (ops/ansible/netbird_acl_matrix.yml) declares PLATFORM-ADMIN reaching it, `action: accept`, and either `protocol: all` with no port list (ADR 1114 §2: any port) or `protocol: tcp` with the port string \"22\" listed (SSH: not the ADR's wording but join-node's own minimum, what its later phases and a person need; a port written as a number is not counted, because the management API takes port strings), `bidirectional: false` stated (a rule that leaves it out is applied as bidirectional, and a bidirectional rule would let the node open connections to admins' devices), PLATFORM-ADMIN a source and the group a destination. A drop rule, a rule that names the group only as a source, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as HOST:BREAKGLASS (another scope's group, not this site's) are not counted. A core or phone type that declares groups is refused too: it takes the founder peer's groups. The check reads the declaration, not the ACL the management API holds now: run the declared ACL after a change. The run is refused at its first phase, before the node changes. Nothing was changed."
+    what: "The type file declares the NetBird groups its node joins (`mesh_groups:`), and join-node phase 10 mints the node's key with exactly those. One of them is not a group this type may declare (BREAKGLASS, by the breakglass type only, ADR 1114; INFRA, by the obs type only, ADR 1275; FUSION, by the goat-processors type only, ADR 1275 2d; SIMPLE-BOUNDARY by the simple-boundary type only and TAP by the network-tap type only, ADR 1275 2a and 2b; PEERING-EDGE, by the federation-boundary type only, ADR 1219; never a person tier), or the site's taxonomy (ops/ansible/netbird_acl_taxonomy.yml) has no such group, so the declared ACL never made it, or no rule of the site's rule intents (ops/ansible/netbird_acl_matrix.yml) declares PLATFORM-ADMIN reaching it, `action: accept`, and either `protocol: all` with no port list (ADR 1114 §2: any port) or `protocol: tcp` with the port string \"22\" listed (SSH: not the ADR's wording but join-node's own minimum, what its later phases and a person need; a port written as a number is not counted, because the management API takes port strings), `bidirectional: false` stated (a rule that leaves it out is applied as bidirectional, and a bidirectional rule would let the node open connections to admins' devices), PLATFORM-ADMIN a source and the group a destination. A drop rule, a rule that names the group only as a source, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as HOST:BREAKGLASS (another scope's group, not this site's) are not counted. A core or phone type that declares groups is refused too: it takes the founder peer's groups. The check reads the declaration, not the ACL the management API holds now: run the declared ACL after a change. The run is refused at its first phase, before the node changes. Nothing was changed."
     causes:
       - "a goatlite, whose rendered taxonomy and ACL carry only INFRA, PLATFORM-ADMIN and DEVELOPER"
       - "a site whose taxonomy declares the group but whose rules never name it"
@@ -6569,6 +6569,21 @@ entries:
     exit: 2
     matches:
       - "GB-454: "
+
+  - code: GB-456
+    tool: goatbuilder
+    title: a federation-boundary machine is not placed in PEERING-EDGE alone by the membership declaration
+    what: "join-node phase 10 enrols a federation-boundary machine with a setup key that carries no group: PEERING-EDGE is placed by the site's membership declaration (exact: [<PREFIX>-PEERING-EDGE]), never minted (ADR 1219; ADR 1275 Decision 4). A peer in no group reaches nothing, so after enrolment the play waits (mesh_enroll_placement_wait_seconds, default 600 s) until the node's peer holds exactly the declared groups. It did not: the peer holds no group but All, or another group beside PEERING-EDGE, or the placement could not be read. The later phases reach the machine only through PEERING-EDGE (PLATFORM-ADMIN on tcp 22), so the run stops here."
+    causes:
+      - "the membership declaration does not name the node, or has not been applied since the node enrolled"
+      - "the node's peer was put in another group by hand"
+    fixes:
+      - "add the node to the declaration with exact: [<PREFIX>-PEERING-EDGE], apply it, then run phase 10 again"
+      - "remove any other group from the node's peer in the management API, then run phase 10 again"
+    read: docs/adr/1219-peering-edge-on-the-mesh-reaches-only-the-core-router.md
+    exit: 1
+    matches:
+      - "GB-456: "
   - code: GB-455
     tool: goatbuilder
     title: goatbuilder bundle cannot copy the site's images by digest without crane

@@ -7,6 +7,13 @@
 schema: goatbuilder-target/v1
 type: federation-boundary
 families: [small-computer, host-class]
+# Its NetBird group (ADR 1219; ADR 1275 Decision 4): PEERING-EDGE, alone, and
+# placed, never minted. join-node phase 10 enrols it with a key that carries
+# no group, then waits until the site's membership declaration
+# (exact: [<PREFIX>-PEERING-EDGE]) has placed it there, and refuses otherwise
+# (GB-456). Only PLATFORM-ADMIN reaches it, on tcp 22: that is how join-node
+# finishes it in phases 11 to 14.
+mesh_groups: [PEERING-EDGE]
 phases:
   - label: "federation boundary (the edge router of each peering)"
     skip: "goatbuilder federate configures this machine, one peering at a time, from an agreement both sides approve: nothing is installed here, and this machine peers with nobody until it has run"

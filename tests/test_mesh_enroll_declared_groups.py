@@ -249,5 +249,83 @@ class DeclaredGroups(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
 
 
+
+PLACED = "mesh-enroll | the node is placed in its declared groups by the membership declaration"
+
+
+class PlacedGroups(unittest.TestCase):
+    """A group the membership declaration places (ADR 1219: PEERING-EDGE) is
+    on no key: the key carries no group, then the play waits until the node's
+    peer holds exactly the declared groups, and refuses with GB-456 otherwise
+    (ADR 1275 Decision 4)."""
+
+    def setUp(self):
+        require_ansible_playbook(self)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_placed(self, placed, held, extra=None, rc=0):
+        """The block's checks, with the database's answers given."""
+        checks = [t for t in task(PLACED)["block"] if "ansible.builtin.command" not in t]
+        self.assertEqual(sum("ansible.builtin.assert" in t for t in checks), 3)
+        play = [{
+            "hosts": "localhost", "gather_facts": False, "become": False,
+            "vars": dict({"mesh_enroll_placed_group_names": placed, "mesh_enrolled_ip": "100.127.0.31",
+                          "_me_first_host": "mgmt-zagros-01", "_me_place_accounts": {"stdout_lines": ["acc_zagros"]},
+                          "_me_placed": {"rc": rc, "stdout_lines": held}}, **(extra or {})),
+            "tasks": checks,
+        }]
+        pb = self.dir / "placed.yml"
+        pb.write_text(yaml.safe_dump(play, sort_keys=False))
+        return subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(pb), "-e", "ansible_python_interpreter={{ ansible_playbook_python }}",
+                               "-e", "inventory_hostname=node-x"],
+                              capture_output=True, text=True, env=dict(os.environ, ANSIBLE_NOCOLOR="1"), cwd=self.dir, timeout=120)
+
+    def test_a_node_placed_in_exactly_its_group_passes(self):
+        r = self.run_placed(["ZAGROS-PEERING-EDGE"], ["ZAGROS-PEERING-EDGE"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_node_not_placed_or_placed_with_more_is_refused(self):
+        for held in ([], ["ZAGROS-INFRA"], ["ZAGROS-INFRA", "ZAGROS-PEERING-EDGE"]):
+            r = self.run_placed(["ZAGROS-PEERING-EDGE"], held)
+            self.assertNotEqual(r.returncode, 0, held)
+            self.assertIn("GB-456: node-x (100.127.0.31) is enrolled with no group", r.stdout, held)
+        r = self.run_placed(["ZAGROS-PEERING-EDGE"], ["ZAGROS-PEERING-EDGE"], rc=1)
+        self.assertNotEqual(r.returncode, 0, "a failed read is not a placement")
+
+    def test_placed_groups_are_given_alone(self):
+        for extra in ({"mesh_enroll_group_names": ["ZAGROS-PEERING-EDGE"]}, {"mesh_enroll_groups_from_peer": True}):
+            r = self.run_placed(["ZAGROS-PEERING-EDGE"], ["ZAGROS-PEERING-EDGE"], extra)
+            self.assertNotEqual(r.returncode, 0, extra)
+            self.assertIn("is given with", r.stdout, extra)
+
+    def test_the_wait_reads_the_node_by_its_mesh_address_and_the_key_carries_no_group(self):
+        b = task(PLACED)
+        self.assertEqual(b["when"], "(mesh_enroll_placed_group_names | default([]) | length) > 0")
+        wait = next(t for t in b["block"] if t["name"] == "mesh-enroll | wait until the membership declaration places the node")
+        self.assertIn("p.ip = '\"{{ mesh_enrolled_ip }}\"'", wait["ansible.builtin.command"]["argv"][-1])
+        self.assertIn("mesh_enroll_placement_wait_seconds", wait["retries"])
+        self.assertIs(wait["failed_when"], False)
+        # The mint: with placed groups alone, no --auto-groups.
+        mint = task(MINT)["ansible.builtin.command"]["argv"]
+        out = self.dir / "argv.json"
+        play = [{
+            "hosts": "localhost", "gather_facts": False, "become": False,
+            "vars": {"mesh_enroll_placed_group_names": ["ZAGROS-PEERING-EDGE"], "_me_accounts": {"stdout_lines": ["acc_zagros"]}},
+            "tasks": [{"ansible.builtin.copy": {"dest": str(out), "content": "{{ (" + mint.strip().removeprefix("{{").removesuffix("}}") + ") | to_json }}"}}],
+        }]
+        pb = self.dir / "mint.yml"
+        pb.write_text(yaml.safe_dump(play, sort_keys=False))
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(pb), "-e", "ansible_python_interpreter={{ ansible_playbook_python }}",
+                            "-e", "inventory_hostname=node-x"],
+                           capture_output=True, text=True, env=dict(os.environ, ANSIBLE_NOCOLOR="1"), cwd=self.dir, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        argv = json.loads(out.read_text())
+        self.assertIn("create-setup-key", argv)
+        self.assertNotIn("--auto-groups", argv)
+
 if __name__ == "__main__":
     unittest.main()

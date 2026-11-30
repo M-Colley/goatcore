@@ -34,6 +34,13 @@
 #                                 by name; the key carries exactly those, and a node
 #                                 already enrolled is refused unless its peer holds
 #                                 exactly those (All left out).
+#   mesh_enroll_placed_group_names  the groups the node's type declares that the
+#                                 membership declaration places, never a key
+#                                 (ADR 1219: PEERING-EDGE). The key carries no
+#                                 group; after enrolment the play waits until the
+#                                 node's peer holds exactly these (All left out),
+#                                 mesh_enroll_placement_wait_seconds (default
+#                                 600), and refuses otherwise (GB-456).
 #   mesh_enroll_groups_from_peer  true: the key carries the groups the minting
 #                                 host's own peer holds, read from that database
 #                                 (All left out), and the play refuses before any
@@ -488,6 +495,85 @@
     - name: mesh-enroll | the mesh IP this host holds
       ansible.builtin.set_fact:
         mesh_enrolled_ip: "{{ ((_me_after.stdout | from_json).netbirdIp).split('/') | first }}"
+
+    # A group the membership declaration places (ADR 1219: PEERING-EDGE) is on
+    # no key: the node enrolled above holds no group, so it reaches nothing,
+    # until the declaration is applied. Wait for that, then require exactly
+    # the declared groups (ADR 1275 Decision 4).
+    - name: mesh-enroll | the node is placed in its declared groups by the membership declaration
+      when: (mesh_enroll_placed_group_names | default([]) | length) > 0
+      block:
+        - name: mesh-enroll | the placed groups are well formed and given alone
+          ansible.builtin.assert:
+            that:
+              - not (mesh_enroll_groups_from_peer | default(false) | bool)
+              - (mesh_enroll_group_names | default([]) | length) == 0
+              - mesh_enroll_placed_group_names | reject('match', '^[A-Z][A-Z0-9-]*$') | list | length == 0
+              - mesh_enrolled_ip is match('^[0-9]{1,3}(\\.[0-9]{1,3}){3}$')
+            fail_msg: >-
+              mesh_enroll_placed_group_names ({{ mesh_enroll_placed_group_names }}) is given with
+              mesh_enroll_group_names or mesh_enroll_groups_from_peer, or names something that is
+              not a group name, or {{ inventory_hostname }} reports no mesh address.
+            quiet: true
+
+        - name: mesh-enroll | the NetBird account the node is placed in
+          ansible.builtin.command:
+            argv: [docker, exec, postgres-a, psql, -U, postgres, -d, netbird, -tAc, "SELECT id FROM accounts"]
+          delegate_to: "{{ _me_first_host }}"
+          register: _me_place_accounts
+          changed_when: false
+
+        - name: mesh-enroll | exactly one account to read the placement in
+          ansible.builtin.assert:
+            that:
+              - (_me_place_accounts.stdout_lines | select | list | length) == 1
+            fail_msg: >-
+              {{ _me_first_host }} holds {{ _me_place_accounts.stdout_lines | select | list | length }}
+              NetBird account(s); the node's placement is read in exactly one.
+            quiet: true
+
+        - name: mesh-enroll | wait until the membership declaration places the node
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - postgres-a
+              - psql
+              - -U
+              - postgres
+              - -d
+              - netbird
+              - -tAc
+              - >-
+                SELECT g.name FROM group_peers gp
+                JOIN peers p ON p.id = gp.peer_id
+                JOIN groups g ON g.id = gp.group_id
+                WHERE p.account_id = '{{ _me_place_accounts.stdout_lines | select | first | trim }}'
+                AND p.ip = '"{{ mesh_enrolled_ip }}"' AND g.name <> 'All'
+                ORDER BY g.name
+          delegate_to: "{{ _me_first_host }}"
+          register: _me_placed
+          changed_when: false
+          retries: "{{ ((mesh_enroll_placement_wait_seconds | default(600) | int) / 15) | round(0, 'ceil') | int }}"
+          delay: 15
+          until: (_me_placed.stdout_lines | select | map('trim') | list | sort) == (mesh_enroll_placed_group_names | sort)
+          failed_when: false
+
+        - name: mesh-enroll | the node holds exactly the placed groups
+          vars:
+            _held: "{{ _me_placed.stdout_lines | default([]) | select | map('trim') | list }}"
+          ansible.builtin.assert:
+            that:
+              - (_me_placed.rc | default(1)) == 0
+              - (_held | sort) == (mesh_enroll_placed_group_names | sort)
+            fail_msg: >-
+              GB-456: {{ inventory_hostname }} ({{ mesh_enrolled_ip }}) is enrolled with no group, and in
+              {{ mesh_enroll_placement_wait_seconds | default(600) }} s the membership declaration did not
+              place it in {{ mesh_enroll_placed_group_names | join(', ') }} alone: its peer holds
+              {{ _held | join(', ') if _held else 'no group but All' }}. A peer in no group reaches nothing,
+              so the later phases cannot reach it. Add the node to the declaration
+              (exact: [{{ mesh_enroll_placed_group_names | join(', ') }}]), apply it, then run phase 10 again.
+            quiet: true
 
 - name: mesh-enroll — report each host's mesh IP to the operator machine
   hosts: "{{ target | mandatory }}"
