@@ -721,14 +721,17 @@ impl Converge<'_> {
 /// - INFRA, the substrate tier, for the obs type only (ADR 1275: standup's
 ///   phase 12 already puts a founder site's obs hosts in it);
 /// - NETWORK-JUMP, the network-gear jump box's tier, for the network-jump type
-///   only (ADR 1280; ADR 1131 lets nothing reach it).
+///   only (ADR 1280; ADR 1131 lets nothing reach it);
+/// - FUSION, the gear class of a box that publishes derived data, for the
+///   goat-processors type only (ADR 1275 2d: the `goat` CLI's node classes
+///   name it for that function).
 ///
 /// No other type may declare any of them, an overlay's included. Each is held
 /// to the checks of `declared_group_problem`: the site's taxonomy has the
 /// group, and a one-way rule of its rule intents declares PLATFORM-ADMIN
 /// reaching it, or, for a group in UNREACHED_GROUPS, no rule reaches it at
 /// all. Never PLATFORM-ADMIN or another person tier.
-const DECLARABLE_GROUPS: &[(&str, &str)] = &[("BREAKGLASS", "breakglass"), ("INFRA", "obs"), ("NETWORK-JUMP", "network-jump")];
+const DECLARABLE_GROUPS: &[(&str, &str)] = &[("BREAKGLASS", "breakglass"), ("INFRA", "obs"), ("NETWORK-JUMP", "network-jump"), ("FUSION", "goat-processors")];
 
 /// The declarable groups nothing on the mesh may reach (ADR 1131 §2:
 /// "Reachable by Nothing"). Their machines are finished at a declared address
@@ -1895,7 +1898,7 @@ mod tests {
         // decision puts there (INFRA, obs: ADR 1275). An overlay's type takes
         // neither.
         let not = declared_group_problem(t.path(), "zagros", "breakglass", "INFRA").unwrap();
-        assert!(not.contains("INFRA is not a group a breakglass type may declare (only BREAKGLASS for breakglass only, INFRA for obs only, NETWORK-JUMP for network-jump only)"), "{not}");
+        assert!(not.contains("INFRA is not a group a breakglass type may declare (only BREAKGLASS for breakglass only, INFRA for obs only, NETWORK-JUMP for network-jump only, FUSION for goat-processors only)"), "{not}");
         assert!(declared_group_problem(t.path(), "zagros", "acme", "INFRA").is_some(), "an overlay's type");
         assert!(declared_group_problem(t.path(), "zagros", "breakglass", "PLATFORM-ADMIN").is_some());
         assert!(declared_group_problem(t.path(), "zagros", "obs", "PLATFORM-ADMIN").is_some());
@@ -1906,7 +1909,7 @@ mod tests {
         }
         assert!(declared_group_problem(t.path(), "zagros", "breakglass", "BREAKGLASS").is_none());
         let mut judged = 0;
-        for class in ["network-tap", "octo-pod", "goat-processors"] {
+        for class in ["network-tap", "octo-pod"] {
             let ph = match plan(t.path(), &opts("zagros-b", class, "zagros")) { Ok(ph) => ph, Err(_) => continue };
             judged += 1;
             assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer")), "{class}");
@@ -2004,6 +2007,41 @@ mod tests {
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("a founder site's obs node enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]") && !p10.cmd.contains("mesh_enroll_groups_from_peer"), "{}", p10.cmd);
+    }
+
+    /// A goat-processors node joins its account's FUSION group and no other
+    /// (ADR 1275 2d), where before it was refused at phase 10 (GB-430). The
+    /// same checks as for any declared group: the taxonomy has FUSION, and a
+    /// rule declares PLATFORM-ADMIN reaching it one way, at least on SSH,
+    /// which is how join-node finishes the node in phases 11 to 14. FUSION is
+    /// goat-processors' alone: obs, breakglass and an overlay's type may not
+    /// declare it.
+    #[test]
+    fn a_goat_processors_node_joins_fusion_and_no_other_group() {
+        let t = joiner_checkout();
+        let acl = t.path().join("ops/ansible");
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class goat-processors declares the NetBird groups FUSION") && ph[0].cmd.contains("the taxonomy of zagros has no FUSION group"), "{}", ph[0].cmd);
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: FUSION\n    - suffix: PLATFORM-ADMIN\n").unwrap();
+        let matrix = |rule: &str| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
+        // A rule whose ports leave out SSH is not the admin reaching the node.
+        matrix("{name: web, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"443\"], action: accept, bidirectional: false}");
+        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        assert!(ph[0].n == 1 && ph[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching FUSION"), "{}", ph[0].cmd);
+        matrix("{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}");
+        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
+        let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("goat-processors enrols");
+        assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-FUSION\"]}'"), "{}", p10.cmd);
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");
+        for other in ["obs", "breakglass", "core", "acme"] {
+            let not = declared_group_problem(t.path(), "zagros", other, "FUSION").unwrap();
+            assert!(not.contains(&format!("FUSION is not a group a {other} type may declare")), "{not}");
+        }
+        assert!(declared_group_problem(t.path(), "zagros", "goat-processors", "INFRA").is_some(), "never the substrate tier");
+        assert!(declared_group_problem(t.path(), "zagros", "goat-processors", "PLATFORM-ADMIN").is_some());
     }
 
     /// An obs machine at a joining site sits in its own group, not under the
