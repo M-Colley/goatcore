@@ -542,6 +542,15 @@ pub enum Cmd {
         /// Print every phase and command; run nothing.
         #[arg(long)]
         dry_run: bool,
+        /// How the steps run: sequential or max-speed. join-node's graph is a
+        /// chain of its phases until its edges are proved, so both run today's
+        /// order; the graph drawn before the first step says so.
+        #[arg(long, value_enum)]
+        mode: Option<standup::RunMode>,
+        /// The view of the run's graph drawn before its first step: main (a
+        /// run's default) or detailed (every step; --dry-run's default).
+        #[arg(long, value_enum)]
+        graph: Option<standup::GraphView>,
         /// Rebuild the node from its founder after a slot it needs was lost (a
         /// joiner site or a phone cut off past its slot cap): eight steps,
         /// journaled, resumed where one refused. Rows only the node holds are
@@ -1936,8 +1945,9 @@ fn main() {
             }
             None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, graph: standup::GraphView::Main, check: false }, *services),
         },
-        Cmd::JoinNode { env, site, node, class, address, pass_var, via, from, to, dry_run, reseed, slots, peer, accept, ack } => {
-            let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run };
+        Cmd::JoinNode { env, site, node, class, address, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
+            let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
+            let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph };
             if !peer.is_empty() && !*slots && !*reseed {
                 Err(goat_errors::coded("GB-247", "--peer names a site whose side of the slots --slots or --reseed reads; give it with one of them").into())
             } else if accept.is_some() && !*reseed {

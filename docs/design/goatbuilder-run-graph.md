@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b). Not built: the drawing in the scripts avenue, the graph as one structured `--progress json` event (the drawing is rows named `graph`), the overlap check over commands, the `writes:` declarations, the scheduler, `join-node` and `teardown` |
+| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b).; `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step). Not built: the drawing in the scripts avenue, the graph as one structured `--progress json` event (the drawing is rows named `graph`), the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, several machines in one `join-node` run, and `teardown` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -225,6 +225,43 @@ pull request:
   new output, drawing included, and it names the options once.
 - The gym modules under `ops/gym/` that run those commands.
 - `--help` for every verb that takes the options.
+
+## Machine-type builds (item 10 of #1569)
+
+**Plain.** A machine build (`join-node`, every type) runs on the same graph
+schema as a stand-up. It starts as a chain of its phases, and gains overlap one
+proved edge at a time.
+
+**Detail.**
+
+- `ops/goatbuilder/join-node-dag.yaml` (`verb: join-node`) has one node per
+  phase, each needing the one before; a node with an empty label is every step
+  of its phase. `standup-dag.py --check` holds it to the schema (phases 1 to 15;
+  the phase-12 wave rule is the stand-up's alone). Built.
+- `join-node --mode sequential|max-speed` and `--graph main|detailed` take the
+  stand-up's spelling; the drawing says the graph is a chain and maximum speed
+  runs the order sequential does. Built.
+- Per type, each phase declares what it writes, and each chain edge that is not a
+  real dependency is removed in its own change, proved in the VM type harness
+  (`ops/e2e/vm/types/`) in both modes: core and obs first, then federation
+  boundary, simple boundary, goat-processors and the small-computer types. Not
+  built; after the freeze. The first is phase 13 of the obs type, whose three
+  plays (the baseline and disk encryption, the utility leg, the monitoring
+  stack) run one after another today: which may run side by side, by each one's
+  `writes:`; what each spends on package and image downloads, which the bundle
+  removes; and a time budget for each.
+- A type's services in phase 13 run side by side where each declares
+  `writes:`; the type file's `services:` list is the source. Not built; after the
+  freeze.
+- Several machines of a site in one `join-node` run, each a leg, built
+  concurrently in maximum-speed mode, with the steps that write shared things
+  declared so they never overlap: the mesh account, the founder's replication
+  set and the site's inventory files. Sequential builds one machine at a time.
+  Proved in the VM harness with two joiners in both modes. Not built; it is the
+  next change after the chain, before the freeze.
+- `goatbuilder image`'s numbered steps are declared in the same schema as a
+  chain: its steps a person makes and its reboots keep it sequential, and it
+  gains the drawing and the output levels. Not built.
 
 ## Order of work
 

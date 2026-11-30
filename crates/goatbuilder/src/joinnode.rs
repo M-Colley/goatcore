@@ -87,6 +87,12 @@ pub struct Options<'a> {
     pub from: u32,
     pub to: u32,
     pub dry_run: bool,
+    /// Maximum-speed mode (`--mode max-speed`). join-node's graph
+    /// (ops/goatbuilder/join-node-dag.yaml) is a chain until its edges are
+    /// proved (item 10 of #1569), so both modes run today's order.
+    pub parallel: bool,
+    /// The view of the run's graph drawn before its first step.
+    pub graph: crate::standup::GraphView,
     /// Who accepts the risk of a listed service whose rollout is not cleanly
     /// reversible (ADR 1211): its deploy takes it, and its ledger row records it.
     pub ack: &'a str,
@@ -1227,6 +1233,54 @@ pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
     execute(repo, o)
 }
 
+/// The run's graph as plain ASCII, drawn before its first step
+/// (docs/design/goatbuilder-run-graph.md): join-node's graph
+/// (ops/goatbuilder/join-node-dag.yaml) is a chain of its phases until its
+/// edges are proved, so both modes draw the same order. The main stages are one
+/// line per phase in maximum speed and one line of phases in sequential; the
+/// detailed view is every step.
+fn draw(phases: &[Phase], o: &Options) -> Vec<String> {
+    use crate::standup::{graph_label, graph_wrap, GraphView, GRAPH_WIDTH};
+    let mode = if o.parallel { "max-speed" } else { "sequential" };
+    let view = match o.graph {
+        GraphView::Main => "main stages",
+        GraphView::Detailed => "detailed",
+    };
+    let steps: Vec<&Phase> = phases.iter().filter(|p| p.n >= o.from && p.n <= o.to).collect();
+    let mut out = vec![format!("graph: join-node {}, mode {mode}, {view}", o.node)];
+    if o.parallel {
+        out.push("  (a chain: max-speed runs the order sequential does)".to_string());
+    }
+    let mut by: Vec<(u32, Vec<&Phase>)> = Vec::new();
+    for p in &steps {
+        match by.last_mut() {
+            Some((n, v)) if *n == p.n => v.push(p),
+            _ => by.push((p.n, vec![p])),
+        }
+    }
+    match (o.graph, o.parallel) {
+        (GraphView::Main, false) => {
+            let parts: Vec<String> = by.iter().map(|(n, _)| n.to_string()).collect();
+            out.extend(graph_wrap(" ", 1, &parts, " > "));
+        }
+        (GraphView::Main, true) => {
+            for (n, v) in &by {
+                let count = if v.len() > 1 { format!(" ({} steps)", v.len()) } else { String::new() };
+                let head = format!(" {n:>2}  ");
+                let room = GRAPH_WIDTH - head.chars().count() - count.chars().count();
+                out.push(format!("{head}{}{count}", graph_label(&v[0].label, room)));
+            }
+        }
+        (GraphView::Detailed, _) => {
+            for p in &steps {
+                let head = format!(" {:>2}  ", p.n);
+                out.push(format!("{head}{}", graph_label(&p.label, GRAPH_WIDTH - head.chars().count())));
+            }
+        }
+    }
+    out
+}
+
 /// `join-node ... --reseed`: the node, already joined, seeded again from its
 /// founder (crate::reseed). Only a node that replicates has a slot to lose.
 pub fn reseed(repo: &Path, o: &Options) -> Result<Report> {
@@ -1552,6 +1606,7 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if o.dry_run {
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
     }
+    checks.extend(draw(&phases, o).into_iter().map(|l| row("graph", l)));
     let mut exit = EXIT_OK;
     // Each executed step is a row in <state_dir>/join-node-<site>-<node>-timings.tsv,
     // with standup's columns, and the summary gets standup's timing line.
@@ -1719,7 +1774,7 @@ mod tests {
     }
 
     fn opts<'a>(site: &'a str, class: &'a str, env: &'a str) -> Options<'a> {
-        Options { ack: "", env, site, node: "node-x", class, address: None, pass_var: None, via: "mesh", from: 0, to: 99, dry_run: true }
+        Options { ack: "", env, site, node: "node-x", class, address: None, pass_var: None, via: "mesh", from: 0, to: 99, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main }
     }
 
     /// Phases 3 and 7 run before the node enrols, so they pass the config
@@ -2241,7 +2296,7 @@ mod tests {
         let mut ran = 0;
         for (class, vias) in [("core", &["mesh", "door"][..]), ("obs", &["mesh", "door"]), ("phone", &["usb"])] {
             for via in vias.iter().copied() {
-                let o = Options { ack: "", env: "zagros", site: "zagros-b", node: "node-x", class, address: (via != "usb").then_some("192.0.2.30"), pass_var: None, via, from: 1, to: 15, dry_run: true };
+                let o = Options { ack: "", env: "zagros", site: "zagros-b", node: "node-x", class, address: (via != "usb").then_some("192.0.2.30"), pass_var: None, via, from: 1, to: 15, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main };
                 for ph in plan(&repo, &o).unwrap().into_iter().filter(|p| p.kind != "MANUAL") {
                     let out = Command::new("bash")
                         .args(["-c", &ph.cmd])
@@ -3336,13 +3391,28 @@ mod tests {
     /// `--via door` gives every play the base inventory and the door override,
     /// never the mesh override too, and the plan opens with the door step.
     #[test]
+    fn join_node_draws_its_chain_in_each_mode() {
+        use crate::standup::GraphView;
+        let ph = |n: u32, label: &str| Phase { n, kind: "A", label: label.into(), cmd: "true".into(), writes: Vec::new() };
+        let phases = vec![ph(1, "the node answers"), ph(2, "seed the SSH key"), ph(2, "the key works"), ph(13, "the type's plays")];
+        let o = |parallel: bool, graph: GraphView| Options { parallel, graph, ..opts("zagros", "core", "zagros") };
+        assert_eq!(draw(&phases, &o(false, GraphView::Main)), ["graph: join-node node-x, mode sequential, main stages", " 1 > 2 > 13"]);
+        assert_eq!(
+            draw(&phases, &o(true, GraphView::Main)),
+            ["graph: join-node node-x, mode max-speed, main stages", "  (a chain: max-speed runs the order sequential does)", "  1  the node answers", "  2  seed the SSH key (2 steps)", " 13  the type's plays"]
+        );
+        assert_eq!(draw(&phases, &o(false, GraphView::Detailed)).len(), 5);
+    }
+
+    #[test]
     fn via_door_uses_the_door_inventory_and_opens_the_door_first() {
         let t = joiner_checkout();
         let o = Options { via: "door", ..opts("zagros-b", "core", "zagros") };
         let r = execute(t.path(), &o).unwrap();
-        // After the banner and the local probes that read the run's inputs, the
-        // door is the first step: before any phase reaches a host.
-        let first = r.checks.iter().position(|c| c.name != "banner" && c.name != "probe-ran").unwrap();
+        // After the banner, the local probes that read the run's inputs and the
+        // drawing of the run's graph, the door is the first step: before any
+        // phase reaches a host.
+        let first = r.checks.iter().position(|c| c.name != "banner" && c.name != "probe-ran" && c.name != "graph").unwrap();
         assert_eq!(r.checks[first].name, "door", "{:?}", r.checks.iter().map(|c| &c.name).collect::<Vec<_>>());
         assert!(r.checks[first].detail.contains("open the env door to zagros"), "{}", r.checks[first].detail);
         assert!(r.checks[first + 1].detail.ends_with("/ops/scripts/door-open.sh' zagros"), "{}", r.checks[first + 1].detail);

@@ -158,3 +158,27 @@ fn the_tag_and_row_readers_read_what_a_plan_prints() {
         ]
     );
 }
+
+/// join-node's graph (ops/goatbuilder/join-node-dag.yaml) has a node for every
+/// phase of every recorded join-node plan, and starts as a chain.
+#[test]
+fn every_recorded_join_node_phase_is_a_node_of_its_graph() {
+    let text = std::fs::read_to_string(repo().join("ops/goatbuilder/join-node-dag.yaml")).unwrap();
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    let phases: Vec<u64> = doc["steps"].as_sequence().unwrap().iter().map(|s| s["phase"].as_u64().unwrap()).collect();
+    let golden = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/target-type-plans.golden.json")).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&golden).unwrap();
+    let mut seen = 0;
+    for (k, v) in doc.as_object().unwrap() {
+        if !k.starts_with("join-node") {
+            continue;
+        }
+        for r in v.as_array().cloned().unwrap_or_default() {
+            let Some(d) = r["detail"].as_str().and_then(|d| d.strip_prefix("=== Phase ")) else { continue };
+            let Some(n) = d.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()) else { continue };
+            seen += 1;
+            assert!(phases.contains(&n), "{k}: phase {n} has no node");
+        }
+    }
+    assert!(seen > 100, "{seen} join-node steps read");
+}

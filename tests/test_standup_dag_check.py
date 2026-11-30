@@ -44,6 +44,14 @@ class Check(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ok (", r.stdout)
 
+    def test_join_nodes_graph_is_a_chain_of_its_15_phases(self):
+        f = ROOT / "ops/goatbuilder/join-node-dag.yaml"
+        r = subprocess.run(["python3", str(TOOL), "--check", str(f)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        steps = yaml.safe_load(f.read_text())["steps"]
+        self.assertEqual([s["phase"] for s in steps], list(range(1, 16)))
+        self.assertEqual([s["needs"] for s in steps], [[]] + [[f"phase-{n}"] for n in range(1, 15)])
+
     def test_every_phase_has_nodes(self):
         self.assertEqual({s["phase"] for s in graph()}, set(range(1, 15)))
 
@@ -64,8 +72,8 @@ class Check(unittest.TestCase):
 
     def test_no_phase(self):
         def f(by, _):
-            by["secrets"]["phase"] = 15
-        self.refused(changed(f), "secrets has no phase from 1 to 14")
+            by["secrets"]["phase"] = 16
+        self.refused(changed(f), "secrets has no phase from 1 to 15")
 
     def test_a_leg_with_no_join_after_its_phase(self):
         def f(by, _):

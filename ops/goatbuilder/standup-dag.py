@@ -31,12 +31,17 @@ def load(path=DAG):
     return doc.get("steps") or []
 
 
+def verb_of(path):
+    """The verb a graph file is for: standup (the default) or join-node."""
+    return (yaml.safe_load(Path(path).read_text()) or {}).get("verb", "standup")
+
+
 def wave_steps(steps):
     """Phase 12's steps that run in waves: not a leg, not pinned serial."""
     return [s for s in steps if s.get("phase") == 12 and not s.get("leg") and not s.get("serial")]
 
 
-def check(steps):
+def check(steps, waves=True):
     ids = [s["id"] for s in steps]
     errs = []
     if len(ids) != len(set(ids)):
@@ -49,8 +54,8 @@ def check(steps):
         if not s.get("why"):
             errs.append(f"{s['id']} has no why: every edge cites the dependency it encodes")
         ph = s.get("phase")
-        if not isinstance(ph, int) or not 1 <= ph <= 14:
-            errs.append(f"{s['id']} has no phase from 1 to 14")
+        if not isinstance(ph, int) or not 1 <= ph <= 15:
+            errs.append(f"{s['id']} has no phase from 1 to 15 (standup has 14, join-node 15)")
         leg = s.get("leg")
         if leg is not None:
             if leg not in LEGS:
@@ -63,8 +68,8 @@ def check(steps):
         for w in s.get("writes") or []:
             if not str(w).startswith(WRITES) or str(w).endswith(":"):
                 errs.append(f"{s['id']} writes {w!r}, not a token of the kinds {', '.join(WRITES)}")
-    wave = {s["id"] for s in wave_steps(steps)}
-    for s in wave_steps(steps):
+    wave = {s["id"] for s in wave_steps(steps)} if waves else set()
+    for s in (wave_steps(steps) if waves else []):
         for n in s.get("needs") or []:
             if n in known and n not in wave:
                 errs.append(f"{s['id']} is a phase-12 wave step and needs {n}, which is not one")
@@ -87,8 +92,9 @@ def q(s):
 def main(argv):
     if "--check" in argv:
         rest = argv[argv.index("--check") + 1:]
-        steps = load(rest[0] if rest else DAG)
-        errs = check(steps)
+        path = rest[0] if rest else DAG
+        steps = load(path)
+        errs = check(steps, waves=verb_of(path) == "standup")
         for e in errs:
             print(f"standup-dag: {e}", file=sys.stderr)
         print(f"standup-dag: {'ok' if not errs else 'FAIL'} ({len(steps)} steps)")

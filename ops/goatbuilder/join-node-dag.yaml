@@ -1,0 +1,86 @@
+# join-node-dag.yaml — join-node's graph: one node per phase, for both
+# avenues of a machine build (docs/design/goatbuilder-run-graph.md).
+#
+# It starts as a chain: every phase needs the one before, so `--mode sequential`
+# and `--mode max-speed` run today's order. Each edge that is not a real
+# dependency is removed in its own change, with its proof in the VM type
+# harness (ops/e2e/vm/types/) in both modes (item 10 of #1569). A node with an
+# empty label is every step of its phase. The shape is
+# `ops/goatbuilder/standup-dag.py --check ops/goatbuilder/join-node-dag.yaml`'s.
+verb: join-node
+steps:
+  - id: phase-1
+    phase: 1
+    label: ""
+    needs: []
+    why: "the first phase"
+  - id: phase-2
+    phase: 2
+    label: ""
+    needs: [phase-1]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-3
+    phase: 3
+    label: ""
+    needs: [phase-2]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-4
+    phase: 4
+    label: ""
+    needs: [phase-3]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-5
+    phase: 5
+    label: ""
+    needs: [phase-4]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-6
+    phase: 6
+    label: ""
+    needs: [phase-5]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-7
+    phase: 7
+    label: ""
+    needs: [phase-6]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-8
+    phase: 8
+    label: ""
+    needs: [phase-7]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-9
+    phase: 9
+    label: ""
+    needs: [phase-8]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-10
+    phase: 10
+    label: ""
+    needs: [phase-9]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-11
+    phase: 11
+    label: ""
+    needs: [phase-10]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-12
+    phase: 12
+    label: ""
+    needs: [phase-11]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-13
+    phase: 13
+    label: ""
+    needs: [phase-12]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-14
+    phase: 14
+    label: ""
+    needs: [phase-13]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"
+  - id: phase-15
+    phase: 15
+    label: ""
+    needs: [phase-14]
+    why: "today's order, carried over: the edge is not yet proved removable (item 10 of #1569)"

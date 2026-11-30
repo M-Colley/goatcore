@@ -31,6 +31,101 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, founder site] site-bootstrap on the node (intra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the node answers over SSH at --address (its SSH server is reached; the login is proven by phase 2, which seeds the key) — on the site LAN, not a USB bridge address ==="
@@ -476,6 +571,116 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class obs (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: baseline + LUKS (own nodes o..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: utility (Forgejo, the pub/su..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -950,6 +1155,106 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class breakglass (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [breakglass] break-glass node (ADR 1114 - the way in w..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class breakglass: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -1415,6 +1720,111 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump is reached after enrolment at the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class network-jump (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  preflight passes with no TBD_, and the node is still d..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -1892,6 +2302,231 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the site's secrets: the values every site shares (news..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] replication is declared on both sides: ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 1 - bootstrap without Spock, the s..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the service deploys the seed needs (kra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 2 - seed-from-peer: data-only copy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed is still current: every seed t..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 3 - bootstrap with Spock: netbird ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the joiner's Spock wiring again, now th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed reached the wire: once the sub..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] token + dual-path proxy on the joi..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] token + dual-path proxy on the fou..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] each node's federation router and ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the joiner's tunnel to every zagro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] zagros's relays: the zagros-b back..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] proven from both nodes: transport ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] mint the site's leaves from ops/enrollm..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the site's own Zenoh router (zenoh-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] not deployed: the end-state model ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [site services] the site services the site's group_var..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [switched services] the host services the site's group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] the founder's management API token (ZAGROS_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] a replica of the goatnet's zone (zagros.exa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, single-host] Prometheus, Alertmanager and the ob..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -2667,6 +3302,116 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class obs (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: baseline + LUKS (own nodes o..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, joiner] utility leg (Forgejo, the pub/sub state-..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class obs: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -3164,6 +3909,106 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class breakglass (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [breakglass] break-glass node (ADR 1114 - the way in w..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class breakglass: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -3654,6 +4499,111 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump is reached after enrolment at the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class network-jump (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  preflight passes with no TBD_, and the node is still d..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -4156,6 +5106,206 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the site's secrets: the values every site shares (news..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] replication is declared on both sides: ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 1 - bootstrap without Spock, the s..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the service deploys the seed needs (kra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 2 - seed-from-peer: data-only copy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed is still current: every seed t..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 3 - bootstrap with Spock: netbird ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the joiner's Spock wiring again, now th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed reached the wire: once the sub..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] declared off at zagros-c (signal_f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] mint the site's leaves from ops/enrollm..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the site's own Zenoh router (zenoh-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [front door] the site's public certificate and routes ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] not deployed: the end-state model ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [site services] the site services the site's group_var..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [switched services] the host services the site's group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] the founder's management API token (ZAGROS_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] a replica of the goatnet's zone (zagros.exa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -4881,6 +6031,116 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_C_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class obs (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: baseline + LUKS (own nodes o..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, joiner] utility leg (Forgejo, the pub/sub state-..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class obs: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -5378,6 +6638,106 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_C_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class breakglass (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [breakglass] break-glass node (ADR 1114 - the way in w..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class breakglass: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -5868,6 +7228,111 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_C_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump is reached after enrolment at the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class network-jump (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  preflight passes with no TBD_, and the node is still d..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -6367,6 +7832,101 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, founder site] site-bootstrap on the node (intra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "door",
       "ok": true,
       "detail": "=== Before phase 1: open the env door to zagros — every play below goes through it (mgmt-hosts.ini + doors-groupvars.ini, never the mesh inventory too) ==="
@@ -6822,6 +8382,116 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class obs (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: baseline + LUKS (own nodes o..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: utility (Forgejo, the pub/su..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "door",
@@ -7306,6 +8976,106 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class breakglass (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [breakglass] break-glass node (ADR 1114 - the way in w..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "door",
       "ok": true,
       "detail": "=== Before phase 1: open the env door to zagros — every play below goes through it (mgmt-hosts.ini + doors-groupvars.ini, never the mesh inventory too) ==="
@@ -7781,6 +9551,111 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class network-jump is reached after enrolment at the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class network-jump (GB-431)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  preflight passes with no TBD_, and the node is still d..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "door",
@@ -8263,6 +10138,236 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  prepare the phone's Linux VM: Debian's kernel with the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  the VM's integrity checks: Debian's kernel booted, nam..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the site's secrets: the values every site shares (news..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] replication is declared on both sides: ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 1 - bootstrap without Spock, the s..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the service deploys the seed needs (kra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 2 - seed-from-peer: data-only copy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed is still current: every seed t..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 3 - bootstrap with Spock: netbird ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the joiner's Spock wiring again, now th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed reached the wire: once the sub..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] token + dual-path proxy on the joi..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] token + dual-path proxy on the fou..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] each node's federation router and ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the joiner's tunnel to every zagro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] zagros's relays: the zagros-b back..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] proven from both nodes: transport ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] mint the site's leaves from ops/enrollm..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the site's own Zenoh router (zenoh-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] not deployed: the end-state model ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [site services] the site services the site's group_var..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [switched services] the host services the site's group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] the founder's management API token (ZAGROS_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] a replica of the goatnet's zone (zagros.exa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, single-host] Prometheus, Alertmanager and the ob..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "usb",
@@ -9057,6 +11162,106 @@
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class simple-boundary: its enrolment's NetBird group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class simple-boundary (G..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [simple-boundary] simple boundary (ADR 1253: the sende..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-430) ==="
@@ -9507,6 +11712,106 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class simple-boundary: its enrolment's NetBird group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class simple-boundary (G..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [simple-boundary] simple boundary (ADR 1253: the sende..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -9989,6 +12294,216 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ALPHA_NB_API_TOKEN"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the node answers over SSH at --address (its SSH server..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  seed the SSH key (key auth + NOPASSWD sudo; password f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the site's secrets: the values every site shares (news..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] replication is declared on both sides: ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 1 - bootstrap without Spock, the s..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the service deploys the seed needs (kra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 2 - seed-from-peer: data-only copy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed is still current: every seed t..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 3 - bootstrap with Spock: netbird ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the founder-side mirror on alpha_hosts,..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the joiner's Spock wiring again, now th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed reached the wire: once the sub..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] declared off at gamma (signal_fede..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] mint the site's leaves from ops/enrollm..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the site's own Zenoh router (zenoh-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [front door] the site's LAN TLS routes (lan-traefik-ro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] fabric-health (fabric-health-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] mesh-health (mesh-health-deploy.ym..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [site services] the site services the site's group_var..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [switched services] the host services the site's group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] the founder's management API token (ALPHA_N..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] a replica of the goatnet's zone (zagros.exa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, single-host] not deployed: gamma has no obs host..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "phase",
@@ -10762,6 +13277,221 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ALPHA_NB_API_TOKEN"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  prepare the phone's Linux VM: Debian's kernel with the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  the VM's integrity checks: Debian's kernel booted, nam..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the site's secrets: the values every site shares (news..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: a single-use, one-hour setup key minte..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (group_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] replication is declared on both sides: ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 1 - bootstrap without Spock, the s..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the service deploys the seed needs (kra..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 2 - seed-from-peer: data-only copy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed is still current: every seed t..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] pass 3 - bootstrap with Spock: netbird ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the founder-side mirror on alpha_hosts,..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the joiner's Spock wiring again, now th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the seed reached the wire: once the sub..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [signal federation] declared off at delta (signal_fede..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] mint the site's leaves from ops/enrollm..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the site's own Zenoh router (zenoh-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [front door] the site's LAN TLS routes (lan-traefik-ro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] fabric-health (fabric-health-deplo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [health publishers] mesh-health (mesh-health-deploy.ym..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [site services] the site services the site's group_var..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [switched services] the host services the site's group..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] the founder's management API token (ALPHA_N..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [mesh DNS] a replica of the goatnet's zone (zagros.exa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [obs, single-host] not deployed: delta has no obs host..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
       "name": "usb",

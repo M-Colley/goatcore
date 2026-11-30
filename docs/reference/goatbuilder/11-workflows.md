@@ -114,6 +114,8 @@ goatbuilder join-node <goatnet> --site <site> --node <name> --class obs --dry-ru
 goatbuilder join-node <goatnet> --site <site> --node <name> --class obs --address <LAN address> --yes
 ```
 
+`join-node` takes `--mode` and `--graph` as `standup` does. Its graph is a chain of its phases until each edge is proved removable, so both modes run the same order today, and its drawing says so.
+
 An obs node needs `obs_scrape_targets` first, in `ops/ansible/group_vars/<site>_obs_hosts/vars.yml`: one entry per core host and exporter. Without it the dry run is refused before any phase (GB-414).
 
 The guided version is tutor lesson 12 and

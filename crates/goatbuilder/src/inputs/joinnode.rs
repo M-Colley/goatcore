@@ -444,7 +444,7 @@ mod tests {
             via: "mesh",
             from: 1,
             to: 15,
-            dry_run: true,
+            parallel: false, graph: crate::standup::GraphView::Main, dry_run: true,
         };
         let src = |text: &str| {
             std::fs::write(&cfg, text).unwrap();
@@ -492,7 +492,7 @@ mod tests {
                         via,
                         from: 1,
                         to: 15,
-                        dry_run: true,
+                        parallel: false, graph: crate::standup::GraphView::Main, dry_run: true,
                     };
                     let inputs = inputs(&repo, &o, &env);
                     let mut missing = Vec::new();
@@ -536,7 +536,7 @@ mod tests {
             via: "mesh",
             from: 1,
             to: 15,
-            dry_run: true,
+            parallel: false, graph: crate::standup::GraphView::Main, dry_run: true,
         };
         let inputs = inputs(&repo, &o, &env);
         let render = |n: &str| {

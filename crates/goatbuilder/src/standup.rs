@@ -1202,10 +1202,10 @@ fn sequential(events: Vec<Event>) -> Vec<Event> {
 
 /// The widest line the drawing prints: with the row name before it, a line
 /// stays inside the output standard's 80 columns.
-const GRAPH_WIDTH: usize = 62;
+pub(crate) const GRAPH_WIDTH: usize = 62;
 
 /// A label as the drawing prints it: ASCII dashes, cut to `max` characters.
-fn graph_label(label: &str, max: usize) -> String {
+pub(crate) fn graph_label(label: &str, max: usize) -> String {
     let l = label.replace(['\u{2014}', '\u{2013}'], "-").replace('\u{2225}', "||");
     if l.chars().count() <= max {
         l
@@ -1215,7 +1215,7 @@ fn graph_label(label: &str, max: usize) -> String {
 }
 
 /// A list of names, " > " or " | " between them, wrapped at the page width.
-fn graph_wrap(first: &str, rest_indent: usize, parts: &[String], sep: &str) -> Vec<String> {
+pub(crate) fn graph_wrap(first: &str, rest_indent: usize, parts: &[String], sep: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = first.to_string();
     for (i, p) in parts.iter().enumerate() {
