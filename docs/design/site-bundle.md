@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed.** No code reads or builds a site bundle yet. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) (Accepted, not built). [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) (Accepted, not built) changes how a bundle is trusted |
+| Status | **Built in part.** Built: `goatbuilder bundle <env> --site <site>` copies every image the site's pins name into one OCI image layout by digest, with crane, refuses a copy that changes a digest, and writes `manifest.json` (build order step 2, the images; GB-455 without crane). Not built: the package mirror and the binaries (step 2's rest), and steps 3 to 7. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) and its checking in [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) |
 | Tracks | [issue 1565](https://github.com/USAREUR-AF/goatcore/issues/1565) (what is wanted) · [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) (build order, item 3) |
 | Reads with | [cold-start-designs-reconciled.md](cold-start-designs-reconciled.md) (the earlier mechanisms this folds in) · [goatbuilder-speed.md](goatbuilder-speed.md) (the time budget) · [bootstrap-bundle.md](bootstrap-bundle.md) (the first content list) · [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) (row C1, group D "Zero-SaaS standup, measured") |
 
@@ -167,7 +167,7 @@ Each step is one pull request with a test that fails without it.
 | Order | Step | Test |
 |---|---|---|
 | 1 | Every role's packages in one declared variable; every downloaded binary with a checksum | the no-network role test (section 4), and a check that every `get_url` carries a checksum |
-| 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
+| 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest (images and manifest built: `crates/goatbuilder/src/bundle.rs`, `tests/bundle_images.rs`) | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
 | 3 | `standup --bundle`: the pre-pull loads from it, the package source, the binaries, and the result's list of fetched items | a stand-up rehearsal with a bundle missing one image names that image as fetched |
 | 4 | `standup --offline --bundle` refuses an incomplete bundle before phase 1 | a bundle with one image removed is refused, naming it, with no host touched |
 | 5 | `join-node --bundle` | as step 3, for one joined host |

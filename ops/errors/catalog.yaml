@@ -6569,3 +6569,16 @@ entries:
     exit: 2
     matches:
       - "GB-454: "
+  - code: GB-455
+    tool: goatbuilder
+    title: goatbuilder bundle cannot copy the site's images by digest without crane
+    what: "goatbuilder bundle copies every image the site's pins name into one OCI image layout, each by its pinned digest, with crane, so the digest in the bundle is the digest the pin names. crane is not on PATH, so nothing was written."
+    causes:
+      - "crane (go-containerregistry) is not installed on this machine"
+      - "crane is installed outside the PATH this command runs with"
+    fixes:
+      - "install crane, then run goatbuilder bundle again"
+    read: docs/design/site-bundle.md
+    exit: 1
+    matches:
+      - "GB-455: "

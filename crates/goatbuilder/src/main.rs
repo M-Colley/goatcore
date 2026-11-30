@@ -16,6 +16,7 @@ mod ansible_yaml;
 mod argv_secrets;
 mod assay;
 mod awake;
+mod bundle;
 mod complete;
 mod config;
 mod controller;
@@ -582,6 +583,27 @@ pub enum Cmd {
         /// for such a service and refuses before its first phase without it.
         #[arg(long, value_name = "NAME", default_value = "", value_parser = parse_ack)]
         ack: String,
+    },
+    /// Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image
+    /// the site's pins name, copied by digest with crane into one OCI layout, and
+    /// a manifest of every item, for a stand-up that downloads nothing. The
+    /// package mirror and the binaries are not in it yet.
+    Bundle {
+        /// The environment (goatnet).
+        env: String,
+        /// The site the bundle is for.
+        #[arg(long)]
+        site: String,
+        /// The architecture of the site's machines.
+        #[arg(long, default_value = "amd64")]
+        arch: String,
+        /// Where to write the bundle (default: the state directory,
+        /// site-bundle-<env>-<site>-<arch>).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Print what would be copied; write nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown
     /// into ops/goatbuilder/goatbuilder.yaml with the same values, the generated
@@ -1408,6 +1430,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Assay { .. } => "assay",
         Cmd::JoinNode { .. } => "join-node",
         Cmd::Grow { .. } => "grow",
+        Cmd::Bundle { .. } => "bundle",
         Cmd::Explain { .. } => "explain",
         _ => "this verb",
     }
@@ -1966,6 +1989,7 @@ fn main() {
                 joinnode::join_node(&repo, &o)
             }
         }
+        Cmd::Bundle { env, site, arch, out, dry_run } => bundle::bundle(&repo, &bundle::Options { env, site, arch, out: out.as_deref(), dry_run: *dry_run }),
         Cmd::Grow { dry_run } => {
             if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 Err(goat_errors::coded("GB-008", "grow is a mutation: pass --yes without a terminal (C10)").into())
