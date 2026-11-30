@@ -53,3 +53,8 @@ lan_coredns_host_zone_route_enabled: false
 lan_coredns_hosts_file: /etc/hosts
 # Where the earlier resolver route lived; every run removes it.
 lan_coredns_resolved_dropin_dir: /etc/systemd/resolved.conf.d
+
+# What the role installs: dig, for its smoke test (Ubuntu's cloud image ships it;
+# Debian's, a phone node's, does not).
+lan_coredns_packages:
+  - bind9-dnsutils

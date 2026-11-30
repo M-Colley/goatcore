@@ -115,6 +115,7 @@ that removes it. Rows marked "every class" are not about phones.
 | 7 | The site's config repeated, in comments and by absence, that the node has no LAN address, no public ingress, no disk encryption of its own and 4 GB of memory | phone | a machine class `phone` that carries those declarations. Built on the fixture: `ops/ansible/group_vars/class_phone.yml`, checked by the config preflight with `--class phone`. Unmeasured on hardware | H5 |
 | 8 | Docker's apt repository was written for Ubuntu; the minimal Debian image has no `cron` | every Debian host | the repository follows the distribution (merged); every role that writes a crontab entry installs `cron` first (built) | H6 |
 | 9 | Postgres memory and several container limits could not be set for the host | every small host | variables with the present values as defaults (built) | H6 |
+| 10 | Debian's cloud image has no `dig`, which the mesh-coredns and lan-coredns smoke tests run: phase 13 stopped on "No such file or directory: b'dig'" (found by gate row J2's Debian stand-in in CI) | every Debian host | each role installs `bind9-dnsutils` before its smoke test, and `tests/test_roles_install_the_dig_they_run.py` holds every role that runs dig to it (built; measured: with dig on the stand-in, phases 13 to 15 passed) | H6 |
 
 The target is one command, with the phone on a USB cable:
 

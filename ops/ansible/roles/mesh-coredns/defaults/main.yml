@@ -101,3 +101,8 @@ mesh_coredns_host_zone_route_zone: "{{ site_dns_zone | mandatory }}"
 # under, and the mesh address of the host whose Traefik fronts the responder.
 mesh_coredns_decoy_zone: ""
 mesh_coredns_decoy_answer_ip: ""
+
+# What the role installs: dig, for its smoke test (Ubuntu's cloud image ships it;
+# Debian's, a phone node's, does not).
+mesh_coredns_packages:
+  - bind9-dnsutils

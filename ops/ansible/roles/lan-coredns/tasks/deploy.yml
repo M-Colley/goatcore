@@ -102,6 +102,12 @@
     chdir: "{{ lan_coredns_dir }}"
   changed_when: false
 
+- name: The smoke test's dig is installed (Ubuntu's cloud image ships it; Debian's, a phone node's, does not)
+  ansible.builtin.apt:
+    name: "{{ lan_coredns_packages }}"
+    state: present
+  become: true
+
 - name: Smoke-test — CoreDNS responds on bind IP for a known hostname
   ansible.builtin.command:
     cmd: >-
