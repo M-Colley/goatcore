@@ -393,3 +393,64 @@ fn every_pin_line_has_the_one_format() {
     }
     assert!(!seen.is_empty());
 }
+
+/// The releases the changelog names (`## <MAJOR>.<MINOR>.<PATCH> — <date>`),
+/// newest first.
+fn changelog_releases() -> Vec<(u32, u32, u32)> {
+    let mut v: Vec<(u32, u32, u32)> = include_str!("../CHANGELOG.md")
+        .lines()
+        .filter_map(|l| l.strip_prefix("## ")?.split_whitespace().next())
+        .filter_map(|ver| {
+            let mut n = ver.split('.').map(|x| x.parse::<u32>().ok());
+            let t = (n.next()??, n.next()??, n.next()??);
+            n.next().is_none().then_some(t)
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v.reverse();
+    v
+}
+
+/// Releases the changelog names that were never published, so have no
+/// binaries to pin (gate row A2).
+const NEVER_PUBLISHED: [(u32, u32, u32); 2] = [(0, 5, 0), (0, 5, 2)];
+
+/// Gate rows E1 to E3 test "the last 0.x release", which they read from
+/// releases.sha256. The pins may trail the changelog only by the release
+/// being cut: a release is not cut while the one before it is unpinned, and
+/// every published release from 0.4.3 to the newest pinned one is pinned.
+#[test]
+fn the_pins_trail_the_changelog_by_at_most_the_release_being_cut() {
+    let released = changelog_releases();
+    let pinned: Vec<String> = released::pinned_0x((0, 4, 3));
+    let newest = released::newest_pinned_0x();
+    let tag = |t: &(u32, u32, u32)| format!("v{}.{}.{}", t.0, t.1, t.2);
+    let previous = released
+        .iter()
+        .filter(|t| t.0 == 0)
+        .nth(1)
+        .expect("the changelog names at least two 0.x releases");
+    assert!(
+        pinned.contains(&tag(previous)),
+        "the changelog names {} and releases.sha256 does not pin it (newest pinned: {newest}); \
+         pin its four binaries from its published SHA256SUMS, and its SHA256SUMS and \
+         SHA256SUMS.cosign-bundle in signatures.sha256 when it is the newest",
+        tag(previous)
+    );
+    let newest_t = released
+        .iter()
+        .find(|t| tag(t) == newest)
+        .copied()
+        .unwrap_or_else(|| panic!("the newest pinned {newest} is not in the changelog"));
+    for t in released
+        .iter()
+        .filter(|t| **t >= (0, 4, 3) && **t <= newest_t && !NEVER_PUBLISHED.contains(t))
+    {
+        assert!(
+            pinned.contains(&tag(t)),
+            "{} is in the changelog, not newer than the newest pinned {newest}, and not pinned",
+            tag(t)
+        );
+    }
+}
