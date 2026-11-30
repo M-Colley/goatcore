@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1114 variables, 149 of them secret-bearing by name.
+# 1115 variables, 149 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -481,7 +481,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 965 variables.
+# 966 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -1365,6 +1365,9 @@ export FORGEJO_URL=""
 
 # ops/scripts/kanidm-door-audit.sh
 export FORMAT=""
+
+# ops/e2e/vm/founder.sh
+export FOUNDER_BG_MB=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_BOX_MB=""

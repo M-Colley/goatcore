@@ -3,7 +3,7 @@
 # run.sh cannot run because nothing there can enrol a machine (gates J1 and J3;
 # ops/e2e/vm/README.md).
 #
-#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs]]]
+#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass]]]
 #              [--avenue cli|scripts] [--acceptance] [--assay] [--keep]
 #   founder.sh ... --phase-11-self [--joiner-site NAME]
 #
@@ -30,6 +30,14 @@
 # the harness declares it as a person adds one (has_obs_host, its [<site>_obs_hosts]
 # group, the core as its scrape target), and it runs join-node --class obs phase by
 # phase, then doctor --target obs.
+# With --then breakglass a fifth VM (10.88.0.5) is a break-glass machine (ADR 1114) that
+# joins the founder's site once the node has passed doctor: its second interface is an
+# out-of-band link with its own way out (198.51.100.0/24, a higher route metric), and
+# the harness declares it as a person adds one (has_breakglass_node, the class at the
+# founder's site, its line in the type's inventory, its out-of-band interface). It runs
+# join-node --class breakglass phase by phase, into the BREAKGLASS group the goatlite's
+# ACL carries, through the acceptance rows of phase 15 (the mesh row and ADR 1114
+# section 5's dual-homing rows), then doctor --target breakglass.
 # Each phase is recorded with its result; the phases not run are named, with the
 # reason.
 #
@@ -76,7 +84,7 @@ while [ $# -gt 0 ]; do
     --avenue) AVENUE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,58p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,66p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -110,11 +118,18 @@ else
 fi
 # --then obs: an observability machine at the joining site, after its core.
 OBS_N=4; OBS_ADDR="10.88.0.$OBS_N"; OBS_MEM="${FOUNDER_OBS_MB:-3072}"; HOSTS="2 3"
-if [ -n "$THEN" ]; then
-  [ "$THEN" = obs ] || die "--then takes obs"
-  [ -n "$JSITE" ] || die "--then obs needs --joiner-site: the obs machine joins the joining site, after its core"
-  HOSTS="2 3 $OBS_N"
-fi
+# --then breakglass: a break-glass machine at the founder's site, after the node.
+BG_N=5; BG_ADDR="10.88.0.$BG_N"; BG_MEM="${FOUNDER_BG_MB:-2048}"; BG="$NET-breakglass-1"
+case "$THEN" in
+  "") ;;
+  obs)
+    [ -n "$JSITE" ] || die "--then obs needs --joiner-site: the obs machine joins the joining site, after its core"
+    HOSTS="2 3 $OBS_N" ;;
+  breakglass)
+    [ -n "$JSITE" ] || die "--then breakglass needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
+    HOSTS="2 3 $BG_N" ;;
+  *) die "--then takes obs or breakglass" ;;
+esac
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
 export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
 # shellcheck source=ops/e2e/vm/vm.sh
@@ -164,7 +179,14 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/node.qcow2" 30G
 seed box ubuntu 2; seed node ubuntu "$NODE_N"
-if [ -n "$THEN" ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
+if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
+if [ "$THEN" = breakglass ]; then
+  # Its second interface is the out-of-band link, a bearer with its own way out: QEMU's
+  # user network on 198.51.100.0/24, its default route above the LAN's (ADR 1114 §5).
+  qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/bg.qcow2" 30G; seed bg ubuntu "$BG_N"
+  printf '  oob:\n    match: {macaddress: "%s"}\n    set-name: oob0\n    dhcp4: true\n    dhcp4-overrides: {route-metric: 2000}\n' "$(mac "$BG_N" 1)" >> "$R/seed-bg/network-config"
+  xorriso -as mkisofs -quiet -output "$R/bg-seed.iso" -volid cidata -joliet -rock "$R/seed-bg/user-data" "$R/seed-bg/meta-data" "$R/seed-bg/network-config" 2>/dev/null
+fi
 # The laptop's network is the one laptop-provision.sh wrote.
 mkdir -p "$R/seed-laptop"
 printf '#cloud-config\nusers:\n  - name: lab\n    sudo: "ALL=(ALL) NOPASSWD:ALL"\n    ssh_authorized_keys: ["%s"]\n' "$(cat "$WORK/laptop-key.pub")" > "$R/seed-laptop/user-data"
@@ -173,7 +195,8 @@ xorriso -as mkisofs -quiet -output "$R/laptop-seed.iso" -volid cidata -joliet -r
 boot laptop "$R/laptop.qcow2" 1 "$LAPTOP_MEM" 2 "hostfwd=tcp:127.0.0.1:$PORT-:22"
 boot box "$R/box.qcow2" 2 "$BOX_MEM" 4 ""
 boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
-[ -z "$THEN" ] || boot obs "$R/obs.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
+[ "$THEN" != obs ] || boot obs "$R/obs.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
+[ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
@@ -499,6 +522,21 @@ EOF
       step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
     done
     [ -n "$STOPPED" ] || step obs-doctor-target "goatbuilder -v --offline doctor --target obs --site $JSITE --node $OBS --all --live" || STOPPED="doctor --target obs"
+  fi
+  # --then breakglass: a break-glass machine joins the founder's site, declared as a person
+  # adds one (ADR 1183): the site says it has one, the class at the site, the machine's
+  # line in the type's inventory with its out-of-band interface. Its NetBird group is the
+  # BREAKGLASS tier the goatlite's ACL carries; join-node refuses it otherwise (GB-431).
+  if [ -z "$STOPPED" ] && [ "$THEN" = breakglass ]; then
+    BGG="$(printf '%s' "$NET" | tr '-' '_')_breakglass_hosts"
+    on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, breakglass: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, breakglass: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the breakglass class at $NET"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$BGG]\n$BG ansible_host=$BG_ADDR ansible_user=ubuntu\n' > inventory/$NET-breakglass-nodes.ini && sed -i 's/^has_breakglass_node: false\$/has_breakglass_node: true/' group_vars/${NET}_hosts/vars.yml && grep -qx 'has_breakglass_node: true' group_vars/${NET}_hosts/vars.yml && mkdir -p group_vars/$BGG && printf 'site_id: $NET\nplatform_family: small-computer\nbreakglass_oob_interface: oob0\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$BGG/vars.yml" || STOPPED="declaring the break-glass machine"
+    DECLS+=("the break-glass machine $BG: the breakglass class at $NET in goatbuilder.yaml, has_breakglass_node: true for $NET in its vars.yml, where the goatlite declares false and where the acceptance values are read, its line in inventory/$NET-breakglass-nodes.ini under [$BGG], and group_vars/$BGG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION, which the host baseline installs only where the machine's group declares it), its out-of-band interface oob0 (QEMU's user network on 198.51.100.0/24 standing in for a bearer with its own way out) and the small-computer family")
+    STAND_INS+=("the break-glass machine's out-of-band bearer: QEMU's user network on its second interface, DHCP at route metric 2000; no separate overlay VPN rides it (ADR 1114 section 4's interim bad-day path is not installed in the lab)")
+    [ -n "$STOPPED" ] || for n in $(seq 1 15); do
+      step "bg-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $NET --node $BG --class breakglass --address $BG_ADDR --from $n --to $n" || { STOPPED="join-node --class breakglass phase $n"; break; }
+    done
+    [ -n "$STOPPED" ] || step bg-doctor-target "goatbuilder -v --offline doctor --target breakglass --site $NET --node $BG --all" || STOPPED="doctor --target breakglass"
   fi
 fi
 if [ -z "$STOPPED" ] && [ "$ANSWER11" = 0 ]; then
