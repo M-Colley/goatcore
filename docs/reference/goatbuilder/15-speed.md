@@ -35,12 +35,21 @@ timed standup on hardware is the measurement.
 | 1 | defects found during the run, one stop each | `doctor --site` and phase 1's gate scan every play the run reaches for required inputs and secrets, in one pass | built; measured at 91–132 requirements per site in 6–13 s |
 | 2 | a new SSH connection per Ansible task | connection multiplexing for direct hosts | built; measured 6.4 s to 1.5 s per call |
 | 3 | human pauses | the bot-token pause removed; phase 8 enrolment scripted | both built; phase 8 not yet run on hardware |
-| 4 | fourteen phase-12 steps one after another | `--parallel` runs them in six dependency waves | built; modelled at about 8 min |
+| 4 | fourteen phase-12 steps one after another | `--mode max-speed` runs them in six dependency waves | built; modelled at about 8 min |
 | 5 | host baseline and disk encryption, 10–20 min per host | an installer seed per node class (`node-seed.py`) | built, WIP until a seeded host is timed; modelled at 3–5 min per host |
 | 6 | image pulls per role | a pre-pull of every pinned digest, and a package cache and Docker Hub mirror on the observability host | built; not yet measured |
 
 Phase 11 stays a person: the first NetBird token needs the first
 administrator's browser login.
+
+## Sequential and maximum speed
+
+`goatbuilder standup --mode sequential` runs one step at a time; `--mode max-speed`
+runs the observability host and the image pull beside the phases and phase 12 in
+waves. A run draws its graph before its first step, so the two modes look different
+before anything runs. Sequential is the default until the founder VM harness passes
+three runs in a row in maximum speed; then a one-line change makes maximum speed the
+default. `--parallel` is kept for one release as `--mode max-speed`.
 
 ## Measuring a run
 

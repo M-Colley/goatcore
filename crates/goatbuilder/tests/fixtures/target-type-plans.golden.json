@@ -11591,6 +11591,206 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  config preflight (fail-closed)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  every input the phases before the manual step will rea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the NetBird ACL for zagros is declared, with no Defaul..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  controller builds: every binary a later phase would co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  establish the env-door (off-profile transport)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  host preflight (measure the targets; changes nothing)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  host baseline + LUKS (this site's nodes only)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     obs-host: observability host: baseline + LUKS, then ut..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     pull: every pinned image for zagros_hosts, pulled on i..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  generate per-instance secrets"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  mint leaf certs"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  name-fallback snapshot (generate + sign)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  mgmt-stack (site-bootstrap up to the account seed; the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  ory (kratos/hydra/ui)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  the rest of site-bootstrap: wait for the netbird schem..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  zenoh router"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  SPIRE server on the founder (workload identity)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     obs-stack: observability host: stack (Prometheus/Alert..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] LAN service surface (dashboard + DNS + TLS route..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] TLS routes for the mgmt stack (file certs)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] dashboard"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  [lan] first login, admin-promote, the bootstrap NetBir..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  declared NetBird ACL: groups, then policies, then enfo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the live NetBird account holds only the declared ACL f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mint the NetBird service identities this goatnet needs..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every required NetBird service identity is present and..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  netbird account baseline (mesh-DNS nameserver group; n..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  portal (registry, certificate minting, grant rows)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every input the phases after the manual step will reac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  pubsub-state Repl mirror (Block 86)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboarding intake front desk (public, ADR 1062 stage 1)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboard-runner (auto-mint on approval, ADR 1062 stage 3)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  grant-keyd (encryption key distribution)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  acceptance suite (values derived from config; all appl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  break-glass node (ADR 1114 - the way in when mesh + co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  network-jump host (ADR 1131 - reach to switch, router ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] config preflight (fail-closed) ==="
@@ -11676,6 +11876,11 @@
       "detail": "(log: <home>/.goat/state/standup-zagros-obs-host.log)"
     },
     {
+      "name": "leg",
+      "ok": true,
+      "detail": "=== join observability leg \"host\" before phase 12 ==="
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Image pull [A ∥] every pinned image for zagros_hosts, pulled on its hosts in parallel (joined before phase 5) ==="
@@ -11689,6 +11894,11 @@
       "name": "note",
       "ok": true,
       "detail": "(log: <home>/.goat/state/standup-zagros-images.log)"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -11719,11 +11929,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
-    },
-    {
-      "name": "phase",
-      "ok": true,
-      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -11789,6 +11994,11 @@
       "name": "note",
       "ok": true,
       "detail": "(log: <home>/.goat/state/standup-zagros-obs-stack.log)"
+    },
+    {
+      "name": "leg",
+      "ok": true,
+      "detail": "=== join observability leg \"stack\" before phase 13 ==="
     },
     {
       "name": "phase",
@@ -11891,11 +12101,6 @@
       "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
-      "name": "leg",
-      "ok": true,
-      "detail": "=== join observability leg \"host\" before phase 12 ==="
-    },
-    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 12 [T] mint the pubsub-state mirror bot on the obs host's Forgejo (once; skipped when FORGEJO_PUBSUB_TOKEN is set) ==="
@@ -11979,11 +12184,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
-    },
-    {
-      "name": "leg",
-      "ok": true,
-      "detail": "=== join observability leg \"stack\" before phase 13 ==="
     },
     {
       "name": "phase",
@@ -12382,6 +12582,251 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  config preflight (fail-closed)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  every input the phases before the manual step will rea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the NetBird ACL for zagros is declared, with no Defaul..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  controller builds: every binary a later phase would co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  establish the env-door (off-profile transport)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  host preflight (measure the targets; changes nothing)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  host baseline + LUKS (this site's nodes only)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     obs-host: observability host: baseline + LUKS, then ut..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     pull: every pinned image for zagros_hosts, pulled on i..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  generate per-instance secrets"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  mint leaf certs"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  name-fallback snapshot (generate + sign)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  mgmt-stack (site-bootstrap up to the account seed; the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  [internet] generate relay inventory from terraform"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  [internet] relay-connect (rathole-client, site-rathole..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  ory (kratos/hydra/ui)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  the rest of site-bootstrap: wait for the netbird schem..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] public TLS certificate (traefik-acme)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  [internet] record the mesh IPs (group_vars, mesh inven..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  [internet] mesh-enroll the goatnet's relay-health box ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  [internet] record the relay-health box's mesh address ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  zenoh router"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  SPIRE server on the founder (workload identity)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     obs-stack: observability host: stack (Prometheus/Alert..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [internet] dashboard"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [internet] register OIDC clients (site-oidc-clients.yml)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  [internet] first login, admin-promote, the bootstrap N..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  declared NetBird ACL: groups, then policies, then enfo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the live NetBird account holds only the declared ACL f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mint the NetBird service identities this goatnet needs..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every required NetBird service identity is present and..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  netbird account baseline (mesh-DNS nameserver group; n..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  [internet] mesh CoreDNS (only if this site has a mesh ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  portal (registry, certificate minting, grant rows)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every input the phases after the manual step will reac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  pubsub-state Repl mirror (Block 86)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboarding intake front desk (public, ADR 1062 stage 1)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboard-runner (auto-mint on approval, ADR 1062 stage 3)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  grant-keyd (encryption key distribution)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  [internet] dead-man watcher on the goatnet's relay-hea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  acceptance suite (values derived from config; all appl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  break-glass node (ADR 1114 - the way in when mesh + co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  network-jump host (ADR 1131 - reach to switch, router ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] config preflight (fail-closed) ==="
@@ -12467,6 +12912,11 @@
       "detail": "(log: <home>/.goat/state/standup-zagros-obs-host.log)"
     },
     {
+      "name": "leg",
+      "ok": true,
+      "detail": "=== join observability leg \"host\" before phase 12 ==="
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Image pull [A ∥] every pinned image for zagros_hosts, pulled on its hosts in parallel (joined before phase 5) ==="
@@ -12480,6 +12930,11 @@
       "name": "note",
       "ok": true,
       "detail": "(log: <home>/.goat/state/standup-zagros-images.log)"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -12510,11 +12965,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
-    },
-    {
-      "name": "phase",
-      "ok": true,
-      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -12662,6 +13112,11 @@
       "detail": "(log: <home>/.goat/state/standup-zagros-obs-stack.log)"
     },
     {
+      "name": "leg",
+      "ok": true,
+      "detail": "=== join observability leg \"stack\" before phase 13 ==="
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 10 [A] [internet] dashboard ==="
@@ -12762,11 +13217,6 @@
       "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
-      "name": "leg",
-      "ok": true,
-      "detail": "=== join observability leg \"host\" before phase 12 ==="
-    },
-    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 12 [T] mint the pubsub-state mirror bot on the obs host's Forgejo (once; skipped when FORGEJO_PUBSUB_TOKEN is set) ==="
@@ -12860,11 +13310,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
-    },
-    {
-      "name": "leg",
-      "ok": true,
-      "detail": "=== join observability leg \"stack\" before phase 13 ==="
     },
     {
       "name": "phase",
@@ -13268,6 +13713,26 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  [obs] observability host: baseline + LUKS"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  [obs] observability host: utility (Forgejo)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 2 [A] [obs] observability host: baseline + LUKS ==="
@@ -13659,6 +14124,196 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  config preflight (fail-closed)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  every input the phases before the manual step will rea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the NetBird ACL for zagros is declared, with no Defaul..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  controller builds: every binary a later phase would co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  establish the env-door (off-profile transport)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  host preflight (measure the targets; changes nothing)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  host baseline + LUKS (this site's nodes only)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     pull: every pinned image for zagros_hosts, pulled on i..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  generate per-instance secrets"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  mint leaf certs"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  name-fallback snapshot (generate + sign)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  mgmt-stack (site-bootstrap up to the account seed; the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  ory (kratos/hydra/ui)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  the rest of site-bootstrap: wait for the netbird schem..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  zenoh router"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  SPIRE server on the founder (workload identity)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] LAN service surface (dashboard + DNS + TLS route..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] TLS routes for the mgmt stack (file certs)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] dashboard"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  [lan] first login, admin-promote, the bootstrap NetBir..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  declared NetBird ACL: groups, then policies, then enfo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the live NetBird account holds only the declared ACL f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mint the NetBird service identities this goatnet needs..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every required NetBird service identity is present and..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  netbird account baseline (mesh-DNS nameserver group; n..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  portal (registry, certificate minting, grant rows)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every input the phases after the manual step will reac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  pubsub-state Repl mirror (Block 86)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboarding intake front desk (public, ADR 1062 stage 1)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboard-runner (auto-mint on approval, ADR 1062 stage 3)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  grant-keyd (encryption key distribution)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  acceptance suite (values derived from config; all appl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  break-glass node (ADR 1114 - the way in when mesh + co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  network-jump host (ADR 1131 - reach to switch, router ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] config preflight (fail-closed) ==="
@@ -13746,6 +14401,11 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== join the image pull before phase 5 ==="
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 3 [T] generate per-instance secrets ==="
     },
     {
@@ -13772,11 +14432,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
-    },
-    {
-      "name": "phase",
-      "ok": true,
-      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -14395,6 +15050,226 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros-b, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  config preflight (fail-closed)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  every input the phases before the manual step will rea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the NetBird ACL for zagros is declared, with no Defaul..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  controller builds: every binary a later phase would co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  establish the env-door (off-profile transport)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  host preflight (measure the targets; changes nothing)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  host baseline + LUKS (this site's nodes only)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     pull: every pinned image for zagros_b_hosts, pulled on..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  generate per-instance secrets"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  mint leaf certs"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  name-fallback snapshot (generate + sign)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  mgmt-stack (site-bootstrap up to the account seed; the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  ory (kratos/hydra/ui)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  [joiner] seed-from-peer (pass 2 - data-only copy from ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  [joiner] re-run site-bootstrap with Spock on (pass 3; ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  [joiner] founder-side mirror (spock-mesh-wire on zagro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  [joiner] the joiner's Spock wiring again, now that the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] the repo declares it on both sides..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] token + dual-path proxy on the joi..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] token + dual-path proxy on the fou..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] each node's federation router and ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] the joiner's tunnel to every zagro..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] zagros's relays: the zagros-b back..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  [signal federation] proven from both nodes: transport ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  zenoh router"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  SPIRE server on the founder (workload identity)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] LAN service surface (dashboard + DNS + TLS route..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] TLS routes for the mgmt stack (file certs)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] dashboard"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  [lan] first login, admin-promote, the bootstrap NetBir..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the live NetBird account holds only the declared ACL f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mint the NetBird service identities this goatnet needs..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every required NetBird service identity is present and..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  portal (registry, certificate minting, grant rows)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every input the phases after the manual step will reac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  pubsub-state Repl mirror (Block 86)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboarding intake front desk (public, ADR 1062 stage 1)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboard-runner (auto-mint on approval, ADR 1062 stage 3)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  grant-keyd (encryption key distribution)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  acceptance suite (values derived from config; all appl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] config preflight (fail-closed) ==="
@@ -14482,6 +15357,11 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== join the image pull before phase 5 ==="
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 3 [T] generate per-instance secrets ==="
     },
     {
@@ -14508,11 +15388,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-b-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros-b/name-snapshot.json' --root-key ~/.goat/state/zagros-b-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-b-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_b_hosts — skipping (ADR 1082)'; fi"
-    },
-    {
-      "name": "phase",
-      "ok": true,
-      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",
@@ -15246,6 +16121,186 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: standup zagros-d, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  config preflight (fail-closed)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  every input the phases before the manual step will rea..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the NetBird ACL for zagros-d is declared, with no Defa..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  controller builds: every binary a later phase would co..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  establish the env-door (off-profile transport)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  host preflight (measure the targets; changes nothing)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  host baseline + LUKS (this site's nodes only)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     pull: every pinned image for zagros_d_hosts, pulled on..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  generate per-instance secrets"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  mint leaf certs"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  name-fallback snapshot (generate + sign)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  mgmt-stack (site-bootstrap up to the account seed; the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  ory (kratos/hydra/ui)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  the rest of site-bootstrap: wait for the netbird schem..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  zenoh router"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  SPIRE server on the founder (workload identity)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] LAN service surface (dashboard + DNS + TLS route..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] TLS routes for the mgmt stack (file certs)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  [lan] dashboard"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  [lan] first login, admin-promote, the bootstrap NetBir..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  declared NetBird ACL: groups, then policies, then enfo..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the live NetBird account holds only the declared ACL f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mint the NetBird service identities this goatnet needs..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every required NetBird service identity is present and..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  netbird account baseline (mesh-DNS nameserver group; n..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  portal (registry, certificate minting, grant rows)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  every input the phases after the manual step will reac..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  pubsub-state Repl mirror (Block 86)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboarding intake front desk (public, ADR 1062 stage 1)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  onboard-runner (auto-mint on approval, ADR 1062 stage 3)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  grant-keyd (encryption key distribution)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  acceptance suite (values derived from config; all appl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] config preflight (fail-closed) ==="
@@ -15333,6 +16388,11 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== join the image pull before phase 5 ==="
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 3 [T] generate per-instance secrets ==="
     },
     {
@@ -15359,11 +16419,6 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_d_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-d-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros-d/name-snapshot.json' --root-key ~/.goat/state/zagros-d-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-d-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_d_hosts — skipping (ADR 1082)'; fi"
-    },
-    {
-      "name": "phase",
-      "ok": true,
-      "detail": "=== join the image pull before phase 5 ==="
     },
     {
       "name": "phase",

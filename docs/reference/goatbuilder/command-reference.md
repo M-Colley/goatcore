@@ -240,7 +240,9 @@ A site from nothing to verified: the standup's phases in the doctrine's order wi
 | `--skip-obs` | Build no observability host even when the site declares one |  |
 | `--obs-only` | Run only the observability legs, in the foreground |  |
 | `--dry-run` | Print every phase and command; run nothing |  |
-| `--parallel` | Run phase 12's independent steps together, wave by wave, as ops/goatbuilder/standup-dag.yaml declares (the script's --parallel) |  |
+| `--mode <MODE>` | How the steps run: sequential, one step at a time (the default until the founder VM harness passes three runs in a row in max-speed), or max-speed, everything the graph allows side by side: the observability legs and the image pull beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml) |  |
+| `--parallel` | Kept for one release: --mode max-speed |  |
+| `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (one node per phase, the legs and their joins; a run's default) or detailed (every step, and which run together; --dry-run's default) |  |
 | `--check` | Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder assay <site>` runs it on its own. Every other goatnet runs it always |  |
 
 ## `goatbuilder teardown`

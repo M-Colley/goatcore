@@ -20,7 +20,7 @@ Ranked by the minutes each costs a founder standup:
 | 1 | Defects found during the run, one stop each | hours to days; the inchworm skill's case: 16 runs of a 5-min play to find 12 missing inputs, 80 min | **built**: `goatbuilder doctor --site <s>` and the phase-1 gate in both avenues scan every play the plan reaches for inputs it requires and secrets it reads, in one pass | **measured**: one scan takes 6–13 s per site. **Modelled**: each input it names is one stopped run avoided |
 | 2 | A fresh SSH connection per Ansible task | 62–133 min | **built**: multiplexing for direct hosts | **modelled** from M-120's measured per-call cost: 14–30 min remain |
 | 3 | Human pauses | each one waits on a person; any absence adds hours | **built**: the bot step reads its token and continues; phase 8 enrols the hosts and re-mints the router certificate with no one at the keyboard. Phase 11 stays a person: the first NetBird token needs a browser login | two stops removed; phase 11 is the one left |
-| 4 | Serial phase-12 steps | 16 steps one after another | **built**: every step declares `needs:`; `--parallel` runs them in 6 waves | **modelled**: 14 step-durations become 6, about 8 min at a minute a step |
+| 4 | Serial phase-12 steps | 16 steps one after another | **built**: every step declares `needs:`; `--mode max-speed` runs them in 6 waves | **modelled**: 14 step-durations become 6, about 8 min at a minute a step |
 | 5 | Host baseline + LUKS per host (215 tasks) | 10–20 min per host (**modelled**) | **built, WIP**: an autoinstall seed per node class (`node-seed.py`); unproven until a seeded host is timed | **modelled**: 3–5 min per host |
 | 6 | Image pulls per role | unmeasured | **built**: every pinned image pulled on the box in parallel between phases 2 and 5; the obs host runs apt-cacher-ng and a registry mirror, and a core host that declares `site_cache_host` uses both, with fallback to upstream | pre-pull: phases 3–4 overlap the pulls. Cache: apt and Docker Hub pulls on rebuilds and joiners, not the first standup; ghcr.io images do not go through it (below) |
 | 7 | Fact gathering per play | small | `gathering = smart` with a one-hour cache | none needed |
@@ -120,7 +120,7 @@ step the run skips counts as met.
 | 6 | pub/sub mirror, intake, runner, grant-keyd, synthetic publishers |
 
 The dry run prints each step's `needs:` in both avenues, and the standup parity
-gate compares them. Without `--parallel` the run is serial as before. With it,
+gate compares them. Under `--mode sequential` the run is serial as before. Under `--mode max-speed`,
 each wave's steps run together with one log each. A failed step stops the run
 after its wave, and the message names every failed step and its log.
 `standup-dag.py --check` refuses a cycle or an unknown need.
@@ -292,7 +292,7 @@ remove it. Nothing here removes a check or changes what a play does.
 | Fact gathering | `gathering = smart`, a per-user JSON cache, one hour | `ansible.cfg` lines 22 to 29 |
 | Pipelining | on for SSH hosts | `ansible.cfg` line 35 |
 | Connection reuse | `ControlMaster=auto`, `ControlPersist=600s` for direct hosts | `ansible.cfg` line 43 |
-| Independent phase-12 steps | waves, with `--parallel` | `ops/goatbuilder/standup-dag.yaml` |
+| Independent phase-12 steps | waves, with `--mode max-speed` | `ops/goatbuilder/standup-dag.yaml` |
 | Independent host work | the obs leg and the image pre-pull run beside the core phases | `leg_start` and `pull_start` in `ops/scripts/goat-standup.sh` |
 
 ### What is not tuned
@@ -438,7 +438,7 @@ out; off macOS nothing changes.
 The first timed run on hardware is the number that matters:
 
 ```bash
-goatbuilder standup <env> --site <site> --parallel --yes
+goatbuilder standup <env> --site <site> --mode max-speed --yes
 cat ~/.goat/state/standup-<site>-timings.tsv
 ```
 

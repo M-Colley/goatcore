@@ -57,6 +57,12 @@ cross-goatnet surfaces last
 **Use it** to build a new goatnet's founder site, or a new joiner site of an
 existing goatnet.
 
+**Modes.** `--mode sequential` runs one step at a time, the observability host and
+the image pull included; `--mode max-speed` runs them beside the phases and phase 12
+in waves. Each run first draws its graph (`--graph main`, or `--graph detailed` for
+every step). Sequential is the default until the founder VM harness passes three runs
+in a row in maximum speed ([goatbuilder-run-graph.md](../../design/goatbuilder-run-graph.md)).
+
 ## `federate`
 
 **Purpose.** Federate this goatnet with another sovereign goatnet. Today one

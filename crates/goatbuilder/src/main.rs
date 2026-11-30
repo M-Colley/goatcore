@@ -453,10 +453,21 @@ pub enum Cmd {
         /// Print every phase and command; run nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Run phase 12's independent steps together, wave by wave, as
-        /// ops/goatbuilder/standup-dag.yaml declares (the script's --parallel).
-        #[arg(long)]
+        /// How the steps run: sequential, one step at a time (the default
+        /// until the founder VM harness passes three runs in a row in
+        /// max-speed), or max-speed, everything the graph allows side by side:
+        /// the observability legs and the image pull beside the phases, phase
+        /// 12 in waves (ops/goatbuilder/standup-dag.yaml).
+        #[arg(long, value_enum)]
+        mode: Option<standup::RunMode>,
+        /// Kept for one release: --mode max-speed.
+        #[arg(long, conflicts_with = "mode")]
         parallel: bool,
+        /// The view of the run's graph drawn before its first step: main (one
+        /// node per phase, the legs and their joins; a run's default) or
+        /// detailed (every step, and which run together; --dry-run's default).
+        #[arg(long, value_enum)]
+        graph: Option<standup::GraphView>,
         /// Run the acceptance phase (13) on a goatlite, where it is off by
         /// default; `goatbuilder assay <site>` runs it on its own. Every other
         /// goatnet runs it always.
@@ -1896,7 +1907,7 @@ fn main() {
             Some(dir) => verbs::Fixture::open(dir).and_then(|f| inspect::adopt_mock(&f, env, cli.yes)),
             None => inspect::adopt(&repo, env, cli.yes),
         },
-        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, parallel, check } => match &cli.mock {
+        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, check } => match &cli.mock {
             // The site is derived when --site is left out (one box, ADR 1213), and a
             // rehearsal still honours --dry-run, --from and --to.
             Some(dir) => verbs::Fixture::open(dir).and_then(|mut f| {
@@ -1907,7 +1918,14 @@ fn main() {
                 if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                     Err(goat_errors::coded("GB-008", "standup is a mutation: pass --yes without a terminal (C10)").into())
                 } else {
-                    standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: *parallel, check: *check })
+                    {
+                    if *parallel {
+                        eprintln!("goatbuilder: --parallel is --mode max-speed, and is kept for one release; use --mode max-speed");
+                    }
+                    let max_speed = *parallel || *mode == Some(standup::RunMode::MaxSpeed);
+                    let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
+                    standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: max_speed, graph, check: *check })
+                }
                 }
             }),
         },
@@ -1916,7 +1934,7 @@ fn main() {
             None if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
                 Err(goat_errors::coded("GB-008", "teardown is a mutation: pass --yes without a terminal (C10)").into())
             }
-            None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, check: false }, *services),
+            None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, graph: standup::GraphView::Main, check: false }, *services),
         },
         Cmd::JoinNode { env, site, node, class, address, pass_var, via, from, to, dry_run, reseed, slots, peer, accept, ack } => {
             let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run };

@@ -99,6 +99,7 @@ When nothing matches, `explain` says so and prints the `--report` command.
 | pins out of date in CI | GB-034 | `goatbuilder pins`, commit the regenerated files |
 | a mutation refused with no terminal | GB-008 | add `--yes` |
 | a standup input missing | GB-060, GB-061 | `goatbuilder doctor --site <site>` lists all of them |
+| a leg or the image pull failed in `--mode max-speed` | GB-333, GB-334 | the failure names the leg and its log; rerun with `--mode sequential` to see the steps one at a time |
 | refused: checkout behind the trunk | GB-064 | the fast-forward or rebase command the row prints |
 | refused: trunk could not be fetched | GB-065 | restore the route to the remote, or `--offline` on an islanded site |
 | assay exits 3 | GB-048 | read each FAIL row's meaning; an UNKNOWN row needs its probe fixed, often a goat context (`--var goat_via=…`) |

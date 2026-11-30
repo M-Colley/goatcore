@@ -122,6 +122,9 @@ goatbuilder doctor --env <env> --credentials
 goatbuilder standup <env> --site <joiner-site> --dry-run
 ```
 
+As for the founder, the plan starts with the run's graph, and a real run takes
+`--mode sequential` (the default) or `--mode max-speed`.
+
 The plan shows the joiner's passes and the founder-side mirror by name. When it
 reads right:
 

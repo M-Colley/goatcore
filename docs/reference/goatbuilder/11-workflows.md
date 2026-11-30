@@ -86,11 +86,18 @@ The hotfix record stays open until the same ref passes the ladder's gates and
 goatbuilder secrets init --env <goatnet>         # zero-SaaS posture, or use your store
 goatbuilder doctor --site <site>                 # every missing input, at once
 goatbuilder standup <goatnet> --site <site> --dry-run
-goatbuilder standup <goatnet> --site <site> --ack "<your name>" --parallel --yes
+goatbuilder standup <goatnet> --site <site> --ack "<your name>" --mode max-speed --yes
 # one line per phase at start and end; -v shows Ansible's output, -q failures only
 # stops at phase 8 (enrol the host) and 11 (first browser login): do the step, then
-goatbuilder standup <goatnet> --site <site> --ack "<your name>" --from 9 --parallel --yes
+goatbuilder standup <goatnet> --site <site> --ack "<your name>" --from 9 --mode max-speed --yes
 ```
+
+A run starts by drawing its graph: the phases, the steps that run side by side and
+where they join. `--mode sequential` (the default for now) runs one step at a time,
+the observability host and the image pull included: pick it to follow a run or to
+find what went wrong. `--mode max-speed` runs side by side everything the graph
+allows: pick it for a run that is known to work. `--graph detailed` draws every step;
+`--dry-run` draws it that way.
 
 Done when phase 13's `assay` reports every applicable row PASS and phase 14 has converged
 the rescue nodes the site declares. The guided version, with every step

@@ -18,7 +18,8 @@
 # Alertmanager + Grafana, plus Forgejo — the pub/sub state-of-record primary) is
 # part of THIS path, not a prod-only extra: when the site declares one and it is
 # identified + prepped (see "The obs leg" below) the driver builds it in
-# PARALLEL with the core host, automatically. A SECOND HOST SITE joining an
+# PARALLEL with the core host under --mode max-speed (in line under --mode
+# sequential, the default for now). A SECOND HOST SITE joining an
 # existing goatnet (goatnet_founder:false, ADR 1084) IS part of this path: when
 # the site's group_vars declare it a joiner the driver runs the three-pass Spock
 # join (pass 1 bootstrap without Spock, pass 2 seed-from-peer, pass 3 bootstrap)
@@ -102,7 +103,8 @@
 # own CA when none exists (mint-site-certs.sh --mint-ca-if-missing). Same fourteen
 # phases, same plays, same gates — a preset, not a second procedure (doctrine P1).
 #
-# The observability leg — runs in PARALLEL with the phases above, automatically,
+# The observability leg — runs in PARALLEL with the phases above under --mode
+# max-speed (joined where it starts under --mode sequential),
 # when ALL of these hold ("identified and prepped"):
 #   - group_vars/<site>_hosts/vars.yml says `has_obs_host: true`
 #   - group_vars/<site>_obs_hosts/ exists (the obs host's config surface —
@@ -135,7 +137,7 @@ if [ -f "$_keep_awake" ]; then . "$_keep_awake"; goat_keep_awake; fi
 
 SITE="${1:-}"; [ -n "$SITE" ] || { echo "usage: goat-standup.sh <site-id> [--plan] [--from N] [--to N]"; exit 1; }
 shift || true
-PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0
+PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0; MODE=""
 while [ $# -gt 0 ]; do case "$1" in
   --plan) PLAN=1; shift ;;
   --profile) PROFILE_OVERRIDE="$2"; shift 2 ;;
@@ -143,11 +145,25 @@ while [ $# -gt 0 ]; do case "$1" in
   --to)   TO="$2"; shift 2 ;;
   --skip-obs) SKIP_OBS=1; shift ;;
   --obs-only) OBS_ONLY=1; shift ;;
-  --parallel) PARALLEL=1; shift ;;   # phase 12's independent steps in waves (ops/goatbuilder/standup-dag.yaml)
+  --mode) MODE="${2:-}"; shift 2 ;;   # sequential (the default) | max-speed (docs/design/goatbuilder-run-graph.md)
+  --parallel) PARALLEL=1; shift ;;   # kept for one release: --mode max-speed
   --check) CHECK=1; shift ;;         # a goatlite runs phase 13 (acceptance) only when asked
   --offline) export GOAT_DEPLOY_OFFLINE=1; shift ;;   # an islanded site: judged against the cached trunk (C3)
   *) echo "unknown arg: $1"; exit 1 ;;
 esac; done
+# The run's mode (docs/design/goatbuilder-run-graph.md). sequential: one step at a
+# time, the observability legs and the image pull included, each joined where it
+# starts. max-speed: what the graph allows side by side today, the legs and the
+# pull beside the phases and phase 12 in waves (ops/goatbuilder/standup-dag.yaml).
+case "$MODE" in
+  "") ;;
+  sequential) [ "$PARALLEL" = 0 ] || { echo "goat-standup: --parallel is --mode max-speed; it cannot be given with --mode sequential"; exit 1; } ;;
+  max-speed) PARALLEL=1 ;;
+  *) echo "goat-standup: --mode is sequential or max-speed, not '$MODE'"; exit 1 ;;
+esac
+if [ "$PARALLEL" = 1 ] && [ "$MODE" != max-speed ]; then
+  echo "goat-standup: --parallel is --mode max-speed, and is kept for one release; use --mode max-speed" >&2
+fi
 
 # Phases are 1..14, whole numbers. A lettered id (6b, 7b, 12m, ...) is from the
 # numbering previously : refuse it and name the phase it became.
@@ -225,7 +241,7 @@ fi
 
 # Phase 12's dependency graph, the same file `goatbuilder standup` reads
 # (ops/goatbuilder/standup-dag.yaml). Every plan prints each step's needs; with
-# --parallel the steps run in waves. Without python3 + PyYAML the graph is empty
+# --mode max-speed the steps run in waves. Without python3 + PyYAML the graph is empty
 # and every step runs serially, as it always did.
 DAG_N=0
 eval "$(python3 "$REPO/ops/goatbuilder/standup-dag.py" --shell 2>/dev/null)" || DAG_N=0
@@ -663,12 +679,20 @@ leg_start() {  # leg_start <leg> <label> <command...>  — background, logged
   local leg="$1" label="$2"; shift 2
   local log="$STATE_DIR/standup-$SITE-obs-$leg.log"
   printf '\n=== Observability leg "%s" [A ∥] %s ===\n    %s\n    (log: %s)\n' "$leg" "$label" "$*" "$log"
-  [ "$PLAN" = 1 ] && return 0
-  ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$log" 2>&1 &
-  eval "LEG_PID_$leg=$!"
+  if [ "$PLAN" != 1 ]; then
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$log" 2>&1 &
+    eval "LEG_PID_$leg=$!"
+  fi
+  # Sequential: the leg is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || leg_join "$leg" "$(leg_join_phase "$leg")"
+}
+leg_join_phase() {  # leg_join_phase <leg>: the phase that needs it
+  case "$1" in host) echo 12 ;; stack) echo 13 ;; esac
 }
 leg_join() {   # leg_join <leg> <join-phase>  — wait, print the tail, fail like a phase
-  local leg="$1" at="$2" pid rc
+  local leg="$1" at="$2" pid rc joined
+  eval "joined=\${LEG_JOINED_$leg:-}"; [ -z "$joined" ] || return 0
+  eval "LEG_JOINED_$leg=1"
   [ "$PLAN" = 1 ] && { printf '\n=== join observability leg "%s" before phase %s ===\n' "$leg" "$at"; return 0; }
   eval "pid=\${LEG_PID_$leg:-}"; [ -n "$pid" ] || return 0
   printf '\n=== join observability leg "%s" before phase %s (waiting) ===\n' "$leg" "$at"
@@ -696,14 +720,18 @@ pull_start() {  # pull_start <label> <command...>  — background, logged
   local label="$1"; shift
   [ "$FROM" -le 5 ] && [ "$TO" -ge 5 ] || return 0
   printf '\n=== Image pull [A ∥] %s ===\n    %s\n    (log: %s)\n' "$label" "$*" "$PULL_LOG"
-  [ "$PLAN" = 1 ] && { PULL_PID=planned; return 0; }
-  ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$PULL_LOG" 2>&1 &
-  PULL_PID=$!
+  if [ "$PLAN" = 1 ]; then PULL_PID=planned
+  else
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$PULL_LOG" 2>&1 &
+    PULL_PID=$!
+  fi
+  # Sequential: the pull is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || pull_join 5
 }
 pull_join() {   # pull_join <join-phase>  — wait, print the tail, fail like a phase
   local at="$1" rc
   [ -n "$PULL_PID" ] || return 0
-  [ "$PLAN" = 1 ] && { printf '\n=== join the image pull before phase %s ===\n' "$at"; return 0; }
+  [ "$PLAN" = 1 ] && { printf '\n=== join the image pull before phase %s ===\n' "$at"; PULL_PID=""; return 0; }
   printf '\n=== join the image pull before phase %s (waiting) ===\n' "$at"
   wait "$PULL_PID"; rc=$?; PULL_PID=""
   tail -n 25 "$PULL_LOG" | sed 's/^/    | /'

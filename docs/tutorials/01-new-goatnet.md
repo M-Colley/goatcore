@@ -120,7 +120,10 @@ goatbuilder standup <env> --site <founder-site> --dry-run
 ```
 
 `--dry-run` prints every phase and the exact command it will run, and touches
-nothing. That printout is the command reference; there is no second list to
+nothing. It starts with the run's graph: every step, and which run side by side.
+A real run takes `--mode sequential` (the default: one step at a time, easiest to
+follow) or `--mode max-speed` (the observability host and the image pull beside
+the phases, phase 12 in waves). That printout is the command reference; there is no second list to
 drift. When it reads right:
 
 ```text
