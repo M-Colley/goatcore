@@ -341,11 +341,14 @@ fn a_type_file_with_an_unknown_reach_is_refused() {
     }
 }
 
-/// A network-jump site: the machine's group, its connector image, and its
-/// own inventory, which declares it at `line`'s address.
+/// A network-jump site: the machine's group, its connector image, its own
+/// inventory, which declares it at `line`'s address, and a NETWORK-JUMP group
+/// in the site's taxonomy that no rule reaches (ADR 1280).
 fn network_jump(root: &Path, line: &str) {
     write(root, "ops/ansible/group_vars/zagros_network_jump_hosts/vars.yml", &format!("herd_connector_image: \"{IMAGE}\"\n"));
     write(root, "ops/ansible/inventory/zagros-network-jump.ini", &format!("[zagros_network_jump_hosts]\n{line}\n"));
+    write(root, "ops/ansible/netbird_acl_taxonomy.yml", "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n    - suffix: NETWORK-JUMP\n");
+    write(root, "ops/ansible/netbird_acl_matrix.yml", "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: gear, sources: [NETWORK-JUMP], destinations: [INFRA], protocol: tcp, ports: ['443'], action: accept, bidirectional: false}\n");
 }
 
 /// The text of each phase block of a plan that holds `what`, by phase number.
@@ -381,6 +384,16 @@ fn a_network_jump_node_is_finished_at_its_declared_address() {
     // and a run without --address is not refused for the want of one (it stops later, at the play goatstuff has).
     let (rc, out) = run(t.path(), &["join-node", "zagros", "--site", "zagros", "--node", "nj-1", "--class", "network-jump"]);
     assert!(rc != 0 && !out.contains("GB-242") && out.contains("GB-377"), "{rc} {out}");
+    // Phase 10 enrols it into NETWORK-JUMP alone (ADR 1280).
+    let (_, out) = run(t.path(), &join("network-jump", "nj-1", &["--dry-run"]));
+    let p10 = out.split("=== Phase 10").nth(1).unwrap_or("");
+    assert!(p10.contains("mesh_enroll_group_names") && p10.contains("ZAGROS-NETWORK-JUMP") && !p10.contains("ZAGROS-INFRA") && !out.contains("mesh_enroll_groups_from_peer") && !out.contains("GB-430") && !out.contains("GB-431"), "{out}");
+    // A rule that lets a peer reach the group refuses the run at phase 1, before the node changes (GB-431).
+    write(t.path(), "ops/ansible/netbird_acl_matrix.yml", "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: adm, sources: [PLATFORM-ADMIN], destinations: [NETWORK-JUMP], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}\n");
+    let (_, out) = run(t.path(), &join("network-jump", "nj-1", &["--dry-run"]));
+    let first = out.split("=== Phase ").nth(1).unwrap_or("");
+    assert!(first.starts_with("1 [GATE]") && first.contains("GB-431") && first.contains("let a peer reach NETWORK-JUMP (adm)"), "{out}");
+    assert!(!out.split("=== Phase 10").nth(1).unwrap_or("").contains("mesh_enroll_group_names"), "nothing minted: {out}");
     // A break-glass node is still finished over the mesh.
     let (rc, out) = run(t.path(), &join("breakglass", "bg-1", &["--dry-run"]));
     assert!(rc == 0 && out.contains("--inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host bg-1) && [ -n"), "{rc} {out}");
