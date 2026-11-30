@@ -32,6 +32,7 @@
     - onboard_runner_portal_key_seed | length == 0
 
 - name: Persist the portal key (seed the existing direnv value, else the fresh one)
+  diff: false
   ansible.builtin.copy:
     # Reuse the direnv value on first deploy (seamless migration off the env),
     # else the freshly-generated key. Written once; never regenerated after.
@@ -63,6 +64,7 @@
     mode: "0750"
 
 - name: Register the runner key in the portal service-key store
+  diff: false
   ansible.builtin.copy:
     # The portal reads PORTAL_OPERATOR_API_KEYS_DIR at startup and merges these.
     # Owned by the portal container uid so it can read the file. Because it lives
@@ -350,6 +352,7 @@
     - peerview_enabled | default(false) | bool
 
 - name: Render the compose env-file (mint credentials — 0600)
+  diff: false
   ansible.builtin.template:
     src: onboard-runner.env.j2
     dest: "{{ onboard_runner_dir }}/.env"

@@ -69,6 +69,7 @@
   notify: otel-collector config changed
 
 - name: Render .env
+  diff: false
   ansible.builtin.template:
     src: env.j2
     dest: "{{ otel_compose_dir }}/.env"

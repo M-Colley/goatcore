@@ -67,6 +67,7 @@
     mode: "0755"
 
 - name: host-net-publish | env (mode 0600 — carries the bearer)
+  diff: false
   ansible.builtin.copy:
     dest: "{{ host_net_publish_dir }}/host-net-publish.env"
     owner: root

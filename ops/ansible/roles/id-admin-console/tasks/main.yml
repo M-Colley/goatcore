@@ -246,6 +246,7 @@
     public: true
 
 - name: Render id-admin-console.env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: id-admin-console.env.j2
     dest: "{{ id_admin_console_envfile }}"

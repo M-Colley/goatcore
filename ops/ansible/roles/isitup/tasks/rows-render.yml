@@ -6,6 +6,7 @@
 # and reads no sign-in secret.
 
 - name: Render services.env (per-site service list — drives page rows + health probe)
+  diff: false
   ansible.builtin.template:
     src: services.env.j2
     dest: "{{ isitup_dir }}/services.env"

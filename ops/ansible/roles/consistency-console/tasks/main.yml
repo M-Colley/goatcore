@@ -181,6 +181,7 @@
   notify: consistency-console | recreate container
 
 - name: consistency-console | render oauth2-proxy env
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-consistency-console.env.j2
     dest: "{{ consistency_console_compose_dir }}/oauth2-proxy-consistency-console.env"

@@ -107,6 +107,7 @@
     mode: "0750"
 
 - name: Render the evictor credential file
+  diff: false
   ansible.builtin.template:
     src: evictor.env.j2
     dest: "{{ audit_fifo_evict_dir }}/evictor.env"

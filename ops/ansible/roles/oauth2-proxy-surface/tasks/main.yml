@@ -134,6 +134,7 @@
   when: oauth2_proxy_surface_request_log_file | length > 0
 
 - name: oauth2-proxy-surface | render the sidecar env (0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-surface.env.j2
     dest: "{{ oauth2_proxy_surface_compose_root }}/oauth2-proxy-{{ oauth2_proxy_surface_name }}/oauth2-proxy-{{ oauth2_proxy_surface_name }}.env"

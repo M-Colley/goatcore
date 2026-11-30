@@ -57,6 +57,7 @@
 # force: false, because phase 11 writes the full file and a re-run of this phase
 # must not take the address and the peer away.
 - name: peering-wg | link environment, interface only until the agreement says more
+  diff: false
   ansible.builtin.template:
     src: link-interface.env.j2
     dest: "{{ peering_wg_env_path }}"

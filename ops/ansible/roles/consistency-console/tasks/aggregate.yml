@@ -304,6 +304,7 @@
   notify: consistency-aggregator | recreate container
 
 - name: consistency-aggregator | render oauth2-proxy env
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-consistency-aggregator.env.j2
     dest: "{{ consistency_aggregator_compose_dir }}/oauth2-proxy-consistency-aggregator.env"

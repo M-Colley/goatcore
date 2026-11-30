@@ -55,6 +55,7 @@
     mode: "0755"
 
 - name: Render .env (Postgres passwords for compose env_file)
+  diff: false
   # Mode 0600 — secret material. Only the docker daemon (root) reads
   # it. Distinct from the operator's .envrc.local; this file is
   # rendered fresh on every Ansible run from current env-resolved

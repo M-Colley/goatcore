@@ -92,6 +92,7 @@
 # script already supports the env var (commit 08e22d4); this drop-in
 # plumbs the Ansible-managed value through the systemd unit.
 - name: Render mgmt-host-compose-watch env drop-in
+  diff: false
   ansible.builtin.template:
     src: env.conf.j2
     dest: /etc/systemd/system/mgmt-host-compose-watch.service.d/env.conf

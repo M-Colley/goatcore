@@ -113,6 +113,7 @@
   register: admin_create_results
 
 - name: bootstrap-admin | Persist plaintext password for each auto-generated admin
+  diff: false
   ansible.builtin.copy:
     dest: "{{ ory_compose_dir }}/.bootstrap-passwords/{{ item.email }}.txt"
     content: |

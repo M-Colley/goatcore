@@ -136,6 +136,7 @@
   when: _pw_decision == 'proceed-waived'
 
 - name: peering-wg | link environment
+  diff: false
   ansible.builtin.template:
     src: link.env.j2
     dest: "{{ peering_wg_env_path }}"

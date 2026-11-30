@@ -49,6 +49,7 @@
     mode: "0640"
 
 - name: Render .env (operator-IdP Hydra secrets)
+  diff: false
   ansible.builtin.copy:
     dest: "{{ operator_idp_hydra_compose_dir }}/.env"
     mode: "0600"

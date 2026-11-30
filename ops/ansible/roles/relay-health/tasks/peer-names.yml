@@ -109,6 +109,7 @@
           or (relay_peer_names_probe.status | default(-1) not in [200, 401, 403])
 
     - name: relay-health | peer-names resolver .env
+      diff: false
       ansible.builtin.copy:
         dest: "{{ relay_health_dir }}/relay-peer-names.env"
         owner: root

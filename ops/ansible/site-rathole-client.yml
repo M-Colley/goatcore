@@ -167,6 +167,7 @@
         mode: "0700"
 
     - name: Render one client config per relay
+      diff: false
       ansible.builtin.template:
         src: templates/client.toml.j2
         dest: "{{ rathole_config_dir }}/client-{{ item.key }}.toml"

@@ -216,6 +216,7 @@
         label: "{{ item.key }}"
 
     - name: stage leaf private keys
+      diff: false
       ansible.builtin.copy:
         src: "{{ leaf_src_resolved }}/{{ item.key }}-key.pem"
         dest: "{{ item.value.dir }}/{{ item.value.key }}"

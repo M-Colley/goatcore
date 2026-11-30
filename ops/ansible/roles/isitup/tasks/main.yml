@@ -93,6 +93,7 @@
   ansible.builtin.import_tasks: rows-render.yml
 
 - name: Render isitup.env (oauth2-proxy config; mode 0600)
+  diff: false
   ansible.builtin.template:
     src: isitup.env.j2
     dest: "{{ isitup_envfile }}"

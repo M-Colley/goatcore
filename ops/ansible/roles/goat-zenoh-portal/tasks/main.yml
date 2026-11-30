@@ -376,6 +376,7 @@
   when: not (portal_cert_sign_fake | bool)
 
 - name: Stage encrypted CA key from controller (real-mint mode)
+  diff: false
   ansible.builtin.copy:
     src: "{{ portal_ca_key_src }}"
     dest: "{{ portal_ca_bundle_dir }}/ca.key.age"
@@ -383,6 +384,7 @@
   when: not (portal_cert_sign_fake | bool)
 
 - name: Stage operator age identity from controller (real-mint mode)
+  diff: false
   ansible.builtin.copy:
     src: "{{ portal_age_identity_src }}"
     dest: "{{ portal_age_identity_path }}"
@@ -713,6 +715,7 @@
     quiet: true
 
 - name: Render .env for portal
+  diff: false
   ansible.builtin.template:
     src: portal.env.j2
     dest: "{{ portal_data_dir }}/.env"

@@ -31,6 +31,7 @@
         - site_id, site_dns_zone
 
 - name: Render oauth2-proxy-id-console.env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-id-console.env.j2
     dest: "{{ id_admin_console_oauth2_proxy_envfile }}"

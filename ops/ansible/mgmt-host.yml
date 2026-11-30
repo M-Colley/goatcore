@@ -671,6 +671,7 @@
           when: mgmt_env_report_only | default(false) | bool
 
         - name: Merge this play's keys into .env, keeping every other key
+          diff: false
           no_log: true
           ansible.builtin.copy:
             dest: "{{ compose_dir }}/.env"

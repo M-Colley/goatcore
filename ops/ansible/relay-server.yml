@@ -549,6 +549,7 @@
           register: rathole_secret_file
 
         - name: Write the rathole credentials to the file
+          diff: false
           ansible.builtin.copy:
             dest: "{{ rathole_secret_file.path }}"
             content: >-

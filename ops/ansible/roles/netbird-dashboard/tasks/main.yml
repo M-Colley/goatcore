@@ -72,6 +72,7 @@
     mode: "0755"
 
 - name: "dashboard | render dashboard.env (mode 0600 — contains OIDC client_secret)"
+  diff: false
   ansible.builtin.template:
     src: dashboard.env.j2
     dest: "{{ ory_compose_dir }}/dashboard.env"
@@ -260,6 +261,7 @@
 # only; dashboard-fence-deploy.yml). Its env is the SAME template with two
 # values changed: the API endpoint and the self URL.
 - name: "dashboard-admin | render dashboard-admin.env (mode 0600 — contains OIDC client_secret)"
+  diff: false
   ansible.builtin.template:
     src: dashboard.env.j2
     dest: "{{ ory_compose_dir }}/dashboard-admin.env"

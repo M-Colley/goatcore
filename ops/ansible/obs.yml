@@ -460,6 +460,7 @@
       failed_when: _docker_bridge_gw.rc != 0 or (_docker_bridge_gw.stdout | trim | length) == 0
 
     - name: Render the obs stack .env (mode 0600)
+      diff: false
       ansible.builtin.copy:
         dest: "{{ compose_dest_dir }}/.env"
         owner: root
@@ -588,6 +589,7 @@
               PORTAL_OPERATOR_API_KEY is never used.
 
         - name: Render the identity-reconcile secret env file (mode 0600)
+          diff: false
           ansible.builtin.copy:
             dest: /etc/goat-identity-reconcile.env
             mode: "0600"
@@ -677,6 +679,7 @@
             quiet: true
 
         - name: Render the dormancy-report secret env file (mode 0600)
+          diff: false
           ansible.builtin.copy:
             dest: /etc/goat-dormancy-report.env
             mode: "0600"

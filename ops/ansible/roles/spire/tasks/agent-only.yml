@@ -140,6 +140,7 @@
     mode: "0644"
 
 - name: spire agent-only | render the overlay env
+  diff: false
   ansible.builtin.template:
     src: env.spire-agent.j2
     dest: "{{ spire_compose_dir }}/.env.spire-agent"

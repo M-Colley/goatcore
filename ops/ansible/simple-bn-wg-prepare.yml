@@ -54,6 +54,7 @@
               WireGuard public key), address (ours, with prefix) and peer_address.
 
         - name: Link environment with the peer
+          diff: false
           ansible.builtin.copy:
             dest: "/etc/goat-peering-wg/{{ simple_bn.wireguard.interface }}.env"
             owner: root

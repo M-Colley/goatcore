@@ -68,6 +68,7 @@
         mode: "0755"
 
     - name: enrolment-watch | render env
+      diff: false
       ansible.builtin.template:
         src: enrolment-watch.env.j2
         dest: /etc/goat/enrolment-watch.env

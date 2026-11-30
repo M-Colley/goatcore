@@ -61,6 +61,7 @@
       register: lan_cert_copied
 
     - name: lan-routes | deliver leaf key
+      diff: false
       ansible.builtin.copy:
         src: "{{ lan_key_src }}"
         dest: "{{ tls_root }}/mgmt-identity/key.pem"

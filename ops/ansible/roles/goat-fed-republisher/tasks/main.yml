@@ -109,6 +109,7 @@
   notify: Restart goat fed republisher
 
 - name: republisher | its key, readable by the container's user alone
+  diff: false
   ansible.builtin.copy:
     src: "{{ goat_fed_republisher_key_src }}"
     dest: "{{ goat_fed_republisher_dir }}/republisher-key.pem"

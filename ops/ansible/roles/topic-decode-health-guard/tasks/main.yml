@@ -191,6 +191,7 @@
       when: topic_decode_health_guard_baseline | length > 0
 
     - name: topic-decode-health-guard | install env file
+      diff: false
       ansible.builtin.template:
         src: topic-decode-health-guard.env.j2
         dest: /etc/goat/topic-decode-health-guard.env

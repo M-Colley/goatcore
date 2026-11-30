@@ -51,6 +51,7 @@
     mode: "0755"
 
 - name: Copy encrypted CA blob to workdir
+  diff: false
   become: true
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../enrollment/ca/dev/ca.key.age"

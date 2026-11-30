@@ -516,6 +516,7 @@
             mode: "0644"
 
         - name: render minimal .env for postgres-spock-only
+          diff: false
           # The content carries the superuser password.
           no_log: true
           ansible.builtin.copy:

@@ -73,6 +73,7 @@
         mode: "0600"
 
 - name: "snapshot | keep the compose .env"
+  diff: false
   ansible.builtin.copy:
     src: "{{ _pem_workdir }}/.env"
     dest: "{{ _pem_rundir }}/env.pre"

@@ -28,6 +28,7 @@
   become: true
 
 - name: Render env file
+  diff: false
   ansible.builtin.template:
     src: spock-hub-directives.env.j2
     dest: "{{ spock_hub_directives_env_file }}"

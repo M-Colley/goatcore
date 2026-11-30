@@ -293,6 +293,7 @@
   when: simple_bn_state == 'present' and (_sbn_ipsec.wanted | bool)
 
 - name: simple-bn | the receiver env (mode 600)
+  diff: false
   ansible.builtin.template:
     src: receiver.env.j2
     dest: "{{ simple_bn_etc }}/receiver.env"

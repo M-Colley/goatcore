@@ -178,6 +178,7 @@
       no_log: true
 
     - name: Write the proxy's .env (0600; compose hands the secret to Dex as an env var)
+      diff: false
       ansible.builtin.copy:
         content: "ICAM_MTLS_KRATOS_CLIENT_SECRET={{ lookup('env', 'ICAM_MTLS_KRATOS_CLIENT_SECRET') }}\n"
         dest: "{{ icam_mtls_proxy_compose_dir }}/.env"

@@ -332,6 +332,7 @@
         mode: "0755"
 
     - name: relay-health | render goatnet-summary-publish env (mode 0600 — carries the token)
+      diff: false
       ansible.builtin.template:
         src: goatnet-summary-publish.env.j2
         dest: "{{ relay_health_dir }}/goatnet-summary-publish.env"
@@ -703,6 +704,7 @@
 #    Standalone (ADR 1061): a self-contained compose, no oauth2-proxy.
 # ---------------------------------------------------------------------------
 - name: relay-health | render oauth2-proxy env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-relay-health.env.j2
     dest: "{{ relay_health_oauth2_proxy_envfile }}"
@@ -848,6 +850,7 @@
     - restart relay-health oauth2-proxy
 
 - name: relay-health | render PUBLIC oauth2-proxy env → Dex (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-relay-health-public.env.j2
     dest: "{{ relay_health_dir }}/oauth2-proxy.env"

@@ -74,6 +74,7 @@
           when: _existing_keys.files | length > 0
 
         - name: Drop the pubsub-state-mirror service operator key
+          diff: false
           ansible.builtin.copy:
             content: "{{ pubsub_state_service_key_handle }}:{{ pubsub_state_portal_api_key }}\n"
             dest: "{{ pubsub_state_portal_keys_dir }}/{{ pubsub_state_service_key_handle }}.key"

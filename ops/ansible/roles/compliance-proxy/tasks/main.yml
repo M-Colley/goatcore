@@ -52,6 +52,7 @@
   tags: [sidecars]
 
 - name: Render oauth2-proxy-compliance.env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-compliance.env.j2
     dest: "{{ compliance_proxy_envfile }}"

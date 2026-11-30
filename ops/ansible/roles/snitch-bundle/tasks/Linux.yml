@@ -227,6 +227,7 @@
   tags: [snitch-bundle]
 
 - name: Render snitch-probe environment file
+  diff: false
   ansible.builtin.template:
     src: snitch-probe.env.j2
     dest: /etc/snitch-probe.env

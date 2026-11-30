@@ -352,6 +352,7 @@
       notify: restart relay-metrics-publish timer
 
     - name: relay-metrics | render env (0600 — holds the bearer token)
+      diff: false
       ansible.builtin.template:
         src: relay-metrics-publish.env.j2
         dest: "{{ relay_metrics_dir }}/relay-metrics-publish.env"

@@ -57,6 +57,7 @@
     - peering_wg_forwarder_endpoint | length > 0
 
 - name: peering-wg | carrier | environment
+  diff: false
   ansible.builtin.template:
     src: carrier.env.j2
     dest: "{{ peering_wg_carrier_env_path }}"

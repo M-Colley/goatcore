@@ -30,6 +30,7 @@
   become: true
 
 - name: Render env file (peer list + credentials)
+  diff: false
   ansible.builtin.template:
     src: spock-drift-watch.env.j2
     dest: "{{ spock_drift_watch_env_file }}"

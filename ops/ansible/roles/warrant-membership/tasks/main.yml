@@ -253,6 +253,7 @@
       notify: restart warrant-membership timer
 
     - name: warrant-membership | install env file
+      diff: false
       ansible.builtin.template:
         src: warrant.env.j2
         dest: /etc/goat/warrant/warrant.env

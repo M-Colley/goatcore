@@ -83,6 +83,7 @@
   when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
 
 - name: grant-keyd | register the token in the portal's service-key directory
+  diff: false
   # Same place and shape as the other service keys (onboard-runner, flashlight,
   # panoscope …). The portal re-reads this directory every 30s, so no portal
   # restart, and no portal redeploy from any laptop can drop it.

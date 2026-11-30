@@ -53,6 +53,7 @@
         # from the operator's environment. Set net_health_token_env to read a
         # different environment variable instead.
         - name: render env
+          diff: false
           ansible.builtin.copy:
             dest: /opt/net-health/net-health.env
             mode: "0640"
@@ -97,6 +98,7 @@
             dest: /opt/net-health/alert-eval.py
             mode: "0755"
         - name: env (thresholds + PagerDuty key left UNSET for operator to wire)
+          diff: false
           ansible.builtin.copy:
             dest: /opt/net-health/alert-eval.env
             mode: "0640"

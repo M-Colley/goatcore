@@ -116,6 +116,7 @@
       notify: restart mesh-membership-reconcile timer
 
     - name: mesh-membership-reconcile | install env file
+      diff: false
       ansible.builtin.template:
         src: mesh-membership-reconcile.env.j2
         dest: /etc/goat/mesh-membership-reconcile.env

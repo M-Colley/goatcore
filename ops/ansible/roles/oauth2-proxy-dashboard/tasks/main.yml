@@ -39,6 +39,7 @@
         - site_id, site_dns_zone
 
 - name: Render oauth2-proxy-dashboard.env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-dashboard.env.j2
     dest: "{{ dashboard_oauth2_proxy_envfile }}"

@@ -236,6 +236,7 @@
   no_log: true
 
 - name: Write the external ICAM client secrets env file the kratos service loads (0600)
+  diff: false
   # One SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_<n>_CLIENT_SECRET line per provider,
   # from the operator environment (ICAM_OIDC_<ID>_CLIENT_SECRET); a comment only when
   # federation is off. Always written: docker-compose.ory.yml names it as the kratos

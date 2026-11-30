@@ -163,6 +163,7 @@
       when: machine_provenance_guard_reconcile_allowlist | length == 0
 
     - name: machine-provenance-guard | install env file
+      diff: false
       ansible.builtin.template:
         src: machine-provenance-guard.env.j2
         dest: /etc/goat/machine-provenance-guard.env

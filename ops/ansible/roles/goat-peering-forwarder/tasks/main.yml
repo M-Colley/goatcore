@@ -228,6 +228,7 @@
   notify: Restart goat peering forwarder
 
 - name: peering-forwarder | carrier environment
+  diff: false
   ansible.builtin.template:
     src: carrier.env.j2
     dest: "{{ peering_forwarder_config_dir }}/{{ item.interface }}.env"

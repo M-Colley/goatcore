@@ -315,6 +315,7 @@
           no_log: true
 
         - name: mesh-enroll | hand the key to the client through a 0600 file
+          diff: false
           ansible.builtin.copy:
             dest: /run/goat-phase8-setup-key
             content: "{{ _me_key.stdout | regex_search('plaintext:\\s+(\\S+)', '\\1') | first }}"

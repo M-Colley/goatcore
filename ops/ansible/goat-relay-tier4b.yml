@@ -505,6 +505,7 @@
         fail_msg: "setup-key plaintext is empty or too short (neither minted nor read from file)"
 
     - name: persist setup-key to local file (mint mode only — preserve mode leaves file untouched)
+      diff: false
       ansible.builtin.copy:
         dest: /tmp/tier4b-setup-key.txt
         content: |

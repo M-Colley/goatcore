@@ -121,6 +121,7 @@
   notify: minio compose changed
 
 - name: Render .env (root creds)
+  diff: false
   ansible.builtin.template:
     src: env.j2
     dest: "{{ minio_compose_dir }}/.env"
@@ -180,6 +181,7 @@
     label: "{{ item.policy_name }}"
 
 - name: Render mc-extra-users.env (per-user secrets, mc-init container env_file)
+  diff: false
   ansible.builtin.template:
     src: mc-extra-users.env.j2
     dest: "{{ minio_compose_dir }}/mc-extra-users.env"
