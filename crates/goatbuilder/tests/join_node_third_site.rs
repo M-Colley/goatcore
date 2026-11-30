@@ -68,6 +68,31 @@ struct Site {
     node_pass: String,
 }
 
+/// Gate row I3: gamma also declares peer-health, node-net-health and
+/// ntp-health-pub, with a leaf for each in its manifest; the phone site delta
+/// declares them absent. Added to this test's copy only, so the shared fixture
+/// and the plans recorded from it stay as they are.
+fn declare_more_publishers_at_gamma(checkout: &Path) {
+    let pins = checkout.join("ops/pins/fleet-pins.yaml");
+    let mut text = std::fs::read_to_string(&pins).unwrap();
+    for name in ["peer-health", "node-net-health", "ntp-health-pub"] {
+        text.push_str(&format!("  {name}:\n    deviations:\n      delta_hosts: {{absent: true}}\n"));
+    }
+    std::fs::write(&pins, text).unwrap();
+    let manifest = checkout.join("ops/enrollment/manifests/gamma-certs.yaml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    for (name, cn) in [
+        ("peer-health", "goat-peer-health-trial-peer"),
+        ("node-net-health", "goat-node-net-health-trial-peer"),
+        ("ntp-health-pub", "ntp-health-pub-trial-peer"),
+    ] {
+        text.push_str(&format!(
+            "  - name: {name}\n    cn: {cn}\n    sans: [{cn}]\n    uri_sans: [\"urn:goat:gamma:infra:{name}\"]\n"
+        ));
+    }
+    std::fs::write(&manifest, text).unwrap();
+}
+
 /// `password_only`: the node takes no key yet, so phase 2 seeds it with the
 /// first-login password.
 fn site_with(password_only: bool, node_pass: &str) -> Site {
@@ -80,6 +105,7 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         &checkout,
     );
     std::fs::remove_file(checkout.join("README.md")).unwrap();
+    declare_more_publishers_at_gamma(&checkout);
     // The real gates, the real mesh record and the real secrets injector.
     std::fs::create_dir_all(checkout.join("ops/scripts")).unwrap();
     // The end-state model, which says which health publishers the site declares.
@@ -110,6 +136,9 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         // reason to run it, the site's declaration is.
         "ops/ansible/fabric-health-deploy.yml",
         "ops/ansible/mesh-health-deploy.yml",
+        "ops/ansible/peer-health-deploy.yml",
+        "ops/ansible/node-net-health-deploy.yml",
+        "ops/ansible/ntp-health-pub-deploy.yml",
         "ops/ansible/presence-health-deploy.yml",
         "ops/ansible/time-health-deploy.yml",
         "ops/ansible/consistency-health-deploy.yml",
@@ -736,14 +765,15 @@ fn a_joiners_core_node_mints_and_stages_its_leaves_before_the_router() {
         "the manifest's out_dir, else <state dir>/<site>-leaves: {st}"
     );
     assert!(
-        st.contains(r#"{"leaf_only": ["fabric-health", "mesh-health"]}"#),
+        st.contains(r#"{"leaf_only": ["fabric-health", "mesh-health", "peer-health", "node-net-health", "ntp-health-pub"]}"#),
         "only the service leaves the manifest carries: {st}"
     );
 }
 
 /// Gate row I3, the health publishers: a joining site's core node runs the
 /// publishers the site declares, as the end-state model reads its pin table
-/// (gamma: fabric-health and mesh-health; time-health absent). Each one's
+/// (gamma: fabric-health, mesh-health, peer-health, node-net-health and
+/// ntp-health-pub; time-health absent). Each one's
 /// play runs for the site's core group, limited to the node, after the data
 /// router; a publisher the site does not declare does not run.
 #[test]
@@ -757,7 +787,13 @@ fn a_joiners_core_node_runs_the_health_publishers_the_site_declares() {
         .iter()
         .position(|l| l.contains("zenoh-deploy.yml"))
         .unwrap();
-    for p in ["fabric-health-deploy.yml", "mesh-health-deploy.yml"] {
+    for p in [
+        "fabric-health-deploy.yml",
+        "mesh-health-deploy.yml",
+        "peer-health-deploy.yml",
+        "node-net-health-deploy.yml",
+        "ntp-health-pub-deploy.yml",
+    ] {
         let at = plays
             .iter()
             .position(|l| l.contains(&format!("{p} -e target=gamma_hosts -l gamma-core-1")))
@@ -891,6 +927,9 @@ fn with_role_defaults(s: &Site) {
         "goat-zenoh",
         "fabric-health",
         "mesh-health",
+        "peer-health",
+        "node-net-health",
+        "ntp-health-pub",
         "presence-health",
         "time-health",
         "consistency-health",
@@ -1176,6 +1215,9 @@ fn every_service_gamma_declares_is_built_or_named() {
         ("mesh-coredns", "goat-coredns.yml"),
         ("fabric-health", "fabric-health-deploy.yml"),
         ("mesh-health", "mesh-health-deploy.yml"),
+        ("peer-health", "peer-health-deploy.yml"),
+        ("node-net-health", "node-net-health-deploy.yml"),
+        ("ntp-health-pub", "ntp-health-pub-deploy.yml"),
         // Declared at every site since the catalog says so (#968).
         ("zenoh-router", "zenoh-deploy.yml"),
         ("admit-audit", "bootstrap"),

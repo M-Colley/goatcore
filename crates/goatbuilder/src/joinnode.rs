@@ -1327,9 +1327,12 @@ pub(crate) fn model_services(repo: &Path, site: &str) -> std::result::Result<ser
 /// The health publishers join-node deploys at a joining site's core node, in
 /// the order it runs them, each with its play. The service names are the
 /// end-state catalog's (ops/goatbuilder/endstate/catalog.yaml).
-const PUBLISHERS: [(&str, &str); 6] = [
+const PUBLISHERS: [(&str, &str); 9] = [
     ("fabric-health", "fabric-health-deploy.yml"),
     ("mesh-health", "mesh-health-deploy.yml"),
+    ("peer-health", "peer-health-deploy.yml"),
+    ("node-net-health", "node-net-health-deploy.yml"),
+    ("ntp-health-pub", "ntp-health-pub-deploy.yml"),
     ("presence-health", "presence-health-deploy.yml"),
     ("time-health", "time-health-deploy.yml"),
     ("consistency-health", "consistency-health-deploy.yml"),
@@ -3024,7 +3027,7 @@ mod tests {
                 "traefik": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
                 "fabric-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
                 "portal": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": {"row": "I1, I4", "why": "an admin surface waits"}},
-                "peer-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
+                "netvis": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
                 "prometheus": {"present": true, "class": "obs", "hosts": ["node-x"]},
                 "goat-docs": {"present": true, "class": "mgmt", "hosts": ["node-y"]},
                 "isitup": {"present": false, "class": "mgmt", "hosts": ["node-x"], "reason": "`isitup_enabled` is false in group_vars"},
@@ -3037,7 +3040,7 @@ mod tests {
             vec![
                 "portal \u{2014} declared, not yet built at this site: an admin surface waits (gate row I1, I4)".to_string(),
                 "isitup \u{2014} `isitup_enabled` is false in group_vars".to_string(),
-                "peer-health \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string(),
+                "netvis \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string(),
                 "prometheus \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string(),
             ]
         );
@@ -3058,7 +3061,7 @@ mod tests {
             t.path(),
             r#"{
                 "zenoh-router": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
-                "peer-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
+                "netvis": {"present": true, "class": "mgmt", "hosts": ["node-x"]},
                 "prometheus": {"present": true, "class": "obs", "hosts": ["node-x"]}
             }"#,
         );
@@ -3066,14 +3069,14 @@ mod tests {
         assert_eq!(
             core,
             vec![
-                "peer-health \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string(),
+                "netvis \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string(),
                 "prometheus \u{2014} declared at node-x, built by `join-node --class obs`, not by this run".to_string(),
             ]
         );
         let obs = not_run_rows(t.path(), &opts("zagros-b", "obs", "zagros"));
         assert!(!obs.iter().any(|d| d.starts_with("prometheus ")), "{obs:#?}");
         assert!(obs.iter().any(|d| d == "zenoh-router \u{2014} declared at node-x, built by `join-node --class core`, not by this run"), "{obs:#?}");
-        assert!(obs.iter().any(|d| d == "peer-health \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)"), "{obs:#?}");
+        assert!(obs.iter().any(|d| d == "netvis \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)"), "{obs:#?}");
     }
 
     /// The site's bootstrap play builds admit-audit (site-bootstrap.yml,
@@ -3141,11 +3144,11 @@ mod tests {
     #[test]
     fn a_node_the_model_does_not_place_is_read_by_its_class() {
         let t = joiner_checkout();
-        fake_model(t.path(), r#"{"zenoh-router": {"present": true, "class": "mgmt", "hosts": []}, "peer-health": {"present": true, "class": "mgmt"}, "grafana": {"present": true, "class": "obs"}}"#);
+        fake_model(t.path(), r#"{"zenoh-router": {"present": true, "class": "mgmt", "hosts": []}, "netvis": {"present": true, "class": "mgmt"}, "grafana": {"present": true, "class": "obs"}}"#);
         let core = not_run_rows(t.path(), &opts("zagros-b", "core", "zagros"));
-        assert_eq!(core, vec!["peer-health \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string()]);
+        assert_eq!(core, vec!["netvis \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)".to_string()]);
         let obs = not_run_rows(t.path(), &opts("zagros-b", "obs", "zagros"));
-        assert!(!obs.iter().any(|d| d.starts_with("grafana ") || d.starts_with("peer-health ")), "{obs:#?}");
+        assert!(!obs.iter().any(|d| d.starts_with("grafana ") || d.starts_with("netvis ")), "{obs:#?}");
     }
 
     /// A founder site's node is standup's to build: join-node names no
@@ -3155,7 +3158,7 @@ mod tests {
     fn a_founder_sites_node_names_no_unbuilt_service() {
         let t = joiner_checkout();
         std::fs::write(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), "goatnet_founder: true\nsite_enrollment_dns: netbird.example.net\n").unwrap();
-        fake_model(t.path(), r#"{"peer-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        fake_model(t.path(), r#"{"netvis": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
         assert_eq!(not_run_rows(t.path(), &opts("zagros-b", "core", "zagros")), vec!["nothing: the model names no gap here, and the site turns nothing off".to_string()]);
     }
 
