@@ -1833,3 +1833,7 @@ gb-453-what = A stand-up writes the secret store during the run: the site's secr
 gb-453-cause-1 = the 1Password desktop app locked, or its approval for this terminal lapsed, during a long run
 gb-453-cause-2 = the signed-in account cannot create items in the vault the service tokens go to
 gb-453-cause-3 = the values file's directory (env-file, sops, git-crypt) is read-only for this user, or git-crypt is locked
+gb-454-title = an obs machine at a joining site does not resolve the site facts its plays read
+gb-454-what = An observability machine sits in its own inventory group, <site>_obs_hosts, which is deliberately not a child of the site's group (obs-host-bootstrap.yml keeps an obs host out of [mgmt_hosts]: it runs no management stack). So it takes none of the facts the site's core group carries. At a joining site, join-node --class obs enrols and builds the machine itself, and its plays read the NetBird client version (netbird-client-pin installs nothing without it), where it enrols and against whose CA (mesh-enroll-host.yml), and the site's name and zone (the obs-host role's registry row and secret names). The run is refused before any phase when the machine does not resolve one of them, naming each. Nothing was changed.
+gb-454-cause-1 = group_vars/<site>_obs_hosts/ declares only the obs group's own values (luks_volumes_mgmt_host, docker_engine_data_root, obs_scrape_targets)
+gb-454-cause-2 = the site's facts are declared in group_vars/<site>_hosts only, which the obs group does not inherit

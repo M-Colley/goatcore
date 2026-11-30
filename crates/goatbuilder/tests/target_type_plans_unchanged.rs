@@ -72,8 +72,13 @@ fn zagros() -> tempfile::TempDir {
     // The obs type's input, which join-node refuses a machine without (GB-414).
     let scrape = "obs_scrape_targets:\n  - {name: core-a-node, addr: \"192.0.2.10:9100\", job: node_exporter}\n";
     write(d.join("ops/ansible/group_vars/zagros_obs_hosts/vars.yml"), &format!("site_id: zagros\n{scrape}"));
-    for site in ["zagros_b", "zagros_c"] {
-        write(d.join(format!("ops/ansible/group_vars/{site}_obs_hosts/vars.yml")), scrape);
+    // At a joining site the obs group also states the site facts its plays read
+    // (GB-454): it is not under the site's group, so it inherits none of them.
+    for (site, id) in [("zagros_b", "zagros-b"), ("zagros_c", "zagros-c")] {
+        let facts = format!(
+            "netbird_version: \"0.75.1\"\nmesh_enrollment_url: \"https://netbird.example.net:443\"\nsite_enrollment_dns: netbird.example.net\njoin_founder_site: zagros\nsite_id: {id}\nsite_dns_zone: zagros.example.org\n"
+        );
+        write(d.join(format!("ops/ansible/group_vars/{site}_obs_hosts/vars.yml")), &format!("{scrape}{facts}"));
     }
     // network-jump's input, which join-node refuses a machine without (GB-414).
     for site in ["zagros", "zagros_b", "zagros_c"] {

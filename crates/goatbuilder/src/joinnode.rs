@@ -1146,7 +1146,47 @@ fn declared(repo: &Path, o: &Options) -> Result<()> {
     targets.check_family(repo, t, o.site, o.node)?;
     // A network tap states its mode (listen or inline); there is no default.
     // A type's inputs are set, and not the role's placeholder (GB-414).
-    targets.declarations(repo, t, o.site, o.node).map(|_| ())
+    targets.declarations(repo, t, o.site, o.node)?;
+    obs_site_facts(repo, t, o)
+}
+
+/// The site facts an obs machine's own plays read: the client it enrols with
+/// (netbird-client-pin does nothing without it), where it enrols and against
+/// whose CA (mesh-enroll-host.yml), and the site's name and zone (the obs-host
+/// role's registry row and secret names).
+const OBS_SITE_FACTS: &[&str] = &["netbird_version", "mesh_enrollment_url", "site_id", "site_dns_zone", "site_enrollment_dns", "join_founder_site"];
+
+/// GB-454: an obs machine at a joining site sits in its own group, not under
+/// the site's (obs-host-bootstrap.yml keeps it out of [mgmt_hosts]), so it
+/// takes none of the facts the site's core group carries. Each one its plays
+/// read must resolve for the machine itself; every missing one is named at
+/// once, before anything runs. A founder site's obs host is built by standup's
+/// obs leg, which enrols it through the site, and is not judged here.
+fn obs_site_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result<()> {
+    let site_vars = repo.join("ops/ansible/group_vars").join(format!("{}_hosts", o.site.replace('-', "_"))).join("vars.yml");
+    if o.class != "obs" || !declares_joiner(&site_vars) {
+        return Ok(());
+    }
+    let mut missing = Vec::new();
+    for key in OBS_SITE_FACTS {
+        if !targets::resolves(repo, t, o.site, o.node, key)? {
+            missing.push(*key);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(goat_errors::coded(
+        "GB-454",
+        format!(
+            "{}, an obs machine at the joining site {}, does not resolve {}: its group is not under the site's group, so it takes none of the site's facts; declare them in group_vars/{} (the client it enrols with, where it enrols, the founder whose CA it enrols against, the site's name and zone). Nothing on the machine was changed",
+            o.node,
+            o.site,
+            missing.join(", "),
+            t.group(o.site)
+        ),
+    )
+    .into())
 }
 
 pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
@@ -1824,6 +1864,47 @@ mod tests {
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("a founder site's obs node enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]") && !p10.cmd.contains("mesh_enroll_groups_from_peer"), "{}", p10.cmd);
+    }
+
+    /// An obs machine at a joining site sits in its own group, not under the
+    /// site's, so the site facts its plays read must resolve for it: each
+    /// missing one is named in one refusal (GB-454), before anything runs. A
+    /// founder site's obs host (standup's obs leg) and other classes are not
+    /// judged, and a value from the machine's own host_vars counts.
+    #[test]
+    fn an_obs_machine_at_a_joining_site_needs_the_site_facts_its_plays_read() {
+        let t = joiner_checkout();
+        let targets = targets::load(t.path()).unwrap();
+        let obs = targets.require("obs").unwrap();
+        let ogv = t.path().join("ops/ansible/group_vars/zagros_b_obs_hosts");
+        std::fs::create_dir_all(&ogv).unwrap();
+        std::fs::write(ogv.join("vars.yml"), "obs_scrape_targets:\n  - {name: core, addr: \"192.0.2.10:9100\", job: node}\n").unwrap();
+        let err = obs_site_facts(t.path(), obs, &opts("zagros-b", "obs", "zagros")).unwrap_err();
+        assert_eq!(err.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-454"));
+        let e = err.to_string();
+        assert!(e.contains("node-x, an obs machine at the joining site zagros-b"), "{e}");
+        for k in OBS_SITE_FACTS {
+            assert!(e.contains(k), "{k} named: {e}");
+        }
+        assert!(e.contains("group_vars/zagros_b_obs_hosts"), "{e}");
+        // Five in the group, the sixth in the machine's own host_vars: nothing missing.
+        std::fs::write(
+            ogv.join("vars.yml"),
+            "obs_scrape_targets:\n  - {name: core, addr: \"192.0.2.10:9100\", job: node}\nnetbird_version: \"0.75.1\"\nmesh_enrollment_url: \"https://netbird.example.net:443\"\nsite_enrollment_dns: netbird.example.net\njoin_founder_site: zagros\nsite_dns_zone: zagros.example.org\n",
+        )
+        .unwrap();
+        let e = obs_site_facts(t.path(), obs, &opts("zagros-b", "obs", "zagros")).unwrap_err().to_string();
+        assert!(e.contains("does not resolve site_id:"), "only the one left: {e}");
+        std::fs::create_dir_all(t.path().join("ops/ansible/host_vars")).unwrap();
+        std::fs::write(t.path().join("ops/ansible/host_vars/node-x.yml"), "site_id: zagros-b\n").unwrap();
+        obs_site_facts(t.path(), obs, &opts("zagros-b", "obs", "zagros")).unwrap();
+        // An empty value is not a value.
+        std::fs::write(t.path().join("ops/ansible/host_vars/node-x.yml"), "site_id: \"\"\n").unwrap();
+        assert!(obs_site_facts(t.path(), obs, &opts("zagros-b", "obs", "zagros")).unwrap_err().to_string().contains("site_id"));
+        // Not judged: a core at the same site, and an obs host at a founder site.
+        let core = targets.require("core").unwrap();
+        obs_site_facts(t.path(), core, &opts("zagros-b", "core", "zagros")).unwrap();
+        obs_site_facts(t.path(), obs, &opts("zagros", "obs", "zagros")).unwrap();
     }
 
     /// A goatlite named after a goatnet the checkout already lists appends its
