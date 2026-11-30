@@ -8,7 +8,9 @@
 // release comes from a stand-in GitHub API served by this process on
 // 127.0.0.1, and a stand-in Sigstore signs it (tests/support/sigstore.rs).
 // The verifier the role runs is the build under test, with the stand-in's
-// trusted root.
+// trusted root: cargo's build, or the published candidate named by
+// GOATBUILDER_CANDIDATE (tests/upgrade/released.rs, `under_test`), so the row
+// is measured with the 1.0 build its proof names.
 //
 // A release whose bundle verifies is served. Each of these is refused, and
 // the served directory is byte for byte as it was before: SHA256SUMS changed
@@ -22,6 +24,10 @@
 
 #[path = "support/sigstore.rs"]
 mod sigstore;
+
+#[path = "upgrade/released.rs"]
+#[allow(dead_code)]
+mod released;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -216,7 +222,7 @@ impl Surface {
 
     /// Run the role with `release` on the stand-in GitHub.
     fn deploy(&self, bin: &Path, release: Release) -> Output {
-        self.deploy_verified_by(bin, release, Path::new(env!("CARGO_BIN_EXE_goatbuilder")))
+        self.deploy_verified_by(bin, release, &released::under_test().bin)
     }
 
     /// Run the role with `release` on the stand-in GitHub and `verifier` as the

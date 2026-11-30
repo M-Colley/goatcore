@@ -24,10 +24,15 @@ use std::process::{Command, Output};
 #[path = "upgrade/released.rs"]
 mod released;
 
+#[path = "../src/test_support.rs"]
+mod test_support;
+
 use released::pin;
 
-fn new_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_goatbuilder")
+/// The build under test: cargo's build, or the published candidate named by
+/// `GOATBUILDER_CANDIDATE` (released.rs, `under_test`).
+fn new_bin() -> &'static Path {
+    &released::under_test().bin
 }
 
 fn repo() -> PathBuf {
@@ -194,7 +199,7 @@ fn continues_on_the_build_under_test(version: &str) {
     );
 
     // 2. The build under test, on the same directory, nothing edited.
-    let new = Path::new(new_bin());
+    let new = new_bin();
     let o = run(
         new,
         &[
@@ -316,13 +321,19 @@ fn continues_on_the_build_under_test(version: &str) {
 /// among them and a release pinned later is tested with no change here.
 #[test]
 fn e1_a_deployment_made_with_each_pinned_0x_continues() {
-    let versions = released::pinned_0x((0, 4, 3));
+    let versions = released::pinned_0x_before_under_test((0, 4, 3));
     assert_eq!(
         versions.first().map(String::as_str),
         Some("v0.4.3"),
         "pinned: {versions:?}"
     );
-    assert_eq!(versions.last(), Some(&released::newest_pinned_0x()));
+    // The newest 0.x is always among them: with cargo's build, and with a
+    // candidate of a later major (a 1.0 candidate is tested from 0.9.0).
+    let u = released::under_test();
+    let later_major = goat_selfupdate::parse_semver(&u.version).is_some_and(|v| v.0 >= 1);
+    if u.published.is_none() || later_major {
+        assert_eq!(versions.last(), Some(&released::newest_pinned_0x()));
+    }
     for v in &versions {
         eprintln!("e1: a deployment made with {v}");
         continues_on_the_build_under_test(v);
@@ -453,4 +464,83 @@ fn the_pins_trail_the_changelog_by_at_most_the_release_being_cut() {
             tag(t)
         );
     }
+}
+
+/// A stand-in candidate directory: a binary that reports `version`, a
+/// SHA256SUMS that lists `listed` (its own digest when `None`), and a bundle.
+fn candidate_dir(version: &str, listed: Option<&str>) -> tempfile::TempDir {
+    use sha2::{Digest, Sha256};
+    let d = tempfile::tempdir().unwrap();
+    let asset = released::asset();
+    let script = format!("#!/bin/sh\necho \"goatbuilder {version}\"\n");
+    let bin = d.path().join(&asset);
+    test_support::executable(&bin, &script);
+    let sum: String = Sha256::digest(script.as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let listed = listed.unwrap_or(&sum);
+    std::fs::write(
+        d.path().join("SHA256SUMS"),
+        format!("{listed}  {asset}\n{}  goatbuilder-docs.tar.gz\n", "0".repeat(64)),
+    )
+    .unwrap();
+    std::fs::write(d.path().join("SHA256SUMS.cosign-bundle"), "{}").unwrap();
+    d
+}
+
+/// GOATBUILDER_CANDIDATE names a release's published files; the test runs that
+/// binary only when its SHA256SUMS lists it, and reads its version from it.
+#[test]
+fn a_candidate_is_its_published_binary_and_its_version() {
+    let d = candidate_dir("1.0.0-rc.1", None);
+    let u = released::candidate(d.path(), &released::asset()).unwrap();
+    assert_eq!(u.version, "1.0.0-rc.1");
+    assert_eq!(u.bin, d.path().join(released::asset()));
+    let (sums, bundle) = u.published.expect("a candidate carries its published files");
+    assert!(String::from_utf8_lossy(&sums).contains(&released::asset()));
+    assert_eq!(bundle, b"{}");
+}
+
+#[test]
+fn a_candidate_its_sha256sums_does_not_list_is_refused() {
+    let d = candidate_dir("1.0.0-rc.1", Some(&"f".repeat(64)));
+    let e = released::candidate(d.path(), &released::asset())
+        .err()
+        .expect("a binary its SHA256SUMS does not vouch for is refused");
+    assert!(e.contains("its SHA256SUMS lists"), "{e}");
+    // A second line for the asset, or a binary-mode marker, is refused.
+    let d = candidate_dir("1.0.0-rc.1", None);
+    let sums = std::fs::read_to_string(d.path().join("SHA256SUMS")).unwrap();
+    let first = sums.lines().next().unwrap().to_string();
+    std::fs::write(d.path().join("SHA256SUMS"), format!("{sums}{first}\n")).unwrap();
+    let e = released::candidate(d.path(), &released::asset()).err().expect("a duplicate line is refused");
+    assert!(e.contains("2 times"), "{e}");
+    std::fs::write(d.path().join("SHA256SUMS"), first.replacen("  ", " *", 1) + "\n").unwrap();
+    let e = released::candidate(d.path(), &released::asset()).err().expect("a binary-mode line is refused");
+    assert!(e.contains("is not"), "{e}");
+    let d = candidate_dir("1.0.0-rc.1", None);
+    std::fs::remove_file(d.path().join("SHA256SUMS.cosign-bundle")).unwrap();
+    let e = released::candidate(d.path(), &released::asset())
+        .err()
+        .expect("a candidate without its bundle is refused");
+    assert!(e.contains("SHA256SUMS.cosign-bundle"), "{e}");
+    let e = released::candidate(d.path(), "goatbuilder-plan9-mips")
+        .err()
+        .expect("a candidate without this platform's binary is refused");
+    assert!(e.contains("goatbuilder-plan9-mips"), "{e}");
+}
+
+/// An upgrade goes forward: the tests run from the pinned releases older than
+/// a candidate. A 1.0 candidate is newer than every 0.x; a 0.9.0 candidate (a
+/// rehearsal on a published release) runs from those before it.
+#[test]
+fn the_tests_run_from_the_pinned_releases_older_than_a_candidate() {
+    let all = released::pinned_0x((0, 4, 3));
+    assert_eq!(released::pinned_0x_before((0, 4, 3), None), all);
+    assert_eq!(released::pinned_0x_before((0, 4, 3), Some("1.0.0-rc.1")), all);
+    let before_090 = released::pinned_0x_before((0, 4, 3), Some("0.9.0"));
+    assert!(before_090.contains(&"v0.8.0".to_string()), "{before_090:?}");
+    assert!(!before_090.contains(&"v0.9.0".to_string()), "{before_090:?}");
+    assert_eq!(before_090.first().map(String::as_str), Some("v0.4.3"));
 }

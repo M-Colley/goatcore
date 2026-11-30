@@ -41,7 +41,13 @@ use std::process::{Command, Output};
 
 use federate_world::{phases_run, says, world, World};
 
-/// Run the world's command line with `bin` instead of the build under test.
+/// The build under test: cargo's build, or the published candidate named by
+/// `GOATBUILDER_CANDIDATE` (released.rs, `under_test`).
+fn new() -> &'static Path {
+    &released::under_test().bin
+}
+
+/// Run the world's command line with `bin` instead of cargo's build.
 fn run_as(bin: &Path, w: &World, extra: &[&str]) -> (Output, serde_json::Value) {
     let c = w.command(extra);
     let mut o = Command::new(bin);
@@ -69,7 +75,7 @@ struct Ended {
 /// test; returns what the last run did and the journal it left.
 fn three_runs(early: &Path) -> Ended {
     let w = world();
-    let new = Path::new(federate_world::bin());
+    let new = new();
     let (out, v) = run_as(early, &w, &["hello-ally"]);
     assert!(
         out.status.success(),
@@ -119,7 +125,7 @@ fn finished_by_this_build(version: &str) {
         return;
     };
     let mixed = three_runs(&old);
-    let all_new = three_runs(Path::new(federate_world::bin()));
+    let all_new = three_runs(new());
     assert_eq!(mixed.last_phases, [11, 12, 13, 14]);
     assert_eq!(mixed.last_phases, all_new.last_phases);
     assert_eq!(
@@ -157,7 +163,7 @@ fn accepted_by_this_build(version: &str) {
     assert_eq!(phases_run(&v), [11, 12, 13, 14], "{}", says(&out));
     let before = w.state();
     w.clear_log();
-    let (out, v) = w.run(&["hello-ally", "--from", "14", "--to", "14"]);
+    let (out, v) = run_as(new(), &w, &["hello-ally", "--from", "14", "--to", "14"]);
     assert!(
         out.status.success(),
         "the build under test, phase 14 on {version}'s peering: {}",
@@ -201,7 +207,12 @@ fn pinned_0x_from_0_5_1() -> Vec<String> {
         .collect();
     v.sort();
     v.dedup();
-    let v: Vec<String> = v.iter().map(|(a, b, c)| format!("v{a}.{b}.{c}")).collect();
+    let older = released::pinned_0x_before_under_test((0, 5, 1));
+    let v: Vec<String> = v
+        .iter()
+        .map(|(a, b, c)| format!("v{a}.{b}.{c}"))
+        .filter(|t| older.contains(t))
+        .collect();
     assert!(
         v.first().map(String::as_str) == Some("v0.5.1"),
         "pinned: {v:?}"
@@ -232,7 +243,7 @@ fn e2_a_journal_of_a_schema_this_build_does_not_read_is_refused() {
     let path = w.work.join("state.json");
     let newer = r#"{"schema":"goatbuilder.federate.state/v9","peering":"hello-ally","updated":""}"#;
     std::fs::write(&path, newer).unwrap();
-    let (out, _) = w.run(&["hello-ally", "--from", "14", "--to", "14"]);
+    let (out, _) = run_as(new(), &w, &["hello-ally", "--from", "14", "--to", "14"]);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(says(&out).contains("GB-182"), "{}", says(&out));
     assert_eq!(
