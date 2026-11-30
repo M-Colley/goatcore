@@ -1,0 +1,98 @@
+# Gate rows E1 to E4 against a published goatbuilder release candidate, on
+# every platform goatbuilder ships (docs/design/goatbuilder-v1-gate.md,
+# "Upgrading is tested"). The rows close against the 1.0 build their proofs
+# name; goatbuilder-pr.yml runs the same tests against cargo's build of each
+# pull request, and this runs them against the release's own published
+# binaries.
+#
+# Dispatched by hand once a candidate is published, with its version
+# (e.g. 1.0.0-rc.1). Each job checks out the candidate's tag and runs
+# ops/goatbuilder/upgrade-candidate.sh, which downloads the candidate's
+# binary, SHA256SUMS and bundle for that platform, verifies the signature
+# with the newest pinned 0.x release's verifier, and runs the four tests with
+# GOATBUILDER_CANDIDATE set. A job passes only on the script's PASS line
+# (exit 0), which it prints only from a checkout at the candidate's tag.
+#
+# Rollback: rm this file; the script still runs by hand on each platform.
+name: goatbuilder-upgrade-candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: the candidate's version, its tag minus goatbuilder/v (e.g. 1.0.0-rc.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    name: ${{ matrix.platform }} upgrade test against the candidate (gate rows E1 to E4)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            runner: macos-15
+          - platform: darwin-amd64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: The version is a semver version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in
+            *[!0-9A-Za-z.-]*|'') echo "::error::not a version: $VERSION"; exit 1 ;;
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::not a version: $VERSION"; exit 1 ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/goatbuilder/v${{ inputs.version }}
+          fetch-depth: 1
+      - name: The checkout is the candidate's tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git fetch --depth=1 origin "refs/tags/goatbuilder/v$VERSION:refs/tags/goatbuilder/v$VERSION"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/goatbuilder/v$VERSION^{commit}")"
+      - name: The runner is the platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          got="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+          test "$got" = "$PLATFORM"
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - name: Install the Python the tests use, and ansible-core for row E4, in a venv first on PATH
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet pyyaml jsonschema ansible-core==2.20.11
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Mark the time before the tests, for the state-directory guard
+        run: touch "$RUNNER_TEMP/goatbuilder-tests-start"
+      - name: Rows E1 to E4 against the candidate
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ops/goatbuilder/upgrade-candidate.sh "$VERSION" --out "$RUNNER_TEMP/upgrade-candidate"
+      - name: Keep the run's log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-candidate-${{ matrix.platform }}
+          path: ${{ runner.temp }}/upgrade-candidate/upgrade-candidate.log
+          if-no-files-found: warn
+      - name: The tests wrote nothing into the real state directory
+        run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"
