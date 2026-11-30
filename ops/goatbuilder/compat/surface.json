@@ -131,6 +131,9 @@
    "--dry-run": false,
    "--env": true,
    "--group": true,
+   "--node": true,
+   "--reason": true,
+   "--skip-rung": false,
    "--verify-only": false
   },
   "values": {
@@ -195,7 +198,10 @@
    "--browser-tests": false,
    "--credentials": false,
    "--env": true,
-   "--site": true
+   "--live": false,
+   "--node": true,
+   "--site": true,
+   "--target": true
   },
   "values": {
    "--color": [
@@ -300,6 +306,7 @@
    }
   ],
   "flags": {
+   "--accept-partner-package": true,
    "--agreement-digest": true,
    "--approve-admission": true,
    "--approve-plan": true,
@@ -435,6 +442,8 @@
    "--keyring": true,
    "--now": true,
    "--out": true,
+   "--package-version": true,
+   "--party": true,
    "--print": false
   },
   "values": {
@@ -447,6 +456,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--package-version": [
+    "v1",
+    "v2"
    ],
    "--side": [
     "edge",
@@ -622,6 +635,7 @@
    "--declaration": true,
    "--json": false,
    "--out": true,
+   "--package-version": true,
    "--signing-key": true,
    "--with-data": false,
    "--with-transport": false
@@ -636,6 +650,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--package-version": [
+    "v1",
+    "v2"
    ],
    "--side": [
     "edge",
@@ -812,6 +830,36 @@
    ]
   }
  },
+ "goatbuilder image": {
+  "args": [
+   {
+    "name": "MODEL",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--check": false,
+   "--device": true,
+   "--dry-run": false,
+   "--headless": false,
+   "--host": true,
+   "--image": true,
+   "--step": true,
+   "--unlock": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ]
+  }
+ },
  "goatbuilder join-node": {
   "args": [
    {
@@ -820,13 +868,18 @@
    }
   ],
   "flags": {
+   "--accept": true,
+   "--ack": true,
    "--address": true,
    "--class": true,
    "--dry-run": false,
    "--from": true,
    "--node": true,
    "--pass-var": true,
+   "--peer": true,
+   "--reseed": false,
    "--site": true,
+   "--slots": false,
    "--to": true,
    "--via": true
   },
@@ -1411,6 +1464,7 @@
  "goatbuilder update": {
   "args": [],
   "flags": {
+   "--allow-downgrade": false,
    "--check": false,
    "--force": false,
    "--site": true

@@ -1,0 +1,45 @@
+schema: goatbuilder/v1
+preset: full                       # full | lite: lite supplies defaults
+repo:
+  source: example-org/zagros       # <org>/<repo>: where declarations and tags live
+  image_namespace: ghcr.io/example-org   # where component images are pushed
+  signing: intent-sign             # how intents are signed
+  release_source: example-org/zagros     # a goatbuilder publisher trusted beside goatbuilder's own; default: source
+deploy:
+  aws_profile: zagros              # GOAT_AWS_PROFILE overrides it; default: default
+  ssh_user: ubuntu                 # the account join-node first reaches a machine as
+components:
+  portal:
+    image_workflow: portal-image.yml        # the CI workflow that builds it
+    declared_in: ops/pins/fleet-pins.yaml   # where its digest is declared
+    var: portal_image                       # the group var the play reads
+environments:
+  - name: zagros_dev               # the pins' goatnet key
+    converger: push-ansible
+    groups: [zagros_dev_hosts]     # the Ansible member groups (<site>_hosts)
+  - name: zagros_preprod
+    converger: push-ansible
+    groups: [zagros_preprod_hosts]
+  - name: zagros
+    converger: push-ansible
+    groups: [zagros_hosts]
+promotion:
+  path:
+    - name: dev
+      kind: rung
+      environment: zagros_dev      # an environment declared above
+    - name: preprod
+      kind: rung
+      environment: zagros_preprod
+      gates: [{id: candidate-record}, {id: validation-evidence}]
+    - name: prod
+      kind: rung
+      environment: zagros
+      gates:
+        - {id: candidate-record}
+        - {id: soak, min_days: 1}
+        - {id: convergence-evidence}
+        - {id: validation-evidence}
+        - {id: operator-ack}
+secrets:
+  store: 1password                 # see chapter 4

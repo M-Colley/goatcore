@@ -835,6 +835,16 @@ class TheKeptBaseline(unittest.TestCase):
     def test_it_names_the_last_release(self):
         self.assertRegex(self.b.release, r"^goatbuilder/v\d+\.\d+\.\d+$")
 
+    def test_it_is_the_newest_release_the_pin_list_pins(self):
+        """A release pinned for the upgrade tests is published, so the check
+        holds the build to it: a baseline older than the newest pin holds the
+        build to a release that is no longer the last one."""
+        pinned = {tag for (tag, _asset) in compat.load_pins(REPO)}
+        self.assertTrue(pinned, compat.PINS)
+        newest = max(pinned, key=compat._version_key)
+        self.assertEqual(self.b.release, newest,
+                         f"{compat.PINS} pins {newest}; move the baseline to it with compat.py refresh (README.md, \"When a release is published\")")
+
     def test_the_surface_is_the_release_s_whole_command_tree(self):
         s = self.b.surface()
         self.assertGreaterEqual(len(s), 30)

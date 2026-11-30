@@ -417,6 +417,15 @@ documents:
   - ops/goatbuilder/compat/documents/fixtures/grown
   exit: 0
   release_exit: 0
+- name: image-rpi5-unstarted
+  format: json
+  args:
+  - image
+  - rpi5
+  - -C
+  - .
+  exit: 3
+  release_exit: 3
 not_kept:
   completion: prints a shell script, not a document
   docs: prints the command reference as Markdown, not a document
