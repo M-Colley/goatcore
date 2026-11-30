@@ -117,6 +117,8 @@ checkpoint 2 on hardware proves.
 
 ## Run it on your hardware
 
+Your hardware is any machine you reach over the network: a physical board or a cloud host.
+
 ```text
 goatbuilder doctor --env <env> --credentials
 goatbuilder standup <env> --site <joiner-site> --dry-run

@@ -190,6 +190,10 @@ machines, with every command's output matching the text. A command whose
 output differs is a fix to the tool or to the text, and the tutorial is
 followed again from that step.
 
+A real machine is one the reader reaches over the network: a physical
+board or a cloud host, not a fixture or a CI VM (the operator, 29 Nov 2026).
+The pass conditions below are the same on either.
+
 ### Tutorial 2, a first federated node
 
 The founder and the joiner are two sites of one goatnet, so one party runs

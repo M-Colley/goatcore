@@ -217,6 +217,8 @@ is the sovereign-federation runbook
 
 ## Run it on your hardware
 
+Your hardware is any machine you reach over the network: a physical board or a cloud host.
+
 The same command, against your peering. `<peering>` is the counterparty's name;
 `<ours>` is your sovereign code.
 
