@@ -226,6 +226,28 @@ fn an_overlay_never_takes_a_name_this_build_ships() {
     assert!(rc != 0 && out.contains("GB-374") && out.contains("ops/goatbuilder/overlay/targets/obs.yaml") && out.contains("obs.yaml is a name this build of goatbuilder ships") && !out.contains("=== Phase"), "{rc} {out}");
 }
 
+/// A platform family is held to the same rule as a type: an overlay adds a
+/// family under a name of its own, and never takes one goatcore ships, whether
+/// the tree has goatcore's file for it or not.
+#[test]
+fn an_overlay_never_takes_a_family_name_this_build_ships() {
+    let t = checkout();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let own = "ops/goatbuilder/families/small-computer.yaml";
+    write(t.path(), own, &std::fs::read_to_string(root.join(own)).unwrap());
+    write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n");
+    let host_class = std::fs::read_to_string(root.join("ops/goatbuilder/families/host-class.yaml")).unwrap();
+    // A name this build ships, which the tree's own families leave out.
+    write(t.path(), "ops/goatbuilder/overlay/families/host-class.yaml", &host_class);
+    let (rc, out) = run(t.path(), &["doctor", "--target", "core", "--site", "zagros"]);
+    assert!(rc != 0 && out.contains("GB-374") && out.contains("ops/goatbuilder/overlay/families/host-class.yaml") && out.contains("host-class.yaml is a name this build of goatbuilder ships"), "{rc} {out}");
+    // A name the tree's own families already have.
+    std::fs::remove_file(t.path().join("ops/goatbuilder/overlay/families/host-class.yaml")).unwrap();
+    write(t.path(), "ops/goatbuilder/overlay/families/small-computer.yaml", &std::fs::read_to_string(root.join(own)).unwrap());
+    let (rc, out) = run(t.path(), &["doctor", "--target", "core", "--site", "zagros"]);
+    assert!(rc != 0 && out.contains("GB-374") && out.contains("ops/goatbuilder/families/small-computer.yaml already has that name"), "{rc} {out}");
+}
+
 /// A type that declares its own inventory, whose machines only it names: every
 /// play from phase 5 on is given that inventory after the goatnet's base and
 /// before the transport override, so the node is found by the type's group
