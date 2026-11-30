@@ -1489,8 +1489,10 @@ def acl_taxonomy_block(f: dict) -> str:
     n, up = f["name"], f["upper"]
     return f"""  {n}:
     # goatlite (ADR 1213): the smallest taxonomy a goatnet can carry: the box,
-    # its administrator, and every later participant. No observer or monitor
-    # tiers until the goatnet grows them.
+    # its administrator, and every later participant, plus the two rescue
+    # classes every site declares (ADR 1183), so join-node can add either
+    # machine later (ADR 1114, ADR 1280). No observer or monitor tiers until
+    # the goatnet grows them.
     site_prefix: {up}
     groups:
     - suffix: INFRA
@@ -1498,7 +1500,11 @@ def acl_taxonomy_block(f: dict) -> str:
     - suffix: PLATFORM-ADMIN
       description: "The administrator's own devices. Humans only."
     - suffix: DEVELOPER
-      description: "Every later participant enrolled onto the mesh.\""""
+      description: "Every later participant enrolled onto the mesh."
+    - suffix: BREAKGLASS
+      description: "A break-glass machine (ADR 1114): reached by the administrator and the box; reaches the box on SSH and mesh DNS only."
+    - suffix: NETWORK-JUMP
+      description: "A network-gear jump box (ADR 1131): reached by nothing; reaches the box on the gear management plane only.\""""
 
 
 def acl_intents_block(f: dict) -> str:
@@ -1562,6 +1568,58 @@ def acl_intents_block(f: dict) -> str:
         protocol: all
         action: accept
         bidirectional: true
+
+      - name: "platform-admin → breakglass (any port)"
+        description: "ADR 1114 §2: the administrator reaches a break-glass machine on any port, one way."
+        sources: [PLATFORM-ADMIN]
+        destinations: [BREAKGLASS]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "infra → breakglass (any port)"
+        description: "ADR 1114 §2: the box reaches a break-glass machine on any port, one way."
+        sources: [INFRA]
+        destinations: [BREAKGLASS]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "breakglass → infra (ssh)"
+        description: "ADR 1114 §2: a break-glass machine reaches the box on SSH only."
+        sources: [BREAKGLASS]
+        destinations: [INFRA]
+        protocol: tcp
+        port_set: shell
+        action: accept
+        bidirectional: false
+
+      - name: "breakglass → infra (mesh dns)"
+        description: "ADR 1114 §2: a break-glass machine resolves mesh names at the box."
+        sources: [BREAKGLASS]
+        destinations: [INFRA]
+        protocol: udp
+        port_set: mesh-dns
+        action: accept
+        bidirectional: false
+
+      - name: "network-jump → infra (gear management plane, tcp)"
+        description: "ADR 1131 §2: a jump box reaches the box's management services; nothing reaches it."
+        sources: [NETWORK-JUMP]
+        destinations: [INFRA]
+        protocol: tcp
+        port_set: netadmin
+        action: accept
+        bidirectional: false
+
+      - name: "network-jump → infra (gear management plane, udp)"
+        description: "ADR 1131 §2: DNS, mesh DNS and NTP at the box for a jump box."
+        sources: [NETWORK-JUMP]
+        destinations: [INFRA]
+        protocol: udp
+        port_set: netadmin
+        action: accept
+        bidirectional: false
     cutover:
       # ADR 1185: only delete. The explicit permits above are the whole surface.
       default_policy_action: delete
@@ -1619,7 +1677,29 @@ def acl_tests_block(f: dict) -> str:
     - name: "a participant is not the administrator: no SSH to the box"
       src: DEVELOPER
       proto: tcp
-      deny: ["INFRA:22"]"""
+      deny: ["INFRA:22"]
+    - name: "the administrator and the box reach a break-glass machine"
+      src: [PLATFORM-ADMIN, INFRA]
+      proto: tcp
+      accept: ["BREAKGLASS:22"]
+    - name: "a break-glass machine reaches the box on SSH, and not its web or fabric"
+      src: BREAKGLASS
+      proto: tcp
+      accept: ["INFRA:22"]
+      deny: ["INFRA:443", "INFRA:7447"]
+    - name: "a break-glass machine resolves mesh names at the box, and has no fabric"
+      src: BREAKGLASS
+      proto: udp
+      accept: ["INFRA:5353"]
+      deny: ["INFRA:7448"]
+    - name: "a participant cannot reach a break-glass machine"
+      src: DEVELOPER
+      proto: tcp
+      deny: ["BREAKGLASS:22"]
+    - name: "nothing reaches a network-gear jump box"
+      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS]
+      proto: tcp
+      deny: ["NETWORK-JUMP:22"]"""
 
 
 def ensure_acl_tests_key(path: Path, rep: "Report", check: bool) -> None:
