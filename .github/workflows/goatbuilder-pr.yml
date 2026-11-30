@@ -526,6 +526,12 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: ops/tutorials/check.sh crates/target/debug/goatbuilder
+      - name: Every command in tutorials 2 and 3's hardware sections parses, and every script they name exists (gate row C2)
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 ops/tutorials/test_check_hardware_commands.py
+          ops/tutorials/check-hardware-commands.py crates/target/debug/goatbuilder
 
   # goatbuilder ships darwin binaries (goatbuilder-release.yml), so its unit,
   # golden and flow tests run on macOS too, and the upgrade tests (gate rows E1,

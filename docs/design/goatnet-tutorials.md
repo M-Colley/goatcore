@@ -33,7 +33,7 @@ that is proven e2e will live in a hello galaxy repo".
 |---|---|---|
 | Tutorial text | `docs/tutorials/` in this repository; served in the goatbuilder book at `docs.<site>/goatbuilder/`; cited from the gym's platform-operator lane | It teaches the tool this repository ships and versions with it |
 | The fixtures' shape and the rehearsal semantics | `goatbuilder standup --mock` (`crates/goatbuilder/src/standup.rs`) | The tool's own conformance surface |
-| The checks that keep the text true | `ops/tutorials/check.sh` and the `goatnet_from_scratch_*` tests | They gate this repository's pull requests |
+| The checks that keep the text true | `ops/tutorials/check.sh`, `ops/tutorials/check-hardware-commands.py` and the `goatnet_from_scratch_*` tests | They gate this repository's pull requests |
 | The worked example | the Hello Galaxy series: `USAREUR-AF/hello-galaxy-goatenv` (`./run` rehearses the three tutorials against its checkpoints). This repository keeps the same directories at `ops/goatbuilder/fixtures/goatnet-from-scratch/` for its own checks; `ops/tutorials/sync-goatnet-from-scratch.sh` keeps the step directories equal (only the files this repository holds; the clone's own files are kept) and has the clone's `./run` re-record its checkpoints, which name the clone's own fixture paths | The series is where every runnable, end-to-end proven example lives; a reader clones one example without the whole platform |
 
 The worked example holds the goatnet's declaration (`goatbuilder.yaml`), its
@@ -144,8 +144,17 @@ the whole exchange.
    (`ops/e2e/doc-as-test.py`). When it lands, the tutorials' "Run it on your
    hardware" sections join it with `--only-dry-run` and the harness's own
    goatnet substitutions, so the hardware commands are checked as well as the
-   rehearsal. Until then those sections are checked by hand against
-   `goatbuilder --help`.
+   rehearsal. Until then, for tutorials 2 and 3,
+   `ops/tutorials/check-hardware-commands.py <goatbuilder>` runs on every pull
+   request in `goatbuilder-pr.yml` (built): it reads the "Before the real run"
+   and "Run it on your hardware" sections and their subsections, runs every
+   `goatbuilder` command in them with its placeholders filled and `--help`
+   appended (an unknown command, flag or value exits 2 before anything runs),
+   and checks that every script and play they name under `ops/scripts/`,
+   `ops/validation/`, `ops/tutorials/` or `ops/ansible/playbooks/` exists. It
+   takes the binary as its argument, so the same check runs against a release
+   candidate before row C2's run on hardware. It does not prove a command
+   works, only that the binary accepts it; tutorials 1 and 4 are not read.
 3. **The live canary.** Where a runner can reach a goatnet, the nightly canary
    re-proves the worked example's verbs live. No such runner exists today; the
    canary is the harness's `live-canary.sh`, run from an operator laptop.
