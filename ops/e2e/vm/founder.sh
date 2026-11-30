@@ -479,8 +479,22 @@ obs_scrape_targets:
 # config preflight requires both in an obs group (row 27).
 luks_volumes_mgmt_host: []
 docker_engine_data_root: "/var/lib/docker"
+# The site's facts this machine's own plays read, which an obs group does not take
+# from the site's core group (it is not a child of it): which site it is, the
+# founder whose CA it enrols against, the zone, where it enrols and the client it
+# enrols with (the values the harness declares for the site above).
+site_id: $JSITE
+join_founder_site: $NET
+site_dns_zone: $zone
+site_enrollment_dns: netbird.$zone
+mesh_enrollment_url: "https://netbird.$zone:443"
+netbird_version: "$NB_VERSION"
+# The name of its LUKS passphrase variable, which mgmt-host-luks.yml otherwise builds
+# from router_role, a management host's line fact an obs machine does not have. With
+# no LUKS volume above it is never looked up.
+luks_passphrase_envvar: ${JUP}_OBS_LUKS_PASS
 EOF
-    DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node), no LUKS volume and Docker data at /var/lib/docker, as the goatlite declares its own")
+    DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node), no LUKS volume and Docker data at /var/lib/docker, as the goatlite declares its own, and the site facts its plays read (site_id, join_founder_site, site_dns_zone, site_enrollment_dns, mesh_enrollment_url, netbird_version, luks_passphrase_envvar)")
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
     done

@@ -54,6 +54,18 @@ class ThenObs(unittest.TestCase):
         self.assertIn("luks_volumes_mgmt_host: []", vars_block)
         self.assertIn('docker_engine_data_root: "/var/lib/docker"', vars_block)
 
+    def test_the_obs_group_declares_the_site_facts_its_plays_read(self):
+        # An obs group is not a child of the site's core group, so the facts its
+        # plays read are its own: the client (netbird-client-pin does nothing
+        # without netbird_version), where it enrols and against whose CA
+        # (mesh-enroll-host.yml), and the site's name and zone (the obs-host role).
+        body = self.obs_block()
+        vars_block = body[body.index("obs_scrape_targets:"):body.index("\nEOF", body.index("obs_scrape_targets:"))]
+        for line in ("site_id: $JSITE", "join_founder_site: $NET", "site_dns_zone: $zone",
+                     "site_enrollment_dns: netbird.$zone", 'mesh_enrollment_url: "https://netbird.$zone:443"',
+                     'netbird_version: "$NB_VERSION"', "luks_passphrase_envvar: ${JUP}_OBS_LUKS_PASS"):
+            self.assertIn(line, vars_block)
+
     def test_the_record_names_the_declaration(self):
         self.assertIn("the obs class at $JSITE in goatbuilder.yaml", self.obs_block())
 
