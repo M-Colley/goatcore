@@ -325,6 +325,22 @@ netbird_acl_taxonomy:
         \ (ADR 1113 \xA73), but the peer itself is operator-enrolled. Inbound from INFRA is deliberately\
         \ NOT declared yet \u2014 the connector control port is an ADR 1131 open item, and the intent\
         \ lands with the port rather than a placeholder, so the class is fail-closed until it does."
+    - suffix: SIMPLE-BOUNDARY
+      description: "Node-class (ADR 1275 2a): a simple boundary machine, which sends chosen fabric data\
+        \ out to one partner receiver outside NetBird (ADR 1253) and serves its boundary monitor on its\
+        \ own mesh address. It initiates only as PEERING-EDGE does (the core router's fabric port and the\
+        \ mesh nameserver); INFRA reaches it on the monitor's port only, and PLATFORM-ADMIN on tcp 22. No\
+        \ lateral reach, NEVER P2P. Unlike EDGE-SERVER it is NOT delegable: a machine whose purpose is to\
+        \ send data out of the goatnet is operator-enrolled (join-node). The rules are each deployment's\
+        \ own intents; none is declared here, so a site without them refuses the join (GB-431)."
+    - suffix: TAP
+      description: "Node-class (ADR 1275 2b): a network tap, which records one Ethernet link and may\
+        \ hand chosen traffic to a decoder; it decodes and publishes nothing on the fabric. EDGE-SERVER's\
+        \ shape: PLATFORM-ADMIN and INFRA reach it, and it initiates only to INFRA on the management plane,\
+        \ where it ships what it records. No fabric ports, no lateral reach, NEVER P2P. Unlike EDGE-SERVER\
+        \ it is NOT delegable: only the operator enrols a machine that sees a whole link (join-node). The\
+        \ rules are each deployment's own intents; none is declared here, so a site without them refuses\
+        \ the join (GB-431)."
     - suffix: P2P
       description: 'CAPABILITY group, not a role (ratified 2026-07-16/17): graduated lateral reach. Members
         can INITIATE to any peer (one-way rule D); non-members navigate only the restrictive paths. Role

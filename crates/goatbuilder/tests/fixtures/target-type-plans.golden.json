@@ -11264,12 +11264,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-430) ==="
+      "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "echo 'GB-430: join-node enrols a --class simple-boundary node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+      "detail": "echo 'GB-431: --class simple-boundary declares the NetBird groups SIMPLE-BOUNDARY, and the taxonomy of zagros has no SIMPLE-BOUNDARY group, so the declared ACL never made it. Nothing was changed.' >&2; exit 1"
     },
     {
       "name": "phase",
@@ -11374,12 +11374,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class simple-boundary (GB-430) ==="
+      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class simple-boundary (GB-431) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "echo 'GB-430: join-node enrols a --class simple-boundary node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+      "detail": "echo 'GB-431: --class simple-boundary declares the NetBird groups SIMPLE-BOUNDARY, and the taxonomy of zagros has no SIMPLE-BOUNDARY group, so the declared ACL never made it. Nothing was changed.' >&2; exit 1"
     },
     {
       "name": "phase",
@@ -11816,12 +11816,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-430) ==="
+      "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "echo 'GB-430: join-node enrols a --class simple-boundary node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+      "detail": "echo 'GB-431: --class simple-boundary declares the NetBird groups SIMPLE-BOUNDARY, and the taxonomy of zagros has no SIMPLE-BOUNDARY group, so the declared ACL never made it. Nothing was changed.' >&2; exit 1"
     },
     {
       "name": "phase",
@@ -11926,12 +11926,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class simple-boundary (GB-430) ==="
+      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class simple-boundary (GB-431) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "echo 'GB-430: join-node enrols a --class simple-boundary node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+      "detail": "echo 'GB-431: --class simple-boundary declares the NetBird groups SIMPLE-BOUNDARY, and the taxonomy of zagros has no SIMPLE-BOUNDARY group, so the declared ACL never made it. Nothing was changed.' >&2; exit 1"
     },
     {
       "name": "phase",

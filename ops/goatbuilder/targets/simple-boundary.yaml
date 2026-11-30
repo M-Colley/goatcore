@@ -9,6 +9,11 @@
 schema: goatbuilder-target/v1
 type: simple-boundary
 families: [small-computer, host-class]
+# Its NetBird group (ADR 1275 2a): SIMPLE-BOUNDARY, never delegable. The
+# site's rule intents carry its rules: PEERING-EDGE's outbound rules, INFRA
+# on the boundary monitor's port, and PLATFORM-ADMIN on tcp 22, which is how
+# join-node finishes it in phases 11 to 14.
+mesh_groups: [SIMPLE-BOUNDARY]
 phases:
   - label: "simple boundary (ADR 1253: the sender and the boundary monitor, from the group's simple_bn declaration)"
     plays:

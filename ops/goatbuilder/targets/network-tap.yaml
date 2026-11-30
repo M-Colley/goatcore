@@ -14,6 +14,10 @@ type: network-tap
 families: [small-computer, host-class]
 encryption: root
 declares: [tap]
+# Its NetBird group (ADR 1275 2b): TAP, never delegable, with EDGE-SERVER's
+# reach: INFRA and PLATFORM-ADMIN reach it, and it initiates only to INFRA on
+# the management plane. The site's rule intents carry those rules.
+mesh_groups: [TAP]
 phases:
   - label: "network tap (section 3.8: the ports, the bridge or the egress drop, the watchdog, the recording ring)"
     component: goatrope
