@@ -216,20 +216,8 @@
 - name: obs-host | verify required scrape inputs
   ansible.builtin.import_tasks: verify-scrape-inputs.yml
 
-- name: Pre-flight — obs_data_root parent (NVMe at /opt/docker-data) exists
-  ansible.builtin.stat:
-    path: /opt/docker-data
-  register: _obs_nvme_stat
-
-- name: Fail if /opt/docker-data is missing (NVMe LUKS not yet up?)
-  ansible.builtin.assert:
-    that:
-      - _obs_nvme_stat.stat.exists | default(false)
-      - _obs_nvme_stat.stat.isdir | default(false)
-    fail_msg: |
-      /opt/docker-data is missing on this host. Per ADR 0826 every
-      Orin gets a 1 TB NVMe mounted at /opt/docker-data. Run
-      ops/ansible/mgmt-host-luks.yml against this host first.
+- name: obs-host | the NVMe tier's mount exists before its data root is written
+  ansible.builtin.import_tasks: nvme-mount-guard.yml
 
 # 1. Storage layout
 

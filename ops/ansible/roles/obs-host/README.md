@@ -23,6 +23,19 @@ Phase 2 (Block 17D + Block 27 follow-on, NOT this role):
 for the vega instance. Pre-wg-cp0 the addr is a LAN IP; post-wg-cp0
 it's the mgmt-host's wg-cp0 internal address.
 
+## Storage tier
+
+`obs_storage_tier` says what disk is under the host (`defaults/main.yml`):
+
+| Tier | Data root | The role requires |
+|---|---|---|
+| `nvme` (default) | `obs_data_root` under the NVMe mounted at `/opt/docker-data` (ADR 0826) | `/opt/docker-data` to exist (`tasks/nvme-mount-guard.yml`): run `mgmt-host-luks.yml` first |
+| `emmc` | `obs_data_root` on the root filesystem, never under `/opt/docker-data` | a non-empty `prometheus_retention_size`, because the TSDB shares the disk with the operating system |
+
+A host without the NVMe, such as a VM or a machine with one disk, sets
+`obs_storage_tier: emmc` with both of its values. It is not asked for the
+NVMe mount.
+
 ## Why a separate role from `observability/`
 
 The legacy `observability` role co-locates Prometheus + Alertmanager

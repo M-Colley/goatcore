@@ -225,6 +225,11 @@ jobs:
       - name: obs-host scrape inputs need a consumable sample
         timeout-minutes: 10
         run: python3 ops/ansible/roles/obs-host/tests/test_scrape_inputs.py
+      # Runs the obs-host role's NVMe mount check against localhost on each
+      # storage tier: the emmc tier is not refused for a mount it does not use.
+      - name: obs-host requires the NVMe mount only on the nvme tier
+        timeout-minutes: 10
+        run: python3 ops/ansible/roles/obs-host/tests/test_nvme_mount_guard.py
       # Loads the role's own task file and runs the shell bodies of its
       # artifact-freshness and rebuild tasks against a temporary tree.
       - name: ntp-health-agent rebuilds its artifact only when the source is newer
