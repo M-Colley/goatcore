@@ -43,16 +43,28 @@ Options:
       --frozen
           Refuse any run that would need to fast-forward the checkout (strict C3)
 
+      --and <NODE=ADDRESS>
+          Another machine of the same site and class, joined in the same run: <node>=<address>.
+          Repeat for each. --mode sequential joins them one after another; --mode max-speed joins
+          them side by side, each its own leg and log, the phases that write the mesh account (10)
+          and a core machine's replication set (13) one machine at a time
+
       --offline
           An islanded site: do not fetch the trunk; judge the checkout against the cached one, and
           record the run as offline (C3; ops/scripts/fresh-source.sh)
 
-      --pass-var <PASS_VAR>
-          The env var holding the node's first-login password (default <SITE>_NODE_PASS)
-
       --mock <DIR>
           Run against a fixture directory instead of hosts: no registry, no transport, deterministic
           (goatbuilder-conformance.md §"The fixture")
+
+      --pass-var <PASS_VAR>
+          The env var holding the node's first-login password (default <SITE>_NODE_PASS)
+
+      --lang <TAG>
+          Language for help and error explanations (a tag such as fr, uk, de); output a pipeline
+          reads stays English. Default: the OS locale
+          
+          [env: GOAT_LANG=]
 
       --via <VIA>
           How this machine reaches the goatnet's hosts: `mesh` (this machine is on its mesh) or
@@ -63,17 +75,6 @@ Options:
           [default: mesh]
           [possible values: mesh, door, usb]
 
-      --from <FROM>
-          Resume from this phase
-          
-          [default: 1]
-
-      --lang <TAG>
-          Language for help and error explanations (a tag such as fr, uk, de); output a pipeline
-          reads stays English. Default: the OS locale
-          
-          [env: GOAT_LANG=]
-
       --color <COLOR>
           Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto` colors only a
           terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML are never colored
@@ -81,13 +82,15 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
+      --from <FROM>
+          Resume from this phase
+          
+          [default: 1]
+
       --to <TO>
           Stop after this phase
           
           [default: 99]
-
-      --dry-run
-          Print every phase and command; run nothing
 
   -v, --verbose...
           Show more while a command runs, on stderr: -v adds the full output of the tools underneath
@@ -96,6 +99,13 @@ Options:
           always goes to the run's log, output.log, whose path prints at the start of a run with
           steps and on any failure. -o json|yaml stays a clean document at every level. RUST_LOG
           still sets the trace filter
+
+      --dry-run
+          Print every phase and command; run nothing
+
+  -q, --quiet
+          Show only failures on stderr, and only the verdict and the problems in the table. Each
+          failure prints in full, as at every level
 
       --mode <MODE>
           How the steps run: sequential or max-speed. join-node's graph is a chain of its phases
@@ -107,9 +117,12 @@ Options:
           - max-speed:  Everything the graph allows side by side: the legs and the image pull beside
             the phases, and phase 12 in waves
 
-  -q, --quiet
-          Show only failures on stderr, and only the verdict and the problems in the table. Each
-          failure prints in full, as at every level
+      --timeout <SECS>
+          Seconds to bound the connect/reach phase before failing fast — the one phase that can
+          block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
+          play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
+          
+          [env: GOATBUILDER_TIMEOUT=]
 
       --graph <GRAPH>
           The view of the run's graph drawn before its first step: main (a run's default) or
@@ -118,13 +131,6 @@ Options:
           Possible values:
           - main:     One node per phase, with the legs and where they join
           - detailed: Every step inside every phase, and which may run together
-
-      --timeout <SECS>
-          Seconds to bound the connect/reach phase before failing fast — the one phase that can
-          block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
-          play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
-          
-          [env: GOATBUILDER_TIMEOUT=]
 
       --reseed
           Rebuild the node from its founder after a slot it needs was lost (a joiner site or a phone

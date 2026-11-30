@@ -285,6 +285,7 @@ One more machine of a class at a live site, declared → converged → verified:
 | `--node <NODE>` | The node's inventory name |  |
 | `--class <CLASS>` | The machine class: core \| obs \| breakglass \| network-jump \| phone |  |
 | `--address <ADDRESS>` | The node's LAN address (required to run; phase 1 says how to find it). Not taken with `--via usb` |  |
+| `--and <AND>` | Another machine of the same site and class, joined in the same run: <node>=<address>. Repeat for each. --mode sequential joins them one after another; --mode max-speed joins them side by side, each its own leg and log, the phases that write the mesh account (10) and a core machine's replication set (13) one machine at a time |  |
 | `--pass-var <PASS_VAR>` | The env var holding the node's first-login password (default <SITE>_NODE_PASS) |  |
 | `--via <VIA>` | How this machine reaches the goatnet's hosts: `mesh` (this machine is on its mesh) or `door` (through its env door; the plan opens it first). `usb`, with `--class phone`: the node over the Android debug bridge until it is enrolled, the goatnet's other hosts over the mesh | `mesh` |
 | `--from <FROM>` | Resume from this phase | `1` |

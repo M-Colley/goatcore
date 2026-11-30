@@ -36,6 +36,7 @@ mod image;
 mod i18n;
 mod inputs;
 mod inspect;
+mod joinmany;
 mod joinnode;
 mod ladder;
 mod output;
@@ -525,6 +526,13 @@ pub enum Cmd {
         /// Not taken with `--via usb`.
         #[arg(long)]
         address: Option<String>,
+        /// Another machine of the same site and class, joined in the same run:
+        /// <node>=<address>. Repeat for each. --mode sequential joins them one
+        /// after another; --mode max-speed joins them side by side, each its own
+        /// leg and log, the phases that write the mesh account (10) and a core
+        /// machine's replication set (13) one machine at a time.
+        #[arg(long = "and", value_name = "NODE=ADDRESS", conflicts_with_all = ["reseed", "slots"])]
+        and: Vec<String>,
         /// The env var holding the node's first-login password (default <SITE>_NODE_PASS).
         #[arg(long)]
         pass_var: Option<String>,
@@ -1968,7 +1976,7 @@ fn main() {
             }
             None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, graph: standup::GraphView::Main, check: false }, *services),
         },
-        Cmd::JoinNode { env, site, node, class, address, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
+        Cmd::JoinNode { env, site, node, class, address, and, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
             let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
             let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph };
             if !peer.is_empty() && !*slots && !*reseed {
@@ -1984,6 +1992,17 @@ fn main() {
                     joinnode::reseed(&repo, &o)
                 } else {
                     reseed::rebuild(&repo, &o, peer, accept.as_deref())
+                }
+            } else if !and.is_empty() {
+                let mut machines = vec![(node.clone(), address.clone().unwrap_or_default())];
+                let parsed: std::result::Result<Vec<(String, String)>, String> = and.iter().map(|a| joinmany::parse_and(a)).collect();
+                if let Err(e) = &parsed {
+                    Err(goat_errors::coded("GB-247", e.clone()).into())
+                } else if machines[0].1.is_empty() || *via == "usb" {
+                    Err(goat_errors::coded("GB-247", "--and joins machines reached at an address: give --address for --node, and no --via usb").into())
+                } else {
+                    machines.extend(parsed.unwrap_or_default());
+                    joinmany::join_many(&repo, &o, &machines)
                 }
             } else {
                 joinnode::join_node(&repo, &o)

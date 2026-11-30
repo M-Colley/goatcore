@@ -253,12 +253,18 @@ proved edge at a time.
 - A type's services in phase 13 run side by side where each declares
   `writes:`; the type file's `services:` list is the source. Not built; after the
   freeze.
-- Several machines of a site in one `join-node` run, each a leg, built
-  concurrently in maximum-speed mode, with the steps that write shared things
-  declared so they never overlap: the mesh account, the founder's replication
-  set and the site's inventory files. Sequential builds one machine at a time.
-  Proved in the VM harness with two joiners in both modes. Not built; it is the
-  next change after the chain, before the freeze.
+- Several machines of a site in one `join-node` run: `--and <node>=<address>`,
+  repeated, beside `--node` and `--address`. Sequential mode (and a dry run)
+  joins each machine whole, one after another. Maximum speed runs each machine
+  as a leg on its own thread, each phase a `goatbuilder join-node` child of the
+  binary with its output in `<state dir>/join-node-<site>-<node>-leg.log`, and
+  a phase that writes what the machines share runs for one machine at a time:
+  phase 10 (the site's mesh account, where the setup key is minted, and the
+  checkout's mesh inventory and group_vars) and, for a core machine, phase 13
+  (the founder's replication set). A failed leg stops at its phase; the others
+  go on, and the run names each failed machine, its phase and its log. Built
+  (`crates/goatbuilder/src/joinmany.rs`). Not run: the VM harness with two
+  joiners in both modes.
 - `goatbuilder image`'s numbered steps are declared in the same schema as a
   chain: its steps a person makes and its reboots keep it sequential, and it
   gains the drawing and the output levels. Not built.
