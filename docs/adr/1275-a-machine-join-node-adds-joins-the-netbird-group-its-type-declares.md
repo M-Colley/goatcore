@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-11-28). Four rows of Decision 2 are decided, each by the line it quotes: obs, federation-boundary, octo-pod and goat-processors (2d). The operator rules on 2a, 2b and 2c. The type-file key is the one the reader in #1386 (in review) takes, where break-glass declares its group; #1465 (in review) declares obs's. A type that declares no group is refused before its machine changes (GB-430) |
+| Status | Proposed (2026-11-28); rows 2a and 2b Accepted (2026-11-29). Four rows of Decision 2 are decided, each by the line it quotes: obs, federation-boundary, octo-pod and goat-processors (2d). Rows 2a (simple-boundary) and 2b (network-tap) were decided by the program coordinator under the maintainer delegation of 29 Nov 2026, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews them afterwards. Reverting the change that accepted them returns them to open. Row 2c (first-bite) stays open until ADR 1270 decides capture. The type-file key is the one the reader in #1386 takes, where break-glass declares its group. A type that declares no group is refused before its machine changes (GB-430) |
 | Date | 2026-11-28 |
 | Repo scope | goat core (`ops/goatbuilder/targets/`, `crates/goatbuilder/src/joinnode.rs`, `ops/ansible/mesh-enroll-host.yml`); each deployment's rule intents hold the rules of the groups it uses |
 | Supersedes | — |
@@ -24,7 +24,7 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
 ## Decision
 
 1. **A type file names the group its machine joins.** A key in the type file, `mesh_groups: [<SUFFIX>, ...]`, a list of suffixes of the taxonomy; each row of Decision 2 names one. `join-node` phase 10 mints the setup key with exactly `PREFIX-<SUFFIX>` for each, for the machine's scope, and with no other group: never the founder peer's groups, never `P2P`. A type without the key keeps today's behaviour: refused before the machine changes (GB-430). Core and phone keep the founder peer's groups. The key changes no rule; it only places the machine. (The key's name and its list shape follow the reader built in #1386; an earlier draft of this ADR named it `mesh_group` with one value.)
-2. **The group of each type.** Four rows are decided: each follows a line that already names the group, quoted below, and so records existing behaviour or an existing decision rather than making a new one. The other three (2a, 2b, 2c) are open, each with options and a recommendation, and the operator rules.
+2. **The group of each type.** Four rows are decided: each follows a line that already names the group, quoted below, and so records existing behaviour or an existing decision rather than making a new one. The other three (2a, 2b, 2c) are open, each with options and a recommendation, and the operator rules. On 2026-11-29, 2a and 2b were decided under the maintainer delegation of that day, each as its recommendation; 2c stays open.
 
    | Type | Group | Follows | Reached for phases 11 to 14 |
    |---|---|---|---|
@@ -32,8 +32,8 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
    | federation-boundary | `PEERING-EDGE`, alone | ADR 1219, quoted below | `PLATFORM-ADMIN` on tcp 22, ADR 1219 §3 |
    | octo-pod | `POD` | ADR 1122 and ADR 1092, quoted below | `INFRA` any port and admins through `P2P`, ADR 1092 |
    | goat-processors | `FUSION` | the `goat` CLI's node classes, quoted below | over the mesh, by `infra → all` on tcp 22; see 2d |
-   | simple-boundary | open: see 2a | ADR 1253 names no group | depends on the choice |
-   | network-tap | open: see 2b | no decision names the tap | depends on the choice |
+   | simple-boundary | `SIMPLE-BOUNDARY`: see 2a | decided under the delegation, 2a | `PLATFORM-ADMIN` on tcp 22 |
+   | network-tap | `TAP`: see 2b | decided under the delegation, 2b | `INFRA` and `PLATFORM-ADMIN`, as `EDGE-SERVER` |
    | first-bite | open: see 2c | no accepted decision names it | depends on the choice |
 
    **obs.** On an internet founder site, `standup` already puts the obs hosts in `INFRA`. `crates/goatbuilder/src/standup.rs` says: "on an internet site the stack leg enrols the obs hosts first, where their group declares mesh_enrollment_url, and phase 12 puts their peers in the INFRA group." Phase 12 runs `netbird-infra-peers.yml` for the obs group after the site's own hosts. `ops/scripts/goat-standup.sh` says the same: "Phase 12 puts the site's own hosts' peers in its INFRA group; the obs hosts enrolled above go with them, or the declared ACL leaves them reaching nothing." ADR 1141 makes the obs pair part of the host site, but it names no NetBird group itself. A joined obs host goes where `standup` puts the founder's obs hosts.
@@ -51,13 +51,17 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
    - (ii) `EDGE-SERVER` (ADR 1216). `INFRA` and `PLATFORM-ADMIN` reach it on any port, so the monitor's door works. But it opens no fabric port, so the sender could not subscribe. It is also delegable, so a site network administrator could enrol a machine that sends data out of the goatnet.
    - (iii) A new non-delegable class, `SIMPLE-BOUNDARY`: `PEERING-EDGE`'s outbound rules, plus `INFRA` reaching it on the monitor's port only, and `PLATFORM-ADMIN` on tcp 22. It needs its own decision and its rule intents.
 
-   **Recommendation: (iii).** A machine whose purpose is to send data out of the goatnet should hold neither a delegable class nor reach it does not need. Until (iii) is decided, the type keeps GB-430.
+   **Recommendation: (iii).** A machine whose purpose is to send data out of the goatnet should hold neither a delegable class nor reach it does not need.
+
+   **Decided (2026-11-29, under the delegation): (iii).** The site's taxonomy gains a node class `SIMPLE-BOUNDARY`, never delegable (no custodian self-service, as `BREAKGLASS` and `NETWORK-JUMP` are operator-enrolled). Its rules are `PEERING-EDGE`'s outbound rules (the core router's fabric port and the mesh nameserver), `INFRA` reaching it on the boundary monitor's port only, and `PLATFORM-ADMIN` reaching it on tcp 22. The simple-boundary type declares `mesh_groups: [SIMPLE-BOUNDARY]`, and only that type may declare it. Each deployment's rule intents carry the rules, as they do `BREAKGLASS`'s; the public `zagros` taxonomy lists the class with no rules, so a site whose intents lack them fails closed. Until a site's intents hold them, its run is refused (GB-431).
 
    **2b. network-tap.** The tap records one Ethernet link and may hand chosen traffic to a decoder; it decodes nothing and publishes nothing on the fabric. Options:
    - (i) `EDGE-SERVER` as it stands (ADR 1216): `INFRA` and `PLATFORM-ADMIN` reach it, and it initiates only to `INFRA` on the management plane. But it is delegable, and a tap holds the recording of every frame on its link.
    - (ii) A new class with `EDGE-SERVER`'s shape that is not delegable, as ADR 1114 and ADR 1131 keep their classes operator-enrolled.
 
    **Recommendation: (ii).** It has the same reach as (i), and only the operator may enrol a machine that sees a whole link. If the operator accepts delegation, (i) needs no new class.
+
+   **Decided (2026-11-29, under the delegation): (ii).** The site's taxonomy gains a node class `TAP`, never delegable, with `EDGE-SERVER`'s reach: `INFRA` and `PLATFORM-ADMIN` reach it, and it initiates only to `INFRA` on the management plane, which is where it ships what it records. The network-tap type declares `mesh_groups: [TAP]`, and only that type may declare it. Each deployment's rule intents carry the rules, as they do `BREAKGLASS`'s; the public `zagros` taxonomy lists the class with no rules, so a site whose intents lack them fails closed. Until a site's intents hold them, its run is refused (GB-431).
 
    **2c. first-bite.** It decodes captured messages against a declared dictionary and hands them to authorized software. An open proposal (ADR 1270, not accepted) would make first-bite the home of capture. Options:
    - (i) `KID`, the taxonomy's appliance that fronts devices that do not speak fabric, with `SENSOR-FEED`'s reach plus its local sensor side: right when first-bite publishes what it decodes onto the fabric.
@@ -85,7 +89,7 @@ Seven of the target types that ADR 1257 made into files are joined by `join-node
 - GB-430 lifts one type at a time, as each row is decided and built.
 
 **Negative.**
-- Three rows (simple-boundary, network-tap, first-bite) stay refused until the operator rules. Two of the recommendations need a new class, with its own decision and rule intents.
+- Three rows (simple-boundary, network-tap, first-bite) stay refused until the operator rules. 2a and 2b are now decided under the delegation, so first-bite alone waits; the other two wait for their classes' rule intents and the join-node change that lets their types declare them. Two of the recommendations need a new class, with its own decision and rule intents.
 - A federation boundary's join depends on the membership declaration being applied before phase 11, so a run can wait on another change.
 - `obs` in `INFRA` gives an observability host the substrate tier's reach. This matches what `standup` does for the founder's obs hosts today, and a narrower obs class would be its own decision.
 
@@ -95,7 +99,8 @@ This is access control by group membership (AC-3, AC-4, AC-6): a new machine's n
 
 ## Trigger conditions for revisit
 
-- The operator rules on 2a to 2c, or ADR 1270 is decided: the row is settled, by amendment.
+- The operator rules on 2c, or ADR 1270 is decided: the row is settled, by amendment.
+- The maintainer, reviewing the delegated decisions, reverses 2a or 2b: the row returns to open and its type to GB-430.
 - A group a row settles on stops letting `INFRA` or `PLATFORM-ADMIN` reach the machine on tcp 22.
 - A type gains a second group, or a machine of one type needs two groups at once.
 - An obs class narrower than `INFRA` is proposed.
