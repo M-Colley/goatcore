@@ -74,6 +74,10 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-teardown-volumes.sh
+      - name: A replication delay holds each site's changes back, both ways (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/lib/test-replication-delay.sh
       - name: Partition harness
         env:
           IMAGE: postgres-spock:harness

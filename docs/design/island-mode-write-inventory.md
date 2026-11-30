@@ -484,6 +484,71 @@ issued to two subjects.
 | `hydra-c5-client-declared-state` | K15 | `hydra_client` equal at both sites |
 | `hydra-x11-consent-revoke-reaches-b` | K14 | No consent or token for the subject at B |
 
+## 11. Verdicts for the NetBird, Kratos and Hydra paths (gate row I6)
+
+Gate row I6 asks for a measured verdict for every write path to a replicated store: **safe at
+every site**, or **one site only**, and, for a one-site-only path, a harness scenario in which the
+write made at a second site is refused. Each path is measured three ways:
+
+- **across a cut:** the scenario of §10, with both subscriptions disabled while each site writes;
+- **inside the replication delay:** the same writes at both sites while replication runs, late,
+  so each site writes before it has seen the other's change, and each change then arrives while
+  the other site is live;
+- **refused elsewhere:** for a one-site-only path, the write attempted at the second site and
+  refused there by the store or the service, not by a convention.
+
+The delay is built: `ops/postgres/spock/tests/lib/replication-delay.sh` holds each site's changes
+back from the other for a given number of seconds, both ways, without a cut. It sets each
+subscription's `sub_apply_delay` in `spock.subscription` and restarts its apply worker, since
+Spock 5.0 sets the delay only at `sub_create`. `lib/test-replication-delay.sh` proves it in the
+partition harness job: a row written at either site is not at the other half-way through the
+delay and is there after it; the same key written at both sites inside the window is accepted at
+each; cleared, a row crosses at once. No scenario runs inside the delay yet.
+
+The **Verdict** column is designed: it is the verdict the path's class (§1) gives, or its §8 rule.
+It becomes measured when the path's scenario passes both across the cut and inside the delay,
+and, for a one-site-only path, when its refusal scenario passes.
+
+| # | Class | Verdict (designed) | Across a cut | Inside the delay | Refused at the second site |
+|---|---|---|---|---|---|
+| N1 | 1 | every site | `netbird-c1-setup-key-both-sides`: built | not measured | n/a |
+| N2 | 1 | every site | `cross-c3-offboard-at-a-reissue-at-b`: designed (pending) | not measured | n/a |
+| N3 | 3 | every site | `netbird-c3-key-revoke-at-a-use-at-b`: built | not measured | n/a |
+| N4 | 3 | every site | `netbird-c3-peer-delete-at-a-connect-at-b`: built | not measured | n/a |
+| N5 | X5 | every site, by the X5 rule | `cross-x5-revoke-at-a-mint-at-b`: designed (pending) | not measured | n/a |
+| N6 | X6 | every site, by the X6 rule | `netbird-x6-role-demote-at-a-login-at-b`: designed (pending) | not measured | n/a |
+| N7 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
+| N8 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
+| N9 | 5 | one site only: the hub | `netbird-c5-warrant-membership-both-sides`: built | not measured | not built |
+| N10 | X6 | every site, by the X6 rule | `netbird-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
+| N11 | X6 | every site, by the X6 rule | `netbird-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
+| N12 | X6 | every site, by the X6 rule | `cross-c3-hold-at-a-release-at-b`: designed (pending) | not measured | n/a |
+| N13 | 3 | every site | `cross-c3-hold-at-a-release-at-b`: designed (pending) | not measured | n/a |
+| N14 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
+| N15 | 5 | one site only: the hub | `netbird-c5-policy-regenerate-no-duplicates`: built | not measured | not built |
+| N16 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
+| N17 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
+| N18 | 1 | every site | `netbird-c1-service-user-both-sides`: built | not measured | n/a |
+| N19 | X15 | every site, by the X15 rule | `netbird-x15-enrol-both-sides-serial`: designed (pending) | not measured | n/a |
+| K1 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | not measured | n/a |
+| K2 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
+| K3 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
+| K4 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | not measured | n/a |
+| K5 | 3 | every site | `kratos-c3-delete-at-a-edit-at-b`: built | not measured | n/a |
+| K6 | X6 | every site, by the X6 rule | `kratos-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
+| K7 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
+| K8 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
+| K9 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | not measured | n/a |
+| K10 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
+| K11 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | not measured | n/a |
+| K12 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
+| K13 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
+| K14 | X11 | every site, by the X11 rule | `hydra-x11-consent-revoke-reaches-b`: designed (pending) | not measured | n/a |
+| K15 | 5 | one site only: the hub | `hydra-c5-client-declared-state`: built | not measured | not built |
+
+The portal and console paths (§3, §4) get the same three columns once their stores are at the
+multi-writer schema (gate rows I1, I2).
+
 ## Related
 
 - [`island-mode-multi-writer.md`](island-mode-multi-writer.md): the design this inventory applies
