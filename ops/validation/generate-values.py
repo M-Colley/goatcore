@@ -74,11 +74,22 @@ BOOL_KEYS = ("name_snapshot_enabled", "has_obs_host", "intra_site_pair", "rosenp
 def _extract(text, key):
     """Value of `key: <value>` from an ansible vars file, robust to jinja/comments.
     Returns the stripped string, or None if absent/empty."""
-    m = re.search(rf'^{re.escape(key)}:[ \t]*(.*?)[ \t]*(?:#.*)?$', text, re.M)
-    if not m:
+    # The last one wins, as Ansible reads a repeated key and a later file of the
+    # group's directory (see _group_text).
+    found = re.findall(rf'^{re.escape(key)}:[ \t]*(.*?)[ \t]*(?:#.*)?$', text, re.M)
+    if not found:
         return None
-    v = m.group(1).strip().strip('"').strip("'").strip()
+    v = found[-1].strip().strip('"').strip("'").strip()
     return v or None
+
+
+def _group_text(gv_dir):
+    """Every vars file of a group's directory, in the order Ansible loads them
+    (lexical, a later file's value winning), as one text. A value a site sets in
+    a sibling file (zz-*.yml, spire.yml, ...) is one the plays honour, so the
+    checks read it too."""
+    files = sorted(f for f in Path(gv_dir).iterdir() if f.is_file() and f.suffix in (".yml", ".yaml"))
+    return "\n".join(f.read_text() for f in files)
 
 
 def _bool(v):
@@ -189,7 +200,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     vars_file = gv_dir / "vars.yml"
     if not vars_file.is_file():
         raise SystemExit(f"generate-values: no group_vars for '{env}' at {vars_file}")
-    text = vars_file.read_text()
+    text = _group_text(gv_dir)
 
     values = {"site_id": env}
     # The goat CLI legs of the assay. The context that holds a fabric identity
@@ -366,10 +377,11 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         http_time, clock_step = "false", "true"
         for f in layers:
             if f.is_file():
-                text = f.read_text()
-                oob = _extract(text, "breakglass_oob_interface") or oob
-                http_time = _extract(text, "breakglass_http_time_enabled") or http_time
-                clock_step = _extract(text, "breakglass_clock_step_enabled") or clock_step
+                # Its own name: `text` is the site's, and every value below is read from it.
+                layer = f.read_text()
+                oob = _extract(layer, "breakglass_oob_interface") or oob
+                http_time = _extract(layer, "breakglass_http_time_enabled") or http_time
+                clock_step = _extract(layer, "breakglass_clock_step_enabled") or clock_step
         values["breakglass_clock_step_armed"] = bool(bg) and _bool(http_time) and _bool(clock_step)
         oob = oob.strip("\"'")
         values["breakglass_has_oob"] = bool(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", oob))

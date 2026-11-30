@@ -26,6 +26,7 @@ Exit 0 only when every applicable row is PASS; 3 while any row FAILs or is
 UNKNOWN, or none passed (GB-048); 1 when it cannot run (GB-049). The same
 commands without the binary:
 `python3 ops/validation/generate-values.py <site> && python3 ops/validation/run-acceptance.py --env <site> --values ops/validation/values-<site>.yaml --all-eligible --by-layer`.
+`generate-values.py` reads the site's `group_vars/<site>_hosts/` directory as Ansible does: every `.yml` and `.yaml` file, in lexical order, a later value (and a repeated key's last value) winning. A value a site sets in a sibling file is one the plays honour, so the rows read it too (built, `tests/test_generate_values_reads_the_group_dir.py`).
 
 **Layers and rows** (layer = the first segment of a row's `aspect`):
 
