@@ -418,3 +418,35 @@ class QuickstartInit(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HelpOnEverySubcommand(unittest.TestCase):
+    """`-h` or `--help` after a subcommand prints the usage and exits 0, changing
+    nothing; `goatbuilder secrets <subcommand> ... --help` hands its arguments
+    here (issue #1609). After `exec --`, they belong to the command run."""
+
+    def run_posture(self, *args, cwd=None):
+        # The `env` store resolves nothing, so `exec` needs no store file here.
+        return subprocess.run(["python3", POSTURE, *args], capture_output=True, text=True,
+                              env=dict(CLEAN, GOAT_SECRET_STORE="env"), cwd=cwd or REPO, timeout=60)
+
+    def test_help_after_a_subcommand_prints_the_usage_and_exits_0(self):
+        for args in (["init", "--env", "zagros", "--help"], ["init", "-h"],
+                     ["missing", "--help"], ["hint", "X", "--help"], ["doctor", "--help"],
+                     ["set", "--help"], ["exec", "--help"]):
+            with self.subTest(args=args):
+                r = self.run_posture(*args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("posture.py init --env GOATNET", r.stdout)
+
+    def test_init_help_writes_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "secrets.env")
+            r = self.run_posture("init", "--env", "zagros", "--file", target, "--help")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(target), "init --help wrote the env file")
+
+    def test_help_after_exec_dash_dash_belongs_to_the_command(self):
+        r = self.run_posture("exec", "--", "python3", "-c", "import sys; print(sys.argv[1])", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "--help")

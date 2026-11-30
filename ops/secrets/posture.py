@@ -1094,6 +1094,14 @@ def main(argv: list) -> int:
         print(__doc__)
         return 0 if argv else 2
     cmd, rest = argv[0], argv[1:]
+    # `-h` or `--help` after a subcommand asks for the usage, and changes
+    # nothing: `goatbuilder secrets <subcommand> ... --help` hands its arguments
+    # here. After `exec --` they are the command's own, so only a help flag
+    # before `--` counts there.
+    asked = rest[:rest.index("--")] if "--" in rest else rest
+    if any(a in ("-h", "--help") for a in asked):
+        print(__doc__[__doc__.index("usage:"):].rstrip())
+        return 0
     try:
         if cmd == "store":
             print(store())

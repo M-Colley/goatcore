@@ -155,9 +155,9 @@ the whole exchange.
    takes the binary as its argument, so the same check runs against a release
    candidate before row C2's run on hardware. It does not prove a command
    works, only that the binary accepts it. Tutorial 4 is not read. A command
-   known not to parse with `--help` is listed in the check with its open issue,
-   reported and not counted, and fails the check once it parses (tutorial 1's
-   `secrets init`, issue 1609).
+   known not to parse with `--help` can be listed in the check with its open issue:
+   it is reported and not counted, and fails the check once it parses. The list
+   is empty: tutorial 1's `secrets init` parses since issue 1609 was fixed.
 3. **The live canary.** Where a runner can reach a goatnet, the nightly canary
    re-proves the worked example's verbs live. No such runner exists today; the
    canary is the harness's `live-canary.sh`, run from an operator laptop.

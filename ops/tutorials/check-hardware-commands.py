@@ -40,9 +40,7 @@ DEFAULT_TUTORIALS = ("01-new-goatnet.md",) + C2_TUTORIALS
 # Commands known not to parse with `--help`, each with its open issue. A known
 # command that fails is reported and not counted; one that starts to pass is a
 # failure, so the entry is removed with the fix.
-KNOWN = {
-    "goatbuilder secrets init": "#1609, `secrets init` hands `--help` to posture.py, which refuses it",
-}
+KNOWN = {}
 
 
 def known(cmd):
