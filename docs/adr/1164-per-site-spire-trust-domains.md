@@ -1,6 +1,6 @@
 # ADR 1164 — A SPIRE trust domain per site, named before the first federating party exists
 
-- **Status:** **Proposed.** Nothing in a live goatnet changes on merge. The decision this records is the *naming*; the build it enables is separate work.
+- **Status:** **Accepted** (2026-12-01, operator). Accepted by the operator on 1 Dec 2026: "close the gaps, build it all out now, not after 1.0". The build follows in its own changes; the [acceptance record](#acceptance-record) states how D1 applies to a goatnet `goatbuilder` stands up.
 - **Date:** 2026-09-06
 - **Deciders:** operator
 - **Evidence:** `ops/ansible/group_vars/zagros_hosts/spire.yml:7` · `ops/ansible/roles/spire/defaults/main.yml:17,42-45` · `docs/project/zagros-spire-implementation-plan.md:9` · F-424
@@ -144,6 +144,17 @@ proposes it, gated on a trial; it is not built.
 Envelope-bounded local admits, the portal registry's replication, the mesh-plane
 admit/revoke classification, and the effect-deduplication design. Those are ADRs 1165,
 1166 and 1167 in the same program.
+
+## Acceptance record
+
+Accepted by the operator on 1 Dec 2026, in these words: "close the gaps, build it all out now, not after 1.0". The build of D1 and D2 at every site follows in its own changes, each with its own verification, as D4 requires.
+
+How D1 applies, read against the tree at acceptance:
+
+- The role default already derives the trust domain per site, as `{{ site_id }}.{{ site_dns_zone }}` (`ops/ansible/roles/spire/defaults/main.yml:14`), and `goatbuilder` gives every site its own `site_id`. A goatnet that `goatbuilder` stands up therefore has a per-site name at its founding site, and a joining site gets a name of its own on its first SPIRE deploy. No name changes on such a goatnet.
+- A name pinned in one site's own `group_vars` stays allowed. A goatlite grown to the internet moves its `site_dns_zone` but keeps the SPIRE name of its LAN zone, so removing that pin would rename the site. What D1 retires is a name set for the whole goatnet: in `group_vars/all`, or in a group whose hosts span more than one site.
+- Only a deployment that sets the name that way changes it. That change re-issues every SVID, registration entry and bundle, and follows the migration runbook written with the build.
+- The reconciler defect named under Consequences is in the existence check (`entry show` filtered by `-spiffeID` alone, `ops/ansible/roles/spire/tasks/main.yml:410-414` at acceptance). The create already passes `-parentID`.
 
 ---
 
