@@ -83,6 +83,11 @@ jobs:
         working-directory: crates
         run: cargo build -p goatbuilder
       - name: The machine, from the cloud image to doctor --target
+        # The job's own read-only token: goatbuilder sends it to GitHub's
+        # attestations API alone, so a release's attestation read is not held to
+        # the per-address limit of unauthenticated reads.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ops/e2e/vm/run.sh "${{ matrix.type }}" --goatbuilder crates/target/debug/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
       - name: Upload the run record
         if: always()

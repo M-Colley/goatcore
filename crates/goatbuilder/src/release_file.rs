@@ -208,6 +208,17 @@ impl Source {
     }
 }
 
+/// The token a read of GitHub's attestations API sends, when the environment
+/// holds one (`GITHUB_TOKEN`, as a CI job has, else `GH_TOKEN`): only to
+/// `https://api.github.com`, never to another host. Public attestations need no
+/// token; it only lifts the rate limit an unauthenticated address shares.
+fn api_token(api: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if api != "https://api.github.com" {
+        return None;
+    }
+    ["GITHUB_TOKEN", "GH_TOKEN"].iter().find_map(|k| env(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+}
+
 impl Source {
     /// The attestations of the file whose SHA-256 is `sha256`: GitHub's
     /// attestations API's answer for it, or the same kept beside the file.
@@ -217,13 +228,20 @@ impl Source {
                 let api = if base == "https://github.com" { "https://api.github.com".to_string() } else { format!("{base}/api") };
                 // Provenance only: another predicate is never read.
                 let url = format!("{api}/repos/{}/attestations/sha256:{sha256}?predicate_type=provenance&per_page=30", pin.repo);
-                let agent = ureq::AgentBuilder::new().timeout_connect(*connect).timeout_read(*stall).build();
-                let resp = agent
-                    .get(&url)
-                    .set("Accept", "application/vnd.github+json")
-                    .timeout(SMALL_DEADLINE)
-                    .call()
-                    .map_err(|e| format!("{url}: {e}"))?;
+                // A redirect never carries the token on: set here, not left to ureq's default.
+                let agent = ureq::AgentBuilder::new()
+                    .timeout_connect(*connect)
+                    .timeout_read(*stall)
+                    .redirect_auth_headers(ureq::RedirectAuthHeaders::Never)
+                    .build();
+                let mut req = agent.get(&url).set("Accept", "application/vnd.github+json").timeout(SMALL_DEADLINE);
+                // A token in the environment lifts the API's per-address limit for
+                // unauthenticated reads; it is sent to GitHub's API alone, and never
+                // printed (the error below names the URL, not the request).
+                if let Some(t) = api_token(&api, &|k| std::env::var(k).ok()) {
+                    req = req.set("Authorization", &format!("Bearer {t}"));
+                }
+                let resp = req.call().map_err(|e| format!("{url}: {e}"))?;
                 let mut out = Vec::new();
                 resp.into_reader().take(MAX_SMALL + 1).read_to_end(&mut out).map_err(|e| format!("{url}: {e} after {} bytes", out.len()))?;
                 within(out, MAX_SMALL, &url)
@@ -508,6 +526,22 @@ pub(crate) fn kept_dir(store: &Path, component: &str, pin: &Pin) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_attestations_read_sends_a_token_to_githubs_api_alone() {
+        let env = |k: &str| match k {
+            "GITHUB_TOKEN" => Some("t-job".to_string()),
+            "GH_TOKEN" => Some("t-person".to_string()),
+            _ => None,
+        };
+        assert_eq!(api_token("https://api.github.com", &env).as_deref(), Some("t-job"));
+        assert_eq!(api_token("https://mirror.example.org/api", &env), None);
+        let only_gh = |k: &str| (k == "GH_TOKEN").then(|| "t-person".to_string());
+        assert_eq!(api_token("https://api.github.com", &only_gh).as_deref(), Some("t-person"));
+        let blank = |_: &str| Some("  ".to_string());
+        assert_eq!(api_token("https://api.github.com", &blank), None);
+        assert_eq!(api_token("https://api.github.com", &|_| None), None);
+    }
     use crate::update::signature::stand_in;
 
     const REPO: &str = "example-org/example-tool";
