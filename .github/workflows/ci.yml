@@ -182,19 +182,6 @@ jobs:
           for s in ops/ci/test_membership_reconcile.py ops/consistency/python/tests/test_corpus.py ops/consistency/python/tests/test_lite_sidecar.py; do
             python3 "$s" | tail -3
           done
-      - name: Python tests
-        # openssh-server (deps) lets tests reach a host over a real loopback sshd,
-        # as the edge role's core-on-another-host tests do; with
-        # GOAT_TEST_REQUIRE_SSHD=1 a test that needs sshd, and with
-        # GOAT_TEST_REQUIRE_ANSIBLE=1 one that needs ansible-playbook (installed in
-        # deps), fails instead of skipping.
-        env:
-          GOAT_TEST_REQUIRE_SSHD: "1"
-          GOAT_TEST_REQUIRE_ANSIBLE: "1"
-        run: |
-          set -o pipefail
-          export PYTHONPATH="$PWD/ops/consistency/python"
-          python3 -m pytest -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
       # A test that reads the wall clock over a signed fixture fails, or keeps
       # passing over two refusals, once the fixture's term ends; this fails 60
       # days before. The normative vector sets in ops/ci/fixture-expiry-exempt.txt
@@ -278,6 +265,51 @@ jobs:
             timeout 180 sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" || true
           fi
           bash ops/ci/test-rpi-flash-linux.sh
+
+  # The repository's pytest run, apart from python-and-ansible: it was 22 to 23
+  # of that job's minutes, and the job reached its 30-minute cap on slower
+  # runners (measured 2026-12-01: 25 min on main, 27.5 and 30+ on pull requests,
+  # cancelled in the playbook parse after the tests). Same deps. Its cap is 45:
+  # on its own it took 26 min 47 s on its first run (deps 4 min 10 s, pytest
+  # 22 min 28 s), too near 30 on a slow runner.
+  python-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/apt-failover
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: deps
+        # The Galaxy download is bounded (three attempts of at most 90 s), so the step's bound
+        # covers it; each command names itself in an annotation when it fails.
+        timeout-minutes: 8
+        run: |
+          set -uo pipefail
+          dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
+          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest ansible-core yamllint
+          dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server
+          dep "ansible collections" ops/ci/ansible-galaxy-install.sh -r ops/ansible/requirements.yml
+      - name: Python tests
+        # openssh-server (deps) lets tests reach a host over a real loopback sshd,
+        # as the edge role's core-on-another-host tests do; with
+        # GOAT_TEST_REQUIRE_SSHD=1 a test that needs sshd, and with
+        # GOAT_TEST_REQUIRE_ANSIBLE=1 one that needs ansible-playbook (installed in
+        # deps), fails instead of skipping.
+        env:
+          GOAT_TEST_REQUIRE_SSHD: "1"
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: |
+          set -o pipefail
+          export PYTHONPATH="$PWD/ops/consistency/python"
+          python3 -m pytest -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
 
   # The federation standup tests, apart from python-and-ansible: they were 78%
   # of its pytest time (measured 2026-11-19 on main: 1085 of 1399 test-seconds,
