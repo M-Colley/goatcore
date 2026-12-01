@@ -63,6 +63,16 @@ func main() {
 		}, log))
 	}
 
+	// Which site of the goatnet this runner works for, and the goatnet's hub
+	// (design island-mode-multi-writer.md §9.1 P5). The runner only states them:
+	// the console it polls decides which work this site owns.
+	site, err := siteIdentityFromEnv()
+	if err != nil {
+		log.Error("refusing to start: " + err.Error())
+		os.Exit(2)
+	}
+	site.Log(log)
+
 	if *portalURL == "" {
 		log.Error("missing --portal (or PORTAL_URL) — the cert-mint leg needs the portal endpoint")
 		os.Exit(2)

@@ -10,6 +10,16 @@
 #      oauth2-proxy-id-console:4180 (rendered by traefik-acme.yml
 #      when id_admin_console_enabled: true).
 
+- name: Require the goatnet's hub when this host declares its site
+  ansible.builtin.assert:
+    that:
+      - (id_admin_console_site | trim | length) == 0 or (id_admin_console_hub_site | trim | length) > 0
+    fail_msg: >-
+      goatnet_site is {{ id_admin_console_site | trim }} for {{ inventory_hostname }} and goatnet_hub_site
+      is not set: declare the goatnet's hub in its group_vars, or remove goatnet_site to
+      run single-site (docs/design/island-mode-multi-writer.md §9.1 P5).
+    quiet: true
+
 - name: Require id-admin-console inputs
   ansible.builtin.assert:
     that:

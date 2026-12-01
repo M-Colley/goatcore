@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
 
 // IdP describes one upstream identity universe the console manages.
@@ -111,6 +113,11 @@ type Config struct {
 	// ORG_DB_PATH are read only by cmd/store-migrate, which imports the old
 	// files into Postgres and exports them back for a rollback.
 	OnboardDBDSN string
+
+	// Site is this console's site and the goatnet's hub, from GOAT_SITE and
+	// GOAT_HUB_SITE (design island-mode-multi-writer.md §9.1 P5). The zero
+	// value is single-site: both unset. Load refuses exactly one of them set.
+	Site siteid.Identity
 	// OrgDBDSN is the first-class org registry (ADR 1112,
 	// docs/design/org-hierarchy-and-dedup.md): orgs + effective-dated parent
 	// edges + aliases, in its OWN Postgres database beside the onboarding
@@ -438,6 +445,11 @@ func Load() (*Config, error) {
 	}
 
 	c.OnboardDBDSN = strings.TrimSpace(os.Getenv("ONBOARD_DB_DSN"))
+	site, err := siteid.FromEnv()
+	if err != nil {
+		return nil, err
+	}
+	c.Site = site
 	c.OrgDBDSN = strings.TrimSpace(os.Getenv("ORG_DB_DSN"))
 	c.OrgMatchEnabled = envBoolDefault("ORG_MATCH_ENABLED", false)
 	c.RequireRegisteredOrg = envBoolDefault("ONBOARD_REQUIRE_REGISTERED_ORG", false)

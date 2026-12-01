@@ -53,6 +53,16 @@
   when: portal_replay_enabled | bool
   no_log: true
 
+- name: Require the goatnet's hub when this host declares its site
+  ansible.builtin.assert:
+    that:
+      - (portal_site | trim | length) == 0 or (portal_hub_site | trim | length) > 0
+    fail_msg: >-
+      goatnet_site is {{ portal_site | trim }} for {{ inventory_hostname }} and goatnet_hub_site
+      is not set: declare the goatnet's hub in its group_vars, or remove goatnet_site to
+      run single-site (docs/design/island-mode-multi-writer.md §9.1 P5).
+    quiet: true
+
 - name: Require string operator-key settings
   ansible.builtin.assert:
     that:

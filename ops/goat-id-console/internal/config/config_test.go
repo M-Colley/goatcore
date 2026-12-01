@@ -233,3 +233,34 @@ func TestLoadTrustedProxyHosts(t *testing.T) {
 		}
 	}
 }
+
+// GOAT_SITE and GOAT_HUB_SITE come as a pair (design island-mode-multi-writer.md
+// §9.1 P5): neither is single-site, both is a site of a goatnet with a hub,
+// and one without the other stops the console at start.
+func TestLoadSiteIdentity(t *testing.T) {
+	t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+	t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+	t.Setenv("GOAT_SITE", "")
+	t.Setenv("GOAT_HUB_SITE", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Site.SingleSite() {
+		t.Errorf("Site = %+v, want single-site when both are unset", c.Site)
+	}
+
+	t.Setenv("GOAT_SITE", "site_b")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOAT_HUB_SITE") {
+		t.Fatalf("only GOAT_SITE set: err = %v, want a refusal naming GOAT_HUB_SITE", err)
+	}
+
+	t.Setenv("GOAT_HUB_SITE", "site_a")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Site.Site != "site_b" || c.Site.Hub != "site_a" || c.Site.IsHub() {
+		t.Errorf("Site = %+v, want site_b under hub site_a", c.Site)
+	}
+}

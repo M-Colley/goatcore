@@ -377,3 +377,16 @@ id_admin_console_collab_door_url: ""
 id_admin_console_collab_door_admin_pw: ""
 id_admin_console_public_door_url: ""
 id_admin_console_public_door_admin_pw: ""
+
+# --- Site and hub (ADR 1165; docs/design/island-mode-multi-writer.md §9.1 P5).
+#     The console reads GOAT_SITE (this site's Spock node name) and GOAT_HUB_SITE
+#     (the goatnet's hub, ADR 1205 D1) and logs both once at start. The site is
+#     what turns this on: declare `goatnet_site` per host (host_vars: the node
+#     name spock-mesh-peering gives the site, for example `zagros_a`). The hub
+#     is `goatnet_hub_site`, declared once per goatnet (group_vars; the same
+#     variable spock-hub-directives reads). With no `goatnet_site`, the default,
+#     neither variable is rendered and it runs single-site, as before, whether
+#     or not the goatnet declares a hub. A site without a hub fails the deploy,
+#     and the binary refuses to start on one of the two without the other. ---
+id_admin_console_site: "{{ goatnet_site | default('') }}"
+id_admin_console_hub_site: "{{ goatnet_hub_site | default('') }}"

@@ -37,6 +37,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/kratosadmin"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/zenohproxy"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
 )
@@ -133,6 +134,14 @@ func cmdServe(args []string) error {
 	if err := cfg.CanonicalizeVendorBundleDir(); err != nil {
 		return err
 	}
+	// Which site of the goatnet this portal serves, and the goatnet's hub
+	// (design island-mode-multi-writer.md §9.1 P5). Stated once at start;
+	// nothing in the portal acts on it yet.
+	site, err := siteid.FromEnv()
+	if err != nil {
+		return err
+	}
+	site.Log(slog.Default())
 
 	reg, err := registry.Open(cfg.DBDSN)
 	if err != nil {

@@ -62,6 +62,8 @@ func run() error {
 		)
 	}
 
+	cfg.Site.Log(slog.Default())
+
 	perms, err := permissions.Load(cfg.PermissionsYAMLPath)
 	if err != nil {
 		return fmt.Errorf("permissions: %w", err)
