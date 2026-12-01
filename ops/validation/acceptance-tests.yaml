@@ -1069,10 +1069,12 @@ tests:
     aspect: rescue/network-jump
     probe: cmd-assert
     applies_when: has_network_jump_node
-    params: {host: "{{ network_jump_host }}", cmd: "ss -V >/dev/null && m=$(ip -4 -o addr show dev wt0 2>/dev/null | awk '{split($4,x,\"/\"); print x[1]}') && s=$(ss -Hltnp) && printf '%s\\n' \"$s\" | awk -v m=\"$m\" 'NF { a = $4; if (a ~ /^(127\\.[0-9.]+|\\[::1\\])(%[^:]*)?:/ || a ~ /:22$/) next; if (m != \"\" && a == m \":53\") { u = $0; if (sub(/.*users:\\(/, \"\", u)) { t = u; all = gsub(/\\(\"[^\"]*\",/, \"\", t); nb = gsub(/\\(\"netbird\",/, \"\", u); if (all > 0 && all == nb) next } } n++ } END {print n ? n \" besides SSH\" : \"none\"}'", expect: "none", timeout: 60}
+    params: {host: "{{ network_jump_host }}", cmd: "ss -V >/dev/null && m=$(ip -4 -o addr show dev wt0 2>/dev/null | awk '{split($4,x,\"/\"); print x[1]}') && s=$(sudo -n ss -Hltnp) && printf '%s\\n' \"$s\" | awk -v m=\"$m\" 'NF { a = $4; if (a ~ /^(127\\.[0-9.]+|\\[::1\\])(%[^:]*)?:/ || a ~ /:22$/) next; if (m != \"\" && a == m \":53\") { u = $0; if (sub(/.*users:\\(/, \"\", u)) { t = u; all = gsub(/\\(\"[^\"]*\",/, \"\", t); nb = gsub(/\\(\"netbird\",/, \"\", u); if (all > 0 && all == nb) next } } n++ } END {print n ? n \" besides SSH\" : \"none\"}'", expect: "none", timeout: 60}
     requires: [herd-connector]
     # TCP listeners only (ss -Hltnp): the mesh itself is WireGuard over UDP, so a
     # UDP socket is expected here. The id is kept; what it checks is said below.
+    # ss names a socket's process only for root, and the runner's sudo -n covers the
+    # command's first word alone, so the listener read carries its own sudo -n.
     caught_would_have: >-
       A TCP service other than SSH that listens on the machine holding the key to
       the site's network gear. UDP listeners are not counted: the mesh is

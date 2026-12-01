@@ -43,7 +43,7 @@ def ask(row, **tools):
     """The row's verdict from cmd_assert, with each tool printing what the test says."""
     params = RUNNER.resolve(ROWS[row]["params"], {"breakglass_host": "h", "network_jump_host": "h", "breakglass_oob_interface": OOB})
     with tempfile.TemporaryDirectory() as d:
-        for name, script in dict(tools, ssh=SSH, sudo=SUDO).items():
+        for name, script in dict(dict(ssh=SSH, sudo=SUDO), **tools).items():
             p = os.path.join(d, name)
             with open(p, "w", encoding="utf-8") as f:
                 f.write("#!/bin/sh\n" + script)
@@ -173,6 +173,13 @@ class Rescue(unittest.TestCase):
         self.breaks(row, ip="true\n", ss=ss("0.0.0.0:22", "100.127.0.5:53" + nb))
         # A name that only begins with netbird is not netbird.
         self.breaks(row, ip=ip, ss=ss("0.0.0.0:22", '100.127.0.5:53 users:(("netbirdx",pid=7,fd=3))'))
+        # ss names a socket's process only for root. The runner puts sudo -n before the
+        # command's first word alone, so the listener read must carry its own sudo: run
+        # as the login user, NetBird's resolver read as unnamed and was counted (measured).
+        rootss = ('if [ "${GOAT_TEST_ROOT:-}" = 1 ]; then printf \'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\\nLISTEN 0 128 100.127.0.5:53 0.0.0.0:* %s\\n\'; '
+                  'else printf \'LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\\nLISTEN 0 128 100.127.0.5:53 0.0.0.0:*\\n\'; fi\n') % nb
+        rootsudo = '[ "$1" = -n ] && shift\nGOAT_TEST_ROOT=1 exec "$@"\n'
+        self.holds(row, ip=ip, ss=rootss, sudo=rootsudo)
         row = "network-jump-connector-runs"
         self.holds(row, docker="[ \"$3\" = '{{.State.Running}}' ] && echo true\n")
         self.breaks(row, docker="echo false\n")
