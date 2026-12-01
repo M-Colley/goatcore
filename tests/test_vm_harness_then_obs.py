@@ -76,6 +76,66 @@ class ThenObs(unittest.TestCase):
                      "obs_rule_files_exclude: [mesh-liveness.yml]"):
             self.assertIn(line, vars_block)
 
+    def vars_block(self):
+        body = self.obs_block()
+        return body[body.index("obs_scrape_targets:"):body.index("\nEOF", body.index("obs_scrape_targets:"))]
+
+    def test_the_site_turns_its_obs_services_on_before_the_first_obs_join(self):
+        # With the switches off the site declares Prometheus absent, and phase 15 reads
+        # every observability row N/A: the obs type's own acceptance row ungraded.
+        body = self.obs_block()
+        line = next(l for l in body.splitlines() if "prometheus_enabled: true" in l)
+        for v in ("prometheus_enabled: true", "alertmanager_enabled: true", "grafana_enabled: true"):
+            self.assertIn(v, line)
+        self.assertIn("group_vars/$JG/zz-vm-obs.yml", line)
+        self.assertLess(body.index("prometheus_enabled: true"), body.index('step "obs-join-$n"'))
+
+    def test_the_dead_man_watcher_is_the_founders_machine_off_the_site_deployed_first(self):
+        body = self.obs_block()
+        decl = next(l for l in body.splitlines() if "deadman_watch_enabled: true" in l)
+        for v in ("deadman_watch_off_site: true", "deadman_watch_expected_sources: [$OBS]", "group_vars/${NET}_hosts/zz-vm-deadman.yml"):
+            self.assertIn(v, decl)
+        deploy = next(l for l in body.splitlines() if "step deadman-watch " in l)
+        self.assertIn("deadman-watch-deploy.yml -e target=${NET}_hosts", deploy)
+        self.assertLess(body.index("step deadman-watch "), body.index('step "obs-join-$n"'))
+        self.assertIn('deadman_webhook_url: "http://10.88.0.2:9099/{{ inventory_hostname }}"', self.vars_block())
+
+    def test_the_token_is_read_from_the_laptop_file_and_never_written_in_a_command(self):
+        body = self.obs_block()
+        self.assertIn("deadman_webhook_token: \"{{ lookup('env', 'DEADMAN_WATCH_TOKEN') }}\"", self.vars_block())
+        for marker in ('step "obs-join-$n"', "step deadman-watch "):
+            line = next(l for l in body.splitlines() if marker in l)
+            self.assertIn("DEADMAN_WATCH_TOKEN=\\$(cat ~/.vm-deadman-token)", line)
+        self.assertIn('"$WORK/deadman-token"', self.src[self.src.index("finish() {"):])
+        self.assertIn('"step": "deadman-token-in-no-log"', body)
+
+    def test_the_declared_watcher_reads_as_off_site_to_the_gate(self):
+        # generate-values' own placement reading, on the files the harness writes: the
+        # obs machine's receiver is a watcher of another site, so deadman-receiver-is-
+        # off-site can pass; with no watcher declared it reads "none" and the row fails.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gv", ROOT / "ops/validation/generate-values.py")
+        gv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gv)
+        body = self.obs_block()
+        decl = next(l for l in body.splitlines() if "deadman_watch_enabled: true" in l)
+        watcher = re.search(r"printf '([^']*)'", decl).group(1).replace("\\n", "\n").replace("$OBS", "beta-obs-1")
+        url = next(l for l in self.vars_block().splitlines() if l.startswith("deadman_webhook_url:"))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "gv/zagros_hosts").mkdir(parents=True)
+            (root / "gv/beta_obs_hosts").mkdir(parents=True)
+            (root / "inv").mkdir()
+            (root / "inv/mgmt-hosts.ini").write_text(
+                "[zagros_hosts]\nmgmt-zagros-01 ansible_host=10.88.0.2 ansible_user=ubuntu\n"
+                "[beta_hosts]\nbeta-core-1 ansible_host=10.88.0.3 ansible_user=ubuntu\n"
+                "[beta_obs_hosts]\nbeta-obs-1 ansible_host=10.88.0.4 ansible_user=ubuntu\n")
+            (root / "gv/beta_obs_hosts/vars.yml").write_text(url + "\n")
+            self.assertEqual(gv._deadman_placement(root / "gv/beta_obs_hosts", root / "gv", root / "inv"), "unknown",
+                             "a receiver address no watcher declares is not off the site")
+            (root / "gv/zagros_hosts/zz-vm-deadman.yml").write_text(watcher)
+            self.assertEqual(gv._deadman_placement(root / "gv/beta_obs_hosts", root / "gv", root / "inv"), "off-site")
+
     def test_the_record_names_the_declaration(self):
         self.assertIn("the obs class at $JSITE in goatbuilder.yaml", self.obs_block())
 

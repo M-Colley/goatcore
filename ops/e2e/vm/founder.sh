@@ -153,6 +153,10 @@ finish() {
   local rc=$?
   # A throwaway goatnet's keys open nothing outside the run, but the record is read by others.
   for f in "$RECORD"/*.log; do [ ! -f "$f" ] || mask "$f"; done
+  # The dead-man token of an obs run is the run's own; no log should hold it, and none keeps it.
+  if [ -s "$WORK/deadman-token" ]; then
+    for f in "$RECORD"/*; do [ ! -f "$f" ] || sed -i "s/$(cat "$WORK/deadman-token")/<token-masked>/g" "$f"; done
+  fi
   if [ "$KEEP" = 1 ]; then echo "kept: ssh -i $WORK/laptop-key -p $PORT lab@127.0.0.1 (pids ${PIDS[*]:-none})"
   else
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
@@ -541,12 +545,42 @@ obs_data_root: "/var/lib/goat-observability"
 # The role's rule list names mesh-liveness.yml, which this tree does not carry; the
 # lab has no mesh-health meter for it to read, so the machine declares it excluded.
 obs_rule_files_exclude: [mesh-liveness.yml]
+# Where its Alertmanager sends the always-firing Watchdog: the dead-man watcher on
+# the founder's machine, a different site from this one, so the heartbeat leaves the
+# site (deadman-receiver-is-off-site). The lab's placement: a goatnet puts its watcher
+# on its relay-health box (standup phase 12), which the lab does not have. The token
+# is the run's own, read from the environment, never written here.
+deadman_webhook_url: "http://10.88.0.2:9099/{{ inventory_hostname }}"
+deadman_webhook_token: "{{ lookup('env', 'DEADMAN_WATCH_TOKEN') }}"
 EOF
+    # The site runs the obs stack it now has: Prometheus, Alertmanager and Grafana are
+    # on at the site, so phase 15 grades the observability rows (prometheus-scrape-
+    # targets-up and the rest) instead of reading them N/A as services the site turned off.
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf 'prometheus_enabled: true\nalertmanager_enabled: true\ngrafana_enabled: true\n' >> group_vars/$JG/zz-vm-obs.yml" || STOPPED="turning on the site's obs services"
+    # The dead-man watcher: the founder's machine, declared off this site, judging the
+    # obs machine by name, deployed by the play the core type runs for it, before the obs
+    # machine's phase 13 points its Alertmanager there. The token is a per-run random
+    # value, copied to the laptop with mode 600 and read there by each command; the
+    # record never holds it (finish masks it as well).
+    if [ -z "$STOPPED" ]; then
+      ( umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$WORK/deadman-token" )
+      on_laptop "umask 077 && cat > ~/.vm-deadman-token" < "$WORK/deadman-token" || STOPPED="the dead-man token on the laptop"
+    fi
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf 'deadman_watch_enabled: true\ndeadman_watch_off_site: true\ndeadman_watch_expected_sources: [$OBS]\n' > group_vars/${NET}_hosts/zz-vm-deadman.yml" || STOPPED="declaring the dead-man watcher"
+    [ -n "$STOPPED" ] || step deadman-watch "env DEADMAN_WATCH_TOKEN=\$(cat ~/.vm-deadman-token) env -C ops/ansible GOAT_AWS_MODE=none ../scripts/with-aws default -- ansible-playbook -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini deadman-watch-deploy.yml -e target=${NET}_hosts" || STOPPED="the dead-man watcher on the founder's machine"
+    DECLS+=("Prometheus, Alertmanager and Grafana on at $JSITE (prometheus_enabled, alertmanager_enabled, grafana_enabled), so phase 15 grades the observability rows")
+    DECLS+=("the dead-man watcher for $JSITE's obs machine on the founder's machine mgmt-$NET-01, a different site (deadman_watch_enabled, deadman_watch_off_site, deadman_watch_expected_sources [$OBS] for ${NET}_hosts; deadman-watch-deploy.yml), with $OBS's deadman_webhook_url at http://10.88.0.2:9099/$OBS and a per-run token: the lab's placement, where a goatnet uses its relay-health box (standup phase 12); it pages nobody, as no paging key is set")
     DECLS+=("the obs machine $OBS: the obs class at $JSITE in goatbuilder.yaml, has_obs_host for $JSITE, its line in [$OG] (not a child of [mgmt_hosts]), and group_vars/$OG with obs_scrape_targets naming $NODE at its mesh address $CORE_MESH:9100 (its exporter is bound there by join-node), no LUKS volume and Docker data at /var/lib/docker, as the goatlite declares its own, and the site facts its plays read (site_id, join_founder_site, site_dns_zone, site_enrollment_dns, mesh_enrollment_url, netbird_version, luks_passphrase_envvar; the emmc storage tier)")
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
-      step "obs-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
+      step "obs-join-$n" "env OWNER_EMAIL=admin@example.org DEADMAN_WATCH_TOKEN=\$(cat ~/.vm-deadman-token) goatbuilder -v --offline --yes join-node $NET$MODEARG --site $JSITE --node $OBS --class obs --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class obs phase $n"; break; }
     done
     [ -n "$STOPPED" ] || step obs-doctor-target "goatbuilder -v --offline doctor --target obs --site $JSITE --node $OBS --all --live" || STOPPED="doctor --target obs"
+    # The dead-man token reached no log: neither the record nor the laptop's run state holds it.
+    if [ -s "$WORK/deadman-token" ]; then
+      dmhits="$( { grep -rlF -f "$WORK/deadman-token" "$RECORD" 2>/dev/null; on_laptop "grep -rlF -f ~/.vm-deadman-token ~/.goat/state 2>/dev/null" 2>/dev/null; } | wc -l | tr -d ' ')"
+      python3 -c 'import json,sys; print(json.dumps({"step": "deadman-token-in-no-log", "ok": sys.argv[1] == "0", "files_holding_the_token": sys.argv[1]}))' "$dmhits" >> "$STEPS"
+      if [ "$dmhits" = 0 ]; then echo "PASS deadman-token-in-no-log"; else echo "FAIL deadman-token-in-no-log: $dmhits file(s)"; FAILS=$((FAILS + 1)); [ -n "$STOPPED" ] || STOPPED="the dead-man token is in $dmhits file(s)"; fi
+    fi
   fi
   # --then breakglass: a break-glass machine joins the founder's site, declared as a person
   # adds one (ADR 1183): the site says it has one, the class at the site, the machine's
