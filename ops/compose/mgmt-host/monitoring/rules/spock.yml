@@ -233,6 +233,22 @@ groups:
           description: "The platform-admin guard at peer {{ $labels.peer }} (database {{ $labels.db }}) applied a replicated grant of PLATFORM-ADMIN without the group (ADR 1205 D10). Read goat_ceiling_refused there for the identity, the sending node (origin), the reason, the groups as received and committed_at. Reason not_hub: the sending site made the grant past its own guard; treat that site as broken into and consider the hub's sever_site (ADR 1205 D4). Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason no_hub: goat.hub_site is not set at the peer; set goatnet_hub_site and run the ory-narrow-repset role."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md"
 
+      # A heal replaced a row by last-write-wins: two sites wrote different
+      # rows under one key while cut off, and one site's row is gone at both.
+      # The row compare above reports such a table equal; this reads Spock's
+      # own log through drift-watch (spock_ace_lww_lost_rows, a count of the
+      # log as it stands). drift-watch runs hourly, so the window is 2h. Unlike
+      # SpockConflictLogged it ignores a conflict whose two versions were equal.
+      - alert: SpockHealReplacedRow
+        expr: increase(spock_ace_lww_lost_rows[2h]) > 0
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "A heal replaced {{ $value | printf \"%.0f\" }} row(s) of {{ $labels.db }}.{{ $labels.table }} by last-write-wins, at peer {{ $labels.peer }}"
+          description: "A heal replaced a row by last-write-wins; check spock.resolutions on peer {{ $labels.peer }} (database {{ $labels.db }}, table {{ $labels.table }}). Two sites wrote different rows under one key while cut off; the kept version is at both sites and the other is in the log's local_tuple or remote_tuple. Decide whether the lost version must be written back. Post-partition runbook §3."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+
   - name: spock.conflicts
     interval: 30s
     rules:

@@ -14,6 +14,13 @@
 # spock_ceiling_refused_last_commit_seconds. It is a count of the table as it
 # stands, so an alert fires on an increase.
 #
+# A heal can lose a row that the diff then reports as equal: when two sites
+# wrote different rows under one key, last-write-wins keeps one at both. So
+# for every peer and watched table it also reports how many rows Spock's own
+# log (spock.resolutions) shows replaced with different content:
+# spock_ace_lww_lost_rows. It is a count of the log as it stands, so an alert
+# fires on an increase; nothing is kept between runs.
+#
 # Inputs (from /etc/spock-drift-watch.env, or $SPOCK_DRIFT_ENV_FILE):
 #   SPOCK_DRIFT_SITE        — site label
 #   SPOCK_DRIFT_TEXTFILE    — path to the .prom output file
@@ -76,6 +83,10 @@ emit "# HELP spock_ceiling_refused_rows Platform-admin grants this peer's guard 
 emit "# TYPE spock_ceiling_refused_rows gauge"
 emit "# HELP spock_ceiling_refused_last_commit_seconds Unix epoch of the newest refused grant's commit at the site that sent it, 0 when none is known."
 emit "# TYPE spock_ceiling_refused_last_commit_seconds gauge"
+emit "# HELP spock_ace_lww_lost_rows Rows of a watched table this peer's spock.resolutions shows last-write-wins replaced with different content (insert_exists, update_update). Alert on an increase."
+emit "# TYPE spock_ace_lww_lost_rows gauge"
+emit "# HELP spock_ace_lww_lost_readable 1 when drift-watch's user can read this peer's spock.resolutions (or the database has none), 0 when it cannot and no loss count is made."
+emit "# TYPE spock_ace_lww_lost_readable gauge"
 
 PEER_COUNT=$(jq 'length' <<<"$SPOCK_DRIFT_PEERS")
 emit "spock_ace_drift_watch_peers{site=\"${SPOCK_DRIFT_SITE}\"} ${PEER_COUNT}"
@@ -145,6 +156,25 @@ CEILING_ACCESS_SQL="SELECT CASE
 CEILING_STAMP_SQL="SELECT public.goat_ceiling_refused_stamp();"
 CEILING_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
                FROM public.goat_ceiling_refused;"
+# Rows last-write-wins replaced with different content, per table, from one
+# peer's spock.resolutions in one database: "<table>|<count>" lines. A
+# resolution whose two versions are equal (both sites wrote the same row) is
+# no loss. Whether this peer's user may read the log is asked first: a
+# statement naming spock.resolutions fails as it is parsed when the table is
+# missing or its schema is not readable. Absent is no loss; denied is
+# reported as spock_ace_lww_lost_readable 0, not as a failed run, since the
+# user drift-watch connects as need not be a superuser.
+RESOLUTIONS_ACCESS_SQL="SELECT CASE
+  WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'spock') THEN 'absent'
+  WHEN NOT has_schema_privilege('spock', 'USAGE') THEN 'denied'
+  WHEN to_regclass('spock.resolutions') IS NULL THEN 'absent'
+  WHEN has_table_privilege('spock.resolutions', 'SELECT') THEN 'readable'
+  ELSE 'denied' END;"
+LOST_SQL="SELECT regexp_replace(relname, '^.*[.]', '') || '|' || count(*)
+            FROM spock.resolutions
+           WHERE conflict_type IN ('insert_exists', 'update_update')
+             AND local_tuple IS DISTINCT FROM remote_tuple
+           GROUP BY regexp_replace(relname, '^.*[.]', '');"
 
 mapfile -t PEERS_LIST < <(jq -c '.[]' <<<"$SPOCK_DRIFT_PEERS")
 mapfile -t TABLES_LIST < <(jq -c '.[]' <<<"$SPOCK_DRIFT_TABLES")
@@ -236,6 +266,30 @@ if jq -e --arg db "$CEILING_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" 
     emit "spock_ceiling_refused_last_commit_seconds{${labels}} ${out##*|}"
   done
 fi
+# Per peer: what last-write-wins replaced on apply, for every watched table.
+mapfile -t LOST_DBS < <(jq -r '[.[].db] | unique | .[]' <<<"$SPOCK_DRIFT_TABLES")
+for peer_json in "${PEERS_LIST[@]}"; do
+  peer_name=$(jq -r '.name' <<<"$peer_json")
+  for db in "${LOST_DBS[@]}"; do
+    access=$(peer_sql "$peer_json" "$db" "$RESOLUTIONS_ACCESS_SQL")
+    lost=""
+    [[ "$access" == "readable" ]] && lost=$(peer_sql "$peer_json" "$db" "$LOST_SQL")
+    if [[ "$access" == "ERR" || "$lost" == "ERR" ]]; then
+      fail=$((fail + 1))
+      continue
+    fi
+    if [[ "$access" == "denied" ]]; then
+      echo "spock-drift-watch: ${peer_name}/${db}: this user cannot read spock.resolutions; no loss count" >&2
+      emit "spock_ace_lww_lost_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 0"
+      continue
+    fi
+    emit "spock_ace_lww_lost_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 1"
+    while read -r table; do
+      n=$(awk -F'|' -v t="$table" '$1 == t {print $2}' <<<"$lost")
+      emit "spock_ace_lww_lost_rows{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\",table=\"${table}\"} ${n:-0}"
+    done < <(jq -r --arg db "$db" '.[] | select(.db == $db) | .table' <<<"$SPOCK_DRIFT_TABLES")
+  done
+done
 
 emit "spock_ace_drift_watch_last_run_seconds{site=\"${SPOCK_DRIFT_SITE}\"} $(date +%s)"
 

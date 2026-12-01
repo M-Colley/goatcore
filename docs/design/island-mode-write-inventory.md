@@ -402,6 +402,7 @@ issued to two subjects.
 | Scenario | Proves rows | Pass condition beyond the common one |
 |---|---|---|
 | `portal-c1-topic-create-both-sides` | P19 | One `topics` row |
+| `portal-c1-two-topics-both-sides-loss-reported` | P19 | Where last-write-wins replaced a row on heal (a `spock.resolutions` `insert_exists` or `update_update` row whose two versions differ), drift-watch reports a loss for that table at each site, though its compare reports the sites equal |
 | `portal-c1-schema-upload-both-sides` | P22 | Both versions present; schema bytes readable at both sites |
 | `portal-c1-access-request-both-sides` | P24 | Two request rows |
 | `portal-c1-grant-both-sides` | P26 | Two grant rows |
