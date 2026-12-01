@@ -504,7 +504,7 @@ subscription's `sub_apply_delay` in `spock.subscription` and restarts its apply 
 Spock 5.0 sets the delay only at `sub_create`. `lib/test-replication-delay.sh` proves it in the
 partition harness job: a row written at either site is not at the other half-way through the
 delay and is there after it; the same key written at both sites inside the window is accepted at
-each; cleared, a row crosses at once. `HARNESS_MODE=delay` runs a scenario of §10 inside the delay instead of across a cut (`run.sh`): both subscriptions stay on, `write_a` and `write_b` run inside the window (a scenario whose writes take longer than the delay fails), and the delay is then cleared once every held change is applied, since restarting the apply worker while it holds a change back replays that transaction, which the apply discards as a duplicate. The partition harness job runs N1's and N3's scenarios this way.
+each; cleared, a row crosses at once. `HARNESS_MODE=delay` runs a scenario of §10 inside the delay instead of across a cut (`run.sh`): both subscriptions stay on, `write_a` and `write_b` run inside the window (a scenario whose writes take longer than the delay fails), and the delay is then cleared once every held change is applied, since restarting the apply worker while it holds a change back replays that transaction, which the apply discards as a duplicate. The partition harness job runs every scenario of this table that is built across a cut this way: N1, N3, N4, N7-N9 and N14-N18 for NetBird, K1, K4, K5, K7-K9, K11 and K13 for Kratos, and K15 for Hydra.
 
 The **Verdict** column is designed: it is the verdict the path's class (§1) gives, or its §8 rule.
 It becomes measured when the path's scenario passes both across the cut and inside the delay,
@@ -515,37 +515,37 @@ and, for a one-site-only path, when its refusal scenario passes.
 | N1 | 1 | every site | `netbird-c1-setup-key-both-sides`: built | `netbird-c1-setup-key-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | N2 | 1 | every site | `cross-c3-offboard-at-a-reissue-at-b`: designed (pending) | not measured | n/a |
 | N3 | 3 | every site | `netbird-c3-key-revoke-at-a-use-at-b`: built | `netbird-c3-key-revoke-at-a-use-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
-| N4 | 3 | every site | `netbird-c3-peer-delete-at-a-connect-at-b`: built | not measured | n/a |
+| N4 | 3 | every site | `netbird-c3-peer-delete-at-a-connect-at-b`: built | `netbird-c3-peer-delete-at-a-connect-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | N5 | X5 | every site, by the X5 rule | `cross-x5-revoke-at-a-mint-at-b`: designed (pending) | not measured | n/a |
 | N6 | X6 | every site, by the X6 rule | `netbird-x6-role-demote-at-a-login-at-b`: designed (pending) | not measured | n/a |
-| N7 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
-| N8 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
-| N9 | 5 | one site only: the hub | `netbird-c5-warrant-membership-both-sides`: built | not measured | not built |
+| N7 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | `netbird-c5-declared-state-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N8 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | `netbird-c5-declared-state-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N9 | 5 | one site only: the hub | `netbird-c5-warrant-membership-both-sides`: built | `netbird-c5-warrant-membership-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
 | N10 | X6 | every site, by the X6 rule | `netbird-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
 | N11 | X6 | every site, by the X6 rule | `netbird-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
 | N12 | X6 | every site, by the X6 rule | `cross-c3-hold-at-a-release-at-b`: designed (pending) | not measured | n/a |
 | N13 | 3 | every site | `cross-c3-hold-at-a-release-at-b`: designed (pending) | not measured | n/a |
-| N14 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
-| N15 | 5 | one site only: the hub | `netbird-c5-policy-regenerate-no-duplicates`: built | not measured | not built |
-| N16 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
-| N17 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | not measured | not built |
-| N18 | 1 | every site | `netbird-c1-service-user-both-sides`: built | not measured | n/a |
+| N14 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | `netbird-c5-declared-state-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N15 | 5 | one site only: the hub | `netbird-c5-policy-regenerate-no-duplicates`: built | `netbird-c5-policy-regenerate-no-duplicates` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N16 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | `netbird-c5-declared-state-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N17 | 5 | one site only: the hub | `netbird-c5-declared-state-hub-only`: built | `netbird-c5-declared-state-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| N18 | 1 | every site | `netbird-c1-service-user-both-sides`: built | `netbird-c1-service-user-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | N19 | X15 | every site, by the X15 rule | `netbird-x15-enrol-both-sides-serial`: designed (pending) | not measured | n/a |
-| K1 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | not measured | n/a |
+| K1 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K2 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
 | K3 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
-| K4 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | not measured | n/a |
-| K5 | 3 | every site | `kratos-c3-delete-at-a-edit-at-b`: built | not measured | n/a |
+| K4 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | `kratos-c3-deactivate-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
+| K5 | 3 | every site | `kratos-c3-delete-at-a-edit-at-b`: built | `kratos-c3-delete-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K6 | X6 | every site, by the X6 rule | `kratos-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
-| K7 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
-| K8 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
-| K9 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | not measured | n/a |
+| K7 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| K8 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
+| K9 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K10 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
-| K11 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | not measured | n/a |
+| K11 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | `kratos-c3-deactivate-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K12 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
-| K13 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | not measured | not built |
+| K13 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
 | K14 | X11 | every site, by the X11 rule | `hydra-x11-consent-revoke-reaches-b`: designed (pending) | not measured | n/a |
-| K15 | 5 | one site only: the hub | `hydra-c5-client-declared-state`: built | not measured | not built |
+| K15 | 5 | one site only: the hub | `hydra-c5-client-declared-state`: built | `hydra-c5-client-declared-state` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
 
 The portal and console paths (§3, §4) get the same three columns once their stores are at the
 multi-writer schema (gate rows I1, I2).

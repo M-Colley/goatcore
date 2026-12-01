@@ -82,11 +82,25 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/partition-harness/run.sh
-      # Gate row I6: the NetBird scenarios run again inside a replication delay
-      # instead of across a cut (island-mode-write-inventory.md §11).
+      # Gate row I6: every scenario that passes across a cut for a NetBird,
+      # Kratos or Hydra path runs again inside a replication delay
+      # (island-mode-write-inventory.md §11).
       - name: Partition harness inside a replication delay (gate row I6)
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
           HARNESS_DELAY_SECONDS: '15'
-        run: ops/postgres/spock/tests/partition-harness/run.sh netbird-c1-setup-key-both-sides netbird-c3-key-revoke-at-a-use-at-b
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          netbird-c1-setup-key-both-sides
+          netbird-c3-key-revoke-at-a-use-at-b
+          netbird-c3-peer-delete-at-a-connect-at-b
+          netbird-c1-service-user-both-sides
+          netbird-c5-declared-state-hub-only
+          netbird-c5-warrant-membership-both-sides
+          netbird-c5-policy-regenerate-no-duplicates
+          kratos-c4-same-email-both-sides
+          kratos-c3-deactivate-at-a-edit-at-b
+          kratos-c3-delete-at-a-edit-at-b
+          kratos-c5-bulk-backfill-hub-only
+          hydra-c5-client-declared-state
