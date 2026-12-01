@@ -21,7 +21,11 @@ Checked:
     hold waits for it and lands;
   - a reinstall that fails after unpacking: the play fails, naming the job,
     and the package is not held;
-  - a host already at the pin: no reinstall, the hold lands.
+  - a host already at the pin: no reinstall, the hold lands;
+  - the reinstall may run for netbird_client_pin_install_seconds and the play
+    waits that long: an install slower than the budget is ended ("Timeout
+    exceeded") and fails the play, one inside it lands. The default budget is
+    minutes, for a first install over a slow archive or release download.
 
 Run: python3 -m pytest tests/test_netbird_client_pin.py
 """
@@ -44,8 +48,21 @@ STUBS = {
     "dpkg-query": """\
         cat "$NB_STATE/dpkg"
         """,
+    # The apt repository's candidate: the pin unless the case names another
+    # (none: the host has no netbird apt source, and the role takes the release .deb).
     "apt-cache": """\
-        printf 'netbird:\\n  Candidate: %s\\n' "$(cat "$NB_STATE/candidate")"
+        printf 'netbird:\\n  Candidate: %s\\n' "$(cat "$NB_STATE/apt_candidate" 2>/dev/null || cat "$NB_STATE/candidate")"
+        """,
+    # The release download: records its arguments; writes a .deb and a checksums
+    # file that names it, as GitHub's release does.
+    "curl": """\
+        echo "$*" >> "$NB_STATE/curl-args"
+        out=""; url=""
+        while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; http*) url="$1"; shift ;; *) shift ;; esac; done
+        case "$url" in
+          *.deb) printf 'a netbird package' > "$out" ;;
+          *checksums.txt) printf '%s  netbird_%s_linux_amd64.deb\\n' "$(printf 'a netbird package' | sha256sum | cut -d' ' -f1)" "$(cat "$NB_STATE/candidate")" > "$out" ;;
+        esac
         """,
     "apt-mark": """\
         exit 0
@@ -56,6 +73,7 @@ STUBS = {
     # update: nothing. install: the binary is unpacked at once; configuring the
     # package then holds dpkg's lock for NB_APT_SECONDS; NB_APT_RC is the result.
     "apt-get": """\
+        echo "$*" >> "$NB_STATE/apt-args"
         case " $* " in *" install "*) ;; *) exit 0 ;; esac
         touch "$NB_STATE/lock"
         cat "$NB_STATE/candidate" > "$NB_STATE/binary"
@@ -73,6 +91,7 @@ STUBS = {
               exit 2
             fi
             read -r name sel; printf '%s' "$sel" > "$NB_STATE/selection" ;;
+          --print-architecture) echo amd64 ;;
           *) exit 0 ;;
         esac
         """,
@@ -89,7 +108,7 @@ def require_ansible_playbook(case):
 
 class NetbirdClientPin(unittest.TestCase):
 
-    def run_role(self, binary, dpkg, apt_seconds=0, apt_rc=0):
+    def run_role(self, binary, dpkg, apt_seconds=0, apt_rc=0, budget=None, apt_candidate=None):
         """Run the role's tasks with the host's client at `binary` (running) and
         `dpkg` (registered). Returns (result, state directory)."""
         require_ansible_playbook(self)
@@ -106,14 +125,25 @@ class NetbirdClientPin(unittest.TestCase):
         (state / "dpkg").write_text(dpkg)
         (state / "candidate").write_text(PIN)
         (state / "selection").write_text("install")
+        if apt_candidate is not None:
+            (state / "apt_candidate").write_text(apt_candidate)
         play = d / "play.yml"
+        # The task file is included without its role, so the role's defaults are
+        # passed as the role would give them; a case may name its own budget.
+        import yaml
+        defaults = yaml.safe_load((ROOT / "ops/ansible/roles/netbird-client-pin/defaults/main.yml").read_text())
+        if budget is None:
+            budget = defaults["netbird_client_pin_install_seconds"]
+        budget_line = (f"\n                netbird_client_pin_install_seconds: {budget}"
+                       f"\n                netbird_client_pin_fetch_seconds: {defaults['netbird_client_pin_fetch_seconds']}"
+                       f"\n                netbird_client_pin_install_log: {d}/install.log")
         play.write_text(textwrap.dedent(f"""\
             - hosts: localhost
               connection: local
               gather_facts: false
               vars:
                 netbird_version: "{PIN}"
-                netbird_log_rotate_enabled: false
+                netbird_log_rotate_enabled: false{budget_line}
               tasks:
                 - ansible.builtin.include_tasks: {TASKS}
             """))
@@ -152,6 +182,56 @@ class NetbirdClientPin(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
         self.assertNotIn("changed: [localhost]", r.stdout.split("Reinstall pinned")[1].split("TASK")[0])
         self.assertEqual((state / "selection").read_text(), "hold")
+
+    def test_an_install_slower_than_its_budget_is_ended_and_fails_the_play(self):
+        r, state = self.run_role(binary="", dpkg="", apt_seconds=9, budget=3)
+        self.assertNotEqual(r.returncode, 0, r.stdout[-3000:])
+        self.assertIn("Timeout exceeded", r.stdout)
+        # The failure carries the job's own log of its steps, with their times.
+        msg = r.stdout[r.stdout.index("the reinstall of netbird " + PIN + " did not finish: Timeout exceeded"):]
+        self.assertIn("netbird-client-pin: apt-get install netbird=" + PIN + " from the apt repository", msg)
+        self.assertIn("The job's result file: ", msg)
+        self.assertEqual((state / "selection").read_text(), "install")
+
+    def test_a_host_with_no_apt_source_takes_the_release_deb_with_bounded_retried_fetches(self):
+        r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="")
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        calls = (state / "curl-args").read_text().splitlines()
+        self.assertEqual(len(calls), 2, calls)
+        for c in calls:
+            for flag in ("--max-time 90", "--retry 3", "--connect-timeout 30"):
+                self.assertIn(flag, c)
+        self.assertEqual((state / "dpkg").read_text(), PIN)
+        self.assertEqual((state / "selection").read_text(), "hold")
+
+    def test_an_install_inside_its_budget_lands_and_is_held(self):
+        # A first install (no client yet) that takes longer than the play's
+        # wait for the connection, inside the budget.
+        r, state = self.run_role(binary="", dpkg="", apt_seconds=9, budget=30)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        self.assertEqual((state / "dpkg").read_text(), PIN)
+        self.assertEqual((state / "selection").read_text(), "hold")
+
+    def test_apt_requests_are_bounded_and_retried(self):
+        r, state = self.run_role(binary="", dpkg="", budget=60)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        calls = (state / "apt-args").read_text().splitlines()
+        update = [c for c in calls if c.rstrip().endswith("update -qq")]
+        install = [c for c in calls if " install " in f" {c} "]
+        self.assertEqual((len(update), len(install)), (1, 1), calls)
+        for c in update + install:
+            for opt in ("Acquire::http::Timeout=30", "Acquire::https::Timeout=30", "Acquire::Retries=3"):
+                self.assertIn(opt, c)
+
+    def test_the_default_budget_is_minutes_and_the_wait_covers_it(self):
+        import yaml
+        d = yaml.safe_load((ROOT / "ops/ansible/roles/netbird-client-pin/defaults/main.yml").read_text())
+        self.assertGreaterEqual(d["netbird_client_pin_install_seconds"], 600)
+        tasks = TASKS.read_text()
+        self.assertIn('async: "{{ netbird_client_pin_install_seconds | int }}"', tasks)
+        self.assertIn("retries: \"{{ ((netbird_client_pin_install_seconds | int) / 5) | round(0, 'ceil') | int + 1 }}\"", tasks)
+        # Both fetches, each tried 4 times with its retry delay, fit inside the budget.
+        self.assertLessEqual(2 * 4 * (d["netbird_client_pin_fetch_seconds"] + 5), d["netbird_client_pin_install_seconds"])
 
 
 if __name__ == "__main__":

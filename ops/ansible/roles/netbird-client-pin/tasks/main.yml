@@ -42,37 +42,59 @@
              or (nb_dpkg.stdout | default('') | trim != netbird_version) }}
 
     - name: Reinstall pinned netbird {{ netbird_version }} + restart (async — the daemon bounce drops the mesh path this play rides on)
-      ansible.builtin.shell: |
-        set -e
-        apt-mark unhold netbird >/dev/null 2>&1 || true
-        apt-get update -qq || true
-        if apt-cache policy netbird 2>/dev/null | grep -q "{{ netbird_version }}"; then
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --allow-downgrades "netbird={{ netbird_version }}"
-        else
-          # No apt candidate for the pin: a host enrolled from a hand-placed
-          # binary with no netbird apt source (the zagros-prod Orins, F-306), or
-          # a repo that has moved past the pin. Take the release .deb instead,
-          # checksum-verified against the release's checksums file, so the
-          # pin still lands and dpkg owns the result.
-          arch="$(dpkg --print-architecture)"
-          tmp="$(mktemp -d)"; cd "$tmp"
-          base="https://github.com/netbirdio/netbird/releases/download/v{{ netbird_version }}"
-          curl -fsSL -o netbird.deb "$base/netbird_{{ netbird_version }}_linux_${arch}.deb"
-          curl -fsSL -o checksums.txt "$base/netbird_{{ netbird_version }}_checksums.txt"
-          want="$(grep " netbird_{{ netbird_version }}_linux_${arch}.deb$" checksums.txt | cut -d' ' -f1)"
-          [ -n "$want" ]
-          echo "$want  netbird.deb" | sha256sum -c - >/dev/null
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$tmp/netbird.deb"
-          cd /; rm -rf "$tmp"
-        fi
-        # A hand-placed /usr/local/bin/netbird sits ahead of /usr/bin on PATH and
-        # in the unit's ExecStart; point it at the dpkg-owned binary so the
-        # running daemon and `netbird version` are the pin, not the old copy.
-        if [ -f /usr/local/bin/netbird ] && [ ! -L /usr/local/bin/netbird ]; then
-          ln -sf /usr/bin/netbird /usr/local/bin/netbird
-        fi
-        systemctl restart netbird
-      async: 180
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          # Each step is written, with its time, to a log on the host, so a job
+          # Ansible ends at its time limit still says where it was.
+          log="{{ netbird_client_pin_install_log }}"
+          mkdir -p "$(dirname "$log")"
+          exec >"$log" 2>&1
+          step() { echo "$(date -u +%H:%M:%S) netbird-client-pin: $*"; }
+          step "unhold, then apt-get update"
+          apt-mark unhold netbird >/dev/null 2>&1 || true
+          # apt waits on a stalled mirror with no limit of its own: each request
+          # is bounded and retried, so the update ends inside the job's budget.
+          apt_bounded="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3"
+          # shellcheck disable=SC2086 # the options are words
+          apt-get $apt_bounded update -qq || true
+          if apt-cache policy netbird 2>/dev/null | grep -q "{{ netbird_version }}"; then
+            step "apt-get install netbird={{ netbird_version }} from the apt repository"
+            # shellcheck disable=SC2086 # the options are words
+            DEBIAN_FRONTEND=noninteractive apt-get $apt_bounded install -y --reinstall --allow-downgrades "netbird={{ netbird_version }}"
+          else
+            # No apt candidate for the pin: a host enrolled from a hand-placed
+            # binary with no netbird apt source (the zagros-prod Orins, F-306), or
+            # a repo that has moved past the pin. Take the release .deb instead,
+            # checksum-verified against the release's checksums file, so the
+            # pin still lands and dpkg owns the result.
+            arch="$(dpkg --print-architecture)"
+            tmp="$(mktemp -d)"; cd "$tmp"
+            base="https://github.com/netbirdio/netbird/releases/download/v{{ netbird_version }}"
+            # Each fetch is bounded and retried on a transient failure, so a
+            # stalled download ends inside the job's own time limit.
+            fetch() { curl -fsSL --connect-timeout 30 --max-time "{{ netbird_client_pin_fetch_seconds | int }}" --retry 3 --retry-delay 5 -o "$1" "$2"; }
+            step "fetch the release .deb for $arch"
+            fetch netbird.deb "$base/netbird_{{ netbird_version }}_linux_${arch}.deb"
+            step "fetch the release checksums"
+            fetch checksums.txt "$base/netbird_{{ netbird_version }}_checksums.txt"
+            want="$(grep " netbird_{{ netbird_version }}_linux_${arch}.deb$" checksums.txt | cut -d' ' -f1)"
+            [ -n "$want" ]
+            echo "$want  netbird.deb" | sha256sum -c - >/dev/null
+            step "apt-get install the verified release .deb"
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$tmp/netbird.deb"
+            cd /; rm -rf "$tmp"
+          fi
+          # A hand-placed /usr/local/bin/netbird sits ahead of /usr/bin on PATH and
+          # in the unit's ExecStart; point it at the dpkg-owned binary so the
+          # running daemon and `netbird version` are the pin, not the old copy.
+          if [ -f /usr/local/bin/netbird ] && [ ! -L /usr/local/bin/netbird ]; then
+            ln -sf /usr/bin/netbird /usr/local/bin/netbird
+          fi
+          step "restart netbird"
+          systemctl restart netbird
+          step "done"
+      async: "{{ netbird_client_pin_install_seconds | int }}"
       poll: 0
       register: nb_pin_job
       when: nb_pin_reinstall | bool
@@ -90,13 +112,35 @@
     # reinstall that failed after unpacking went unseen. The job's record is on
     # the host, so it outlives the mesh blip. A failed job fails here.
     - name: Wait for the reinstall to finish (dpkg is busy until it does)
-      ansible.builtin.async_status:
-        jid: "{{ nb_pin_job.ansible_job_id }}"
-      register: nb_pin_done
-      until: nb_pin_done.finished
-      retries: 36
-      delay: 5
       when: nb_pin_reinstall | bool
+      block:
+        - name: Wait for the reinstall to finish (dpkg is busy until it does)
+          ansible.builtin.async_status:
+            jid: "{{ nb_pin_job.ansible_job_id }}"
+          register: nb_pin_done
+          until: nb_pin_done.finished
+          # Checks every 5 s for as long as the job may run, and one more.
+          retries: "{{ ((netbird_client_pin_install_seconds | int) / 5) | round(0, 'ceil') | int + 1 }}"
+          delay: 5
+      rescue:
+        # A job that failed, or that Ansible ended at its time limit, says
+        # where it was: its own log on the host, and the job's result.
+        - name: The reinstall's own log
+          ansible.builtin.command:
+            argv: [tail, -n, "40", "{{ netbird_client_pin_install_log }}"]
+          register: nb_pin_log
+          changed_when: false
+          failed_when: false
+        - name: The reinstall did not finish
+          ansible.builtin.fail:
+            msg: >-
+              netbird-client-pin: the reinstall of netbird {{ netbird_version }} did not finish:
+              {{ nb_pin_done.msg | default('failed') }} (rc {{ nb_pin_done.rc | default('none') }}).
+              Its log, {{ netbird_client_pin_install_log }}, last lines:
+              {{ (nb_pin_log.stdout_lines | default([])) | join(' | ') }}
+              {{ ('stdout: ' ~ (nb_pin_done.stdout | default('') | trim)[-800:]) if (nb_pin_done.stdout | default('')) else '' }}
+              {{ ('stderr: ' ~ (nb_pin_done.stderr | default('') | trim)[-800:]) if (nb_pin_done.stderr | default('')) else '' }}
+              The job's result file: {{ nb_pin_done.results_file | default('none') }}.
 
     - name: Verify the running binary now reports the pin
       ansible.builtin.command: netbird version
