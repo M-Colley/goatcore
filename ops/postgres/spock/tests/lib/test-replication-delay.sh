@@ -15,7 +15,8 @@
 #   - the same key written at both sites inside the window is accepted at
 #     each, since neither has seen the other's (the case a write path is
 #     measured for).
-# Cleared, a row crosses at once again.
+# Cleared, a row crosses at once again; cleared while a change is still held,
+# it is applied once, with no exception.
 # Without IMAGE or Docker, part 2 is reported as skipped.
 #
 # Usage: ops/postgres/spock/tests/lib/test-replication-delay.sh
@@ -109,6 +110,20 @@ else
   q b postgres "INSERT INTO rd_t VALUES (20, 'b');"
   t="$(arrives a 20 5)"
   if [[ "$t" != late ]]; then ok "cleared: b's row at a after ${t}s"; else fail "cleared: b's row not at a within 5s"; fi
+
+  # Cleared while a change is still held back: the clear waits for it to be
+  # applied before it restarts the worker, so nothing is applied twice (a
+  # replayed transaction is discarded as a duplicate, an exception_log row).
+  before="$(q b postgres "SELECT count(*) FROM spock.exception_log;")"
+  rd_delay "$SECS" postgres
+  q a postgres "INSERT INTO rd_t VALUES (30, 'a');"
+  rd_clear postgres
+  after="$(q b postgres "SELECT count(*) FROM spock.exception_log;")"
+  if [[ "$(q b postgres "SELECT count(*) FROM rd_t WHERE id = 30;")" == 1 && "$after" == "$before" ]]; then
+    ok "cleared with a change still held: applied once, no exception at b"
+  else
+    fail "cleared with a change still held: row 30 at b: $(q b postgres "SELECT count(*) FROM rd_t WHERE id = 30;"), exception_log rows $before -> $after"
+  fi
 fi
 
 if [[ $fails -gt 0 ]]; then

@@ -18,8 +18,15 @@
 # (sub_disable / sub_enable, immediate). Nothing is dropped or resynced, so
 # the slots and origins of the sites are those the harness created.
 #
+# A restart while the worker holds changes back replays the held
+# transaction, which the apply then discards as a duplicate (a Spock
+# exception_log row), so rd_clear first waits for every held change to be
+# applied (rd_settle), then restarts.
+#
 #   rd_delay <seconds> <db>...   both directions late by <seconds> (0 = none)
-#   rd_clear <db>...             no delay, as the sites were created
+#   rd_settle <db>...            wait until each site has applied the other's
+#                                changes, the held ones included
+#   rd_clear <db>...             settle, then no delay, as the sites were created
 #   rd_get <site a|b> <db>       the apply delay the site's subscription holds now
 
 rd_sub() { # rd_sub <site a|b>  -> the subscription at that site
@@ -48,7 +55,21 @@ rd_delay() { # rd_delay <seconds> <db>...
   ts_wait_replicating "$@"
 }
 
+rd_settle() { # rd_settle <db>...
+  local db s secs t
+  for db in "$@"; do
+    secs=0
+    for s in a b; do
+      t="$(rd_get "$s" "$db")"; [[ "$t" -gt "$secs" ]] && secs="$t"
+    done
+    for s in a b; do
+      q "$s" "$db" "SET statement_timeout = '$((secs + 90))s'; SELECT spock.wait_slot_confirm_lsn(NULL, NULL);" >/dev/null
+    done
+  done
+}
+
 rd_clear() { # rd_clear <db>...
+  rd_settle "$@"
   rd_delay 0 "$@"
 }
 

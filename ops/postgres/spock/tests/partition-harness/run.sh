@@ -35,6 +35,13 @@
 #   Needs a psql client on the host PATH: drift-watch runs it for the baseline and
 #   every scenario's check (CI's runner has one; a run without it stops at the baseline).
 #   KEEP=1 leaves the containers up.
+#   HARNESS_MODE=delay (gate row I6) runs each scenario inside a replication
+#   delay instead of across a cut: both subscriptions stay on, each site's
+#   changes reach the other HARNESS_DELAY_SECONDS (default 15) late
+#   (../lib/replication-delay.sh), write_a and write_b run inside that window,
+#   then the delay is cleared and replication catches up. A scenario whose
+#   writes take longer than the delay fails: they were not inside it. The
+#   default, HARNESS_MODE=cut, is the cut above.
 #   Two runs on one machine need their own names and ports (a run removes only
 #   containers under its own prefix): HARNESS_PFX (default ph), HARNESS_NET
 #   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (55432),
@@ -58,6 +65,17 @@ TS_PORT_a="${HARNESS_PORT_PG_A:-55432}"
 TS_PORT_b="${HARNESS_PORT_PG_B:-55433}"
 # shellcheck source=../lib/two-site.sh
 source ../lib/two-site.sh
+# shellcheck source=../lib/replication-delay.sh
+source ../lib/replication-delay.sh
+MODE="${HARNESS_MODE:-cut}"
+DELAY="${HARNESS_DELAY_SECONDS:-15}"
+case "$MODE" in
+  cut) ;;
+  delay)
+    case "$DELAY" in ''|*[!0-9]*|0) echo "HARNESS_DELAY_SECONDS='$DELAY' is not a whole number of seconds above 0" >&2; exit 2 ;; esac ;;
+  *) echo "HARNESS_MODE='$MODE' is not cut or delay" >&2; exit 2 ;;
+esac
+echo "  mode: $MODE$([[ "$MODE" == delay ]] && echo " (${DELAY}s)")"
 
 PY=(python3 "$HERE/harness.py")
 DBS=(netbird kratos hydra)
@@ -465,10 +483,18 @@ run_scenario() { # run_scenario <file>
     source "$f"
     printf '%s\n' "${EXPECT:-}" > "$SCRATCH/expect"
     if declare -F seed >/dev/null; then seed; sync_all; fi
-    ts_cut "${DBS[@]}"
+    if [[ "$MODE" == delay ]]; then rd_delay "$DELAY" "${DBS[@]}"; t0=$(date +%s); else ts_cut "${DBS[@]}"; fi
     if declare -F write_a >/dev/null; then write_a; fi
     if declare -F write_b >/dev/null; then write_b; fi
-    ts_heal "${DBS[@]}"
+    if [[ "$MODE" == delay ]]; then
+      took=$(( $(date +%s) - t0 ))
+      if (( took >= DELAY )); then
+        fail "the writes took ${took}s, not inside the ${DELAY}s delay: raise HARNESS_DELAY_SECONDS"
+      fi
+      rd_clear "${DBS[@]}"
+    else
+      ts_heal "${DBS[@]}"
+    fi
     ts_wait_replicating "${DBS[@]}"
     sync_all
     if declare -F after_heal >/dev/null; then after_heal; sync_all; fi
@@ -479,6 +505,7 @@ run_scenario() { # run_scenario <file>
   set -e
   if [[ "$rc" != 0 ]]; then
     fail "harness error: the scenario's steps exited $rc"
+    if [[ "$MODE" == delay ]]; then rd_clear "${DBS[@]}" 2>/dev/null || true; fi
     ts_heal "${DBS[@]}" 2>/dev/null || true
     ts_wait_replicating "${DBS[@]}" || true
     sync_all || true

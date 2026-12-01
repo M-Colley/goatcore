@@ -503,7 +503,7 @@ subscription's `sub_apply_delay` in `spock.subscription` and restarts its apply 
 Spock 5.0 sets the delay only at `sub_create`. `lib/test-replication-delay.sh` proves it in the
 partition harness job: a row written at either site is not at the other half-way through the
 delay and is there after it; the same key written at both sites inside the window is accepted at
-each; cleared, a row crosses at once. No scenario runs inside the delay yet.
+each; cleared, a row crosses at once. `HARNESS_MODE=delay` runs a scenario of §10 inside the delay instead of across a cut (`run.sh`): both subscriptions stay on, `write_a` and `write_b` run inside the window (a scenario whose writes take longer than the delay fails), and the delay is then cleared once every held change is applied, since restarting the apply worker while it holds a change back replays that transaction, which the apply discards as a duplicate. The partition harness job runs N1's and N3's scenarios this way.
 
 The **Verdict** column is designed: it is the verdict the path's class (§1) gives, or its §8 rule.
 It becomes measured when the path's scenario passes both across the cut and inside the delay,
@@ -511,9 +511,9 @@ and, for a one-site-only path, when its refusal scenario passes.
 
 | # | Class | Verdict (designed) | Across a cut | Inside the delay | Refused at the second site |
 |---|---|---|---|---|---|
-| N1 | 1 | every site | `netbird-c1-setup-key-both-sides`: built | not measured | n/a |
+| N1 | 1 | every site | `netbird-c1-setup-key-both-sides`: built | `netbird-c1-setup-key-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | N2 | 1 | every site | `cross-c3-offboard-at-a-reissue-at-b`: designed (pending) | not measured | n/a |
-| N3 | 3 | every site | `netbird-c3-key-revoke-at-a-use-at-b`: built | not measured | n/a |
+| N3 | 3 | every site | `netbird-c3-key-revoke-at-a-use-at-b`: built | `netbird-c3-key-revoke-at-a-use-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | N4 | 3 | every site | `netbird-c3-peer-delete-at-a-connect-at-b`: built | not measured | n/a |
 | N5 | X5 | every site, by the X5 rule | `cross-x5-revoke-at-a-mint-at-b`: designed (pending) | not measured | n/a |
 | N6 | X6 | every site, by the X6 rule | `netbird-x6-role-demote-at-a-login-at-b`: designed (pending) | not measured | n/a |
