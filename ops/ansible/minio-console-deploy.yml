@@ -38,6 +38,24 @@
   hosts: "{{ target | mandatory }}"
   become: true
   gather_facts: false
+  # `goatbuilder deploy minio-console` runs this play on every member group of
+  # a goatnet that lists it (ops/pins/fleet-pins.yaml). Two kinds of host end
+  # here, each with one line, before anything is written:
+  # - a joining site (goatnet_founder: false): the OAuth2 client is a write to
+  #   the identity service, which stays at the founding site (gate row I4);
+  # - a host that declares no MinIO (minio_enabled: false).
+  pre_tasks:
+    - name: minio-console | say why this host is left as it is
+      ansible.builtin.debug:
+        msg: >-
+          minio-console: {{ inventory_hostname }} is left as it is:
+          {{ 'it is at a joining site, and the sign-in client of the console is an identity write the founding site makes'
+             if not (goatnet_founder | default(true) | bool)
+             else 'it declares no MinIO (minio_enabled: false)' }}.
+      when: not (goatnet_founder | default(true) | bool) or not (minio_enabled | default(true) | bool)
+    - name: minio-console | end a host this play does not serve
+      ansible.builtin.meta: end_host
+      when: not (goatnet_founder | default(true) | bool) or not (minio_enabled | default(true) | bool)
   roles:
     - minio-oidc-client
 
@@ -45,5 +63,23 @@
   hosts: "{{ target | mandatory }}"
   become: true
   gather_facts: true
+  # `goatbuilder deploy minio-console` runs this play on every member group of
+  # a goatnet that lists it (ops/pins/fleet-pins.yaml). Two kinds of host end
+  # here, each with one line, before anything is written:
+  # - a joining site (goatnet_founder: false): the OAuth2 client is a write to
+  #   the identity service, which stays at the founding site (gate row I4);
+  # - a host that declares no MinIO (minio_enabled: false).
+  pre_tasks:
+    - name: minio-console | say why this host is left as it is
+      ansible.builtin.debug:
+        msg: >-
+          minio-console: {{ inventory_hostname }} is left as it is:
+          {{ 'it is at a joining site, and the sign-in client of the console is an identity write the founding site makes'
+             if not (goatnet_founder | default(true) | bool)
+             else 'it declares no MinIO (minio_enabled: false)' }}.
+      when: not (goatnet_founder | default(true) | bool) or not (minio_enabled | default(true) | bool)
+    - name: minio-console | end a host this play does not serve
+      ansible.builtin.meta: end_host
+      when: not (goatnet_founder | default(true) | bool) or not (minio_enabled | default(true) | bool)
   roles:
     - minio
