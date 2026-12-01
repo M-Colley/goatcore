@@ -215,6 +215,47 @@ fn unset_variable_refusal(phases: &[Phase], from: u32, to: u32, get: &dyn Fn(&st
     )
 }
 
+/// Where NetBird's client writes the SSH client configuration of the machine it
+/// runs on (NetBird's own fixed path, the same on every machine).
+pub(crate) const NETBIRD_SSH_CONFIG: &str = "/etc/ssh/ssh_config.d/99-netbird.conf";
+
+/// The command that turns that configuration off, NetBird's own switch.
+pub(crate) const NETBIRD_SSH_CONFIG_OFF: &str = "sudo netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true";
+
+/// Whether NetBird's SSH client configuration (`config`, the text of
+/// NETBIRD_SSH_CONFIG) makes this machine's ssh run `netbird ssh detect` before
+/// connecting to `node` (by its name, a name under it, or one of `addrs`). That
+/// detection opens a bare connection to the node's port 22 and closes it before
+/// logging in, on every ssh invocation; an OpenSSH 10 server (Debian 13, which a
+/// phone node's VM runs) penalises an address that makes enough of them, and
+/// the run's next login is dropped. False when it does not.
+pub(crate) fn netbird_ssh_detect_covers(config: &str, node: &str, addrs: &[&str]) -> bool {
+    config.lines().map(str::trim).filter(|l| l.starts_with("Match ") && l.contains("netbird ssh detect")).any(|l| {
+        let Some(rest) = l.strip_prefix("Match ").and_then(|r| r.trim_start().strip_prefix("host")) else { return false };
+        let rest = rest.trim_start();
+        let hosts = rest.strip_prefix('"').and_then(|r| r.split('"').next()).unwrap_or_else(|| rest.split_whitespace().next().unwrap_or(""));
+        hosts.split(',').map(str::trim).any(|h| h == node || h.strip_prefix(node).is_some_and(|r| r.starts_with('.')) || addrs.contains(&h))
+    })
+}
+
+/// The warning row for `node`, where this machine's NetBird client would make
+/// every ssh to it open a bare connection first (the file read as it is now).
+pub(crate) fn operator_ssh_warning(node: &str, addrs: &[&str]) -> Option<Check> {
+    let config = std::fs::read_to_string(NETBIRD_SSH_CONFIG).ok()?;
+    operator_ssh_warning_from(&config, node, addrs)
+}
+
+pub(crate) fn operator_ssh_warning_from(config: &str, node: &str, addrs: &[&str]) -> Option<Check> {
+    netbird_ssh_detect_covers(config, node, addrs).then(|| Check {
+        name: "operator-ssh".into(),
+        ok: true,
+        detail: format!(
+            "warning: {NETBIRD_SSH_CONFIG} makes every ssh from this machine to {node} first run `netbird ssh detect`, which opens a bare connection to its port 22 and closes it before logging in; an OpenSSH 10 server (Debian 13, a phone node's VM) blocks this machine's address after enough of them, and the run's next login is dropped. Turn NetBird's SSH client configuration off on this machine (the mesh is unchanged)"
+        ),
+        fix: Some(NETBIRD_SSH_CONFIG_OFF.into()),
+    })
+}
+
 fn row(name: &str, detail: String) -> Check {
     Check { name: name.into(), ok: true, detail, fix: None }
 }
@@ -1629,6 +1670,9 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
     }
     checks.extend(draw(&phases, o).into_iter().map(|l| row("graph", l)));
+    // This machine's NetBird client, where it would make every ssh to the node
+    // open a bare connection first: a warning, the run goes on.
+    checks.extend(operator_ssh_warning(o.node, &o.address.into_iter().collect::<Vec<_>>()));
     let mut exit = EXIT_OK;
     // Each executed step is a row in <state_dir>/join-node-<site>-<node>-timings.tsv,
     // with standup's columns, and the summary gets standup's timing line.
@@ -2178,6 +2222,25 @@ mod tests {
         let core = targets.require("core").unwrap();
         obs_site_facts(t.path(), core, &opts("zagros-b", "core", "zagros")).unwrap();
         obs_site_facts(t.path(), obs, &opts("zagros", "obs", "zagros")).unwrap();
+    }
+
+    /// NetBird's SSH client configuration on the operator machine makes every
+    /// ssh to a covered peer run `netbird ssh detect`, a bare connection to its
+    /// port 22; join-node and doctor --target warn, naming the file and the one
+    /// command, and go on.
+    #[test]
+    fn netbird_ssh_detect_on_the_operator_machine_is_a_warning_naming_the_fix() {
+        let conf = "# NetBird SSH client configuration\n# Generated automatically - do not edit manually\n\nMatch host \"100.64.77.58,mgmt-zagros-01.netbird.selfhosted,mgmt-zagros-01,100.64.59.217,beta-phone-1.netbird.selfhosted,beta-phone-1\" exec \"/usr/bin/netbird ssh detect %h %p\"\n    PreferredAuthentications password,publickey,keyboard-interactive\n    ProxyCommand /usr/bin/netbird ssh proxy %h %p\n";
+        assert!(netbird_ssh_detect_covers(conf, "beta-phone-1", &[]));
+        assert!(netbird_ssh_detect_covers(conf, "node-x", &["100.64.59.217"]), "by its address");
+        assert!(!netbird_ssh_detect_covers(conf, "beta-phone", &[]), "a name is matched whole");
+        assert!(!netbird_ssh_detect_covers(conf, "node-x", &["192.0.2.9"]));
+        assert!(!netbird_ssh_detect_covers("# NetBird SSH client configuration\n", "beta-phone-1", &[]), "no Match block: SSH config management is off");
+        assert!(!netbird_ssh_detect_covers("Match host \"beta-phone-1\" exec \"/bin/true\"\n", "beta-phone-1", &[]), "another Match exec is not NetBird's detection");
+        let w = operator_ssh_warning_from(conf, "beta-phone-1", &[]).expect("a warning");
+        assert!(w.ok && w.name == "operator-ssh" && w.detail.starts_with("warning: /etc/ssh/ssh_config.d/99-netbird.conf makes every ssh from this machine to beta-phone-1"), "{}", w.detail);
+        assert_eq!(w.fix.as_deref(), Some("sudo netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true"));
+        assert!(operator_ssh_warning_from("", "beta-phone-1", &[]).is_none());
     }
 
     /// A goatlite named after a goatnet the checkout already lists appends its

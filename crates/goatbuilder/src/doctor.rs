@@ -2326,6 +2326,9 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
         checks.push(ok("machines", format!("not checked: no machine in inventory group [{group}] yet")));
     }
     for m in &machines {
+        // This machine's NetBird client, where it would make every ssh to the
+        // machine open a bare connection first: a warning (joinnode.rs).
+        checks.extend(crate::joinnode::operator_ssh_warning(m, &[]));
         let name = format!("family {m}");
         checks.push(match targets.declared_family(repo, t, site, m) {
             Ok(None) => ok(&name, format!("not checked: {m} declares no platform_family (host_vars, its inventory line, or its group's vars)")),

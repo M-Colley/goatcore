@@ -55,6 +55,8 @@ private address changes between boots.
 | After enrolment | The node's mesh address, like every other node | Measured: the three-pass join and the fabric plays ran over the mesh |
 | On the mesh | Relayed connections, not direct ones | Measured: about 50 ms from the founder |
 
+**The operator machine turns NetBird's SSH client configuration off.** With it on (`/etc/ssh/ssh_config.d/99-netbird.conf`), every ssh from the operator machine to a peer first runs `netbird ssh detect`, a connection to the peer's port 22 that closes before logging in. The node's Debian 13 runs OpenSSH 10, whose per-source penalties then block the operator machine's address, and the join's next login is dropped ("Connection closed" at phase 14). The one command, on the operator machine, leaves the mesh unchanged: `sudo netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true`. `join-node` and `doctor --target` print a warning with that command while the file covers the node; the node keeps its own protection. Built; measured on the Debian stand-in: with it off, no such connection.
+
 A phone node therefore takes no public ingress. It registers no tunnel with the
 relays, has no public name, and serves nothing except on the mesh.
 
@@ -116,6 +118,7 @@ that removes it. Rows marked "every class" are not about phones.
 | 8 | Docker's apt repository was written for Ubuntu; the minimal Debian image has no `cron` | every Debian host | the repository follows the distribution (merged); every role that writes a crontab entry installs `cron` first (built) | H6 |
 | 9 | Postgres memory and several container limits could not be set for the host | every small host | variables with the present values as defaults (built) | H6 |
 | 10 | Debian's cloud image has no `dig`, which the mesh-coredns and lan-coredns smoke tests run: phase 13 stopped on "No such file or directory: b'dig'" (found by gate row J2's Debian stand-in in CI) | every Debian host | each role installs `bind9-dnsutils` before its smoke test, and `tests/test_roles_install_the_dig_they_run.py` holds every role that runs dig to it (built; measured: with dig on the stand-in, phases 13 to 15 passed) | H6 |
+| 11 | Phase 14 was dropped at once ("Connection closed"): OpenSSH 10 on the node's Debian 13 penalised the operator machine's address for connections that never log in. They came from NetBird's SSH client configuration on the operator machine (`/etc/ssh/ssh_config.d/99-netbird.conf`), which runs `netbird ssh detect`, a bare connection to port 22, before every ssh to a peer: about 420 in phase 13 (found by gate row J2's Debian stand-in) | every operator machine running NetBird | the operator machine turns that configuration off (`netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true`; "How it is reached" above, and the harness's laptop does); `join-node` and `doctor --target` warn while it covers the target; the node keeps its own protection (built; measured with it off: no such connection) | H6 |
 
 The target is one command, with the phone on a USB cable:
 

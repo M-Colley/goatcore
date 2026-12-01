@@ -10,7 +10,10 @@
 # 2. the goatnet's root for that client alone (mesh-enroll-host.yml's form);
 # 3. a single-use, one-hour setup key minted on the box (mgmt-host-bootstrap)
 #    with the founder's <GOATNET>-PLATFORM-ADMIN group, handed over in a 0600 file;
-# 4. netbird up against the founder's management, and wait for a connection.
+# 4. netbird up against the founder's management, and wait for a connection;
+# 5. NetBird's SSH client configuration off: it makes every ssh to a peer first
+#    open a bare connection to the peer's port 22 (`netbird ssh detect`), and an
+#    OpenSSH 10 server (a phone node's Debian 13 VM) then blocks this machine.
 set -euo pipefail
 NET="$1"; ZONE="$2"; VER="$3"
 # 1. The pinned NetBird client, from its release, checksum-verified (as roles/netbird-client-pin does without an apt source).
@@ -36,3 +39,9 @@ f=$(mktemp); chmod 600 "$f"; printf '%s' "$key" > "$f"; unset key
 sudo netbird up --management-url "https://netbird.$ZONE:443" --setup-key-file "$f" >/dev/null; rm -f "$f"
 for _ in $(seq 1 30); do sudo netbird status 2>/dev/null | grep -q '^Management: Connected' && break; sleep 2; done
 sudo netbird status | grep -E '^(Management|Signal|NetBird IP|Peers count)'
+# 5. NetBird's SSH client configuration off, NetBird's own switch; the mesh is unchanged.
+sudo netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true >/dev/null
+for _ in $(seq 1 30); do sudo netbird status 2>/dev/null | grep -q '^Management: Connected' && break; sleep 2; done
+if [ -e /etc/ssh/ssh_config.d/99-netbird.conf ] && grep -q 'netbird ssh detect' /etc/ssh/ssh_config.d/99-netbird.conf; then
+  echo "laptop-mesh-enrol: NetBird's SSH client configuration is still on" >&2; exit 1
+fi
