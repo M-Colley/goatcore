@@ -1,9 +1,6 @@
 # Inventory §10 scenarios registered but not run yet: <name>TAB<why>.
 # A name moves out of this file when its scenario file lands in this directory.
 portal-c1-schema-upload-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c1-access-request-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c1-grant-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c1-govern-nominate-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-slot-claim-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-vendor-edit-owner-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-collect-once-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
@@ -28,7 +25,6 @@ portal-x7-subject-edit-either-side	scenario not written yet; the portal registry
 portal-x8-first-multipub-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-x8-govern-reconcile-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-x9-runtime-write-vs-rekey	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-console-c1-invite-mint-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c1-reactivation-request-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c1-negative-pair-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c2-decide-off-owner-refused	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
