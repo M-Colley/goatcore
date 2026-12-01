@@ -51,6 +51,10 @@ type Invite struct {
 	// TTL for those); ArchivedAt is nil until the sweep moves the row.
 	RevokedAt  *int64 `db:"revoked_at"  json:"revoked_at,omitempty"`
 	ArchivedAt *int64 `db:"archived_at" json:"archived_at,omitempty"`
+	// OwnerSite is the Spock node name of the site that owns this invite: the
+	// site that minted it, or the hub after the backfill (owner.go). Empty on
+	// a single-site console and on a row no owner has been named for yet.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 	// Escalated is computed (not stored): true when the pre-bound tier is an
 	// escalated admin role, so lists/preview can flag it (ADR 1062 Amendment 1).
 	Escalated bool `db:"-" json:"escalated"`
@@ -182,14 +186,18 @@ func (s *Store) MintInvite(ctx context.Context, inv *Invite) (token string, err 
 		return "", fmt.Errorf("invite token: %w", err)
 	}
 	inv.TokenHash = hash
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO onboard_invites (id, created_at, sponsor, sponsor_name, env, token_hash, prebound_json, expires_at, status, consumed_at, proposal_id, note, candidate_email, sent_at, sent_via)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+	// With a site configured the invite is owned by this site (owner.go).
+	col, ph, args := s.ownerInsert([]any{
 		inv.ID, inv.CreatedAt, inv.Sponsor, inv.SponsorName, inv.Env, inv.TokenHash, inv.PreboundJSON, inv.ExpiresAt, inv.Status, inv.ConsumedAt, inv.ProposalID, inv.Note,
-		strings.TrimSpace(inv.CandidateEmail), inv.SentAt, inv.SentVia)
+		strings.TrimSpace(inv.CandidateEmail), inv.SentAt, inv.SentVia})
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO onboard_invites (id, created_at, sponsor, sponsor_name, env, token_hash, prebound_json, expires_at, status, consumed_at, proposal_id, note, candidate_email, sent_at, sent_via`+col+`)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15`+ph+`)`,
+		args...)
 	if err != nil {
 		return "", fmt.Errorf("insert invite: %w", err)
 	}
+	inv.OwnerSite = s.site.Site
 	return tok, nil
 }
 
@@ -401,7 +409,7 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 	if n == 0 {
 		return nil, ErrInviteConsumed
 	}
-	if err := createProposal(ctx, tx, p); err != nil {
+	if err := s.createProposal(ctx, tx, p); err != nil {
 		return nil, fmt.Errorf("store proposal: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -412,8 +420,16 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 
 // lazyExpire flips an 'invited' row whose TTL has passed to 'expired' in place,
 // so a stale link reads expired everywhere without a background sweep.
+//
+// With a site configured only the owner site stores the flip (owner.go). At
+// any other site the invite is returned as expired and the row is left alone,
+// so a read there does not write a row that site does not own.
 func (s *Store) lazyExpire(ctx context.Context, inv *Invite) {
 	if inv.Status != InviteInvited || inv.ExpiresAt == 0 || time.Now().Unix() < inv.ExpiresAt {
+		return
+	}
+	if !s.owns(inv.OwnerSite) {
+		inv.Status = InviteExpired
 		return
 	}
 	if _, err := s.db.ExecContext(ctx,
@@ -555,10 +571,12 @@ func (s *Store) ArchiveStaleInvites(ctx context.Context, after time.Duration) ([
 	if after <= 0 {
 		after = DefaultInviteArchiveAfter
 	}
+	// Only invites this site owns (owner.go): the sweep runs at every site,
+	// and each would otherwise archive its own copy of the same row.
+	owned, args := s.ownerFilter("owner_site", []any{InviteInvited, InviteExpired, InviteRevoked})
 	var invs []Invite
 	if err := s.db.SelectContext(ctx, &invs,
-		`SELECT * FROM onboard_invites WHERE status IN ($1, $2, $3)`,
-		InviteInvited, InviteExpired, InviteRevoked); err != nil {
+		`SELECT * FROM onboard_invites WHERE status IN ($1, $2, $3)`+owned, args...); err != nil {
 		return nil, fmt.Errorf("archive stale invites: list: %w", err)
 	}
 	now := time.Now()

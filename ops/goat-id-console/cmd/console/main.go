@@ -100,7 +100,10 @@ func run() error {
 	if err := requireDSN("ONBOARD_DB_DSN", cfg.OnboardDBDSN, "ONBOARD_DB_PATH"); err != nil {
 		return err
 	}
-	onboard, err := onboardstore.Open(cfg.OnboardDBDSN)
+	// With a site configured the store stamps new rows with it and limits
+	// runner claims and reapers to rows this site owns (design
+	// island-mode-multi-writer.md §3.1, class 2).
+	onboard, err := onboardstore.Open(cfg.OnboardDBDSN, onboardstore.WithSite(cfg.Site))
 	if err != nil {
 		return fmt.Errorf("onboard store: %w", err)
 	}

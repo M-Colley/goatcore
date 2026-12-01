@@ -25,6 +25,10 @@ CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
 CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
 CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
 CONSOLE_ENV="zagros"
+# Each site's console and runner know their site's Spock node name (site_a,
+# site_b: ../lib/two-site.sh) and the hub, site A (design §9.1 P5), so the
+# console's onboarding store is at schema version 2 with owner_site.
+CONSOLE_HUB="site_a"
 STORES_BUILT="$WORK/admin-stores.built"
 
 admin_stores_build() { # in the background while the sites come up; writes $STORES_BUILT on success
@@ -74,6 +78,7 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       -e ONBOARD_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_onboard sslmode=disable" \
       -e ORG_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_orgs sslmode=disable" \
       -e ONBOARD_OPERATOR_API_KEYS="onboard-runner:$CONSOLE_TOKEN" \
+      -e GOAT_SITE="site_$s" -e GOAT_HUB_SITE="$CONSOLE_HUB" \
       -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
       -e STEP_UP_ENFORCED=false \
       -e PERMISSIONS_YAML_PATH=/etc/goat-id-console/group-permissions.yml \
@@ -144,6 +149,7 @@ runner_cycle() { # runner_cycle <site>   one poll cycle of that site's runner, t
     -v "$RUNNER_BIN:/usr/local/bin/onboard-runner:ro" \
     -v "$HERE/mint-standin.sh:/usr/local/bin/mint-standin:ro" \
     -v "$root:/work" -e ONBOARD_API_TOKEN="$CONSOLE_TOKEN" \
+    -e GOAT_SITE="site_$1" -e GOAT_HUB_SITE="$CONSOLE_HUB" \
     --entrypoint /usr/local/bin/onboard-runner "$IMAGE" \
     --once --portal http://portal.invalid --onboard "http://$PFX-console-$1:8080" \
     --goat-bin /usr/local/bin/mint-standin --repo-root /work --runner-id "onboard-runner-site_$1" \

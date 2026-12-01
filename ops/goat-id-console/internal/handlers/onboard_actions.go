@@ -151,6 +151,8 @@ func (s *Server) apiClaimAction(w http.ResponseWriter, r *http.Request) {
 			onboardError(w, http.StatusNotFound, "not_found", "action not found")
 		case errors.Is(err, onboardstore.ErrActionNotQueued):
 			onboardError(w, http.StatusConflict, "not_queued", "action is not queued — already claimed or finished")
+		case errors.Is(err, onboardstore.ErrNotOwnerSite):
+			onboardError(w, http.StatusConflict, "not_owner", "another site owns this action; its runner claims it")
 		default:
 			onboardError(w, http.StatusInternalServerError, "claim_error", "could not claim action")
 		}

@@ -10,9 +10,11 @@
 # against its own console: it claims every approved proposal it sees and
 # mints for it at its own site.
 #
-# Fails today, as inventory C7 says: the claim is a status compare-and-set with
-# no owner_site filter, so each site's runner wins it on its own copy and
-# mints, and the shared person gets two setup keys and two identities.
+# Passes with the owner-filtered claim (design §3.1, class 2): the shared
+# proposal is owned by A, the site that admitted it, so only A's runner can
+# claim it. Without the filter the claim is a status compare-and-set that each
+# site's runner wins on its own copy, and the shared person gets two setup
+# keys and two identities (inventory C7).
 
 SHARED="c2-shared-$RUN"
 OWN_A="c2-own-a-$RUN"

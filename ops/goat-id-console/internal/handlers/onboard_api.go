@@ -515,6 +515,11 @@ func (s *Server) apiClaimProposal(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, onboardstore.ErrProposalNotApproved):
 			onboardError(w, http.StatusConflict, "not_approved",
 				"proposal is not in the approved state — already claimed, minted, or rejected")
+		case errors.Is(err, onboardstore.ErrNotOwnerSite):
+			// The site that owns the proposal claims it; a runner at any other
+			// site gets the 409 it already treats as a lost claim.
+			onboardError(w, http.StatusConflict, "not_owner",
+				"another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); its runner claims it")
 		case errors.Is(err, onboardstore.ErrNotFound):
 			onboardError(w, http.StatusNotFound, "not_found", "proposal not found")
 		default:
@@ -1381,4 +1386,13 @@ func (s *Server) apiRetryProposal(w http.ResponseWriter, r *http.Request) {
 		map[string]interface{}{"status": onboardstore.ProposalApproved, "proposal_id": id},
 		false, "ok", "")
 	onboardJSON(w, http.StatusOK, map[string]any{"id": id, "status": onboardstore.ProposalApproved})
+}
+
+// ownerLabel names a row's owner site in a refusal. A row with no owner yet is
+// the hub's until the backfill names it.
+func ownerLabel(owner string) string {
+	if owner == "" {
+		return "the hub, no owner recorded yet"
+	}
+	return owner
 }
