@@ -254,6 +254,23 @@
         # API playbooks verify against the same root (netbird_api_ca, default
         # auto). The daemon reads its roots when it starts, so it restarts when
         # either file changed.
+        # Where that is so and the root is not found (the host resolves no site_id or
+        # join_founder_site, or the site has no root yet), the client would be given
+        # nothing to verify management with and `netbird up` would time out. Refused
+        # before any key is minted (GB-460).
+        - name: mesh-enroll | the goatnet's root is found for a site whose management serves the goatnet's own certificates
+          ansible.builtin.fail:
+            msg: >-
+              GB-460: {{ inventory_hostname }}'s NetBird client must trust the goatnet's root
+              (its management serves the goatnet's own certificates), and no root was found at
+              {{ _me_ca_root }}: the host resolves {{ "no site_id or join_founder_site" if _me_ca_site == "" else "the site " ~ _me_ca_site ~ ", which has no root there" }}.
+              Declare site_id (or join_founder_site at a joining site) in the host's group_vars.
+              No setup key was minted.
+          when:
+            - (dashboard_cert_delivery_mode | default('file')) == 'file'
+            - (netbird_api_ca | default('auto')) != 'public'
+            - _me_ca_root is not exists
+
         - name: mesh-enroll | the NetBird client trusts the goatnet's root (its management serves the goatnet's own certificates)
           when:
             - (dashboard_cert_delivery_mode | default('file')) == 'file'

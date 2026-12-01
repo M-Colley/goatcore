@@ -1073,6 +1073,12 @@ fn declared_family(repo: &Path, t: &TargetType, site: &str, node: &str) -> Resul
     declared_var(repo, t, site, node, FAMILY_KEY, false)
 }
 
+/// The value `key` resolves to for the machine, read as [`resolves`] reads it,
+/// when it is a plain value (not templated, not empty).
+pub(crate) fn value_of(repo: &Path, t: &TargetType, site: &str, node: &str, key: &str) -> Result<Option<String>> {
+    Ok(declared_var(repo, t, site, node, key, false)?.map(|(v, _)| v.trim().to_string()).filter(|v| !v.is_empty()))
+}
+
 /// Whether a machine resolves `key` where Ansible reads it for that machine
 /// (its host_vars, its inventory lines, its group's vars, then all), a
 /// templated value counting as set. Unset, or set to an empty string, is not.

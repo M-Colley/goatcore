@@ -6626,3 +6626,19 @@ entries:
     exit: 1
     matches:
       - "GB-458: "
+  - code: GB-460
+    tool: goatbuilder
+    title: a machine whose class has its own group does not resolve the site facts its enrolment reads
+    what: "A machine of every class but core and phone sits in its class's own inventory group (<site>_breakglass_hosts, <site>_network_jump_hosts and the like), which is not the site's group, so it takes none of the facts the site's group carries. Its enrolment reads two of them for the machine itself: the NetBird client it enrols with (netbird_version: the host baseline's netbird-client-pin installs nothing without it, and enrolment then finds no client), and its site (site_id, or join_founder_site at a joining site), by which mesh-enroll-host.yml finds the goatnet's root that a LAN site's management is verified against (without it the client has no root and netbird up times out). join-node refuses a run that enrols the machine before any phase, naming each one it does not resolve; mesh-enroll-host.yml refuses before minting a key when the root is not found. Nothing was changed."
+    causes:
+      - "group_vars/<site>_<class>_hosts/ declares only the class's own values"
+      - "the site's facts are declared in group_vars/<site>_hosts only, which the class's group does not inherit"
+      - "the site has no root at ops/enrollment/ca/<site>/root-cert.pem yet"
+    fixes:
+      - "declare each named value in group_vars/<site>_<class>_hosts/vars.yml with the site's own values: netbird_version, and site_id (or join_founder_site at a joining site)"
+      - "a site whose management carries a public certificate declares netbird_api_ca: public, and needs no site value for the root"
+      - "then run join-node again"
+    read: docs/design/goatbuilder.md
+    exit: 2
+    matches:
+      - "GB-460: "

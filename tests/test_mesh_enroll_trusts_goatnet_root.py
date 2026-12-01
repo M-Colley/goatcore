@@ -115,8 +115,36 @@ class TrustsTheGoatnetRoot(unittest.TestCase):
             self.assertTrue(ok and root.endswith("/ca/zagros/root-cert.pem"), "a joining site's host trusts the founder's root")
             self.assertFalse(applies(when, d, site_id="zagros", dashboard_cert_delivery_mode="acme")[0], "an ACME site is left alone")
             self.assertFalse(applies(when, d, site_id="zagros", netbird_api_ca="public")[0], "netbird_api_ca public is left alone")
-            self.assertFalse(applies(when, d, site_id="other")[0], "no root in the checkout: nothing is installed")
-            self.assertFalse(applies(when, d)[0], "no site_id: nothing is installed, and nothing fails")
+            self.assertFalse(applies(when, d, site_id="other")[0], "no root in the checkout: nothing is installed (the refusal below stops the run)")
+            self.assertFalse(applies(when, d)[0], "no site_id: nothing is installed (the refusal below stops the run)")
+
+    def test_a_host_whose_root_is_not_found_is_refused_before_any_key(self):
+        # GB-460: before, a host that resolved no site (a class's own group, which
+        # takes none of the site's facts) skipped the trust step silently, and
+        # `netbird up` then timed out reaching management (measured at phase 10).
+        tasks = list(walk(enrol_play()["tasks"]))
+        names = [t.get("name") for t in tasks]
+        refuse = next(t for t in tasks if "ansible.builtin.fail" in t and "GB-460" in t["ansible.builtin.fail"]["msg"])
+        self.assertLess(names.index(refuse["name"]), names.index(MINT), "refused before a key is minted")
+        with tempfile.TemporaryDirectory() as d:
+            ca = os.path.join(d, "ops/enrollment/ca/zagros")
+            os.makedirs(ca)
+            open(os.path.join(ca, "root-cert.pem"), "w").close()
+            os.makedirs(os.path.join(d, "ops/ansible"))
+            fires, _ = applies(refuse["when"], d)
+            self.assertTrue(fires, "a LAN site's host that resolves no site is refused")
+            self.assertTrue(applies(refuse["when"], d, site_id="other")[0], "a site with no root is refused")
+            self.assertFalse(applies(refuse["when"], d, site_id="zagros")[0], "the root is found: not refused")
+            self.assertFalse(applies(refuse["when"], d, dashboard_cert_delivery_mode="acme")[0], "an ACME site needs no root")
+            self.assertFalse(applies(refuse["when"], d, netbird_api_ca="public")[0], "a public management certificate needs no root")
+            play = enrol_play()
+            pv = {"playbook_dir": os.path.join(d, "ops/ansible"), "inventory_hostname": "zagros-breakglass-1"}
+            pv["_me_ca_site"] = render(play["vars"]["_me_ca_site"], **pv)
+            pv["_me_ca_root"] = render(play["vars"]["_me_ca_root"], **pv)
+            msg = render(refuse["ansible.builtin.fail"]["msg"], **pv)
+            self.assertIn("GB-460: zagros-breakglass-1's NetBird client must trust the goatnet's root", msg)
+            self.assertIn("the host resolves no site_id or join_founder_site", msg)
+            self.assertIn("No setup key was minted", msg)
 
 
 if __name__ == "__main__":
