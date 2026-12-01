@@ -5303,7 +5303,7 @@ fn check_ttl_override(nb: &MfNetbird) -> anyhow::Result<()> {
         return Ok(());
     }
     let reason = nb.ttl_reason.as_deref().unwrap_or("").trim().to_string();
-    if reason.len() >= 12 {
+    if reason.len() >= MIN_TTL_REASON_LEN {
         eprintln!(
             "note: credential window widened to {requested}d (role default {default}d) — {reason}"
         );
@@ -5321,6 +5321,47 @@ fn check_ttl_override(nb: &MfNetbird) -> anyhow::Result<()> {
          docs/operations/setup-key-rotation.md.",
         role = nb.role
     );
+}
+
+/// The shortest `netbird.ttl_reason` that justifies a window longer than the
+/// role default. The console's restore applies the same length
+/// (`minTTLReasonLen` in `ops/goat-id-console/internal/onboardstore/proposals.go`).
+const MIN_TTL_REASON_LEN: usize = 12;
+
+/// The lifetime, in days, of a key minted by `--reissue-device-key` or
+/// `--reissue-handset-key`.
+///
+/// A reissue replaces a key that expired or ran out of uses for a person who is
+/// already onboarded. Their manifest is the one written when they were approved,
+/// and a manifest approved before the peer default fell from 90 days to 7 still
+/// asks for 90 with no reason. `check_ttl_override` refuses that combination, so
+/// every reissue for such a person failed, and those are the people whose keys
+/// expire first.
+///
+/// This applies the rule the console's restore applies (`dropUnjustifiedTTL`,
+/// ADR 1136): an unjustified window longer than the role default falls back to
+/// the default. That only ever shortens the key. A justified longer window, a
+/// shorter one, or none at all is minted as before.
+fn reissue_ttl_days(nb: &MfNetbird) -> u64 {
+    let default = role_ttl_days(&nb.role);
+    let Some(requested) = nb.ttl_days else {
+        return default;
+    };
+    if requested > default {
+        let reason = nb.ttl_reason.as_deref().unwrap_or("").trim();
+        if reason.len() < MIN_TTL_REASON_LEN {
+            eprintln!(
+                "note: netbird.ttl_days is {requested} with no ttl_reason; the reissued key takes \
+                 the {default}-day default for role `{}`",
+                nb.role
+            );
+            return default;
+        }
+        eprintln!(
+            "note: credential window widened to {requested}d (role default {default}d): {reason}"
+        );
+    }
+    requested
 }
 
 /// The result of the native NetBird mesh-enrollment leg (P2.2): the minted
@@ -6055,8 +6096,7 @@ async fn reissue_handset_key_native(
     let tag = manifest.org.short_tag.trim().to_string();
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let key_name = peername::mint(handle, &tag, envname, &date);
-    check_ttl_override(nb)?;
-    let ttl_days = nb.ttl_days.unwrap_or_else(|| role_ttl_days(&nb.role));
+    let ttl_days = reissue_ttl_days(nb);
 
     let token = std::env::var(cfg.token_env_var).unwrap_or_default();
     if token.trim().is_empty() && !dry_run {
@@ -6239,7 +6279,6 @@ async fn reissue_device_key_native(
         if !m.netbird.enabled {
             anyhow::bail!("`{handle}` has netbird.enabled: false — no mesh key to reissue");
         }
-        check_ttl_override(&m.netbird)?;
     }
     let token = std::env::var(cfg.token_env_var).unwrap_or_default();
     if token.trim().is_empty() {
@@ -6273,7 +6312,7 @@ async fn reissue_device_key_native(
                 tag.clone(),
                 peername::mint(handle, &tag, envname, &date),
                 ids,
-                nb.ttl_days.unwrap_or_else(|| role_ttl_days(&nb.role)),
+                reissue_ttl_days(nb),
                 nb.usage_limit.unwrap_or(DEFAULT_SETUP_KEY_USAGE_LIMIT).max(1),
                 format!("manifest {}", path.display()),
             )
@@ -13584,6 +13623,64 @@ ory_ssh_user = "operator"
         // An omitted ttl_days takes the default and is never questioned.
         let silent = MfNetbird { role: "peer".into(), ..Default::default() };
         assert!(check_ttl_override(&silent).is_ok());
+    }
+
+    // A reissue replaces an expired or used-up key for someone already
+    // onboarded. A manifest approved before the peer default fell to 7 days
+    // still asks for 90 with no reason, and the mint check refuses that, so
+    // the reissue must fall back to the default instead of failing. It may
+    // only ever shorten the window, never widen it.
+    #[test]
+    fn reissue_drops_an_unjustified_window_to_the_role_default() {
+        let legacy = MfNetbird {
+            role: "peer".into(),
+            ttl_days: Some(90),
+            ..Default::default()
+        };
+        assert!(check_ttl_override(&legacy).is_err(), "the mint still refuses it");
+        assert_eq!(reissue_ttl_days(&legacy), 7);
+
+        let hollow = MfNetbird {
+            role: "peer".into(),
+            ttl_days: Some(90),
+            ttl_reason: Some("n/a".into()),
+            ..Default::default()
+        };
+        assert_eq!(reissue_ttl_days(&hollow), 7, "a non-answer is no reason");
+
+        let operator = MfNetbird {
+            role: "operator".into(),
+            ttl_days: Some(90),
+            ..Default::default()
+        };
+        assert_eq!(
+            reissue_ttl_days(&operator),
+            30,
+            "each role falls back to its own default"
+        );
+    }
+
+    #[test]
+    fn reissue_keeps_a_justified_shorter_or_omitted_window() {
+        let justified = MfNetbird {
+            role: "peer".into(),
+            ttl_days: Some(90),
+            ttl_reason: Some("issued ahead of the Rota movement; enrolled on arrival".into()),
+            ..Default::default()
+        };
+        assert_eq!(reissue_ttl_days(&justified), 90);
+
+        for days in [1_u64, 7] {
+            let tight = MfNetbird {
+                role: "peer".into(),
+                ttl_days: Some(days),
+                ..Default::default()
+            };
+            assert_eq!(reissue_ttl_days(&tight), days, "{days}d is kept as asked");
+        }
+
+        let silent = MfNetbird { role: "peer".into(), ..Default::default() };
+        assert_eq!(reissue_ttl_days(&silent), 7);
     }
 
     // #1587: a failed run revokes exactly the keys it minted — never one it did

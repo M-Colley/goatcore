@@ -76,6 +76,16 @@ a bigger number and nothing would ask. The requirement is one sentence, which is
 the whole point: the person widening the window is the person who knows why, and
 the reason belongs next to the number rather than in somebody's memory.
 
+**A reissue does not refuse; it shortens.** `--reissue-device-key` and
+`--reissue-handset-key` replace a key that expired or ran out for a person who
+is already onboarded, so they read the manifest written when that person was
+approved. A manifest approved before the peer default fell to 7 days still asks
+for 90 with no `ttl_reason`. For that manifest a reissue mints the role default
+instead and prints a note saying so. This is the same rule the console applies
+when it restores an archived person (ADR 1136). It only ever shortens the
+window: a justified longer window, a shorter one, or no `ttl_days` at all is
+minted as asked.
+
 Keys are identified by a compound `(site, role, sequence)` name like
 `vega-admin-000012` so an operator can tell at a glance what a key is for
 and which instance it is.

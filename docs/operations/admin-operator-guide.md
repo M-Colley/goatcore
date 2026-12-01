@@ -123,7 +123,9 @@ identity. That's it.
   or **Reissue device key** on the person's onboarding panel in the console.
   The old key is revoked, a new one is minted with N uses, and an audit record
   names you, the person and the key. `--reissue-handset-key` does the same for
-  a phone. Never mint one with `curl` against the NetBird API: that leaves no
+  a phone. The new key takes the role's default lifetime unless the manifest
+  gives a `netbird.ttl_reason` for a longer one
+  ([setup-key-rotation.md](setup-key-rotation.md)). Never mint one with `curl` against the NetBird API: that leaves no
   record of who asked or who the key is for.
 - **Audit:** `goat audit ops` (one-shot) — who did what, decrypted to your `age` key.
 
