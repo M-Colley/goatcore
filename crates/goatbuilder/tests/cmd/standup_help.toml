@@ -126,6 +126,11 @@ Options:
           
           [env: GOATBUILDER_TIMEOUT=]
 
+      --bundle <DIR>
+          A site bundle (goatbuilder bundle): its images are loaded on the hosts before the
+          pre-pull, which then fetches only what the bundle lacked and names each one. Refused
+          before phase 1 when it is not this run's (GB-458)
+
       --check
           Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder
           assay <site>` runs it on its own. Every other goatnet runs it always

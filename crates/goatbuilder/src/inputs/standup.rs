@@ -643,7 +643,7 @@ mod tests {
                 obs_only: false,
                 dry_run: true,
                 parallel: false,
-                graph: crate::standup::GraphView::Main, check: true,
+                graph: crate::standup::GraphView::Main, bundle: None, check: true,
             };
             let inputs = site_inputs(repo, &s, &o, &env);
             let mut missing = Vec::new();
@@ -686,7 +686,7 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, check: false,
+            graph: crate::standup::GraphView::Main, bundle: None, check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -714,7 +714,7 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, check: false,
+            graph: crate::standup::GraphView::Main, bundle: None, check: false,
         };
         let env = |_: &str| None;
         for pre in [
@@ -746,7 +746,7 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, check: false,
+            graph: crate::standup::GraphView::Main, bundle: None, check: false,
         };
         let env = |k: &str| (k == "ZAGROS_B_PG_PASS").then(|| "correct-horse".to_string());
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -791,7 +791,7 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, check: false,
+            graph: crate::standup::GraphView::Main, bundle: None, check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(&repo, &s, &o, &env);

@@ -93,6 +93,9 @@ pub struct Options<'a> {
     pub parallel: bool,
     /// The view of the run's graph drawn before its first step.
     pub graph: crate::standup::GraphView,
+    /// A site bundle (`goatbuilder bundle`): its images are loaded on the node
+    /// before phase 13's plays, which then fetch only what the bundle lacked.
+    pub bundle: Option<&'a std::path::Path>,
     /// Who accepts the risk of a listed service whose rollout is not cleanly
     /// reversible (ADR 1211): its deploy takes it, and its ledger row records it.
     pub ack: &'a str,
@@ -1193,6 +1196,13 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // Standup's acceptance line: the site's end-state model first, so a row
     // whose services the site declares absent reads N/A, not FAIL (ADR 1206).
     ev.push(p(15, "GATE", "done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence)", crate::assay::phase13(repo, site, &crate::settings::state_dir_abs(repo)).phase_line()));
+    // --bundle: the site bundle's images loaded on the node first in phase 13,
+    // through the stand-up's pre-pull play, so its plays pull only what the
+    // bundle lacked (docs/design/site-bundle.md, build order step 5).
+    if let Some(b) = o.bundle {
+        let at = ev.iter().position(|x| x.n == 13).unwrap_or(ev.len());
+        ev.insert(at, p(13, "A", "the site bundle's images loaded on the node, then every pinned image it lacks pulled", format!("cd '{r}/ops/ansible' && {pre} {inv_after} standup-image-pull.yml -e target={group} -e standup_bundle={} -l {node}", sh_word(&b.display().to_string()))));
+    }
     Ok(ev)
 }
 
@@ -1289,6 +1299,9 @@ fn obs_site_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result<(
 }
 
 pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
+    if let Some(b) = o.bundle {
+        crate::bundle::check_for(b, o.env, o.site)?;
+    }
     declared(repo, o)?;
     execute(repo, o)
 }
@@ -1840,7 +1853,7 @@ mod tests {
     }
 
     fn opts<'a>(site: &'a str, class: &'a str, env: &'a str) -> Options<'a> {
-        Options { ack: "", env, site, node: "node-x", class, address: None, pass_var: None, via: "mesh", from: 0, to: 99, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main }
+        Options { ack: "", env, site, node: "node-x", class, address: None, pass_var: None, via: "mesh", from: 0, to: 99, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main, bundle: None }
     }
 
     /// Phases 3 and 7 run before the node enrols, so they pass the config
@@ -2487,7 +2500,7 @@ mod tests {
         let mut ran = 0;
         for (class, vias) in [("core", &["mesh", "door"][..]), ("obs", &["mesh", "door"]), ("phone", &["usb"])] {
             for via in vias.iter().copied() {
-                let o = Options { ack: "", env: "zagros", site: "zagros-b", node: "node-x", class, address: (via != "usb").then_some("192.0.2.30"), pass_var: None, via, from: 1, to: 15, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main };
+                let o = Options { ack: "", env: "zagros", site: "zagros-b", node: "node-x", class, address: (via != "usb").then_some("192.0.2.30"), pass_var: None, via, from: 1, to: 15, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main, bundle: None };
                 for ph in plan(&repo, &o).unwrap().into_iter().filter(|p| p.kind != "MANUAL") {
                     let out = Command::new("bash")
                         .args(["-c", &ph.cmd])

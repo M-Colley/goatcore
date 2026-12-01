@@ -6612,3 +6612,17 @@ entries:
     exit: 1
     matches:
       - "GB-455: "
+  - code: GB-458
+    tool: goatbuilder
+    title: the --bundle given is not this run's site bundle
+    what: "standup --bundle and join-node --bundle load a site bundle's images on the hosts before the images are pulled. The directory given is not a bundle for this run: its manifest.json cannot be read or is not a site bundle's, it was built for another goatnet or site, or it holds no image layout. The run was refused before phase 1, and nothing was changed."
+    causes:
+      - "the path names another directory, or a bundle that is still being written"
+      - "the bundle was built for another goatnet or site"
+    fixes:
+      - "build this site's bundle: goatbuilder bundle <env> --site <site>, then pass its directory to --bundle"
+      - "run without --bundle: the hosts pull every image, as before"
+    read: docs/design/site-bundle.md
+    exit: 1
+    matches:
+      - "GB-458: "

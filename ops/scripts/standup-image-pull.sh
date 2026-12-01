@@ -31,7 +31,7 @@ for img in "$@"; do
   ( case "$img" in
       *@sha256:*) if docker image inspect "$img" >/dev/null 2>&1; then : > "$out/ok.$i"; : > "$out/had.$i"; exit 0; fi ;;
     esac
-    if msg="$(docker pull -q "$img" 2>&1)"; then : > "$out/ok.$i"
+    if msg="$(docker pull -q "$img" 2>&1)"; then : > "$out/ok.$i"; printf '%s\n' "$img" > "$out/pulled.$i"
     else printf 'could not pull %s: %s\n' "$img" "$(printf '%s\n' "$msg" | grep -v '^[[:space:]]*$' | tail -n 1)" > "$out/fail.$i"; fi ) &
   i=$((i+1))
 done
@@ -39,6 +39,8 @@ wait
 ok=$(find "$out" -name 'ok.*' | wc -l | tr -d ' ')
 failed=$(find "$out" -name 'fail.*' | wc -l | tr -d ' ')
 had=$(find "$out" -name 'had.*' | wc -l | tr -d ' ')
+# Each image fetched over the network, by name: with a site bundle, what it lacked.
+for f in "$out"/pulled.*; do [ -e "$f" ] && echo "pulled $(cat "$f")"; done
 echo "standup-image-pull: $ok of $# image(s) present after $(( $(date +%s) - t0 ))s, at most $n at a time ($had already on the host by digest, not pulled)"
 if [ "$failed" -gt 0 ]; then
   cat "$out"/fail.*

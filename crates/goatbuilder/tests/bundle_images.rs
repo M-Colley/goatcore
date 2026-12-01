@@ -140,3 +140,44 @@ fn a_copy_that_changes_a_digest_is_refused() {
     assert!(out.contains("does not hold the pinned digest"), "{out}");
     assert!(!t.path().join("out/manifest.json").exists());
 }
+
+/// The bundle names each image in its layout by its pin, so a host's
+/// `docker load` registers it under the digest the pre-pull looks for.
+#[test]
+fn the_layout_names_each_image_by_its_pin() {
+    let t = lite_checkout();
+    let refs = pinned(t.path());
+    let bin = fake_crane(t.path(), false);
+    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    assert_eq!(rc, 0, "{out}");
+    let idx: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join("out/images/index.json")).unwrap()).unwrap();
+    let names: Vec<&str> = idx["manifests"].as_array().unwrap().iter().map(|m| m["annotations"]["io.containerd.image.name"].as_str().unwrap()).collect();
+    for r in &refs {
+        let (name, digest) = r.rsplit_once('@').unwrap();
+        let repo = name.rsplit_once(':').filter(|(_, t)| !t.contains('/')).map(|(n, _)| n).unwrap_or(name);
+        assert!(names.contains(&format!("{repo}@{digest}").as_str()), "{r}: {names:?}");
+    }
+}
+
+/// standup --bundle and join-node --bundle refuse, before phase 1, a bundle
+/// that is not this run's (GB-458).
+#[test]
+fn a_bundle_for_another_run_is_refused_before_phase_1() {
+    let t = lite_checkout();
+    let bin = fake_crane(t.path(), false);
+    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    assert_eq!(rc, 0, "{out}");
+    let m = t.path().join("out/manifest.json");
+    let text = std::fs::read_to_string(&m).unwrap();
+    std::fs::write(&m, text.replace("\"site\": \"pasture\"", "\"site\": \"meadow\"")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
+        .args(["standup", "-C"])
+        .arg(t.path())
+        .args(["pasture", "--site", "pasture", "--dry-run", "--bundle"])
+        .arg(t.path().join("out"))
+        .env("HOME", t.path().join("home"))
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(!o.status.success() && text.contains("GB-458") && text.contains("built for pasture/meadow"), "{text}");
+}

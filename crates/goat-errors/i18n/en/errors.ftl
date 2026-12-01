@@ -1849,3 +1849,7 @@ gb-455-title = goatbuilder bundle cannot copy the site's images by digest withou
 gb-455-what = goatbuilder bundle copies every image the site's pins name into one OCI image layout, each by its pinned digest, with crane, so the digest in the bundle is the digest the pin names. crane is not on PATH, so nothing was written.
 gb-455-cause-1 = crane (go-containerregistry) is not installed on this machine
 gb-455-cause-2 = crane is installed outside the PATH this command runs with
+gb-458-title = the --bundle given is not this run's site bundle
+gb-458-what = standup --bundle and join-node --bundle load a site bundle's images on the hosts before the images are pulled. The directory given is not a bundle for this run: its manifest.json cannot be read or is not a site bundle's, it was built for another goatnet or site, or it holds no image layout. The run was refused before phase 1, and nothing was changed.
+gb-458-cause-1 = the path names another directory, or a bundle that is still being written
+gb-458-cause-2 = the bundle was built for another goatnet or site

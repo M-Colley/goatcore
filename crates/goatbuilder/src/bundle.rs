@@ -85,6 +85,25 @@ fn layout_digests(dir: &Path) -> Vec<String> {
     v["manifests"].as_array().map(|a| a.iter().filter_map(|m| m["digest"].as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
+/// Name each manifest of the layout's index.json by its pin, `<repo>@<digest>`,
+/// in the annotation the containerd image store reads on `docker load`.
+fn name_images(dir: &Path, refs: &[String]) -> std::io::Result<()> {
+    let path = dir.join("index.json");
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) else { return Ok(()) };
+    if let Some(ms) = v["manifests"].as_array_mut() {
+        for m in ms {
+            let Some(d) = m["digest"].as_str().map(String::from) else { continue };
+            if let Some(r) = refs.iter().find(|r| r.ends_with(&format!("@{d}"))) {
+                let (name, _) = r.rsplit_once('@').unwrap_or((r.as_str(), ""));
+                let name = name.rsplit_once(':').filter(|(_, t)| !t.contains('/')).map(|(n, _)| n).unwrap_or(name);
+                m["annotations"]["io.containerd.image.name"] = serde_json::json!(format!("{name}@{d}"));
+            }
+        }
+    }
+    std::fs::write(&path, serde_json::to_string(&v).unwrap_or(text))
+}
+
 pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     let out: PathBuf = o.out.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(crate::settings::state_dir_abs(repo)).join(format!("site-bundle-{}-{}-{}", o.env, o.site, o.arch)));
     let refs = images(repo, o.site)?;
@@ -118,6 +137,10 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
             return Ok(Report::new("bundle", checks, EXIT_REFUSED));
         }
     }
+    // Each image named in the layout by its pin (io.containerd.image.name), so
+    // a host's `docker load` registers it under the pinned digest the pre-pull
+    // looks for, and pulls none of them again.
+    name_images(&out.join("images"), &refs).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", out.join("images/index.json").display())))?;
     // Every pinned digest is in the layout, or the bundle is not written.
     let held = layout_digests(&out.join("images"));
     let missing: Vec<&String> = refs.iter().filter(|r| r.rsplit_once('@').is_none_or(|(_, d)| !held.iter().any(|h| h == d))).collect();
@@ -148,4 +171,23 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     let mut r = Report::new("bundle", checks, EXIT_REFUSED);
     r.exit = EXIT_OK;
     Ok(r)
+}
+
+/// A run's `--bundle DIR` is this run's site bundle, or the run is refused before
+/// phase 1 (GB-458): its manifest is read, it is a site bundle, and it is for
+/// this goatnet and site.
+pub(crate) fn check_for(dir: &Path, env: &str, site: &str) -> Result<()> {
+    let refuse = |why: String| -> anyhow::Error { goat_errors::coded("GB-458", format!("GB-458: --bundle {}: {why}. Nothing was changed.", dir.display())).into() };
+    let text = std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| refuse(format!("its manifest.json cannot be read ({e})")))?;
+    let m: serde_json::Value = serde_json::from_str(&text).map_err(|_| refuse("its manifest.json is not JSON".into()))?;
+    if m["schema"] != "goatbuilder.site-bundle/v1" {
+        return Err(refuse("it is not a site bundle (manifest schema goatbuilder.site-bundle/v1)".into()));
+    }
+    if m["env"] != env || m["site"] != site {
+        return Err(refuse(format!("it was built for {}/{}, and this run is {env}/{site}", m["env"].as_str().unwrap_or("?"), m["site"].as_str().unwrap_or("?"))));
+    }
+    if !dir.join("images/index.json").is_file() {
+        return Err(refuse("it holds no image layout (images/index.json)".into()));
+    }
+    Ok(())
 }

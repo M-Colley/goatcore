@@ -471,6 +471,12 @@ pub enum Cmd {
         /// detailed (every step, and which run together; --dry-run's default).
         #[arg(long, value_enum)]
         graph: Option<standup::GraphView>,
+        /// A site bundle (goatbuilder bundle): its images are loaded on the
+        /// hosts before the pre-pull, which then fetches only what the bundle
+        /// lacked and names each one. Refused before phase 1 when it is not this
+        /// run's (GB-458).
+        #[arg(long, value_name = "DIR")]
+        bundle: Option<PathBuf>,
         /// Run the acceptance phase (13) on a goatlite, where it is off by
         /// default; `goatbuilder assay <site>` runs it on its own. Every other
         /// goatnet runs it always.
@@ -539,6 +545,11 @@ pub enum Cmd {
         /// machine's replication set (13) one machine at a time.
         #[arg(long = "and", value_name = "NODE=ADDRESS", conflicts_with_all = ["reseed", "slots"])]
         and: Vec<String>,
+        /// A site bundle (goatbuilder bundle): its images are loaded on the
+        /// node first in phase 13, whose plays then pull only what the bundle
+        /// lacked. Refused before phase 1 when it is not this run's (GB-458).
+        #[arg(long, value_name = "DIR")]
+        bundle: Option<PathBuf>,
         /// The env var holding the node's first-login password (default <SITE>_NODE_PASS).
         #[arg(long)]
         pass_var: Option<String>,
@@ -1983,7 +1994,7 @@ fn main() {
             Some(dir) => verbs::Fixture::open(dir).and_then(|f| inspect::adopt_mock(&f, env, cli.yes)),
             None => inspect::adopt(&repo, env, cli.yes),
         },
-        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, check, .. } => match &cli.mock {
+        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, bundle, check, .. } => match &cli.mock {
             // The site is derived when --site is left out (one box, ADR 1213), and a
             // rehearsal still honours --dry-run, --from and --to.
             Some(dir) => verbs::Fixture::open(dir).and_then(|mut f| {
@@ -2000,7 +2011,7 @@ fn main() {
                     }
                     let max_speed = *parallel || *mode == Some(standup::RunMode::MaxSpeed);
                     let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
-                    standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: max_speed, graph, check: *check })
+                    standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: max_speed, graph, bundle: bundle.as_deref(), check: *check })
                 }
                 }
             }),
@@ -2010,11 +2021,11 @@ fn main() {
             None if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
                 Err(goat_errors::coded("GB-008", "teardown is a mutation: pass --yes without a terminal (C10)").into())
             }
-            None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, graph: standup::GraphView::Main, check: false }, *services),
+            None => standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: false, graph: standup::GraphView::Main, bundle: None, check: false }, *services),
         },
-        Cmd::JoinNode { env, site, node, class, address, and, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
+        Cmd::JoinNode { env, site, node, class, address, and, bundle, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
             let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
-            let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph };
+            let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph, bundle: bundle.as_deref() };
             if !peer.is_empty() && !*slots && !*reseed {
                 Err(goat_errors::coded("GB-247", "--peer names a site whose side of the slots --slots or --reseed reads; give it with one of them").into())
             } else if accept.is_some() && !*reseed {
