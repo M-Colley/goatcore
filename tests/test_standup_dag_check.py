@@ -100,6 +100,47 @@ class Check(unittest.TestCase):
             by["portal"]["needs"] = ["acl-gate", "si-gate", "inputs-after"]
         self.refused(changed(f), "portal is a phase-12 wave step and needs inputs-after")
 
+    def test_two_writers_of_one_thing_that_could_share_a_wave(self):
+        def f(by, _):
+            by["account-baseline"]["needs"] = ["acl"]
+        self.refused(changed(f), "si-mint and account-baseline both write netbird:site and could run in one wave")
+
+    def test_the_netbird_account_writers_run_one_wave_after_another(self):
+        steps = [s for s in graph() if s.get("phase") == 12 and not s.get("leg") and not s.get("serial")]
+        needs = {s["id"]: s.get("needs") or [] for s in steps}
+        wave = {}
+
+        def w(i):
+            if i not in wave:
+                wave[i] = 1 + max((w(n) for n in needs[i] if n in needs), default=0)
+            return wave[i]
+
+        writers = [s["id"] for s in steps if "netbird:site" in (s.get("writes") or [])]
+        self.assertEqual(writers, ["acl", "founder-enrol", "infra-peers", "si-mint", "account-baseline"])
+        self.assertEqual([w(i) for i in writers], sorted(set(w(i) for i in writers)), {i: w(i) for i in writers})
+
+    def test_a_step_beside_a_restart_is_refused(self):
+        def f(by, _):
+            by["account-baseline"]["needs"] = ["acl", "si-mint"]
+        self.refused(changed(f), "account-baseline restarts netbird-management and shares wave 5 with si-gate: it must run alone")
+
+    def test_the_management_restart_runs_alone_between_the_gate_and_the_portal(self):
+        steps = [s for s in graph() if s.get("phase") == 12 and not s.get("leg") and not s.get("serial")]
+        needs = {s["id"]: s.get("needs") or [] for s in steps}
+        wave = {}
+
+        def w(i):
+            if i not in wave:
+                wave[i] = 1 + max((w(n) for n in needs[i] if n in needs), default=0)
+            return wave[i]
+
+        for i in needs:
+            w(i)
+        b = wave["account-baseline"]
+        self.assertEqual([i for i in needs if wave[i] == b], ["account-baseline"])
+        self.assertLess(wave["si-gate"], b)
+        self.assertLess(b, wave["portal"])
+
     def test_the_shell_reads_only_phase_12s_wave_steps(self):
         out = subprocess.run(["python3", str(TOOL), "--shell"], capture_output=True, text=True, check=True).stdout
         self.assertIn("DAG_N=16\n", out)

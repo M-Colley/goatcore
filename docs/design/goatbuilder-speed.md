@@ -112,12 +112,27 @@ step the run skips counts as met.
 
 | Wave | Steps |
 |---|---|
-| 1 | ACL groups |
-| 2 | ACL policies, service-identity mint, account baseline |
-| 3 | ACL enforce, service-identity gate, mesh DNS |
-| 4 | ACL gate |
-| 5 | portal |
-| 6 | pub/sub mirror, intake, runner, grant-keyd, synthetic publishers |
+| 1 | declared ACL, dead-man watcher, acceptance probe identity |
+| 2 | enrolment of the site's own hosts, ACL gate |
+| 3 | INFRA peers |
+| 4 | service-identity mint |
+| 5 | service-identity gate |
+| 6 | account baseline, alone |
+| 7 | portal, mesh DNS |
+| 8 | pub/sub mirror, intake, runner, grant-keyd, synthetic publishers |
+
+The steps that write the site's NetBird account (the declared ACL, the
+enrolment, the INFRA peers, the service-identity mint and the account
+baseline) each declare `writes: [netbird:site]` and run one wave after another,
+in the plan's order; `standup-dag.py --check` refuses two of them the waves
+could run together.
+
+The account baseline reloads NetBird management
+(`ops/ansible/goat-netbird-account-init.yml`), and a call to the management API
+during the reload fails. It declares `restarts: [netbird-management]` and runs
+alone in its wave, after the service-identity gate and before the portal;
+`standup-dag.py --check` refuses a step that restarts a service sharing its wave
+with any other step.
 
 The dry run prints each step's `needs:` in both avenues, and the standup parity
 gate compares them. Under `--mode sequential` the run is serial as before. Under `--mode max-speed`,

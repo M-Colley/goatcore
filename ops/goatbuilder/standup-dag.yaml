@@ -313,16 +313,19 @@ steps:
     phase: 12
     label: "declared NetBird ACL"
     needs: []
+    writes: [netbird:site]
     why: "the declared ACL first (ADR 1185): groups, then policies, then enforce, one play run in that order"
   - id: founder-enrol
     phase: 12
     label: "enrol the site's own hosts on its mesh"
     needs: [acl]
+    writes: [netbird:site]
     why: "mints a setup key in the same NetBird account the ACL step writes; serialised after it"
   - id: infra-peers
     phase: 12
     label: "the site's own hosts' peers in its INFRA group"
     needs: [acl, founder-enrol]
+    writes: [netbird:site]
     why: "the INFRA group is made by the ACL step, and a LAN site's hosts have a peer only once enrolled"
   - id: acl-gate
     phase: 12
@@ -332,8 +335,9 @@ steps:
   - id: si-mint
     phase: 12
     label: "mint the NetBird service identities"
-    needs: [acl]
-    why: "the mint writes service users into the same NetBird account the ACL step writes; serialised after it"
+    needs: [acl, infra-peers]
+    writes: [netbird:site]
+    why: "the mint writes service users and their tokens into the same NetBird account the ACL step, the enrolment and the INFRA membership write; serialised after them, as the plan runs them"
   - id: si-gate
     phase: 12
     label: "every required NetBird service identity"
@@ -342,8 +346,10 @@ steps:
   - id: account-baseline
     phase: 12
     label: "netbird account baseline"
-    needs: [acl]
-    why: "writes the mesh-DNS nameserver group into the same account; serialised after the declared ACL"
+    needs: [acl, si-gate]
+    writes: [netbird:site]
+    restarts: [netbird-management]
+    why: "writes the mesh-DNS nameserver group into the same NetBird account the steps before it write, then reloads NetBird management (goat-netbird-account-init.yml); a call to the management API during the reload fails, so it runs alone in its wave, after the identity gate, as the plan runs it"
   - id: mesh-dns
     phase: 12
     label: "mesh CoreDNS"
@@ -352,8 +358,8 @@ steps:
   - id: portal
     phase: 12
     label: "portal (registry"
-    needs: [acl-gate, si-gate]
-    why: "\"every later phase that crosses the mesh depends on [the declared ACL]\"; every consumer role \"refuses to deploy without its token\""
+    needs: [acl-gate, si-gate, account-baseline]
+    why: "\"every later phase that crosses the mesh depends on [the declared ACL]\"; every consumer role \"refuses to deploy without its token\"; after the account baseline's reload of NetBird management, as the plan runs it"
   - id: pubsub-mirror
     phase: 12
     label: "pubsub-state Repl mirror"
