@@ -66,6 +66,16 @@ class ThenObs(unittest.TestCase):
                      'netbird_version: "$NB_VERSION"', "luks_passphrase_envvar: ${JUP}_OBS_LUKS_PASS"):
             self.assertIn(line, vars_block)
 
+    def test_the_obs_group_declares_the_storage_tier_of_a_machine_without_the_nvme(self):
+        # The obs-host role requires the NVMe mount at /opt/docker-data on its nvme
+        # tier; the lab's machine has one disk, so it declares the emmc tier with the
+        # size ceiling that tier requires and a data root off /opt/docker-data.
+        body = self.obs_block()
+        vars_block = body[body.index("obs_scrape_targets:"):body.index("\nEOF", body.index("obs_scrape_targets:"))]
+        for line in ("obs_storage_tier: emmc", 'prometheus_retention_size: "4GB"', 'obs_data_root: "/var/lib/goat-observability"',
+                     "obs_rule_files_exclude: [mesh-liveness.yml]"):
+            self.assertIn(line, vars_block)
+
     def test_the_record_names_the_declaration(self):
         self.assertIn("the obs class at $JSITE in goatbuilder.yaml", self.obs_block())
 
