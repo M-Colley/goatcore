@@ -122,6 +122,14 @@ per-site database (`portal_local`, `console_local`) outside every repset.
 The hub is the one site whose word is final ([ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md));
 each mechanism below makes another site refuse what did not come from it.
 
+The hub's authority does not extend to deciding another site's records. A record of class
+2, such as an onboarding proposal or an operator-key request, is decided only at its owner
+site. The hub acts on another site's record only by taking over its ownership (the
+ownership handover of ADR 1205), after which it is the owner and decides; it never decides
+the record in place while another site owns it. A record with no owner (written before the
+site was set) is the hub's. Designed. The id console's owner-only decisions are in review;
+the handover for these records is not built.
+
 | Mechanism | Where | Scope | Status |
 |---|---|---|---|
 | Directives accepted only from the hub's replication origin; `sever_site`, `restore_site`, owner-site precedence, identity ownership (D1 to D7) | `goat_hub_directives` (`ops/postgres/spock/hub-authority/netbird.sql`), role `spock-hub-directives` | In 1.0 | built; proven by the harness; applied by no play until PR #596 |
