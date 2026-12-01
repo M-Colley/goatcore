@@ -241,7 +241,7 @@ A site from nothing to verified: the standup's phases in the doctrine's order wi
 | `--skip-obs` | Build no observability host even when the site declares one |  |
 | `--obs-only` | Run only the observability legs, in the foreground |  |
 | `--dry-run` | Print every phase and command; run nothing |  |
-| `--mode <MODE>` | How the steps run: sequential, one step at a time (the default until the founder VM harness passes three runs in a row in max-speed), or max-speed, everything the graph allows side by side: the observability legs and the image pull beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml) |  |
+| `--mode <MODE>` | How the steps run: max-speed (the default), everything the graph allows side by side: the observability legs and the image pull beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml); or sequential, one step at a time |  |
 | `--parallel` | Kept for one release: --mode max-speed |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (one node per phase, the legs and their joins; a run's default) or detailed (every step, and which run together; --dry-run's default) |  |
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the hosts before the pre-pull, which then fetches only what the bundle lacked and names each one. Refused before phase 1 when it is not this run's (GB-458) |  |

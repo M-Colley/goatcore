@@ -456,11 +456,10 @@ pub enum Cmd {
         /// Print every phase and command; run nothing.
         #[arg(long)]
         dry_run: bool,
-        /// How the steps run: sequential, one step at a time (the default
-        /// until the founder VM harness passes three runs in a row in
-        /// max-speed), or max-speed, everything the graph allows side by side:
-        /// the observability legs and the image pull beside the phases, phase
-        /// 12 in waves (ops/goatbuilder/standup-dag.yaml).
+        /// How the steps run: max-speed (the default), everything the graph
+        /// allows side by side: the observability legs and the image pull
+        /// beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml);
+        /// or sequential, one step at a time.
         #[arg(long, value_enum)]
         mode: Option<standup::RunMode>,
         /// Kept for one release: --mode max-speed.
@@ -2009,7 +2008,7 @@ fn main() {
                     if *parallel {
                         eprintln!("goatbuilder: --parallel is --mode max-speed, and is kept for one release; use --mode max-speed");
                     }
-                    let max_speed = *parallel || *mode == Some(standup::RunMode::MaxSpeed);
+                    let max_speed = *parallel || *mode != Some(standup::RunMode::Sequential);
                     let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
                     standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: max_speed, graph, bundle: bundle.as_deref(), check: *check })
                 }

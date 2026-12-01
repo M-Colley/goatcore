@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b).; `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step). Not built: the drawing in the scripts avenue, the graph as one structured `--progress json` event (the drawing is rows named `graph`), the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, several machines in one `join-node` run, and `teardown` |
+| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step). Not built: the drawing in the scripts avenue, the graph as one structured `--progress json` event (the drawing is rows named `graph`), the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, several machines in one `join-node` run, and `teardown` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -111,13 +111,16 @@ the graph is.
   scheduler starts a step when the rule above allows it. Nothing else bounds
   the number of concurrent steps. Each concurrent step writes its own log,
   `<state dir>/standup-<site>-<id>.log`, as phase 12's waves do now.
-- **Default: sequential**, until the founder VM harness (`ops/e2e/vm/founder.sh`)
-  passes three runs in a row in maximum-speed mode. Sequential runs the legs and
-  the image pull in line, so a default run is slower until then; this is a stated,
-  short-lived step. Right after the modes land, the loop of founder passes runs
-  three maximum-speed passes, each holding the build lock, with base and head
-  timings read from the timings file. Then a one-line change makes maximum speed
-  the default and names those three runs. Sequential stays one flag away.
+- **Default: maximum speed**, for `standup` in both avenues. **Built.** It
+  became the default once the founder VM harness passed three runs in a row in
+  maximum-speed mode, on 2026-12-01: `ops/e2e/vm/founder.sh --mode max-speed
+  --phase-11-self --joiner-site beta`, each run passing every check, the
+  founder's stand-up, its phase 12 in eight waves, the joining site's node
+  through phase 15 and `doctor --target`. Those runs carried the change that
+  keeps the account baseline, which reloads NetBird management, alone in its
+  wave. Sequential stays one flag away (`--mode sequential`). `join-node` keeps
+  sequential as its default: its graph is a chain, so both modes run the same
+  order.
 - `join-node` gets its own file, `ops/goatbuilder/join-node-dag.yaml`, with the
   same schema. It starts as a chain, every phase needing the one before, so
   both modes give today's order. Each edge that is later removed carries its
@@ -294,7 +297,7 @@ Each step is one revertible pull request, with a test that fails without it:
    #1563, which converts to graph nodes in step 2.
 5. `join-node` and `teardown` modes: the chain file, then the reversed walk.
 6. The change of default, once three founder VM runs in a row pass in maximum
-   speed.
+   speed. Built for `standup`.
 
 ## Not built
 

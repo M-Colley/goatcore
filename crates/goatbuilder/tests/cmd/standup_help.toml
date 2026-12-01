@@ -85,10 +85,9 @@ Options:
           Print every phase and command; run nothing
 
       --mode <MODE>
-          How the steps run: sequential, one step at a time (the default until the founder VM
-          harness passes three runs in a row in max-speed), or max-speed, everything the graph
-          allows side by side: the observability legs and the image pull beside the phases, phase 12
-          in waves (ops/goatbuilder/standup-dag.yaml)
+          How the steps run: max-speed (the default), everything the graph allows side by side: the
+          observability legs and the image pull beside the phases, phase 12 in waves
+          (ops/goatbuilder/standup-dag.yaml); or sequential, one step at a time
 
           Possible values:
           - sequential: One step at a time, the observability legs and the image pull included

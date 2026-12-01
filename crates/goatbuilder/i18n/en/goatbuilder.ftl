@@ -176,7 +176,7 @@ tutor-l10-title = Tutorial 1: build a new goatnet's first site
 tutor-l10-text =
     This lesson builds a whole goatnet in a practice copy. The example goatnet is `zagros`. Its first site, `alpha`, has two core machines, one monitoring machine and one rescue machine.
 
-    The goatbuilder `standup` command sets up every machine in a fixed order and checks every record. On real machines it first draws its graph; `--mode sequential` (the default) runs one step at a time, easiest to follow, and `--mode max-speed` runs side by side what the graph allows. Its last line says the site is done. On real machines, that line also shows how long it took.
+    The goatbuilder `standup` command sets up every machine in a fixed order and checks every record. On real machines it first draws its graph; `--mode max-speed` (the default) runs side by side what the graph allows, and `--mode sequential` runs one step at a time, easiest to follow. Its last line says the site is done. On real machines, that line also shows how long it took.
 
     On real machines, `standup` first prints where it keeps its log, then one line when each step starts and one when it ends, with its time. You choose how much more it shows:
     - `-q` shows only failures. Pick it in a script.

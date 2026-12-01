@@ -18,8 +18,8 @@
 # Alertmanager + Grafana, plus Forgejo — the pub/sub state-of-record primary) is
 # part of THIS path, not a prod-only extra: when the site declares one and it is
 # identified + prepped (see "The obs leg" below) the driver builds it in
-# PARALLEL with the core host under --mode max-speed (in line under --mode
-# sequential, the default for now). A SECOND HOST SITE joining an
+# PARALLEL with the core host under --mode max-speed, the default (in line
+# under --mode sequential). A SECOND HOST SITE joining an
 # existing goatnet (goatnet_founder:false, ADR 1084) IS part of this path: when
 # the site's group_vars declare it a joiner the driver runs the three-pass Spock
 # join (pass 1 bootstrap without Spock, pass 2 seed-from-peer, pass 3 bootstrap)
@@ -145,7 +145,7 @@ while [ $# -gt 0 ]; do case "$1" in
   --to)   TO="$2"; shift 2 ;;
   --skip-obs) SKIP_OBS=1; shift ;;
   --obs-only) OBS_ONLY=1; shift ;;
-  --mode) MODE="${2:-}"; shift 2 ;;   # sequential (the default) | max-speed (docs/design/goatbuilder-run-graph.md)
+  --mode) MODE="${2:-}"; shift 2 ;;   # max-speed (the default) | sequential (docs/design/goatbuilder-run-graph.md)
   --parallel) PARALLEL=1; shift ;;   # kept for one release: --mode max-speed
   --bundle) BUNDLE="${2:-}"; shift 2 ;;   # a site bundle (goatbuilder bundle): its images loaded before the pull
   --check) CHECK=1; shift ;;         # a goatlite runs phase 13 (acceptance) only when asked
@@ -189,6 +189,7 @@ fi
 if [ "$PARALLEL" = 1 ] && [ "$MODE" != max-speed ]; then
   echo "goat-standup: --parallel is --mode max-speed, and is kept for one release; use --mode max-speed" >&2
 fi
+[ -n "$MODE" ] || PARALLEL=1   # max-speed is the default; --mode sequential runs one step at a time
 
 # Phases are 1..14, whole numbers. A lettered id (6b, 7b, 12m, ...) is from the
 # numbering previously : refuse it and name the phase it became.

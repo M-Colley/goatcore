@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ops/scripts/goat-standup.sh takes the run's mode (docs/design/goatbuilder-run-graph.md):
---mode sequential (the default) or --mode max-speed, with --parallel kept for one
+--mode max-speed (the default) or --mode sequential, with --parallel kept for one
 release as --mode max-speed. A mode it does not know, and --parallel with --mode
 sequential, are refused before anything is read."""
 import subprocess
@@ -24,6 +24,14 @@ class ModeArgs(unittest.TestCase):
         r = run("--mode", "sequential", "--parallel")
         self.assertEqual(r.returncode, 1)
         self.assertIn("--parallel is --mode max-speed; it cannot be given with --mode sequential", r.stdout)
+
+    def test_max_speed_is_the_default(self):
+        # No --mode runs as --mode max-speed: PARALLEL is set after the
+        # refusals and the --parallel note, so neither changes meaning.
+        text = SCRIPT.read_text()
+        note = text.index("is kept for one release; use --mode max-speed")
+        default = text.index('[ -n "$MODE" ] || PARALLEL=1')
+        self.assertLess(note, default)
 
     def test_the_script_joins_legs_where_they_start_unless_max_speed(self):
         text = SCRIPT.read_text()
