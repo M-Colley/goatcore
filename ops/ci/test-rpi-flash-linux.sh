@@ -138,7 +138,7 @@ CHECK_MNT="$WORK/check"
 mkdir -p "$CHECK_MNT"
 $SUDO mount -o ro "${DISK}1" "$CHECK_MNT"
 for f in user-data network-config 02-clone-to-nvme.sh 03-prepare-encryption.sh \
-         03b-headless-dropbear-unlock.sh 04-enroll-yubikey.sh 05-enable-fips.sh \
+         03b-headless-dropbear-unlock.sh 04-bind-tang.sh 04-enroll-yubikey.sh 05-enable-fips.sh \
          encrypt-rootfs.sh encrypt-rootfs-unlock.sh \
          helper-scripts/encrypt-rootfs.sh helper-scripts/encrypt-rootfs-unlock.sh; do
     if [ -f "$CHECK_MNT/$f" ] && cmp -s "$CHECK_MNT/$f" "$RPI/$(case "$f" in

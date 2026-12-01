@@ -74,6 +74,8 @@ enum Proof {
     Rows(&'static [&'static str]),
     /// The unlock row holds, with the YubiKey among its ways in.
     Yubikey,
+    /// The unlock and primitives rows hold, with a Tang binding among the ways in.
+    Tang,
     /// Every row of the model's end state holds.
     All,
 }
@@ -89,6 +91,7 @@ impl Proof {
             Proof::Headless => "the initramfs the board boots runs dropbear".into(),
             Proof::Rows(r) => format!("the machine's {} rows hold", r.join(" and ")),
             Proof::Yubikey => "the unlock row holds with the YubiKey's keyscript, its tools in the initramfs and a second keyslot; whether the YubiKey unlocked a boot is not read: the person's reboot shows it".into(),
+            Proof::Tang => "the unlock row holds with a Clevis binding to Tang and clevis in the initramfs, and the primitives row with its keyslot converted to PBKDF2; whether Tang unlocked a boot is not read: the reboot shows it".into(),
             Proof::All => "every row of the model's end state holds (doctor --target --live's small-computer rows)".into(),
         }
     }
@@ -121,6 +124,8 @@ pub enum Unlock {
     Yubikey,
     /// The passphrase alone, typed at boot.
     Passphrase,
+    /// A Tang server on the site's network (04-bind-tang.sh): the Pi unlocks unattended while it reaches the server, and the passphrase is kept for recovery.
+    Tang,
 }
 
 pub struct Options<'a> {
@@ -187,6 +192,17 @@ fn steps(o: &Options) -> Vec<Step> {
             directions: "the YubiKey is plugged into the Pi; touch it when it blinks",
             reboot: Some("reboot the Pi and touch the YubiKey when it blinks: it unlocks without the passphrase"),
             proof: Proof::Yubikey,
+        });
+    }
+    if o.unlock == Unlock::Tang {
+        s.push(Step {
+            number: "04",
+            name: "tang",
+            place: Place::Person,
+            script: Some("04-bind-tang.sh"),
+            directions: "on the Pi: sudo TANG_URL=http://<the site's Tang server> TANG_THP=<its key thumbprint, read on the server> bash /boot/firmware/04-bind-tang.sh, and type the passphrase when it asks (its values are this site's, so goatbuilder prints the command and does not run it)",
+            reboot: Some("reboot the Pi on the network that reaches the Tang server: it unlocks without the passphrase"),
+            proof: Proof::Tang,
         });
     }
     s.push(Step { number: "05", name: "fips", place: Place::Machine, script: Some("05-enable-fips.sh"), directions: "", reboot: Some("reboot the Pi and unlock it"), proof: Proof::Rows(&["fips", "ssh"]) });
@@ -331,6 +347,12 @@ fn of_rows(model: &str, d: &small_computer::Delivers, f: &Value, want: &[&str]) 
     }
 }
 
+/// Whether the unlock row names the Clevis Tang binding among its ways in: its
+/// detail is the ways in, joined by ", ", before any "; " note.
+fn tang_is_a_way_in(rows: &[small_computer::Row]) -> bool {
+    rows.iter().find(|r| r.name == "unlock").is_some_and(|r| r.detail.split("; ").next().unwrap_or_default().split(", ").any(|w| w == "tang"))
+}
+
 /// The golden image, held to its pin: its path, or the verdict that it is not.
 fn pinned(repo: &Path, o: &Options, g: &Golden) -> std::result::Result<PathBuf, Verdict> {
     let Some(p) = image_path(repo, o, g) else {
@@ -432,6 +454,13 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                     Verdict::Holds(h) => Verdict::Fails(format!("the YubiKey is not one of the ways in: {h}")),
                     v => v,
                 },
+                Proof::Tang => match of_rows(model, d, &f, &["unlock", "primitives"]) {
+                    // The unlock row's ways in, each one whole: "tang" is the Clevis Tang
+                    // binding (small_computer::unlock_paths), not a word inside another way.
+                    Verdict::Holds(h) if tang_is_a_way_in(&rows(model, d, &f)) => Verdict::Holds(h),
+                    Verdict::Holds(h) => Verdict::Fails(format!("Tang is not one of the ways in: {h}")),
+                    v => v,
+                },
                 Proof::All => of_rows(model, d, &f, &[]),
                 Proof::Image | Proof::Card => unreachable!(),
             }
@@ -500,8 +529,10 @@ fn the_command(o: &Options, step: &str, check: bool) -> String {
     if let Some(i) = o.image {
         c.push_str(&format!(" --image {}", quoted(&i.display().to_string())));
     }
-    if o.unlock == Unlock::Passphrase {
-        c.push_str(" --unlock passphrase");
+    match o.unlock {
+        Unlock::Passphrase => c.push_str(" --unlock passphrase"),
+        Unlock::Tang => c.push_str(" --unlock tang"),
+        Unlock::Yubikey => {}
     }
     if o.headless {
         c.push_str(" --headless");
@@ -711,7 +742,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
 fn copies(step: &Step) -> Vec<(&'static str, &'static str)> {
     match (step.place, step.name, step.script) {
         (Place::Machine, _, Some(s)) => vec![(s, s)],
-        (_, "headless-unlock", Some(s)) => vec![(s, s)],
+        (_, "headless-unlock" | "tang", Some(s)) => vec![(s, s)],
         // The initramfs runs these from the boot partition: the top-level copy
         // at the console, helper-scripts/ over SSH (01-flash.sh puts both).
         (_, "encrypt", _) => vec![
@@ -737,6 +768,16 @@ mod tests {
     }
 
     #[test]
+    fn the_tang_proof_reads_the_way_in_whole() {
+        let row = |detail: &str| vec![small_computer::Row { name: "unlock", ok: true, detail: detail.into() }];
+        assert!(tang_is_a_way_in(&row("console-passphrase, tang")));
+        assert!(tang_is_a_way_in(&row("tang; 2 keyslots")));
+        assert!(!tang_is_a_way_in(&row("keyscript tang, console-passphrase")));
+        assert!(!tang_is_a_way_in(&row("key file tang")));
+        assert!(!tang_is_a_way_in(&row("console-passphrase; tang")));
+    }
+
+    #[test]
     fn the_rpi5_steps_are_the_builders_and_each_one_has_its_script() {
         let names: Vec<&str> = steps(&opts(None)).iter().map(|s| s.name).collect();
         assert_eq!(names, ["prerequisites", "flash", "verify-image", "boot", "clone", "prepare-encryption", "encrypt", "yubikey", "fips", "verify-box"]);
@@ -748,6 +789,18 @@ mod tests {
                 assert!(repo().join(BUILDER).join(script).is_file(), "{script}");
             }
         }
+        // --unlock tang: the Tang binding is step 04, a person's (its URL and
+        // thumbprint are the site's), copied to the card and proven by the rows.
+        let o = Options { unlock: Unlock::Tang, ..opts(None) };
+        let all = steps(&o);
+        let names: Vec<&str> = all.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["prerequisites", "flash", "verify-image", "boot", "clone", "prepare-encryption", "encrypt", "tang", "fips", "verify-box"]);
+        let tang = all.iter().find(|s| s.name == "tang").unwrap();
+        assert!(tang.number == "04" && tang.place == Place::Person && matches!(tang.proof, Proof::Tang), "{tang:?}");
+        assert!(repo().join(BUILDER).join(tang.script.unwrap()).is_file());
+        assert_eq!(copies(tang), vec![("04-bind-tang.sh", "04-bind-tang.sh")]);
+        assert!(tang.directions.contains("TANG_THP=<its key thumbprint, read on the server>"), "{}", tang.directions);
+        assert!(the_command(&o, "tang", false).contains(" --unlock tang"));
     }
 
     #[test]

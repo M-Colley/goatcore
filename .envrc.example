@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1116 variables, 149 of them secret-bearing by name.
+# 1119 variables, 150 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -26,7 +26,7 @@
 #
 # Every line here is credential material. Blast radius and rotation cost p
 # er class: docs/design/credential-inventory.md.
-# 149 variables.
+# 150 variables.
 # ==========================================================================
 
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
@@ -281,6 +281,9 @@ export LOGSHIP_S3_ACCESS_KEY_ID=""  # SECRET
 # ops/ansible/roles/goat-logship/tasks/deploy.yml, ops/ansible/roles/goat-logship/templates/env.j2
 export LOGSHIP_S3_SECRET_ACCESS_KEY=""  # SECRET
 
+# ops/rpi-base-image/04-bind-tang.sh
+export LUKS_KEY_FILE=""  # SECRET
+
 # ops/ci/check-membership-reconcile.py
 export MEMBERSHIP_UNUSED_KEY_DAYS=""  # SECRET
 
@@ -481,7 +484,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 967 variables.
+# 969 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -2833,7 +2836,7 @@ export ROLE_MAP=""
 # ops/ci/test-rpi-flash-linux.sh
 export ROOT_DISK=""
 
-# ops/rpi-base-image/04-enroll-yubikey.sh
+# ops/rpi-base-image/04-bind-tang.sh, ops/rpi-base-image/04-enroll-yubikey.sh
 export ROOT_PART=""
 
 # ops/observability/wide-events/spike/run-spike.sh
@@ -3081,6 +3084,12 @@ export T2_BASE_URL=""
 
 # ops/bootstrap/pull-image.sh
 export T3_BASE_URL=""
+
+# ops/rpi-base-image/04-bind-tang.sh
+export TANG_THP=""
+
+# ops/rpi-base-image/04-bind-tang.sh
+export TANG_URL=""
 
 # ops/mgmt-host-bootstrap/Dockerfile, ops/postgres/spock/Dockerfile
 export TARGETARCH=""

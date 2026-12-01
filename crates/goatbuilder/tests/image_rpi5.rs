@@ -273,7 +273,7 @@ mformat -i img@@1048576 -T 32768 -v system-boot ::
 head -c 2000000 /dev/urandom | dd of=img bs=512 seek=34816 conv=notrunc status=none
 xz -k -c img > img.xz; cp img sd.img; mmd -i sd.img@@1048576 ::/helper-scripts
 for p in "cloud-init-configs/user-data user-data" "cloud-init-configs/network-config network-config" "02-clone-to-nvme.sh 02-clone-to-nvme.sh" \
-  "03-prepare-encryption.sh 03-prepare-encryption.sh" "03b-headless-dropbear-unlock.sh 03b-headless-dropbear-unlock.sh" "04-enroll-yubikey.sh 04-enroll-yubikey.sh" \
+  "03-prepare-encryption.sh 03-prepare-encryption.sh" "03b-headless-dropbear-unlock.sh 03b-headless-dropbear-unlock.sh" "04-enroll-yubikey.sh 04-enroll-yubikey.sh" "04-bind-tang.sh 04-bind-tang.sh" \
   "05-enable-fips.sh 05-enable-fips.sh" "helper-scripts/encrypt-rootfs.sh encrypt-rootfs.sh" "helper-scripts/encrypt-rootfs-unlock.sh encrypt-rootfs-unlock.sh"; do
   set -- $p; if [ -f "$b/$1" ]; then mcopy -o -i sd.img@@1048576 "$b/$1" "::/$2"; fi
 done

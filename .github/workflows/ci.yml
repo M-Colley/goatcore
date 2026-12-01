@@ -66,7 +66,7 @@ jobs:
               echo "$is_doc  $f"
               [ "$is_doc" = no ] && code=true
               case "$f" in
-                ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
+                ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
               esac
             done <<< "$files"
           fi
@@ -253,7 +253,7 @@ jobs:
       - name: Pi flash scripts lint clean
         if: needs.changes.outputs.rpi == 'true'
         run: |
-          shellcheck ops/rpi-base-image/00-prerequisites.sh ops/rpi-base-image/01-flash.sh ops/ci/test-rpi-flash-linux.sh
+          shellcheck ops/rpi-base-image/00-prerequisites.sh ops/rpi-base-image/01-flash.sh ops/rpi-base-image/04-bind-tang.sh ops/ci/test-rpi-flash-linux.sh ops/ci/test-rpi-tang-linux.sh
           shellcheck -S warning ops/rpi-base-image/*.sh ops/rpi-base-image/helper-scripts/*.sh
       # A scsi_debug RAM disk stands in for the SD card; the runner's own disks
       # are only ever passed to --dry-run, which must refuse them.
@@ -265,6 +265,18 @@ jobs:
             timeout 180 sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" || true
           fi
           bash ops/ci/test-rpi-flash-linux.sh
+      # A loop device over a scratch file is the root's LUKS2 partition, and tangd on
+      # a local port is the site's Tang server: the Tang step binds, converts its
+      # keyslot to PBKDF2, refuses another key's thumbprint, and opens nothing once
+      # the server is gone.
+      - name: Pi Tang step binds a LUKS2 device to a local Tang server
+        if: needs.changes.outputs.rpi == 'true'
+        timeout-minutes: 5
+        run: |
+          timeout 180 sudo apt-get install -y -q clevis clevis-luks tang jose socat
+          # The package starts its own tangd on port 80; the test runs its own.
+          sudo systemctl disable --now tangd.socket 2>/dev/null || true
+          bash ops/ci/test-rpi-tang-linux.sh
 
   # The repository's pytest run, apart from python-and-ansible: it was 22 to 23
   # of that job's minutes, and the job reached its 30-minute cap on slower

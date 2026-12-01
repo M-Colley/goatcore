@@ -241,7 +241,7 @@ class BootCopyList(FlashTestCase):
         names = sorted(str(p.relative_to(boot)) for p in boot.rglob("*") if p.is_file())
         expected = [
             "02-clone-to-nvme.sh", "03-prepare-encryption.sh", "03b-headless-dropbear-unlock.sh",
-            "04-enroll-yubikey.sh", "05-enable-fips.sh", "encrypt-rootfs-unlock.sh", "encrypt-rootfs.sh",
+            "04-bind-tang.sh", "04-enroll-yubikey.sh", "05-enable-fips.sh", "encrypt-rootfs-unlock.sh", "encrypt-rootfs.sh",
             "helper-scripts/encrypt-rootfs-unlock.sh", "helper-scripts/encrypt-rootfs.sh",
             "network-config", "user-data",
         ]

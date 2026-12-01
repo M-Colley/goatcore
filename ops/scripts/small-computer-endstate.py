@@ -21,6 +21,7 @@ SMALL_COMPUTER_ROOT is read in place of / for files (not for commands), and
 SMALL_COMPUTER_PATH replaces the fixed PATH the commands are found on. The
 commands get no other variable of the caller's.
 """
+import base64
 import glob
 import json
 import os
@@ -138,10 +139,32 @@ def luks(device):
     return out
 
 
+def token(t):
+    """A token by its type, and a Clevis token by its pin too (`clevis.pin` in
+    its JWE's protected header, base64url): never its server's address or keys."""
+    out = {"type": t.get("type")}
+    if t.get("type") == "clevis":
+        # The keyslots it opens (numbers only): a token that opens none is no way in.
+        slots = t.get("keyslots")
+        if isinstance(slots, list):
+            out["keyslots"] = [str(s) for s in slots if re.fullmatch(r"[0-9]{1,2}", str(s))]
+        try:
+            prot = t["jwe"]["protected"]
+            if not isinstance(prot, str) or len(prot) > 65536:
+                return out
+            head = json.loads(base64.urlsafe_b64decode(prot + "=" * (-len(prot) % 4)))
+            pin = head["clevis"]["pin"]
+            if isinstance(pin, str) and re.fullmatch(r"[a-z0-9]{1,16}", pin):
+                out["pin"] = pin
+        except (KeyError, TypeError, ValueError, RecursionError):
+            pass
+    return out
+
+
 def header(meta):
     """The header's shape and primitives: salts, digests and tokens' contents
-    are not printed. A token is named by its type alone (a Clevis token holds
-    its server's address)."""
+    are not printed. A token is named by its type, and a Clevis token by its pin
+    too (it holds its server's address, which is not printed)."""
     def strip(v):
         if isinstance(v, dict):
             return {k: strip(x) for k, x in v.items() if k not in ("salt", "digest")}
@@ -150,7 +173,7 @@ def header(meta):
         "keyslots": strip(meta.get("keyslots", {})),
         "segments": strip(meta.get("segments", {})),
         "digests": {k: {"type": d.get("type"), "hash": d.get("hash")} for k, d in meta.get("digests", {}).items()},
-        "tokens": {k: {"type": t.get("type")} for k, t in meta.get("tokens", {}).items()},
+        "tokens": {k: token(t) for k, t in meta.get("tokens", {}).items()},
         "requirements": meta.get("config", {}).get("requirements", {}),
     }
 

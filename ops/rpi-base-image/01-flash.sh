@@ -74,6 +74,7 @@ cloud-init-configs/user-data user-data
 03-prepare-encryption.sh 03-prepare-encryption.sh
 03b-headless-dropbear-unlock.sh 03b-headless-dropbear-unlock.sh
 04-enroll-yubikey.sh 04-enroll-yubikey.sh
+04-bind-tang.sh 04-bind-tang.sh
 05-enable-fips.sh 05-enable-fips.sh
 helper-scripts/encrypt-rootfs.sh encrypt-rootfs.sh
 helper-scripts/encrypt-rootfs-unlock.sh encrypt-rootfs-unlock.sh

@@ -21,7 +21,7 @@ models:
         url: https://cdimage.ubuntu.com/releases/24.04/release/
     encryption:
       scope: root
-      unlock: [yubikey-hmac, usb-key, console-passphrase, ssh-passphrase]
+      unlock: [yubikey-hmac, tang, usb-key, console-passphrase, ssh-passphrase]
       recovery: [console-passphrase]
     extras:
       - "the OpenSSL 3 FIPS provider built from source and activated; the raspi kernel has no CONFIG_CRYPTO_FIPS, so fips=1 is ignored"
