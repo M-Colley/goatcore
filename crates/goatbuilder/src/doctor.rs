@@ -2427,14 +2427,19 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             fix: None,
         });
     }
-    let plays: Vec<&crate::targets::Play> = converged.phases.iter().flat_map(|e| &e.plays).collect();
+    // Only the steps this site runs, as join-node picks them: a joining site skips
+    // the steps a type keeps for a founder (obs's utility leg), so their plays are
+    // never asked of it.
+    let joiner = crate::joinnode::site_is_joiner(repo, site);
+    let plays: Vec<&crate::targets::Play> = converged.phases.iter().filter(|e| e.applies(joiner)).flat_map(|e| &e.plays).collect();
+    let whose = if joiner { format!(" ({site} joins a goatnet: the plays a joining site runs)") } else { String::new() };
     checks.push(match crate::targets::missing_play_refusal(repo, &t.name, plays.iter().copied(), "") {
         Some(e) => refused("plays", format!("{e:#}"), "run from a tree that has the play, as the message says"),
         None => {
             let from_source = plays.iter().filter(|p| p.is_from_source()).count();
             match &converged.source {
                 Some(s) if from_source > 0 => ok("plays", format!("{} of the type's plays are in this tree; {from_source} are in {} at {}, which a run fetches with this person's access and holds the copy to (doctor does not fetch)", plays.len() - from_source, s.repository, s.shown())),
-                _ => ok("plays", format!("all {} of the type's plays are in this tree", plays.len())),
+                _ => ok("plays", format!("all {} of the type's plays are in this tree{whose}", plays.len())),
             }
         }
     });

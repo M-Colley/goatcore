@@ -316,6 +316,12 @@ fn preflight_ca(repo: &Path, gv: &Path, ca_site: &str) -> String {
     format!("printf 'export NETBIRD_MANAGEMENT_CA_PEM=%q\\n' \"$(cat '{}/{root}')\"; ", repo.display())
 }
 
+/// Whether `site` declares itself a joining site (`goatnet_founder: false` in its
+/// core group's vars), as join-node reads it to pick a type's steps.
+pub(crate) fn site_is_joiner(repo: &Path, site: &str) -> bool {
+    declares_joiner(&repo.join("ops/ansible/group_vars").join(format!("{}_hosts", site.replace('-', "_"))).join("vars.yml"))
+}
+
 fn declares_joiner(file: &Path) -> bool {
     let Some(doc) = std::fs::read_to_string(file).ok().and_then(|t| crate::ansible_yaml::parse(&t).ok()) else {
         return false;
