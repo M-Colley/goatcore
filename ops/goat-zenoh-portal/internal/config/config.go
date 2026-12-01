@@ -620,6 +620,9 @@ func parseOperatorAPIKeys(raw string) (map[string]string, error) {
 		if handle == "" || key == "" {
 			return nil, fmt.Errorf("operator-api-keys entry %d has an empty handle or key", index+1)
 		}
+		if strings.HasPrefix(key, operatorKeyVerifierPrefix) {
+			return nil, fmt.Errorf("operator-api-keys entry %d is in the verifier form; environment keys are plaintext", index+1)
+		}
 		if !envMayHoldOperatorHandle(handle) {
 			// A service label the portal trusts to delegate, and this is not
 			// where that service's key comes from (GHSA-q7qx). Skipped, not

@@ -96,6 +96,19 @@ func keyHash(v string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// ledgerForm is how an accepted key value is looked up in the revocation
+// ledger, which holds keyHash of each revoked key. A directory verifier line
+// already carries that hash, so its ledger form is the digest itself; a
+// plaintext key's is its keyHash. Every check of a key value against the
+// ledger goes through here, so a revoked key is refused whether the directory
+// holds the key or its verifier.
+func ledgerForm(v string) string {
+	if strings.HasPrefix(v, operatorKeyVerifierPrefix) {
+		return strings.TrimPrefix(v, operatorKeyVerifierPrefix)
+	}
+	return keyHash(v)
+}
+
 // loadRevocationLedger reads the ledger before the first load. A missing file
 // is an empty ledger; one that cannot be read or parsed is an error.
 func (s *OperatorKeyStore) loadRevocationLedger(path string) error {
@@ -328,7 +341,7 @@ func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]s
 		}
 		delete(next, h)
 		if k, ok := dirKeys[h]; ok && k != envKey {
-			if _, refused := revokedKey[keyHash(k)]; !refused {
+			if _, refused := revokedKey[ledgerForm(k)]; !refused {
 				next[h] = k
 			}
 		}
@@ -336,7 +349,7 @@ func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]s
 	sort.Strings(envRevoked)
 	// A revoked key value is refused under any handle, directory ones included.
 	for h, k := range next {
-		if _, refused := revokedKey[keyHash(k)]; refused {
+		if _, refused := revokedKey[ledgerForm(k)]; refused {
 			delete(next, h)
 		}
 	}

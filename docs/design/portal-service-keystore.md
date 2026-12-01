@@ -30,6 +30,16 @@ at startup and **merged** into the env-derived key map.
   portal with a bad or missing keystore behaves exactly as one configured with env keys only,
   so the blast radius is contained. A malformed line is a hard config error (a typo can't
   silently drop a service's auth).
+- A directory line may hold a key's verifier instead of the key: `handle:sha256=<64 lowercase
+  hex>`, the sha256 of the key. The portal accepts the token whose digest it is, compared in
+  constant time against every entry, and nothing else; a verifier of any other shape is a
+  malformed line. Keys are 128 random bits, so an unsalted digest suffices. This lets a site
+  be given the verifier of an operator key approved at another site, where the key itself
+  stays (`island-mode-multi-writer.md` §3.2). A revoked key stays revoked when the directory holds its
+  verifier: the revocation ledger holds each revoked key's sha256, which is what a verifier
+  carries, so the verifier is refused under any handle. Built in the portal; no console writes
+  verifiers yet. Environment keys (`PORTAL_OPERATOR_API_KEYS`) stay plaintext, and a value in
+  the verifier form there is a configuration error.
 - The keystore lives under `portal_data_dir` (`/opt/goat-zenoh-portal/operator-keys.d`),
   which is already host-mounted + persistent — so **no portal deploy from any laptop can drop
   a key written there**, because it isn't sourced from the deploy env.

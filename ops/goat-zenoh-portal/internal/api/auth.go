@@ -198,8 +198,10 @@ func (s *Server) resolvePrincipal(ctx context.Context, token string) (*Principal
 	} else {
 		// Tests and callers that build a Config literal without going through
 		// Load still get the env map honoured rather than silently no-auth.
+		// A value in the verifier form is never an env key (config refuses
+		// one), so here it authenticates nothing, not even its own text.
 		for handle, key := range s.cfg.OperatorAPIKeys {
-			if subtle.ConstantTimeCompare(tokenB, []byte(key)) == 1 {
+			if subtle.ConstantTimeCompare(tokenB, []byte(key)) == 1 && !config.IsOperatorKeyVerifier(key) {
 				matchedActor = handle
 			}
 		}

@@ -2,7 +2,9 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -90,6 +92,13 @@ func NewOperatorKeyStore(env map[string]string, dir string) (*OperatorKeyStore, 
 // that exists but cannot be read or parsed is a hard error: booting without
 // the revocations it records would re-accept revoked env keys (GHSA-2w7v).
 func NewOperatorKeyStoreWithLedger(env map[string]string, dir, ledger string) (*OperatorKeyStore, error) {
+	// Environment keys are plaintext. A value in the verifier form is refused,
+	// so an accepted value in that form is always a directory verifier line.
+	for handle, key := range env {
+		if strings.HasPrefix(key, operatorKeyVerifierPrefix) {
+			return nil, fmt.Errorf("environment operator key for %q is in the verifier form (%s…); environment keys are plaintext, and only a directory line may hold a verifier", handle, operatorKeyVerifierPrefix)
+		}
+	}
 	s := &OperatorKeyStore{env: cloneKeys(env), dir: strings.TrimSpace(dir)}
 	if err := s.loadRevocationLedger(ledger); err != nil {
 		return nil, err
@@ -104,17 +113,55 @@ func NewOperatorKeyStoreWithLedger(env map[string]string, dir, ledger string) (*
 //
 // It compares against EVERY key before returning rather than short-circuiting,
 // so the time taken does not reveal which handle matched — or that any did.
-// The comparison itself is constant-time.
+// The comparison itself is constant-time. A directory entry held as a
+// verifier ("sha256=<hex>", see operatorKeyVerifierPrefix) matches the token
+// whose sha256 it is; the token's digest is computed once, before the loop.
 func (s *OperatorKeyStore) Match(token []byte) string {
+	digest := operatorKeyVerifier(token)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	matched := ""
 	for handle, key := range s.merged {
-		if subtle.ConstantTimeCompare(token, []byte(key)) == 1 {
+		presented := token
+		if strings.HasPrefix(key, operatorKeyVerifierPrefix) {
+			presented = digest
+		}
+		if subtle.ConstantTimeCompare(presented, []byte(key)) == 1 {
 			matched = handle
 		}
 	}
 	return matched
+}
+
+// operatorKeyVerifierPrefix marks a directory key held as its sha256 digest:
+// "handle:sha256=<64 lowercase hex>". A site can be given a key's verifier,
+// which replicates, without the key itself, which stays at the site that
+// approved it (docs/design/island-mode-multi-writer.md §3.2). Keys are 128
+// random bits, so an unsalted sha256 is a sufficient verifier.
+const operatorKeyVerifierPrefix = "sha256="
+
+// IsOperatorKeyVerifier reports whether v is in the verifier form.
+func IsOperatorKeyVerifier(v string) bool { return strings.HasPrefix(v, operatorKeyVerifierPrefix) }
+
+// operatorKeyVerifier returns the verifier form of a presented token.
+func operatorKeyVerifier(token []byte) []byte {
+	sum := sha256.Sum256(token)
+	return []byte(operatorKeyVerifierPrefix + hex.EncodeToString(sum[:]))
+}
+
+// validOperatorKeyVerifier reports whether key, which carries the verifier
+// prefix, is exactly the prefix and 64 lowercase hex digits.
+func validOperatorKeyVerifier(key string) bool {
+	h := strings.TrimPrefix(key, operatorKeyVerifierPrefix)
+	if len(h) != 64 {
+		return false
+	}
+	for _, c := range h {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // Len reports how many keys are currently accepted.
@@ -377,6 +424,9 @@ func mergeOperatorKeysFromDirReportingShadowed(dir string, into, pinned map[stri
 			if reservedOperatorHandle(handle) {
 				refusedSet[handle] = struct{}{}
 				continue
+			}
+			if strings.HasPrefix(key, operatorKeyVerifierPrefix) && !validOperatorKeyVerifier(key) {
+				return nil, nil, fmt.Errorf("operator-keys file %q line %d has a verifier that is not %s followed by 64 lowercase hex digits", path, lineIndex+1, operatorKeyVerifierPrefix)
 			}
 			if _, isPinned := pinned[handle]; isPinned {
 				shadowSet[handle] = struct{}{}
