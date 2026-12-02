@@ -735,6 +735,95 @@ impl Converge<'_> {
                 ev.push(p13("SKIP", &label, format!("echo {}", sh_quote(&format!(">> {label}")))));
             }
         }
+        self.site_storage(ev, &l)
+    }
+
+    /// The site's own object store and audit writer (gate row I3, #725), after
+    /// the health publishers: MinIO, then the audit subscriber, each only when
+    /// the end-state model marks it present at the site. Each credential the
+    /// two plays read is required in phase 3, before the node changes
+    /// (GB-462). A model that was not read deploys neither; the publishers'
+    /// SKIP line already says why.
+    fn site_storage(&self, ev: &mut Vec<Phase>, l: &Leaves) -> Result<()> {
+        let Converge { repo, r, site_group, pre, inv, .. } = *self;
+        let (site, node) = (self.o.site, self.o.node);
+        let Ok(services) = model_services(repo, site) else { return Ok(()) };
+        // Present at the site, and placed on this node: the model's hosts name
+        // it, or, when they name no node of this run, its class is the core
+        // run's (as `unbuilt` reads a node the model does not place).
+        let on = |s: &serde_json::Value| s.get("hosts").and_then(|h| h.as_array()).is_some_and(|h| h.iter().any(|n| n.as_str() == Some(node)));
+        let placed = services.values().any(on);
+        let here = |s: &serde_json::Value| if placed { on(s) } else { s.get("class").and_then(|c| c.as_str()) == Some("mgmt") };
+        let present: Vec<(&str, &str)> = SITE_STORAGE.iter().copied().filter(|(name, _)| services.get(*name).is_some_and(|s| s.get("present") == Some(&serde_json::Value::Bool(true)) && here(s))).collect();
+        if present.is_empty() {
+            return Ok(());
+        }
+        let missing: Vec<String> = present.iter().filter(|(_, play)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play)| format!("{name} (ops/ansible/{play})")).collect();
+        if !missing.is_empty() {
+            return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", missing.join(", "), if missing.len() == 1 { "it" } else { "them" })).into());
+        }
+        if present.iter().any(|(name, _)| *name == "audit-subscriber") {
+            // The audit subscriber is a fabric client: it reads the router's
+            // stack name (GB-361) and runs with its own leaf (GB-463 without one).
+            let site_id = crate::federate::preflight::group_var(repo, site_group, "site_id").unwrap_or_else(|| site.to_string());
+            crate::zenoh_stack::check(repo, site_group, &site_id, &["audit-subscriber"])?;
+            if !l.staged.iter().any(|s| s == "audit-subscriber") {
+                return Err(goat_errors::coded("GB-463", format!("the end-state model marks audit-subscriber present at {site}, and ops/enrollment/manifests/{site}-certs.yaml carries no leaf for it: join-node deploys it with the leaf it mints from that manifest. Add a leaf named audit-subscriber to the manifest, as ops/enrollment/manifests/TEMPLATE-certs.yaml shows, or declare audit-subscriber absent at {site} in ops/pins/fleet-pins.yaml with its reason")).into());
+            }
+        }
+        // Each credential the plays read, by name, never by value: required
+        // through the declared secrets posture before phase 4 changes the node.
+        let groups = vec!["all".to_string(), site_group.to_string()];
+        let mut needed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for (name, play) in &present {
+            let ledger = if *name == "minio" { "minio" } else { "audit-subscriber" };
+            needed.extend(crate::doctor::secrets_needed(repo, &groups, name, ledger, &repo.join("ops/ansible").join(play)).into_values());
+        }
+        // Every name, each alternative too, is a plain environment variable
+        // name before any command is built: the names come from parsing the
+        // site's group_vars and the roles, and one with a quote, a space or a
+        // `$(...)` would otherwise become shell.
+        let plain = regex::Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("a valid pattern");
+        for env in &needed {
+            if let Some(bad) = env.split('|').find(|a| !plain.is_match(a)) {
+                // The file that names it: one whose text holds it, else the
+                // one that sets site_id, which roles compute names from.
+                let in_group = |pred: &dyn Fn(&str) -> bool| {
+                    groups.iter().find_map(|g| {
+                        let dir = repo.join("ops/ansible/group_vars").join(g);
+                        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+                        files.sort();
+                        files.into_iter().find(|f| std::fs::read_to_string(f).is_ok_and(|t| pred(&t)))
+                    })
+                };
+                let shown = |f: std::path::PathBuf| f.strip_prefix(repo).unwrap_or(&f).display().to_string();
+                let at = match in_group(&|t| t.contains(bad)) {
+                    Some(f) => shown(f),
+                    None => match in_group(&|t| t.lines().any(|l| l.starts_with("site_id:"))) {
+                        Some(f) => format!("{} (its site_id, which the roles build the name from)", shown(f)),
+                        None => format!("the roles' defaults, or ops/ansible/group_vars/{site_group}/"),
+                    },
+                };
+                return Err(goat_errors::coded("GB-462", format!("{at} names {bad:?} as the environment variable holding a credential the site's storage reads, and that is not a variable name (letters, digits and underscores, not starting with a digit): join-node requires each such credential by name before the node changes, and builds no command from a name that is not one. Correct the name in {at}")).into());
+            }
+        }
+        let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+        let names: Vec<&str> = present.iter().map(|(name, _)| *name).collect();
+        let what = format!("read by {} at {site} (gate row I3)", names.join(" and "));
+        for (i, env) in needed.iter().enumerate() {
+            // `A|B`: either name serves; the first that holds a value is used.
+            let alts: Vec<&str> = env.split('|').collect();
+            let cmd = if alts.len() == 1 {
+                format!("'{r}/ops/scripts/with-secrets' '{r}/ops/scripts/require-secret.sh' GB-462 {} {}", sh_word(env), sh_quote(&what))
+            } else {
+                let any = alts.iter().map(|a| format!("[ -n \"${{{a}:-}}\" ]")).collect::<Vec<_>>().join(" || ");
+                format!("'{r}/ops/scripts/with-secrets' bash -c {}", sh_quote(&format!("{any} || '{r}/ops/scripts/require-secret.sh' GB-462 {} {}", sh_word(alts[0]), sh_quote(&what))))
+            };
+            ev.insert(at + i, Phase { n: 3, kind: "GATE", label: format!("[site storage] {env} resolves under the secrets posture, before the node changes: {what}"), cmd, writes: Vec::new() });
+        }
+        for (name, play) in present {
+            ev.push(p13("A", &format!("[site storage] {name} ({play}), limited to the node: the end-state model marks it present at {site}"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}")));
+        }
         Ok(())
     }
 
@@ -1461,6 +1550,11 @@ const PUBLISHERS: [(&str, &str); 9] = [
     ("fabric-crawler", "fabric-crawler-deploy.yml"),
 ];
 
+/// The site's own object store and audit writer join-node deploys at a
+/// joining site's core node (gate row I3, #725), in the order it runs them:
+/// the audit subscriber writes into MinIO. End-state catalog names.
+const SITE_STORAGE: [(&str, &str); 2] = [("minio", "minio-bootstrap.yml"), ("audit-subscriber", "audit-subscriber-deploy.yml")];
+
 /// The health publishers a joining site declares (gate row I3): each one the
 /// end-state model marks present at the site, never one marked absent or left
 /// undecided. A present one whose play is not in the checkout is refused here
@@ -1488,7 +1582,9 @@ fn not_run_line(service: &str, reason: &str) -> String {
 /// name for name. The health publishers are `PUBLISHERS`; the site's
 /// bootstrap play builds `BOOTSTRAP_BUILDS`. A test holds every name here to
 /// the catalog and every play to the repository.
-const BUILDERS: [(&str, &[&str]); 8] = [
+const BUILDERS: [(&str, &[&str]); 10] = [
+    ("minio-bootstrap.yml", &["minio"]),
+    ("audit-subscriber-deploy.yml", &["audit-subscriber"]),
     ("ory-deploy.yml", &["ory", "kratos-selfservice-ui"]),
     ("signal-federation-transport.yml", &["federation-proxy"]),
     ("traefik-acme.yml", &["traefik"]),
@@ -3037,6 +3133,23 @@ mod tests {
 
     /// A stand-in for the end-state model: prints `services` (JSON) as the
     /// model's services, whatever site it is asked about.
+    /// Every file under `dir`, recursively.
+    fn walkdir_files(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
     fn fake_model(repo: &Path, services: &str) {
         let d = repo.join("ops/goatbuilder/endstate");
         std::fs::create_dir_all(&d).unwrap();
@@ -3077,6 +3190,84 @@ mod tests {
         let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-288"), "{e}");
         assert!(e.to_string().contains("fabric-crawler"), "{e}");
+    }
+
+    /// Gate row I3 (#725): a joining site that declares its own MinIO and
+    /// audit subscriber gets both on its core node, in phase 13 after the
+    /// health publishers, MinIO first, each limited to the node; neither is
+    /// then named as a service no step builds. Each credential their plays
+    /// read is required in phase 3, before the node changes (GB-462), by name.
+    /// Not declared: nothing is added.
+    #[test]
+    fn a_joiners_core_node_deploys_its_declared_minio_then_audit_subscriber() {
+        let t = joiner_checkout();
+        let a = t.path().join("ops/ansible");
+        std::fs::write(a.join("fabric-health-deploy.yml"), "---\n").unwrap();
+        // The plays name the variables that read the credentials; the site's
+        // group_vars say which environment variables hold them.
+        std::fs::write(a.join("minio-bootstrap.yml"), "---\n# minio_root_user minio_root_password\n").unwrap();
+        std::fs::write(a.join("audit-subscriber-deploy.yml"), "---\n# audit_subscriber_s3_access_key\n").unwrap();
+        let gv = a.join("group_vars/zagros_b_hosts/storage.yml");
+        std::fs::write(&gv, "minio_root_user: \"{{ lookup('env', 'ZAGROS_B_MINIO_ROOT_USER') }}\"\nminio_root_password: \"{{ lookup('env', 'ZAGROS_B_MINIO_ROOT_PASSWORD') }}\"\naudit_subscriber_s3_access_key: \"{{ lookup('env', 'ZAGROS_B_AUDIT_SUBSCRIBER_S3_ACCESS_KEY') }}\"\n").unwrap();
+        std::fs::write(t.path().join("ops/enrollment/manifests/zagros-b-certs.yaml"), "site_id: zagros-b\nout_dir: /s/zagros-b-leaves\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n  - name: fabric-health\n    cn: fabric-health-trial-peer\n  - name: audit-subscriber\n    cn: audit-subscriber\n").unwrap();
+        // Declared at the site, but on another of its machines: not this run's.
+        fake_model(t.path(), r#"{"fabric-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "minio": {"present": true, "class": "mgmt", "hosts": ["node-y"]}, "audit-subscriber": {"present": true, "class": "mgmt", "hosts": ["node-y"]}}"#);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(ph.iter().all(|p| !p.label.starts_with("[site storage]")), "{:#?}", ph.iter().map(|p| &p.label).collect::<Vec<_>>());
+        // Not declared: no storage step and no storage gate.
+        fake_model(t.path(), r#"{"fabric-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "minio": {"present": false, "class": "mgmt", "hosts": ["node-x"]}, "audit-subscriber": {"present": null, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(ph.iter().all(|p| !p.label.starts_with("[site storage]")), "{:#?}", ph.iter().map(|p| &p.label).collect::<Vec<_>>());
+        // Declared: both, in order, after the publishers.
+        fake_model(t.path(), r#"{"fabric-health": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "minio": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "audit-subscriber": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let at = |play: &str| ph.iter().position(|p| p.n == 13 && p.cmd.ends_with(&format!("{play} -e target=zagros_b_hosts -l node-x"))).unwrap_or_else(|| panic!("{play} not run: {:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>()));
+        let (publisher, minio, audit) = (at("fabric-health-deploy.yml"), at("minio-bootstrap.yml"), at("audit-subscriber-deploy.yml"));
+        assert!(publisher < minio && minio < audit, "publishers, then MinIO, then the audit subscriber");
+        assert_eq!(ph[minio].kind, "A");
+        assert!(ph[minio].label.starts_with("[site storage] minio (minio-bootstrap.yml)"), "{}", ph[minio].label);
+        // Each credential, by name, gated in phase 3 before any later phase.
+        let gates: Vec<&Phase> = ph.iter().filter(|p| p.label.starts_with("[site storage]") && p.kind == "GATE").collect();
+        let first_later = ph.iter().position(|p| p.n > 3).unwrap();
+        for env in ["ZAGROS_B_MINIO_ROOT_USER", "ZAGROS_B_MINIO_ROOT_PASSWORD", "ZAGROS_B_AUDIT_SUBSCRIBER_S3_ACCESS_KEY"] {
+            let g = gates.iter().find(|g| g.cmd.contains(&format!("require-secret.sh' GB-462 {env} "))).unwrap_or_else(|| panic!("no gate for {env}: {:#?}", gates.iter().map(|g| &g.cmd).collect::<Vec<_>>()));
+            assert_eq!(g.n, 3);
+            assert!(g.cmd.contains("/ops/scripts/with-secrets' "), "{}", g.cmd);
+            assert!(ph.iter().position(|p| std::ptr::eq(p, *g)).unwrap() < first_later);
+        }
+        // A name that is not a variable name is refused before any command is
+        // built from it (GB-462), naming the file it came from: here the real
+        // audit subscriber's role computes its S3 key's name from a site_id
+        // that carries shell.
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible");
+        std::fs::copy(real.join("audit-subscriber-deploy.yml"), a.join("audit-subscriber-deploy.yml")).unwrap();
+        for role in ["audit-subscriber", "rollback-ledger"] {
+            for f in walkdir_files(&real.join("roles").join(role)) {
+                let dest = a.join("roles").join(role).join(f.strip_prefix(real.join("roles").join(role)).unwrap());
+                std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                std::fs::copy(&f, &dest).unwrap();
+            }
+        }
+        std::fs::write(&gv, "site_id: \"zagros-b$(touch /tmp/pwned)\"\naudit_subscriber_s3_endpoint: \"http://127.0.0.1:9000\"\n").unwrap();
+        let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("a hostile name is refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-462"), "{e}");
+        assert!(e.to_string().contains("ops/ansible/group_vars/zagros_b_hosts/storage.yml"), "{e}");
+        std::fs::write(a.join("audit-subscriber-deploy.yml"), "---\n# audit_subscriber_s3_access_key\n").unwrap();
+        std::fs::remove_dir_all(a.join("roles")).unwrap();
+        std::fs::write(&gv, "minio_root_user: \"{{ lookup('env', 'ZAGROS_B_MINIO_ROOT_USER') }}\"\nminio_root_password: \"{{ lookup('env', 'ZAGROS_B_MINIO_ROOT_PASSWORD') }}\"\naudit_subscriber_s3_access_key: \"{{ lookup('env', 'ZAGROS_B_AUDIT_SUBSCRIBER_S3_ACCESS_KEY') }}\"\n").unwrap();
+        // Built, so not named as a service no step builds.
+        let rows = not_run_rows(t.path(), &opts("zagros-b", "core", "zagros"));
+        assert!(!rows.iter().any(|d| d.starts_with("minio ") || d.starts_with("audit-subscriber ")), "{rows:#?}");
+        // The audit subscriber with no leaf in the manifest: refused at plan time (GB-463).
+        std::fs::write(t.path().join("ops/enrollment/manifests/zagros-b-certs.yaml"), "site_id: zagros-b\nout_dir: /s/zagros-b-leaves\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n  - name: fabric-health\n    cn: fabric-health-trial-peer\n").unwrap();
+        let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-463"), "{e}");
+        assert!(e.to_string().contains("audit-subscriber"), "{e}");
+        // Declared, and no play in the checkout: refused at plan time (GB-463).
+        std::fs::remove_file(a.join("minio-bootstrap.yml")).unwrap();
+        let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-463"), "{e}");
+        assert!(e.to_string().contains("minio (ops/ansible/minio-bootstrap.yml)"), "{e}");
     }
 
     /// A health publisher join-node deploys runs with its own leaf, which

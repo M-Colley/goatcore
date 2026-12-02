@@ -467,6 +467,12 @@ export WG_PEER_KEY=""  # SECRET
 # ops/scripts/test_standup_required_inputs.py
 export X_PASS=""  # SECRET
 
+# crates/goatbuilder/src/joinnode.rs
+export ZAGROS_B_AUDIT_SUBSCRIBER_S3_ACCESS_KEY=""  # SECRET
+
+# crates/goatbuilder/src/joinnode.rs
+export ZAGROS_B_MINIO_ROOT_PASSWORD=""  # SECRET
+
 # ops/ci/check-netbird-service-identities.py
 export ZAGROS_NB_API_TOKEN=""  # SECRET
 
@@ -3314,6 +3320,9 @@ export WRITE_STARTED=""
 
 # ops/vm-image/zero-saas/laptop-provision.sh
 export YQ_VERSION=""
+
+# crates/goatbuilder/src/joinnode.rs
+export ZAGROS_B_MINIO_ROOT_USER=""
 
 # ops/loadtest/rca-throughput-decomposition.sh
 export ZBIN_DIR=""

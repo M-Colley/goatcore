@@ -6642,3 +6642,37 @@ entries:
     exit: 2
     matches:
       - "GB-460: "
+  - code: GB-462
+    tool: goatbuilder
+    title: a credential a joining site's own MinIO or audit subscriber needs is unset or unresolved
+    what: "join-node deploys a joining site's own MinIO and audit subscriber when the end-state model marks them present there (gate row I3). Phase 3 requires each credential their plays read (the MinIO root pair, the subscriber's S3 key pair, as the site's group_vars and the roles name them) through the declared secrets posture, before anything on the node changes. After the injector ran, this one was empty or still held a secret store's reference, so the run stopped. Or, before any phase ran, the name the group_vars or a role gives for one is not a variable name (letters, digits and underscores, not starting with a digit), so no command was built from it: the plan names the file. The message names the variable, never its value."
+    causes:
+      - "the variable is not stored under the declared secrets posture"
+      - "the store's tool is not signed in, so with-secrets could not resolve the reference"
+      - "the site's group_vars give a credential's variable name, or a site_id a role builds one from, with characters a variable name cannot hold"
+      - "the site declares MinIO or the audit subscriber present and does not mean to run it"
+    fixes:
+      - "python3 ops/secrets/posture.py hint <VARIABLE> says where to store it; store it, then resume with --from 3"
+      - "correct the name, or the site_id, in the file the message names"
+      - "declare audit-subscriber absent at the site in ops/pins/fleet-pins.yaml, or set minio_enabled: false in group_vars/<site>_hosts/, with its reason"
+    read: docs/design/goatbuilder.md
+    exit: 1
+    matches:
+      - "^GB-462: "
+  - code: GB-463
+    tool: goatbuilder
+    title: a site service a joining site declares cannot be deployed by join-node
+    what: "join-node deploys the site services a joining site declares on its core node (its own MinIO, audit subscriber and log shipper; gate row I3), each only when the end-state model marks it present there (endstate.py model <site>). The model marks one present that this run cannot deploy: its play is not in this checkout, or, for the audit subscriber, a fabric client, the site's leaf manifest (ops/enrollment/manifests/<site>-certs.yaml) carries no leaf for it. The plan was refused before any phase ran. The message names the service and what is missing."
+    causes:
+      - "the checkout is an older or partial tree that does not carry the service's play"
+      - "the leaf manifest was written before the audit subscriber was declared at the site"
+      - "the site declares a service present that it does not mean to run"
+    fixes:
+      - "run join-node from a checkout that carries the service's play"
+      - "add a leaf named audit-subscriber to ops/enrollment/manifests/<site>-certs.yaml, as ops/enrollment/manifests/TEMPLATE-certs.yaml shows"
+      - "declare the service absent at the site (components: <service>: deviations: <site>_hosts: {absent: true} in ops/pins/fleet-pins.yaml, or its switch false in group_vars/<site>_hosts/), with its reason"
+      - "goatbuilder endstate <env> shows what the model marks present at each site"
+    read: docs/design/goatbuilder.md
+    exit: 1
+    matches:
+      - "^GB-463: "
