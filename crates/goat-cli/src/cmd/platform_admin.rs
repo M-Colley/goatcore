@@ -352,7 +352,10 @@ async fn prepare(ctx: &super::Ctx, t: &Target) -> anyhow::Result<Env> {
                 nbcfg.token_env_var
             )
         })?;
-    let nb = NetbirdClient::new(nbcfg.mgmt_url.to_string(), token);
+    let nb = ctx
+        .profile
+        .netbird_client_for(Some(&env), nbcfg.mgmt_url.to_string(), token)
+        .map_err(|e| anyhow::anyhow!("NetBird client for `{env}`: {e}"))?;
     let repo_root = std::env::current_dir()
         .ok()
         .and_then(|d| super::admin::discover_repo_root(&d));

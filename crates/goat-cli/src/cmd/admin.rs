@@ -5684,7 +5684,9 @@ async fn provision_netbird_native(
             cfg.token_env_var
         );
     }
-    let nbc = panoscope_core::netbird::NetbirdClient::new(cfg.mgmt_url.to_string(), token);
+    let nbc = profile
+        .netbird_client_for(env, cfg.mgmt_url.to_string(), token)
+        .map_err(|e| anyhow::anyhow!("NetBird client: {e}"))?;
 
     let group_ids = if nb.auto_groups.is_empty() {
         Vec::new()
@@ -5833,7 +5835,13 @@ async fn revoke_minted_setup_keys(
         );
         return;
     }
-    let nbc = panoscope_core::netbird::NetbirdClient::new(nb.mgmt_url.clone(), token);
+    let nbc = match profile.netbird_client_for(env, nb.mgmt_url.clone(), token) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("warning: the setup keys this run minted are not revoked: NetBird client: {e}");
+            return;
+        }
+    };
     revoke_keys(&nbc, &nb.minted).await;
 }
 
@@ -6105,7 +6113,9 @@ async fn reissue_handset_key_native(
             cfg.token_env_var
         );
     }
-    let nbc = panoscope_core::netbird::NetbirdClient::new(cfg.mgmt_url.to_string(), token.clone());
+    let nbc = profile
+        .netbird_client_for(env, cfg.mgmt_url.to_string(), token.clone())
+        .map_err(|e| anyhow::anyhow!("NetBird client for the handset key: {e}"))?;
     let existing = if dry_run && token.trim().is_empty() {
         Vec::new()
     } else {
@@ -6287,7 +6297,9 @@ async fn reissue_device_key_native(
             cfg.token_env_var
         );
     }
-    let nbc = panoscope_core::netbird::NetbirdClient::new(cfg.mgmt_url.to_string(), token);
+    let nbc = profile
+        .netbird_client_for(env, cfg.mgmt_url.to_string(), token)
+        .map_err(|e| anyhow::anyhow!("NetBird client for the device key: {e}"))?;
     let keys = nbc
         .list_setup_keys()
         .await
@@ -7841,8 +7853,10 @@ async fn build_revoke_shared(
                 );
                 (None, Vec::new(), Ok(Vec::new()))
             } else {
-                let client =
-                    panoscope_core::netbird::NetbirdClient::new(cfg.mgmt_url.to_string(), token);
+                let client = ctx
+                    .profile
+                    .netbird_client_for(env, cfg.mgmt_url.to_string(), token)
+                    .map_err(|e| anyhow::anyhow!("NetBird client for the peer cut: {e}"))?;
                 let peers = client.list_peers().await.unwrap_or_else(|e| {
                     eprintln!("warning: NetBird list_peers failed ({e}) — peer-cut leg degraded");
                     Vec::new()

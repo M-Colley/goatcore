@@ -278,6 +278,12 @@ built on the transfer-engine primitives in `members.rs`.
   also trusts the CA certificates the goat context names in its `ca-roots.pem`
   (and nothing else): a goatlite's management serves a certificate its own
   goatnet CA signed. Built; the `goat admin peer` verbs use the same client.
+- `goat admin onboard`, `goat admin revoke`, the handset and device key
+  reissue, and `goat platform-admin` trust the same roots, read from the context
+  that describes the goatnet they act on: with `--env` naming another goatnet,
+  that goatnet's context, the one its NetBird endpoints come from. An unusable
+  `ca-roots.pem` stops the command (a minted key not revoked is reported).
+  Built.
 - `--mode report|enforce`; the file's `converge:` is the ceiling — the CLI can
   lower `enforce` to `report`, never raise it.
 - Enforce adds before it removes, per group, and re-reads to verify (ADR 1088's

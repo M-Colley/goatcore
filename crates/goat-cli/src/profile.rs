@@ -555,6 +555,57 @@ pub struct GoatnetEndpoints {
 }
 
 impl Profile {
+    /// The context whose profile describes `env`'s goatnet, by the rule
+    /// [`Self::goatnet_endpoints_for`] uses: this one when it names `env` or no
+    /// goatnet, else the sibling context that names `env`; None when none does.
+    pub fn profile_for_goatnet(&self, env: Option<&str>) -> Option<Profile> {
+        let own = self.goatnet_endpoints();
+        let (Some(env), Some(named)) = (env, own.goatnet.as_deref()) else {
+            return Some(self.clone());
+        };
+        if named == env {
+            return Some(self.clone());
+        }
+        for e in std::fs::read_dir(self.contexts_dir()).ok()?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".bak") || name == self.context {
+                continue;
+            }
+            let sibling = Profile {
+                dir: self.dir.clone(),
+                context: name,
+            };
+            if sibling.goatnet_endpoints().goatnet.as_deref() == Some(env) {
+                return Some(sibling);
+            }
+        }
+        None
+    }
+
+    /// A NetBird client for `env`'s management at `mgmt_url`: the public roots,
+    /// and the CA certificates of the context that describes `env`'s goatnet
+    /// (the one its NetBird endpoints were read from). Unusable roots are an
+    /// error, never dropped.
+    pub fn netbird_client_for(
+        &self,
+        env: Option<&str>,
+        mgmt_url: String,
+        token: String,
+    ) -> Result<panoscope_core::netbird::NetbirdClient, String> {
+        let p = self
+            .profile_for_goatnet(env)
+            .unwrap_or_else(|| self.clone());
+        let at = |e: String| {
+            format!(
+                "context {}'s {}: {e}",
+                p.context,
+                p.ca_roots_path().display()
+            )
+        };
+        let roots = p.netbird_tls_roots().map_err(at)?;
+        panoscope_core::netbird::NetbirdClient::with_roots(mgmt_url, token, &roots).map_err(at)
+    }
+
     /// The per-goatnet endpoints that apply to `env` (an `--env` goatnet).
     ///
     /// A command can act on a goatnet other than the active context's
@@ -703,6 +754,42 @@ mod tests {
             zagros.goatnet_endpoints_for(None).goatnet.as_deref(),
             Some("zagros")
         );
+    }
+
+    #[test]
+    fn a_netbird_client_for_another_goatnet_trusts_that_goatnets_ca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zagros = ctx_with(tmp.path(), "zagros", "goatnet = \"zagros\"\n");
+        let nova = ctx_with(tmp.path(), "nova-op", "goatnet = \"nova\"\n");
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = params
+            .self_signed(&rcgen::KeyPair::generate().unwrap())
+            .unwrap()
+            .pem();
+        let bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        let client = |env: &str| {
+            zagros.netbird_client_for(Some(env), "https://nb.example.org".into(), "t".into())
+        };
+        // Each goatnet's client reads its own context's roots, and only those.
+        std::fs::write(zagros.ca_roots_path(), bad).unwrap();
+        std::fs::write(nova.ca_roots_path(), &ca).unwrap();
+        assert!(
+            client("nova").is_ok(),
+            "--env nova from the zagros context: nova's CA"
+        );
+        let e = client("zagros")
+            .err()
+            .expect("zagros's unusable CA is refused");
+        assert!(e.contains("context zagros's"), "{e}");
+        std::fs::write(zagros.ca_roots_path(), &ca).unwrap();
+        std::fs::write(nova.ca_roots_path(), bad).unwrap();
+        assert!(client("zagros").is_ok());
+        let e = client("nova").err().expect("nova's unusable CA is refused");
+        assert!(e.contains("context nova-op's"), "{e}");
+        // A context with no ca-roots.pem: the public roots alone.
+        std::fs::remove_file(nova.ca_roots_path()).unwrap();
+        assert!(client("nova").is_ok());
     }
 
     #[test]
