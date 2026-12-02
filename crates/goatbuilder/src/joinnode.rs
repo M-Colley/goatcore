@@ -454,6 +454,54 @@ fn zone_file(repo: &Path, zone: &str) -> Option<(String, String)> {
     })
 }
 
+/// A group's raw value of `key`, in the order Ansible merges the group's
+/// files: `group_vars/<group>.yml`, then each file in `group_vars/<group>/` by
+/// name, the last one setting it winning. Templated values are returned as
+/// written.
+fn group_raw(repo: &Path, group: &str, key: &str) -> Option<String> {
+    let gv = repo.join("ops/ansible/group_vars");
+    let mut files = vec![gv.join(format!("{group}.yml")), gv.join(format!("{group}.yaml"))];
+    if let Ok(rd) = std::fs::read_dir(gv.join(group)) {
+        let mut more: Vec<_> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml")).collect();
+        more.sort();
+        files.extend(more);
+    }
+    files.iter().rev().filter_map(|f| std::fs::read_to_string(f).ok()).filter_map(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok()).find_map(|d| d.get(key).and_then(|v| v.as_str()).map(str::to_string))
+}
+
+/// A site's SPIRE trust domain as the spire role resolves it, with the group
+/// it is set in: `spire_trust_domain` from the site's group, else from
+/// `group_vars/all`, else the role default `<site_id>.<site_dns_zone>`, the
+/// zone falling back to the founder's group as join-node's does. `None` when
+/// it is templated or cannot be derived: nothing is refused on a guess.
+fn spire_trust_domain_of(repo: &Path, group: &str, founder_group: &str) -> Option<(String, String)> {
+    let lit = |v: String| Some(v).filter(|v| !v.is_empty() && !v.contains("{{") && !v.contains("{%"));
+    if let Some(v) = group_raw(repo, group, "spire_trust_domain") {
+        return lit(v).map(|v| (v, format!("group_vars/{group}")));
+    }
+    if let Some(v) = group_raw(repo, "all", "spire_trust_domain") {
+        return lit(v).map(|v| (v, "group_vars/all".to_string()));
+    }
+    let site_id = lit(group_raw(repo, group, "site_id")?)?;
+    let zone = lit(group_raw(repo, group, "site_dns_zone").or_else(|| group_raw(repo, founder_group, "site_dns_zone"))?)?;
+    Some((format!("{site_id}.{zone}"), "the spire role's default, <site_id>.<site_dns_zone>".to_string()))
+}
+
+/// ADR 1164 D1: every site runs its own SPIRE trust domain. A joining site
+/// whose name resolves to the founder's would mint a second CA inside the
+/// founder's trust domain, and the two sites could not federate. That is a
+/// name set for the whole goatnet (in `group_vars/all`, or the same name in
+/// both sites' groups), and the join is refused before any phase (GB-464).
+fn refuse_shared_spire_trust_domain(repo: &Path, site: &str, site_group: &str, founder: &str, founder_group: &str) -> Result<()> {
+    let (Some((ours, from)), Some((theirs, _))) = (spire_trust_domain_of(repo, site_group, founder_group), spire_trust_domain_of(repo, founder_group, founder_group)) else {
+        return Ok(());
+    };
+    if ours != theirs {
+        return Ok(());
+    }
+    Err(goat_errors::coded("GB-464", format!("{site} would run SPIRE under {founder}'s trust domain {ours} (set in {from}): every site runs its own (ADR 1164). Set spire_trust_domain in each site's own group_vars, or leave it unset so each derives <site_id>.<site_dns_zone>, and remove it from group_vars/all")).into())
+}
+
 /// What a joining site's mesh DNS step runs with, derived from the
 /// checkout: the zone, its file's directory and a name it answers (the play's
 /// smoke test), the site's nameserver group, the founder's management API and
@@ -1062,6 +1110,11 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     let joiner = declares_joiner(&gv);
     let founder_site = gv_first(&gv, "join_founder_site");
     let founder_group = if founder_site.is_empty() { String::new() } else { format!("{}_hosts", founder_site.replace('-', "_")) };
+    // A joining site's SPIRE trust domain is its own (ADR 1164 D1), refused
+    // before any phase when it would equal the founder's (GB-464).
+    if joiner && !founder_group.is_empty() && target.converges_as() == "core" {
+        refuse_shared_spire_trust_domain(repo, site, &site_group, &founder_site, &founder_group)?;
+    }
     let values = Values::new(target, site, &founder_site);
     let preflight_target = target.preflight(&values);
     let converge = target.converges_as();
@@ -3068,6 +3121,47 @@ mod tests {
         let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-280"), "{e}");
         assert!(e.to_string().contains("zagros.example.org"), "{e}");
+    }
+
+    /// ADR 1164 D1: a joining site runs SPIRE under its own trust domain. A
+    /// name that resolves to the founder's (set in group_vars/all, or the same
+    /// name in both sites' groups) is refused before any phase (GB-464); a name
+    /// of each site's own, derived or pinned, passes; a templated name is not
+    /// judged; only the core node is.
+    #[test]
+    fn a_joiner_under_the_founders_spire_trust_domain_is_refused() {
+        let t = joiner_checkout();
+        let gv = t.path().join("ops/ansible/group_vars");
+        let core = || plan(t.path(), &opts("zagros-b", "core", "zagros"));
+        let code = |r: Result<Vec<Phase>>| r.err().and_then(|e| e.downcast_ref::<goat_errors::Coded>().map(|c| (c.code.clone(), c.to_string())));
+        // Derived per site: site_id differs, so the names differ.
+        std::fs::create_dir_all(gv.join("zagros_hosts")).unwrap();
+        std::fs::write(gv.join("zagros_hosts/vars.yml"), "site_id: zagros\nsite_dns_zone: zagros.example.org\n").unwrap();
+        std::fs::write(gv.join("zagros_b_hosts/site.yml"), "site_id: zagros-b\n").unwrap();
+        core().unwrap();
+        // Each site pins its own name.
+        std::fs::write(gv.join("zagros_hosts/spire.yml"), "spire_trust_domain: zagros.zagros.lan\n").unwrap();
+        std::fs::write(gv.join("zagros_b_hosts/spire.yml"), "spire_trust_domain: zagros-b.zagros.lan\n").unwrap();
+        core().unwrap();
+        // The same name in both sites' groups.
+        std::fs::write(gv.join("zagros_b_hosts/spire.yml"), "spire_trust_domain: zagros.zagros.lan\n").unwrap();
+        let (c, m) = code(core()).expect("refused");
+        assert_eq!(c, "GB-464", "{m}");
+        assert!(m.contains("zagros.zagros.lan") && m.contains("group_vars/zagros_b_hosts"), "{m}");
+        // Set once for the whole goatnet in group_vars/all.
+        for f in ["zagros_hosts/spire.yml", "zagros_b_hosts/spire.yml"] {
+            std::fs::remove_file(gv.join(f)).unwrap();
+        }
+        std::fs::create_dir_all(gv.join("all")).unwrap();
+        std::fs::write(gv.join("all/spire.yml"), "spire_trust_domain: zagros.zagros.lan\n").unwrap();
+        let (c, m) = code(core()).expect("refused");
+        assert_eq!(c, "GB-464", "{m}");
+        assert!(m.contains("set in group_vars/all"), "{m}");
+        // Only the core node runs a site's SPIRE server; other classes are not judged.
+        plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        // A templated name is not resolved here, so it is not judged.
+        std::fs::write(gv.join("all/spire.yml"), "spire_trust_domain: \"{{ goatnet_name }}.zagros.lan\"\n").unwrap();
+        core().unwrap();
     }
 
     /// The joiner's bootstrap passes carry site_id as a play variable (the

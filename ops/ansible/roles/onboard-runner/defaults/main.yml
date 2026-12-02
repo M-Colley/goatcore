@@ -120,8 +120,9 @@ onboard_runner_mtls_enabled: false
 # The console's mTLS onboarding listener (its :9443, container-name reachable on
 # the shared network). Only used when onboard_runner_mtls_enabled.
 onboard_runner_mtls_onboard_url: "https://goat-id-console:9443"
-# SPIFFE ID the runner accepts as the console (server-identity check).
-onboard_runner_console_spiffe_id: "spiffe://{{ spire_trust_domain | default('') }}/goat-id-console"
+# SPIFFE ID the runner accepts as the console (server-identity check). The
+# trust domain falls back to the spire role's own default, <site_id>.<site_dns_zone>.
+onboard_runner_console_spiffe_id: "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/goat-id-console"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the runner's UID so the 0600 SVID key it writes is readable by the runner.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from

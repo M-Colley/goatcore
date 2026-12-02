@@ -6644,6 +6644,20 @@ entries:
     exit: 1
     matches:
       - "GB-458: "
+  - code: GB-464
+    tool: goatbuilder
+    title: a joining site would run SPIRE under the founder's trust domain
+    what: "Every site runs its own SPIRE server under its own trust domain, so a site cut off from the others still vouches for its own programs, and the sites recognise each other by SPIRE federation (ADR 1164). The spire role derives a site's name as <site_id>.<site_dns_zone> unless spire_trust_domain is set. For this joining site it resolves to the same name as the founder's: it is set once for the whole goatnet in group_vars/all, or set to the same name in both sites' groups. A second server under that name would mint a second certificate authority inside the founder's trust domain, and the two sites could not federate. join-node refuses before any phase changes the machine."
+    causes:
+      - "spire_trust_domain is set in group_vars/all, so every site takes the founder's name"
+      - "the joining site's group_vars set spire_trust_domain to the founder's name, copied from the founder's group"
+    fixes:
+      - "remove spire_trust_domain from group_vars/all and set it in the founder's own group_vars, so the founder keeps its name"
+      - "set spire_trust_domain in the joining site's group_vars to a name of its own, or leave it unset so the site derives <site_id>.<site_dns_zone>"
+    read: docs/adr/1164-per-site-spire-trust-domains.md
+    exit: 1
+    matches:
+      - "GB-464: "
   - code: GB-460
     tool: goatbuilder
     title: a machine whose class has its own group does not resolve the site facts its enrolment reads

@@ -416,8 +416,10 @@ EOF
     on_laptop "cd ~/goatcore && sed -i '/^\[mgmt_hosts:children\]/a $JG' ops/ansible/inventory/mgmt-hosts.ini && printf '\n[$JG]\n$NODE ${NODE_AT}ansible_user=ubuntu site_name=$JSITE-a router_role=A signal_uri=netbird.$zone:443\n${CLASS_SECTION}' >> ops/ansible/inventory/mgmt-hosts.ini"
     DECLS+=("the node's inventory line, its group a child of [mgmt_hosts]")
     # The site's group_vars: the founder's, with what a joining site says differently.
-    # join-node reads a site's facts from the top level of its vars.yml.
-    on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && cat > /tmp/joiner.yml" <<EOF
+    # join-node reads a site's facts from the top level of its vars.yml. The founder's
+    # SPIRE trust domain is not copied: every site runs its own, derived from its
+    # site_id (ADR 1164), and join-node refuses the founder's name at a joiner (GB-464).
+    on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && sed -i '/^spire_trust_domain:/d' $JG/*.yml && cat > /tmp/joiner.yml" <<EOF
 goatnet_founder: false
 join_founder_site: $NET
 site_id: $JSITE
