@@ -156,7 +156,7 @@ goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core
 
 Like `standup`, `join-node` draws its graph first and takes `--mode`; its
 graph is still a chain of its phases, so both modes run the same order. It prints the path of its log, then each phase's
-heading and `ok in <time>`. Add `-q` for failures only, `-v` to see the full
+heading and `ok in <time>`, with a running line while a phase runs long. Add `-q` for failures only, `-v` to see the full
 output of Ansible and the scripts, or `-vv` to see every command as well; the
 log always holds everything
 ([chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows)).

@@ -1,11 +1,13 @@
 # goatbuilder output levels: what a command shows while it runs
 
-Status: built in part, 2026-11-29. **Built** (the second PR below): the four
-levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the failure
-block, quiet's table, and debug's setting names for the project settings and a
-run's inputs, all unit- and fixture-tested, not measured on a host. **Designed,
-not built**: the running line, `--progress json`, steps for `grow` and
-`image`, and the read-only verbs' child processes at verbose and debug.
+Status: built in part, 2026-11-29. **Built** (the second and third PRs below):
+the four levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the
+failure block, quiet's table, debug's setting names for the project settings
+and a run's inputs, and the running line of a step that runs in the
+foreground, with its usual time and its task, all unit- and fixture-tested, not
+measured on a host. **Designed, not built**: running lines for steps that run
+at the same time, `--progress json`, steps for `grow` and `image`, and the
+read-only verbs' child processes at verbose and debug.
 Tracking issue: #1562.
 
 | Related | |
@@ -114,9 +116,12 @@ alive:
   running line: the terminal is the child's until it exits. Its output is on
   the terminal at every level, quiet included, and is in no log, as today; its
   failure block has no `why` lines.
+- At verbose and debug the tools' output is on the terminal, so the line is
+  never redrawn there: a new `running` line prints every 30 seconds instead.
 - Steps that run at the same time (the observability legs, the image pull, the
   phase-12 waves, and the parallel legs of #1563 and #1564) each have their own
-  running line. On a terminal they are one block, one line per running step, in
+  running line (**not built**: these steps write their own logs today, and their
+  join prints when they end). On a terminal they are one block, one line per running step, in
   the order they started. Off a terminal, each prints its own line every 30
   seconds.
 - The line is cut to fit 80 columns: the task is shortened from its end, never
@@ -331,8 +336,8 @@ help, book, tutorial and tutor text.
    the run log and its retention; quiet's table for every verb; the harnesses
    on this machine set `GOATBUILDER_LEVEL=verbose`. Normal prints start and end
    lines only.
-3. The running line: the usual time from run records, the task markers, the
-   terminal and non-terminal forms, concurrent steps.
+3. **Built**, but for concurrent steps. The running line: the usual time from
+   run records, the task markers, the terminal and non-terminal forms.
 4. `--progress json` and its schema.
 5. The verbs without phases today: `grow` and `image` move to `runner::phase`,
    and the read-only verbs' child processes print as probes at verbose and debug.

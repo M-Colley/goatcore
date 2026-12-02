@@ -246,6 +246,115 @@ pub fn setting(name: &str, source: &str) {
     }
 }
 
+// ------------------------------------------------------------ the running line
+
+/// After how many seconds a step gets a running line, and how often a new one
+/// prints when stderr is not a terminal. A unit test shortens both.
+static RUNNING_AFTER_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30);
+static RUNNING_EVERY_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30);
+
+pub fn running_after() -> u64 {
+    RUNNING_AFTER_SECS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn running_every() -> u64 {
+    RUNNING_EVERY_SECS.load(std::sync::atomic::Ordering::Relaxed).max(1)
+}
+
+#[cfg(test)]
+pub fn set_running_secs(after: u64, every: u64) {
+    RUNNING_AFTER_SECS.store(after, std::sync::atomic::Ordering::Relaxed);
+    RUNNING_EVERY_SECS.store(every, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A duration as a person reads it: `41s`, `7m50s`, `1h05m`.
+pub fn human_secs(secs: u64) -> String {
+    match secs {
+        0..=119 => format!("{secs}s"),
+        120..=3599 => format!("{}m{:02}s", secs / 60, secs % 60),
+        _ => format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60),
+    }
+}
+
+/// The current task a line of a step's output names, from the markers a runner
+/// can trust only (goatbuilder-output-levels.md, "The current task"): ansible's
+/// `PLAY [..]` and `TASK [..]` headings, and a line a goatcore script prints on
+/// purpose, `goatbuilder-task: <text>`. Any other line names none, so a value
+/// a tool prints never reaches the running line.
+pub fn task_marker(line: &str) -> Option<String> {
+    let l = line.trim_end();
+    if let Some(t) = l.strip_prefix("goatbuilder-task: ") {
+        let t = t.trim();
+        return (!t.is_empty()).then(|| t.chars().take(120).collect());
+    }
+    for head in ["TASK [", "PLAY ["] {
+        if let Some(rest) = l.strip_prefix(head) {
+            let inner = rest.split_once(']')?.0;
+            return Some(format!("{head}{}]", inner.chars().take(110).collect::<String>()));
+        }
+    }
+    None
+}
+
+/// The running line: elapsed time, the usual time when known, `longer than
+/// usual` past one and a half times it, and the current task, cut to 80
+/// columns from the task's end, never the time.
+pub fn running_line(elapsed: u64, usual: Option<u64>, task: Option<&str>) -> String {
+    let mut head = format!("  running {}", human_secs(elapsed));
+    if let Some(u) = usual {
+        head.push_str(&format!(" of usually {}", human_secs(u)));
+        if elapsed * 2 > u * 3 {
+            head.push_str(", longer than usual");
+        }
+    }
+    match task {
+        Some(t) => {
+            let room = 80usize.saturating_sub(head.chars().count() + 3);
+            let t: String = if t.chars().count() > room { t.chars().take(room.saturating_sub(1)).chain(std::iter::once('\u{2026}')).collect() } else { t.to_string() };
+            if room < 8 {
+                head
+            } else {
+                format!("{head} \u{b7} {t}")
+            }
+        }
+        None => head,
+    }
+}
+
+/// The usual time of a step: the median duration, in seconds, of the same verb's
+/// same step (id and name) in the newest five run records under `runs` whose step
+/// passed. `None` with no such record.
+pub fn usual_secs(runs: &Path, verb: &str, id: &str, name: &str) -> Option<u64> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(runs).ok()?.flatten().map(|e| e.path()).filter(|p| p.join("run.json").is_file()).collect();
+    dirs.sort();
+    let mut took: Vec<u64> = Vec::new();
+    for d in dirs.iter().rev() {
+        if took.len() == 5 {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(d.join("run.json")) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        if v["verb"].as_str() != Some(verb) {
+            continue;
+        }
+        let phases = v["phases"].as_array().cloned().unwrap_or_default();
+        let hit = phases.iter().rev().find(|p| p["id"].as_str() == Some(id) && p["name"].as_str() == Some(name) && p["exit"].as_i64() == Some(0));
+        let secs = hit.and_then(|p| {
+            let a = chrono::DateTime::parse_from_rfc3339(p["started"].as_str()?).ok()?;
+            let b = chrono::DateTime::parse_from_rfc3339(p["ended"].as_str()?).ok()?;
+            u64::try_from((b - a).num_seconds()).ok()
+        });
+        if let Some(s) = secs {
+            took.push(s);
+        }
+    }
+    if took.is_empty() {
+        return None;
+    }
+    took.sort_unstable();
+    Some(took[took.len() / 2])
+}
+
 /// How recently a log may have been written and still be pruned: a run that
 /// wrote its log within the hour may still be going.
 const PRUNE_QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -426,6 +535,50 @@ mod tests {
         assert!(Level::resolve(false, 0, Some("loud"))
             .unwrap_err()
             .contains("quiet, normal, verbose or debug"));
+    }
+
+    #[test]
+    fn only_trusted_markers_name_the_current_task() {
+        assert_eq!(task_marker("TASK [goat-baseline : install base packages] ****"), Some("TASK [goat-baseline : install base packages]".into()));
+        assert_eq!(task_marker("PLAY [site-bootstrap] ***"), Some("PLAY [site-bootstrap]".into()));
+        assert_eq!(task_marker("goatbuilder-task: waiting for the schema"), Some("waiting for the schema".into()));
+        assert_eq!(task_marker("setup key: ABCD-1234"), None);
+        assert_eq!(task_marker("ok: [alpha-core-a]"), None);
+    }
+
+    #[test]
+    fn the_running_line_names_the_time_the_usual_time_and_the_task() {
+        assert_eq!(running_line(270, Some(470), Some("TASK [x]")), "  running 4m30s of usually 7m50s \u{b7} TASK [x]");
+        assert_eq!(running_line(45, None, None), "  running 45s");
+        assert_eq!(running_line(800, Some(470), None), "  running 13m20s of usually 7m50s, longer than usual");
+        let long = "TASK [".to_string() + &"y".repeat(200) + "]";
+        let l = running_line(270, Some(470), Some(&long));
+        assert!(l.chars().count() <= 80 && l.starts_with("  running 4m30s of usually 7m50s \u{b7} TASK [y"), "{l}");
+    }
+
+    #[test]
+    fn the_usual_time_is_the_median_of_the_newest_five_passes() {
+        let d = tempfile::tempdir().unwrap();
+        let rec = |n: u32, verb: &str, secs: i64, exit: i64| {
+            let dir = d.path().join(format!("202611{n:02}T000000Z-{verb}-1"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let start = chrono::DateTime::parse_from_rfc3339("2026-11-01T00:00:00Z").unwrap();
+            let end = start + chrono::Duration::seconds(secs);
+            let v = serde_json::json!({"verb": verb, "phases": [{"id": "2", "name": "baseline", "started": start.to_rfc3339(), "ended": end.to_rfc3339(), "exit": exit}]});
+            std::fs::write(dir.join("run.json"), v.to_string()).unwrap();
+        };
+        assert_eq!(usual_secs(d.path(), "standup", "2", "baseline"), None);
+        rec(1, "standup", 1000, 0); // the sixth newest: left out
+        rec(2, "standup", 400, 0);
+        rec(3, "standup", 470, 0);
+        rec(4, "standup", 9999, 2); // failed: left out
+        rec(5, "standup", 500, 0);
+        rec(6, "join-node", 5, 0); // another verb: left out
+        rec(7, "standup", 450, 0);
+        rec(8, "standup", 480, 0);
+        rec(9, "standup", 460, 0);
+        assert_eq!(usual_secs(d.path(), "standup", "2", "baseline"), Some(470));
+        assert_eq!(usual_secs(d.path(), "standup", "2", "other"), None);
     }
 
     #[test]

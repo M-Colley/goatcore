@@ -85,6 +85,9 @@ struct Phase {
     purpose: String,
     /// Whether its header is printed yet.
     shown: bool,
+    /// Its usual time on this machine (progress::usual_secs), read when its
+    /// header prints.
+    usual: Option<u64>,
 }
 
 /// One phase as the run record keeps it.
@@ -307,6 +310,7 @@ pub fn phase(id: &str, name: &str, purpose: &str) {
             name: name.to_string(),
             purpose: purpose.to_string(),
             shown: false,
+            usual: None,
         });
     }
 }
@@ -548,12 +552,12 @@ impl Cmd {
                 // caller set (`stdout`, `stderr`) stays on the child for the caller.
                 if !self.stdout_set {
                     if let Some(o) = c.stdout.take() {
-                        copy_in_background(o, log.clone(), step.clone());
+                        copy_in_background(o, log.clone(), step.clone(), Arc::new(Mutex::new(None)));
                     }
                 }
                 if !self.stderr_set {
                     if let Some(e) = c.stderr.take() {
-                        copy_in_background(e, log, step.clone());
+                        copy_in_background(e, log, step.clone(), Arc::new(Mutex::new(None)));
                     }
                 }
                 entry.log_note = Some("started in the background; its end is not recorded".into());
@@ -623,7 +627,15 @@ impl Cmd {
                         say_at(Level::Normal, &format!("log {}", shown(&l)));
                     }
                 }
-                say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}", p.id, p.name));
+                p.usual = run
+                    .dir
+                    .parent()
+                    .and_then(|runs| crate::progress::usual_secs(runs, &run.verb, &p.id, &p.name));
+                let usual = p
+                    .usual
+                    .map(|u| format!("   (usually {})", crate::progress::human_secs(u)))
+                    .unwrap_or_default();
+                say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}{usual}", p.id, p.name));
             }
             say_at(Level::Debug, &format!("  $ {line}   ({at})"));
         }
@@ -739,15 +751,22 @@ impl Cmd {
             self.inner.stderr(Stdio::piped());
         }
         let step = entry.phase.clone().unwrap_or_else(|| "probe".to_string());
+        let task: Task = Arc::new(Mutex::new(None));
         let mut child = self.inner.spawn()?;
         let mut threads = Vec::new();
         if let Some(o) = child.stdout.take() {
-            threads.push(copy_in_background(o, log.clone(), step.clone()));
+            threads.push(copy_in_background(o, log.clone(), step.clone(), task.clone()));
         }
         if let Some(e) = child.stderr.take() {
-            threads.push(copy_in_background(e, log, step.clone()));
+            threads.push(copy_in_background(e, log, step.clone(), task.clone()));
         }
+        // A step in a phase gets a running line while it runs
+        // (goatbuilder-output-levels.md); a probe does not.
+        let ticker = entry.phase.as_ref().map(|_| Ticker::start(usual_now(), task));
         let status = child.wait();
+        if let Some(t) = ticker {
+            t.stop();
+        }
         for t in threads {
             let _ = t.join();
         }
@@ -818,6 +837,7 @@ fn copy_in_background<R: Read + Send + 'static>(
     mut from: R,
     log: Option<Arc<Mutex<std::fs::File>>>,
     step: String,
+    task: Task,
 ) -> std::thread::JoinHandle<()> {
     let to_terminal = crate::progress::shows(Level::Verbose);
     std::thread::spawn(move || {
@@ -826,6 +846,12 @@ fn copy_in_background<R: Read + Send + 'static>(
         let mut redactor = crate::redact::Redactor::new();
         let mut emit = |raw: &[u8], newline: bool| {
             let text = redactor.line(&String::from_utf8_lossy(raw));
+            // The running line's task, read from the redacted line.
+            if let Some(t) = crate::progress::task_marker(&text) {
+                if let Ok(mut g) = task.lock() {
+                    *g = Some(t);
+                }
+            }
             let nl = if newline { "\n" } else { "" };
             if to_terminal {
                 let mut e = std::io::stderr();
@@ -859,6 +885,83 @@ fn copy_in_background<R: Read + Send + 'static>(
             emit(&line, false);
         }
     })
+}
+
+/// The current task a step's output last named (progress::task_marker).
+type Task = Arc<Mutex<Option<String>>>;
+
+/// The open phase's usual time, for its running line.
+fn usual_now() -> Option<u64> {
+    lock_run().as_ref().and_then(|r| r.phase.as_ref()).and_then(|p| p.usual)
+}
+
+/// Whether the running line is redrawn in place: at normal, on a terminal (not
+/// in a test's sink). Otherwise a new line prints every `running_every` seconds.
+fn redraws() -> bool {
+    use std::io::IsTerminal;
+    crate::progress::level() == Level::Normal
+        && SINK.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+        && std::io::stderr().is_terminal()
+}
+
+/// The running line of one step (goatbuilder-output-levels.md, "The running
+/// line"): nothing for its first `running_after` seconds; then, on a terminal at
+/// normal, one line redrawn each second and erased when the step ends, and
+/// anywhere else a new line every `running_every` seconds. Never at quiet.
+struct Ticker {
+    done: Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Ticker {
+    fn start(usual: Option<u64>, task: Task) -> Ticker {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = done.clone();
+        let level = crate::progress::level();
+        let redraw = redraws();
+        #[cfg(test)]
+        let test_level = level;
+        let thread = std::thread::spawn(move || {
+            #[cfg(test)]
+            crate::progress::set_level_in_test(Some(test_level));
+            let t0 = Instant::now();
+            let (after, every) = (crate::progress::running_after(), crate::progress::running_every());
+            let mut last_print: Option<u64> = None;
+            let mut drawn = false;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let el = t0.elapsed().as_secs();
+                if el < after || level == Level::Quiet {
+                    continue;
+                }
+                let current = task.lock().ok().and_then(|g| g.clone());
+                let line = crate::progress::running_line(el, usual, current.as_deref());
+                if redraw {
+                    if last_print != Some(el) {
+                        let mut e = std::io::stderr();
+                        let _ = write!(e, "\r\x1b[2K{line}");
+                        let _ = e.flush();
+                        drawn = true;
+                        last_print = Some(el);
+                    }
+                } else if last_print.is_none_or(|p| el >= p + every) {
+                    say_at(Level::Normal, &line);
+                    last_print = Some(el);
+                }
+            }
+            if drawn {
+                let mut e = std::io::stderr();
+                let _ = write!(e, "\r\x1b[2K");
+                let _ = e.flush();
+            }
+        });
+        Ticker { done, thread }
+    }
+
+    fn stop(self) {
+        self.done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.thread.join();
+    }
 }
 
 /// The log file, made with its directory; readable by its owner only, since a
@@ -1194,6 +1297,41 @@ mod tests {
         assert!(log.contains("[5] from-the-child"), "{log}");
         assert!(log.contains("  ok in "), "{log}");
         assert_eq!(frame(), "", "quiet shows nothing of a step that passed");
+    }
+
+    /// A long step prints a running line (here after 1 s, every 1 s, since the
+    /// sink is not a terminal): its elapsed time and the task its output last
+    /// named with a trusted marker, never another line. Its usual time comes
+    /// from the run records beside this run.
+    #[test]
+    fn a_long_step_prints_a_running_line_with_its_usual_time_and_task() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        crate::progress::set_running_secs(1, 1);
+        let t = tempfile::tempdir().unwrap();
+        let past = t.path().join("runs/20261101T000000Z-standup-1");
+        std::fs::create_dir_all(&past).unwrap();
+        std::fs::write(
+            past.join("run.json"),
+            r#"{"verb":"standup","phases":[{"id":"2","name":"baseline","started":"2026-11-01T00:00:00Z","ended":"2026-11-01T00:07:50Z","exit":0}]}"#,
+        )
+        .unwrap();
+        begin(t.path(), "standup", vec![], None);
+        phase("2", "baseline", "");
+        Cmd::new("sh")
+            .args(["-c", "echo 'TASK [goat-baseline : install]'; echo 'secret-value-1234'; sleep 2.6"])
+            .status()
+            .unwrap();
+        end();
+        crate::progress::set_running_secs(30, 30);
+        let f = frame();
+        let lines: Vec<&str> = f.lines().collect();
+        assert_eq!(lines[0], "Phase 2 \u{b7} baseline   (usually 7m50s)", "{f}");
+        let running: Vec<&&str> = lines.iter().filter(|l| l.starts_with("  running ")).collect();
+        assert!(!running.is_empty(), "{f}");
+        assert!(running[0].ends_with("of usually 7m50s \u{b7} TASK [goat-baseline : install]"), "{f}");
+        assert!(!f.contains("secret-value-1234"), "{f}");
+        assert!(lines.last().unwrap().starts_with("  ok in "), "{f}");
     }
 
     /// Quiet prints nothing for a step that passes, and the whole failure block

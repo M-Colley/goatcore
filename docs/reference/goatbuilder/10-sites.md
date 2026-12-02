@@ -25,7 +25,7 @@ Pick one per run; the default suits a person at a terminal.
 | Level | Flag | Shows on stderr | Pick it |
 |---|---|---|---|
 | quiet | `-q` | failures only; the table keeps the verdict and the problems | in a script, or when only a failure matters |
-| normal | none | the run's log, then each phase's heading and `ok in <time>` | at a terminal, by default |
+| normal | none | the run's log, then each phase's heading and `ok in <time>`; past 30 seconds, a running line | at a terminal, by default |
 | verbose | `-v` | normal, plus the full output of Ansible and the scripts | to watch a phase work, or when a harness keeps the output |
 | debug | `-vv` | verbose, plus every command and the name and source of each setting read | to see exactly what goatbuilder runs |
 
@@ -35,9 +35,17 @@ A normal run reads:
 log ~/.goat/state/runs/20261129T101500Z-standup-4242/output.log
 Phase 1 · gates
   ok in 41s
-Phase 2 · baseline
+Phase 2 · baseline   (usually 7m50s)
+  running 4m30s of usually 7m50s · TASK [goat-baseline : install base packages]
   ok in 7m58s
 ```
+
+A phase that runs past 30 seconds gets a running line: how long it has run, its
+usual time on this machine (the median of its last five passes in the run
+records), and the task Ansible last named. On a terminal the line is redrawn in
+place and erased when the phase ends; in a pipe or a log a new one prints every
+30 seconds. Past one and a half times its usual time it says `longer than
+usual`, which is a hint, never a limit.
 
 The whole output, at debug, always goes to that log, `output.log` in the run's
 directory, so a quiet or normal run loses nothing. A run that writes a record
