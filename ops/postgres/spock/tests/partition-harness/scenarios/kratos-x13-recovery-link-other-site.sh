@@ -12,10 +12,11 @@
 # excluded and carries neither of the others, so they stay at A. B is handed
 # the same link and code and presents them to its own public endpoint.
 #
-# Pass beyond the common conditions: B's Kratos refuses both, while cut off
-# and after heal, and A's redeems both. The other half of X13, the link naming
-# the issuing site's host and the outbound mail queue recording the site, is
-# not built and is not checked here.
+# Pass beyond the common conditions: B's Kratos refuses both, before heal
+# (cut off, or inside the replication delay) and after heal, and A's redeems
+# both. The other half of X13, the link naming the issuing site's host and the
+# outbound mail queue recording the site, is not built and is not checked
+# here.
 
 EMAIL="x13-$RUN@harness.test"
 EXPECT=""
@@ -59,7 +60,9 @@ write_a() {
   jq -r '.recovery_link | capture("flow=(?<f>[0-9a-f-]+)").f' "$SCRATCH/minted" > "$SCRATCH/code-flow"
   jq -r .recovery_code "$SCRATCH/minted" > "$SCRATCH/code"
 }
-write_b() { refused_at b "while cut off"; }
+# Before heal: across a cut (the default), or inside the replication delay
+# (HARNESS_MODE=delay, gate row I6), where the subscriptions stay on.
+write_b() { refused_at b "$([[ "${MODE:-cut}" == delay ]] && echo "inside the delay" || echo "while cut off")"; }
 # After heal: B still refuses both, and A, the issuing site, redeems both.
 # Done here, not in check, so whatever a redemption writes is replicated
 # before the drift check.
