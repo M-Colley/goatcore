@@ -5,7 +5,9 @@ crates/goatbuilder/src/inspect.rs. These cases hold the verdicts an operator
 reads: agreement, a disagreement, a component verify was never run for, a
 verify report that read no machine at all (its transport failed), which is not
 a measurement and must not be reported as a verify that was not run, and a
-component with no ledger coverage, which has no recorded state to compare.
+component with no ledger coverage, which has no recorded state to compare, and
+a declared gap at a joining site, which status and diff report as GAP and
+verify reads as not converged.
 
 Run: python3 -m pytest -q ops/goatbuilder/test_c3_agreement.py
 """
@@ -94,6 +96,27 @@ class C3Agreement(unittest.TestCase):
         self.assertIn("verify-portal.json", out)
         self.assertIn("read no machine", out)
 
+    def test_an_uncovered_component_whose_verify_refused_is_named_not_a_refusal(self):
+        # c3-measure.sh runs verify for every component status names; for one with
+        # ledger_component: null, verify can refuse before reading a machine (GB-005).
+        # There is nothing to compare, so that is no reason to call the run no measurement.
+        status = rows(*[(c["name"], c["detail"]) for c in STATUS["checks"]],
+                      ("zagros/*/signal-server", "no ledger coverage (ledger_component: null); main declares signal-server@sha256:3a2600000000"))
+        diff = rows(*[(c["name"], c["detail"]) for c in DIFF["checks"]],
+                    ("zagros/*/signal-server", "no ledger coverage (ledger_component: null); main declares signal-server@sha256:3a2600000000"))
+        refused = {"schema": "goatbuilder.error/v1", "code": "GB-005",
+                   "error": "no deploy playbook for signal-server (looked for signal-server-deploy.yml)"}
+        rc, out = self.run_c3(status, diff, [("portal", VERIFY), ("signal-server", refused)])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("c3: no ledger coverage, not compared: signal-server", out)
+        self.assertIn("agree on 2 machine(s), 1 component(s)", out)
+
+    def test_a_covered_component_whose_verify_read_nothing_is_still_no_measurement(self):
+        refused = {"schema": "goatbuilder.error/v1", "code": "GB-005", "error": "no deploy playbook for portal"}
+        rc, out = self.run_c3(STATUS, DIFF, [("portal", refused)])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("read no machine for portal", out)
+
     def test_a_component_with_no_ledger_coverage_is_named_and_not_compared(self):
         # ledger_component: null. status and diff say so in one row; verify reads a
         # ledger that is never written and finds every machine not converged. There
@@ -113,6 +136,58 @@ class C3Agreement(unittest.TestCase):
         self.assertNotIn("DISAGREE", out)
         self.assertIn("c3: no ledger coverage, not compared: relay", out)
         self.assertIn("agree on 2 machine(s), 1 component(s)", out)
+
+
+GAP_LINE = ("GAP: declared, not yet built at this site: a site's own SPIRE server and trust domain "
+            "(ADR 1164) is designed, not built (ADR 1164); main declares spire-server:1.11.2")
+
+
+class C3DeclaredGap(unittest.TestCase):
+    """A joining site declares a service this build does not build there (#1460's GAP row).
+    status and diff report it as GAP; nothing was deployed, so verify reads no ledger."""
+
+    run_c3 = C3Agreement.run_c3
+
+    def gap_case(self, diff_detail=GAP_LINE,
+                 beta_verify="NOT converged — ledger tail: beta-core-1 | CHANGED | rc=0 | (stdout) NO_LEDGER"):
+        status = rows(*[(c["name"], c["detail"]) for c in STATUS["checks"]],
+                      ("zagros/core-a/spire", "converged on spire:1.11.2@sha256:0ca000000000"),
+                      ("zagros/beta-core-1/spire", GAP_LINE))
+        diff = rows(*[(c["name"], c["detail"]) for c in DIFF["checks"]],
+                    ("zagros/core-a/spire", "same: spire:1.11.2@sha256:0ca000000000"),
+                    ("zagros/beta-core-1/spire", diff_detail))
+        spire = rows(
+            ("zagros/transport", "groups [zagros_hosts beta_hosts] via direct (mgmt-hosts.ini)"),
+            ("zagros/core-a", "converged on sha256:0ca000000000"),
+            ("zagros/beta-core-1", beta_verify),
+            ("zagros/spire", "spire on zagros: NOT converged everywhere (see above)"),
+        )
+        return self.run_c3(status, diff, [("portal", VERIFY), ("spire", spire)])
+
+    def test_a_gap_both_report_is_named_and_not_compared(self):
+        rc, out = self.gap_case()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("row with no verdict", out)
+        self.assertNotIn("DISAGREE", out)
+        self.assertIn("c3: declared gap, not compared: beta-core-1/spire", out)
+        self.assertIn("agree on 2 machine(s), 2 component(s): 2 healthy, 1 drifted", out)
+
+    def test_a_gap_where_verify_read_an_installed_release_is_a_disagreement(self):
+        # status and diff say the site does not build it; the machine's ledger says it is there.
+        rc, out = self.gap_case(beta_verify="converged on sha256:0ca000000000 — ledger row ts 2026-12-01T00:00:00Z")
+        self.assertEqual(rc, 3, out)
+        self.assertNotIn("declared gap, not compared", out)
+        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify healthy, diff gap", out)
+
+    def test_a_gap_where_verify_read_a_ledger_behind_is_a_disagreement(self):
+        rc, out = self.gap_case(beta_verify="NOT converged — ledger tail: beta-core-1 | ok | spire:1.11.1")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify drifted, diff gap", out)
+
+    def test_a_gap_only_status_reports_is_a_disagreement(self):
+        rc, out = self.gap_case(diff_detail="DRIFT: running nothing, declared spire:1.11.2")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify drifted, diff drifted", out)
 
 
 if __name__ == "__main__":
