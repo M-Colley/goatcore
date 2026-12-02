@@ -155,6 +155,15 @@ con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-a
   echo "$id"
 }
 
+queue_entries() { # queue_entries <site> <db> <table> <value>  -> resolution-queue entries for that value (design §3.1 class 4)
+  # The queue reads the value_collisions view of the store's database; a store
+  # without one has no queue, and the answer says so.
+  if [[ "$(q "$1" "$2" "SELECT to_regclass('value_collisions') IS NOT NULL;")" != t ]]; then
+    echo "no queue: $2 has no value_collisions view"; return 0
+  fi
+  q "$1" "$2" "SELECT count(*) FROM value_collisions WHERE table_name = '$3' AND value = '$4';"
+}
+
 runner_cycle() { # runner_cycle <site>   one poll cycle of that site's runner, then its mints are written there
   local root="$SCRATCH/runner-$1"
   mkdir -p "$root"

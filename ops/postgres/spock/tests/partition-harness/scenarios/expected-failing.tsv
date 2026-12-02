@@ -2,3 +2,7 @@
 # Each still runs and is reported FAILING; the job fails if one passes while listed here,
 # or if a scenario fails that is not listed.
 portal-c1-topic-create-both-sides	design §3.1 class 1 not built: topics.id is a per-site integer sequence, so B refuses its first topic while cut off with a duplicate key on an id A used
+console-c1-reactivation-request-both-sides	inventory C21 key not built: the request id is random and (peer_id, hold_entered_at) only a unique index, so each site keeps its own row and the other's is refused on arrival
+console-c4-same-email-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's onboarding store, so two live proposals for one email reach no queue
+console-c4-org-slug-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's org store; last-write-wins keeps one org's facts and the other's reach no queue
+console-c4-ssh-key-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's onboarding store; each site keeps its own ssh_keys row for the pair
