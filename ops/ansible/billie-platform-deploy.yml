@@ -1,0 +1,128 @@
+---
+# billie-platform-deploy.yml: a Billie node's platform from its pinned, signed
+# release (gate J17; docs/design/goatbuilder-build-targets.md section 3.4).
+#
+# The play of the release component `billie-platform`, found by its name.
+# join-node runs it in phase 13 of a machine of the type billie, and
+# `goatbuilder deploy` and `rollback` run it on a group, after goatbuilder has
+# fetched open-billie's SHA256SUMS, verified its signature for open-billie's
+# release workflow at the pin's tag, and held the package to it, on the
+# operator's machine. Never run by hand with files nothing verified.
+#
+# open-billie installs its own platform; this play calls its commands and
+# reimplements none of them:
+#   1. the host is Ubuntu 24.04, the only release the platform supports, or
+#      nothing is installed;
+#   2. the release-file role puts the verified package in place and writes the
+#      deploy ledger row;
+#   3. apt installs exactly that package, again even when its version is
+#      installed already, with what it depends on, and the version dpkg then
+#      reports must be the package's;
+#   4. a node with no identity gets one, named for the machine, with
+#      `billie init <machine> --supply connected`; one that has an identity
+#      keeps it (billie init refuses to overwrite one);
+#   5. `billie apply` converges the platform and `billie verify` must pass.
+# When step 3 to 5 fails, the play removes the component's `current` link
+# before it fails, so `goatbuilder verify` reports the host not converged.
+# It enrols nothing on NetBird and configures no fabric: join-node enrols the
+# node, and the fabric's certificates are a later change.
+- name: billie-platform | install the verified release, then the platform's own steps
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  become: true
+  vars:
+    billie_cli: /usr/local/bin/billie
+    billie_identity: /etc/billie/identity/node.yml
+    _bp_current: "{{ release_file_root | default('/opt/goat/releases') }}/{{ release_file_component }}/current"
+  pre_tasks:
+    - name: billie-platform | the host is Ubuntu 24.04, the platform's one release
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_version == '24.04'
+        fail_msg: "{{ inventory_hostname }} runs {{ ansible_distribution }} {{ ansible_distribution_version }}, and the Billie platform supports Ubuntu 24.04 only: nothing was installed"
+        quiet: true
+
+    - name: billie-platform | the node's handle is the machine's name
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,62}$')
+        fail_msg: "billie names a node with lowercase letters, digits and hyphens, at most 63: {{ inventory_hostname }} cannot be one; nothing was installed"
+        quiet: true
+  roles:
+    - role: release-file
+  tasks:
+    - name: billie-platform | install and converge, or leave no file current
+      block:
+        - name: billie-platform | the package the release-file role put in place
+          ansible.builtin.command: readlink -e "{{ _bp_current }}"
+          register: _bp_pkg
+          changed_when: false
+
+        - name: billie-platform | the package's own name and version
+          ansible.builtin.command: dpkg-deb --field "{{ _bp_pkg.stdout }}" Package Version
+          register: _bp_fields
+          changed_when: false
+
+        - name: billie-platform | it is the platform's package
+          ansible.builtin.assert:
+            that:
+              - "_bp_pkg.stdout is match('/.*[.]deb$')"
+              - "_bp_fields.stdout_lines | length == 2"
+              - "_bp_fields.stdout_lines[0] == 'Package: billie-platform'"
+            fail_msg: "{{ _bp_pkg.stdout }} is not the Billie platform's package ({{ _bp_fields.stdout_lines | join(', ') }}): the release's file for this host must be its .deb"
+            quiet: true
+
+        - name: billie-platform | install exactly the verified package and what it depends on
+          ansible.builtin.command:
+            argv: [apt-get, install, --yes, --reinstall, --allow-downgrades, --no-install-recommends, "{{ _bp_pkg.stdout }}"]
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+          register: _bp_apt
+          retries: 20
+          delay: 15
+          until: _bp_apt is succeeded
+          changed_when: true
+
+        - name: billie-platform | the version installed
+          ansible.builtin.command: dpkg-query --showformat '${Version}' --show billie-platform
+          register: _bp_installed
+          changed_when: false
+
+        - name: billie-platform | the version installed is the package's
+          ansible.builtin.assert:
+            that:
+              - "('Version: ' ~ _bp_installed.stdout) == _bp_fields.stdout_lines[1]"
+            fail_msg: "dpkg reports billie-platform {{ _bp_installed.stdout }}, not the release's {{ _bp_fields.stdout_lines[1] }}"
+            quiet: true
+
+        - name: billie-platform | what identity the node has
+          ansible.builtin.stat:
+            path: "{{ billie_identity }}"
+          register: _bp_identity
+
+        - name: billie-platform | an identity for a node that has none
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", init, "{{ inventory_hostname }}", --supply, connected]
+          when: not (_bp_identity.stat.exists and _bp_identity.stat.size > 0)
+          changed_when: true
+
+        - name: billie-platform | apply (the platform's own convergence)
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", apply]
+          register: _bp_apply
+          changed_when: "'changed=0' not in _bp_apply.stdout"
+
+        - name: billie-platform | verify (the platform's own pass or fail)
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", verify]
+          changed_when: false
+      rescue:
+        - name: billie-platform | a platform that did not install or converge has no current file
+          ansible.builtin.file:
+            path: "{{ _bp_current }}"
+            state: absent
+
+        - name: billie-platform | it failed
+          ansible.builtin.fail:
+            msg: "the Billie platform did not install or converge at {{ release_file_ref | default('the previous pin') }} ({{ ansible_failed_task.name | default('') }}): {{ ansible_failed_result.msg | default('') }}. {{ _bp_current }} is removed, so verify reports this host not converged; fix the cause and deploy again"
