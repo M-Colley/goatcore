@@ -12,7 +12,13 @@ machine forwards from another interface reaches both ends.
 
 sends a numbered feed of N frames from one end and counts the feed's frames that
 arrive at another, printing the run's id, so the machine's recording of the same feed
-can be counted (tap-count.py). Exit 0 when the count is --expect (default: N)."""
+can be counted (tap-count.py). Exit 0 when the count is --expect (default: N).
+
+    tap-farend.py BASE udp --from 1a --port P --payload HEX [--count N]
+
+sends N copies of one UDP datagram, as two hosts on the link would exchange it
+(documentation addresses 198.51.100.1 to 198.51.100.2, port P), from one end: what
+software on the machine that reads the link, such as a decoder, then sees."""
 import argparse
 import os
 import socket
@@ -36,6 +42,41 @@ def frame(run, seq):
     dst = bytes.fromhex("020000000002")  # an address nothing holds: a bridge floods it
     body = MAGIC + run + struct.pack(">I", seq)
     return dst + src + struct.pack(">H", ETHERTYPE) + body.ljust(46, b"\0")
+
+
+SRC_IP, DST_IP = bytes([198, 51, 100, 1]), bytes([198, 51, 100, 2])
+
+
+def checksum(b):
+    if len(b) % 2:
+        b += b"\0"
+    s = sum(struct.unpack(">%dH" % (len(b) // 2), b))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return ~s & 0xFFFF
+
+
+def udp_frame(port, payload, sport=40000):
+    """One Ethernet frame holding an IPv4 UDP datagram from SRC_IP to DST_IP."""
+    udp = struct.pack(">HHHH", sport, port, 8 + len(payload), 0) + payload
+    pseudo = SRC_IP + DST_IP + struct.pack(">BBH", 0, 17, len(udp))
+    udp = udp[:6] + struct.pack(">H", checksum(pseudo + udp) or 0xFFFF) + udp[8:]
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0x4000, 64, 17, 0, SRC_IP, DST_IP)
+    ip = ip[:10] + struct.pack(">H", checksum(ip)) + ip[12:]
+    eth = bytes.fromhex("020000000002") + bytes.fromhex("020000000001") + struct.pack(">H", 0x0800)
+    return (eth + ip + udp).ljust(60, b"\0")
+
+
+def send_udp(a):
+    qsrc, msrc = end_ports(a.base, a.src)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx.bind(("127.0.0.1", msrc))
+    f = udp_frame(a.port, bytes.fromhex(a.payload))
+    for _ in range(a.count):
+        tx.sendto(f, ("127.0.0.1", qsrc))
+        time.sleep(a.gap)
+    print(f"sent {a.count} UDP datagrams to {socket.inet_ntoa(DST_IP)}:{a.port} from end {a.src}")
+    return 0
 
 
 def ours(data, run):
@@ -101,8 +142,14 @@ def main():
     f.add_argument("--expect", type=int)
     f.add_argument("--wait", type=float, default=3.0)
     f.add_argument("--gap", type=float, default=0.002)
+    u = sub.add_parser("udp")
+    u.add_argument("--from", dest="src", required=True)
+    u.add_argument("--port", type=int, required=True)
+    u.add_argument("--payload", required=True, help="the datagram's payload, in hex")
+    u.add_argument("--count", type=int, default=3)
+    u.add_argument("--gap", type=float, default=0.2)
     a = ap.parse_args()
-    sys.exit(feed(a))
+    sys.exit(feed(a) if a.cmd == "feed" else send_udp(a))
 
 
 if __name__ == "__main__":

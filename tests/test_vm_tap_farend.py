@@ -44,6 +44,23 @@ class Farend(unittest.TestCase):
         self.assertIsNone(farend.ours(f, other))
         self.assertIsNone(farend.ours(f[:12] + b"\x08\x00" + f[14:], run), "another EtherType is not the feed")
 
+    def test_a_udp_frame_is_the_datagram_two_hosts_on_the_link_would_exchange(self):
+        payload = bytes.fromhex("01000c4b5837000001518060")
+        f = farend.udp_frame(40100, payload)
+        self.assertEqual(len(f), 60)
+        self.assertEqual(f[:12], bytes.fromhex("020000000002020000000001"))
+        self.assertEqual(struct.unpack(">H", f[12:14])[0], 0x0800)
+        ip = f[14:34]
+        self.assertEqual((ip[0], ip[9]), (0x45, 17))
+        self.assertEqual(farend.checksum(ip), 0, "the IPv4 header checksum holds")
+        self.assertEqual((ip[12:16], ip[16:20]), (bytes([198, 51, 100, 1]), bytes([198, 51, 100, 2])))
+        total = struct.unpack(">H", ip[2:4])[0]
+        udp = f[34:14 + total]
+        sport, dport, length, _ = struct.unpack(">HHHH", udp[:8])
+        self.assertEqual((dport, length, udp[8:]), (40100, 8 + len(payload), payload))
+        pseudo = ip[12:20] + struct.pack(">BBH", 0, 17, length)
+        self.assertEqual(farend.checksum(pseudo + udp), 0, "the UDP checksum holds")
+
     def test_end_ports(self):
         self.assertEqual(farend.end_ports(41000, "1a"), (41010, 41011))
         self.assertEqual(farend.end_ports(41000, "2b"), (41022, 41023))
