@@ -60,10 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --quiet 'ansible-core==2.20.3' 'requests==2.32.3'
-          ansible-galaxy collection install \
-            'ansible.posix:>=1.5,<3.0' \
-            'community.general:>=8.0,<11.0' \
-            'community.docker:>=3.4,<5.0'
+          # The collections every other job installs: the image this repository
+          # publishes, by digest (ops/ci/ansible-collections.sh); Galaxy only when
+          # ops/ansible/requirements.yml changed.
+          ops/ci/ansible-collections.sh install
           ansible-playbook --version
           docker compose version
       - name: run-test.sh

@@ -46,7 +46,8 @@ the registries its pinned inputs come from.
 
 **The Ansible collections.** Built: the jobs that install
 `ops/ansible/requirements.yml` (`ci.yml` python-and-ansible and python-tests,
-`deploy-e2e.yml` hermetic, `vm-types.yml`, `goatlite-vm-image.yml` build)
+`deploy-e2e.yml` hermetic, `vm-types.yml`, `goatlite-vm-image.yml` build,
+`postgres-encoding-migrate.yml`)
 run `ops/ci/ansible-collections.sh install`. While the collections' inputs
 (`ops/ansible/requirements.yml`, `ops/ci/ansible-collections/Dockerfile`) are
 those recorded in `ops/ci/ansible-collections/pin.txt`, it pulls the image
@@ -58,8 +59,8 @@ fails three times, it installs from Ansible Galaxy through
 as `environment` (exit 69). A pull request that changes the inputs builds the
 image and installs from it with Galaxy switched off. Not built: a recorded
 image; `pin.txt` names one once main has published it. Not built:
-`ansible-syntax-check.yml` and `postgres-encoding-migrate.yml`, which install
-their own capped versions of three collections from Galaxy.
+`ansible-syntax-check.yml`, which installs its own capped versions of three
+collections from Galaxy.
 
 ### Rule 2. Stages keep their results
 
