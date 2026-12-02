@@ -60,6 +60,10 @@ goat_zenoh_edge_inward_key: "{{ (goat_zenoh_edge_cert_dir ~ '/peering-inward-key
 # changes a file and stops before the edge restarts leaves .restart-pending in
 # the directory, and the next run restarts the edge.
 goat_zenoh_edge_install_certs: false
+# A two-driver peering (gate row B10): the edge makes its own two leaf keys in phase 2
+# (tasks/edge-keys.yml, with goat_zenoh_edge_key_cns naming each leaf's common name),
+# and only their requests leave it.
+goat_zenoh_edge_key_cns: {}
 # The per-peering directory on the edge. Each peering has its own: several
 # peerings on one edge never share or overwrite files. goatbuilder federate
 # allocate renders this same value for an edge group with the switch on. It is

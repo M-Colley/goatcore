@@ -466,7 +466,8 @@ fn every_command_a_hand_off_names_parses_and_refuses_as_not_built() {
         let w = world();
         plays_logging_their_arguments(&w, &public_b64("xaa"));
         two_drivers(&w);
-        let (out, v) = w.run(&["hello-ally", "--from", phase, "--to", phase]);
+        // --as: phase 2's object then names our sovereign id for the edge run.
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", phase, "--to", phase]);
         assert!(out.status.success(), "{}", says(&out));
         let h = v["handoff"].clone();
         assert_eq!(
@@ -1370,15 +1371,30 @@ fn a_two_driver_phase_3_measured_here_is_refused() {
 /// `peering_prepare_result=<file>`) writes the edge result there, as the
 /// play's own last task does: the federation interface and its public key.
 fn plays_logging_their_arguments(w: &World, public_key: &str) {
+    plays_handing_over(w, Some(public_key));
+}
+
+/// The same, with `public_key` None for an edge with no federation interface:
+/// the result names no interface and no key, and still carries the requests.
+fn plays_handing_over(w: &World, public_key: Option<&str>) {
+    let (interface, public_key) = match public_key {
+        Some(k) => ("\"wg-fed1\"".to_string(), format!("\"{k}\"")),
+        None => ("null".to_string(), "null".to_string()),
+    };
     let log = w.root.path().join("log");
     federate_world::exe(
         &w.repo.join("ops/scripts/ansible-preflight.sh"),
         &format!(
-            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last args: $*\" >> '{log}'\nfor a; do case $a in peering_prepare_result=*) f=${{a#peering_prepare_result=}}; mkdir -p \"$(dirname \"$f\")\"; printf '%s\\n' '{{\"schema\": \"goatbuilder.phase2-edge/v1\", \"peering\": \"hello-ally\", \"side\": \"edge\", \"interface\": \"wg-fed1\", \"public_key\": \"{public_key}\"}}' > \"$f\";; esac; done\nexit 0\n",
-            log = log.display()
+            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last args: $*\" >> '{log}'\nfor a; do case $a in peering_prepare_result=*) f=${{a#peering_prepare_result=}}; mkdir -p \"$(dirname \"$f\")\"; printf '%s\\n' '{{\"schema\": \"goatbuilder.phase2-edge/v2\", \"peering\": \"hello-ally\", \"side\": \"edge\", \"interface\": {interface}, \"public_key\": {public_key}, \"requests\": {{\"peering-outward\": \"{req}\", \"peering-inward\": \"{req}\"}}}}' > \"$f\";; esac; done\nexit 0\n",
+            log = log.display(),
+            req = FAKE_REQUEST,
         ),
     );
 }
+
+/// A certificate request's shape, as phase 2's result carries it: the import
+/// checks the shape; phase 8 checks the request itself.
+const FAKE_REQUEST: &str = "-----BEGIN CERTIFICATE REQUEST-----\\nQUFB\\n-----END CERTIFICATE REQUEST-----\\n";
 
 fn edge_run_phase(
     w: &World,
@@ -1396,6 +1412,8 @@ fn edge_run_phase(
         phase,
         "--expect-commit",
         commit,
+        "--as",
+        "xaa",
         "--work",
         edge_work.to_str().unwrap(),
     ])
@@ -1413,9 +1431,13 @@ fn the_edge_driver_runs_phase_2_and_the_controller_imports_it() {
     let w = world();
     plays_logging_their_arguments(&w, &public_b64("xaa"));
     let commit = two_drivers(&w);
-    let (out, v) = w.run(&["hello-ally", "--from", "2", "--to", "2"]);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "2", "--to", "2"]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(v["handoff"]["phase"], 2, "{}", says(&out));
+    // The edge driver needs our sovereign id to name its keys' requests: the
+    // controller's object carries it.
+    let command: Vec<&str> = v["handoff"]["command"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
+    assert!(command.windows(2).any(|w| w == ["--as", "xaa"]), "{command:?}");
     w.clear_log();
 
     let edge_work = w.root.path().join("edge-work");
@@ -1428,7 +1450,10 @@ fn the_edge_driver_runs_phase_2_and_the_controller_imports_it() {
     assert!(
         plays[0].starts_with("play peering-prepare.yml")
             && plays[0].contains("peering_prepare_half=edge")
-            && plays[0].contains(&format!("peering_prepare_result={}", written.display())),
+            && plays[0].contains(&format!("peering_prepare_result={}", written.display()))
+            && plays[0].contains("peering_prepare_edge_keys=true")
+            && plays[0].contains("peering_prepare_outward_cn=fed.xaa.xab.01")
+            && plays[0].contains("peering_prepare_inward_cn=fed.xab.xaa.01"),
         "{log}"
     );
     let bytes = std::fs::read(&written).expect("the edge driver wrote its result");
@@ -1487,16 +1512,30 @@ fn a_phase_2_edge_result_that_does_not_hold_is_not_imported() {
     let (out, _) = w.run(&["hello-ally", "--from", "2", "--to", "2"]);
     assert!(out.status.success(), "{}", says(&out));
     let key = public_b64("xaa");
+    let req = FAKE_REQUEST.replace("\\n", "\n");
+    let requests = serde_json::json!({"peering-outward": req, "peering-inward": req});
     let doc = |peering: &str, side: &str, public_key: &str| {
-        serde_json::json!({"schema": "goatbuilder.phase2-edge/v1", "peering": peering, "side": side,
-            "interface": "wg-fed1", "public_key": public_key})
+        serde_json::json!({"schema": "goatbuilder.phase2-edge/v2", "peering": peering, "side": side,
+            "interface": "wg-fed1", "public_key": public_key, "requests": requests})
         .to_string()
     };
+    let with_requests = |r: serde_json::Value| {
+        serde_json::json!({"schema": "goatbuilder.phase2-edge/v2", "peering": "hello-ally", "side": "edge",
+            "interface": "wg-fed1", "public_key": key, "requests": r})
+        .to_string()
+    };
+    let key_block = ["-----BEGIN ", "PRIVATE KEY-----\nQkJC\n-----END ", "PRIVATE KEY-----\n"].concat();
     for (what, text) in [
         ("another peering's", doc("xac", "edge", &key)),
         ("the core side's", doc("hello-ally", "core", &key)),
         ("a key that is not one", doc("hello-ally", "edge", "not-a-key")),
         ("phase 1's result", edge_result("hello-ally", "edge", true)),
+        ("a result from before the edge made its keys (v1)", serde_json::json!({"schema": "goatbuilder.phase2-edge/v1",
+            "peering": "hello-ally", "side": "edge", "interface": "wg-fed1", "public_key": key}).to_string()),
+        ("a private key in a request", with_requests(serde_json::json!({"peering-outward": format!("{req}{key_block}"), "peering-inward": req}))),
+        ("a request for another leaf", with_requests(serde_json::json!({"peering-outward": req, "core": req}))),
+        ("a request missing", with_requests(serde_json::json!({"peering-outward": req}))),
+        ("a body that is not a request", with_requests(serde_json::json!({"peering-outward": "QUFB", "peering-inward": req}))),
     ] {
         let carried = w.root.path().join("carried.json");
         std::fs::write(&carried, &text).unwrap();
@@ -1514,14 +1553,322 @@ fn a_phase_2_edge_result_that_does_not_hold_is_not_imported() {
         assert!(!w.work.join("handoff/2/edge.json").exists(), "{what}: placed");
     }
     // A result with no federation interface (an IPsec edge) is imported.
-    let text = serde_json::json!({"schema": "goatbuilder.phase2-edge/v1", "peering": "hello-ally",
-        "side": "edge", "interface": null, "public_key": null})
+    let text = serde_json::json!({"schema": "goatbuilder.phase2-edge/v2", "peering": "hello-ally",
+        "side": "edge", "interface": null, "public_key": null, "requests": requests})
     .to_string();
     let carried = w.root.path().join("carried.json");
     std::fs::write(&carried, &text).unwrap();
     let code = confirm_code(text.as_bytes());
     let (out, _) = w.run(&["import", "hello-ally", "2", carried.to_str().unwrap(), "--sha256", &code]);
     assert!(out.status.success(), "an edge with no interface: {}", says(&out));
+}
+
+/// The edge driver's phase 2 needs our sovereign id to name its keys'
+/// requests (`fed.<us>.<them>.01`): without `--as`, as the controller's object
+/// names it, the run is refused and runs nothing.
+#[test]
+fn the_edge_drivers_phase_2_needs_our_sovereign_id() {
+    let w = world();
+    plays_logging_their_arguments(&w, &public_b64("xaa"));
+    let commit = two_drivers(&w);
+    let edge_work = w.root.path().join("edge-work");
+    let (out, _) = w.run(&[
+        "hello-ally", "--side", "edge", "--from", "2", "--to", "2", "--expect-commit", &commit,
+        "--work", edge_work.to_str().unwrap(),
+    ]);
+    assert!(!out.status.success(), "{}", says(&out));
+    assert!(says(&out).contains("--as"), "{}", says(&out));
+    assert!(!w.log().contains("play "), "{}", w.log());
+}
+
+/// Phase 8 of a two-driver peering signs the edge's two requests, read from
+/// phase 2's imported result after hashing it again, and keeps the record of
+/// every edge key it signed beside our CA's state, outside <work>.
+#[test]
+fn a_two_driver_phase_8_signs_the_requests_it_imported() {
+    let w = world();
+    plays_logging_their_arguments(&w, &public_b64("xaa"));
+    let log = w.root.path().join("log");
+    // The stand-in appends to --key-record, as the helper does for each key it signs.
+    federate_world::exe(
+        &w.repo.join("ops/federation/standup/mint-peering-leaves.sh"),
+        &format!(
+            "#!/bin/sh\necho \"mint $*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --key-record ] && {{ mkdir -p \"$(dirname \"$2\")\"; echo '{{\"leaf\": \"peering-outward\"}}' >> \"$2\"; }}; shift; done\nexit 0\n",
+            log.display()
+        ),
+    );
+    let commit = two_drivers(&w);
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "2", "--to", "2"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let edge_work = w.root.path().join("edge-work");
+    let (out, v) = edge_run_phase(&w, "2", &commit, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let written = edge_work.join("handoff/2/edge.json");
+    let (out, _) = w.run(&["import", "hello-ally", "2", written.to_str().unwrap(), "--sha256", &code]);
+    assert!(out.status.success(), "{}", says(&out));
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let log = w.log();
+    let mint = log.lines().find(|l| l.starts_with("mint ")).unwrap_or_else(|| panic!("phase 8 did not run: {log}"));
+    for leaf in ["peering-outward", "peering-inward"] {
+        let csr = w.work.join(format!("handoff/2/{leaf}.csr"));
+        assert!(mint.contains(&format!("--request {leaf}={}", csr.display())), "{mint}");
+        let text = std::fs::read_to_string(&csr).unwrap();
+        assert!(text.starts_with("-----BEGIN CERTIFICATE REQUEST-----"), "{text}");
+    }
+    let record = mint.split("--key-record ").nth(1).unwrap_or_else(|| panic!("no key record: {mint}"));
+    let record = record.split_whitespace().next().unwrap();
+    assert!(record.ends_with("-ca/hello-ally-edge-leaf-keys.json"), "{record}");
+    assert!(!record.starts_with(&w.work.display().to_string()), "the key record is in <work>: {record}");
+
+    // The imported result changed since its import: phase 8 stops before it runs.
+    let placed = w.work.join("handoff/2/edge.json");
+    let mut changed = std::fs::read_to_string(&placed).unwrap();
+    changed.push(' ');
+    std::fs::write(&placed, changed).unwrap();
+    w.clear_log();
+    let (_, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(!w.log().contains("mint "), "phase 8 ran on a changed import: {}", w.log());
+}
+
+/// A two-driver world through phase 2's import, with the `edge_key_record`
+/// `key_record` gives for that world (when it gives one) declared on the
+/// peering, and a stand-in phase 8 that logs its
+/// arguments and appends to the key record it is given, as the helper does.
+fn through_phase_2_import(key_record: impl FnOnce(&World) -> Option<String>) -> World {
+    let w = world();
+    plays_logging_their_arguments(&w, &public_b64("xaa"));
+    let log = w.root.path().join("log");
+    federate_world::exe(
+        &w.repo.join("ops/federation/standup/mint-peering-leaves.sh"),
+        &format!(
+            "#!/bin/sh\necho \"mint $*\" >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --key-record ] && {{ mkdir -p \"$(dirname \"$2\")\"; echo '{{\"leaf\": \"peering-outward\"}}' >> \"$2\"; }}; shift; done\nexit 0\n",
+            log.display()
+        ),
+    );
+    if let Some(r) = key_record(&w) {
+        let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        let declared = text.replace("    edge_class: edge\n", &format!("    edge_class: edge\n    edge_key_record: {r}\n"));
+        assert_ne!(declared, text, "the fixture's hello-ally entry moved");
+        std::fs::write(&cfg, declared).unwrap();
+    }
+    let commit = two_drivers(&w);
+    phase_2_imported(&w, &commit);
+    w
+}
+
+/// Phase 2 on the controller, the edge driver's half, and its import, in
+/// `w`'s working folder as it is now.
+fn phase_2_imported(w: &World, commit: &str) {
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "2", "--to", "2"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let edge_work = w.root.path().join("edge-work");
+    let (out, v) = edge_run_phase(w, "2", commit, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let written = edge_work.join("handoff/2/edge.json");
+    let (out, _) = w.run(&["import", "hello-ally", "2", written.to_str().unwrap(), "--sha256", &code]);
+    assert!(out.status.success(), "{}", says(&out));
+    w.clear_log();
+}
+
+/// The key record phase 8 named, from the stand-in's log.
+fn key_record_named(w: &World) -> Option<String> {
+    let log = w.log();
+    let mint = log.lines().find(|l| l.starts_with("mint "))?;
+    Some(mint.split("--key-record ").nth(1)?.split_whitespace().next()?.trim_matches('\'').to_string())
+}
+
+/// Once phase 8 has signed the edge's keys, its journal says a key record
+/// exists. A later phase 8 that finds no record there is refused before it
+/// signs anything: a fresh record would forget every key signed before, so a
+/// reused one would pass. Put back, the record is used again.
+#[test]
+fn a_missing_key_record_is_refused_once_phase_8_has_signed() {
+    let w = through_phase_2_import(|_| None);
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "the first signing starts the record: {}", says(&out));
+    let record = std::path::PathBuf::from(key_record_named(&w).expect("phase 8 named no key record"));
+    assert!(record.is_file(), "the stand-in wrote no record at {}", record.display());
+    let journal = std::fs::read_to_string(w.work.join("state.json")).unwrap();
+    assert!(journal.contains(&record.display().to_string()), "the journal does not name the record: {journal}");
+
+    let kept = w.root.path().join("kept-record.json");
+    std::fs::rename(&record, &kept).unwrap();
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    let all = says(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("GB-340"), "{all}");
+    assert!(all.contains(&record.display().to_string()), "the refusal names the record: {all}");
+    assert!(!w.log().contains("mint "), "phase 8 ran without its record: {}", w.log());
+    assert!(!record.exists(), "a fresh record was started");
+
+    std::fs::rename(&kept, &record).unwrap();
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "the record put back: {}", says(&out));
+}
+
+/// Phase 8 signed, but the marker beside our CA's state could not be written:
+/// the signing is reported as failed, never as passed, and the journal names
+/// the record, so the next run (the folder writable again) passes and writes
+/// the marker.
+#[test]
+fn a_marker_that_cannot_be_written_fails_the_signing() {
+    use std::os::unix::fs::PermissionsExt;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let record = elsewhere.path().join("records/hello-ally.json");
+    let w = through_phase_2_import(|_| Some(record.display().to_string()));
+    let ca_state = w.root.path().join(".goat/state/alpha-ca");
+    std::fs::create_dir_all(&ca_state).unwrap();
+    std::fs::set_permissions(&ca_state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(ca_state.join("probe"), "").is_ok() {
+        // Running as root: a read-only folder is still writable, so the case cannot be made.
+        std::fs::set_permissions(&ca_state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        eprintln!("skipped: a read-only folder is writable here (root)");
+        return;
+    }
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    std::fs::set_permissions(&ca_state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let all = says(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("GB-340") && all.contains("was not written"), "{all}");
+    assert!(w.log().contains("mint "), "phase 8 did not sign: {}", w.log());
+    let journal: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(w.work.join("state.json")).unwrap()).unwrap();
+    assert_eq!(journal["phases"]["8"]["outcome"], "failed", "{journal}");
+    assert_eq!(journal["edge_key_record"], record.display().to_string(), "{journal}");
+    let marker = ca_state.join("hello-ally-edge-leaf-keys.expected");
+    assert!(!marker.exists());
+
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "the folder writable again: {}", says(&out));
+    assert!(marker.is_file(), "the next run wrote no marker");
+}
+
+/// An `edge_key_record:` value for a world.
+type Setting = dyn Fn(&World) -> Option<String>;
+
+/// The fact that a record should exist outlives the working folder: phase 8
+/// leaves a marker beside our CA's state when it signs, so a fresh <work>
+/// (its journal gone) with the record missing is refused too, not taken for
+/// a first signing. With the record in place, the fresh <work> signs.
+#[test]
+fn a_missing_key_record_is_refused_after_the_working_folder_is_gone() {
+    for setting in [None, Some("elsewhere")] {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let declared = setting.map(|_| elsewhere.path().join("records/hello-ally.json").display().to_string());
+        let w = through_phase_2_import(|_| declared.clone());
+        let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+        assert!(out.status.success(), "{setting:?}: {}", says(&out));
+        let record = std::path::PathBuf::from(key_record_named(&w).expect("phase 8 named no key record"));
+        let marker = w.root.path().join(".goat/state/alpha-ca/hello-ally-edge-leaf-keys.expected");
+        assert!(marker.is_file(), "{setting:?}: no marker beside the CA's state at {}", marker.display());
+
+        std::fs::remove_dir_all(&w.work).unwrap();
+        let kept = w.root.path().join("kept-record.json");
+        std::fs::rename(&record, &kept).unwrap();
+        let commit = git(&w, &["rev-parse", "HEAD"]);
+        phase_2_imported(&w, &commit);
+        let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+        let all = says(&out);
+        assert_eq!(out.status.code(), Some(1), "{setting:?}: {all}");
+        assert!(all.contains("GB-340") && all.contains(&record.display().to_string()), "{setting:?}: {all}");
+        assert!(!w.log().contains("mint "), "{setting:?}: phase 8 ran: {}", w.log());
+        assert!(!record.exists(), "{setting:?}: a fresh record was started");
+
+        std::fs::rename(&kept, &record).unwrap();
+        w.clear_log();
+        let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+        assert!(out.status.success(), "{setting:?}: the record put back: {}", says(&out));
+    }
+}
+
+/// A peering's `edge_key_record:` moves the record, and the move is checked:
+/// a record that resolves inside <work> (phase 8's output folder is
+/// <work>/pki), links followed, or a relative path, is refused before phase 8
+/// runs; one outside <work> is the one phase 8 names.
+#[test]
+fn a_key_record_setting_is_used_only_outside_work() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("records/hello-ally.json");
+    let w = through_phase_2_import(|_| Some(outside.display().to_string()));
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(key_record_named(&w).as_deref(), Some(outside.to_str().unwrap()));
+
+    let inside = |w: &World| Some(w.work.join("pki/record.json").display().to_string());
+    let through_a_link = |w: &World| {
+        let link = w.root.path().join("into-work");
+        std::fs::create_dir_all(&w.work).unwrap();
+        std::os::unix::fs::symlink(&w.work, &link).unwrap();
+        Some(link.join("record.json").display().to_string())
+    };
+    let relative = |_: &World| Some("records/hello-ally.json".to_string());
+    let cases: [(&str, &Setting); 3] =
+        [("inside <work>/pki", &inside), ("through a link into <work>", &through_a_link), ("relative", &relative)];
+    for (name, setting) in cases {
+        let w = through_phase_2_import(setting);
+        let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+        let all = says(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {all}");
+        assert!(all.contains("GB-340") && all.contains("edge_key_record"), "{name}: {all}");
+        assert!(!w.log().contains("mint "), "{name}: phase 8 ran: {}", w.log());
+    }
+}
+
+/// Moving `edge_key_record:` after phase 8 signed, without moving the record,
+/// is a missing record: refused, naming both places.
+#[test]
+fn a_key_record_moved_without_its_file_is_refused() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let first = elsewhere.path().join("first/hello-ally.json");
+    let w = through_phase_2_import(|_| Some(first.display().to_string()));
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
+    let second = elsewhere.path().join("second/hello-ally.json");
+    let text = std::fs::read_to_string(&cfg).unwrap().replace(first.to_str().unwrap(), second.to_str().unwrap());
+    std::fs::write(&cfg, text).unwrap();
+    git(&w, &["commit", "-qam", "move the record"]);
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "8", "--to", "8"]);
+    let all = says(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("GB-340") && all.contains(first.to_str().unwrap()) && all.contains(second.to_str().unwrap()), "{all}");
+    assert!(!w.log().contains("mint "), "{}", w.log());
+}
+
+/// One driver: phase 8 signs no request and keeps no edge key record.
+#[test]
+fn a_one_driver_phase_8_is_as_before() {
+    let w = world();
+    let log = w.root.path().join("log");
+    federate_world::exe(
+        &w.repo.join("ops/federation/standup/mint-peering-leaves.sh"),
+        &format!("#!/bin/sh\necho \"mint $*\" >> '{}'\nexit 0\n", log.display()),
+    );
+    let (out, _) = w.run(&["hello-ally", "--from", "8", "--to", "8"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let log = w.log();
+    let mint = log.lines().find(|l| l.starts_with("mint ")).unwrap_or_else(|| panic!("{log}"));
+    assert!(!mint.contains("--request") && !mint.contains("--key-record"), "{mint}");
+}
+
+/// `rotate <partner> leaves` on a two-driver peering would need new requests
+/// from the edge, which is not built: refused before anything runs.
+#[test]
+fn rotating_a_two_driver_peerings_leaves_is_refused() {
+    let w = world();
+    two_drivers(&w);
+    let (out, _) = w.run(&["rotate", "hello-ally", "leaves"]);
+    assert!(!out.status.success(), "{}", says(&out));
+    assert!(says(&out).contains("GB-267"), "{}", says(&out));
+    assert!(!w.log().contains("mint"), "{}", w.log());
 }
 
 /// The stand-in edge answers `wg show wg-fed1 public-key` with `key`; every
@@ -1550,19 +1897,7 @@ fn phase_3_import_after_phase_2(handed: &str, measured: &str) -> (World, std::pr
 /// (and so no key), and `measured` None for an edge that answers no `wg`.
 fn phase_3_import_after(handed: Option<&str>, measured: Option<&str>) -> (World, std::process::Output) {
     let w = world();
-    match handed {
-        Some(k) => plays_logging_their_arguments(&w, k),
-        None => {
-            let log = w.root.path().join("log");
-            federate_world::exe(
-                &w.repo.join("ops/scripts/ansible-preflight.sh"),
-                &format!(
-                    "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last args: $*\" >> '{log}'\nfor a; do case $a in peering_prepare_result=*) f=${{a#peering_prepare_result=}}; mkdir -p \"$(dirname \"$f\")\"; printf '%s\\n' '{{\"schema\": \"goatbuilder.phase2-edge/v1\", \"peering\": \"hello-ally\", \"side\": \"edge\", \"interface\": null, \"public_key\": null}}' > \"$f\";; esac; done\nexit 0\n",
-                    log = log.display()
-                ),
-            );
-        }
-    }
+    plays_handing_over(&w, handed);
     let commit = two_drivers(&w);
     let (out, _) = w.run(&["hello-ally", "--from", "2", "--to", "2"]);
     assert!(out.status.success(), "{}", says(&out));

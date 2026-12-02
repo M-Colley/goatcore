@@ -445,6 +445,11 @@
           "enum": ["one", "two"],
           "default": "one"
         },
+        "edge_key_record": {
+          "description": "Where a two-driver peering's phase 8 keeps the record of every edge key it has signed for this peering, so a reused key is refused after the working folder is gone. An absolute path (~ allowed), outside the peering's working folder, which holds phase 8's output folder: one that resolves inside it, links followed, is refused (GB-340). Absent: <deploy.state_dir>/<site>-ca/<peering>-edge-leaf-keys.json, beside our CA's state. Once phase 8 has signed, its journal and a marker beside our CA's state name the record, and a later phase 8 that finds no record there is refused rather than started fresh, even from a new working folder (docs/design/federation-two-drivers.md).",
+          "type": "string",
+          "minLength": 1
+        },
         "forwarder": {
           "description": "Present when a peering forwarder relays the partner to our edge (ADR 1218, docs/design/peering-forwarder.md). Allocation then gives the peering a public port on the forwarder and a carrier; the driver applies the forwarder from these values.",
           "type": "object",

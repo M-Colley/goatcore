@@ -646,6 +646,36 @@ earlier release still blocks further operations: restore or complete the reviewe
 set from its `.previous-*` backup, verify it, and only then remove the marker.
 Incomplete or mismatched pairs are also refused. See [Federation certificate lifecycle](../design/federation-certificate-lifecycle.md).
 
+### A two-driver peering's edge key record, and backing up the CA state folder
+
+On a peering declared `drivers: two`, phase 8 signs the edge's own certificate
+requests and keeps a record of every edge key it has signed for the peering, so
+that a key used before is refused. Two files hold it, both in your CA state
+folder `<deploy.state_dir>/<site>-ca/`, beside `ca.key.age`:
+
+- `<peering>-edge-leaf-keys.json`, the record: the public-key fingerprint of each
+  signed edge key. A peering's `edge_key_record:` may put it elsewhere, but never
+  inside the peering's working folder.
+- `<peering>-edge-leaf-keys.expected`, the marker phase 8 writes once it has
+  signed, naming where the record is, with its length and sha256 at that time. A
+  record that is emptied, edited or replaced since is refused (GB-340).
+
+Back up the CA state folder as one unit: the CA key, the record and the marker
+together. Restore it the same way. Losing the folder loses the CA key too, which
+is a CA rotation in any case. A record or marker restored on its own, from a
+different backup than the CA key, is not a supported state.
+
+A phase 8 that the marker or the run journal says should find a record, and
+finds none, is refused (GB-340) and signs nothing. Restore the record from the
+backup of the CA state folder. There is no command that starts a new record
+in its place.
+
+Known limit: when both the record and the marker are gone, together with the
+peering's working folder, the next phase 8 cannot tell that from the peering's
+first signing, and it starts a new record. If that happens, the recovery is a
+CA rotation and new edge keys, as an operator decision, not a new record. See
+[federation-two-drivers.md](../design/federation-two-drivers.md).
+
 ### The republisher, on your core host
 
 Phase 12 deploys it with `peering-republisher.yml` on the inventory group `<peering>_core`, which

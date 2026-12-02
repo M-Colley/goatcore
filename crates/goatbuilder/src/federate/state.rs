@@ -225,6 +225,17 @@ pub struct State {
     /// so a build that cannot read it can say which one did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub written_by: String,
+    /// The record of the edge keys a two-driver phase 8 signed for this
+    /// peering, once one has: a later phase 8 that finds no record there is
+    /// refused rather than started fresh. Empty before the first signing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_key_record: String,
+    /// The record's length and sha256 when that phase 8 finished: the record
+    /// must still begin with exactly those bytes (the helper only appends).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_key_record_len: Option<u64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge_key_record_sha256: String,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -260,6 +271,9 @@ impl State {
             owned: Vec::new(),
             attempts: Vec::new(),
             written_by: String::new(),
+            edge_key_record: String::new(),
+            edge_key_record_len: None,
+            edge_key_record_sha256: String::new(),
             extra: Extra::new(),
         }
     }

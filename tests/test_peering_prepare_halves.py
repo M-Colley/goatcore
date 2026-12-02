@@ -43,7 +43,7 @@ class PreparePlayHalves(unittest.TestCase):
         docker.write_text(f"#!/bin/sh\necho \"docker $*\" >> '{self.calls}'\necho '{{\"keys\": []}}'\n")
         docker.chmod(0o755)
 
-    def play(self, edge_address, half=None, result=None, wg=False, play=PLAY):
+    def play(self, edge_address, half=None, result=None, wg=False, edge_keys=None, play=PLAY):
         inv = self.tmp / "inventory.ini"
         # The edge is a host the run must not reach when only the core half
         # runs: a documentation address over ssh with a one-second timeout.
@@ -70,6 +70,7 @@ class PreparePlayHalves(unittest.TestCase):
         if result:
             extra["peering_prepare_result"] = str(result)
             extra["peering_prepare_peering"] = "xab"
+        extra.update(edge_keys or {})
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", ANSIBLE_NOCOLOR="1",
                    ANSIBLE_RETRY_FILES_ENABLED="0", ANSIBLE_LOCALHOST_WARNING="0",
                    ANSIBLE_HOST_KEY_CHECKING="0", ANSIBLE_BECOME="0")
@@ -101,6 +102,48 @@ class PreparePlayHalves(unittest.TestCase):
         # peering_wg_enabled is off here: an edge with no federation interface.
         self.assertIsNone(doc["interface"])
         self.assertIsNone(doc["public_key"])
+
+    def test_the_edge_half_makes_the_edges_keys_and_returns_only_their_requests(self):
+        """A two-driver peering's edge half with peering_prepare_edge_keys: the edge's
+        two leaf keys are made on the edge (goat-zenoh-edge tasks/edge-keys.yml), and
+        the result (v2) carries their requests, never a key."""
+        result = self.tmp / "edge" / "handoff/2/edge.json"
+        tls = self.tmp / "tls"
+        r, work = self.play("local", half="edge", result=result, edge_keys={
+            "peering_prepare_edge_keys": True,
+            "peering_prepare_outward_cn": "fed.xaa.xab.01",
+            "peering_prepare_inward_cn": "fed.xab.xaa.01",
+            "goat_zenoh_edge_install_certs": True,
+            "goat_zenoh_edge_partner_id": "xab",
+            "goat_zenoh_edge_cert_dir": str(tls),
+            "goat_zenoh_edge_cert_owner": os.getuid(),
+            "goat_zenoh_edge_cert_group": os.getgid(),
+        })
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        doc = json.loads(result.read_text())
+        self.assertEqual(doc["schema"], "goatbuilder.phase2-edge/v2")
+        self.assertEqual(sorted(doc["requests"]), ["peering-inward", "peering-outward"])
+        text = result.read_text()
+        self.assertNotIn("PRIVATE KEY", text)
+        for leaf in ("peering-outward", "peering-inward"):
+            self.assertIn("-----BEGIN CERTIFICATE REQUEST-----", doc["requests"][leaf])
+            self.assertTrue((tls / f"{leaf}-key.pem").is_file(), leaf)
+
+    def test_the_edge_half_makes_no_key_while_the_role_does_not_install_the_certificates(self):
+        result = self.tmp / "edge" / "handoff/2/edge.json"
+        tls = self.tmp / "tls"
+        r, _ = self.play("local", half="edge", result=result, edge_keys={
+            "peering_prepare_edge_keys": True,
+            "peering_prepare_outward_cn": "fed.xaa.xab.01",
+            "peering_prepare_inward_cn": "fed.xab.xaa.01",
+            "goat_zenoh_edge_install_certs": False,
+            "goat_zenoh_edge_partner_id": "xab",
+            "goat_zenoh_edge_cert_dir": str(tls),
+        })
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("goat_zenoh_edge_install_certs", r.stdout + r.stderr)
+        self.assertFalse(result.exists())
+        self.assertFalse((tls / "peering-outward-key.pem").exists())
 
     def test_the_edge_half_writes_the_interfaces_public_key(self):
         # The play's wg branch on an edge with a federation interface: a stand-in
@@ -137,6 +180,29 @@ class PreparePlayHalves(unittest.TestCase):
         r, work = self.play("local")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((work / "ours.spiffe-bundle").is_file())
+
+
+class EdgeKeyDefaults(unittest.TestCase):
+    """The play includes goat-zenoh-edge's tasks/edge-keys.yml alone, so it passes
+    the role's values with the role's own defaults as fallbacks: they must agree."""
+
+    def test_the_plays_fallbacks_are_the_roles_defaults(self):
+        import jinja2
+        import yaml
+        play = yaml.safe_load(PLAY.read_text())[0]
+        task = next(t for t in play["tasks"] if "edge-keys.yml" in str(t.get("ansible.builtin.include_tasks", "")))
+        defaults = yaml.safe_load((REPO / "ops/ansible/roles/goat-zenoh-edge/defaults/main.yml").read_text())
+        env = jinja2.Environment(autoescape=True)
+        ctx = {"goat_zenoh_edge_partner_id": "xab"}
+
+        def render(text):
+            return env.from_string(str(text)).render(**ctx)
+
+        for var, mine in (("goat_zenoh_edge_cert_dir", "_ze_keys_dir"),
+                          ("goat_zenoh_edge_cert_owner", "_ze_keys_owner"),
+                          ("goat_zenoh_edge_cert_group", "_ze_keys_group"),
+                          ("goat_zenoh_edge_install_certs", "_ze_keys_install")):
+            self.assertEqual(render(task["vars"][mine]).lower(), render(defaults[var]).lower(), var)
 
 
 if __name__ == "__main__":

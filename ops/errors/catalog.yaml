@@ -4402,7 +4402,7 @@ entries:
       - "the edge reused a key: the same key for both leaves, our CA's key, a controller leaf's key, or a key signed for this peering before (the key record outlives the output folder)"
       - "the request file was changed on the way, or holds anything besides one request"
     fixes:
-      - "run phase 2's edge half again on the edge driver, so the edge makes new keys and requests, import its result, then run phase 8 again"
+      - "set peering_prepare_new_edge_keys: true in the edge group's group_vars, run phase 2's edge half again on the edge driver so the edge makes new keys and requests, remove the setting, import its result, then run phase 8 again"
       - "read the refusal: it names the leaf and the rule the request broke"
     read: docs/design/federation-two-drivers.md
     matches:
@@ -4422,6 +4422,24 @@ entries:
     exit: 1
     matches:
       - "has no play to pass .* to \\(no `-e fed_work=` in its command\\)"
+
+  - code: GB-340
+    tool: goatbuilder
+    title: phase 8's edge key record is missing or in the wrong place
+    what: "A two-driver peering's phase 8 keeps a record of every edge key it has signed for the peering, so a reused key is refused even after the working folder is gone. The record lives beside our CA's state (<deploy.state_dir>/<site>-ca/<peering>-edge-leaf-keys.json), or where the peering's edge_key_record: puts it. Once phase 8 has signed, its journal names the record, and so does a marker beside our CA's state (<site>-ca/<peering>-edge-leaf-keys.expected), which outlives the working folder. This phase 8 was refused before it signed anything: the record the journal or the marker expected is missing, the marker cannot be read, or edge_key_record: is not an absolute path or resolves inside the working folder, which holds phase 8's output folder."
+    causes:
+      - "the state folder holding the record was cleaned or restored without it"
+      - "edge_key_record: was changed after phase 8 signed, and the file was not moved with it"
+      - "edge_key_record: names a relative path, or a path inside the peering's working folder (directly or through a link)"
+      - "the marker beside our CA's state was damaged or replaced"
+      - "the record was emptied, edited or replaced since phase 8 last wrote it"
+    fixes:
+      - "put the record back where the refusal names it (it holds only public-key fingerprints, so a copy from a backup of the state folder is fine), then run phase 8 again"
+      - "set edge_key_record: to an absolute path outside the working folder, or remove it to keep the record beside our CA's state"
+    read: docs/design/federation-two-drivers.md
+    matches:
+      - "\\(GB-340\\)"
+    exit: 1
 
   - code: GB-341
     tool: goatbuilder

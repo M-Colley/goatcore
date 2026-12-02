@@ -1,0 +1,210 @@
+---
+# The edge makes its own two peering leaf keys (gate row B10: a two-driver
+# peering, docs/design/federation-two-drivers.md). Run by phase 2's edge half
+# (peering-prepare.yml with peering_prepare_edge_keys) on the edge host, which
+# includes this file alone (not the role, whose dependency records a deploy) and
+# passes the role's values: _ze_keys_dir (goat_zenoh_edge_cert_dir), _ze_keys_owner
+# and _ze_keys_group (the certificate owner and group), _ze_keys_install
+# (goat_zenoh_edge_install_certs) and _ze_keys_partner (goat_zenoh_edge_partner_id).
+# Each key is made once, under umask 077, in that directory (0700), where the role
+# reads it, so it is never readable by anyone but its owner, not even for a moment,
+# and never leaves the host. Only the certificate request for each key is returned,
+# in goat_zenoh_edge_key_requests ({leaf: PEM}): its subject is exactly CN = the name
+# goat_zenoh_edge_key_cns gives the leaf, and it carries no extension. Phase 8 signs
+# it on the controller (mint-peering-leaves.sh --request).
+# _ze_keys_certs ({leaf: path}) names where the role installs each leaf's
+# certificate (goat_zenoh_edge_outward_cert, goat_zenoh_edge_inward_cert), so the
+# check for an installed certificate reads it where a deployment puts it.
+# Check mode: the tasks that only read run under --check too, but a host with no
+# keys yet has nothing to make a request from, so --check there stops at the key
+# check; run phase 2's edge half for real once to make the keys.
+
+- name: edge keys | the role installs this peering's certificates, so it may hold their keys
+  ansible.builtin.assert:
+    that:
+      - _ze_keys_install | bool
+    fail_msg: >-
+      goat-zenoh-edge refuses to make the edge's peering keys: goat_zenoh_edge_install_certs
+      is off for {{ inventory_hostname }}, so the leaves are placed here by hand, and a key the
+      edge makes beside a hand-placed one is ambiguous. Set goat_zenoh_edge_install_certs: true
+      in the edge group's group_vars (goatbuilder federate allocate renders it on), then run
+      phase 2's edge half again.
+    quiet: true
+
+- name: edge keys | each leaf has the name its request carries
+  ansible.builtin.assert:
+    that:
+      - goat_zenoh_edge_key_cns['peering-outward'] | default('') is match('^[A-Za-z0-9_.-]+\\Z')
+      - goat_zenoh_edge_key_cns['peering-inward'] | default('') is match('^[A-Za-z0-9_.-]+\\Z')
+    fail_msg: >-
+      goat_zenoh_edge_key_cns must name peering-outward and peering-inward with their
+      common names (phase 2's edge half sets them); it is {{ goat_zenoh_edge_key_cns | default({}) }}.
+    quiet: true
+
+- name: edge keys | the certificate directory, its owner's alone
+  ansible.builtin.file:
+    path: "{{ _ze_keys_dir }}"
+    state: directory
+    owner: "{{ _ze_keys_owner }}"
+    group: "{{ _ze_keys_group }}"
+    mode: "0700"
+
+- name: edge keys | which peering this directory belongs to
+  ansible.builtin.copy:
+    content: "{{ _ze_keys_partner }}\n"
+    dest: "{{ _ze_keys_dir }}/.peering"
+    owner: "{{ _ze_keys_owner }}"
+    group: "{{ _ze_keys_group }}"
+    mode: "0644"
+
+# Each key phase 2 makes gets a marker beside it, .edge-made-<leaf>, holding the
+# sha256 of the key's public half. A key here without its marker, or whose public
+# half the marker does not name, was put here some other way (a one-driver peering's
+# phase 12 installs the controller's key at this same path), and is never sent for
+# signing as the edge's own. _ze_keys_new (peering_prepare_new_edge_keys) removes
+# both keys and their markers first, so the edge makes new ones: the way out when
+# phase 8 refuses a key as reused, or a key here is not the edge's.
+- name: edge keys | whether a certificate for each current key is installed
+  ansible.builtin.shell:
+    cmd: >-
+      k={{ (_ze_keys_dir ~ '/' ~ item ~ '-key.pem') | quote }};
+      c={{ ((_ze_keys_certs | default({}))[item] | default('', true) or (_ze_keys_dir ~ '/' ~ item ~ '.pem')) | quote }};
+      [ -f "$k" ] && [ -f "$c" ] || { echo none; exit 0; };
+      a=$(openssl pkey -in "$k" -pubout 2>/dev/null); b=$(openssl x509 -in "$c" -noout -pubkey 2>/dev/null);
+      if [ -n "$a" ] && [ "$a" = "$b" ]; then echo installed; else echo none; fi
+  loop: [peering-outward, peering-inward]
+  register: _ze_edge_key_installed
+  changed_when: false
+  check_mode: false
+  when: _ze_keys_new | default(false) | bool
+
+- name: edge keys | new keys only while no certificate for the current ones is installed
+  ansible.builtin.assert:
+    that:
+      - item.stdout == 'none'
+    fail_msg: >-
+      peering_prepare_new_edge_keys is set, but a certificate for the edge's current
+      {{ item.item }} key is installed beside it, so the
+      peering runs on that key and it is not removed. Remove the setting; replacing the
+      keys of a running peering is a rotation, not phase 2.
+    quiet: true
+  loop: "{{ _ze_edge_key_installed.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: _ze_keys_new | default(false) | bool
+
+- name: edge keys | on request, remove the keys and their markers so new ones are made
+  ansible.builtin.file:
+    path: "{{ _ze_keys_dir }}/{{ item }}"
+    state: absent
+  loop:
+    - peering-outward-key.pem
+    - peering-inward-key.pem
+    - .edge-made-peering-outward
+    - .edge-made-peering-inward
+  when: _ze_keys_new | default(false) | bool
+
+- name: edge keys | the public half of each key already here, and its marker
+  ansible.builtin.shell:
+    cmd: >-
+      k={{ (_ze_keys_dir ~ '/' ~ item ~ '-key.pem') | quote }};
+      m={{ (_ze_keys_dir ~ '/.edge-made-' ~ item) | quote }};
+      if [ ! -e "$k" ] && [ ! -L "$k" ]; then echo none; exit 0; fi;
+      [ -f "$k" ] && [ ! -L "$k" ] || { echo bad; exit 0; };
+      have=$(openssl pkey -in "$k" -pubout -outform DER | sha256sum | cut -c1-64);
+      want=$(cat "$m" 2>/dev/null | tr -d '[:space:]');
+      if [ -n "$want" ] && [ "$have" = "$want" ]; then echo ours; else echo foreign; fi
+  loop: [peering-outward, peering-inward]
+  register: _ze_edge_key_seen
+  changed_when: false
+  check_mode: false
+
+- name: edge keys | refuse a key the edge half did not make here
+  ansible.builtin.assert:
+    that:
+      - item.stdout in ['none', 'ours']
+    fail_msg: >-
+      {{ _ze_keys_dir }}/{{ item.item }}-key.pem is not a key phase 2's edge half made
+      for this peering (no marker names its public half), so it is never sent for
+      signing as the edge's own. Set peering_prepare_new_edge_keys: true in the edge
+      group's group_vars for one run of phase 2's edge half: it removes this key and
+      makes a new one. Then remove the setting.
+    quiet: true
+  loop: "{{ _ze_edge_key_seen.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: edge keys | make each key once, under umask 077, with its marker
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out {{ item.key | quote }}
+      && openssl pkey -in {{ item.key | quote }} -pubout -outform DER | sha256sum | cut -c1-64
+      > {{ item.marker | quote }}
+    creates: "{{ item.key }}"
+  loop: "{{ _ze_edge_keys }}"
+  loop_control:
+    label: "{{ item.leaf }}"
+  vars:
+    _ze_edge_keys:
+      - { leaf: peering-outward, key: "{{ _ze_keys_dir }}/peering-outward-key.pem", marker: "{{ _ze_keys_dir }}/.edge-made-peering-outward" }
+      - { leaf: peering-inward, key: "{{ _ze_keys_dir }}/peering-inward-key.pem", marker: "{{ _ze_keys_dir }}/.edge-made-peering-inward" }
+
+- name: edge keys | each key is a regular file only its owner can read
+  ansible.builtin.stat:
+    path: "{{ _ze_keys_dir }}/{{ item }}-key.pem"
+    follow: false
+  loop: [peering-outward, peering-inward]
+  register: _ze_edge_key_stat
+
+- name: edge keys | refuse a key another user could read
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+      - item.stat.mode in ['0600', '0400']
+    fail_msg: >-
+      {{ item.stat.path | default(item.item) }} is not a regular file of mode 0600 (it is
+      {{ item.stat.mode | default('missing') }}): a peering key on the edge is its owner's alone.
+      Remove it and run phase 2's edge half again; the edge makes a new key.
+    quiet: true
+  loop: "{{ _ze_edge_key_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: edge keys | each key belongs to the certificate owner
+  ansible.builtin.file:
+    path: "{{ _ze_keys_dir }}/{{ item }}-key.pem"
+    owner: "{{ _ze_keys_owner }}"
+    group: "{{ _ze_keys_group }}"
+    mode: "0600"
+  loop: [peering-outward, peering-inward]
+
+- name: edge keys | a request configuration that asks for no extension
+  ansible.builtin.copy:
+    content: "[req]\ndistinguished_name=dn\n[dn]\n"
+    dest: "{{ _ze_keys_dir }}/.request.cnf"
+    owner: "{{ _ze_keys_owner }}"
+    group: "{{ _ze_keys_group }}"
+    mode: "0600"
+
+- name: edge keys | the certificate request for each key
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -new
+      - -config
+      - "{{ _ze_keys_dir }}/.request.cnf"
+      - -key
+      - "{{ _ze_keys_dir }}/{{ item }}-key.pem"
+      - -subj
+      - "/CN={{ goat_zenoh_edge_key_cns[item] }}"
+      - -sha256
+  loop: [peering-outward, peering-inward]
+  register: _ze_edge_key_requests
+  changed_when: false
+  check_mode: false
+
+- name: edge keys | the requests, for the edge half's result
+  ansible.builtin.set_fact:
+    goat_zenoh_edge_key_requests: "{{ dict(_ze_edge_key_requests.results | map(attribute='item') | zip(_ze_edge_key_requests.results | map(attribute='stdout'))) }}"

@@ -100,7 +100,8 @@ fn beside_state(state: &str) -> String {
     }
 }
 
-fn expand(p: &str) -> String {
+/// `p` with a leading `~/` as `$HOME`.
+pub fn expand(p: &str) -> String {
     expand_under(p, &std::env::var("HOME").unwrap_or_default())
 }
 
