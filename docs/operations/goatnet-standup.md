@@ -193,6 +193,8 @@ Versions are NOT pinned anywhere, including `ansible-core` — that gap is track
 as C1/row 49 in the remediation plan and is the one prerequisite this list cannot
 yet make reproducible.
 
+**On site, for every machine:** a label printer with durable (laminated) tape. Every network technician or administrator and every platform engineer or administrator carries one for site work. Each machine is named in the site inventory before power-on and labelled at unboxing ([`bare-metal-install.md` section 5](bare-metal-install.md#5-standards-for-every-node-it-will-move), [ADR 1282](../adr/1282-machine-names-and-labels.md)), never later.
+
 **Credentials (once per operator):** copy [`.envrc.example`](../../.envrc.example)
 into `.envrc.local.d/*.envrc`, fill the placeholders (each carries a source
 note), `direnv allow`. AWS via `aws-vault add <profile>` (OS keychain, never a

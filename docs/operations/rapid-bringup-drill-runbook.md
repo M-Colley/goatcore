@@ -20,6 +20,7 @@ Operator must have ALL of:
 - [ ] Linux builder host (x86_64 Ubuntu 22.04+) with NVIDIA L4T BSP at `/opt/nvidia/jetpack-6.1/Linux_for_Tegra/`. NOT redistributable; pull from NVIDIA before drill.
 - [ ] Target Orin with USB-A flash cable + serial console (USB-C → laptop)
 - [ ] Fresh USB stick (≥1 GB)
+- [ ] A label printer with durable (laminated) tape. Every network technician or administrator and every platform engineer or administrator carries one for site work. Label the target with its name ([ADR 1282](../adr/1282-machine-names-and-labels.md)) before it is flashed, never later
 - [ ] Approx 2.5 hours of contiguous time (60-min drill + ~90 min image build + ~30 min cloud prep)
 
 Pre-flight verification commands (run on operator workstation):

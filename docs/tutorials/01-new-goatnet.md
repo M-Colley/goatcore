@@ -110,6 +110,8 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 
 ## 4. Run it on your hardware
 
+For a physical machine you also need a label printer with durable (laminated) tape: every network technician or administrator and every platform engineer or administrator carries one for site work. Name each machine in the inventory before power-on and label it at unboxing ([`bare-metal-install.md` section 5](../operations/bare-metal-install.md#5-standards-for-every-node-it-will-move), [ADR 1282](../adr/1282-machine-names-and-labels.md)), never later.
+
 The same verbs, against your site. `<env>` is the goatnet's key in the pins;
 `<founder-site>` is the site id.
 

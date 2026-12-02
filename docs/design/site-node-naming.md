@@ -1,45 +1,134 @@
-# Site node naming — recommended convention
+# Machine names and labels
 
-**Status: recommended guidance, UNENFORCED.** No CI gate checks this; it is a
-convention to keep node names legible across a site so nobody reads an offline
-*backup* box as an offline *core* node.
+A goatnet's machines are named `<role>-<slot>-<env>-<site>-<hw>`, and each wears its name on a
+label printed from the site's inventory. [ADR 1282](../adr/1282-machine-names-and-labels.md)
+is the decision; this document is how each part works and what state it is in.
 
-## The pattern
+| Part | Status |
+|---|---|
+| The vocabulary, `ops/bootstrap/machine-names.yaml` | built |
+| The name check, `ops/ci/check-machine-names.py`, run in CI on `ops/bootstrap/examples/` | built |
+| The check run by a deployment on its own inventory | built (`--inventory`); not run on any deployment |
+| The label sheet output of goatbuilder | designed, not built |
+| Labelling steps in the site build-out documents | written |
 
+## The name
+
+Five lower-case fields, each `[a-z0-9]+`, joined by `-`, at most 63 characters:
+
+| Field | Value | Example |
+|---|---|---|
+| `role` | a key of `roles` in the vocabulary | `core` |
+| `slot` | `a` or `b` for a paired role (its `router_role`); `01`, `02`, … for any other | `a`, `01` |
+| `env` | the goatnet's rung: `dev`, `preprod`, `prod`, or `lab` for a goatnet on no rung | `prod` |
+| `site` | the site's `site_name_code`, else its `site_id` | `north` |
+| `hw` | a key of `hw` in the vocabulary | `karbon` |
+
+A host site of the synthetic goatnet `zagros` (the example inventory
+`ops/bootstrap/examples/zagros-host-site.ini`, site name code `north`, rung `lab`):
+
+| Machine | Name |
+|---|---|
+| core, designed active | `core-a-lab-north-karbon` |
+| core, designed standby | `core-b-lab-north-pi` |
+| observability pair | `obs-a-lab-north-karbon`, `obs-b-lab-north-pi` |
+| break-glass | `breakglass-01-lab-north-karbon` |
+| network jump, built before ADR 1282 | host name `zagros-jump`, canonical name `jump-01-lab-north-thor` |
+| two relays | `relay-01-lab-north-vm`, `relay-02-lab-north-vm` |
+
+The slot of a paired role is the role the machine is built as. After a failover the `b` machine
+may be live; its name does not change.
+
+A dedicated backup receiver, a machine that holds copies and serves nothing, is not a member of
+the pair it backs up. It takes an unpaired role and a number (a role for it is added to the
+vocabulary when the first one is built), so a name with `a` or `b` always means a machine that
+can take over.
+
+## The inventory
+
+The check and the label sheet read these variables; a deployment's inventory declares them.
+
+| Variable | Level | Meaning |
+|---|---|---|
+| `goatnet_rung` | site | the `env` field. Required |
+| `site_name_code` | site | the `site` field; when unset, `site_id`. It is used in machine names only: `site_id` and the secret and group names derived from it do not change |
+| `site_location` | site | the place in words, for the label |
+| `router_role` | host | `A` or `B`, on a machine of a paired role |
+| `machine_canonical_name` | host | on a machine built before ADR 1282: the name it takes when it is rebuilt |
+| `goat_model` | host | the machine's platform in `ops/bootstrap/hardware-classes.yaml`, for the label sheet (designed) |
+| `goat_mac` | host | the confirmed MAC of the machine's persistent port, for the label sheet (designed) |
+| `goat_serial` | host | the machine's serial number, for the box label (designed) |
+
+## The check
+
+`ops/ci/check-machine-names.py` reads an INI inventory, gives each host its variables (its own
+line over its groups' `[group:vars]` and `group_vars/` files, a child group over its parent,
+`all` lowest) and refuses each name that breaks the form. A host with
+`ansible_connection=local` is not a machine and is skipped. A value that is a Jinja expression
+cannot be read by the check and counts as unset.
+
+```bash
+python3 ops/ci/check-machine-names.py                                 # the examples
+python3 ops/ci/check-machine-names.py --inventory <overlay>/ops/ansible/inventory/mgmt-hosts.ini
+python3 ops/ci/check-machine-names.py --self-test
 ```
-<site>-<role>-<ordinal>
-```
 
-- **`site`** — short site code: `alpha`, `beta`, … (not the goatnet; a site inside it).
-- **`role`** — what the box IS: `core` (mgmt stack), `obs` (observability),
-  `relay`, `breakglass`, `backup`-of-a-role (see below).
-- **`ordinal`**:
-  - `01`, `02`, … for **peers in an HA/pair set** — nodes that both SERVE and can
-    take over for each other (the ADR 1141 core-pair / obs-pair).
-  - **`bkp`** (optionally `bkp-01`) for a **dedicated backup receiver** — a box
-    that only HOLDS copies and does not serve. Kept distinct from `-02` on purpose:
-    a `-02` implies a live standby that fails over; a `bkp` does not.
+The `ops-ci-guards` job in `ci.yml` runs the self-test and the check on every pull request. An
+overlay adopting the convention first declares `goatnet_rung` and `site_name_code` for each
+site and `machine_canonical_name` for each machine built before ADR 1282; until then the check
+names every host it cannot pass.
 
-## Worked example — site alpha
+## Renaming a machine
 
-| Node | Canonical name | Serves? | Backs up? |
-|---|---|---|---|
-| mgmt stack | `alpha-core-01` | yes (the core) | — |
-| Prometheus/Grafana | `alpha-obs-01` | yes (obs) | — |
-| pgBackRest repo copy | `alpha-core-bkp` | no | the core's Postgres |
-| obs data copy | `alpha-obs-bkp` | no | the obs node's TSDB/Grafana |
+A machine is renamed when it is rebuilt, not before. Most identities do not depend on the host
+name: anything derived from `site_id`, the Spock node name, the pgBackRest stanza and service
+certificate names carry through a rename. A rename does touch:
 
-If a backup is ever promoted to a true hot standby, rename it to the next serving
-ordinal (`alpha-core-bkp` → `alpha-core-02`) — the name should track the role.
+- the OS host name;
+- the NetBird peer name and its mesh DNS name (rename through the API to keep the mesh address);
+- the Zenoh router ZID, seeded from `inventory_hostname`: pin `goat_zenoh_router_zid` before
+  the rename to avoid a federation re-link;
+- the Ansible `inventory_hostname` and every `hostvars[...]` reference;
+- every allowlist that names the peer (`host_net_allowed_names`, the mesh-health peer classes of
+  the founder).
 
-## What a name touches (so a rename is deliberate, not casual)
+When the rebuilt machine takes its canonical name, its inventory line drops
+`machine_canonical_name` and its label drops the "host name today" line.
 
-Most identities are decoupled from the hostname and ride through a rename:
-`site_id`-derived things — the Spock node name, the pgBackRest stanza, service
-cert CNs. What a rename DOES touch: the OS hostname, the NetBird peer name/FQDN
-(rename via the API to keep the mesh IP), the Zenoh router ZID (seed is
-`inventory_hostname` — **pin `goat_zenoh_router_zid` before renaming** to avoid a
-federation re-link), the Ansible `inventory_hostname` and every `hostvars[...]`
-reference, and any cross-site allowlist that names the peer FQDN
-(`host_net_allowed_names`, `mesh-health` peer classes on the FOUNDER). Do it early,
-on fresh nodes; it is far cheaper before a site is in heavy use.
+## The label
+
+A durable label (laminated label-printer tape, or engraved) on the front and the top of the case,
+and the same on the box:
+
+| Line | Source |
+|---|---|
+| name, largest | the canonical name |
+| role in words | `words` of the role in the vocabulary |
+| rung, site, location | `goatnet_rung`, the site name code, `site_location` |
+| port and MAC | the hardware tag's `port` in the vocabulary (Karbon: case port 1, `enp5s0`; Pi: its one wired port) and `goat_mac`, or a blank line to fill once the MAC is confirmed |
+| host name today | the host name, for a machine with `machine_canonical_name` |
+| model and serial (box only) | `goat_model`, and `goat_serial` or a blank line |
+
+## The label sheet (designed, not built)
+
+`goatbuilder labels --env <goatnet> --site <site> [--paper letter|a4|both] [--out <dir>]` reads
+the overlay checkout's inventory and writes one self-contained, print-ready HTML file per paper
+size, with a front label, a top label and a box label for each machine of the site. It refuses,
+with an error from `ops/errors/catalog.yaml`, a machine whose name the check would refuse, and a
+machine with no `goat_model`, a model not in `hardware-classes.yaml`, or a model outside its
+name's hardware tag. A PDF is made with the browser's print.
+
+## Who labels, and when
+
+| When | Who | What |
+|---|---|---|
+| Before power-on | platform engineer | assigns each name in the site inventory and generates the label sheet |
+| At unboxing | the site's technician | applies the name label to the front and top of the case and to the box |
+| After power-on | platform engineer | matches each MAC to its name from the installer's boot log, records it as `goat_mac`, and tells the technician |
+| After the match | the site's technician | adds the MAC line and sends one photo per labelled machine |
+| At the record | platform engineer | records name, serial, MAC, switch port and photo in the site inventory and the team store |
+
+A machine is not built until its label is verified against its photo.
+
+Every network technician or administrator and every platform engineer or administrator carries a
+label printer with durable (laminated) tape for site work.

@@ -85,6 +85,7 @@ have to be in place. None of it touches a host; it is repo, cloud, and hardware.
 | **credentials** | Cloudflare token, GHCR PAT, `aws-vault add`, and the age-encrypted dev-CA blob (out-of-band from the trunk owner — the one thing that cannot be self-served). |
 | **terraform** (internet) | `terraform-<env>/` holds the public zone, relays, DNS. **The driver has no terraform phase** — you apply it. |
 | **config surface** | An inventory group `[<site>_hosts]` *and* the group_vars **file inventory** (~30 files, not one `vars.yml`). Scaffold: `standup-config-preflight.py <group> --scaffold <site_id>`; every value naming another env becomes a `TBD_` sentinel the preflight refuses to pass. |
+| **names and labels** | Each machine's name in the inventory group ([ADR 1282](../adr/1282-machine-names-and-labels.md): `<role>-<a\|b\|nn>-<env>-<site>-<hw>`) and its label applied at unboxing, from the site's label sheet. Bring a label printer with durable (laminated) tape: every network technician or administrator and every platform engineer or administrator carries one for site work. Label at that step, never later. |
 | **cert manifest** | `ops/enrollment/manifests/<site>-certs.yaml` from the TEMPLATE — never another goatnet's, its URI-SANs name that goatnet. |
 | **fleet-pins row, env-door** | A row in `fleet-pins.yaml` (or it deploys unobserved) and an env-door entry in `doors.yaml` (or it is not deployable off-profile). |
 
