@@ -136,8 +136,13 @@ impl PeerInfo {
     ///
     /// 1. **Explicit self-declaration** — `infra: true`/`false` in the
     ///    schema-decl wins outright, so a participant can opt in or out.
-    /// 2. **Substrate node-kind** — a Zenoh `Router` or a subscriber-only
+    /// 2. **Substrate node-kind** — a Zenoh `Router`, or a subscriber-only
     ///    observer (`Subscriber`, e.g. the audit-subscriber) is substrate.
+    ///    "Subscriber-only" is checked here, not trusted from the kind: the
+    ///    router census stamps `Subscriber` on every peer that holds a
+    ///    subscription, so a peer that also publishes, or that registered
+    ///    itself with a schema-decl, is a data participant, never an
+    ///    observer ([`Self::is_observer_subscriber`]).
     /// 3. **Known-infra vendor** — [`INFRA_VENDORS`] (e.g. `trashgoat`).
     /// 4. **Reserved-namespace publishing** — a peer that publishes
     ///    *only* under reserved operator prefixes ([`is_reserved_namespace`],
@@ -162,7 +167,7 @@ impl PeerInfo {
             return flag;
         }
         // 2. Substrate node-kinds (router / subscriber-only observer).
-        if matches!(self.node_kind, Some(NodeKind::Router) | Some(NodeKind::Subscriber)) {
+        if matches!(self.node_kind, Some(NodeKind::Router)) || self.is_observer_subscriber() {
             return true;
         }
         // 3. Known platform-internal vendor (trashgoat …).
@@ -175,6 +180,18 @@ impl PeerInfo {
         //    at least one publish — a peer with no publishes falls through
         //    to App unless an earlier signal already classed it infra.
         !self.publishes.is_empty() && self.publishes.iter().all(|t| is_reserved_namespace(t))
+    }
+
+    /// A subscriber-only observer: the router census saw this peer hold
+    /// subscriptions, it publishes nothing, and it never registered itself
+    /// with a schema-decl. The census marks EVERY subscribing peer
+    /// `NodeKind::Subscriber` (it cannot tell a deriver from an observer),
+    /// and the schema-decl path never sets `node_kind`, so the kind alone
+    /// would class every deriver as infrastructure.
+    fn is_observer_subscriber(&self) -> bool {
+        matches!(self.node_kind, Some(NodeKind::Subscriber))
+            && self.publishes.is_empty()
+            && self.attest_source.as_deref() != Some("schema_decl")
     }
 
     /// Stable sub-type key for an infrastructure node, or `None` when the
@@ -191,7 +208,7 @@ impl PeerInfo {
         if matches!(self.node_kind, Some(NodeKind::Router)) {
             return Some("router");
         }
-        if matches!(self.node_kind, Some(NodeKind::Subscriber)) {
+        if self.is_observer_subscriber() {
             return Some("subscriber");
         }
         if self.vendor.as_deref() == Some("trashgoat") {
@@ -259,6 +276,36 @@ mod tests {
         sub.subscribes.insert("**".into());
         assert_eq!(sub.node_class(), NodeClass::Infra);
         assert_eq!(sub.node_subkind(), Some("subscriber"));
+    }
+
+    #[test]
+    fn census_subscriber_that_publishes_is_app() {
+        // The router census marks every subscribing peer Subscriber. A
+        // deriver (subscribes upstream, publishes its product) is a data
+        // participant, whatever order the census and its publishes arrive.
+        let mut d = PeerInfo::new("d".into(), 0);
+        d.node_kind = Some(NodeKind::Subscriber);
+        d.subscribes.insert("acme/alpha-fob/raw/v1".into());
+        d.publishes.insert("acme/theater/fused/v1".into());
+        assert_eq!(d.node_class(), NodeClass::App);
+        assert_eq!(d.node_subkind(), None);
+    }
+
+    #[test]
+    fn census_subscriber_with_schema_decl_is_app() {
+        // A pure sink that registered itself with a schema-decl (a notional
+        // display or archive) is a participant, not an observer.
+        let mut s = PeerInfo::new("s".into(), 0);
+        s.node_kind = Some(NodeKind::Subscriber);
+        s.attest_source = Some("schema_decl".into());
+        s.vendor = Some("glass".into());
+        s.subscribes.insert("acme/theater/fused/v1".into());
+        assert_eq!(s.node_class(), NodeClass::App);
+        assert_eq!(s.node_subkind(), None);
+
+        // Explicit infra: true still wins for a self-declared observer.
+        s.infra = Some(true);
+        assert_eq!(s.node_class(), NodeClass::Infra);
     }
 
     #[test]
