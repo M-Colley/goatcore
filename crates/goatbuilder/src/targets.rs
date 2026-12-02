@@ -759,6 +759,17 @@ pub(crate) fn ini_address(path: &Path, group: &str, node: &str) -> Option<String
     None
 }
 
+/// Which components each member group carries, from every type's group and
+/// the components it declares (its `services:` and its phases' `component:`),
+/// for `goatbuilder pins` ([`crate::pins::Placement`]).
+pub(crate) fn placement(repo: &Path) -> Result<crate::pins::Placement> {
+    let t = load(repo)?;
+    Ok(crate::pins::Placement::new(t.types.values().map(|ty| {
+        let comps = ty.services.iter().cloned().chain(ty.phases.iter().filter_map(|e| e.component.clone())).collect();
+        (ty.group_template(), comps)
+    })))
+}
+
 pub(crate) fn load(repo: &Path) -> Result<Targets> {
     let (types_schema, families_schema) = (schema(TYPE_SCHEMA)?, schema(FAMILY_SCHEMA)?);
     let from = Provenance::of(repo)?;

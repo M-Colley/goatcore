@@ -120,6 +120,23 @@ components:
   resolve it the same way (`ops/goatbuilder/parity-pins-opt-in.sh`). The
   release ladder's rungs must opt in before `rc.sh` can put a candidate on
   them. A rung that has not opted in refuses the candidate's value deviation.
+- **A member group of a target type carries the type's components** (built;
+  ADR 1257 decision 2). When a member group is the group of a target type that
+  declares components (its `services:` and its phases' `component:`, in
+  `ops/goatbuilder/targets/` or the overlay's), its `pins.yml` names exactly
+  those components and no other: a goat-processors machine's group carries
+  `goat_processors_runner_release` and none of the core set. An opt-in
+  component that some type declares lands only in the groups of a type that
+  lists it, so a goatnet that opts in to it does not put it on its core groups.
+  An opt-in component no type declares keeps the goatnet-wide placement above.
+  A group name can fit several types' group templates (core's
+  `{site_us}_hosts` also fits `beta_goat_processors_hosts`); the template with
+  the most literal text decides, and types that share it (core and phone) share
+  the group and its components.
+  `goatbuilder diff`, `verify`, `status` and `deploy` read which groups carry a
+  component from these files, so each expects the type's components on its
+  machines and nothing else. Both avenues render the same bytes
+  (`crates/goatbuilder/tests/member_group_components.rs`).
 - **A member deviation names what it overrides** (built, ADR 1256). Precedence
   is member deviation, then goatnet deviation, then fleet, so a member
   deviation written before a goatnet-level change (a hotfix deviation, a

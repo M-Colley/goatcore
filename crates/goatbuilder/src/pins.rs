@@ -226,6 +226,66 @@ pub struct Table {
     pub goatnets: Map<String, Value>,
     pub components: Map<String, Value>,
     pub lite: BTreeSet<String>,
+    /// Which components each member group carries, from the target types
+    /// (ADR 1257 decision 2); empty until a caller with the tree fills it.
+    pub placement: Placement,
+}
+
+/// Which components a member group carries. A member group that is the group
+/// of a target type declaring components (its `services:` and its phases'
+/// `component:`) carries exactly those: a goat-processors machine's group is
+/// not expected to run the core set. An opt-in component some type declares
+/// lands only in the groups of a type that lists it, so a goatnet opting in to
+/// it does not put it on its core groups. Every other group carries every
+/// component of its goatnet, as before.
+#[derive(Debug, Clone, Default)]
+pub struct Placement {
+    /// (each type's group template, with `{site_us}` or `{site}`; its
+    /// components, empty for a type that declares none)
+    types: Vec<(String, BTreeSet<String>)>,
+    /// Every component some type declares.
+    declared: BTreeSet<String>,
+}
+
+impl Placement {
+    /// From every type's group template and the components it declares.
+    pub fn new(types: impl IntoIterator<Item = (String, BTreeSet<String>)>) -> Self {
+        let types: Vec<(String, BTreeSet<String>)> = types.into_iter().collect();
+        let declared = types.iter().flat_map(|(_, c)| c.iter().cloned()).collect();
+        Placement { types, declared }
+    }
+
+    /// The components a member group carries when it is a typed group. A group
+    /// name can fit several templates (core's `{site_us}_hosts` fits
+    /// `beta_goat_processors_hosts`), so the templates with the most literal
+    /// text decide. Types that share that template (core and phone share
+    /// `{site_us}_hosts`) share the group, which carries the components of all
+    /// of them; a group whose types declare none is not a typed group.
+    pub fn group_components(&self, member: &str) -> Option<BTreeSet<String>> {
+        let literal = |t: &str| t.replace("{site_us}", "").replace("{site}", "").len();
+        let fits: Vec<&(String, BTreeSet<String>)> = self.types.iter().filter(|(t, _)| template_matches(t, member)).collect();
+        let best = fits.iter().map(|(t, _)| literal(t)).max()?;
+        let comps: BTreeSet<String> = fits.iter().filter(|(t, _)| literal(t) == best).flat_map(|(_, c)| c.iter().cloned()).collect();
+        if comps.is_empty() { None } else { Some(comps) }
+    }
+
+    /// Whether `member` carries `cname` (an opt-in component the goatnet did
+    /// not opt in to is not carried anywhere: [`opted_out`]).
+    pub fn carries(&self, cname: &str, spec: &Value, member: &str) -> bool {
+        match self.group_components(member) {
+            Some(c) => c.contains(cname),
+            None => !(get(spec, "opt_in") == Some(&Value::Bool(true)) && self.declared.contains(cname)),
+        }
+    }
+}
+
+/// Whether a group name is a type's group template at some site: the parts
+/// around `{site_us}` (or `{site}`) match and the site part is not empty.
+fn template_matches(template: &str, group: &str) -> bool {
+    let Some((pre, post)) = template.split_once("{site_us}").or_else(|| template.split_once("{site}")) else {
+        return template == group;
+    };
+    group.len() > pre.len() + post.len() && group.starts_with(pre) && group.ends_with(post)
 }
 
 pub const LITE_BASENAME: &str = "lite-pins.yaml";
@@ -260,7 +320,7 @@ pub fn load_table(path: &Path) -> Result<Table> {
     if goatnets.is_empty() {
         return die("fleet-pins.yaml + lite-pins.yaml: no goatnet is declared in either table".into());
     }
-    Ok(Table { goatnets, components, lite })
+    Ok(Table { goatnets, components, lite, placement: Placement::default() })
 }
 
 /// An opt-in component (`opt_in: true`) runs only on a goatnet that names it in
@@ -1176,6 +1236,9 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
         if paths.is_empty() {
             continue;
         }
+        if !t.placement.carries(cname, spec, member) {
+            continue;
+        }
         let (value, _dev) = resolve(spec, member, goatnet);
         if value.is_none() {
             continue;
@@ -1203,6 +1266,9 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
     for (cname, spec) in &t.components {
         if opted_out(spec, goatnet) {
             continue; // an opt-in component this goatnet did not opt in to: not named
+        }
+        if !t.placement.carries(cname, spec, member) {
+            continue; // another type's component, or not this typed group's: not named
         }
         let (value, dev) = resolve(spec, member, goatnet);
         let reason = |d: &Value| s_of(get(d, "reason")).trim().to_string();
@@ -1685,7 +1751,8 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
     let fail = |rows: &mut Vec<Check>, s: String| rows.push(Check { name: "pins".into(), ok: false, detail: s, fix: None });
     let note = |rows: &mut Vec<Check>, s: String| rows.push(Check { name: "pins".into(), ok: true, detail: s, fix: None });
 
-    let t = load_table(&p.table())?;
+    let mut t = load_table(&p.table())?;
+    t.placement = crate::targets::placement(repo)?;
     let member_of = validate(&p, &t)?;
     for w in redundant_member_deviations(&t, &member_of) {
         note(&mut rows, w);
@@ -1833,7 +1900,8 @@ pub struct GoatnetCheck {
 
 fn check_goatnet_into(repo: &Path, goatnet: &str, c: &mut GoatnetCheck) -> Result<()> {
     let p = Paths::new(repo);
-    let t = load_table(&p.table())?;
+    let mut t = load_table(&p.table())?;
+    t.placement = crate::targets::placement(repo)?;
     let member_of = validate(&p, &t)?;
     if !t.goatnets.contains_key(goatnet) {
         return Err(goat_errors::coded("GB-002", format!("unknown goatnet {goatnet:?}")).into());
@@ -1880,7 +1948,8 @@ fn check_goatnet_into(repo: &Path, goatnet: &str, c: &mut GoatnetCheck) -> Resul
 /// regenerate pins and intents as a typed step.
 pub fn render_all(repo: &Path) -> Result<Rendered> {
     let p = Paths::new(repo);
-    let t = load_table(&p.table())?;
+    let mut t = load_table(&p.table())?;
+    t.placement = crate::targets::placement(repo)?;
     let member_of = validate(&p, &t)?;
     let caps = load_caps(&p)?;
     let (allow, _, _) = load_allowlist(&p)?;
@@ -1909,7 +1978,7 @@ mod tests {
     fn over_table(devs: Value, fleet: Value) -> (Table, Vec<(String, String)>) {
         let goatnets = serde_json::json!({"zagros": {"members": ["zagros_a_hosts", "zagros_b_hosts"]}});
         let comps = serde_json::json!({"app": {"var": "app_image", "fleet": fleet, "deviations": devs}});
-        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new() };
+        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
         let m = vec![("zagros_a_hosts".to_string(), "zagros".to_string()), ("zagros_b_hosts".to_string(), "zagros".to_string())];
         (t, m)
     }
@@ -1962,7 +2031,7 @@ mod tests {
 
     /// One component in a table with no goatnet: validate() reads only the component.
     fn release_refusal(comp: Value) -> Option<String> {
-        let t = Table { goatnets: Map::new(), components: json!({"tool": comp}).as_object().unwrap().clone(), lite: BTreeSet::new() };
+        let t = Table { goatnets: Map::new(), components: json!({"tool": comp}).as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
         validate(&Paths::new(Path::new("/nonexistent")), &t).err().map(coded_text)
     }
 

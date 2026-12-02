@@ -82,6 +82,59 @@ def apply_opt_in(goatnets, components):
                                      if cname in ((g or {}).get("opt_in") or []))
 
 
+# Which components a member group carries (goatbuilder's pins::Placement, same
+# words; ADR 1257 decision 2). A member group that is the group of a target type
+# declaring components (its `services:` and its phases' `component:`) carries
+# exactly those. An opt-in component some type declares lands only in the
+# groups of a type that lists it. Every other group carries every component of
+# its goatnet, as before.
+TYPES_DIRS = ("ops/goatbuilder/targets", "ops/goatbuilder/overlay/targets")
+
+
+def load_placement(repo_root):
+    """[(group template, set of components)] for every type (empty set: declares none)."""
+    types = []
+    paths = [p for d in TYPES_DIRS for p in glob.glob(os.path.join(repo_root, d, "*.yaml"))]
+    for path in sorted(paths, key=os.path.basename):
+        with open(path) as f:
+            t = yaml.safe_load(f) or {}
+        comps = set(t.get("services") or [])
+        comps.update(e["component"] for e in (t.get("phases") or []) if isinstance(e, dict) and e.get("component"))
+        name_us = str(t["type"]).replace("-", "_")
+        types.append((t.get("group") or "{site_us}_%s_hosts" % name_us, comps))
+    return types
+
+
+def _template_matches(template, group):
+    for ph in ("{site_us}", "{site}"):
+        if ph in template:
+            pre, post = template.split(ph, 1)
+            return len(group) > len(pre) + len(post) and group.startswith(pre) and group.endswith(post)
+    return template == group
+
+
+def group_components(placement, member):
+    # A group name can fit several templates (core's {site_us}_hosts fits
+    # beta_goat_processors_hosts): the templates with the most literal text
+    # decide. Types that share that template (core and phone) share the group,
+    # which carries all their components; none declared: not a typed group.
+    fits = [(len(t.replace("{site_us}", "").replace("{site}", "")), comps) for t, comps in placement if _template_matches(t, member)]
+    if not fits:
+        return None
+    best = max(n for n, _ in fits)
+    comps = set().union(*(c for n, c in fits if n == best))
+    return comps or None
+
+
+def carries(placement, cname, spec, member):
+    """Whether `member` carries `cname` (opted_out is checked by the caller)."""
+    comps = group_components(placement, member)
+    if comps is not None:
+        return cname in comps
+    declared = set().union(*(c for _, c in placement)) if placement else set()
+    return not (spec.get("opt_in") is True and cname in declared)
+
+
 def opted_out(spec, goatnet):
     """True when `spec` is an opt-in component that `goatnet` did not opt in to."""
     spec = spec or {}

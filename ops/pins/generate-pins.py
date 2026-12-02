@@ -108,7 +108,7 @@ def wrap_comment(text, width=76, indent="# "):
     return out
 
 
-def render(member, goatnet, goatnets, components):
+def render(member, goatnet, goatnets, components, placement=()):
     peers = [m for m in goatnets[goatnet]["members"] if m != member]
     if peers:
         members_sentence = (
@@ -154,6 +154,8 @@ def render(member, goatnet, goatnets, components):
         paths = spec.get("render_watch") or []
         if not paths:
             continue
+        if not resolve.carries(placement, cname, spec, member):
+            continue  # not a component this member group carries
         value, _dev = resolve.resolve(spec, member, goatnet)
         if value is None:
             continue  # declared absent for this member — nothing to watch
@@ -173,6 +175,8 @@ def render(member, goatnet, goatnets, components):
     for cname, spec in components.items():
         if resolve.opted_out(spec, goatnet):
             continue  # an opt-in component this goatnet did not opt in to: not named
+        if not resolve.carries(placement, cname, spec, member):
+            continue  # another type's component, or not this typed group's: not named
         value, dev = resolve.resolve(spec, member, goatnet)
         if value is None:
             lines.append("# %s — NOT DEPLOYED here (declared `absent` in fleet-pins.yaml)." % cname)
@@ -201,7 +205,7 @@ def run(args):
 
     failed = False
     for member, goatnet in sorted(member_of.items()):
-        text = render(member, goatnet, goatnets, components)
+        text = render(member, goatnet, goatnets, components, resolve.load_placement(REPO_ROOT))
         path = os.path.join(GROUP_VARS, member, GENERATED_BASENAME)
         relpath = rel(path)
         if args.check:
@@ -366,7 +370,7 @@ def _check_goatnet_into(goatnet, why):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 current = f.read()
-        if current != render(member, goatnet, goatnets, components):
+        if current != render(member, goatnet, goatnets, components, resolve.load_placement(REPO_ROOT)):
             why.append("%s is out of date with ops/pins/fleet-pins.yaml" % rel(path))
     path = intent_path(goatnet)
     rp = rel(path)
