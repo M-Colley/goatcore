@@ -134,6 +134,15 @@ reg_rows() { # reg_rows <site> <write ... RETURNING 1>  -> the number of rows th
   reg "$1" "WITH w AS ($2) SELECT count(*) FROM w;"
 }
 
+reg_ledger() { # reg_ledger <site> <kind> <subject>  -> ledger rows for that subject (design §3.1 class 3)
+  # The design gives portal_registry the ADR 1193 ledger, goat_revocations; a
+  # registry without one has no ledger, and the answer says so.
+  if [[ "$(reg "$1" "SELECT to_regclass('goat_revocations') IS NOT NULL;")" != t ]]; then
+    echo "no ledger: portal_registry has no goat_revocations"; return 0
+  fi
+  reg "$1" "SELECT count(*) FROM goat_revocations WHERE kind = '$2' AND subject_id = '$3';"
+}
+
 reg_pool() { # reg_pool <n>   at A: a slot pool of n free slots (idx 0..n-1), as InitializeSlotPool bakes it
   # With the design's slot_ranges table (§3.1 class 2), the lower half of the
   # pool is A's range and the upper half B's, as the hub cuts it at bake time.

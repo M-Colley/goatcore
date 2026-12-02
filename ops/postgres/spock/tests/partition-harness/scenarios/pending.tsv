@@ -1,7 +1,5 @@
 # Inventory §10 scenarios registered but not run yet: <name>TAB<why>.
 # A name moves out of this file when its scenario file lands in this directory.
-portal-c3-offboard-at-a-edit-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c3-grant-revoke-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c5-slot-pool-init-once	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c5-boot-migration-once	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c5-affiliation-repair-hub-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)

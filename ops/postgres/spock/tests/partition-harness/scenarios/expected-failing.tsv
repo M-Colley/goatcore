@@ -16,3 +16,5 @@ portal-c2-slot-claim-both-sides	design §3.1 class 2 not built for the portal (g
 portal-c2-machine-enroll-both-sides	design §3.1 class 2 not built for the portal (gate row I1): no slot_ranges, so both enrolments claim the lowest free slot, last-write-wins keeps one and the other machine holds no slot
 portal-c2-collect-once-both-sides	design §3.1 class 2 not built for the portal (gate row I1): slots has no owner_site, so B hands out a second credential and last-write-wins keeps B's key hash at both sites
 portal-c4-alias-both-sides	design §3.1 class 4 not built: no value_collisions view in the portal registry; both sites claim a slot for the alias and the queue has no entry
+portal-c3-offboard-at-a-edit-at-b	design §3.1 class 3 not built for the portal: portal_registry has no goat_revocations ledger, so the offboard is a hard delete with no ledger kind portal.vendor
+portal-c3-grant-revoke-both-sides	design §3.1 class 3 not built for the portal: portal_registry has no goat_revocations ledger, so the two revocations leave no ledger kind portal.grant rows
