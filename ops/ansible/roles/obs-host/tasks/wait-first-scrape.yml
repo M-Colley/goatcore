@@ -1,0 +1,52 @@
+---
+# obs-host | every active target has had its first scrape, before the role ends.
+#
+# The role can recreate Prometheus late in the run (a mounted config whose inode
+# drifted, the compose handler). A freshly started Prometheus reports each target
+# with health "unknown" until its first scrape, up to one scrape interval later.
+# A check that reads the targets straight after the role (join-node phase 15's
+# prometheus-scrape-targets-up) would count those as not up. So the role ends only
+# when no active target reads "unknown": up or down is the gate's to judge, not this
+# wait's. A target that is never scraped within the bound fails the run by name.
+
+- name: obs-host | wait for every active target's first scrape
+  ansible.builtin.uri:
+    url: "{{ obs_first_scrape_url }}/api/v1/targets?state=active"
+    return_content: true
+  register: _obs_first_scrape
+  retries: "{{ obs_first_scrape_retries | int }}"
+  delay: "{{ obs_first_scrape_delay | int }}"
+  # An answer counts only when it is a 200 with targets in it: a Prometheus started
+  # a moment ago answers before it has loaded its configuration, with no target at
+  # all, which would otherwise read as "nothing left to scrape". Every obs-host
+  # Prometheus scrapes at least itself.
+  until:
+    - _obs_first_scrape.status | default(0) == 200
+    - (_obs_first_scrape.json.data.activeTargets | default([]) | length) > 0
+    - (_obs_first_scrape.json.data.activeTargets | default([]) | selectattr('health', 'equalto', 'unknown') | list | length) == 0
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: obs-host | fail naming each target Prometheus never scraped
+  vars:
+    _obs_unscraped: >-
+      {{ (_obs_first_scrape.json.data.activeTargets | default([]))
+         | selectattr('health', 'equalto', 'unknown')
+         | map(attribute='scrapeUrl') | list }}
+  ansible.builtin.assert:
+    that:
+      - _obs_first_scrape.status | default(0) == 200
+      - (_obs_first_scrape.json.data.activeTargets | default([]) | length) > 0
+      - _obs_unscraped | length == 0
+    fail_msg: >-
+      Prometheus at {{ obs_first_scrape_url }} has not scraped
+      {{ (_obs_unscraped | join(', ')) if (_obs_unscraped | length) else 'its targets (its targets API answered no target, or did not answer: ' ~ (_obs_first_scrape.msg | default('no answer')) ~ ')' }}
+      after {{ (obs_first_scrape_retries | int) * (obs_first_scrape_delay | int) }} s.
+      Each target is scraped once per scrape interval after Prometheus starts; one
+      still unscraped past that is not reachable from Prometheus's container or not
+      discovered. Read it in {{ obs_first_scrape_url }}/targets.
+    success_msg: >-
+      Every active target of Prometheus has had its first scrape
+      ({{ _obs_first_scrape.json.data.activeTargets | default([]) | length }} target(s)).
+    quiet: true

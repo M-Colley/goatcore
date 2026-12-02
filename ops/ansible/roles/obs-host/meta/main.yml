@@ -20,4 +20,5 @@ dependencies:
     vars:
       rollback_component: obs-host
       rollback_artifact_type: image
+      rollback_promote_mode: explicit  # mid-role flush_handlers; promote after the first-scrape wait
       rollback_ref: "{{ prometheus_image }}"

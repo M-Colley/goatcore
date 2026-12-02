@@ -382,3 +382,10 @@ obs_blackbox_module: "http_gate"
 # section 4): the role's package task installs from it, and nothing else.
 obs_host_packages:
   - nftables
+
+# The role ends only when every active Prometheus target has had its first scrape
+# (tasks/wait-first-scrape.yml): at most retries x delay seconds, comfortably past
+# one scrape interval (15 s) after a late restart of Prometheus.
+obs_first_scrape_url: "http://localhost:9090"
+obs_first_scrape_retries: 45
+obs_first_scrape_delay: 2
