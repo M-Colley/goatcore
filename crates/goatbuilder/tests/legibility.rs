@@ -1283,6 +1283,7 @@ fn f5_a_failed_phase_12_wave_step_carries_its_known_error_s_code_and_fix() {
         .unwrap();
     let log = the_step_s_ssh_refusal_is_interpreted(&out, "12");
     assert!(log.ends_with("/standup-alpha-12-portal.log"), "{log}");
+    the_failed_row_prints(&out, "GB-331");
 }
 
 /// F5 for standup's observability leg on its own host, which runs beside the
