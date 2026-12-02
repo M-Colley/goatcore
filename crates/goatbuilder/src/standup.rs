@@ -804,8 +804,10 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     if s.phase11_mint {
         ev.push(p(12, "A", "the dashboard's admin reconcile: a person in the Ory admin group (PLATFORM-ADMIN) who signs in becomes a NetBird admin (the netbird-admin-reconcile timer, installed and run once; ADR 1274)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' netbird-admin-reconcile.yml -e target={g}")));
     }
+    // The founder alone holds the NetBird store the play writes: a node join-node
+    // added to the site's own group has no postgres-a, and the play failed there.
     if !s.joiner {
-        ev.push(p(12, "A", "netbird account baseline (mesh-DNS nameserver group; no policy)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} goat-netbird-account-init.yml --limit {g}")));
+        ev.push(p(12, "A", "netbird account baseline (mesh-DNS nameserver group; no policy)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} goat-netbird-account-init.yml --limit '{lim}'")));
     }
     if internet {
         match &s.mesh_dns {
@@ -3282,6 +3284,30 @@ mod tests {
             assert_eq!(out.status.code(), Some(0), "{c}\n{}", String::from_utf8_lossy(&out.stderr));
             assert!(out.stdout.is_empty() && out.stderr.is_empty());
         }
+    }
+
+    /// A rerun of phase 12 on a founder after join-node added a node to the
+    /// site's own group failed in the account baseline: the play is `hosts:
+    /// all`, it ran with `--limit <site>_hosts`, and the new node has no
+    /// postgres-a. It reaches the founder alone (`--limit`, which
+    /// ops/ci/check-standup-golden-path.py requires of a `hosts: all` play),
+    /// its GB-355 check first, in both profiles; a joining site runs it nowhere.
+    #[test]
+    fn the_account_baseline_reaches_the_founder_alone() {
+        let o = Options { ack: "", env: "e", site: "zagros", profile: None, from: 1, to: 14, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        for profile in ["lan", "internet"] {
+            let mut s = test_site(false);
+            s.profile = profile.into();
+            let lines = phase_lines(&s, &o);
+            let base: Vec<&(u32, String, String)> = lines.iter().filter(|l| l.2.contains("goat-netbird-account-init.yml")).collect();
+            assert_eq!(base.len(), 1, "{profile}: {base:#?}");
+            let (check, play) = base[0].2.split_once(" && PRE ").unwrap_or_else(|| panic!("{profile}: no check before the play: {}", base[0].2));
+            assert!(check.ends_with("--match 'mgmt-zagros-01*' --require GB-355 >/dev/null"), "{profile}: {}", base[0].2);
+            assert!(play.ends_with("goat-netbird-account-init.yml --limit 'mgmt-zagros-01*'"), "{profile}: {}", base[0].2);
+        }
+        let mut j = test_site(true);
+        j.profile = "lan".into();
+        assert!(!phase_lines(&j, &o).iter().any(|l| l.2.contains("goat-netbird-account-init.yml")));
     }
 
     /// Phase 5 no longer stops on purpose and phase 6 no longer re-runs the whole

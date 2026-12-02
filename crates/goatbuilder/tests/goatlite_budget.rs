@@ -45,7 +45,9 @@ const MAX_COMMAND_ROWS: usize = 33;
 /// Shell command separators (`&&`, `||`, `;`, `|`) across every command row: work
 /// appended inside an existing step raises it. 65 since the six founder-limited
 /// plays check their limit first (GB-355): one `&&` each, no new step or prompt.
-const MAX_COMMAND_SEPARATORS: usize = 65;
+/// 66 since the NetBird account baseline is limited to the founder too, with
+/// the same check: one `&&`, no new step or prompt.
+const MAX_COMMAND_SEPARATORS: usize = 66;
 const MAX_TUTORIAL_SECTIONS: usize = 7;
 const MAX_TUTORIAL_HEADINGS: usize = 18;
 const MAX_TUTORIAL_BLOCKS: usize = 36;

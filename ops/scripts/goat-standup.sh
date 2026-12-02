@@ -1422,10 +1422,12 @@ fi
 #     account, replicated, and this play writes rows into it: the
 #     play would put an enabled All->All into the live founder account. The play
 #     itself also refuses a joiner. Like Ory it is
-#     `hosts: all` and reads no `target` — narrow it with `--limit`.
+#     `hosts: all` and reads no `target`, so it is narrowed to the founder host,
+#     the one holding the NetBird store (postgres-a): a node join-node added to
+#     this site's own group has none, and a rerun of phase 12 failed on it.
 if [ "$JOINER" = 0 ]; then
 step 12 A "netbird account baseline (mesh-DNS nameserver group; no policy)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit $GROUP"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit '$FOUNDER_LIMIT'"
 fi
 
 # Phase 12. [internet] Mesh CoreDNS, after the account baseline created the mesh-DNS

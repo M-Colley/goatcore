@@ -76,8 +76,12 @@ both avenues and as `goatbuilder doctor --site <s>`.
 
 GB-063 is a note at phase 1, where a new site may have no hosts in the
 inventory yet. The plays that run on the founder alone (SPIRE, the LAN service
-surface, the LAN TLS routes, the dashboard, the portal, grant-keyd) are limited
-with `-l 'mgmt-<site>-01*'`, the declared naming rule. When the play runs,
+surface, the LAN TLS routes, the dashboard, the NetBird admin reconcile, the
+NetBird account baseline, the portal, grant-keyd) are limited with
+`-l 'mgmt-<site>-01*'`, the declared naming rule. The account baseline writes
+the NetBird store, which only the founder holds: limited to the site's group,
+it also ran on a node join-node had added to that group, and a rerun of phase
+12 failed there (`standup::tests::the_account_baseline_reaches_the_founder_alone`). When the play runs,
 its own command checks first that a host of `<site>_hosts` in
 `inventory/mgmt-hosts.ini` and `inventory/mgmt-hosts-mesh.ini` matches the
 limit (`ops/scripts/inventory-hosts.py --match <limit> --require GB-355`). It
