@@ -75,6 +75,19 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repo root")
 }
 
+/// This checkout's own HEAD, given to every run as `GOAT_FRESH_SOURCE_TRUNK`.
+/// The fresh-source check (`preflight`) otherwise fetches the trunk and judges
+/// the checkout against it, so a run's rows would follow where the trunk is at
+/// that moment, not the command: a checkout behind it prints a refusal listing
+/// the trunk's newest commits, and two runs a few seconds apart can list
+/// different ones. Pinned to HEAD, the check fetches nothing and reads the
+/// checkout as current, in every run alike.
+fn trunk_pin() -> String {
+    let o = Command::new("git").arg("-C").arg(repo()).args(["rev-parse", "HEAD"]).output().expect("git rev-parse HEAD");
+    assert!(o.status.success(), "git rev-parse HEAD in {}", repo().display());
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
 /// Whether this checkout declares a deployment of its own. A public clone of
 /// goatcore declares none, by design; the tests that read this checkout's own
 /// deployment return early there.
@@ -172,6 +185,7 @@ fn run(args: &[String], json: bool, dir: &Path) -> Output {
         .env("GOAT_MESH_PROBE", "0")
         .env("GOAT_LANG", "en")
         .env("HOME", dir)
+        .env("GOAT_FRESH_SOURCE_TRUNK", trunk_pin())
         .env_remove("GOATBUILDER_TUTOR")
         // What this shell has loaded is not part of the standard: a malformed
         // reference in one person's environment adds a row nobody else sees.
@@ -407,6 +421,20 @@ fn digits_aside(s: &str) -> String {
 fn digits_aside_ignores_how_many_digits_a_timing_has() {
     assert_eq!(digits_aside("in 5 ms; 0.004 s"), digits_aside("in 12 ms; 0.1 s"));
     assert_ne!(digits_aside("in 5 ms"), digits_aside("in 5 s"));
+}
+
+#[test]
+fn the_corpus_reads_this_checkout_as_current_with_its_trunk() {
+    // A run that fetched the trunk would print the trunk's newest commits when
+    // the checkout is behind, or a refusal when it cannot fetch, and the same
+    // command could print two pages a few seconds apart (trunk_pin).
+    let held = scratch("goatbuilder-standard-trunk-");
+    let dir = held.path().to_path_buf();
+    let r = repo().display().to_string();
+    let args: Vec<String> = ["-C", &r, "preflight", "netvis", "--env", "zagros_dev"].iter().map(|s| s.to_string()).collect();
+    let out = stdout(&run(&args, false, &dir));
+    let row = out.lines().find(|l| l.split_whitespace().nth(1) == Some("fresh-source")).unwrap_or_else(|| panic!("no fresh-source row:\n{out}"));
+    assert!(row.starts_with("ok "), "the fresh-source row is not ok, so the page follows the trunk's state:\n{out}");
 }
 
 /// `--progress json` (goatbuilder-output-levels.md, "Progress for a program"):
