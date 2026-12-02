@@ -186,6 +186,12 @@ type repoAccessSetResponse struct {
 // accepted: dropping a repo from the set would not take it away on GitHub, so the
 // panel must not suggest it did.
 func (s *Server) applyRepoOverrides(w http.ResponseWriter, r *http.Request, p *onboardstore.Proposal, actor string, allowAdminPerm bool) {
+	// Overrides are recorded, and repository access granted from them, only
+	// at the site that owns the proposal. Refused here, before either happens.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); set its repository access there")
+		return
+	}
 	var req repoAccessSetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		onboardError(w, http.StatusBadRequest, "bad_json", "body must be JSON: {add:[{repo,permission}], remove:[{repo}]}")
@@ -248,6 +254,10 @@ func (s *Server) applyRepoOverrides(w http.ResponseWriter, r *http.Request, p *o
 	if err := s.Onboard.SetProposalRepoOverrides(r.Context(), p.ID, string(b)); err != nil {
 		if errors.Is(err, onboardstore.ErrNotFound) {
 			onboardError(w, http.StatusNotFound, "not_found", "proposal not found")
+			return
+		}
+		if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+			onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal; set its repository access there")
 			return
 		}
 		onboardError(w, http.StatusInternalServerError, "store_error", "could not persist overrides")

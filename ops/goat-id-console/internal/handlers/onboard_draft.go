@@ -296,6 +296,11 @@ func (s *Server) sweepDrafts(ctx context.Context, rows []onboardstore.Proposal) 
 		if p.Complete {
 			continue
 		}
+		// A draft another site owns is that site's sweep to complete. It is
+		// skipped without a write, a count or a log line.
+		if !s.Onboard.Owns(p.OwnerSite) {
+			continue
+		}
 		outcome, why, cerr := s.completeDraft(ctx, p, sweepCompleter)
 		switch {
 		case cerr != nil:

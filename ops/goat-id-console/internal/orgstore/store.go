@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/nation"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgstore"
-	"github.com/jmoiron/sqlx"
 )
 
 //go:embed schema.sql
@@ -146,6 +146,12 @@ func Open(dsn string) (*Store, error) {
 	db, err := pgstore.Open(ctx, dsn)
 	if err != nil {
 		return nil, err
+	}
+	// A database migrated by a later image is refused before anything is
+	// written to it.
+	if err := pgstore.RefuseNewerSchema(ctx, db, pgstore.MaxVersion(Migrations)); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("org registry: %w", err)
 	}
 	if err := pgstore.Migrate(ctx, db, Migrations); err != nil {
 		_ = db.Close()

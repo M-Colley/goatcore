@@ -82,8 +82,11 @@ func (s *Store) finishReissue(ctx context.Context, id, status, resultJSON, errMs
 	if deliver && status == ActionDone {
 		reservedStatus = ActionDelivering
 	}
+	// With a site configured only the action's owner site records its result
+	// (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{reservedStatus, resultJSON, errMsg, reservedStatus, time.Now().Unix(), id, ActionClaimed, runnerID, runnerID})
 	res, err := tx.ExecContext(ctx, `UPDATE onboard_actions SET status = $1, result_json = $2, error = $3, finished_at = CASE WHEN $4 = 'delivering' THEN NULL ELSE $5::bigint END
-        WHERE id = $6 AND status = $7 AND ($8 = '' OR claimed_by = $9)`, reservedStatus, resultJSON, errMsg, reservedStatus, time.Now().Unix(), id, ActionClaimed, runnerID, runnerID)
+        WHERE id = $6 AND status = $7 AND ($8 = '' OR claimed_by = $9)`+owned, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finish action: %w", err)
 	}
@@ -92,11 +95,19 @@ func (s *Store) finishReissue(ctx context.Context, id, status, resultJSON, errMs
 		return nil, err
 	}
 	if n == 0 {
-		return nil, ErrActionNotClaimed
+		return nil, s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
 	}
 	var p Proposal
 	if err := tx.GetContext(ctx, &p, `SELECT p.* FROM onboard_proposals p JOIN onboard_actions a ON a.proposal_id = p.id WHERE a.id = $1 FOR UPDATE OF p`, id); err != nil {
 		return nil, fmt.Errorf("load reissue parent: %w", err)
+	}
+	// A done result writes the new key onto the proposal, so the proposal must
+	// be this site's as well; returning here rolls the action update back. A
+	// failed result writes only the action, which is this site's, so it is
+	// recorded: refusing it would leave the action claimed, and a claimed
+	// reissue blocks the person's offboard at every site.
+	if status == ActionDone && !s.owns(p.OwnerSite) {
+		return nil, ErrNotOwnerSite
 	}
 	refused := status == ActionDone && !actionEligible(p.Status)
 	if refused {
@@ -127,7 +138,9 @@ func (s *Store) finishReissue(ctx context.Context, id, status, resultJSON, errMs
 // RecordActionDelivery records notification metadata only after a committed
 // eligible result; it cannot mutate credentials or reopen a terminal action.
 func (s *Store) RecordActionDelivery(ctx context.Context, id, resultJSON string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE onboard_actions SET result_json = $1, status = $2, finished_at = $3 WHERE id = $4 AND status = $5`, resultJSON, ActionDone, time.Now().Unix(), id, ActionDelivering)
+	// With a site configured only the action's owner site records it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{resultJSON, ActionDone, time.Now().Unix(), id, ActionDelivering})
+	res, err := s.db.ExecContext(ctx, `UPDATE onboard_actions SET result_json = $1, status = $2, finished_at = $3 WHERE id = $4 AND status = $5`+owned, args...)
 	if err != nil {
 		return err
 	}
@@ -136,7 +149,7 @@ func (s *Store) RecordActionDelivery(ctx context.Context, id, resultJSON string)
 		return err
 	}
 	if n != 1 {
-		return ErrActionNotClaimed
+		return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
 	}
 	return nil
 }

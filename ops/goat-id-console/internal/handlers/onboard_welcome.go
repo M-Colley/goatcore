@@ -10,6 +10,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -244,6 +245,10 @@ func (s *Server) handleWelcomeResend(w http.ResponseWriter, r *http.Request) {
 		// Blank strings + false leave every other stored field untouched (the
 		// store only overwrites on non-empty, and collab_activated only latches).
 		if err := s.Onboard.SetProposalResult(r.Context(), id, p.Status, setupKey, handsetKey, "", "", "", false); err != nil {
+			if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+				s.renderError(w, r, http.StatusConflict, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); store the key there")
+				return
+			}
 			s.renderError(w, r, 500, "persist setup key: "+err.Error())
 			return
 		}

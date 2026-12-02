@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -282,11 +283,26 @@ func (s *Store) AddressInvite(ctx context.Context, id, to string) error {
 	if to == "" {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE onboard_invites SET candidate_email = $1 WHERE id = $2`, to, id)
+	// With a site configured only the owner site edits the invite (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{to, id})
+	res, err := s.db.ExecContext(ctx, `UPDATE onboard_invites SET candidate_email = $1 WHERE id = $2`+owned, args...)
 	if err != nil {
 		return fmt.Errorf("address invite: %w", err)
 	}
-	return nil
+	return s.inviteEditRefused(ctx, id, res)
+}
+
+// inviteEditRefused returns ErrNotOwnerSite when an owner-filtered invite edit
+// matched no row because another site owns the invite. An unknown id stays a
+// silent no-op, as these edits have always treated it. Single-site: nil.
+func (s *Store) inviteEditRefused(ctx context.Context, id string, res sql.Result) error {
+	if s.site.SingleSite() {
+		return nil
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		return nil //nolint:nilerr // an unknown row count is treated as written, as before
+	}
+	return s.noRowErr(ctx, "onboard_invites", id, nil)
 }
 
 // RecordInviteSend stamps who the link went to, when it left the console, and
@@ -298,18 +314,24 @@ func (s *Store) RecordInviteSend(ctx context.Context, id, to, via string, at int
 	if at == 0 {
 		at = time.Now().Unix()
 	}
-	var err error
+	// With a site configured only the owner site edits the invite (owner.go).
+	var (
+		res sql.Result
+		err error
+	)
 	if to == "" {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE onboard_invites SET sent_at = $1, sent_via = $2 WHERE id = $3`, at, via, id)
+		owned, args := s.ownerFilter("owner_site", []any{at, via, id})
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_invites SET sent_at = $1, sent_via = $2 WHERE id = $3`+owned, args...)
 	} else {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE onboard_invites SET candidate_email = $1, sent_at = $2, sent_via = $3 WHERE id = $4`, to, at, via, id)
+		owned, args := s.ownerFilter("owner_site", []any{to, at, via, id})
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_invites SET candidate_email = $1, sent_at = $2, sent_via = $3 WHERE id = $4`+owned, args...)
 	}
 	if err != nil {
 		return fmt.Errorf("record invite send: %w", err)
 	}
-	return nil
+	return s.inviteEditRefused(ctx, id, res)
 }
 
 // RevokeInvite kills an open invite before it is used (sponsor changed their
@@ -356,6 +378,13 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 		return nil, ErrInviteExpired
 	default:
 		return nil, ErrInviteConsumed
+	}
+	// Only at the invite's owner site (owner.go): consumed at two sites while
+	// they are cut off, one link would become two proposals, each minted by
+	// its own site's runner. The new proposal is owned by this site, the
+	// invite's owner.
+	if !s.owns(inv.OwnerSite) {
+		return nil, ErrNotOwnerSite
 	}
 
 	now := time.Now().Unix()

@@ -181,6 +181,9 @@ func dump(ctx context.Context, w io.Writer, st storemigrate.Store, sqlitePath, d
 		return err
 	}
 	defer func() { _ = db.Close() }() //nolint:errcheck // read-only use
+	if err := storemigrate.RefuseNewerSchema(ctx, st, db); err != nil {
+		return err
+	}
 	for _, t := range st.Tables {
 		d, _, err := storemigrate.Dump(ctx, db, storemigrate.Postgres, t)
 		if err != nil {

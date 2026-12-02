@@ -333,6 +333,12 @@ func (s *Server) handleOrgAttach(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, 404, "proposal not found")
 		return
 	}
+	// The proposal is edited only at the site that owns it. Refused here,
+	// before an alias is recorded.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		s.renderError(w, r, http.StatusConflict, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); attach its organization there")
+		return
+	}
 	canonical, err := s.Orgs.Resolve(target)
 	if err != nil {
 		s.renderError(w, r, 404, "org not found: "+target)
@@ -387,6 +393,12 @@ func (s *Server) handleOrgNew(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Onboard.GetProposal(r.Context(), id)
 	if err != nil {
 		s.renderError(w, r, 404, "proposal not found")
+		return
+	}
+	// The proposal is edited only at the site that owns it. Refused here,
+	// before the organization is created.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		s.renderError(w, r, http.StatusConflict, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); register its organization there")
 		return
 	}
 	// Past the review stages the manifest is frozen: a late org create must

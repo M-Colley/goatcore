@@ -148,6 +148,17 @@ restores the stale archive over them. And `store-migrate export` copies schema v
 release that migrates the console schema while a goatnet is inside its window ships the matching export in
 the same release, or the rollback refuses at phase 2.
 
+**Schema version 2 and this rollback.** The onboarding store has a schema version 2 (`owner_site`,
+design [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md) §3.1). A console applies it
+only when the host declares `goatnet_site`, so that a goatnet with no site set stays at version 1 and
+this rollback stays valid for it. The console logs at start whether it applied version 2 or left the
+store at version 1. Do not set `goatnet_site` on a goatnet that is inside its 28 days and may still
+need this rollback: once the store is at version 2, `store-migrate export` refuses it, and the way
+back is to restore the pgBackRest backup taken before the site was set, then run the previous image.
+An older image does not run on a version 2 database. An image that has the schema guard refuses to
+start on a database whose schema version is above the highest it reads, names both versions and
+writes nothing; an image released before the guard fails when it first reads a proposal.
+
 **Then, in one PR:** set `id_admin_console_store: sqlite` (or delete the line) for the goatnet and
 put its pin back to `previous_image`. Until that merges every routine console deploy to the
 goatnet refuses at the store gate.

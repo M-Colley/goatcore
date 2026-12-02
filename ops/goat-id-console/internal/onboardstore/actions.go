@@ -198,6 +198,19 @@ func (s *Store) EnqueueActionWithParams(ctx context.Context, proposalID, kind, r
 		}
 		return nil, fmt.Errorf("load proposal: %w", err)
 	}
+	// With a site configured an action is queued only at the proposal's owner
+	// site, and takes that owner (owner.go): queued at two sites while they are
+	// cut off, one request would become two actions, both claimed by the
+	// owner's runner after heal. The row is already locked by the read above.
+	var proposalOwner string
+	if !s.site.SingleSite() {
+		if err := tx.GetContext(ctx, &proposalOwner, `SELECT owner_site FROM onboard_proposals WHERE id = $1`, proposalID); err != nil {
+			return nil, fmt.Errorf("load proposal owner: %w", err)
+		}
+		if !s.owns(proposalOwner) {
+			return nil, ErrNotOwnerSite
+		}
+	}
 	if !actionEligible(status) {
 		return nil, ErrActionNotOnboarded
 	}
@@ -214,8 +227,7 @@ func (s *Store) EnqueueActionWithParams(ctx context.Context, proposalID, kind, r
 	if err != nil {
 		return nil, fmt.Errorf("action id: %w", err)
 	}
-	// With a site configured the action is owned by this site (owner.go).
-	col, ph, args := s.ownerInsert([]any{id, proposalID, kind, ActionQueued, requestedBy, time.Now().Unix(), params})
+	col, ph, args := s.ownerInsertAs([]any{id, proposalID, kind, ActionQueued, requestedBy, time.Now().Unix(), params}, proposalOwner)
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO onboard_actions (id, proposal_id, kind, status, requested_by, created_at, params`+col+`)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7`+ph+`)`, args...); err != nil {
@@ -356,13 +368,7 @@ func (s *Store) ClaimAction(ctx context.Context, id, runnerID string) error {
 		return err
 	}
 	if a.Status == ActionQueued {
-		owner, err := s.actionOwner(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !s.owns(owner) {
-			return ErrNotOwnerSite
-		}
+		return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotQueued)
 	}
 	return ErrActionNotQueued
 }
@@ -380,10 +386,13 @@ func (s *Store) SetActionResult(ctx context.Context, id, claimToken, status, res
 	if resultJSON == "" {
 		resultJSON = "{}"
 	}
+	// With a site configured only the action's owner site records its result
+	// (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken, claimToken})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_actions SET status = $1, result_json = $2, error = $3, finished_at = $4, claim_token = ''
-		 WHERE id = $5 AND status = $6 AND ($7 = '' OR claim_token = $8)`,
-		status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken, claimToken)
+		 WHERE id = $5 AND status = $6 AND ($7 = '' OR claim_token = $8)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("set action result: %w", err)
 	}
@@ -397,7 +406,7 @@ func (s *Store) SetActionResult(ctx context.Context, id, claimToken, status, res
 	if _, err := s.GetAction(ctx, id); err != nil {
 		return err
 	}
-	return ErrActionNotClaimed
+	return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
 }
 
 // SetReleaseActionResult records the runner result and, for a verified
@@ -416,8 +425,11 @@ func (s *Store) SetReleaseActionResult(ctx context.Context, id, claimToken, stat
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE onboard_actions SET status=$1, result_json=$2, error=$3, finished_at=$4, claim_token='' WHERE id=$5 AND status=$6 AND claim_token=$7`,
-		status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken)
+	// With a site configured only the action's owner site records its result
+	// (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken})
+	res, err := tx.ExecContext(ctx, `UPDATE onboard_actions SET status=$1, result_json=$2, error=$3, finished_at=$4, claim_token='' WHERE id=$5 AND status=$6 AND claim_token=$7`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("set release action result: %w", err)
 	}
@@ -426,7 +438,7 @@ func (s *Store) SetReleaseActionResult(ctx context.Context, id, claimToken, stat
 		return fmt.Errorf("set release action result count: %w", err)
 	}
 	if n != 1 {
-		return ErrActionNotClaimed
+		return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
 	}
 	if closeRequest {
 		if _, err := tx.ExecContext(ctx, `UPDATE probation_reactivation_requests SET status=$1, decided_by=$2, decided_at=$3

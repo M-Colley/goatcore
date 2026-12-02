@@ -455,6 +455,9 @@ func (s *Server) writeDecideError(w http.ResponseWriter, err error) {
 		case http.StatusBadRequest:
 			code = "bad_request"
 		}
+		if de.code == codeNotOwner {
+			code = codeNotOwner
+		}
 		onboardError(w, de.status, code, de.msg)
 		return
 	}
@@ -483,6 +486,10 @@ func (s *Server) apiMarkOnboarded(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Onboard.SetProposalStatus(r.Context(), id, onboardstore.ProposalOnboarded); err != nil {
+		if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+			onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); its runner records the result")
+			return
+		}
 		onboardError(w, http.StatusInternalServerError, "status_error", "could not update status")
 		return
 	}
@@ -518,7 +525,7 @@ func (s *Server) apiClaimProposal(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, onboardstore.ErrNotOwnerSite):
 			// The site that owns the proposal claims it; a runner at any other
 			// site gets the 409 it already treats as a lost claim.
-			onboardError(w, http.StatusConflict, "not_owner",
+			onboardError(w, http.StatusConflict, codeNotOwner,
 				"another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); its runner claims it")
 		case errors.Is(err, onboardstore.ErrNotFound):
 			onboardError(w, http.StatusNotFound, "not_found", "proposal not found")
@@ -666,6 +673,10 @@ func (s *Server) apiProposalResult(w http.ResponseWriter, r *http.Request) {
 		werr = s.Onboard.SetProposalResult(r.Context(), id, req.Status, req.SetupKey, req.HandsetKey, req.BundlePath, req.Error, req.CollabAccount, req.CollabActivated)
 	}
 	if werr != nil {
+		if errors.Is(werr, onboardstore.ErrNotOwnerSite) {
+			onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); its runner records the result")
+			return
+		}
 		onboardError(w, http.StatusInternalServerError, "status_error", "could not update status")
 		return
 	}
@@ -1295,6 +1306,10 @@ func (s *Server) apiArchiveProposal(w http.ResponseWriter, r *http.Request) {
 		onboardError(w, http.StatusForbidden, "forbidden", rq.Msg)
 		return
 	}
+	if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal; archive it there")
+		return
+	}
 	if err != nil {
 		onboardError(w, http.StatusInternalServerError, "archive_error", "could not archive proposal")
 		return
@@ -1330,6 +1345,10 @@ func (s *Server) apiRestoreProposal(w http.ResponseWriter, r *http.Request) {
 		onboardError(w, http.StatusForbidden, "forbidden", rq.Msg)
 		return
 	}
+	if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal; restore it there")
+		return
+	}
 	if errors.Is(err, onboardstore.ErrInvalidManifest) {
 		onboardError(w, http.StatusConflict, "invalid_manifest", err.Error())
 		return
@@ -1363,6 +1382,9 @@ func (s *Server) apiRetryProposal(w http.ResponseWriter, r *http.Request) {
 	case refused:
 		s.emitAudit(r, Actor{Email: onboardAPIActor(r)}, "onboard_retry_proposal", nil, "", nil, nil, false, "refused", rq.Msg)
 		onboardError(w, http.StatusForbidden, "forbidden", rq.Msg)
+		return
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this proposal; retry it there")
 		return
 	case errors.Is(err, onboardstore.ErrInvalidManifest):
 		onboardError(w, http.StatusConflict, "invalid_manifest", err.Error())

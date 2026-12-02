@@ -491,34 +491,39 @@ func (s *Store) LatestProposalFor(ctx context.Context, person string) (*Proposal
 // stamps decided_by — later overwritten by the admin approve, which is why
 // this column exists). Returns ErrNotFound when id is unknown.
 func (s *Store) RecordSponsorApproval(ctx context.Context, id, by string) error {
+	// With a site configured only the owner site records it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{by, time.Now().Unix(), id})
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET sponsor_approved_by = $1, sponsor_approved_at = $2 WHERE id = $3`,
-		by, time.Now().Unix(), id)
+		`UPDATE onboard_proposals SET sponsor_approved_by = $1, sponsor_approved_at = $2 WHERE id = $3`+owned,
+		args...)
 	if err != nil {
 		return err
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found" logic below.
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
 
 // DecideProposal records an operator decision (approve/reject), stamping the
 // status + decider + timestamp + note. Returns ErrNotFound when id is unknown.
+// With a site configured only the owner site decides (owner.go); at any other
+// site it returns ErrNotOwnerSite.
 func (s *Store) DecideProposal(ctx context.Context, id, status, decidedBy, note string) error {
 	now := time.Now().Unix()
+	owned, args := s.ownerFilter("owner_site", []any{status, decidedBy, now, note, id})
 	res, err := s.execAdmitted7788(ctx, id, status,
-		`UPDATE onboard_proposals SET status = $1, decided_by = $2, decided_at = $3, note = $4 WHERE id = $5`,
-		status, decidedBy, now, note, id)
+		`UPDATE onboard_proposals SET status = $1, decided_by = $2, decided_at = $3, note = $4 WHERE id = $5`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("decide proposal: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -759,6 +764,10 @@ func (s *Store) ClaimOffboard(ctx context.Context, id string) error {
 // SetProposalStatus advances the status without recording a new decision
 // (e.g. approved → onboarded once the mint succeeds, or → failed). Returns
 // ErrNotFound when id is unknown.
+//
+// With a site configured only the owner site writes it (owner.go), except a
+// result of the offboard leg (offboarded, offboard-failed), which any site
+// may write.
 func (s *Store) SetProposalStatus(ctx context.Context, id, status string) error {
 	// Any other status write is bookkeeping about the mint or the person
 	// (onboarded, failed, ...): it carries the result cap (GHSA-7788).
@@ -767,15 +776,16 @@ func (s *Store) SetProposalStatus(ctx context.Context, id, status string) error 
 			return err
 		}
 	}
+	owned, args := s.ownerFilter("owner_site", []any{status, id})
 	res, err := s.execAdmitted7788(ctx, id, status,
-		`UPDATE onboard_proposals SET status = $1 WHERE id = $2`, status, id)
+		`UPDATE onboard_proposals SET status = $1 WHERE id = $2`+owned, args...)
 	if err != nil {
 		return fmt.Errorf("set proposal status: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -785,6 +795,10 @@ func (s *Store) SetProposalStatus(ctx context.Context, id, status string) error 
 // existing value untouched). Persisting the key is what lets the welcome package
 // hand over mesh enrollment after the fact. Returns ErrNotFound when id
 // is unknown.
+//
+// With a site configured only the owner site writes it (owner.go), except a
+// result of the offboard leg (offboarded, offboard-failed), which any site
+// may write.
 func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, handsetKey, bundlePath, note, collabAccount string, collabActivated bool) error {
 	// Set status always; update setup_key / bundle_path / note / collab_account
 	// only when a non-empty value was sent, so a partial writeback never blanks a
@@ -801,6 +815,8 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	if collabActivated {
 		activatedInt = 1
 	}
+	owned, args := s.ownerFilter("owner_site", []any{status, setupKey, setupKey, handsetKey, handsetKey, bundlePath, bundlePath, note, note,
+		collabAccount, collabAccount, activatedInt, id})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET status = $1,
 		   setup_key      = CASE WHEN $2 <> '' THEN $3 ELSE setup_key      END,
@@ -809,16 +825,15 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 		   note           = CASE WHEN $8 <> '' THEN $9 ELSE note           END,
 		   collab_account = CASE WHEN $10 <> '' THEN $11 ELSE collab_account END,
 		   collab_activated = CASE WHEN $12 <> 0 THEN 1 ELSE collab_activated END
-		 WHERE id = $13`,
-		status, setupKey, setupKey, handsetKey, handsetKey, bundlePath, bundlePath, note, note,
-		collabAccount, collabAccount, activatedInt, id)
+		 WHERE id = $13`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("set proposal result: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -831,15 +846,17 @@ func (s *Store) SetProposalRepoGrants(ctx context.Context, id, repoGrantsJSON st
 	if strings.TrimSpace(repoGrantsJSON) == "" {
 		repoGrantsJSON = "[]"
 	}
+	// With a site configured only the owner site records them (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{repoGrantsJSON, id})
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET repo_grants = $1 WHERE id = $2`, repoGrantsJSON, id)
+		`UPDATE onboard_proposals SET repo_grants = $1 WHERE id = $2`+owned, args...)
 	if err != nil {
 		return fmt.Errorf("set proposal repo grants: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -851,15 +868,17 @@ func (s *Store) SetProposalRepoOverrides(ctx context.Context, id, repoOverridesJ
 	if strings.TrimSpace(repoOverridesJSON) == "" {
 		repoOverridesJSON = "{}"
 	}
+	// With a site configured only the owner site records them (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{repoOverridesJSON, id})
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET repo_overrides = $1 WHERE id = $2`, repoOverridesJSON, id)
+		`UPDATE onboard_proposals SET repo_overrides = $1 WHERE id = $2`+owned, args...)
 	if err != nil {
 		return fmt.Errorf("set proposal repo overrides: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -922,17 +941,19 @@ func (s *Store) UpdateProposalManifest(ctx context.Context, id, manifestJSON str
 	if strings.TrimSpace(manifestJSON) == "" {
 		return fmt.Errorf("update proposal manifest: empty manifest")
 	}
+	// With a site configured only the owner site edits it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{manifestJSON, id, ProposalProposed, ProposalSponsorApproved})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET manifest_json = $1
-		 WHERE id = $2 AND status IN ($3, $4)`,
-		manifestJSON, id, ProposalProposed, ProposalSponsorApproved)
+		 WHERE id = $2 AND status IN ($3, $4)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("update proposal manifest: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -946,17 +967,19 @@ func (s *Store) UpdateProposalManifest(ctx context.Context, id, manifestJSON str
 // the manifest an admin approved is what mints, and its provenance must not be
 // rewritten after the fact. Idempotent — a second call writes the same value.
 func (s *Store) SetProposalOrgSource(ctx context.Context, id, source string) error {
+	// With a site configured only the owner site records it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{source, id, ProposalProposed, ProposalSponsorApproved})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET org_source = $1
-		 WHERE id = $2 AND status IN ($3, $4)`,
-		source, id, ProposalProposed, ProposalSponsorApproved)
+		 WHERE id = $2 AND status IN ($3, $4)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("update proposal org source: %w", err)
 	}
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -972,13 +995,17 @@ func (s *Store) SetProposalOrgSource(ctx context.Context, id, source string) err
 // WHERE clause rather than by the caller remembering to check.
 //
 // Idempotent: a second call matches no row and reports false.
+//
+// With a site configured only the owner site archives (owner.go); at any
+// other site it returns ErrNotOwnerSite.
 func (s *Store) ArchiveProposal(ctx context.Context, id, reason string) (bool, error) {
 	if err := s.admitAction7788(ctx, id, ActionArchive7788); err != nil {
 		return false, err
 	}
+	owned, args := s.ownerFilter("owner_site", []any{ProposalArchived, strings.TrimSpace(reason), id, ProposalOnboarded})
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET status = $1, note = $2 WHERE id = $3 AND status = $4`,
-		ProposalArchived, strings.TrimSpace(reason), id, ProposalOnboarded)
+		`UPDATE onboard_proposals SET status = $1, note = $2 WHERE id = $3 AND status = $4`+owned,
+		args...)
 	if err != nil {
 		return false, fmt.Errorf("archive proposal: %w", err)
 	}
@@ -986,7 +1013,10 @@ func (s *Store) ArchiveProposal(ctx context.Context, id, reason string) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("archive proposal: count affected rows: %w", err)
 	}
-	return n == 1, nil
+	if n == 1 {
+		return true, nil
+	}
+	return false, s.noRowErr(ctx, "onboard_proposals", id, nil)
 }
 
 // RestoreProposal brings an archived row back to `approved`, which is the state
@@ -1025,6 +1055,10 @@ func (s *Store) RestoreProposal(ctx context.Context, id, actor string) (bool, er
 // manifest under the status guard, drop an unjustified key lifetime, and flip
 // the row to `approved` in the same transaction. args receives the manifest to
 // store and returns the UPDATE's arguments. Reports whether a row moved.
+//
+// With a site configured only the owner site moves the row (owner.go): the
+// locking read carries the owner filter, and a row another site owns returns
+// ErrNotOwnerSite.
 func (s *Store) reenterApproved(ctx context.Context, id, from, update string, args func(manifest string) []any) (bool, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -1033,17 +1067,22 @@ func (s *Store) reenterApproved(ctx context.Context, id, from, update string, ar
 	defer func() { _ = tx.Rollback() }()
 	// The whole row is read under the lock: the runner-queue check
 	// (GHSA-7788) ranks its tier and manifest before it re-enters `approved`.
+	// That check runs first, at every site, so a request it refuses is refused
+	// as such; then only the owner site writes (owner.go).
 	var row Proposal
 	err = tx.GetContext(ctx, &row,
 		`SELECT * FROM onboard_proposals WHERE id = $1 AND status = $2 FOR UPDATE`, id, from)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, s.noRowErr(ctx, "onboard_proposals", id, nil)
 	}
 	if err != nil {
 		return false, fmt.Errorf("re-enter approved: %w", err)
 	}
 	if err := s.admitRunnerQueue7788(ctx, &row, ProposalApproved); err != nil {
 		return false, err
+	}
+	if !s.owns(row.OwnerSite) {
+		return false, ErrNotOwnerSite
 	}
 	manifest := row.ManifestJSON
 	if fixed, changed := dropUnjustifiedTTL(manifest); changed {
@@ -1140,10 +1179,15 @@ func dropUnjustifiedTTL(manifest string) (string, bool) {
 // than a repeated audit event.
 //
 // Returns true when this call performed the transition.
+//
+// With a site configured only the owner site marks the row (owner.go); at any
+// other site it returns ErrNotOwnerSite. The enrollment watcher asks Owns
+// first and does not call this for a row another site owns.
 func (s *Store) MarkEnrolled(ctx context.Context, id string) (bool, error) {
+	owned, args := s.ownerFilter("owner_site", []any{ProposalEnrolled, id, ProposalOnboarded})
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET status = $1 WHERE id = $2 AND status = $3`,
-		ProposalEnrolled, id, ProposalOnboarded)
+		`UPDATE onboard_proposals SET status = $1 WHERE id = $2 AND status = $3`+owned,
+		args...)
 	if err != nil {
 		return false, err
 	}
@@ -1151,7 +1195,10 @@ func (s *Store) MarkEnrolled(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	if n > 0 {
+		return true, nil
+	}
+	return false, s.noRowErr(ctx, "onboard_proposals", id, nil)
 }
 
 // ErrProposalNotFailed is returned by RetryProposal when the proposal exists

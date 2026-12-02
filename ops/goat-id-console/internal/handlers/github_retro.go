@@ -99,6 +99,11 @@ func (s *Server) setGitHubForProposal(r *http.Request, p *onboardstore.Proposal,
 	if ferr != nil {
 		return nil, ferr
 	}
+	// The login is stored, and repository access granted from it, only at the
+	// site that owns the proposal. Refused here, before either happens.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		return nil, notOwnerFieldEditError(p.OwnerSite)
+	}
 	switch p.Status {
 	case onboardstore.ProposalProposed, onboardstore.ProposalSponsorApproved:
 		edits, ferr := s.applyFieldEdits(r, p.ID, map[string]string{FieldIdentityGitHub: login})
@@ -134,6 +139,8 @@ func (s *Server) setGitHubPostMint(r *http.Request, p *onboardstore.Proposal, lo
 	case errors.Is(err, onboardstore.ErrGitHubNotEditable):
 		return nil, &fieldEditError{Status: http.StatusConflict,
 			Message: "this record changed stage while the edit was in flight — reload and retry"}
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		return nil, notOwnerFieldEditError(p.OwnerSite)
 	case err != nil:
 		return nil, &fieldEditError{Status: http.StatusInternalServerError, Message: "could not store the GitHub username"}
 	}
@@ -183,7 +190,7 @@ func (s *Server) apiSetProposalGitHub(w http.ResponseWriter, r *http.Request) {
 	}
 	u, ferr := s.setGitHubForProposal(r, p, body.GitHub)
 	if ferr != nil {
-		onboardError(w, ferr.Status, "github_refused", ferr.Message)
+		onboardError(w, ferr.Status, ferr.apiCode("github_refused"), ferr.Message)
 		return
 	}
 	onboardJSON(w, http.StatusOK, u)

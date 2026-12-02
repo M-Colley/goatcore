@@ -72,6 +72,18 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A database migrated by a later image is refused before anything is
+	// written to it. The bound is every version this binary has, not only the
+	// ones this Open applies: a single-site console reads a version 2 database.
+	if err := pgstore.RefuseNewerSchema(ctx, db, pgstore.MaxVersion(Migrations)); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("onboarding store: %w", err)
+	}
+	before, err := pgstore.SchemaVersion(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("read schema version: %w", err)
+	}
 	migrations := Migrations[:1]
 	if !st.site.SingleSite() {
 		migrations = Migrations
@@ -91,6 +103,7 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 			return nil, err
 		}
 	}
+	logOwnerSiteMigration(before, st.site)
 	if err := pgstore.RequireTables(ctx, db, Tables...); err != nil {
 		_ = db.Close()
 		return nil, err

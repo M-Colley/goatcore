@@ -156,6 +156,12 @@ func (w *Watcher) tick(ctx context.Context) {
 		if p.Handle == "" {
 			continue
 		}
+		// A proposal another site owns is marked by that site's watcher, which
+		// reads the same replicated NetBird state. Skipped here without a
+		// write or a log line.
+		if !w.Store.Owns(p.OwnerSite) {
+			continue
+		}
 		viaKey := usedByHandle(keys, p.Handle, known)
 		viaPeer := perr == nil && peerByHandle(peers, p.Handle, known)
 		if !viaKey && !viaPeer {

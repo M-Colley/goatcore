@@ -1036,7 +1036,11 @@ func (s *Server) recordInviteSend(r *http.Request, id, to, via string) {
 	if s.Onboard == nil || id == "" {
 		return
 	}
-	_ = s.Onboard.RecordInviteSend(r.Context(), id, to, via, time.Now().Unix()) //nolint:errcheck // delivery already happened; audit carries the same fact
+	if err := s.Onboard.RecordInviteSend(r.Context(), id, to, via, time.Now().Unix()); errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		// Any other store error stays silent: delivery already happened and
+		// the audit trail carries the same fact.
+		slog.Warn("invite send not recorded: another site owns the invite", "invite_id", id)
+	}
 }
 
 // addressInvite records the intended recipient without claiming a send. Same
@@ -1045,7 +1049,11 @@ func (s *Server) addressInvite(r *http.Request, id, to string) {
 	if s.Onboard == nil || id == "" {
 		return
 	}
-	_ = s.Onboard.AddressInvite(r.Context(), id, to) //nolint:errcheck // address metadata must not block delivery
+	if err := s.Onboard.AddressInvite(r.Context(), id, to); errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		// Any other store error stays silent: address metadata must not block
+		// delivery.
+		slog.Warn("invite recipient not recorded: another site owns the invite", "invite_id", id)
+	}
 }
 
 // sesSandboxState reports (sandbox, recipientVerified, ok). ok=false when the
@@ -1463,6 +1471,10 @@ func (s *Server) handleOnboardingRestore(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		s.emitAudit(r, actor, "onboard_restore_proposal", nil, "", before, nil, false, "error", err.Error())
+		if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+			s.renderError(w, r, http.StatusConflict, "another site owns this proposal ("+ownerLabel(p0.OwnerSite)+"); restore it there")
+			return
+		}
 		if errors.Is(err, onboardstore.ErrInvalidManifest) {
 			s.renderError(w, r, http.StatusConflict, err.Error())
 			return
@@ -1508,6 +1520,27 @@ type decideError struct {
 }
 
 func (e *decideError) Error() string { return e.msg }
+
+// codeNotOwner is the machine token for a write refused because another site
+// owns the record.
+const codeNotOwner = "not_owner"
+
+// notOwnerDecideError is the refusal for a decision made at a site that does
+// not own the proposal.
+func notOwnerDecideError(owner string) *decideError {
+	return &decideError{status: http.StatusConflict, code: codeNotOwner,
+		msg: "another site owns this proposal (" + ownerLabel(owner) + "); decide it there"}
+}
+
+// decideStoreError maps a store error from a decision write: a row another
+// site owns is the 409 above, anything else is a 500 with msg.
+func decideStoreError(err error, msg string) *decideError {
+	if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		return &decideError{status: http.StatusConflict, code: codeNotOwner,
+			msg: "another site owns this proposal; decide it there"}
+	}
+	return &decideError{status: http.StatusInternalServerError, msg: msg}
+}
 
 func decideErrStatus(err error) int {
 	var de *decideError
@@ -1779,6 +1812,17 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 	if err != nil {
 		return "", &decideError{status: http.StatusInternalServerError, msg: "could not load proposal"}
 	}
+	// A decision is written only at the site that owns the proposal (design
+	// island-mode-multi-writer.md §3.1, class 2). Refused here, before a
+	// draft is completed or anyone is notified. So is a retry, which puts the
+	// proposal back on the owner's runner queue. The offboard actions are
+	// revocations, which any site may make.
+	switch action {
+	case "sponsor-approve", "sponsor-reject", "approve", "reject", "retry":
+		if !s.Onboard.Owns(p.OwnerSite) {
+			return "", notOwnerDecideError(p.OwnerSite)
+		}
+	}
 	// An incomplete draft (manifest never assembled) may be rejected, but never
 	// advanced as-is: approving one lets the runner claim it, then the native
 	// mint hard-fails on the unusable manifest with a misleading error. The
@@ -1884,7 +1928,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", derr
 		}
 		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalSponsorApproved, decidedBy, note); err != nil {
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record sponsor approval"}
+			return "", decideStoreError(err, "could not record sponsor approval")
 		}
 		// Stage-2 provenance: decided_by gets overwritten by the admin approve,
 		// so persist the sponsor-gate actor separately (best-effort — the
@@ -1902,7 +1946,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", &decideError{status: http.StatusConflict, msg: fmt.Sprintf("proposal is %q; a sponsor can decline or withdraw only before the admin decides", p.Status)}
 		}
 		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalRejected, decidedBy, note); err != nil {
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record rejection"}
+			return "", decideStoreError(err, "could not record rejection")
 		}
 		s.notifyCandidateRejected(r, p, note)
 		return onboardstore.ProposalRejected, nil
@@ -1958,7 +2002,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			if rq, refused := asRunnerQueueRefusal7788(err); refused {
 				return "", &decideError{status: http.StatusForbidden, msg: rq.Msg}
 			}
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record approval"}
+			return "", decideStoreError(err, "could not record approval")
 		}
 		return onboardstore.ProposalApproved, nil
 	case "reject":
@@ -1967,7 +2011,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", &decideError{status: http.StatusConflict, msg: fmt.Sprintf("proposal is %q — cannot reject (already decided/minted)", p.Status)}
 		}
 		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalRejected, decidedBy, note); err != nil {
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record rejection"}
+			return "", decideStoreError(err, "could not record rejection")
 		}
 		s.notifyCandidateRejected(r, p, note)
 		return onboardstore.ProposalRejected, nil

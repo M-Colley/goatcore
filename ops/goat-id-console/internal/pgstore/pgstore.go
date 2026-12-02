@@ -115,6 +115,54 @@ func applyOne(ctx context.Context, db *sqlx.DB, m Migration) error {
 	return tx.Commit()
 }
 
+// SchemaTooNewError is returned when a database's schema version is higher
+// than the highest version this binary has a migration for. The binary does
+// not know the tables and columns of that version, so it must not read or
+// write them.
+type SchemaTooNewError struct {
+	// Database is the database's name (current_database()).
+	Database string
+	// Have is the schema version recorded in the database.
+	Have int
+	// Max is the highest schema version this binary reads.
+	Max int
+}
+
+func (e *SchemaTooNewError) Error() string {
+	return fmt.Sprintf("database %q is at schema version %d and this binary reads up to version %d: run an image that reads version %d, or restore the backup taken before the upgrade",
+		e.Database, e.Have, e.Max, e.Have)
+}
+
+// MaxVersion is the highest version in migrations, or 0 for none.
+func MaxVersion(migrations []Migration) int {
+	maxV := 0
+	for _, m := range migrations {
+		if m.Version > maxV {
+			maxV = m.Version
+		}
+	}
+	return maxV
+}
+
+// RefuseNewerSchema returns a *SchemaTooNewError when the database's schema
+// version is above maxKnown. It reads only: it creates no table and applies no
+// migration, so a store calls it before Migrate and a refused start leaves the
+// database as it was. A database with no schema_migrations table is version 0.
+func RefuseNewerSchema(ctx context.Context, q sqlx.QueryerContext, maxKnown int) error {
+	have, err := SchemaVersion(ctx, q)
+	if err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if have <= maxKnown {
+		return nil
+	}
+	var name string
+	if err := sqlx.GetContext(ctx, q, &name, `SELECT current_database()`); err != nil {
+		return fmt.Errorf("read database name: %w", err)
+	}
+	return &SchemaTooNewError{Database: name, Have: have, Max: maxKnown}
+}
+
 // SchemaVersion returns the highest applied migration, or 0 when none is.
 func SchemaVersion(ctx context.Context, q sqlx.QueryerContext) (int, error) {
 	var exists bool

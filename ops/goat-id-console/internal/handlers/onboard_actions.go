@@ -97,7 +97,8 @@ func (s *Server) queueFollowUp(w http.ResponseWriter, r *http.Request, kind, par
 	case errors.Is(err, onboardstore.ErrActionPending):
 		code, outcome = f.pending, "refused"
 		errMsg = err.Error()
-	case errors.Is(err, onboardstore.ErrActionNotOnboarded), errors.Is(err, onboardstore.ErrNotFound):
+	case errors.Is(err, onboardstore.ErrActionNotOnboarded), errors.Is(err, onboardstore.ErrNotFound),
+		errors.Is(err, onboardstore.ErrNotOwnerSite):
 		code, outcome = f.state, "refused"
 		errMsg = err.Error()
 	default:
@@ -152,7 +153,7 @@ func (s *Server) apiClaimAction(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, onboardstore.ErrActionNotQueued):
 			onboardError(w, http.StatusConflict, "not_queued", "action is not queued — already claimed or finished")
 		case errors.Is(err, onboardstore.ErrNotOwnerSite):
-			onboardError(w, http.StatusConflict, "not_owner", "another site owns this action; its runner claims it")
+			onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this action; its runner claims it")
 		default:
 			onboardError(w, http.StatusInternalServerError, "claim_error", "could not claim action")
 		}
@@ -274,9 +275,12 @@ func (s *Server) apiActionResult(w http.ResponseWriter, r *http.Request) {
 		}
 		closeRequest := req.Release.Outcome == "released" || req.Release.Outcome == "already_released"
 		if err := s.Onboard.SetReleaseActionResult(r.Context(), id, req.ClaimToken, status, string(rj), req.Error, releaseParams.PeerID, enteredAt, a.RequestedBy, closeRequest); err != nil {
-			if errors.Is(err, onboardstore.ErrActionNotClaimed) {
+			switch {
+			case errors.Is(err, onboardstore.ErrActionNotClaimed):
 				onboardError(w, http.StatusConflict, "not_claimed", "action is no longer claimed")
-			} else {
+			case errors.Is(err, onboardstore.ErrNotOwnerSite):
+				onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this action; its runner records the result")
+			default:
 				onboardError(w, http.StatusInternalServerError, "status_error", "could not record the result")
 			}
 			return
@@ -299,6 +303,8 @@ func (s *Server) apiActionResult(w http.ResponseWriter, r *http.Request) {
 				onboardError(w, http.StatusConflict, "not_claimed", "action is no longer claimed")
 			case errors.Is(err, onboardstore.ErrActionNotOnboarded):
 				onboardError(w, http.StatusConflict, "not_onboarded", "replacement refused: offboarding has closed eligibility")
+			case errors.Is(err, onboardstore.ErrNotOwnerSite):
+				onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this action or its proposal; its runner records the result")
 			default:
 				onboardError(w, http.StatusInternalServerError, "status_error", "could not record the result")
 			}
