@@ -78,6 +78,10 @@ type_cases() {
   # A settings file that captures on another interface: GB-416, until it is put right.
   step phase-13-other-interface 1 "GB-416 /etc/first-bite/first-bite.env captures on eth9" -- fb_env_then_13 "s/^FIRST_BITE_INTERFACE=.*/FIRST_BITE_INTERFACE=eth9/"
   step doctor-live-other-interface 1 "captures on eth9, not the declared tap0 (GB-416)" -- "${DOCTOR[@]}" --live
+  # The wrong settings, restarted until systemd's start limit refuses the unit, as a
+  # machine left on them does: putting them right must still install and start it.
+  # shellcheck disable=SC2016 # expanded on the VM
+  step start-limit-hit 0 "Start request repeated too quickly" -- vm_ssh 'for i in $(seq 20); do sudo systemctl restart first-bite 2>/dev/null || true; sleep 0.2; done; sudo journalctl -u first-bite --no-pager | grep -m1 "Start request repeated too quickly"'
   step phase-13-put-right 0 "failed=0" "!fatal:" -- fb_env_then_13 "s/^FIRST_BITE_INTERFACE=.*/FIRST_BITE_INTERFACE=tap0/"
   # The rollback: a second release installed, then the one before put back.
   step repin 0 "pinned $FB_PIN2" -- fb_repin

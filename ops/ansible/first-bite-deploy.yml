@@ -145,6 +145,16 @@
               archive's dictionaries/ ({{ _fb_dict }}). first-bite's installer did not run; what ran before stays as it was.
             quiet: true
 
+        # A first-bite whose settings were wrong restarts until systemd's start limit
+        # refuses it, and that refusal outlives the settings put right: the installer's
+        # restart would be refused too ("Start request repeated too quickly"). It is
+        # cleared first; on a machine with no first-bite unit yet there is nothing to clear.
+        - name: first-bite | 4 a start limit an earlier failure left is cleared
+          ansible.builtin.command:
+            argv: [systemctl, reset-failed, first-bite.service]
+          changed_when: false
+          failed_when: false
+
         - name: first-bite | 4 first-bite's own installer
           ansible.builtin.command:
             argv: "{{ [_fb_unpacked ~ '/' ~ _fb_top ~ '/deployment/install.sh', '--interface', first_bite_interface] + (['--dictionary', _fb_unpacked ~ '/' ~ _fb_top ~ '/dictionaries/' ~ _fb_dict] if _fb_dict else []) }}"
