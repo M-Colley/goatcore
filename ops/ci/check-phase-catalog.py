@@ -5,6 +5,11 @@ phase tables are the ones rendered from it.
   * every entry has a verb, a phase, and the fields `explain` answers from
     (what, why, changes, verify, runs, by_hand, read), each non-empty;
   * no verb has a phase twice, and every `read` path exists;
+  * no line of the catalog is longer than 120 characters. A long value is a
+    YAML folded scalar (`key: >-`) with a line per sentence or list item, so
+    two changes to one long value touch different lines instead of rewriting
+    the same one; `--write` wraps a long line so, and checks the wrapped
+    catalog parses to the same values;
   * each generated table in a document, between
         <!-- BEGIN generated: phase-catalog <verb> <table> -->
         <!-- END generated: phase-catalog <verb> <table> -->
@@ -12,8 +17,9 @@ phase tables are the ones rendered from it.
 
 usage: check-phase-catalog.py [--repo DIR] [--write | --self-test]
 
---write rewrites every generated table from the catalog. The catalog is the
-one place the text is edited; a table edited by hand fails this check.
+--write rewrites every generated table from the catalog, and wraps the
+catalog's long lines. The catalog is the one place the text is edited; a
+table edited by hand fails this check.
 --self-test proves the check refuses a hand-edited table, a missing field and
 a missing `read` path on a copy, then runs the check on the repository.
 """
@@ -42,6 +48,55 @@ END = "<!-- END generated: phase-catalog {verb} {table} -->"
 def cell(text):
     """One table cell: a single line, with any pipe escaped."""
     return " ".join(str(text).split()).replace("|", "\\|")
+
+
+# A line of the catalog longer than this is wrapped (see wrap_catalog).
+MAX_LINE = 120
+# A long value breaks after a sentence or a list item: punctuation, then a space.
+BREAK = re.compile(r"(?<=[.;:,]) (?=\S)")
+FIELD = re.compile(r"^(  )([a-z_]+): (.+)$")
+
+
+def long_lines(text):
+    """(line number, length) of every line longer than MAX_LINE."""
+    return [(n, len(l)) for n, l in enumerate(text.split("\n"), 1) if len(l) > MAX_LINE]
+
+
+def fold(key, value, indent="  "):
+    """`key: >-` and the value's lines: a line per sentence or list item, and
+    any piece still too long broken at a single space. A folded scalar joins
+    its lines with one space, so the value parses back unchanged."""
+    width = MAX_LINE - len(indent) - 2
+    out = [f"{indent}{key}: >-"]
+    for piece in BREAK.split(value):
+        line = ""
+        for word in piece.split(" "):
+            if line and len(line) + 1 + len(word) > width:
+                out.append(f"{indent}  {line}")
+                line = word
+            else:
+                line = f"{line} {word}" if line else word
+        out.append(f"{indent}  {line}")
+    return out
+
+
+def wrap_catalog(text):
+    """The catalog with every long one-line field folded. A value that cannot
+    fold without changing (leading, trailing or doubled spaces, a tab, a line
+    break) is left as it is, and the length check names it."""
+    out = []
+    for line in text.split("\n"):
+        m = FIELD.match(line)
+        if len(line) > MAX_LINE and m:
+            value = yaml.safe_load(f"{m.group(2)}: {m.group(3)}")[m.group(2)]
+            if isinstance(value, str) and value == value.strip() and "  " not in value and not re.search(r"[\t\n]", value):
+                out.extend(fold(m.group(2), value, m.group(1)))
+                continue
+        out.append(line)
+    new = "\n".join(out)
+    if yaml.safe_load(new) != yaml.safe_load(text):
+        raise ValueError("wrapping changed a parsed value; nothing written")
+    return new
 
 
 def kind_cell(kind):
@@ -114,11 +169,20 @@ def render(entries, verb, table):
     return "\n".join(["", header, *body(entries, verb), ""])
 
 
-def load(repo):
+def load(repo, write=False):
     path = os.path.join(repo, CATALOG)
     with open(path, encoding="utf-8") as f:
-        doc = yaml.safe_load(f)
-    problems = []
+        text = f.read()
+    if write:
+        new = wrap_catalog(text)
+        if new != text:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(new)
+            print(f"check-phase-catalog: wrapped the long lines of {CATALOG}")
+            text = new
+    doc = yaml.safe_load(text)
+    problems = [f"{CATALOG}:{n}: the line is {k} characters, over {MAX_LINE}; run python3 ops/ci/check-phase-catalog.py --write"
+                for n, k in long_lines(text)]
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         return [], [f"{CATALOG}: schema is not {SCHEMA}"]
     entries = doc.get("phases") or []
@@ -195,7 +259,18 @@ def self_test(repo):
         ("a table edited by hand", DOCUMENTS[0], "| 4 | T | `lint` |", "| 4 | T | `lint`, edited |", "is not the one rendered"),
         ("an entry with no `why`", CATALOG, "  why: ", "  why_not: ", "no `why`"),
         ("a `read` path that does not exist", CATALOG, "read: docs/operations/sovereign-federation-runbook.md", "read: docs/operations/no-such-runbook.md", "does not exist"),
+        ("a line over 120 characters", CATALOG, "  why: ", "  why: " + "x" * 121 + " ", "over 120"),
     ]
+    # --write folds a long line and every value parses back unchanged.
+    long_value = "First sentence, with a list: a, b, c. " + " ".join(["word"] * 60) + "."
+    text = f"schema: x\nphases:\n- verb: v\n  what: '{long_value}'\n  id: y\n"
+    wrapped = wrap_catalog(text)
+    if long_lines(wrapped) or yaml.safe_load(wrapped) != yaml.safe_load(text) or "  what: >-" not in wrapped:
+        print("self-test: --write does not fold a long value unchanged", file=sys.stderr)
+        failed_fold = 1
+    else:
+        print("self-test: a long value folds to the same string: ok")
+        failed_fold = 0
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         copy(tmp)
@@ -211,7 +286,7 @@ def self_test(repo):
             ok = r.returncode != 0 and want in r.stderr
             print(f"self-test: {name}: {'refused' if ok else 'NOT REFUSED'}")
             failed += 0 if ok else 1
-    return failed
+    return failed + failed_fold
 
 
 def main():
@@ -222,7 +297,7 @@ def main():
     a = ap.parse_args()
     if a.self_test and self_test(a.repo):
         return 1
-    entries, problems = load(a.repo)
+    entries, problems = load(a.repo, a.write)
     for doc in DOCUMENTS:
         path = os.path.join(a.repo, doc)
         with open(path, encoding="utf-8") as f:

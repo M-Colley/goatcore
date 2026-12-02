@@ -20,6 +20,10 @@
 # The runbook's phase tables are rendered from this file
 # (python3 ops/ci/check-phase-catalog.py --write) and checked in CI
 # (python3 ops/ci/check-phase-catalog.py). Edit here, never in the table.
+#
+# No line is longer than 120 characters. A long value is a folded scalar
+# (`what: >-`) with a line per sentence or list item, so two changes to one
+# value touch different lines; --write wraps a long line that way.
 schema: goat-phases/v1
 phases:
 - verb: federate
@@ -28,15 +32,41 @@ phases:
   stage: plan
   kind: GATE
   title: preflight, fail-closed
-  verify: prints `READY`; a failure names the input, where it was looked for, and its catalog code. When the declaration offers a release set, the inventory group `<peering>_core` names the core host and sits under `[peering_cores:children]`
-  what: 'Checks every input the run needs before anything changes: the declared values, the hosts named in the inventory, the tools on this machine, free ports and subnets on the edge, receive stores on the core no wider than the edge grants, and the slot registry. It fails closed and names each missing or wrong input, where it looked, and its catalog code.'
-  why: A federation run touches two sovereigns' hosts; an input found wrong at phase 11 or 12 leaves half a peering. Checking them all first means a run either has everything it needs or changes nothing.
+  verify: >-
+    prints `READY`;
+    a failure names the input,
+    where it was looked for,
+    and its catalog code.
+    When the declaration offers a release set,
+    the inventory group `<peering>_core` names the core host and sits under `[peering_cores:children]`
+  what: >-
+    Checks every input the run needs before anything changes:
+    the declared values,
+    the hosts named in the inventory,
+    the tools on this machine,
+    free ports and subnets on the edge,
+    receive stores on the core no wider than the edge grants,
+    and the slot registry.
+    It fails closed and names each missing or wrong input,
+    where it looked,
+    and its catalog code.
+  why: >-
+    A federation run touches two sovereigns' hosts;
+    an input found wrong at phase 11 or 12 leaves half a peering.
+    Checking them all first means a run either has everything it needs or changes nothing.
   changes: Nothing; it only reads (this machine, the edge and the core over SSH, the declarations in the repository).
   runs: ops/federation/standup/preflight.py
   by_hand: python3 ops/federation/standup/preflight.py <peering> --work <work> --edge-group <edge-group>
   read: docs/operations/sovereign-federation-runbook.md#plan--validate-and-explain-the-change
   failed_because: an input is missing or a host is not ready
-  then: 'supply the value it names, in the place it names. A port in use: pin another under `values:` or free it. A receive store wider than the edge grants: declare one per admitted scope, `from/<them>/**` ([receive-storage preflight](#receive-storage-preflight))'
+  then: >-
+    supply the value it names,
+    in the place it names.
+    A port in use:
+    pin another under `values:` or free it.
+    A receive store wider than the edge grants:
+    declare one per admitted scope,
+    `from/<them>/**` ([receive-storage preflight](#receive-storage-preflight))
 - verb: federate
   phase: 2
   id: prepare
@@ -44,11 +74,30 @@ phases:
   kind: A
   title: 'prepare what the package measures: the federation interface and the SPIRE bundle'
   verify: the interface and its key exist with no peer on them; the bundle is exported when this side runs SPIRE
-  what: 'Runs peering-prepare.yml on the edge: brings up the federation interface and its key with no peer on it, so phase 3 can measure it, and exports this side''s SPIRE bundle for the exchange when this side runs SPIRE.'
-  why: The package offers a tunnel interface and a trust bundle; both have to exist before they can be measured and offered, and the interface must carry no peer until the agreement says which one.
-  changes: 'On the edge host: the federation interface (the allocated name, e.g. wg-fed0) and its private key, with no peer. In the working directory: ours.spiffe-bundle, when this side runs SPIRE.'
+  what: >-
+    Runs peering-prepare.yml on the edge:
+    brings up the federation interface and its key with no peer on it,
+    so phase 3 can measure it,
+    and exports this side's SPIRE bundle for the exchange when this side runs SPIRE.
+  why: >-
+    The package offers a tunnel interface and a trust bundle;
+    both have to exist before they can be measured and offered,
+    and the interface must carry no peer until the agreement says which one.
+  changes: >-
+    On the edge host:
+    the federation interface (the allocated name,
+    e.g.
+    wg-fed0) and its private key,
+    with no peer.
+    In the working directory:
+    ours.spiffe-bundle,
+    when this side runs SPIRE.
   runs: ops/ansible/peering-prepare.yml (roles goat-peering-wg and goat-peering-spire)
-  by_hand: cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file> peering-prepare.yml
+  by_hand: >-
+    cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
+    <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
+    peering-prepare.yml
   read: docs/operations/sovereign-federation-runbook.md#plan--validate-and-explain-the-change
   failed_because: the edge play failed
   then: read the play's failed task
@@ -59,11 +108,32 @@ phases:
   kind: T
   title: '`init` — our half, measured'
   verify: a signed package; exit 23 means a value could not be derived and the list is the output
-  what: 'Builds and signs this side''s package from the running system: it measures the edge (the transports it can run, the federation interface''s public key and MTU) and the core (the router''s version, whether its image is the FIPS build, post-quantum support, the SPIRE trust domain), over SSH by default, and takes the rest from the declaration. Exit 23 lists every value it could not derive. Where no machine reaches both hosts, it runs in two halves instead: `--side edge --half-out <file>` on a machine that reaches the edge, then `--side core --edge-half <file> --edge-half-sha256 <code>` on one that reaches the core, which joins them (GB-114 when the half cannot be joined) and signs the package.'
-  why: The partner verifies what this side actually runs, so the package is read from the hosts, never typed; a value that cannot be measured stops the run instead of being guessed.
+  what: >-
+    Builds and signs this side's package from the running system:
+    it measures the edge (the transports it can run,
+    the federation interface's public key and MTU) and the core (the router's version,
+    whether its image is the FIPS build,
+    post-quantum support,
+    the SPIRE trust domain),
+    over SSH by default,
+    and takes the rest from the declaration.
+    Exit 23 lists every value it could not derive.
+    Where no machine reaches both hosts,
+    it runs in two halves instead:
+    `--side edge --half-out <file>` on a machine that reaches the edge,
+    then `--side core --edge-half <file> --edge-half-sha256 <code>` on one that reaches the core,
+    which joins them (GB-114 when the half cannot be joined) and signs the package.
+  why: >-
+    The partner verifies what this side actually runs,
+    so the package is read from the hosts,
+    never typed;
+    a value that cannot be measured stops the run instead of being guessed.
   changes: 'In the working directory: ours.canonical.json, signed with the federation signing key. No host is changed.'
   runs: goatbuilder federate init --over-ssh (FED_MEASURE=ssh, the default; FED_MEASURE=here measures this machine)
-  by_hand: goatbuilder federate init --with-transport --with-data [--declaration <declaration>] --out <work>/ours.canonical.json --over-ssh <peering> --ssh-edge-group <edge-group> [--router-container <router>] --repo <repository>
+  by_hand: >-
+    goatbuilder federate init --with-transport --with-data [--declaration <declaration>] --out
+    <work>/ours.canonical.json --over-ssh <peering> --ssh-edge-group <edge-group> [--router-container <router>] --repo
+    <repository>
   read: docs/design/federation-router-discovery.md
   failed_because: exit 23, a value could not be derived
   then: the output lists each value and why; fix the measurement, never type the value
@@ -74,7 +144,9 @@ phases:
   kind: T
   title: '`lint`'
   verify: every required member present, signature shape valid
-  what: 'Checks our package against the package spec: every required member present and the signature in the right shape.'
+  what: >-
+    Checks our package against the package spec:
+    every required member present and the signature in the right shape.
   why: A package the partner cannot read wastes the exchange; this catches it on our side before it is sent.
   changes: Nothing.
   runs: goatbuilder federate lint
@@ -88,13 +160,37 @@ phases:
   stage: plan
   kind: CONFIRM
   title: exchange through the directory; read the key and CA fingerprint **aloud**
-  verify: the directory step uploaded ours and placed theirs and their CA on disk with no FAIL row; on one call each side read its verifying key and CA fingerprint and the other read them back; both keys are recorded
-  what: 'Exchanges packages, CA certificates and SPIFFE bundles through the peering directory (or by hand with FED_NO_DIRECTORY=1), then stops at the terminal for confirmation 1: both sides read their verifying key and CA fingerprint aloud and the other reads them back, and both keys are recorded.'
-  why: A key taken from the package it verifies, or from the directory that carried it, proves nothing. Reading the keys aloud on one call is the control against a substituted package.
-  changes: 'In the peering directory: our package, CA and bundle, and our pointer. In the working directory: theirs.canonical.json, theirs-ca.pem, theirs.spiffe-bundle and keys.txt (both parties'' keys).'
+  verify: >-
+    the directory step uploaded ours and placed theirs and their CA on disk with no FAIL row;
+    on one call each side read its verifying key and CA fingerprint and the other read them back;
+    both keys are recorded
+  what: >-
+    Exchanges packages,
+    CA certificates and SPIFFE bundles through the peering directory (or by hand with FED_NO_DIRECTORY=1),
+    then stops at the terminal for confirmation 1:
+    both sides read their verifying key and CA fingerprint aloud and the other reads them back,
+    and both keys are recorded.
+  why: >-
+    A key taken from the package it verifies,
+    or from the directory that carried it,
+    proves nothing.
+    Reading the keys aloud on one call is the control against a substituted package.
+  changes: >-
+    In the peering directory:
+    our package,
+    CA and bundle,
+    and our pointer.
+    In the working directory:
+    theirs.canonical.json,
+    theirs-ca.pem,
+    theirs.spiffe-bundle and keys.txt (both parties' keys).
   runs: ops/federation/standup/directory.py, then the confirmation at the terminal
-  by_hand: python3 ops/federation/standup/directory.py --url <directory-url> --ours <work>/ours.canonical.json --their-id <counterparty-id>; then record both keys in <work>/keys.txt as <sovereign_id>=<key>
-  read: docs/operations/sovereign-federation-runbook.md#step-3--exchange-packages-and-ca-certificates-through-the-directory
+  by_hand: >-
+    python3 ops/federation/standup/directory.py --url <directory-url> --ours <work>/ours.canonical.json --their-id
+    <counterparty-id>;
+    then record both keys in <work>/keys.txt as <sovereign_id>=<key>
+  read: >-
+    docs/operations/sovereign-federation-runbook.md#step-3--exchange-packages-and-ca-certificates-through-the-directory
   failed_because: the partner's entry is missing, or a FAIL row
   then: wait for them, or fix the row on the side that owns it
 - verb: federate
@@ -104,14 +200,25 @@ phases:
   kind: T
   title: '`compose`'
   verify: one digest, and argument order does not change it
-  what: Composes the two packages into one agreement with one digest, binding each party's verifying key from keys.txt; the argument order does not change the result. The agreement is held to us and the peering's declared partner (--party), so a package of any other party is refused.
+  what: >-
+    Composes the two packages into one agreement with one digest,
+    binding each party's verifying key from keys.txt;
+    the argument order does not change the result.
+    The agreement is held to us and the peering's declared partner (--party),
+    so a package of any other party is refused.
   why: Both sides must hold the same agreement; one digest, read to each other aloud, shows they do.
   changes: 'In the working directory: agreement.json.'
   runs: goatbuilder federate compose
-  by_hand: goatbuilder federate compose <work>/ours.canonical.json <work>/theirs.canonical.json <keys> --party <us> --party <peering> --out <work>/agreement.json
+  by_hand: >-
+    goatbuilder federate compose <work>/ours.canonical.json <work>/theirs.canonical.json <keys> --party <us> --party
+    <peering> --out <work>/agreement.json
   read: docs/operations/sovereign-federation-runbook.md#plan--validate-and-explain-the-change
   failed_because: exit 20, composition refused
-  then: a key is not bound, the packages disagree, or the counterparty package is not the declared partner's (GB-191); compare with `goatbuilder federate diff`
+  then: >-
+    a key is not bound,
+    the packages disagree,
+    or the counterparty package is not the declared partner's (GB-191);
+    compare with `goatbuilder federate diff`
 - verb: federate
   phase: 7
   id: verify
@@ -119,8 +226,15 @@ phases:
   kind: T
   title: '`verify`'
   verify: the derived names re-derive; the ingress prefix and republish target are stated
-  what: 'Verifies the agreement from our side: both signatures, and that every derived name (subjects, prefixes, the republish target) re-derives.'
-  why: The rest of the run trusts the agreement; a name this side cannot re-derive means the agreement does not say what we think it says.
+  what: >-
+    Verifies the agreement from our side:
+    both signatures,
+    and that every derived name (subjects,
+    prefixes,
+    the republish target) re-derives.
+  why: >-
+    The rest of the run trusts the agreement;
+    a name this side cannot re-derive means the agreement does not say what we think it says.
   changes: Nothing.
   runs: goatbuilder federate verify
   by_hand: goatbuilder federate verify <work>/agreement.json --as <us>
@@ -133,27 +247,64 @@ phases:
   stage: plan
   kind: T
   title: validate or mint the peering leaves
-  verify: 'four certificates, names derived from the agreement, SANs covering every address that will be dialled: outward, inward, core, and `republisher.pem` with CN `fed.<us>.<them>.republisher.01`'
-  what: 'Validates the four peering leaf certificates in the working directory, or mints the missing ones from the agreement with our CA: outward, inward, core and republisher, with every address that will be dialled as a SAN. It places our CA beside them as our-ca.pem.'
-  why: The names the partner and our core match on come from the agreement; certificates typed by hand have failed silently before (a missing SAN, a CN no ACL names).
-  changes: 'In the working directory, pki/: the leaf certificates and keys, and our-ca.pem. A valid existing pair is reused, never rewritten.'
+  verify: >-
+    four certificates,
+    names derived from the agreement,
+    SANs covering every address that will be dialled:
+    outward,
+    inward,
+    core,
+    and `republisher.pem` with CN `fed.<us>.<them>.republisher.01`
+  what: >-
+    Validates the four peering leaf certificates in the working directory,
+    or mints the missing ones from the agreement with our CA:
+    outward,
+    inward,
+    core and republisher,
+    with every address that will be dialled as a SAN.
+    It places our CA beside them as our-ca.pem.
+  why: >-
+    The names the partner and our core match on come from the agreement;
+    certificates typed by hand have failed silently before (a missing SAN,
+    a CN no ACL names).
+  changes: >-
+    In the working directory,
+    pki/:
+    the leaf certificates and keys,
+    and our-ca.pem.
+    A valid existing pair is reused,
+    never rewritten.
   runs: ops/federation/standup/mint-peering-leaves.sh
   by_hand: ops/federation/standup/mint-peering-leaves.sh <work>/agreement.json <work>/pki --as <us>
   read: docs/operations/sovereign-federation-runbook.md#phase-8-reruns-and-deliberate-certificate-replacement
   failed_because: a certificate pair is invalid or changed
-  then: inspect it ([phase 8 reruns](#phase-8-reruns-and-deliberate-certificate-replacement)); do not delete files to get past it
+  then: >-
+    inspect it ([phase 8 reruns](#phase-8-reruns-and-deliberate-certificate-replacement));
+    do not delete files to get past it
 - verb: federate
   phase: 9
   id: apply
   stage: plan
   kind: T
   title: '`apply --confirm`'
-  verify: the partner declaration, the edge group_vars, the republisher vars (`federation-<them>-republish.yml`) and the ACL fragment, which carries the edge's subject and the republisher's `fed-rp-<them>` subject
-  what: 'Renders the configuration the agreement implies: the partner declaration, the edge group_vars, the republisher''s vars and the access-control fragment for our core. It writes files and changes no host.'
-  why: apply is a renderer, so what deploy will change can be read and reviewed (confirmation 2) before any host changes.
+  verify: >-
+    the partner declaration,
+    the edge group_vars,
+    the republisher vars (`federation-<them>-republish.yml`) and the ACL fragment,
+    which carries the edge's subject and the republisher's `fed-rp-<them>` subject
+  what: >-
+    Renders the configuration the agreement implies:
+    the partner declaration,
+    the edge group_vars,
+    the republisher's vars and the access-control fragment for our core.
+    It writes files and changes no host.
+  why: >-
+    apply is a renderer,
+    so what deploy will change can be read and reviewed (confirmation 2) before any host changes.
   changes: 'In the working directory, applied/: the rendered files. No host is changed.'
   runs: goatbuilder federate apply --confirm
-  by_hand: goatbuilder federate apply <work>/agreement.json --as <us> --edge-group <edge-group> --out <work>/applied --confirm
+  by_hand: >-
+    goatbuilder federate apply <work>/agreement.json --as <us> --edge-group <edge-group> --out <work>/applied --confirm
   read: docs/operations/sovereign-federation-runbook.md#confirmation-2--approve-the-plan
   failed_because: apply refused
   then: its message names the field
@@ -164,11 +315,37 @@ phases:
   kind: MANUAL
   title: admit the edge on our core
   verify: the core runs on the new access configuration
-  what: splices the approved fragment into the core's access control, gives the core its peering certificate, restarts the core router and checks it came back
-  why: The core has to admit the edge before phase 12's inward link can come up, and only this party can change this party's core; the change is the one the approved plan names.
-  changes: 'On our core host: its access-control configuration (the approved fragment spliced in), its peering certificate, and a router restart. On the edge host: the partner CA, after its fingerprint is checked against the agreement.'
-  runs: 'goatbuilder runs it for you: goatbuilder federate plan <peering>, then goatbuilder federate deploy <peering> --approve-plan <plan hash> --approve-admission <digest> (at a terminal, deploy asks for both approvals); by hand instead, the steps under By hand, then --from 11'
-  by_hand: review <work>/applied, check <work>/theirs-ca.pem against the agreement's fingerprint, splice <work>/applied/ops/federation/acl/<them>-fragment.json5 into the core's access control with roles/goat-zenoh/files/acl-assemble.py, give the core <work>/pki/core.pem and its key, and restart the core router
+  what: >-
+    splices the approved fragment into the core's access control,
+    gives the core its peering certificate,
+    restarts the core router and checks it came back
+  why: >-
+    The core has to admit the edge before phase 12's inward link can come up,
+    and only this party can change this party's core;
+    the change is the one the approved plan names.
+  changes: >-
+    On our core host:
+    its access-control configuration (the approved fragment spliced in),
+    its peering certificate,
+    and a router restart.
+    On the edge host:
+    the partner CA,
+    after its fingerprint is checked against the agreement.
+  runs: >-
+    goatbuilder runs it for you:
+    goatbuilder federate plan <peering>,
+    then goatbuilder federate deploy <peering> --approve-plan <plan hash> --approve-admission <digest> (at a terminal,
+    deploy asks for both approvals);
+    by hand instead,
+    the steps under By hand,
+    then --from 11
+  by_hand: >-
+    review <work>/applied,
+    check <work>/theirs-ca.pem against the agreement's fingerprint,
+    splice <work>/applied/ops/federation/acl/<them>-fragment.json5 into the core's access control with
+    roles/goat-zenoh/files/acl-assemble.py,
+    give the core <work>/pki/core.pem and its key,
+    and restart the core router
   read: docs/operations/sovereign-federation-runbook.md#deploy--carry-out-the-approved-plan
   failed_because: the router's dry run refused, or the core did not come back
   then: if the dry run refused, nothing restarted; otherwise the core's previous access configuration is the way back
@@ -179,11 +356,29 @@ phases:
   kind: A
   title: open the transport the AGREEMENT selected
   verify: the link is up. It never substitutes one transport for the other, and any other transport refuses
-  what: '`wireguard` runs `peering-wg.yml`, `ipsec-fips` runs `peering-edge.yml`, with the peering''s values; through a forwarder, its entry too'
-  why: The tunnel is the one the two parties agreed; standing up any other is the drift between what was agreed and what was deployed that the flow exists to prevent.
-  changes: 'On the edge host: the tunnel (WireGuard peer and its firewall, or the IPsec connection); through a forwarder, its entry for this peering.'
-  runs: ops/ansible/peering-wg.yml (wireguard) or ops/ansible/peering-edge.yml (ipsec-fips), as the agreement's transport selects
-  by_hand: cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file> peering-wg.yml
+  what: >-
+    `wireguard` runs `peering-wg.yml`,
+    `ipsec-fips` runs `peering-edge.yml`,
+    with the peering's values;
+    through a forwarder,
+    its entry too
+  why: >-
+    The tunnel is the one the two parties agreed;
+    standing up any other is the drift between what was agreed and what was deployed that the flow exists to prevent.
+  changes: >-
+    On the edge host:
+    the tunnel (WireGuard peer and its firewall,
+    or the IPsec connection);
+    through a forwarder,
+    its entry for this peering.
+  runs: >-
+    ops/ansible/peering-wg.yml (wireguard) or ops/ansible/peering-edge.yml (ipsec-fips),
+    as the agreement's transport selects
+  by_hand: >-
+    cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
+    <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
+    peering-wg.yml
   read: docs/operations/sovereign-federation-runbook.md#step-5--open-the-tunnel
   failed_because: 'refused: no play for the selected transport'
   then: the fix is in the agreement, never the play
@@ -192,13 +387,34 @@ phases:
   id: edge
   stage: deploy
   kind: A
-  title: deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <peering>_core`)
-  verify: the edge dials our core and accepts the partner's CN; the container `goat-fed-republisher-<them>` runs on the core host, its `/metrics` on loopback reads `goat_fed_republisher_local_subscribed 1` and `goat_fed_republisher_edge_linked 1`, and its log has one `release release/<set>/** -> wire from/<us>/<set>/**` line per offered set
+  title: >-
+    deploy the edge,
+    then the outbound republisher (`peering-zenoh-edge.yml`,
+    then `peering-republisher.yml` with `--limit <peering>_core`)
+  verify: >-
+    the edge dials our core and accepts the partner's CN;
+    the container `goat-fed-republisher-<them>` runs on the core host,
+    its `/metrics` on loopback reads `goat_fed_republisher_local_subscribed 1` and `goat_fed_republisher_edge_linked 1`,
+    and its log has one `release release/<set>/** -> wire from/<us>/<set>/**` line per offered set
   what: the roles install the peering certificates on the edge and core host
-  why: The edge router is the only thing the partner reaches, and the republisher is the only thing that lifts our offered release sets onto the wire; both are needed for data to cross.
-  changes: 'On the edge host: the goat-zenoh-edge container and its configuration and certificates. On the core host: the goat-fed-republisher-<them> container and its files.'
+  why: >-
+    The edge router is the only thing the partner reaches,
+    and the republisher is the only thing that lifts our offered release sets onto the wire;
+    both are needed for data to cross.
+  changes: >-
+    On the edge host:
+    the goat-zenoh-edge container and its configuration and certificates.
+    On the core host:
+    the goat-fed-republisher-<them> container and its files.
   runs: ops/ansible/peering-zenoh-edge.yml, then ops/ansible/peering-republisher.yml --limit <peering>_core
-  by_hand: cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file> peering-zenoh-edge.yml && cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit <core-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file> peering-republisher.yml
+  by_hand: >-
+    cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
+    <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
+    peering-zenoh-edge.yml && cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
+    <core-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
+    peering-republisher.yml
   read: docs/operations/sovereign-federation-runbook.md#step-4--stand-up-your-edge-router
   failed_because: the edge does not link to your core, or the republisher is not subscribed
   then: read the edge log on your side; the [symptom table](#if-something-does-not-work)
@@ -208,12 +424,25 @@ phases:
   stage: deploy
   kind: A
   title: federate the SPIRE trust domains (ADR 1157 step 2)
-  verify: our server refreshes their trust domain across the link, or the play says the step was not done for a side with no SPIRE server
+  verify: >-
+    our server refreshes their trust domain across the link,
+    or the play says the step was not done for a side with no SPIRE server
   what: runs `peering-spire.yml`
-  why: Each side recognises the other's SPIRE trust domain (ADR 1157 step 2), so workloads can be identified across the link; what the partner may do stays the edge's access control.
-  changes: 'On the edge host: the bundle-endpoint forwards for this peering. On our SPIRE server: the partner''s trust domain and bundle.'
+  why: >-
+    Each side recognises the other's SPIRE trust domain (ADR 1157 step 2),
+    so workloads can be identified across the link;
+    what the partner may do stays the edge's access control.
+  changes: >-
+    On the edge host:
+    the bundle-endpoint forwards for this peering.
+    On our SPIRE server:
+    the partner's trust domain and bundle.
   runs: ops/ansible/peering-spire.yml (role goat-peering-spire)
-  by_hand: cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file> peering-spire.yml
+  by_hand: >-
+    cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
+    <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
+    peering-spire.yml
   read: docs/operations/sovereign-federation-runbook.md#deploy--carry-out-the-approved-plan
   failed_because: the SPIRE play failed
   then: check the link from phase 11 is up
@@ -223,10 +452,30 @@ phases:
   stage: test
   kind: GATE
   title: 'acceptance: carries, refuses, and round-trips'
-  verify: every check the agreement's flows require is PASS in the result bundle in <work>/evidence/acceptance/, with its evidence
-  what: 'Runs the acceptance checks the agreement''s flows generate, against our own core and edge: fresh delivery in every agreed direction and set, persistent reception, out-of-lane refusal, the republisher boundary, the round trip when the agreement has one, identity and SPIRE, and the other partnerships. It writes a result bundle.'
-  why: 'A peering is trusted only on evidence: an observed delivery and an observed refusal, never a check that was skipped or a link that is merely up.'
-  changes: 'In the working directory, evidence/acceptance/: the result bundle. Test samples published through release staging; no configuration is changed.'
+  verify: >-
+    every check the agreement's flows require is PASS in the result bundle in <work>/evidence/acceptance/,
+    with its evidence
+  what: >-
+    Runs the acceptance checks the agreement's flows generate,
+    against our own core and edge:
+    fresh delivery in every agreed direction and set,
+    persistent reception,
+    out-of-lane refusal,
+    the republisher boundary,
+    the round trip when the agreement has one,
+    identity and SPIRE,
+    and the other partnerships.
+    It writes a result bundle.
+  why: >-
+    A peering is trusted only on evidence:
+    an observed delivery and an observed refusal,
+    never a check that was skipped or a link that is merely up.
+  changes: >-
+    In the working directory,
+    evidence/acceptance/:
+    the result bundle.
+    Test samples published through release staging;
+    no configuration is changed.
   runs: ops/federation/standup/acceptance.sh
   by_hand: ops/federation/standup/acceptance.sh <work>/agreement.json --as <us>
   read: docs/operations/sovereign-federation-runbook.md#test--a-bounded-acceptance-session-with-the-partner
@@ -237,26 +486,93 @@ phases:
   id: preflight
   kind: GATE
   title: 'gates: config, inputs, declared ACL, env-door, hosts'
-  what: 'Checks everything the run needs before any host changes: the site''s group_vars (TBD sentinels, the file inventory, coupled facts, secret formats), every input the phases before the manual step will read, that the goatnet declares its NetBird ACL with no Default All->All, the env-door inventory for an off-profile transport, and the target hosts themselves (data roots, sysctls, the clock presync unit). A goatlite first renders its config surface from goatlite.yaml and creates its local secrets store. A joiner skips the ACL and env-door gates.'
-  why: A configuration can be complete and consistent for a machine that does not match it; every invariant these gates check otherwise fails late, during a play or after deployment. Checking them first means a run either has what it needs or changes nothing.
-  changes: Nothing on a host. A goatlite's first gates write its config surface and its local secrets store; an edited file is reported, never overwritten, and a value already in the store is kept.
-  verify: 'the config preflight prints `preflight OK`, the ACL gate prints `OK: ''<site>'' declares its ACL`, the host preflight prints `READY`; a failure names the file, host or invariant and what it read'
-  runs: ops/scripts/standup-config-preflight.py, ops/scripts/controller-builds.sh, ops/scripts/standup-required-inputs.py, ops/scripts/netbird-policy-posture.py, ops/scripts/generate-door-inventory.py, ops/scripts/inventory-hosts.py, ops/scripts/standup-host-preflight.py, ops/scripts/goatlite-render.py, ops/secrets/posture.py
-  by_hand: goatbuilder standup <env> --site <site> --from 1 --to 1 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  what: >-
+    Checks everything the run needs before any host changes:
+    the site's group_vars (TBD sentinels,
+    the file inventory,
+    coupled facts,
+    secret formats),
+    every input the phases before the manual step will read,
+    that the goatnet declares its NetBird ACL with no Default All->All,
+    the env-door inventory for an off-profile transport,
+    and the target hosts themselves (data roots,
+    sysctls,
+    the clock presync unit).
+    A goatlite first renders its config surface from goatlite.yaml and creates its local secrets store.
+    A joiner skips the ACL and env-door gates.
+  why: >-
+    A configuration can be complete and consistent for a machine that does not match it;
+    every invariant these gates check otherwise fails late,
+    during a play or after deployment.
+    Checking them first means a run either has what it needs or changes nothing.
+  changes: >-
+    Nothing on a host.
+    A goatlite's first gates write its config surface and its local secrets store;
+    an edited file is reported,
+    never overwritten,
+    and a value already in the store is kept.
+  verify: >-
+    the config preflight prints `preflight OK`,
+    the ACL gate prints `OK:
+    '<site>' declares its ACL`,
+    the host preflight prints `READY`;
+    a failure names the file,
+    host or invariant and what it read
+  runs: >-
+    ops/scripts/standup-config-preflight.py,
+    ops/scripts/controller-builds.sh,
+    ops/scripts/standup-required-inputs.py,
+    ops/scripts/netbird-policy-posture.py,
+    ops/scripts/generate-door-inventory.py,
+    ops/scripts/inventory-hosts.py,
+    ops/scripts/standup-host-preflight.py,
+    ops/scripts/goatlite-render.py,
+    ops/secrets/posture.py
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 1 --to 1 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
-  failed_because: a declared value is missing or malformed, the goatnet declares no ACL, or a host does not meet an invariant
+  failed_because: >-
+    a declared value is missing or malformed,
+    the goatnet declares no ACL,
+    or a host does not meet an invariant
   then: supply the value or fix the host it names, then run again from phase 1; nothing has changed
 - verb: standup
   phase: 2
   id: baseline
   kind: A
   title: host baseline + LUKS
-  what: Brings the site's own nodes to the host baseline (docker and containerd data roots, sysctls, the clock presync unit), installs the tang server, and sets up LUKS for the declared volumes. On an obs-only run it does the same for the obs host, then its utility half (Forgejo).
-  why: Every later phase runs containers on these hosts; their data must sit on the encrypted volume and the host invariants phase 1 measured must hold before anything is deployed.
-  changes: 'The site''s nodes: packages, sysctls, systemd units, the docker data root on the LUKS volume, the tang server.'
+  what: >-
+    Brings the site's own nodes to the host baseline (docker and containerd data roots,
+    sysctls,
+    the clock presync unit),
+    installs the tang server,
+    and sets up LUKS for the declared volumes.
+    On an obs-only run it does the same for the obs host,
+    then its utility half (Forgejo).
+  why: >-
+    Every later phase runs containers on these hosts;
+    their data must sit on the encrypted volume and the host invariants phase 1 measured must hold before anything is
+    deployed.
+  changes: >-
+    The site's nodes:
+    packages,
+    sysctls,
+    systemd units,
+    the docker data root on the LUKS volume,
+    the tang server.
   verify: '`DockerRootDir` is the encrypted mount; on hardware `findmnt /opt/docker-data` shows the LUKS mapper'
-  runs: ops/ansible/mgmt-host-baseline.yml, ops/ansible/tang-server.yml, ops/ansible/mgmt-host-luks.yml, ops/ansible/utility-host-bootstrap.yml (an assembled tree's play; goatcore has none)
-  by_hand: goatbuilder standup <env> --site <site> --from 2 --to 2 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  runs: >-
+    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/tang-server.yml,
+    ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
+    goatcore has none)
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 2 --to 2 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: a host is unreachable, or a volume declared for LUKS is not the disk the play expects
   then: fix the host or the declared volume, then resume with --from 2; the plays are idempotent
@@ -265,12 +581,23 @@ phases:
   id: secrets
   kind: T
   title: generate per-instance secrets
-  what: 'Generates the site''s per-instance secrets (about thirty values: database passwords, the NetBird encryption key, cipher passphrases) into the declared secrets store.'
-  why: The plays from phase 5 on read these values; generating them once, before the first play, means every phase reads the same values.
+  what: >-
+    Generates the site's per-instance secrets (about thirty values:
+    database passwords,
+    the NetBird encryption key,
+    cipher passphrases) into the declared secrets store.
+  why: >-
+    The plays from phase 5 on read these values;
+    generating them once,
+    before the first play,
+    means every phase reads the same values.
   changes: The site's secrets store (the operator's envrc or the declared value store); a value already present is kept.
   verify: the site's `<SITE>_` values are listed after `direnv allow` (or read from the declared store)
   runs: ops/scripts/newsite-secrets.sh
-  by_hand: goatbuilder standup <env> --site <site> --from 3 --to 3 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 3 --to 3 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: the secrets store cannot be written
   then: fix the store's location or permissions, then resume with --from 3
@@ -279,12 +606,22 @@ phases:
   id: certs
   kind: T
   title: mint leaf certs + name snapshot
-  what: Mints every leaf certificate the site's manifest names (a goatlite also mints its CA when it is missing), then, when the site sets name_snapshot_enabled, generates and signs the name-fallback snapshot.
-  why: The router, the portal and the identity services present these certificates from phase 5 on; a missing leaf fails the service that needs it.
+  what: >-
+    Mints every leaf certificate the site's manifest names (a goatlite also mints its CA when it is missing),
+    then,
+    when the site sets name_snapshot_enabled,
+    generates and signs the name-fallback snapshot.
+  why: >-
+    The router,
+    the portal and the identity services present these certificates from phase 5 on;
+    a missing leaf fails the service that needs it.
   changes: The certificate files under the site's manifest; the signed name snapshot when enabled.
   verify: '`mint-site-certs.sh` reports every leaf present; no manifest-not-found'
   runs: ops/scripts/mint-site-certs.sh, ops/dns/generate-mesh-hosts.py
-  by_hand: goatbuilder standup <env> --site <site> --from 4 --to 4 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 4 --to 4 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: the cert manifest is missing, or the CA key cannot be read
   then: create the manifest (copy TEMPLATE-certs.yaml) or make the CA key readable, then resume with --from 4
@@ -293,12 +630,35 @@ phases:
   id: mgmt-stack
   kind: A + T
   title: mgmt-stack (+ relay-connect on an internet site)
-  what: 'Runs site-bootstrap up to the account seed: the host gates, the NTP baseline, Postgres, NetBird management, signal and Traefik, everything that does not need Ory (a joiner runs site-bootstrap-for). An internet site then connects to its relays (rathole client).'
+  what: >-
+    Runs site-bootstrap up to the account seed:
+    the host gates,
+    the NTP baseline,
+    Postgres,
+    NetBird management,
+    signal and Traefik,
+    everything that does not need Ory (a joiner runs site-bootstrap-for).
+    An internet site then connects to its relays (rathole client).
   why: Ory and the account seed need this stack up; the seed waits for Ory and runs in phase 6.
-  changes: The mgmt stack's containers and their configuration on the site's hosts; on an internet site, the rathole client.
-  verify: 'the play ends `failed=0`; `docker ps` shows postgres-a, signal-a and traefik `Up` (management-a restarts until phase 6); internet: one ESTABLISHED tunnel per relay'
-  runs: ops/ansible/site-bootstrap.yml, ops/ansible/site-bootstrap-for.yml, ops/ansible/inventory/generate-relays.sh, ops/ansible/site-rathole-client.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 5 --to 5 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  changes: >-
+    The mgmt stack's containers and their configuration on the site's hosts;
+    on an internet site,
+    the rathole client.
+  verify: >-
+    the play ends `failed=0`;
+    `docker ps` shows postgres-a,
+    signal-a and traefik `Up` (management-a restarts until phase 6);
+    internet:
+    one ESTABLISHED tunnel per relay
+  runs: >-
+    ops/ansible/site-bootstrap.yml,
+    ops/ansible/site-bootstrap-for.yml,
+    ops/ansible/inventory/generate-relays.sh,
+    ops/ansible/site-rathole-client.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 5 --to 5 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: a value the play reads is empty, or a host gate refuses
   then: read the play's output above the failure, fix the value or the host, then resume with --from 5
@@ -307,26 +667,74 @@ phases:
   id: ory
   kind: A
   title: identity stack (Ory), then the rest of site-bootstrap
-  what: 'Deploys Ory (Kratos and Hydra), then runs the rest of site-bootstrap: it waits for the NetBird schema, seeds the account and prints the single-use setup key. A joiner seeds its data from the founder, re-runs site-bootstrap with Spock on, and wires Spock replication in both directions with the founder.'
-  why: Ory must be up before the account seed, and a joiner's replication needs both halves wired before its data is consistent with the founder's.
-  changes: The Ory containers, the NetBird account and its setup key; on a joiner, its Postgres data and the Spock subscriptions on both sites.
-  verify: '`docker ps` shows kratos and hydra `Up`, `hydra:4444/health/ready` returns ok; the play ends `failed=0` and prints the setup key'
-  runs: ops/ansible/ory-deploy.yml, ops/ansible/site-bootstrap.yml, ops/ansible/site-bootstrap-for.yml, ops/ansible/spock-mesh-wire.yml, ops/ansible/site-seed-from-peer.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 6 --to 6 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  what: >-
+    Deploys Ory (Kratos and Hydra),
+    then runs the rest of site-bootstrap:
+    it waits for the NetBird schema,
+    seeds the account and prints the single-use setup key.
+    A joiner seeds its data from the founder,
+    re-runs site-bootstrap with Spock on,
+    and wires Spock replication in both directions with the founder.
+  why: >-
+    Ory must be up before the account seed,
+    and a joiner's replication needs both halves wired before its data is consistent with the founder's.
+  changes: >-
+    The Ory containers,
+    the NetBird account and its setup key;
+    on a joiner,
+    its Postgres data and the Spock subscriptions on both sites.
+  verify: >-
+    `docker ps` shows kratos and hydra `Up`,
+    `hydra:4444/health/ready` returns ok;
+    the play ends `failed=0` and prints the setup key
+  runs: >-
+    ops/ansible/ory-deploy.yml,
+    ops/ansible/site-bootstrap.yml,
+    ops/ansible/site-bootstrap-for.yml,
+    ops/ansible/spock-mesh-wire.yml,
+    ops/ansible/site-seed-from-peer.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 6 --to 6 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#second-host-site--the-joiner-path
-  failed_because: the NetBird schema did not appear within netbird_schema_wait_seconds, or a joiner's founder is not declared
+  failed_because: >-
+    the NetBird schema did not appear within netbird_schema_wait_seconds,
+    or a joiner's founder is not declared
   then: check management-a's log and the database, or set join_founder_site, then resume with --from 6
 - verb: standup
   phase: 7
   id: public-tls
   kind: A + T
   title: '[internet] public TLS + relay tier'
-  what: 'On an internet site: the public TLS certificate through ACME (DNS-01), the relay inventory generated from terraform, and the relay tier (coturn, rathole, TLS renewal). A joiner is wired into its founder''s relay ingress. A LAN site skips this phase.'
-  why: Peers on the internet reach the site through its relays and public names; without a valid certificate and relay tier they cannot enrol.
-  changes: Traefik's public certificate, the generated relay inventory, the relay hosts' services; on a joiner, the founder's relay ingress.
+  what: >-
+    On an internet site:
+    the public TLS certificate through ACME (DNS-01),
+    the relay inventory generated from terraform,
+    and the relay tier (coturn,
+    rathole,
+    TLS renewal).
+    A joiner is wired into its founder's relay ingress.
+    A LAN site skips this phase.
+  why: >-
+    Peers on the internet reach the site through its relays and public names;
+    without a valid certificate and relay tier they cannot enrol.
+  changes: >-
+    Traefik's public certificate,
+    the generated relay inventory,
+    the relay hosts' services;
+    on a joiner,
+    the founder's relay ingress.
   verify: the issuer stops reading `TRAEFIK DEFAULT CERT`; the relay plays end `failed=0`
-  runs: ops/ansible/traefik-acme.yml, ops/ansible/inventory/generate-relays.sh, ops/ansible/relay-server.yml, ops/ansible/relay-ingress-add-site.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 7 --to 7 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  runs: >-
+    ops/ansible/traefik-acme.yml,
+    ops/ansible/inventory/generate-relays.sh,
+    ops/ansible/relay-server.yml,
+    ops/ansible/relay-ingress-add-site.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 7 --to 7 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: the DNS-01 challenge failed, or the relay inventory could not be generated from terraform
   then: see the runbook's Cloudflare failure modes, or apply the site's terraform, then resume with --from 7
@@ -335,12 +743,29 @@ phases:
   id: mesh-enroll
   kind: A + T
   title: '[internet] mesh-enroll the hosts'
-  what: 'On an internet site: enrols each host into the mesh with a single-use key and the declared enrolment URL, then records the mesh IPs (group_vars, the mesh inventory, the cert manifest) and re-mints the router certificate. A founder whose goatnet declares a relay-health box enrols that box too and records its mesh address. A LAN site skips this phase.'
+  what: >-
+    On an internet site:
+    enrols each host into the mesh with a single-use key and the declared enrolment URL,
+    then records the mesh IPs (group_vars,
+    the mesh inventory,
+    the cert manifest) and re-mints the router certificate.
+    A founder whose goatnet declares a relay-health box enrols that box too and records its mesh address.
+    A LAN site skips this phase.
   why: The router binds the host's mesh IP in phase 9, so the IP must be known and in its certificate first.
-  changes: Each host's NetBird client; the site's group_vars, mesh inventory and cert manifest; the router's certificate.
-  verify: 'each host''s `netbird status` shows `Management: Connected` and a mesh IP; `standup-<site>-mesh-ips.json` names it'
+  changes: >-
+    Each host's NetBird client;
+    the site's group_vars,
+    mesh inventory and cert manifest;
+    the router's certificate.
+  verify: >-
+    each host's `netbird status` shows `Management:
+    Connected` and a mesh IP;
+    `standup-<site>-mesh-ips.json` names it
   runs: ops/ansible/mesh-enroll-host.yml, ops/scripts/standup-mesh-record.py, ops/scripts/standup-relay-health-record.py
-  by_hand: goatbuilder standup <env> --site <site> --from 8 --to 8 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 8 --to 8 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#phase-8--mesh-enroll-in-full
   failed_because: a host could not enrol (the enrolment URL or the key)
   then: see Phase 8 in full in the runbook, then resume with --from 8
@@ -349,12 +774,57 @@ phases:
   id: router
   kind: A + GATE
   title: zenoh router + SPIRE server
-  what: 'Deploys the per-site zenoh router, bound to the host''s mesh IP with the certificate from phase 4 or 8, and the SPIRE server on the founder''s first host for workload identity. A joiner first turns on signal federation with its founder, with join-node phase 13''s own steps: a gate on both sites'' declarations, the token and proxy on the joiner then the founder, the federation routers, the joiner''s relay tunnel and pin, and the delivery proof; a joiner that declares it off gets the gate and a SKIP line. On an obs-only run it deploys the obs host''s stack (Prometheus, Alertmanager, Grafana).'
-  why: The data fabric and every service that takes a workload identity (the portal bridge, the id console, onboard-runner, grant-keyd) need these. A peer holds its signalling stream on one signal server, so a joiner's signal and the founder's must forward offers to each other (signal-federation-pair.md).
-  changes: 'The router and SPIRE containers on the site''s hosts. For a joiner: the signal federation token and proxy on both sites'' management nodes, each node''s federation router and certificate, the joiner''s tunnel to the founder''s relays and its pin on them.'
-  verify: the router container `Up (healthy)` with a 7447 listener on the intended IP; `spire-server entry show` lists the grant-keyd entry; for a joiner, `signal-federation-verify.yml` passes, naming the directions a forward proved
-  runs: 'ops/scripts/signal-federation-check.py, ops/scripts/inventory-hosts.py, ops/ansible/signal-federation-transport.yml, ops/ansible/traefik-acme.yml, ops/ansible/site-rathole-client.yml, ops/ansible/relay-ingress-add-site.yml, ops/ansible/signal-federation-verify.yml, ops/ansible/inventory/generate-relays.sh (not run here: named in the refusal when the founder''s relay inventory is missing), ops/ansible/zenoh-deploy.yml, ops/ansible/spire-deploy.yml, ops/ansible/obs-host-bootstrap.yml'
-  by_hand: goatbuilder standup <env> --site <site> --from 9 --to 9 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  what: >-
+    Deploys the per-site zenoh router,
+    bound to the host's mesh IP with the certificate from phase 4 or 8,
+    and the SPIRE server on the founder's first host for workload identity.
+    A joiner first turns on signal federation with its founder,
+    with join-node phase 13's own steps:
+    a gate on both sites' declarations,
+    the token and proxy on the joiner then the founder,
+    the federation routers,
+    the joiner's relay tunnel and pin,
+    and the delivery proof;
+    a joiner that declares it off gets the gate and a SKIP line.
+    On an obs-only run it deploys the obs host's stack (Prometheus,
+    Alertmanager,
+    Grafana).
+  why: >-
+    The data fabric and every service that takes a workload identity (the portal bridge,
+    the id console,
+    onboard-runner,
+    grant-keyd) need these.
+    A peer holds its signalling stream on one signal server,
+    so a joiner's signal and the founder's must forward offers to each other (signal-federation-pair.md).
+  changes: >-
+    The router and SPIRE containers on the site's hosts.
+    For a joiner:
+    the signal federation token and proxy on both sites' management nodes,
+    each node's federation router and certificate,
+    the joiner's tunnel to the founder's relays and its pin on them.
+  verify: >-
+    the router container `Up (healthy)` with a 7447 listener on the intended IP;
+    `spire-server entry show` lists the grant-keyd entry;
+    for a joiner,
+    `signal-federation-verify.yml` passes,
+    naming the directions a forward proved
+  runs: >-
+    ops/scripts/signal-federation-check.py,
+    ops/scripts/inventory-hosts.py,
+    ops/ansible/signal-federation-transport.yml,
+    ops/ansible/traefik-acme.yml,
+    ops/ansible/site-rathole-client.yml,
+    ops/ansible/relay-ingress-add-site.yml,
+    ops/ansible/signal-federation-verify.yml,
+    ops/ansible/inventory/generate-relays.sh (not run here:
+    named in the refusal when the founder's relay inventory is missing),
+    ops/ansible/zenoh-deploy.yml,
+    ops/ansible/spire-deploy.yml,
+    ops/ansible/obs-host-bootstrap.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 9 --to 9 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#phase-9--the-router-is-bound-not-just-up
   failed_because: the router could not bind its address or read its certificate
   then: see Phase 9 in the runbook, then resume with --from 9
@@ -363,12 +833,46 @@ phases:
   id: surfaces
   kind: A
   title: dashboard and the site's service surface
-  what: 'On a LAN site: the LAN service surface (DNS, Traefik, STUN), the TLS routes for the mgmt stack with file certificates, and the dashboard. On an internet site: the dashboard and the OIDC clients. Then, on both, where the site''s group_vars/<site>_hosts/vars.yml turns a fence on, the dashboard''s fences (dashboard-fence-deploy.yml): the everyday fence where it sets dashboard_oauth2_proxy_enabled, through which Traefik already routes the dashboard, and the admin fence where it sets netbird_dashboard_split_enabled; each ends at once where its switch is off.'
+  what: >-
+    On a LAN site:
+    the LAN service surface (DNS,
+    Traefik,
+    STUN),
+    the TLS routes for the mgmt stack with file certificates,
+    and the dashboard.
+    On an internet site:
+    the dashboard and the OIDC clients.
+    Then,
+    on both,
+    where the site's group_vars/<site>_hosts/vars.yml turns a fence on,
+    the dashboard's fences (dashboard-fence-deploy.yml):
+    the everyday fence where it sets dashboard_oauth2_proxy_enabled,
+    through which Traefik already routes the dashboard,
+    and the admin fence where it sets netbird_dashboard_split_enabled;
+    each ends at once where its switch is off.
   why: Phase 11's first login happens at this dashboard; on a LAN site the laptop resolves it through this DNS.
-  changes: The dashboard and the site's service containers and routes; on an internet site, the OIDC clients registered in Hydra; where a fence's switch is on, its oauth2-proxy container and Hydra client.
-  verify: 'LAN: the dashboard is reachable on the LAN; internet: `dashboard-deploy` ends `failed=0` and the OIDC clients are registered'
-  runs: ops/scripts/inventory-hosts.py, ops/ansible/site-services.yml, ops/ansible/lan-traefik-routes.yml, ops/ansible/dashboard-deploy.yml, ops/ansible/site-oidc-clients.yml, ops/ansible/dashboard-fence-deploy.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 10 --to 10 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  changes: >-
+    The dashboard and the site's service containers and routes;
+    on an internet site,
+    the OIDC clients registered in Hydra;
+    where a fence's switch is on,
+    its oauth2-proxy container and Hydra client.
+  verify: >-
+    LAN:
+    the dashboard is reachable on the LAN;
+    internet:
+    `dashboard-deploy` ends `failed=0` and the OIDC clients are registered
+  runs: >-
+    ops/scripts/inventory-hosts.py,
+    ops/ansible/site-services.yml,
+    ops/ansible/lan-traefik-routes.yml,
+    ops/ansible/dashboard-deploy.yml,
+    ops/ansible/site-oidc-clients.yml,
+    ops/ansible/dashboard-fence-deploy.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 10 --to 10 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: a route or client could not be registered
   then: read the play's output, fix it, then resume with --from 10
@@ -377,40 +881,188 @@ phases:
   id: first-login
   kind: T + GATE + MANUAL
   title: the bootstrap NetBird identity (made by the run on a founder, else the person's first login)
-  what: 'On a founder site that declares goatnet_founder: true, under a posture that keeps a store copy (env-file, sops, git-crypt, 1password), the run makes the bootstrap NetBird service user with the management image''s own service-user commands, stores its token under the posture, reads it back, and only then switches it on; then a gate checks the token through the API (ADR 1274). Anywhere else (a joining site, a posture with no store copy) it is the person''s step: log in at the dashboard, promote the admin, create the bootstrap token; the run prints the steps and stops, and a LAN site whose token is already available under the posture skips it.'
-  why: Phase 12 mints every other NetBird identity with this token, and every phase-12 service reads one. The run can make it with NetBird's own code; where it cannot keep a stored copy to read back, a person makes it.
-  changes: 'Automated: on the site''s first host, the NetBird account''s bootstrap service user and its token row, and their activity events; the token in the declared secrets store (a reference on disk under 1password). By hand: the same, made by the person.'
-  verify: 'automated: the step prints `minted <user>: ... stored ... read back, switched on, and checked`, or `nothing to do` on a re-run, and the gate prints the identity as verified; by hand: you can log in, the UI stops answering 403 after the promote re-run, and `<SITE>_NB_API_TOKEN` is exported'
-  runs: 'ops/scripts/standup-bootstrap-token.py, ops/scripts/netbird-service-identities.py (on a founder whose posture keeps a store copy); elsewhere nothing: a step for a person'
-  by_hand: 'goatbuilder standup <env> --site <site> --from 11 --to 11 runs it again (a stored token that works means nothing is done); the manual route is the runbook''s Phase 11 block: export <SITE>_NB_API_TOKEN, then --from 12'
+  what: >-
+    On a founder site that declares goatnet_founder:
+    true,
+    under a posture that keeps a store copy (env-file,
+    sops,
+    git-crypt,
+    1password),
+    the run makes the bootstrap NetBird service user with the management image's own service-user commands,
+    stores its token under the posture,
+    reads it back,
+    and only then switches it on;
+    then a gate checks the token through the API (ADR 1274).
+    Anywhere else (a joining site,
+    a posture with no store copy) it is the person's step:
+    log in at the dashboard,
+    promote the admin,
+    create the bootstrap token;
+    the run prints the steps and stops,
+    and a LAN site whose token is already available under the posture skips it.
+  why: >-
+    Phase 12 mints every other NetBird identity with this token,
+    and every phase-12 service reads one.
+    The run can make it with NetBird's own code;
+    where it cannot keep a stored copy to read back,
+    a person makes it.
+  changes: >-
+    Automated:
+    on the site's first host,
+    the NetBird account's bootstrap service user and its token row,
+    and their activity events;
+    the token in the declared secrets store (a reference on disk under 1password).
+    By hand:
+    the same,
+    made by the person.
+  verify: >-
+    automated:
+    the step prints `minted <user>:
+    ...
+    stored ...
+    read back,
+    switched on,
+    and checked`,
+    or `nothing to do` on a re-run,
+    and the gate prints the identity as verified;
+    by hand:
+    you can log in,
+    the UI stops answering 403 after the promote re-run,
+    and `<SITE>_NB_API_TOKEN` is exported
+  runs: >-
+    ops/scripts/standup-bootstrap-token.py,
+    ops/scripts/netbird-service-identities.py (on a founder whose posture keeps a store copy);
+    elsewhere nothing:
+    a step for a person
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 11 --to 11 runs it again (a stored token that works means nothing is
+    done);
+    the manual route is the runbook's Phase 11 block:
+    export <SITE>_NB_API_TOKEN,
+    then --from 12
   read: docs/adr/1274-standup-mints-the-bootstrap-netbird-token-through-the-management-image.md
-  failed_because: 'automated: a refusal GB-435..439 (not a declared founder, no store copy, a stored token that needs a rotation, another management image, a store that did not read back); by hand: the token is not exported'
-  then: 'automated: fix what the code names and resume with --from 11; nothing is switched on before the read-back. By hand: export <SITE>_NB_API_TOKEN, then resume with --from 12'
+  failed_because: >-
+    automated:
+    a refusal GB-435..439 (not a declared founder,
+    no store copy,
+    a stored token that needs a rotation,
+    another management image,
+    a store that did not read back);
+    by hand:
+    the token is not exported
+  then: >-
+    automated:
+    fix what the code names and resume with --from 11;
+    nothing is switched on before the read-back.
+    By hand:
+    export <SITE>_NB_API_TOKEN,
+    then resume with --from 12
 - verb: standup
   phase: 12
   id: control-plane
   kind: A + T + GATE
   title: declared ACL, service identities, and the services
-  what: Applies the declared NetBird ACL (policies, then the Default-policy action; founder only) and checks the live account holds only it; on a founder, enrols a LAN site's own hosts on its mesh and puts the site's own hosts' peers in its INFRA group, once the site declares mesh_enrollment_url; mints the NetBird service identities the goatnet needs and checks each one live; then deploys the account baseline (founder only), mesh CoreDNS (internet; a founder serves its own zone, and a joining site, behind a gate on the founder's API token, serves a replica of the goatnet's zone as its own nameserver group, written through the founder's management, per ADR 1235), the portal, the pub/sub-state mirror (minting its bot on the obs host's Forgejo first, once), the onboarding intake, onboard-runner, grant-keyd and the opt-in synthetic vendors. A gate checks every input those plays read before they run. Last, where the goatnet declares assay_probe_enabled, installs the acceptance probe identity (a leaf from the goatnet's CA, the goat context assay-probe) on the first management machine, so phase 13 has a probe that can answer. On an internet founder whose goatnet declares a relay-health box, deploys the dead-man watcher on that box, the off-site receiver of the obs hosts Watchdog alert.
-  why: Enrolled peers reach nothing until the declared ACL is enforced, and the services after it read the identities and the portal; this order lets each step find what it needs.
-  changes: The NetBird account's policies and service identities, and a joining site's own nameserver group `<site>-mesh-dns`; the service containers on the site's hosts; the mirror bot's token in the operator's envrc.
-  verify: 'the ACL gate prints `OK: no All-group rule; every enabled policy is declared.`; the identity gate prints `OK: every required identity is present and verified.`; each play ends `failed=0`, and an add-on whose group_var is absent skips with its reason'
-  runs: ops/ansible/netbird-acl-bootstrap.yml, ops/scripts/inventory-hosts.py, ops/ansible/netbird-acl-cutover.yml, ops/ansible/mesh-enroll-host.yml, ops/ansible/netbird-infra-peers.yml, ops/scripts/netbird-policy-posture.py, ops/scripts/netbird-service-identities.py, ops/ansible/goat-netbird-account-init.yml, ops/dns/generate-mesh-hosts.py, ops/scripts/with-secrets, ops/scripts/require-secret.sh, ops/ansible/goat-coredns.yml, ops/ansible/portal-deploy.yml, ops/scripts/forgejo-mint-pubsub-bot.sh, ops/scripts/standup-required-inputs.py, ops/ansible/pubsub-state-mirror-deploy.yml, ops/ansible/onboard-intake-deploy.yml, ops/ansible/onboard-runner-deploy.yml, ops/ansible/grant-keyd-deploy.yml, ops/ansible/zenoh-synth-vendors-slot-pool-deploy.yml (an assembled tree's play; goatcore has none), ops/scripts/create-assay-probe-identity.sh, ops/ansible/netbird-admin-reconcile.yml, ops/ansible/deadman-watch-deploy.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 12 --to 12 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  what: >-
+    Applies the declared NetBird ACL (policies,
+    then the Default-policy action;
+    founder only) and checks the live account holds only it;
+    on a founder,
+    enrols a LAN site's own hosts on its mesh and puts the site's own hosts' peers in its INFRA group,
+    once the site declares mesh_enrollment_url;
+    mints the NetBird service identities the goatnet needs and checks each one live;
+    then deploys the account baseline (founder only),
+    mesh CoreDNS (internet;
+    a founder serves its own zone,
+    and a joining site,
+    behind a gate on the founder's API token,
+    serves a replica of the goatnet's zone as its own nameserver group,
+    written through the founder's management,
+    per ADR 1235),
+    the portal,
+    the pub/sub-state mirror (minting its bot on the obs host's Forgejo first,
+    once),
+    the onboarding intake,
+    onboard-runner,
+    grant-keyd and the opt-in synthetic vendors.
+    A gate checks every input those plays read before they run.
+    Last,
+    where the goatnet declares assay_probe_enabled,
+    installs the acceptance probe identity (a leaf from the goatnet's CA,
+    the goat context assay-probe) on the first management machine,
+    so phase 13 has a probe that can answer.
+    On an internet founder whose goatnet declares a relay-health box,
+    deploys the dead-man watcher on that box,
+    the off-site receiver of the obs hosts Watchdog alert.
+  why: >-
+    Enrolled peers reach nothing until the declared ACL is enforced,
+    and the services after it read the identities and the portal;
+    this order lets each step find what it needs.
+  changes: >-
+    The NetBird account's policies and service identities,
+    and a joining site's own nameserver group `<site>-mesh-dns`;
+    the service containers on the site's hosts;
+    the mirror bot's token in the operator's envrc.
+  verify: >-
+    the ACL gate prints `OK:
+    no All-group rule;
+    every enabled policy is declared.`;
+    the identity gate prints `OK:
+    every required identity is present and verified.`;
+    each play ends `failed=0`,
+    and an add-on whose group_var is absent skips with its reason
+  runs: >-
+    ops/ansible/netbird-acl-bootstrap.yml,
+    ops/scripts/inventory-hosts.py,
+    ops/ansible/netbird-acl-cutover.yml,
+    ops/ansible/mesh-enroll-host.yml,
+    ops/ansible/netbird-infra-peers.yml,
+    ops/scripts/netbird-policy-posture.py,
+    ops/scripts/netbird-service-identities.py,
+    ops/ansible/goat-netbird-account-init.yml,
+    ops/dns/generate-mesh-hosts.py,
+    ops/scripts/with-secrets,
+    ops/scripts/require-secret.sh,
+    ops/ansible/goat-coredns.yml,
+    ops/ansible/portal-deploy.yml,
+    ops/scripts/forgejo-mint-pubsub-bot.sh,
+    ops/scripts/standup-required-inputs.py,
+    ops/ansible/pubsub-state-mirror-deploy.yml,
+    ops/ansible/onboard-intake-deploy.yml,
+    ops/ansible/onboard-runner-deploy.yml,
+    ops/ansible/grant-keyd-deploy.yml,
+    ops/ansible/zenoh-synth-vendors-slot-pool-deploy.yml (an assembled tree's play;
+    goatcore has none),
+    ops/scripts/create-assay-probe-identity.sh,
+    ops/ansible/netbird-admin-reconcile.yml,
+    ops/ansible/deadman-watch-deploy.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 12 --to 12 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#phase-12--netbird-service-identities
   failed_because: the live ACL differs from the declared one, an identity is missing, or a service play failed
-  then: fix what the gate or play names; every step is idempotent, so resume with --from 12 (--parallel runs the services in waves)
+  then: >-
+    fix what the gate or play names;
+    every step is idempotent,
+    so resume with --from 12 (--parallel runs the services in waves)
 - verb: standup
   phase: 13
   id: acceptance
   kind: GATE
   title: acceptance suite
-  what: 'Derives the site''s end state and acceptance values from its config and runs the acceptance suite: every provisioned aspect proven live and functional. On a goatlite it is off by default and prints the command to run it; --check runs it in the standup.'
+  what: >-
+    Derives the site's end state and acceptance values from its config and runs the acceptance suite:
+    every provisioned aspect proven live and functional.
+    On a goatlite it is off by default and prints the command to run it;
+    --check runs it in the standup.
   why: A standup is done when its acceptance rows are green, not when its plays exit 0.
   changes: Nothing on a host; it writes the end state and the acceptance values for this run.
   verify: '`run-acceptance.py` reports every eligible row PASS'
   runs: ops/goatbuilder/endstate/endstate.py, ops/validation/generate-values.py, ops/validation/run-acceptance.py
-  by_hand: goatbuilder standup <env> --site <site> --from 13 --to 13 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 13 --to 13 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#verification--done-means-green-proven
   failed_because: a provisioned aspect is not live or not functional
   then: read the report for the failing rows, fix them, then resume with --from 13
@@ -419,12 +1071,30 @@ phases:
   id: rescue-and-cross-goatnet
   kind: A
   title: rescue nodes + cross-goatnet surfaces
-  what: Converges the rescue nodes the site declares (the break-glass node, ADR 1114, and the network-jump host, ADR 1131), then deploys the relay-health role on this goatnet's own box and on no other. The other goatnets' overviews gain the new goatnet when each is next deployed through its own release ladder.
-  why: The rescue nodes are the way in when the mesh and the control plane are both down; the cross-goatnet surfaces show this goatnet on every overview.
+  what: >-
+    Converges the rescue nodes the site declares (the break-glass node,
+    ADR 1114,
+    and the network-jump host,
+    ADR 1131),
+    then deploys the relay-health role on this goatnet's own box and on no other.
+    The other goatnets' overviews gain the new goatnet when each is next deployed through its own release ladder.
+  why: >-
+    The rescue nodes are the way in when the mesh and the control plane are both down;
+    the cross-goatnet surfaces show this goatnet on every overview.
   changes: The declared rescue nodes; the relay-health boxes.
-  verify: each declared node's play ends `failed=0`; a class the site does not have prints its reason and skips; every box's `/goatnets.html` lists the goatnet
-  runs: ops/ansible/breakglass-nodes.yml, ops/ansible/herd-connector-deploy.yml (an assembled tree's play; goatcore has none), ops/goatnets/cross-env-apply.sh
-  by_hand: goatbuilder standup <env> --site <site> --from 14 --to 14 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  verify: >-
+    each declared node's play ends `failed=0`;
+    a class the site does not have prints its reason and skips;
+    every box's `/goatnets.html` lists the goatnet
+  runs: >-
+    ops/ansible/breakglass-nodes.yml,
+    ops/ansible/herd-connector-deploy.yml (an assembled tree's play;
+    goatcore has none),
+    ops/goatnets/cross-env-apply.sh
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 14 --to 14 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: a declared rescue node is unreachable, or the goatnet has no relay-health box
   then: add the box (the runbook's phase 14 steps) or fix the node, then resume with --from 14
@@ -433,12 +1103,20 @@ phases:
   id: image-pull
   kind: A ∥
   title: image pull, in the background from phase 2 to phase 5
-  what: Pulls every pinned image for the site's hosts in the background, at most four at a time, from the end of phase 2; it is joined before phase 5. It is skipped when phase 5 is outside --from/--to.
+  what: >-
+    Pulls every pinned image for the site's hosts in the background,
+    at most four at a time,
+    from the end of phase 2;
+    it is joined before phase 5.
+    It is skipped when phase 5 is outside --from/--to.
   why: Pulling while phases 3 and 4 run takes the pull off the run's critical path.
   changes: The container images on the site's hosts.
   verify: the join before phase 5 prints `N of N image(s) present`
   runs: ops/ansible/standup-image-pull.yml
-  by_hand: goatbuilder standup <env> --site <site> --from 2 --to 5 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 2 --to 5 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: an image could not be pulled
   then: the join names each image and why; fix the pin or the registry, then resume
@@ -452,7 +1130,10 @@ phases:
   changes: Nothing; it waits.
   verify: it prints `N of N image(s) present`; the log is <state>/standup-<site>-images.log
   runs: 'nothing new: it waits for ops/ansible/standup-image-pull.yml'
-  by_hand: goatbuilder standup <env> --site <site> --from 2 --to 5 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 2 --to 5 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: the pull failed
   then: each image is named with its reason; fix it, then resume
@@ -461,12 +1142,24 @@ phases:
   id: observability-leg-host
   kind: A ∥
   title: 'observability leg `host`: the obs host''s baseline, LUKS and Forgejo'
-  what: 'On a site with an obs host, starts with phase 2 in the background: the obs host''s baseline and LUKS, then its utility half (the docker data root on the NVMe, then Forgejo).'
+  what: >-
+    On a site with an obs host,
+    starts with phase 2 in the background:
+    the obs host's baseline and LUKS,
+    then its utility half (the docker data root on the NVMe,
+    then Forgejo).
   why: Nothing in the obs host's host half depends on the core, so it runs alongside phases 2 to 6.
   changes: 'The obs host: packages, LUKS, the docker data root, Forgejo.'
   verify: its log `<state>/standup-<site>-obs-host.log` ends with `Forgejo GREEN`
-  runs: ops/ansible/mgmt-host-baseline.yml, ops/ansible/tang-server.yml, ops/ansible/mgmt-host-luks.yml, ops/ansible/utility-host-bootstrap.yml (an assembled tree's play; goatcore has none)
-  by_hand: goatbuilder standup <env> --site <site> --obs-only re-runs the obs legs in the foreground (--dry-run prints their commands)
+  runs: >-
+    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/tang-server.yml,
+    ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
+    goatcore has none)
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --obs-only re-runs the obs legs in the foreground (--dry-run prints their
+    commands)
   read: docs/operations/goatnet-standup.md#the-obs-leg--built-in-parallel
   failed_because: the obs host is unreachable or a play failed
   then: read its log, fix it, then re-run with --obs-only
@@ -475,12 +1168,27 @@ phases:
   id: observability-leg-stack
   kind: A ∥
   title: 'observability leg `stack`: Prometheus, Alertmanager, Grafana'
-  what: 'On a site with an obs host, starts after phase 9 in the background: the obs host''s stack (Prometheus, Alertmanager, Grafana), scraping the core host. On an internet site it first enrols the observability hosts on the mesh (a single-use key each), where their group declares mesh_enrollment_url: the stack publishes on the mesh address.'
-  why: It needs obs_scrape_targets, the core host's addresses, which an internet site has only after phase 8; it runs alongside phases 10 to 12.
+  what: >-
+    On a site with an obs host,
+    starts after phase 9 in the background:
+    the obs host's stack (Prometheus,
+    Alertmanager,
+    Grafana),
+    scraping the core host.
+    On an internet site it first enrols the observability hosts on the mesh (a single-use key each),
+    where their group declares mesh_enrollment_url:
+    the stack publishes on the mesh address.
+  why: >-
+    It needs obs_scrape_targets,
+    the core host's addresses,
+    which an internet site has only after phase 8;
+    it runs alongside phases 10 to 12.
   changes: The obs host's monitoring stack.
   verify: the play's opening gate passes and Prometheus shows every target `up`
   runs: ops/ansible/mesh-enroll-host.yml, ops/ansible/obs-host-bootstrap.yml
-  by_hand: goatbuilder standup <env> --site <site> --obs-only re-runs the obs legs in the foreground (--dry-run prints their commands)
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --obs-only re-runs the obs legs in the foreground (--dry-run prints their
+    commands)
   read: docs/operations/goatnet-standup.md#the-obs-leg--built-in-parallel
   failed_because: obs_scrape_targets is empty or a target is unreachable
   then: fill obs_scrape_targets, then re-run with --obs-only
@@ -517,54 +1225,188 @@ phases:
   id: reach
   kind: GATE
   title: the node answers
-  what: 'Before anything is done on the node, checks it answers: over SSH at --address (one batch-mode connection with this machine''s ssh, a 10 s connect timeout and no password prompt, the whole check bounded by JOIN_NODE_REACH_LIMIT, default 30 s; the node has answered when it logs in or when its own host key arrives, which ssh writes to a known_hosts file of the run''s own; a Jetson''s USB bridge address, 192.168.55.0/24, is refused), or for a phone node (--class phone --via usb) over the Android debug bridge (`adb get-state` says device). A login that the node refuses still counts as an answer: before phase 2 seeds this machine''s key, a node that takes only its first-login password refuses every batch login, so phase 1 cannot prove a login and phase 2 does. The run goes on to phase 2; it stops only when the node does not answer (GB-314), with the step for a person.'
-  why: Every later phase reaches the node at this address or over this cable; a wrong address makes the baseline and enrolment act on another machine or none, and a node that does not answer would fail later with less said.
-  changes: 'Nothing on the node, and nothing in this machine''s known_hosts: the node''s host key goes to a temporary file, removed when the check ends. Phase 2''s ssh records it.'
-  verify: '`ssh <user>@<address>` reaches the box on the site LAN; for a phone node, `adb devices` lists the phone as `device`'
+  what: >-
+    Before anything is done on the node,
+    checks it answers:
+    over SSH at --address (one batch-mode connection with this machine's ssh,
+    a 10 s connect timeout and no password prompt,
+    the whole check bounded by JOIN_NODE_REACH_LIMIT,
+    default 30 s;
+    the node has answered when it logs in or when its own host key arrives,
+    which ssh writes to a known_hosts file of the run's own;
+    a Jetson's USB bridge address,
+    192.168.55.0/24,
+    is refused),
+    or for a phone node (--class phone --via usb) over the Android debug bridge (`adb get-state` says device).
+    A login that the node refuses still counts as an answer:
+    before phase 2 seeds this machine's key,
+    a node that takes only its first-login password refuses every batch login,
+    so phase 1 cannot prove a login and phase 2 does.
+    The run goes on to phase 2;
+    it stops only when the node does not answer (GB-314),
+    with the step for a person.
+  why: >-
+    Every later phase reaches the node at this address or over this cable;
+    a wrong address makes the baseline and enrolment act on another machine or none,
+    and a node that does not answer would fail later with less said.
+  changes: >-
+    Nothing on the node,
+    and nothing in this machine's known_hosts:
+    the node's host key goes to a temporary file,
+    removed when the check ends.
+    Phase 2's ssh records it.
+  verify: >-
+    `ssh <user>@<address>` reaches the box on the site LAN;
+    for a phone node,
+    `adb devices` lists the phone as `device`
   runs: ops/scripts/join-node-reach.sh
-  by_hand: ops/scripts/join-node-reach.sh ssh <user>@<address> (or usb), then run goatbuilder join-node again with --from 1
+  by_hand: >-
+    ops/scripts/join-node-reach.sh ssh <user>@<address> (or usb),
+    then run goatbuilder join-node again with --from 1
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the node does not answer at the address given, or no phone answers over USB
-  then: 'reach the box on the site LAN (ssh <user>@<address>) and pass its real LAN address as --address; for a phone, attach it by USB, allow USB debugging, accept this machine''s key on its screen and unlock it; then resume with --from 1'
+  then: >-
+    reach the box on the site LAN (ssh <user>@<address>) and pass its real LAN address as --address;
+    for a phone,
+    attach it by USB,
+    allow USB debugging,
+    accept this machine's key on its screen and unlock it;
+    then resume with --from 1
 - verb: join-node
   phase: 2
   id: seed-key
   kind: T + GATE
   title: seed the SSH key
-  what: 'Probes whether the node already takes key auth and passwordless sudo; when it does not, seeds the operator''s key and NOPASSWD sudo with the first-login password, read from its environment variable (<SITE>_NODE_PASS by default), never from the command line. For a phone node (--class phone) the phase prepares the phone''s Linux VM over the Android debug bridge instead: Debian''s kernel with its boot settings, Docker Engine, and the deploy user with key auth and passwordless sudo; a VM already prepared is left as it is. A gate then runs the integrity checks in the VM, and a check that fails stops the run (GB-300).'
-  why: Every play after it reaches the node with key auth and sudo; a password prompt would stop them. A phone's VM that returns wrong file data must not have a node built on it.
-  changes: 'The node''s authorized_keys and sudoers, when the probe fails; nothing when it passes. On a phone node not yet prepared: the kernel the VM boots, its boot settings, Docker Engine, the deploy user and the hostname, and the VM is restarted.'
-  verify: 'it prints that key auth and NOPASSWD sudo already work, or the seed ends without error; for a phone node, the integrity checks print `integrity: ok`'
+  what: >-
+    Probes whether the node already takes key auth and passwordless sudo;
+    when it does not,
+    seeds the operator's key and NOPASSWD sudo with the first-login password,
+    read from its environment variable (<SITE>_NODE_PASS by default),
+    never from the command line.
+    For a phone node (--class phone) the phase prepares the phone's Linux VM over the Android debug bridge instead:
+    Debian's kernel with its boot settings,
+    Docker Engine,
+    and the deploy user with key auth and passwordless sudo;
+    a VM already prepared is left as it is.
+    A gate then runs the integrity checks in the VM,
+    and a check that fails stops the run (GB-300).
+  why: >-
+    Every play after it reaches the node with key auth and sudo;
+    a password prompt would stop them.
+    A phone's VM that returns wrong file data must not have a node built on it.
+  changes: >-
+    The node's authorized_keys and sudoers,
+    when the probe fails;
+    nothing when it passes.
+    On a phone node not yet prepared:
+    the kernel the VM boots,
+    its boot settings,
+    Docker Engine,
+    the deploy user and the hostname,
+    and the VM is restarted.
+  verify: >-
+    it prints that key auth and NOPASSWD sudo already work,
+    or the seed ends without error;
+    for a phone node,
+    the integrity checks print `integrity:
+    ok`
   runs: ops/scripts/seed-ssh-key.sh, ops/scripts/phone-node-provision.sh (a phone node)
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 2 --to 2 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 2 --to 2
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#before-the-real-run
-  failed_because: the first-login password is wrong or its variable is empty; for a phone node, no phone answers over the Android debug bridge (GB-299) or its VM failed an integrity check (GB-300)
-  then: set the password variable (--pass-var names it), or for a phone node do what the code's entry says (goatbuilder explain GB-299, GB-300), then resume with --from 2
+  failed_because: >-
+    the first-login password is wrong or its variable is empty;
+    for a phone node,
+    no phone answers over the Android debug bridge (GB-299) or its VM failed an integrity check (GB-300)
+  then: >-
+    set the password variable (--pass-var names it),
+    or for a phone node do what the code's entry says (goatbuilder explain GB-299,
+    GB-300),
+    then resume with --from 2
 - verb: join-node
   phase: 3
   id: repo-work
   kind: GATE + T
   title: 'repo work first: group, inventory, pins, exclusions; then the node''s clock; a joiner''s secrets'
-  what: 'Runs the config preflight on the node''s group before it enrols: the node is in the inventory group, the pins and exclusions are declared. The mesh-address placeholder is allowed until phase 12. Then reads the node''s clock from its own time service over ssh, read-only (chronyc -c tracking, else timedatectl show): it must be synchronized to an outside reference and, where chrony gives an offset, within the budget (JOIN_NODE_CLOCK_BUDGET_MS, default 250 ms of the router''s 500 ms limit). A clock that cannot be read is said to be not verified, never passed. Last, on a joining site''s core node, its secrets (join-site-secrets.py): each value every site shares (the SPEC lines of newsite-secrets.sh marked cluster) is taken from the founder''s, as a reference in the reference file or, under a value store, as a value; newsite-secrets.sh mints the site''s own; each shared value is compared with the founder''s by digest, printing names only. A joiner value that differs is refused and kept (GB-353); a founder value that is missing or does not resolve is refused (GB-352).'
-  why: A node that is not declared in the repository cannot be converged or graded, and a Zenoh router refuses a timestamp more than 500 ms ahead of its own clock without telling the node's owner; checking first means nothing on the node changes for an undeclared node or a wrong clock.
-  changes: Nothing on the node. On a joining site's core node, the operator's secret store or reference file gains the site's values, and none is overwritten.
-  verify: the config preflight passes for the node's group, the clock line prints the node's offset or says it was not verified, and on a joiner every shared value reads `same as` the founder's
-  runs: ops/scripts/standup-config-preflight.py, ops/scripts/join-node-clock-check.py, ops/scripts/join-site-secrets.py, ops/scripts/newsite-secrets.sh, ops/scripts/with-secrets
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 3 --to 3 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  what: >-
+    Runs the config preflight on the node's group before it enrols:
+    the node is in the inventory group,
+    the pins and exclusions are declared.
+    The mesh-address placeholder is allowed until phase 12.
+    Then reads the node's clock from its own time service over ssh,
+    read-only (chronyc -c tracking,
+    else timedatectl show):
+    it must be synchronized to an outside reference and,
+    where chrony gives an offset,
+    within the budget (JOIN_NODE_CLOCK_BUDGET_MS,
+    default 250 ms of the router's 500 ms limit).
+    A clock that cannot be read is said to be not verified,
+    never passed.
+    Last,
+    on a joining site's core node,
+    its secrets (join-site-secrets.py):
+    each value every site shares (the SPEC lines of newsite-secrets.sh marked cluster) is taken from the founder's,
+    as a reference in the reference file or,
+    under a value store,
+    as a value;
+    newsite-secrets.sh mints the site's own;
+    each shared value is compared with the founder's by digest,
+    printing names only.
+    A joiner value that differs is refused and kept (GB-353);
+    a founder value that is missing or does not resolve is refused (GB-352).
+  why: >-
+    A node that is not declared in the repository cannot be converged or graded,
+    and a Zenoh router refuses a timestamp more than 500 ms ahead of its own clock without telling the node's owner;
+    checking first means nothing on the node changes for an undeclared node or a wrong clock.
+  changes: >-
+    Nothing on the node.
+    On a joining site's core node,
+    the operator's secret store or reference file gains the site's values,
+    and none is overwritten.
+  verify: >-
+    the config preflight passes for the node's group,
+    the clock line prints the node's offset or says it was not verified,
+    and on a joiner every shared value reads `same as` the founder's
+  runs: >-
+    ops/scripts/standup-config-preflight.py,
+    ops/scripts/join-node-clock-check.py,
+    ops/scripts/join-site-secrets.py,
+    ops/scripts/newsite-secrets.sh,
+    ops/scripts/with-secrets
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 3 --to 3
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#before-the-real-run
-  failed_because: the node or one of its declared values is missing from the repository, the node's clock is not synchronized or is over the budget (GB-297), or a joiner's shared secret is missing at the founder (GB-352) or differs at the joiner (GB-353, GB-354)
-  then: declare it in the inventory and group_vars, repair time synchronization on the node, or do what the secret's code says (goatbuilder explain GB-352), then resume with --from 3
+  failed_because: >-
+    the node or one of its declared values is missing from the repository,
+    the node's clock is not synchronized or is over the budget (GB-297),
+    or a joiner's shared secret is missing at the founder (GB-352) or differs at the joiner (GB-353,
+    GB-354)
+  then: >-
+    declare it in the inventory and group_vars,
+    repair time synchronization on the node,
+    or do what the secret's code says (goatbuilder explain GB-352),
+    then resume with --from 3
 - verb: join-node
   phase: 4
   id: quiet-apt
   kind: T
   title: quiet apt on the node
-  what: Masks the apt-daily timers on the node over ssh, so the baseline does not stall on the dpkg lock. Phase 14 unmasks and starts them.
+  what: >-
+    Masks the apt-daily timers on the node over ssh,
+    so the baseline does not stall on the dpkg lock.
+    Phase 14 unmasks and starts them.
   why: An unattended apt run holding the dpkg lock makes the baseline's package steps hang.
   changes: The node's apt-daily timers, masked until phase 14.
   verify: the ssh command exits 0
   runs: 'nothing from the repository: an ssh command on the node (systemctl mask)'
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 4 --to 4 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 4 --to 4
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the node is not reachable over ssh
   then: check the address and the key from phase 2, then resume with --from 4
@@ -573,12 +1415,20 @@ phases:
   id: baseline
   kind: A
   title: host baseline, narrowed to the node
-  what: 'Runs the host baseline on the node only: packages and apt upgrade, the docker and containerd data roots, sysctls, and reboot waves.'
+  what: >-
+    Runs the host baseline on the node only:
+    packages and apt upgrade,
+    the docker and containerd data roots,
+    sysctls,
+    and reboot waves.
   why: Every service phase 13 deploys runs on this baseline.
   changes: 'The node: packages, sysctls, systemd units, its data roots; it may reboot.'
   verify: the play ends `failed=0`
   runs: ops/scripts/ansible-preflight.sh, ops/ansible/mgmt-host-baseline.yml
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 5 --to 5 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 5 --to 5
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the session dropped during a reboot wave, or a package step failed
   then: run it detached if the session may drop, then resume with --from 5
@@ -587,12 +1437,21 @@ phases:
   id: wireguard-first
   kind: A
   title: WireGuard kernel modules, first pass
-  what: Installs the WireGuard kernel modules on the node. Its check that wt0 is kernel WireGuard fails before enrolment, because wt0 does not exist yet; that one failure is expected and the run goes on. Any other failure stops it. Phase 11 runs it again.
+  what: >-
+    Installs the WireGuard kernel modules on the node.
+    Its check that wt0 is kernel WireGuard fails before enrolment,
+    because wt0 does not exist yet;
+    that one failure is expected and the run goes on.
+    Any other failure stops it.
+    Phase 11 runs it again.
   why: The mesh client needs the kernel modules before it enrols, or it falls back to a userspace interface.
   changes: The node's kernel modules.
   verify: the only failure is the wt0 check under `verify wt0 is kernelspace wireguard`
   runs: ops/scripts/ansible-preflight.sh, ops/ansible/wireguard-kmod.yml
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 6 --to 6 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 6 --to 6
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: a module could not be built or loaded
   then: read the play's log, fix the kernel headers or the package, then resume with --from 6
@@ -606,7 +1465,10 @@ phases:
   changes: Nothing.
   verify: the preflight passes and no ca_id names a shared dev root
   runs: ops/scripts/standup-config-preflight.py
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 7 --to 7 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 7 --to 7
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#before-the-real-run
   failed_because: the site's group_vars name the shared dev CA
   then: set the site's own ca_id, then resume with --from 7
@@ -615,26 +1477,45 @@ phases:
   id: enrol-url
   kind: GATE
   title: the site declares where its nodes enrol
-  what: Checks that the node's group_vars, or its site's, declare mesh_enrollment_url as an https URL. Phase 10 mints the setup key and enrols the node against it.
+  what: >-
+    Checks that the node's group_vars,
+    or its site's,
+    declare mesh_enrollment_url as an https URL.
+    Phase 10 mints the setup key and enrols the node against it.
   why: Without it phase 10 cannot enrol the node, and refusing here is before any setup key exists.
   changes: Nothing.
   verify: the check exits 0; otherwise it names the file and the value to set
   runs: 'nothing outside the plan: a grep of the group_vars, shown in full by the dry run'
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 8 --to 8 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 8 --to 8
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: mesh_enrollment_url is not set, or not an https URL, in the node's or the site's group_vars
-  then: set mesh_enrollment_url in the site's group_vars/vars.yml to the enrolment name of the site the node enrols at, then resume with --from 8
+  then: >-
+    set mesh_enrollment_url in the site's group_vars/vars.yml to the enrolment name of the site the node enrols at,
+    then resume with --from 8
 - verb: join-node
   phase: 9
   id: enrol-preflight
   kind: GATE
   title: enrollment preflight on the node
-  what: 'Runs the enrollment preflight on the node over ssh, with the management URL passed on stdin: clock skew, a stale wt0, an unreachable apex. No setup key is sent: phase 10 mints it where it is used.'
+  what: >-
+    Runs the enrollment preflight on the node over ssh,
+    with the management URL passed on stdin:
+    clock skew,
+    a stale wt0,
+    an unreachable apex.
+    No setup key is sent:
+    phase 10 mints it where it is used.
   why: Each of these turns enrolment into a hang with no error.
   changes: Nothing on the node.
   verify: the preflight passes
   runs: ops/preflight-enrollment.sh
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 9 --to 9 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 9 --to 9
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the node's clock is skewed, a stale wt0 exists, or the apex is unreachable
   then: fix what it names, then resume with --from 9
@@ -643,15 +1524,44 @@ phases:
   id: enrol
   kind: A + GATE + T
   title: enrol the node, check the kernel ACL plane, record its mesh address
-  what: 'Mints a single-use, one-hour setup key on the first host of the group that holds the NetBird database (a joiner''s founder), with the groups that host''s peer holds, and hands it to `netbird up` on the node through a 0600 file that is then removed. Then checks the node is on the kernel ACL plane, not only "Connected", and records its mesh address in the checkout (group_vars, the mesh inventory) for phase 12.'
-  why: A key with the wrong groups puts the node where the ACL admits nothing, and a userspace interface reads as Connected without carrying the ACL plane. The key never reaches this machine.
-  changes: 'The node''s NetBird client, enrolled; a setup key on the NetBird host, used once; in the checkout, the node''s mesh address (ops/ansible/inventory/mgmt-hosts-mesh.ini, and for a core node the site''s group_vars and certificate manifest).'
-  verify: '`netbird status` on the node shows Interface type: Kernel, `table ip netbird` is loaded, and the mesh inventory names the node''s mesh IP'
+  what: >-
+    Mints a single-use,
+    one-hour setup key on the first host of the group that holds the NetBird database (a joiner's founder),
+    with the groups that host's peer holds,
+    and hands it to `netbird up` on the node through a 0600 file that is then removed.
+    Then checks the node is on the kernel ACL plane,
+    not only "Connected",
+    and records its mesh address in the checkout (group_vars,
+    the mesh inventory) for phase 12.
+  why: >-
+    A key with the wrong groups puts the node where the ACL admits nothing,
+    and a userspace interface reads as Connected without carrying the ACL plane.
+    The key never reaches this machine.
+  changes: >-
+    The node's NetBird client,
+    enrolled;
+    a setup key on the NetBird host,
+    used once;
+    in the checkout,
+    the node's mesh address (ops/ansible/inventory/mgmt-hosts-mesh.ini,
+    and for a core node the site's group_vars and certificate manifest).
+  verify: >-
+    `netbird status` on the node shows Interface type:
+    Kernel,
+    `table ip netbird` is loaded,
+    and the mesh inventory names the node's mesh IP
   runs: ops/scripts/ansible-preflight.sh, ops/ansible/mesh-enroll-host.yml, ops/scripts/standup-mesh-record.py
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 10 --to 10 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 10 --to 10
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the setup key could not be minted on the NetBird host, enrolment hung, or the interface is userspace
-  then: fix what the play names (the NetBird host's reach, the node's wt0), then resume with --from 10; a re-run mints a new key
+  then: >-
+    fix what the play names (the NetBird host's reach,
+    the node's wt0),
+    then resume with --from 10;
+    a re-run mints a new key
 - verb: join-node
   phase: 11
   id: wireguard-again
@@ -662,7 +1572,10 @@ phases:
   changes: Nothing, when the first pass took.
   verify: the play ends `failed=0` with `changed=0`
   runs: ops/scripts/ansible-preflight.sh, ops/ansible/wireguard-kmod.yml
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 11 --to 11 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 11 --to 11
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: wt0 is not kernel WireGuard
   then: re-run phase 6, enrol again, then resume with --from 11
@@ -671,12 +1584,32 @@ phases:
   id: mesh-ip
   kind: GATE
   title: mesh_ip and the mesh inventory filled in one change
-  what: 'Runs the config preflight without the placeholder allowance and checks that no TBD_ remains in the group''s vars or the mesh inventory: the node''s mesh IP is recorded in both, in one change. For a type reached at its declared address (`reach: declared`, network-jump), it checks instead that the type''s inventory still declares the node, at an address that is not the one the mesh inventory records.'
-  why: Mesh IPs are not stable across re-enrolment; a value recorded in one place and not the other sends plays to the wrong address. Nothing may reach a network-jump node over the mesh (ADR 1131), so it is finished at its declared LAN or out-of-band address.
+  what: >-
+    Runs the config preflight without the placeholder allowance and checks that no TBD_ remains in the group's vars or
+    the mesh inventory:
+    the node's mesh IP is recorded in both,
+    in one change.
+    For a type reached at its declared address (`reach:
+    declared`,
+    network-jump),
+    it checks instead that the type's inventory still declares the node,
+    at an address that is not the one the mesh inventory records.
+  why: >-
+    Mesh IPs are not stable across re-enrolment;
+    a value recorded in one place and not the other sends plays to the wrong address.
+    Nothing may reach a network-jump node over the mesh (ADR 1131),
+    so it is finished at its declared LAN or out-of-band address.
   changes: Nothing.
   verify: the preflight passes and no TBD_ is left
-  runs: 'ops/scripts/standup-config-preflight.py, ops/scripts/inventory-hosts.py (the declared and the mesh address; `reach: declared` only)'
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 12 --to 12 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  runs: >-
+    ops/scripts/standup-config-preflight.py,
+    ops/scripts/inventory-hosts.py (the declared and the mesh address;
+    `reach:
+    declared` only)
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 12 --to 12
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: a TBD_ remains, or the mesh IP is in one file only
   then: record the mesh IP in both, then resume with --from 12
@@ -685,40 +1618,213 @@ phases:
   id: converge
   kind: A + GATE + SKIP + T
   title: converge the node's class
-  what: Converges what the node's class runs. A core node at the founder site runs site-bootstrap. A joiner's core node first has the node and its founder checked for the replication declarations the wiring needs (spock-join-replication-declared.yml, read-only; GB-417), then bootstraps in three passes (without Spock, then a data-only seed from the founder, then with Spock), deploys Ory, wires the founder-side mirror and its own Spock wiring again, then turns on signal federation with its founder behind a gate, or prints a SKIP when the site declares it off. After signal federation, a joiner's core node mints its router and service leaves on this machine from the site's manifest (mint-site-certs.sh, which keeps a leaf already minted), stages the service leaves onto the node (stage-service-leaves.yml), then runs its own data router (zenoh-deploy.yml, limited to the node), so the site's fabric runs on its own router and not the founder's. A joiner that declares signal federation off gets its front door next, limited to the node, with traefik-acme.yml on an internet site (one whose dashboard_cert_delivery_mode is acme), lan-traefik-routes.yml on a LAN site. Then it runs each health publisher the end-state model (endstate.py model <site>) marks present at the site, its deploy play limited to the node; a model that cannot be read is a SKIP line. Then, on a joiner's core node, it runs the site services the site's group_vars turn on, each limited to the node, namely the decoy layer (decoy-deploy.yml), the dead-man watcher (deadman-watch-deploy.yml) and the Traefik compression exporter (traefik-compression-metrics-deploy.yml); each ends at once where its switch is off, and the exporter with its switch off takes itself down. Next it runs the host services with a switch of their own, each limited to the node, namely the budget notifier (budget-notify-deploy.yml), the self-claims collector (names-collector-deploy.yml), the image substrate client (oci-substrate-deploy.yml) and the host network health publisher (host-net-publish-deploy.yml); each says in one line that its switch is off and ends where it is. Then the node's own node_exporter (node-exporter-deploy.yml), bound to its mesh address only, which an observability machine of the site scrapes. Last, behind a gate that resolves the founder's management API token, it runs a mesh DNS replica of the goatnet's zone on the node and registers the site's own nameserver group, this replica first and the founder's second, through the founder's management (ADR 1235), so the site resolves the goatnet's names when it is cut off. On a joiner with no obs host of its own (has_obs_host not true), a last step runs the observability stack on the core node (obs.yml, limited to the node, grafana_enabled=false, since Grafana's OAuth2 client would be an identity-store write at a second site, gate rows I1 and I4), once the site's group_vars declare obs_colocated_site_zones; without it the step is a SKIP that names the declaration. An obs node gets its baseline and LUKS, its utility half (Forgejo; skipped on a joiner, whose state of record stays with the founder) and its monitoring stack. A breakglass or network-jump node gets its own play.
-  why: The node is part of the site only once its class's services run and, for a joiner's core node, replicate both ways with the founder.
-  changes: The node's services, and on a joiner's core node the site's leaves in the state directory on this machine, the staged service leaves on the node, its Zenoh router container, its front door's Traefik routes when signal federation is off, the health publishers' containers, the site services a site turns on, and on a single-host joiner the obs stack's containers under /opt/<site>-obs and the `monitoring` Postgres role; on a joiner, the founder's Spock subscriptions, its signal-federation proxy and its relays' backends, and the site's NetBird nameserver group `<site>-mesh-dns`.
-  verify: each play ends `failed=0`; the signal-federation gate proves an offer forwarded and delivered both ways; on a joiner's core node, zenoh-deploy.yml and each health publisher's play end `failed=0` and the router's health probe answers on the node, and the mesh DNS play's smoke test resolves a name of the goatnet's zone on the node
-  runs: ops/scripts/ansible-preflight.sh, ops/ansible/site-bootstrap.yml, ops/ansible/site-bootstrap-for.yml, ops/ansible/ory-deploy.yml, ops/scripts/check-site-play-current.py, ops/ansible/spock-join-replication-declared.yml, ops/ansible/site-seed-from-peer.yml, ops/ansible/spock-seed-current-check.yml, ops/ansible/spock-mesh-wire.yml, ops/scripts/signal-federation-check.py, ops/ansible/signal-federation-transport.yml, ops/ansible/traefik-acme.yml, ops/ansible/site-rathole-client.yml, ops/ansible/inventory/generate-relays.sh, ops/ansible/relay-ingress-add-site.yml, ops/ansible/signal-federation-verify.yml, ops/scripts/mint-site-certs.sh, ops/ansible/stage-service-leaves.yml, ops/ansible/zenoh-deploy.yml, ops/ansible/lan-traefik-routes.yml, ops/goatbuilder/endstate/endstate.py, ops/ansible/fabric-health-deploy.yml, ops/ansible/mesh-health-deploy.yml, ops/ansible/presence-health-deploy.yml, ops/ansible/time-health-deploy.yml, ops/ansible/consistency-health-deploy.yml, ops/ansible/fabric-crawler-deploy.yml, ops/ansible/decoy-deploy.yml, ops/ansible/deadman-watch-deploy.yml, ops/ansible/traefik-compression-metrics-deploy.yml, ops/ansible/budget-notify-deploy.yml, ops/ansible/names-collector-deploy.yml, ops/ansible/oci-substrate-deploy.yml, ops/ansible/host-net-publish-deploy.yml, ops/ansible/node-exporter-deploy.yml, ops/scripts/with-secrets, ops/scripts/require-secret.sh, ops/ansible/goat-coredns.yml, ops/ansible/obs.yml, ops/ansible/mgmt-host-baseline.yml, ops/ansible/tang-server.yml, ops/ansible/mgmt-host-luks.yml, ops/ansible/utility-host-bootstrap.yml (an assembled tree's play; goatcore has none), ops/ansible/obs-host-bootstrap.yml, ops/ansible/breakglass-nodes.yml, ops/ansible/herd-connector-deploy.yml (an assembled tree's play; goatcore has none)
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 13 --to 13 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  what: >-
+    Converges what the node's class runs.
+    A core node at the founder site runs site-bootstrap.
+    A joiner's core node first has the node and its founder checked for the replication declarations the wiring needs
+    (spock-join-replication-declared.yml,
+    read-only;
+    GB-417),
+    then bootstraps in three passes (without Spock,
+    then a data-only seed from the founder,
+    then with Spock),
+    deploys Ory,
+    wires the founder-side mirror and its own Spock wiring again,
+    then turns on signal federation with its founder behind a gate,
+    or prints a SKIP when the site declares it off.
+    After signal federation,
+    a joiner's core node mints its router and service leaves on this machine from the site's manifest
+    (mint-site-certs.sh,
+    which keeps a leaf already minted),
+    stages the service leaves onto the node (stage-service-leaves.yml),
+    then runs its own data router (zenoh-deploy.yml,
+    limited to the node),
+    so the site's fabric runs on its own router and not the founder's.
+    A joiner that declares signal federation off gets its front door next,
+    limited to the node,
+    with traefik-acme.yml on an internet site (one whose dashboard_cert_delivery_mode is acme),
+    lan-traefik-routes.yml on a LAN site.
+    Then it runs each health publisher the end-state model (endstate.py model <site>) marks present at the site,
+    its deploy play limited to the node;
+    a model that cannot be read is a SKIP line.
+    Then,
+    on a joiner's core node,
+    it runs the site services the site's group_vars turn on,
+    each limited to the node,
+    namely the decoy layer (decoy-deploy.yml),
+    the dead-man watcher (deadman-watch-deploy.yml) and the Traefik compression exporter
+    (traefik-compression-metrics-deploy.yml);
+    each ends at once where its switch is off,
+    and the exporter with its switch off takes itself down.
+    Next it runs the host services with a switch of their own,
+    each limited to the node,
+    namely the budget notifier (budget-notify-deploy.yml),
+    the self-claims collector (names-collector-deploy.yml),
+    the image substrate client (oci-substrate-deploy.yml) and the host network health publisher
+    (host-net-publish-deploy.yml);
+    each says in one line that its switch is off and ends where it is.
+    Then the node's own node_exporter (node-exporter-deploy.yml),
+    bound to its mesh address only,
+    which an observability machine of the site scrapes.
+    Last,
+    behind a gate that resolves the founder's management API token,
+    it runs a mesh DNS replica of the goatnet's zone on the node and registers the site's own nameserver group,
+    this replica first and the founder's second,
+    through the founder's management (ADR 1235),
+    so the site resolves the goatnet's names when it is cut off.
+    On a joiner with no obs host of its own (has_obs_host not true),
+    a last step runs the observability stack on the core node (obs.yml,
+    limited to the node,
+    grafana_enabled=false,
+    since Grafana's OAuth2 client would be an identity-store write at a second site,
+    gate rows I1 and I4),
+    once the site's group_vars declare obs_colocated_site_zones;
+    without it the step is a SKIP that names the declaration.
+    An obs node gets its baseline and LUKS,
+    its utility half (Forgejo;
+    skipped on a joiner,
+    whose state of record stays with the founder) and its monitoring stack.
+    A breakglass or network-jump node gets its own play.
+  why: >-
+    The node is part of the site only once its class's services run and,
+    for a joiner's core node,
+    replicate both ways with the founder.
+  changes: >-
+    The node's services,
+    and on a joiner's core node the site's leaves in the state directory on this machine,
+    the staged service leaves on the node,
+    its Zenoh router container,
+    its front door's Traefik routes when signal federation is off,
+    the health publishers' containers,
+    the site services a site turns on,
+    and on a single-host joiner the obs stack's containers under /opt/<site>-obs and the `monitoring` Postgres role;
+    on a joiner,
+    the founder's Spock subscriptions,
+    its signal-federation proxy and its relays' backends,
+    and the site's NetBird nameserver group `<site>-mesh-dns`.
+  verify: >-
+    each play ends `failed=0`;
+    the signal-federation gate proves an offer forwarded and delivered both ways;
+    on a joiner's core node,
+    zenoh-deploy.yml and each health publisher's play end `failed=0` and the router's health probe answers on the node,
+    and the mesh DNS play's smoke test resolves a name of the goatnet's zone on the node
+  runs: >-
+    ops/scripts/ansible-preflight.sh,
+    ops/ansible/site-bootstrap.yml,
+    ops/ansible/site-bootstrap-for.yml,
+    ops/ansible/ory-deploy.yml,
+    ops/scripts/check-site-play-current.py,
+    ops/ansible/spock-join-replication-declared.yml,
+    ops/ansible/site-seed-from-peer.yml,
+    ops/ansible/spock-seed-current-check.yml,
+    ops/ansible/spock-mesh-wire.yml,
+    ops/scripts/signal-federation-check.py,
+    ops/ansible/signal-federation-transport.yml,
+    ops/ansible/traefik-acme.yml,
+    ops/ansible/site-rathole-client.yml,
+    ops/ansible/inventory/generate-relays.sh,
+    ops/ansible/relay-ingress-add-site.yml,
+    ops/ansible/signal-federation-verify.yml,
+    ops/scripts/mint-site-certs.sh,
+    ops/ansible/stage-service-leaves.yml,
+    ops/ansible/zenoh-deploy.yml,
+    ops/ansible/lan-traefik-routes.yml,
+    ops/goatbuilder/endstate/endstate.py,
+    ops/ansible/fabric-health-deploy.yml,
+    ops/ansible/mesh-health-deploy.yml,
+    ops/ansible/presence-health-deploy.yml,
+    ops/ansible/time-health-deploy.yml,
+    ops/ansible/consistency-health-deploy.yml,
+    ops/ansible/fabric-crawler-deploy.yml,
+    ops/ansible/decoy-deploy.yml,
+    ops/ansible/deadman-watch-deploy.yml,
+    ops/ansible/traefik-compression-metrics-deploy.yml,
+    ops/ansible/budget-notify-deploy.yml,
+    ops/ansible/names-collector-deploy.yml,
+    ops/ansible/oci-substrate-deploy.yml,
+    ops/ansible/host-net-publish-deploy.yml,
+    ops/ansible/node-exporter-deploy.yml,
+    ops/scripts/with-secrets,
+    ops/scripts/require-secret.sh,
+    ops/ansible/goat-coredns.yml,
+    ops/ansible/obs.yml,
+    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/tang-server.yml,
+    ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
+    goatcore has none),
+    ops/ansible/obs-host-bootstrap.yml,
+    ops/ansible/breakglass-nodes.yml,
+    ops/ansible/herd-connector-deploy.yml (an assembled tree's play;
+    goatcore has none)
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 13 --to 13
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#what-join-node-runs-for-a-joiners-core-machine
-  failed_because: a pass of the bootstrap, the seed or the Spock wiring failed, or the signal-federation gate found the repository incomplete
+  failed_because: >-
+    a pass of the bootstrap,
+    the seed or the Spock wiring failed,
+    or the signal-federation gate found the repository incomplete
   then: read the play's output, fix it; every pass is idempotent, so resume with --from 13
 - verb: join-node
   phase: 14
   id: unmask-apt
   kind: T
   title: unmask and start the apt timers
-  what: Unmasks the apt-daily timers on the node over ssh, now that the node is finished, and enables and starts them, since unmasked alone they would stay stopped until the next boot. The node is reached at the mesh address phase 10 recorded in the mesh inventory, as the plays of phase 13 reach it; its LAN address (--address) is for phases 1 to 11. Through an env door (--via door), which does not reach the mesh, it is reached at --address. A type whose `reach` is `declared` (network-jump) is reached at the address its site declares for it.
+  what: >-
+    Unmasks the apt-daily timers on the node over ssh,
+    now that the node is finished,
+    and enables and starts them,
+    since unmasked alone they would stay stopped until the next boot.
+    The node is reached at the mesh address phase 10 recorded in the mesh inventory,
+    as the plays of phase 13 reach it;
+    its LAN address (--address) is for phases 1 to 11.
+    Through an env door (--via door),
+    which does not reach the mesh,
+    it is reached at --address.
+    A type whose `reach` is `declared` (network-jump) is reached at the address its site declares for it.
   why: Phase 4 masked them only for the run; a finished node takes its updates again.
   changes: The node's apt-daily timers, unmasked, enabled and running.
   verify: the ssh command exits 0
-  runs: 'an ssh command on the node (systemctl unmask, then enable --now), ops/scripts/inventory-hosts.py (the node''s mesh address; not --via door)'
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 14 --to 14 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  runs: >-
+    an ssh command on the node (systemctl unmask,
+    then enable --now),
+    ops/scripts/inventory-hosts.py (the node's mesh address;
+    not --via door)
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 14 --to 14
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
   failed_because: the node is not reachable over ssh at its mesh address, or the mesh inventory gives it none
-  then: check that this machine is on the mesh and that phase 10 recorded the node in inventory/mgmt-hosts-mesh.ini, then resume with --from 14
+  then: >-
+    check that this machine is on the mesh and that phase 10 recorded the node in inventory/mgmt-hosts-mesh.ini,
+    then resume with --from 14
 - verb: join-node
   phase: 15
   id: proven
   kind: GATE
   title: done means proven
-  what: Derives the site's end state and the acceptance values, then runs every eligible acceptance row against that end state; every applicable row must PASS, never UNKNOWN. A row whose services the site declares absent reads N/A. A joiner adds the replicating-both-ways evidence.
-  why: A node is joined when its acceptance rows are green, not when its plays exit 0. Without the end state, a row for a service the site declares absent reads FAIL and stops a run that has nothing to fix.
+  what: >-
+    Derives the site's end state and the acceptance values,
+    then runs every eligible acceptance row against that end state;
+    every applicable row must PASS,
+    never UNKNOWN.
+    A row whose services the site declares absent reads N/A.
+    A joiner adds the replicating-both-ways evidence.
+  why: >-
+    A node is joined when its acceptance rows are green,
+    not when its plays exit 0.
+    Without the end state,
+    a row for a service the site declares absent reads FAIL and stops a run that has nothing to fix.
   changes: Nothing on a host; it writes the end-state model in the state directory and the acceptance values.
   verify: '`run-acceptance.py` reports every applicable row PASS'
   runs: ops/goatbuilder/endstate/endstate.py, ops/validation/generate-values.py, ops/validation/run-acceptance.py
-  by_hand: goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 15 --to 15 --dry-run prints this phase's commands exactly as the run starts them; run each one from the repository root with bash -euo pipefail -c '<command>'
+  by_hand: >-
+    goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 15 --to 15
+    --dry-run prints this phase's commands exactly as the run starts them;
+    run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#done-means-proven-not-deployed
   failed_because: an applicable row is not PASS
   then: read the report for the failing rows, fix them, then resume with --from 15
@@ -727,8 +1833,20 @@ phases:
   id: prep
   kind: GATE
   title: the rollout facts and the ack gate
-  what: 'Prints the component''s three rollout facts before anything is cut: State (stateless or stateful), Rollback (pin-revert, restore-required or none) and Scope (single or coupled), read from its declaration in the pins. A rollout that is not cleanly reversible proceeds only with --ack, whose accepted risk is written into the deploy ledger row.'
-  why: Whether a deploy can be undone by flipping a pin must be known, and accepted, before it runs; a stateful cutover stays possible, but knowingly.
+  what: >-
+    Prints the component's three rollout facts before anything is cut:
+    State (stateless or stateful),
+    Rollback (pin-revert,
+    restore-required or none) and Scope (single or coupled),
+    read from its declaration in the pins.
+    A rollout that is not cleanly reversible proceeds only with --ack,
+    whose accepted risk is written into the deploy ledger row.
+  why: >-
+    Whether a deploy can be undone by flipping a pin must be known,
+    and accepted,
+    before it runs;
+    a stateful cutover stays possible,
+    but knowingly.
   changes: Nothing; with --ack, the accepted risk goes into the ledger row the play writes.
   verify: it prints `State:`, `Rollback:` and `Scope:`; a not-cleanly-reversible rollout without --ack is refused
   runs: 'nothing it starts: it reads the component''s rollout facts from ops/pins/fleet-pins.yaml'
@@ -741,26 +1859,54 @@ phases:
   id: fresh-source
   kind: GATE
   title: the checkout is current with the trunk, and its goatnet's intent is signed
-  what: 'Runs the fresh-source check once, before the transport opens: a checkout behind the trunk in ops/ansible or ops/pins is refused with the commits it lacks; every play of the run is then judged against the same trunk commit. Then, offline, refuses a pin with no digest (GB-382) and verifies the goatnet''s signed intent as `goatbuilder pins --check` does (GB-383).'
-  why: A deploy from a stale checkout would push an old play or an old pin; a pin the goatnet's CA did not sign would be deployed on the checkout's word alone.
+  what: >-
+    Runs the fresh-source check once,
+    before the transport opens:
+    a checkout behind the trunk in ops/ansible or ops/pins is refused with the commits it lacks;
+    every play of the run is then judged against the same trunk commit.
+    Then,
+    offline,
+    refuses a pin with no digest (GB-382) and verifies the goatnet's signed intent as `goatbuilder pins --check` does
+    (GB-383).
+  why: >-
+    A deploy from a stale checkout would push an old play or an old pin;
+    a pin the goatnet's CA did not sign would be deployed on the checkout's word alone.
   changes: Nothing.
   verify: the check passes, or warns for a checkout ahead of the trunk, and the intent's row says the signature is valid
   runs: ops/scripts/fresh-source.sh, openssl dgst
-  by_hand: goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run runs both (they touch no host) and prints each with its verdict; goatbuilder pins --check verifies every goatnet's intent
+  by_hand: >-
+    goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run runs both (they touch no host)
+    and prints each with its verdict;
+    goatbuilder pins --check verifies every goatnet's intent
   read: docs/design/goatbuilder-conformance.md
-  failed_because: the checkout is behind the trunk, the trunk cannot be fetched, a pin has no digest, or the intent does not verify
+  failed_because: >-
+    the checkout is behind the trunk,
+    the trunk cannot be fetched,
+    a pin has no digest,
+    or the intent does not verify
   then: fast-forward or rebase as it names; an islanded site runs with --offline
 - verb: deploy
   phase: transport
   id: transport
   kind: T
   title: the secrets, and how the hosts are reached
-  what: 'Names every secret the play templates and refuses when one is not set (a dry run prints the whole plan first); then decides how the hosts are reached: the mesh when this machine is on the goatnet''s mesh, the env door when the registry has one, the base inventory otherwise.'
-  why: A play that reaches a host and then finds a secret missing leaves it half done; checking both first means it either can run or touches nothing.
+  what: >-
+    Names every secret the play templates and refuses when one is not set (a dry run prints the whole plan first);
+    then decides how the hosts are reached:
+    the mesh when this machine is on the goatnet's mesh,
+    the env door when the registry has one,
+    the base inventory otherwise.
+  why: >-
+    A play that reaches a host and then finds a secret missing leaves it half done;
+    checking both first means it either can run or touches nothing.
   changes: Nothing; through a door, it opens the door for the run.
-  verify: it prints the groups and the transport (`groups [...] via ...`); a missing secret is named with how to supply it
+  verify: >-
+    it prints the groups and the transport (`groups [...] via ...`);
+    a missing secret is named with how to supply it
   runs: ops/secrets/posture.py, ops/scripts/door-open.sh, netbird status
-  by_hand: goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints the secrets probe and the mesh probe it ran
+  by_hand: >-
+    goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints the secrets probe and the
+    mesh probe it ran
   read: docs/design/env-doors.md
   failed_because: a secret the play templates is not set
   then: supply it in the declared secrets store, as the refusal names
@@ -769,12 +1915,22 @@ phases:
   id: playbook
   kind: T
   title: the play and its target mode
-  what: Resolves the component's play, through any import_playbook alias, its target mode (an -e variable or -l) and the ledger component it writes; this is a row of the plan, not a step that runs a command.
+  what: >-
+    Resolves the component's play,
+    through any import_playbook alias,
+    its target mode (an -e variable or -l) and the ledger component it writes;
+    this is a row of the plan,
+    not a step that runs a command.
   why: The deploy and the verify read the same play and ledger; deciding them once keeps both on one answer.
   changes: Nothing.
   verify: it prints `<play> <target flag><group>; ledger component <ledger>`
-  runs: 'nothing it starts: it reads the play from ops/pins/fleet-pins.yaml (deploy_playbook, else <component>-deploy.yml)'
-  by_hand: goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints the play and its target mode
+  runs: >-
+    nothing it starts:
+    it reads the play from ops/pins/fleet-pins.yaml (deploy_playbook,
+    else <component>-deploy.yml)
+  by_hand: >-
+    goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints the play and its target
+    mode
   read: docs/operations/goatbuilder-first-run.md#a-deploy-with-its-proof
   failed_because: the component declares no play or no var in the pins
   then: declare it in ops/pins/fleet-pins.yaml
@@ -783,12 +1939,25 @@ phases:
   id: deploy
   kind: A
   title: the play on each group
-  what: 'Per member group: reads each host''s ledger row as it stands, then runs the component''s play through ansible-preflight.sh under with-aws, with the pinned trunk, writing its log beside the run. A group with no host in the loaded inventories is skipped as declared, not built.'
-  why: The play converges the declared ref; reading the ledger first is how the verify can tell a row this run wrote from one it found.
+  what: >-
+    Per member group:
+    reads each host's ledger row as it stands,
+    then runs the component's play through ansible-preflight.sh under with-aws,
+    with the pinned trunk,
+    writing its log beside the run.
+    A group with no host in the loaded inventories is skipped as declared,
+    not built.
+  why: >-
+    The play converges the declared ref;
+    reading the ledger first is how the verify can tell a row this run wrote from one it found.
   changes: The component on each host of the group, and its deploy ledger row.
   verify: the play's recap shows `failed=0` for every host
   runs: ops/scripts/with-aws, ops/scripts/ansible-preflight.sh
-  by_hand: goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints each group's ledger read and its play line, built from the argv a real run starts, in the directory it starts in
+  by_hand: >-
+    goatbuilder deploy --env <env> --component <component> [--group <group>] --dry-run prints each group's ledger read
+    and its play line,
+    built from the argv a real run starts,
+    in the directory it starts in
   read: docs/operations/goatbuilder-first-run.md#a-deploy-with-its-proof
   failed_because: the play failed on a host
   then: read the play's log (the path the run names), fix it, then deploy again; the play is idempotent
@@ -797,12 +1966,17 @@ phases:
   id: verify
   kind: GATE
   title: every host of the group names the declared ref
-  what: 'Per member group: reads the newest deploy ledger row back from every host and calls the group done only when it names the declared digest and says the deploy finished.'
+  what: >-
+    Per member group:
+    reads the newest deploy ledger row back from every host and calls the group done only when it names the declared
+    digest and says the deploy finished.
   why: A play that exits 0 has not proven the host runs the declared ref; the ledger row is the proof.
   changes: Nothing.
   verify: 'every host''s newest row names the declared digest with `action: deploy`; exit 3 while one does not'
   runs: ops/scripts/with-aws (ansible -m shell reading /var/lib/goat/<ledger>/deploy-history.jsonl)
-  by_hand: goatbuilder deploy --env <env> --component <component> [--group <group>] --verify-only reads the ledgers back without running the play
+  by_hand: >-
+    goatbuilder deploy --env <env> --component <component> [--group <group>] --verify-only reads the ledgers back
+    without running the play
   read: docs/operations/goatbuilder-first-run.md#a-deploy-with-its-proof
   failed_because: a host's newest row names another ref, or the deploy did not finish
   then: read that host's ledger; deploy again, or roll back
@@ -811,39 +1985,113 @@ phases:
   id: preflight
   kind: GATE
   title: the nominator, the candidate tag and the secrets
-  what: 'Prints the component, its image and its three rungs, then checks that this checkout can run the candidate: the nominator holds admin on the repository (on the overlay repository, from an assembled tree), the repository runs rc-validate.yml, and the candidate tag is chosen (the next free rc number, unless --rc or --tag names one). Before anything is tagged it derives, for every rung the run deploys to, the variables the component''s play templates from this environment, and refuses when one is not set.'
-  why: A release candidate is attributed to an admin, as rc-validate.yml enforces, and a tag cut on a repository that does not validate it, or for a deploy that will refuse for a missing secret, is a tag left behind for nothing.
+  what: >-
+    Prints the component,
+    its image and its three rungs,
+    then checks that this checkout can run the candidate:
+    the nominator holds admin on the repository (on the overlay repository,
+    from an assembled tree),
+    the repository runs rc-validate.yml,
+    and the candidate tag is chosen (the next free rc number,
+    unless --rc or --tag names one).
+    Before anything is tagged it derives,
+    for every rung the run deploys to,
+    the variables the component's play templates from this environment,
+    and refuses when one is not set.
+  why: >-
+    A release candidate is attributed to an admin,
+    as rc-validate.yml enforces,
+    and a tag cut on a repository that does not validate it,
+    or for a deploy that will refuse for a missing secret,
+    is a tag left behind for nothing.
   changes: Nothing; it only reads (git, the GitHub API, the pins and the plays).
-  verify: it prints the nominator's role and `candidate tag <image>/vX.Y.Z-rc.N on main <sha>`, and a `secrets:` line per rung with every variable set
-  runs: gh (api user, the collaborator permission, the rc-validate.yml workflow); goatbuilder deploy's plan for each rung's secrets
-  by_hand: gh api repos/<owner>/<repo>/collaborators/<you>/permission -q .role_name, then goatbuilder deploy --component <component> --env <rung> --dry-run for each rung
+  verify: >-
+    it prints the nominator's role and `candidate tag <image>/vX.Y.Z-rc.N on main <sha>`,
+    and a `secrets:` line per rung with every variable set
+  runs: >-
+    gh (api user,
+    the collaborator permission,
+    the rc-validate.yml workflow);
+    goatbuilder deploy's plan for each rung's secrets
+  by_hand: >-
+    gh api repos/<owner>/<repo>/collaborators/<you>/permission -q .role_name,
+    then goatbuilder deploy --component <component> --env <rung> --dry-run for each rung
   read: docs/design/release-candidate-validation.md#who-may-nominate
-  failed_because: the nominator is not an admin, the repository does not run rc-validate.yml, or a variable the play templates is not set
-  then: run as an admin of the repository it names, from a checkout whose origin is the primary repository; for secrets, set the variables it names (the note under the refusal says where their references live) and run the same command again
+  failed_because: >-
+    the nominator is not an admin,
+    the repository does not run rc-validate.yml,
+    or a variable the play templates is not set
+  then: >-
+    run as an admin of the repository it names,
+    from a checkout whose origin is the primary repository;
+    for secrets,
+    set the variables it names (the note under the refusal says where their references live) and run the same command
+    again
 - verb: release
   phase: 2
   id: tag
   kind: T
   title: the candidate tag on main, its checks and its image
-  what: Cuts the annotated tag <image>/vX.Y.Z-rc.N on origin/main and pushes it, or validates an existing tag as it is (--tag). It then waits for rc-validate.yml and the image workflow on the tag, and resolves the image's digest under the image namespace.
-  why: The tag is what decides that the expensive tests run (ADR 1173), and the candidate is pinned by digest, so the same bytes are what every rung runs.
+  what: >-
+    Cuts the annotated tag <image>/vX.Y.Z-rc.N on origin/main and pushes it,
+    or validates an existing tag as it is (--tag).
+    It then waits for rc-validate.yml and the image workflow on the tag,
+    and resolves the image's digest under the image namespace.
+  why: >-
+    The tag is what decides that the expensive tests run (ADR 1173),
+    and the candidate is pinned by digest,
+    so the same bytes are what every rung runs.
   changes: 'On origin: the tag. Nothing on a goatnet.'
-  verify: '`rc-validate.yml: success` and the image workflow''s `success`, then `candidate ref ghcr.io/…:<tag>@sha256:…`'
+  verify: >-
+    `rc-validate.yml:
+    success` and the image workflow's `success`,
+    then `candidate ref ghcr.io/…:<tag>@sha256:…`
   runs: git (tag, push), gh (run list, run watch, run view), ops/scripts/image-digest
-  by_hand: git tag -a <image>/vX.Y.Z-rc.N origin/main -m '<message>' && git push origin <tag>; gh run watch <run> --exit-status; ops/scripts/image-digest <namespace>/<image>:<tag>
+  by_hand: >-
+    git tag -a <image>/vX.Y.Z-rc.N origin/main -m '<message>' && git push origin <tag>;
+    gh run watch <run> --exit-status;
+    ops/scripts/image-digest <namespace>/<image>:<tag>
   read: docs/design/release-candidate-validation.md#the-tag
-  failed_because: rc-validate deleted the tag (the pusher is not maintain or admin, or the commit is not on main), the image build failed, or no digest was found
+  failed_because: >-
+    rc-validate deleted the tag (the pusher is not maintain or admin,
+    or the commit is not on main),
+    the image build failed,
+    or no digest was found
   then: read the workflow run it names; fix on main and cut the next rc number
 - verb: release
   phase: 3
   id: dev-pin
   kind: T
   title: the candidate on the dev rung, as a landed pin
-  what: In a scratch worktree of origin/main, declares the candidate as the dev rung's deviation for the component, reconciles records the pin makes stale, regenerates the pins and intents, re-signs every intent whose body changed, runs the gates (promote check, pins --check), and lands the change as a pull request.
-  why: 'A goatnet runs what its pins say, from main: the candidate reaches dev only as a declared, signed, reviewed deviation, never by a deploy of an unpinned ref.'
-  changes: 'On main, through a merged pull request: ops/pins/fleet-pins.yaml (the dev deviation), the regenerated group_vars and intents, and their signatures.'
+  what: >-
+    In a scratch worktree of origin/main,
+    declares the candidate as the dev rung's deviation for the component,
+    reconciles records the pin makes stale,
+    regenerates the pins and intents,
+    re-signs every intent whose body changed,
+    runs the gates (promote check,
+    pins --check),
+    and lands the change as a pull request.
+  why: >-
+    A goatnet runs what its pins say,
+    from main:
+    the candidate reaches dev only as a declared,
+    signed,
+    reviewed deviation,
+    never by a deploy of an unpinned ref.
+  changes: >-
+    On main,
+    through a merged pull request:
+    ops/pins/fleet-pins.yaml (the dev deviation),
+    the regenerated group_vars and intents,
+    and their signatures.
   verify: '`chore(pins): <dev> runs release candidate <tag>` lands; `goatbuilder pins --check` passes'
-  runs: goatbuilder pins (regenerate, --check), ops/enrollment intent-sign, goatbuilder promote check, ops/scripts/pr-land.sh
+  runs: >-
+    goatbuilder pins (regenerate,
+    --check),
+    ops/enrollment intent-sign,
+    goatbuilder promote check,
+    ops/scripts/pr-land.sh
   by_hand: goatbuilder release <component> --tag <tag> --from dev --ack '<name>' (from this step on)
   read: docs/design/release-candidate-validation.md#running-a-candidate-step-by-step
   failed_because: a gate refused (pins drift, a record check, a missing CA key) or the pull request did not land
@@ -853,7 +2101,10 @@ phases:
   id: dev-deploy
   kind: T
   title: deploy the candidate to the dev rung
-  what: Deploys the component to the dev rung with this binary's push converger, from the checkout now at the merged pin, and reads every host's ledger.
+  what: >-
+    Deploys the component to the dev rung with this binary's push converger,
+    from the checkout now at the merged pin,
+    and reads every host's ledger.
   why: The live rows that follow test the candidate only once every host of the rung runs it.
   changes: 'On the dev rung''s hosts: the component, at the candidate''s ref; the deploy ledger rows.'
   verify: the deploy's verify step names the candidate's ref on every host
@@ -867,12 +2118,19 @@ phases:
   id: dev-rows
   kind: GATE
   title: the live acceptance rows on the dev rung
-  what: Maps what the candidate changed to the live acceptance rows it affects (ops/validation/affected-flows.py, from flow-map.yaml) and runs them against the dev rung (ops/validation/run-acceptance.py), keeping the evidence file under ops/validation/evidence/. No row mapped means the evidence is the cheap suites only, and it says so.
+  what: >-
+    Maps what the candidate changed to the live acceptance rows it affects (ops/validation/affected-flows.py,
+    from flow-map.yaml) and runs them against the dev rung (ops/validation/run-acceptance.py),
+    keeping the evidence file under ops/validation/evidence/.
+    No row mapped means the evidence is the cheap suites only,
+    and it says so.
   why: The candidate goes to preprod only on evidence from a live goatnet, for the flows its change touches.
   changes: 'In this checkout: the evidence file. Nothing on the goatnet beyond what the rows exercise.'
   verify: every row PASS, or `no live rows are mapped`
   runs: ops/validation/affected-flows.py, ops/validation/run-acceptance.py
-  by_hand: python3 ops/validation/affected-flows.py --component <component> --head <tag> --json, then python3 ops/validation/run-acceptance.py for the rows it names
+  by_hand: >-
+    python3 ops/validation/affected-flows.py --component <component> --head <tag> --json,
+    then python3 ops/validation/run-acceptance.py for the rows it names
   read: docs/design/release-candidate-validation.md#which-flows-a-change-affects
   failed_because: 'a live row FAILED on dev: the candidate is dead'
   then: fix on main and cut the next rc number (delete the tag); resume with --from rows only to re-run the rows
@@ -881,21 +2139,61 @@ phases:
   id: preprod
   kind: T
   title: the candidate record, the preprod rung, its deploy and rows
-  what: Opens the candidate record with the dev evidence (or reuses the open record when preprod already runs the tag), abandons other open ladder candidates it supersedes, declares the preprod deviation, regenerates, re-signs and lands it; then deploys to preprod, runs the affected live rows there, records the convergence evidence, runs promote check and lands the evidence.
-  why: Preprod is the rung the soak runs on; the record carries the evidence graduation reads, and one record per ref keeps promote check honest.
-  changes: 'On main, through merged pull requests: the record under ops/release/records/<component>/, the preprod deviation, regenerated pins and intents, the evidence. On the preprod rung: the component at the candidate''s ref.'
+  what: >-
+    Opens the candidate record with the dev evidence (or reuses the open record when preprod already runs the tag),
+    abandons other open ladder candidates it supersedes,
+    declares the preprod deviation,
+    regenerates,
+    re-signs and lands it;
+    then deploys to preprod,
+    runs the affected live rows there,
+    records the convergence evidence,
+    runs promote check and lands the evidence.
+  why: >-
+    Preprod is the rung the soak runs on;
+    the record carries the evidence graduation reads,
+    and one record per ref keeps promote check honest.
+  changes: >-
+    On main,
+    through merged pull requests:
+    the record under ops/release/records/<component>/,
+    the preprod deviation,
+    regenerated pins and intents,
+    the evidence.
+    On the preprod rung:
+    the component at the candidate's ref.
   verify: both pull requests land; the preprod rows PASS; `goatbuilder promote check` passes
-  runs: goatbuilder promote (open, abandon, check), goatbuilder pins, ops/enrollment intent-sign, ops/scripts/pr-land.sh, goatbuilder deploy, ops/validation/run-acceptance.py
-  by_hand: goatbuilder release <component> --tag <tag> --from preprod --ack '<name>' (or --from preprod-rows when preprod already runs the tag)
+  runs: >-
+    goatbuilder promote (open,
+    abandon,
+    check),
+    goatbuilder pins,
+    ops/enrollment intent-sign,
+    ops/scripts/pr-land.sh,
+    goatbuilder deploy,
+    ops/validation/run-acceptance.py
+  by_hand: >-
+    goatbuilder release <component> --tag <tag> --from preprod --ack '<name>' (or --from preprod-rows when preprod
+    already runs the tag)
   read: docs/design/release-candidate-validation.md#evidence-and-the-ladder
-  failed_because: a gate refused, a pull request did not land, a host did not converge, or a live row FAILED on preprod after the dev PASS
-  then: for a failed row, leave the candidate open and investigate (graduation refuses without convergence evidence); otherwise resume with --from preprod-rows
+  failed_because: >-
+    a gate refused,
+    a pull request did not land,
+    a host did not converge,
+    or a live row FAILED on preprod after the dev PASS
+  then: >-
+    for a failed row,
+    leave the candidate open and investigate (graduation refuses without convergence evidence);
+    otherwise resume with --from preprod-rows
 - verb: release
   phase: 7
   id: soak
   kind: MANUAL
   title: 'the soak: the prod command, and when it may run'
-  what: Prints that the candidate is the preprod candidate, the soak's minimum days, and the exact command that graduates it after the soak with an operator's ack.
+  what: >-
+    Prints that the candidate is the preprod candidate,
+    the soak's minimum days,
+    and the exact command that graduates it after the soak with an operator's ack.
   why: Production waits a declared soak on preprod; graduation is an operator's act, never automatic (ADR 1177).
   changes: Nothing.
   verify: it prints `goatbuilder release <component> --tag <tag> --from prod --ack '<name>'`
@@ -909,22 +2207,61 @@ phases:
   id: prod
   kind: T
   title: graduate, fold into fleet:, deploy prod, read every rung
-  what: 'With --from prod: graduates the record (refused until the soak gate is met), folds the candidate into fleet: and deletes the rung deviations that carried it, abandons hotfix records it supersedes, regenerates, re-signs and lands it; deploys prod, then reads every other rung''s ledger (a verify-only deploy) so every rung is shown to run the fleet value.'
-  why: One fleet value on every rung is the end state the ladder exists to reach; reading each ledger proves it rather than assuming it.
-  changes: 'On main, through a merged pull request: the record graduated, fleet: moved, the deviations deleted, pins and intents regenerated and re-signed. On the prod rung: the component at the fleet value.'
+  what: >-
+    With --from prod:
+    graduates the record (refused until the soak gate is met),
+    folds the candidate into fleet:
+    and deletes the rung deviations that carried it,
+    abandons hotfix records it supersedes,
+    regenerates,
+    re-signs and lands it;
+    deploys prod,
+    then reads every other rung's ledger (a verify-only deploy) so every rung is shown to run the fleet value.
+  why: >-
+    One fleet value on every rung is the end state the ladder exists to reach;
+    reading each ledger proves it rather than assuming it.
+  changes: >-
+    On main,
+    through a merged pull request:
+    the record graduated,
+    fleet:
+    moved,
+    the deviations deleted,
+    pins and intents regenerated and re-signed.
+    On the prod rung:
+    the component at the fleet value.
   verify: '`chore(release): <tag> graduates` lands; prod''s deploy and every rung''s ledger read name the fleet value'
-  runs: goatbuilder promote (graduate, abandon), goatbuilder pins, ops/enrollment intent-sign, ops/scripts/pr-land.sh, goatbuilder deploy (and --verify-only for every rung)
+  runs: >-
+    goatbuilder promote (graduate,
+    abandon),
+    goatbuilder pins,
+    ops/enrollment intent-sign,
+    ops/scripts/pr-land.sh,
+    goatbuilder deploy (and --verify-only for every rung)
   by_hand: goatbuilder release <component> --tag <tag> --from prod --ack '<name>'
   read: docs/design/release-graduation.md
-  failed_because: graduation refused (the soak or a gate), the pull request did not land, or a rung's ledger does not name the fleet value
+  failed_because: >-
+    graduation refused (the soak or a gate),
+    the pull request did not land,
+    or a rung's ledger does not name the fleet value
   then: read the refusal; for a ledger, deploy that rung with goatbuilder deploy --component <component> --env <rung>
 - verb: fastlane
   phase: 1
   id: component
   kind: GATE
   title: the component, its role, its play, and a pin revert undoes it
-  what: 'Reads the component''s declaration in the pins: refuses an unknown component (naming the known ones), one with no Ansible role under its ledger name, one with no deploy playbook, and one a pin revert cannot undo (ADR 1127). With deploys on, it refuses a goatnet the component is on that declares the pull converger.'
-  why: Fastlane skips the ladder, so it is allowed only where flipping the pin back is a complete rollback, and only through the component's own deploy path.
+  what: >-
+    Reads the component's declaration in the pins:
+    refuses an unknown component (naming the known ones),
+    one with no Ansible role under its ledger name,
+    one with no deploy playbook,
+    and one a pin revert cannot undo (ADR 1127).
+    With deploys on,
+    it refuses a goatnet the component is on that declares the pull converger.
+  why: >-
+    Fastlane skips the ladder,
+    so it is allowed only where flipping the pin back is a complete rollback,
+    and only through the component's own deploy path.
   changes: Nothing; it only reads ops/pins/fleet-pins.yaml and ops/ansible/.
   verify: it prints `current fleet ref:` and `ledger component:`
   runs: 'nothing it starts: it reads ops/pins/fleet-pins.yaml and ops/ansible/roles/'
@@ -937,7 +2274,10 @@ phases:
   id: graduation-set
   kind: GATE
   title: not a member of an open graduation set
-  what: 'Refuses a component that belongs to an open graduation set: the set''s members move together (ADR 1125), and fastlane moves one component.'
+  what: >-
+    Refuses a component that belongs to an open graduation set:
+    the set's members move together (ADR 1125),
+    and fastlane moves one component.
   why: Moving one member of a set alone breaks the compatibility the set exists to keep.
   changes: Nothing.
   verify: it prints `not in an open set`
@@ -951,22 +2291,45 @@ phases:
   id: digest
   kind: T
   title: the image digest the registry holds for the tag
-  what: Derives the image from the current fleet ref and resolves the tag's digest through the GitHub packages API (every page), under the owner goatbuilder.yaml declares; a ref given with a digest must be the digest the registry holds. A release components ref is its whole pin, whose release is fetched and verified as deploy does (GB-381), and no registry is asked. It refuses a ref that is already the fleet value.
+  what: >-
+    Derives the image from the current fleet ref and resolves the tag's digest through the GitHub packages API (every
+    page),
+    under the owner goatbuilder.yaml declares;
+    a ref given with a digest must be the digest the registry holds.
+    A release components ref is its whole pin,
+    whose release is fetched and verified as deploy does (GB-381),
+    and no registry is asked.
+    It refuses a ref that is already the fleet value.
   why: The new fleet value is pinned by digest, and only to an image CI built from a merged commit.
   changes: Nothing.
   verify: 'it prints the digest (a release: `release verified: …`) and `new fleet ref: …@sha256:…`'
   runs: gh api (the organisation's container package versions)
-  by_hand: gh api --paginate '/orgs/<owner>/packages/container/<image>/versions?per_page=100' --jq '.[]|select(.metadata.container.tags|index("<tag>"))|.name'
+  by_hand: >-
+    gh api --paginate '/orgs/<owner>/packages/container/<image>/versions?per_page=100' --jq
+    '.[]|select(.metadata.container.tags|index("<tag>"))|.name'
   read: docs/design/fastlane.md#the-floor-it-does-not-skip
-  failed_because: gh is missing, the registry cannot be read, the tag is not built, or the digest given is not the registry's
+  failed_because: >-
+    gh is missing,
+    the registry cannot be read,
+    the tag is not built,
+    or the digest given is not the registry's
   then: check that CI built the tag from a merged commit, and that this account can read the organisation's packages
 - verb: fastlane
   phase: 4
   id: dry-run
   kind: GATE
   title: a dry run stops here, before any change
-  what: 'With --dry-run the run stops here and prints what a real run would do: the fleet value it would set, the deviations it would clear and the ones it would keep (absent: true is topology), and the play it would deploy with. A real run passes through.'
-  why: Every check that reads is done before anything is written, so a dry run shows a complete, refusal-free plan or the refusal itself.
+  what: >-
+    With --dry-run the run stops here and prints what a real run would do:
+    the fleet value it would set,
+    the deviations it would clear and the ones it would keep (absent:
+    true is topology),
+    and the play it would deploy with.
+    A real run passes through.
+  why: >-
+    Every check that reads is done before anything is written,
+    so a dry run shows a complete,
+    refusal-free plan or the refusal itself.
   changes: Nothing.
   verify: it prints `would set`, `would clear deviations` and `would deploy via`
   runs: nothing it starts
@@ -979,12 +2342,24 @@ phases:
   id: move-fleet
   kind: T
   title: 'fleet: moves to the new ref; pins and intents regenerated and re-signed'
-  what: 'Sets the component''s fleet value to the new ref and clears its deviations except absent: true, recording the reason and the ack; regenerates the pins and intents; and re-signs every goatnet intent whose body changed with that goatnet''s root key.'
-  why: Fastlane moves the value of record, not a deviation, so every goatnet runs the new ref and a pin revert restores the old one (fastlane.md, why fleet:).
+  what: >-
+    Sets the component's fleet value to the new ref and clears its deviations except absent:
+    true,
+    recording the reason and the ack;
+    regenerates the pins and intents;
+    and re-signs every goatnet intent whose body changed with that goatnet's root key.
+  why: >-
+    Fastlane moves the value of record,
+    not a deviation,
+    so every goatnet runs the new ref and a pin revert restores the old one (fastlane.md,
+    why fleet:).
   changes: 'In this checkout: ops/pins/fleet-pins.yaml, the regenerated group_vars and intents, and their signatures.'
   verify: '`wrote …` for each regenerated file and a signature for each changed intent'
   runs: goatbuilder pins (regenerate), ops/enrollment intent-sign
-  by_hand: edit components.<component>.fleet in ops/pins/fleet-pins.yaml, then goatbuilder pins; cd ops/enrollment && go run ./cmd/intent-sign --intent <intent.json> --root-key <key>
+  by_hand: >-
+    edit components.<component>.fleet in ops/pins/fleet-pins.yaml,
+    then goatbuilder pins;
+    cd ops/enrollment && go run ./cmd/intent-sign --intent <intent.json> --root-key <key>
   read: docs/design/fastlane.md#why-fleet-and-not-a-deviation
   failed_because: a goatnet's root key is not on this machine
   then: run where that goatnet's root key is (the refusal names the path it looked at)
@@ -993,12 +2368,20 @@ phases:
   id: record-debt
   kind: T
   title: the hotfix record that owes a backfill; candidates it overtook abandoned
-  what: Writes a hotfix record for the new ref, owing a backfill until it graduates normally, and abandons every open candidate record for the component whose ref this fastlane superseded.
-  why: Skipping the ladder is a debt written as data, not a memory; a candidate whose ref no longer runs anywhere is closed with the reason.
+  what: >-
+    Writes a hotfix record for the new ref,
+    owing a backfill until it graduates normally,
+    and abandons every open candidate record for the component whose ref this fastlane superseded.
+  why: >-
+    Skipping the ladder is a debt written as data,
+    not a memory;
+    a candidate whose ref no longer runs anywhere is closed with the reason.
   changes: 'In this checkout: the hotfix record and the abandoned records under ops/release/records/.'
   verify: '`hotfix record written` and an abandon line for each superseded record (or `none were open`)'
   runs: goatbuilder promote (hotfix, abandon)
-  by_hand: goatbuilder promote hotfix <component> --ref <ref> --reason '<why>'; goatbuilder promote abandon <record> --reason '<why>' --superseded-by <ref>
+  by_hand: >-
+    goatbuilder promote hotfix <component> --ref <ref> --reason '<why>';
+    goatbuilder promote abandon <record> --reason '<why>' --superseded-by <ref>
   read: docs/design/fastlane.md#debt-is-written-as-data
   failed_because: an abandon was refused
   then: read the refusal; it names the record
@@ -1007,21 +2390,46 @@ phases:
   id: land
   kind: GATE
   title: the gates that still apply, then the pin PR lands
-  what: Runs the gates that still apply (promote check, pins --check), then lands the pins, group_vars, intents and records as one pull request on a chore/fastlane branch, and returns this checkout to main at the merge.
-  why: 'The ladder is skipped, the gates are not: the change lands on main through review like any other, and the deploys run from main.'
+  what: >-
+    Runs the gates that still apply (promote check,
+    pins --check),
+    then lands the pins,
+    group_vars,
+    intents and records as one pull request on a chore/fastlane branch,
+    and returns this checkout to main at the merge.
+  why: >-
+    The ladder is skipped,
+    the gates are not:
+    the change lands on main through review like any other,
+    and the deploys run from main.
   changes: 'On main, through a merged pull request: the pins, group_vars, intents and records the steps before wrote.'
   verify: the pull request lands and the checkout is back on main at origin/main
   runs: goatbuilder promote check, goatbuilder pins --check, ops/scripts/pr-land.sh
-  by_hand: goatbuilder promote check && goatbuilder pins --check; ops/scripts/pr-land.sh --worktree . --branch chore/fastlane-<component>-<tag> --title '<title>' --body-file <file> --paths ops/pins/fleet-pins.yaml ops/ansible/group_vars ops/consistency/intent ops/release/records
+  by_hand: >-
+    goatbuilder promote check && goatbuilder pins --check;
+    ops/scripts/pr-land.sh --worktree .
+    --branch chore/fastlane-<component>-<tag> --title '<title>' --body-file <file> --paths ops/pins/fleet-pins.yaml
+    ops/ansible/group_vars ops/consistency/intent ops/release/records
   read: docs/design/fastlane.md#the-floor-it-does-not-skip
-  failed_because: a gate failed, the pins were already current, the pull request did not land, or the checkout could not return to main
-  then: read the gate's line; when the pin landed but the checkout did not return, fast-forward it and deploy each goatnet with goatbuilder deploy
+  failed_because: >-
+    a gate failed,
+    the pins were already current,
+    the pull request did not land,
+    or the checkout could not return to main
+  then: >-
+    read the gate's line;
+    when the pin landed but the checkout did not return,
+    fast-forward it and deploy each goatnet with goatbuilder deploy
 - verb: fastlane
   phase: 8
   id: deploy
   kind: A
   title: deploy to every goatnet the component belongs on
-  what: Deploys the component to every goatnet it belongs on with this binary's push converger, reading each host's ledger, then prints the result. With --no-deploy it stops after the landing and prints the deploy command per goatnet.
+  what: >-
+    Deploys the component to every goatnet it belongs on with this binary's push converger,
+    reading each host's ledger,
+    then prints the result.
+    With --no-deploy it stops after the landing and prints the deploy command per goatnet.
   why: A fastlane is one command from a merged commit to every goatnet; the ledger read is the proof each one runs it.
   changes: 'On every goatnet the component belongs on: the component at the new ref; the deploy ledger rows.'
   verify: '`<component> is <tag> on every goatnet, ledger-verified`, or `NOT converged on:` naming each goatnet'
@@ -1029,42 +2437,83 @@ phases:
   by_hand: goatbuilder deploy --component <component> --env <goatnet> for each goatnet
   read: docs/design/fastlane.md#what-fastlane-is
   failed_because: a goatnet did not converge or is unreachable
-  then: 'the pin is in main: re-run goatbuilder deploy for that goatnet once its hosts are reachable, or goatbuilder rollback <component>'
+  then: >-
+    the pin is in main:
+    re-run goatbuilder deploy for that goatnet once its hosts are reachable,
+    or goatbuilder rollback <component>
 - verb: teardown
   phase: 2
   id: baseline
   kind: A
   title: 'phase 2: the host baseline is kept; the observability host''s Forgejo comes down'
-  what: 'Takes down what standup''s phase 2 applied: the host baseline and LUKS are kept (the next standup reuses them), and on a site with an observability host its Forgejo comes down (compose-down, volumes kept). The observability host''s own baseline and utility steps are undeclared, so a full teardown that reaches them refuses.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Takes down what standup's phase 2 applied:
+    the host baseline and LUKS are kept (the next standup reuses them),
+    and on a site with an observability host its Forgejo comes down (compose-down,
+    volumes kept).
+    The observability host's own baseline and utility steps are undeclared,
+    so a full teardown that reaches them refuses.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: 'On the observability host: Forgejo''s compose project stopped, volumes kept. Nothing on the core hosts.'
-  verify: Forgejo's project lists no container (`docker compose ps -q`); a record in /var/lib/goat/forgejo/teardown.jsonl
+  verify: >-
+    Forgejo's project lists no container (`docker compose ps -q`);
+    a record in /var/lib/goat/forgejo/teardown.jsonl
   runs: ops/ansible/teardown-compose.yml
   by_hand: goatbuilder teardown <env> --site <site> --from 2 --to 2 [--services]
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
   failed_because: the stop failed on the host, or a reached step is undeclared or refused
-  then: read the play's failed task; for an undeclared step, declare it in ops/goatbuilder/teardown.yaml or take it down by hand
+  then: >-
+    read the play's failed task;
+    for an undeclared step,
+    declare it in ops/goatbuilder/teardown.yaml or take it down by hand
 - verb: teardown
   phase: 5
   id: mgmt-stack
   kind: A + GATE
   title: 'phase 5: the mgmt stack is refused; the relay client stops'
-  what: 'Takes down what standup''s phase 5 applied: on an internet site the relay client (rathole-client) is stopped and disabled, its unit files kept; the mgmt stack itself is refused, because reversing it destroys the NetBird account and its database. A full teardown that reaches it refuses before touching anything; --services stops the relay client only.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Takes down what standup's phase 5 applied:
+    on an internet site the relay client (rathole-client) is stopped and disabled,
+    its unit files kept;
+    the mgmt stack itself is refused,
+    because reversing it destroys the NetBird account and its database.
+    A full teardown that reaches it refuses before touching anything;
+    --services stops the relay client only.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: 'On an internet site''s core host: the rathole-client unit stopped and disabled. Nothing else.'
   verify: no rathole-client unit is active; the verdict names the mgmt stack as refused
   runs: ops/ansible/teardown-systemd.yml
   by_hand: goatbuilder teardown <env> --site <site> --from 5 --to 5 [--services]
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
   failed_because: the mgmt stack is refused (data), or the unit stop failed
-  then: take the mgmt stack down by hand, knowing it destroys the account; or run with --services to stop the services only
+  then: >-
+    take the mgmt stack down by hand,
+    knowing it destroys the account;
+    or run with --services to stop the services only
 - verb: teardown
   phase: 6
   id: ory
   kind: GATE
   title: 'phase 6: the identity stack and the account seed are refused'
-  what: Standup's phase 6 builds the identity store (Ory) and seeds the NetBird account (on a joiner, also the Spock wiring and the data-only copy from the founder). Reversing any of it destroys identities or replicated data, so teardown refuses each (and the joiner's wiring steps are undeclared). A full teardown that reaches phase 6 refuses before touching anything.
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Standup's phase 6 builds the identity store (Ory) and seeds the NetBird account (on a joiner,
+    also the Spock wiring and the data-only copy from the founder).
+    Reversing any of it destroys identities or replicated data,
+    so teardown refuses each (and the joiner's wiring steps are undeclared).
+    A full teardown that reaches phase 6 refuses before touching anything.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: Nothing.
   verify: the verdict names each phase 6 step as refused or undeclared
   runs: 'nothing it starts: it reads ops/goatbuilder/teardown.yaml'
@@ -1077,8 +2526,20 @@ phases:
   id: public-tls
   kind: GATE
   title: 'phase 7: the certificate is kept; the relay tier is refused'
-  what: 'Takes down what standup''s phase 7 applied on an internet site: the public TLS certificate is kept, and the relay tier (coturn, rathole, TLS renewal) is refused, because other sites'' links run through it; a joiner''s relay-ingress wiring is undeclared. A full teardown that reaches it refuses.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Takes down what standup's phase 7 applied on an internet site:
+    the public TLS certificate is kept,
+    and the relay tier (coturn,
+    rathole,
+    TLS renewal) is refused,
+    because other sites' links run through it;
+    a joiner's relay-ingress wiring is undeclared.
+    A full teardown that reaches it refuses.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: Nothing.
   verify: the verdict names the relay tier as refused
   runs: 'nothing it starts: it reads ops/goatbuilder/teardown.yaml'
@@ -1091,8 +2552,16 @@ phases:
   id: mesh-enroll
   kind: GATE
   title: 'phase 8: the enrolment is kept'
-  what: 'Standup''s phase 8 enrols the hosts in the mesh with single-use keys. Teardown keeps the enrolment: the hosts stay peers, and the next standup reuses them.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Standup's phase 8 enrols the hosts in the mesh with single-use keys.
+    Teardown keeps the enrolment:
+    the hosts stay peers,
+    and the next standup reuses them.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: Nothing.
   verify: the step reads `keep`
   runs: 'nothing it starts: it reads ops/goatbuilder/teardown.yaml'
@@ -1105,10 +2574,35 @@ phases:
   id: router
   kind: A + GATE
   title: 'phase 9: the router and SPIRE stop; signal federation is refused'
-  what: 'Takes down what standup''s phase 9 applied: the zenoh router comes down (compose-down, volumes kept), the SPIRE server stops in its shared compose project, and on a site with an observability host its stack (Prometheus, Alertmanager, Grafana) comes down. Signal federation''s steps (tokens, proxies, relays, tunnels) are refused, because the other site''s half depends on them.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
-  changes: 'On the core hosts: the zenoh router''s project stopped and the SPIRE service stopped, containers and volumes kept. On the observability host: its stack stopped, volumes kept.'
-  verify: the router's and the obs stack's projects list no container; no SPIRE container runs; a record per component in teardown.jsonl
+  what: >-
+    Takes down what standup's phase 9 applied:
+    the zenoh router comes down (compose-down,
+    volumes kept),
+    the SPIRE server stops in its shared compose project,
+    and on a site with an observability host its stack (Prometheus,
+    Alertmanager,
+    Grafana) comes down.
+    Signal federation's steps (tokens,
+    proxies,
+    relays,
+    tunnels) are refused,
+    because the other site's half depends on them.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
+  changes: >-
+    On the core hosts:
+    the zenoh router's project stopped and the SPIRE service stopped,
+    containers and volumes kept.
+    On the observability host:
+    its stack stopped,
+    volumes kept.
+  verify: >-
+    the router's and the obs stack's projects list no container;
+    no SPIRE container runs;
+    a record per component in teardown.jsonl
   runs: ops/ansible/teardown-compose.yml, ops/ansible/teardown-service-stop.yml
   by_hand: goatbuilder teardown <env> --site <site> --from 9 --to 9 [--services]
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
@@ -1119,8 +2613,16 @@ phases:
   id: surfaces
   kind: A + GATE
   title: 'phase 10: the dashboard stops; the OIDC clients are refused'
-  what: 'Takes down what standup''s phase 10 applied: the NetBird dashboard stops in its shared compose project. The OIDC clients are refused (they are identity data), and a LAN site''s service surface and TLS routes are undeclared.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Takes down what standup's phase 10 applied:
+    the NetBird dashboard stops in its shared compose project.
+    The OIDC clients are refused (they are identity data),
+    and a LAN site's service surface and TLS routes are undeclared.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: 'On the core host: the dashboard service stopped, container and volumes kept.'
   verify: no dashboard container runs; a record in teardown.jsonl
   runs: ops/ansible/teardown-service-stop.yml
@@ -1133,26 +2635,71 @@ phases:
   id: control-plane
   kind: A + GATE
   title: 'phase 12: the services stop; the declared ACL and the account baseline are refused'
-  what: 'Takes down what standup''s phase 12 applied, in reverse: the portal, onboard-runner, the onboarding intake, the notional pub/sub, mesh CoreDNS and grant-keyd come down (compose-down, volumes kept), and the pub/sub state mirror is kept (it stops with the portal). On the operator machine, each stored service-identity token the standing control plane no longer authenticates is cleared where the mint wrote it, under --services too; a live one stays with the account. The declared NetBird ACL and the account baseline are refused: reversing them changes who can reach whom, for every site. A joiner''s mesh CoreDNS replica is undeclared, so a full teardown that reaches it refuses.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
-  changes: 'On the core hosts: each service''s compose project stopped, volumes kept. On the operator machine: a stale stored service-identity token removed from the value store, or the reference or export the mint appended.'
+  what: >-
+    Takes down what standup's phase 12 applied,
+    in reverse:
+    the portal,
+    onboard-runner,
+    the onboarding intake,
+    the notional pub/sub,
+    mesh CoreDNS and grant-keyd come down (compose-down,
+    volumes kept),
+    and the pub/sub state mirror is kept (it stops with the portal).
+    On the operator machine,
+    each stored service-identity token the standing control plane no longer authenticates is cleared where the mint
+    wrote it,
+    under --services too;
+    a live one stays with the account.
+    The declared NetBird ACL and the account baseline are refused:
+    reversing them changes who can reach whom,
+    for every site.
+    A joiner's mesh CoreDNS replica is undeclared,
+    so a full teardown that reaches it refuses.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
+  changes: >-
+    On the core hosts:
+    each service's compose project stopped,
+    volumes kept.
+    On the operator machine:
+    a stale stored service-identity token removed from the value store,
+    or the reference or export the mint appended.
   verify: each service's project lists no container; a record per component in teardown.jsonl
   runs: ops/ansible/teardown-compose.yml
   by_hand: goatbuilder teardown <env> --site <site> --from 12 --to 12 [--services]
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
-  failed_because: a stop failed, a stale token could not be cleared (GB-447), or the ACL or the account baseline is refused
+  failed_because: >-
+    a stop failed,
+    a stale token could not be cleared (GB-447),
+    or the ACL or the account baseline is refused
   then: read the play's failed task; change the ACL through its declaration instead of tearing it down
 - verb: teardown
   phase: 14
   id: cross-goatnet
   kind: T
   title: 'phase 14: the cross-goatnet surfaces are taken out'
-  what: 'Runs ops/goatnets/cross-env-apply.sh --absent <site> on the operator machine, which redeploys every relay-health box without this site. It refuses while ops/goatnets/cross-env.yaml still lists the site: remove its row by pull request first. Not a service stop, so --services leaves it in place.'
-  why: 'Teardown takes a site down in the reverse of standup''s order, and only as far as it can without destroying data: each applied step comes down as ops/goatbuilder/teardown.yaml declares, and a step that holds data is refused rather than removed.'
+  what: >-
+    Runs ops/goatnets/cross-env-apply.sh --absent <site> on the operator machine,
+    which redeploys every relay-health box without this site.
+    It refuses while ops/goatnets/cross-env.yaml still lists the site:
+    remove its row by pull request first.
+    Not a service stop,
+    so --services leaves it in place.
+  why: >-
+    Teardown takes a site down in the reverse of standup's order,
+    and only as far as it can without destroying data:
+    each applied step comes down as ops/goatbuilder/teardown.yaml declares,
+    and a step that holds data is refused rather than removed.
   changes: 'On every relay-health box: its overview, redeployed without this site.'
   verify: the site is gone from every relay-health overview
   runs: ops/goatnets/cross-env-apply.sh
-  by_hand: 'goatbuilder teardown <env> --site <site> --from 14 --to 14 [--services]; by hand: ops/goatnets/cross-env-apply.sh --absent <site>'
+  by_hand: >-
+    goatbuilder teardown <env> --site <site> --from 14 --to 14 [--services];
+    by hand:
+    ops/goatnets/cross-env-apply.sh --absent <site>
   read: docs/reference/goatbuilder/command-reference.md#goatbuilder-teardown
   failed_because: the site is still listed in ops/goatnets/cross-env.yaml, or a box could not be redeployed
   then: remove the site's row from cross-env.yaml by pull request, then run it again
@@ -1161,8 +2708,17 @@ phases:
   id: survey
   kind: GATE
   title: 'read every host of this peering: what exists, and the core''s candidate'
-  what: 'Runs ops/ansible/peering-backout.yml read-only against every host of this peering: which of its resources exist on each, each found by the peering id and this peering''s own group values, and the core''s candidate configuration (the org fragment without this partner''s blocks, assembled by the core''s own assembler) with its digest. --dry-run stops after it and prints every resource it would remove, per host.'
-  why: A back-out removes ONE peering and leaves every other one and the core as they were, so it first finds exactly what is this peering's.
+  what: >-
+    Runs ops/ansible/peering-backout.yml read-only against every host of this peering:
+    which of its resources exist on each,
+    each found by the peering id and this peering's own group values,
+    and the core's candidate configuration (the org fragment without this partner's blocks,
+    assembled by the core's own assembler) with its digest.
+    --dry-run stops after it and prints every resource it would remove,
+    per host.
+  why: >-
+    A back-out removes ONE peering and leaves every other one and the core as they were,
+    so it first finds exactly what is this peering's.
   changes: Nothing; it only reads.
   verify: a per-host list of present and absent resources, and the core's candidate digest
   runs: ops/ansible/peering-backout.yml (ops/scripts/with-aws, ops/scripts/ansible-preflight.sh)
@@ -1175,12 +2731,17 @@ phases:
   id: confirm
   kind: CONFIRM
   title: a person types the partner id
-  what: Asks a person to type the partner's id before anything changes; --yes answers it without a terminal, and without a terminal and without --yes the back-out is refused (C10).
+  what: >-
+    Asks a person to type the partner's id before anything changes;
+    --yes answers it without a terminal,
+    and without a terminal and without --yes the back-out is refused (C10).
   why: Removing a peering cuts a partner off; it happens only on a person's word.
   changes: Nothing.
   verify: the typed id matches the partner; otherwise `not confirmed; nothing was changed`
   runs: nothing it starts
-  by_hand: goatbuilder federate backout <partner> [--env <env>] [--edge-group <edge-group>] [--work <work>] (at a terminal), or the same with --yes
+  by_hand: >-
+    goatbuilder federate backout <partner> [--env <env>] [--edge-group <edge-group>] [--work <work>] (at a terminal),
+    or the same with --yes
   read: docs/operations/sovereign-federation-runbook.md#step-9-as-one-command
   failed_because: the id typed is not the partner's
   then: run it again and type the partner's id exactly
@@ -1189,8 +2750,16 @@ phases:
   id: remove
   kind: A
   title: remove the tunnel, SPIRE trust, edge router, republisher and forwarder mapping
-  what: 'Runs ops/ansible/peering-backout.yml with peering_backout_apply=true: each role''s own tasks/absent.yml removes this peering''s tunnel, its SPIRE trust domain and forwards, its edge router, its republisher and its forwarder mapping, and nothing of any other peering''s.'
-  why: 'The partner is cut off at our edge first: it takes effect at once and needs no cooperation from them (the runbook''s Step 9).'
+  what: >-
+    Runs ops/ansible/peering-backout.yml with peering_backout_apply=true:
+    each role's own tasks/absent.yml removes this peering's tunnel,
+    its SPIRE trust domain and forwards,
+    its edge router,
+    its republisher and its forwarder mapping,
+    and nothing of any other peering's.
+  why: >-
+    The partner is cut off at our edge first:
+    it takes effect at once and needs no cooperation from them (the runbook's Step 9).
   changes: 'On this peering''s edge, core and forwarder hosts: this peering''s resources removed.'
   verify: a second survey finds each of them absent
   runs: ops/ansible/peering-backout.yml
@@ -1203,7 +2772,11 @@ phases:
   id: recheck
   kind: GATE
   title: the slot list against the registry, before the core restarts
-  what: Immediately before the core router restarts, checks the slot list against the registry (ops/scripts/sync-slot-anchors.py), as the admission path does, and refuses the restart when they disagree (GB-223).
+  what: >-
+    Immediately before the core router restarts,
+    checks the slot list against the registry (ops/scripts/sync-slot-anchors.py),
+    as the admission path does,
+    and refuses the restart when they disagree (GB-223).
   why: A core restart on a stale slot list would drop or mis-route another peering's slots.
   changes: Nothing.
   verify: the slot recheck passes
@@ -1217,9 +2790,25 @@ phases:
   id: core
   kind: A
   title: the reviewed core candidate, the restart, and the partner's store
-  what: Installs the reviewed core candidate and restarts the core router, refused when the core's digest changed since the survey. On a core configured from roles/goat-zenoh, it also takes the partner out of the role's list, restarts the router without the partner's store, and then drops that store whole (ADR 1234, ops/ansible/zenoh-drop-partner-store.yml).
-  why: The core must stop admitting the partner and stop holding its data; the digest check means the core changed only as reviewed.
-  changes: 'On the core host: the router''s configuration without this partner, the router restarted, the partner''s store directory deleted. In the checkout: the role''s peerings list without the partner, for review.'
+  what: >-
+    Installs the reviewed core candidate and restarts the core router,
+    refused when the core's digest changed since the survey.
+    On a core configured from roles/goat-zenoh,
+    it also takes the partner out of the role's list,
+    restarts the router without the partner's store,
+    and then drops that store whole (ADR 1234,
+    ops/ansible/zenoh-drop-partner-store.yml).
+  why: >-
+    The core must stop admitting the partner and stop holding its data;
+    the digest check means the core changed only as reviewed.
+  changes: >-
+    On the core host:
+    the router's configuration without this partner,
+    the router restarted,
+    the partner's store directory deleted.
+    In the checkout:
+    the role's peerings list without the partner,
+    for review.
   verify: the core runs the candidate digest; a second survey finds the partner's store absent
   runs: ops/ansible/peering-backout.yml (peering_backout_core_apply), ops/ansible/zenoh-drop-partner-store.yml
   by_hand: goatbuilder federate backout <partner> [--env <env>] [--edge-group <edge-group>] [--work <work>] --yes
@@ -1231,7 +2820,10 @@ phases:
   id: directory
   kind: T
   title: withdraw our package for this counterparty
-  what: Withdraws our package for this counterparty from the directory (/v1/parties/<us>/packages/<them>), with ops/federation/standup/directory_withdraw.py; our single entry and every other party's entry are never touched.
+  what: >-
+    Withdraws our package for this counterparty from the directory (/v1/parties/<us>/packages/<them>),
+    with ops/federation/standup/directory_withdraw.py;
+    our single entry and every other party's entry are never touched.
   why: Our package for them is how they would find us again; it goes, and nothing else does.
   changes: 'In the peering directory: our package for this counterparty removed.'
   verify: the directory no longer serves our package for them
@@ -1245,12 +2837,21 @@ phases:
   id: record
   kind: T
   title: the partner record leaves the checkout; survey again; the result
-  what: Deletes the generated partner record (ops/federation/partners/<partner>.yaml) from the checkout, for review, then surveys again and writes <work>/backout/result.json with what was found before and after.
+  what: >-
+    Deletes the generated partner record (ops/federation/partners/<partner>.yaml) from the checkout,
+    for review,
+    then surveys again and writes <work>/backout/result.json with what was found before and after.
   why: The checkout must stop declaring the partner, and the result is the proof of what the back-out removed.
-  changes: 'In the checkout: the partner record deleted (commit it through review). In the working directory: backout/result.json.'
+  changes: >-
+    In the checkout:
+    the partner record deleted (commit it through review).
+    In the working directory:
+    backout/result.json.
   verify: the second survey finds every resource absent; result.json is written
   runs: ops/ansible/peering-backout.yml (the second survey)
-  by_hand: goatbuilder federate backout <partner> [--env <env>] [--edge-group <edge-group>] [--work <work>] --yes; then commit the deleted partner record
+  by_hand: >-
+    goatbuilder federate backout <partner> [--env <env>] [--edge-group <edge-group>] [--work <work>] --yes;
+    then commit the deleted partner record
   read: docs/operations/sovereign-federation-runbook.md#step-9-as-one-command
   failed_because: the second survey still finds a resource
   then: run the back-out again; it removes only what is still there
