@@ -109,6 +109,29 @@ class ThenObs(unittest.TestCase):
         self.assertIn('"$WORK/deadman-token"', self.src[self.src.index("finish() {"):])
         self.assertIn('"step": "deadman-token-in-no-log"', body)
 
+    def test_the_token_check_passes_when_no_file_holds_the_token(self):
+        # The run sets -euo pipefail; the check counts the files that hold the token, and
+        # a count of 0 (grep's exit 1) must reach the PASS line, not end the run.
+        line = next(l for l in self.obs_block().splitlines() if l.strip().startswith('dmhits="$('))
+        head = self.src[:self.src.index("\n", self.src.index("set -euo pipefail"))].splitlines()[-1]
+        self.assertEqual(head, "set -euo pipefail")
+        with tempfile.TemporaryDirectory() as d:
+            for name, held in (("clean", ""), ("leaked", "tok-1234\n")):
+                root = Path(d) / name
+                (root / "record").mkdir(parents=True)
+                (root / ".goat/state").mkdir(parents=True)
+                (root / "deadman-token").write_text("tok-1234")
+                (root / "record/step.log").write_text("ok\n" + held)
+                (root / ".goat/state/run.json").write_text("{}")
+                cmd = ("set -euo pipefail\n"
+                       f'WORK="{root}"; RECORD="{root}/record"; HOME="{root}"\n'
+                       'on_laptop() { bash -c "$1"; }\n'
+                       f'cp "{root}/deadman-token" "{root}/.vm-deadman-token"\n'
+                       + line.strip() + '\necho "dmhits=$dmhits"\n')
+                p = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, f"{name}: {p.stderr}")
+                self.assertEqual(p.stdout.strip(), "dmhits=0" if name == "clean" else "dmhits=1", name)
+
     def test_the_declared_watcher_reads_as_off_site_to_the_gate(self):
         # generate-values' own placement reading, on the files the harness writes: the
         # obs machine's receiver is a watcher of another site, so deadman-receiver-is-

@@ -620,7 +620,9 @@ EOF
     [ -n "$STOPPED" ] || step obs-doctor-target "goatbuilder -v --offline doctor --target obs --site $JSITE --node $OBS --all --live" || STOPPED="doctor --target obs"
     # The dead-man token reached no log: neither the record nor the laptop's run state holds it.
     if [ -s "$WORK/deadman-token" ]; then
-      dmhits="$( { grep -rlF -f "$WORK/deadman-token" "$RECORD" 2>/dev/null; on_laptop "grep -rlF -f ~/.vm-deadman-token ~/.goat/state 2>/dev/null" 2>/dev/null; } | wc -l | tr -d ' ')"
+      # grep exits 1 when no file holds the token, the passing case; under pipefail and
+      # set -e that would end the run here, so each grep's no-match is taken as an answer.
+      dmhits="$( { grep -rlF -f "$WORK/deadman-token" "$RECORD" 2>/dev/null || true; on_laptop "grep -rlF -f ~/.vm-deadman-token ~/.goat/state 2>/dev/null || true" 2>/dev/null; } | wc -l | tr -d ' ')"
       python3 -c 'import json,sys; print(json.dumps({"step": "deadman-token-in-no-log", "ok": sys.argv[1] == "0", "files_holding_the_token": sys.argv[1]}))' "$dmhits" >> "$STEPS"
       if [ "$dmhits" = 0 ]; then echo "PASS deadman-token-in-no-log"; else echo "FAIL deadman-token-in-no-log: $dmhits file(s)"; FAILS=$((FAILS + 1)); [ -n "$STOPPED" ] || STOPPED="the dead-man token is in $dmhits file(s)"; fi
     fi
