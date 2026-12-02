@@ -995,7 +995,31 @@ fn declared_group_problem(repo: &Path, site: &str, class: &str, overlay: bool, s
     if !reached {
         return Some(format!("no rule of the rule intents of {site} declares {REACHED_BY} reaching {suffix} (action: accept, protocol: all with no port list or tcp with port 22, bidirectional: false, {REACHED_BY} a source and {suffix} a destination; a drop rule, a rule whose ports leave out 22, a bidirectional one and a qualified name such as HOST:{suffix}, another scope's group, are not counted), so no platform admin could reach a node in it"));
     }
+    if INFRA_REACHED_GROUPS.contains(&suffix) && !rules.iter().any(|x| infra_reaches_on_ssh(x, suffix)) {
+        return Some(format!("no rule of the rule intents of {site} lets INFRA reach {suffix} on tcp 22 (action: accept, protocol: all with no port list or tcp with port 22, INFRA a source and {suffix} a destination; a drop rule, a rule whose ports leave out 22 and a qualified name such as HOST:{suffix} are not counted), and the site's management hosts finish and tend a node in it over the mesh (ADR 1275 2d: the substrate rule infra → all gives that reach, and a site whose {suffix} rules narrow it is refused before a join is attempted)"));
+    }
     None
+}
+
+/// The declarable groups the site's INFRA tier must reach on tcp 22 (ADR 1275
+/// 2d): a goat-processors node (FUSION) keeps `reach: mesh`, finished and
+/// tended over the mesh by the substrate rule `infra → all`, so a site whose
+/// rule intents narrow that reach is refused at the run's first phase, before
+/// a join is attempted, rather than found out in phases 11 to 14.
+const INFRA_REACHED_GROUPS: &[&str] = &["FUSION"];
+
+/// Whether one rule of a site's rule intents lets the site's own INFRA group
+/// reach its own `to` group on tcp 22: `action: accept`, `protocol: all` with
+/// no port list or `protocol: tcp` with "22" listed, INFRA a source and `to` a
+/// destination. Either direction flag counts: a bidirectional rule gives INFRA
+/// the reach as well. A drop rule, a rule whose ports leave out SSH and a
+/// scope-qualified name do not count.
+fn infra_reaches_on_ssh(rule: &serde_yaml::Value, to: &str) -> bool {
+    let is = |k: &str, want: &str| rule.get(k).and_then(|v| v.as_str()) == Some(want);
+    let ssh = rule.get("ports").and_then(|v| v.as_sequence()).is_some_and(|v| v.iter().any(|x| x.as_str() == Some("22")));
+    let any_port = is("protocol", "all") && rule.get("ports").is_none();
+    let has = |k: &str, name: &str| rule.get(k).and_then(|v| v.as_sequence()).is_some_and(|v| v.iter().any(|x| x.as_str() == Some(name)));
+    is("action", "accept") && (any_port || (is("protocol", "tcp") && ssh)) && has("sources", "INFRA") && has("destinations", to)
 }
 
 /// Why the groups a type declares cannot be minted for a `class` node at
@@ -2498,9 +2522,26 @@ mod tests {
         matrix("{name: web, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"443\"], action: accept, bidirectional: false}");
         let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching FUSION"), "{}", ph[0].cmd);
-        matrix("{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}");
+        let admin = "{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}";
+        // The admin reaching it is not enough: INFRA must reach it on tcp 22
+        // too (ADR 1275 2d), so a site whose FUSION rules narrow that reach is
+        // refused before the node changes. A rule whose ports leave out SSH, a
+        // drop rule and another tier reaching it do not count.
+        for infra in ["", "\n    - {name: web, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"443\"], action: accept, bidirectional: false}", "\n    - {name: drop, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: drop, bidirectional: false}", "\n    - {name: dev, sources: [DEVELOPER], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}"] {
+            matrix(&format!("{admin}{infra}"));
+            let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+            assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class goat-processors declares the NetBird groups FUSION") && ph[0].cmd.contains("no rule of the rule intents of zagros lets INFRA reach FUSION on tcp 22"), "{infra}: {}", ph[0].cmd);
+            assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
+        }
+        // INFRA on any port, or on SSH (either direction flag: the rule gives
+        // INFRA the reach both ways or one), is the reach.
+        for infra in ["{name: infra-ssh, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}", "{name: infra-all, sources: [INFRA], destinations: [PLATFORM-ADMIN, FUSION], protocol: all, action: accept, bidirectional: true}"] {
+            matrix(&format!("{admin}\n    - {infra}"));
+            let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+            assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{infra}: {}", ph[0].cmd);
+            assert!(ph.iter().any(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")), "{infra}: enrols");
+        }
         let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
-        assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("goat-processors enrols");
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-FUSION\"]}'"), "{}", p10.cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");

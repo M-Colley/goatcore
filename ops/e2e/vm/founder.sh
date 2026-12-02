@@ -61,7 +61,7 @@
 # doctor --target simple-boundary the run reads that every feed reached the receiver.
 # With --then goat-processors the fourth VM is a goat-processors machine (gate J11)
 # that joins the joining site as the obs machine does: the harness grows the goatnet's
-# ACL with the type's NetBird group, FUSION, which PLATFORM-ADMIN reaches on SSH (ADR
+# ACL with the type's NetBird group, FUSION, which PLATFORM-ADMIN and INFRA reach on SSH (ADR
 # 1275 2d), declares the machine and lists the goat-processors-runner release
 # component for the goatnet, and the machine runs join-node --class goat-processors
 # phase by phase and doctor --target, then the row's acceptance: the conformance vectors
@@ -892,7 +892,7 @@ RECV
   # --then goat-processors (gate J11): a goat-processors machine joins the site once its
   # core has. Its type's NetBird group is FUSION (ADR 1275 2d), and join-node mints its
   # key only where the goatnet's taxonomy has FUSION and its rule intents let
-  # PLATFORM-ADMIN reach FUSION on SSH (GB-431). A goatlite declares neither, so the
+  # PLATFORM-ADMIN and INFRA reach FUSION on SSH (GB-431). A goatlite declares neither, so the
   # harness grows both as a person would, and standup phase 12 applies them again.
   # Then the machine is declared: the class at its site, its own group, the site facts
   # its plays read, and the runner's release component listed for the goatnet.
@@ -929,10 +929,22 @@ if not any("admin → fusion" in l for l in r[start:]):
         "        bidirectional: false",
         "",
     ]
+if not any("infra → fusion" in l for l in r[start:]):
+    r[at + 1:at + 1] = [
+        "      - name: \"infra → fusion (SSH, ADR 1275 2d)\"",
+        "        description: \"The site's management hosts reach a goat-processors machine on SSH, as infra → all reaches every peer.\"",
+        "        sources: [INFRA]",
+        "        destinations: [FUSION]",
+        "        protocol: tcp",
+        "        port_set: shell",
+        "        action: accept",
+        "        bidirectional: false",
+        "",
+    ]
 open(intents, "w").write("\n".join(r))
 PY
     [ -n "$STOPPED" ] || step founder-acl-fusion "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatnet's ACL with FUSION"
-    DECLS+=("the goatnet's ACL: the FUSION group in its taxonomy and PLATFORM-ADMIN reaching FUSION on tcp 22, not bidirectional (ADR 1275 2d), regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
+    DECLS+=("the goatnet's ACL: the FUSION group in its taxonomy and PLATFORM-ADMIN and INFRA reaching FUSION on tcp 22, not bidirectional (ADR 1275 2d), regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $JSITE, role: joiner, joins: $NET, classes: {$CLASS: {}\)}}\$/\1, goat-processors: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $JSITE, role: joiner, joins: $NET, classes: {$CLASS: {}, goat-processors: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the goat-processors class at $JSITE"
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '    opt_in: \[goat-processors-runner\]' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/a\    opt_in: [goat-processors-runner]' ops/pins/lite-pins.yaml; } && grep -qx '    opt_in: \[goat-processors-runner\]' ops/pins/lite-pins.yaml" || STOPPED="listing goat-processors-runner for $NET"
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$GPG]\n$GP ansible_host=$OBS_ADDR ansible_user=ubuntu\n' >> inventory/mgmt-hosts.ini && mkdir -p group_vars/$GPG && cat > group_vars/$GPG/vars.yml" <<EOF || STOPPED="declaring the goat-processors machine"

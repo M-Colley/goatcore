@@ -3,7 +3,7 @@
 joining site (gate J11).
 
 join-node mints a goat-processors machine's key with its type's group, FUSION, only
-where the goatnet's taxonomy has FUSION and its rule intents let PLATFORM-ADMIN reach
+where the goatnet's taxonomy has FUSION and its rule intents let PLATFORM-ADMIN and INFRA reach
 FUSION on SSH (GB-431, ADR 1275 2d). A goatlite declares neither, so the harness grows
 both. The growth is run here against the taxonomy and intents the goatlite render
 writes, and each declaration edit against the line the harness writes."""
@@ -38,7 +38,7 @@ class ThenGoatProcessors(unittest.TestCase):
         start = b.index("<<'PY'")
         return b[b.index("\n", start) + 1:b.index("\nPY\n", start)]
 
-    def test_the_acl_growth_adds_fusion_reached_by_the_administrator_on_ssh(self):
+    def test_the_acl_growth_adds_fusion_reached_by_the_administrator_and_infra_on_ssh(self):
         m = render()
         facts = {"name": "zagros", "upper": "ZAGROS"}
         with tempfile.TemporaryDirectory() as d:
@@ -58,10 +58,10 @@ class ThenGoatProcessors(unittest.TestCase):
             self.assertEqual([g["suffix"] for g in groups].count("FUSION"), 1, "added once, on a second run too")
             rules = yaml.safe_load(intents.read_text())["netbird_acl_matrix"]["zagros"]["rules"]
             fusion = [r for r in rules if "FUSION" in r.get("destinations", [])]
-            self.assertEqual(len(fusion), 1, rules)
-            r = fusion[0]
-            self.assertEqual((r["sources"], r["protocol"], r["port_set"], r["action"], r["bidirectional"]),
-                             (["PLATFORM-ADMIN"], "tcp", "shell", "accept", False))
+            # The administrator and the site's management hosts (INFRA) each reach it on
+            # SSH, one way: join-node refuses a site that lacks either (GB-431, ADR 1275 2d).
+            self.assertEqual(sorted((r["sources"][0], len(r["sources"]), r["protocol"], r["port_set"], r["action"], r["bidirectional"]) for r in fusion),
+                             [("INFRA", 1, "tcp", "shell", "accept", False), ("PLATFORM-ADMIN", 1, "tcp", "shell", "accept", False)], rules)
             # The generator refuses a literal `ports:` line in the intents, and renders
             # the named set: tcp 22 alone.
             g = subprocess.run(["python3", str(ROOT / "ops/warrant/generate.py"), "--policy-dir", d, "--stdout"],
@@ -69,7 +69,7 @@ class ThenGoatProcessors(unittest.TestCase):
             self.assertEqual(g.returncode, 0, g.stderr)
             out = yaml.safe_load(g.stdout)["netbird_acl_matrix"]["zagros"]["rules"]
             gen = [x for x in out if "FUSION" in x.get("destinations", [])]
-            self.assertEqual([(x["protocol"], x["ports"]) for x in gen], [("tcp", ["22"])])
+            self.assertEqual([(x["protocol"], x["ports"]) for x in gen], [("tcp", ["22"])] * 2)
 
     def test_the_class_is_declared_at_the_joining_site_before_the_first_join(self):
         b = self.block()

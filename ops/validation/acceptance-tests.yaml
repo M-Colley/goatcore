@@ -1143,6 +1143,30 @@ tests:
       mesh address only), or does not answer at all, so the one page that shows
       every boundary is dark.
 
+  # ---- the goat-processors machine (ADR 1275 2d, gate J11) ----
+  # A machine of the goat-processors type (ops/goatbuilder/targets/goat-processors.yaml)
+  # sits in the site's FUSION group and keeps `reach: mesh`: the site's management
+  # hosts finish and tend it over the mesh, which the substrate rule infra → all
+  # allows on tcp 22. This row asks the applied ACL, from the site's first
+  # management machine (an INFRA peer), for the machine's SSH banner at its mesh
+  # address. A site with none in its inventory reads N/A; a machine with no mesh
+  # line in the mesh inventory leaves the row UNKNOWN.
+  - id: goat-processors-reached-by-infra-on-ssh
+    aspect: processing/goat-processors
+    probe: cmd-assert
+    applies_when: has_goat_processors
+    params:
+      host: "{{ orin_a }}"
+      cmd: "timeout 10 bash -c 'exec 3<>/dev/tcp/{{ goat_processors_mesh_ip }}/22 && head -c 4 <&3'"
+      expect: "SSH-"
+      timeout: 60
+    requires: [netbird-mgmt]
+    caught_would_have: >-
+      A site whose FUSION rules narrow what INFRA reaches, so the management
+      hosts can no longer reach the machine on SSH: join-node refuses such a
+      site before a join (GB-431), and this row catches the applied ACL drifting
+      from that declaration after one.
+
   # ---- the goat CLI legs: the goatnet as its operators see it ----
   # The rows above probe each component from outside. These run the operator's
   # own CLI against the finished goatnet, so the assay proves what a person who

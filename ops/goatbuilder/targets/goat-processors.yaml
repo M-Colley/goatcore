@@ -18,7 +18,8 @@ type: goat-processors
 families: [host-class]
 # Its NetBird group (ADR 1275 2d): FUSION, the gear class of a box that
 # publishes derived data. join-node finishes it over the mesh in phases 11 to
-# 14, so the site's rule intents must let PLATFORM-ADMIN reach FUSION on SSH.
+# 14, so the site's rule intents must let PLATFORM-ADMIN and INFRA reach FUSION
+# on SSH (GB-431 otherwise, at the run's first phase).
 mesh_groups: [FUSION]
 phases:
   - label: "goat-processors (the runner at its pinned release, by its deploy contract, ending in its acceptance replay)"

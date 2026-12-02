@@ -17,6 +17,7 @@ Usage:  ops/validation/generate-values.py <env>            # writes ops/validati
         ops/validation/generate-values.py <env> --stdout   # print, write nothing
         ops/validation/generate-values.py --self-test
 """
+import ipaddress
 import re
 import sys
 from pathlib import Path
@@ -48,6 +49,8 @@ SCALAR_KEYS = {
     "has_network_jump_node": "false",
     # A simple boundary (ADR 1253) has no site key: a machine in its group is one.
     "has_simple_boundary": "false",
+    # Nor does a goat-processors machine (ADR 1275 2d): its group's machine is one.
+    "has_goat_processors": "false",
     "intra_site_pair": "false",
     "rosenpass_enabled": "false",  # gates the PQ-negotiated acceptance row
     # Federation axis (ADR 1084). participates_in_spock = this node runs
@@ -399,6 +402,21 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         if sb:
             values["simple_boundary_host"] = sorted(sb.values())[0]
             values["has_simple_boundary"] = "true"
+        # goat_processors_mesh_ip: the goat-processors machine's mesh address (ADR
+        # 1275 2d, gate J11), from the mesh inventory phase 10 writes, for the row
+        # that asks whether INFRA reaches it on tcp 22. Only an IPv4 address is
+        # taken (it goes into the row's command); none leaves the row UNKNOWN.
+        gp_group = group[: -len("_hosts")] + "_goat_processors_hosts"
+        gp_mesh = _inventory_hosts(Path(inv_path).with_name(MESH_INV.name), gp_group)
+        if gp_mesh or _inventory_hosts(inv_path, gp_group):
+            values["has_goat_processors"] = "true"
+        for target in sorted(gp_mesh.values()):
+            addr = target.rsplit("@", 1)[-1]
+            try:
+                values["goat_processors_mesh_ip"] = str(ipaddress.IPv4Address(addr))
+                break
+            except ValueError:
+                continue
 
     # luks_tang_unlock — does any host at this site unlock its data volume via
     # Tang? Tang bindings are declared per host (host_vars
