@@ -47,7 +47,7 @@ jobs:
       # merge group has no base_ref, and its default checkout is the queue's
       # commit with the pull request's code, so it takes main by name.
       - name: check out the base branch (the check as merged)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.base_ref || 'main' }}
           sparse-checkout: .github/contributor-trust

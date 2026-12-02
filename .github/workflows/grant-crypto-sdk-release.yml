@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: The pusher holds the admin role
@@ -99,7 +99,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
       - name: git archive the spec, the vectors and the SDK; re-root to grant-crypto/
         id: stage
@@ -130,7 +130,7 @@ jobs:
           test -f verify/grant-crypto/envelope/testdata/vectors/vectors.json \
             || { echo "::error::the conformance vectors are missing from the tarball"; exit 1; }
           (cd verify/grant-crypto/sdk && cargo test --locked)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: grant-crypto-sdk-src
           path: dist/*
@@ -145,7 +145,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: git archive the docs site; re-root to docs/
         # Re-rooted so the goat-get role unpacks it into www/sdk/ and the pages
         # land at www/sdk/docs/ (get.<site>/sdk/docs/).
@@ -162,7 +162,7 @@ jobs:
           tar czf "dist/$out" -C docs-tree docs
           (cd dist && sha256sum "$out" > "$out.sha256")
           echo "- \`$out\` sha256 \`$(awk '{print $1}' "dist/$out.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: grant-crypto-sdk-docs
           path: dist/*
@@ -205,7 +205,7 @@ jobs:
         shell: bash
         working-directory: ops/grant-crypto/sdk
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
         with:
           targets: ${{ matrix.rust_target }}
@@ -266,7 +266,7 @@ jobs:
           if command -v sha256sum >/dev/null; then sum=$(sha256sum "$NAME.tar.gz" | awk '{print $1}'); else sum=$(shasum -a 256 "$NAME.tar.gz" | awk '{print $1}'); fi
           echo "$sum  $NAME.tar.gz" > "$NAME.tar.gz.sha256"
           echo "- \`$NAME.tar.gz\` sha256 \`$sum\`" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: grant-crypto-capi-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
@@ -286,7 +286,7 @@ jobs:
       # The provenance is also recorded in this repository's attestations.
       attestations: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
@@ -351,7 +351,7 @@ jobs:
             gh attestation verify "artifacts/$asset" --bundle "$OUT" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/grant-crypto-sdk-release.yml"
           done 3< SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: grant-crypto-sdk-checksums
           path: |
@@ -371,8 +371,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-assets
           merge-multiple: true
