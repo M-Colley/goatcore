@@ -6,6 +6,7 @@
 #   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|goat-processors]]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #   founder.sh ... --phase-11-self [--joiner-site NAME]
+#   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
 # DIR/laptop.qcow2 is `ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR`;
 # the image is ops/vm-image/build.sh's. Three VMs on one private segment, which is the
@@ -30,6 +31,13 @@
 # the harness declares it as a person adds one (has_obs_host, its [<site>_obs_hosts]
 # group, the core as its scrape target), and it runs join-node --class obs phase by
 # phase, then doctor --target obs.
+# With --class phone --node-image debian-13 (and --joiner-site) the node is a phone's
+# Linux VM, as gate row J2's CI tier: a Debian 13 cloud VM pinned by its SHA-512 stands
+# in for the Debian VM a phone's Terminal app runs, and a stand-in for the Android debug
+# bridge on the laptop carries SSH to it, so join-node runs --class phone --via usb.
+# Phase 2 (preparing that VM over the debug bridge) is not run: it is the phone's own,
+# measured on hardware in gate rows H7 and H8. The arm64 kernel facts are measured there
+# too; this tier proves the core joiner set converging on Debian.
 # With --then breakglass a fifth VM (10.88.0.5) is a break-glass machine (ADR 1114) that
 # joins the founder's site once the node has passed doctor: its second interface is an
 # out-of-band link with its own way out (198.51.100.0/24, a higher route metric), and
@@ -78,7 +86,7 @@
 # not; 2: usage or environment.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; THEN=""; SELF11=0; MODE=""
+WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
@@ -89,11 +97,13 @@ while [ $# -gt 0 ]; do
     --phase-11-self) SELF11=1; shift ;;
     --joiner-site) JSITE="$2"; shift 2 ;;
     --then) THEN="${2:-}"; shift 2 ;;
+    --class) CLASS="${2:-}"; shift 2 ;;
+    --node-image) NODE_IMAGE="${2:-}"; shift 2 ;;
     --avenue) AVENUE="${2:-}"; shift 2 ;;
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,66p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,78p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -134,6 +144,18 @@ if [ -n "$JSITE" ]; then
 else
   NODE_SITE="$NET"
 fi
+# --class phone --node-image debian-13: gate row J2's stand-in for a phone's Linux VM.
+case "$CLASS:$NODE_IMAGE" in
+  core:) ;;
+  phone:debian-13) [ -n "$JSITE" ] || die "--class phone needs --joiner-site: a phone converges as the first core machine of a joining site" ;;
+  *) die "--class takes core, or phone with --node-image debian-13 (the stand-in for a phone's Linux VM, gate row J2)" ;;
+esac
+# A phone's line carries no LAN address (group_vars/class_phone.yml): join-node reaches it
+# over the debug bridge until it has a mesh address.
+# and its machine class's values reach it through the [class_phone] section, as a person
+# declares a phone node (the config preflight refuses it otherwise, GB-301).
+NODE_AT="ansible_host=$NODE_ADDR "; CLASS_SECTION=""
+[ "$CLASS" != phone ] || { NODE_AT=""; CLASS_SECTION="\\n[class_phone]\\n$NODE\\n"; }
 # --then obs: an observability machine at the joining site, after its core.
 OBS_N=4; OBS_ADDR="10.88.0.$OBS_N"; OBS_MEM="${FOUNDER_OBS_MB:-3072}"; HOSTS="2 3"
 # --then breakglass: a break-glass machine at the founder's site, after the node.
@@ -156,6 +178,20 @@ export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/
 # shellcheck source=ops/e2e/vm/vm.sh
 . "$HERE/vm.sh"
 vm_image || die "the node's cloud image"
+# The phone's stand-in: Debian 13's cloud image, held to the SHA-512 Debian published for
+# this build (cloud.debian.org), as the phone's Terminal app runs Debian 13.
+NODE_BASE="$VM_IMAGE"; NODE_BASE_DIGEST="$VM_IMAGE_SHA256"
+if [ "$NODE_IMAGE" = debian-13 ]; then
+  DEB_BUILD=20261123-2671; DEB_FILE="debian-13-genericcloud-amd64-$DEB_BUILD.qcow2"
+  DEB_SHA512=76488ba3bea2349cc595fedad7748b8ba98d6b36da398eaf2bbbae3db896ba1017d4ff41cd277926784cef2c1c11145a0d600f9b4afde9b8f174d698db0cda03
+  NODE_BASE="$VM_IMAGES/debian-13/$DEB_FILE"; mkdir -p "$VM_IMAGES/debian-13"
+  if [ "$( [ -f "$NODE_BASE" ] && sha512sum "$NODE_BASE" | cut -d' ' -f1)" != "$DEB_SHA512" ]; then
+    curl -fsSL --retry 3 -o "$NODE_BASE.$$.partial" "https://cloud.debian.org/images/cloud/trixie/$DEB_BUILD/$DEB_FILE" || die "cannot fetch $DEB_FILE"
+    [ "$(sha512sum "$NODE_BASE.$$.partial" | cut -d' ' -f1)" = "$DEB_SHA512" ] || die "$DEB_FILE is not the build its SHA-512 names"
+    mv "$NODE_BASE.$$.partial" "$NODE_BASE"
+  fi
+  NODE_BASE_DIGEST="sha512:$DEB_SHA512"
+fi
 SSH_O=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=30)
 on_laptop() { ssh "${SSH_O[@]}" -i "$WORK/laptop-key" -p "$PORT" lab@127.0.0.1 "$@"; }
 PIDS=()
@@ -202,7 +238,7 @@ boot() { # boot <name> <disk> <n> <memory> <cpus> <the way out, or nothing>
 }
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"
-qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/node.qcow2" 30G
+qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
 seed box ubuntu 2; seed node ubuntu "$NODE_N"
 if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
@@ -377,7 +413,7 @@ EOF
     DECLS+=("goatbuilder.yaml names both sites")
     # Its line, in the management group (Spock finds peers there), with the facts a
     # management host's line carries. No mesh line: phase 12 writes it.
-    on_laptop "cd ~/goatcore && sed -i '/^\[mgmt_hosts:children\]/a $JG' ops/ansible/inventory/mgmt-hosts.ini && printf '\n[$JG]\n$NODE ansible_host=$NODE_ADDR ansible_user=ubuntu site_name=$JSITE-a router_role=A signal_uri=netbird.$zone:443\n' >> ops/ansible/inventory/mgmt-hosts.ini"
+    on_laptop "cd ~/goatcore && sed -i '/^\[mgmt_hosts:children\]/a $JG' ops/ansible/inventory/mgmt-hosts.ini && printf '\n[$JG]\n$NODE ${NODE_AT}ansible_user=ubuntu site_name=$JSITE-a router_role=A signal_uri=netbird.$zone:443\n${CLASS_SECTION}' >> ops/ansible/inventory/mgmt-hosts.ini"
     DECLS+=("the node's inventory line, its group a child of [mgmt_hosts]")
     # The site's group_vars: the founder's, with what a joining site says differently.
     # join-node reads a site's facts from the top level of its vars.yml.
@@ -539,8 +575,28 @@ SQL
   # join-node reads the founder's owner from the environment, where standup reads
   # goatlite.yaml's admin: a person declares it.
   LAST=12; [ "$ANSWER11" = 0 ] || LAST=15
+  REACH="--address $NODE_ADDR"
+  if [ "$CLASS" = phone ] && [ -z "$STOPPED" ]; then
+    # LAB STAND-IN for the phone's USB debug bridge: an adb on the laptop that answers
+    # what ops/scripts/phone-node-ssh.sh asks (the device, the VM's address on the
+    # phone's VM link, and a connection to its port 22) with the stand-in VM's.
+    on_laptop "sudo tee /usr/local/bin/adb >/dev/null && sudo chmod 755 /usr/local/bin/adb" <<EOF || STOPPED="the debug bridge stand-in"
+#!/bin/sh
+# LAB STAND-IN (ops/e2e/vm/founder.sh --class phone): the phone's debug bridge.
+case "\$*" in
+  get-state) echo device ;;
+  "shell -n ip neigh show dev avf_tap_fixed") echo "$NODE_ADDR dev avf_tap_fixed lladdr $(mac "$NODE_N" 2) REACHABLE" ;;
+  "shell nc $NODE_ADDR 22") exec nc $NODE_ADDR 22 ;;
+  *) echo "adb stand-in: not answered: \$*" >&2; exit 1 ;;
+esac
+EOF
+    STAND_INS+=("the phone: a Debian 13 cloud VM ($DEB_FILE, sha512 ${DEB_SHA512:0:16}...) for its Linux VM, and /usr/local/bin/adb on the laptop for its USB debug bridge, answering get-state, the VM's address and a connection to its port 22 with the VM's")
+    NOT_RUN+=("join-node phase 2: preparing the phone's Linux VM over the debug bridge (Debian's kernel with its boot settings, the integrity checks) is the phone's own; gate rows H7 and H8 measure it on hardware")
+    REACH="--via usb"
+  fi
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
-    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS --address $NODE_ADDR --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
+    [ "$CLASS:$n" != phone:2 ] || continue
+    step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS $REACH --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
   # --then obs: an observability machine joins the site once its core has, declared as a
@@ -758,7 +814,7 @@ if [ -z "$STOPPED" ] && [ "$ANSWER11" = 0 ]; then
   NOT_RUN+=("join-node phase 15: its rows read a whole site, and this one stops before standup phase 11")
 fi
 HARNESS="$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)"; git -C "$HERE" diff --quiet HEAD -- . 2>/dev/null || HARNESS="$HARNESS+changes"
-MODE="$MODE" AVENUE="$AVENUE" CLASS="$CLASS" NODE_SITE="$NODE_SITE" ANSWER11="$ANSWER11" SELF11="$SELF11" HARNESS="$HARNESS" THEN="$THEN" python3 - "$RECORD" "$STOPPED" "$VM_IMAGE_SHA256" "$(sha256sum "$IMAGE" | cut -d' ' -f1)" "$(cat "$WORK/laptop-commit")" "$(printf '%s\n' ${STAND_INS[@]+"${STAND_INS[@]}"})" "$(printf '%s\n' ${DECLS[@]+"${DECLS[@]}"})" ${NOT_RUN[@]+"${NOT_RUN[@]}"} <<'PY'
+MODE="$MODE" AVENUE="$AVENUE" CLASS="$CLASS" NODE_SITE="$NODE_SITE" ANSWER11="$ANSWER11" SELF11="$SELF11" HARNESS="$HARNESS" THEN="$THEN" python3 - "$RECORD" "$STOPPED" "$NODE_BASE_DIGEST" "$(sha256sum "$IMAGE" | cut -d' ' -f1)" "$(cat "$WORK/laptop-commit")" "$(printf '%s\n' ${STAND_INS[@]+"${STAND_INS[@]}"})" "$(printf '%s\n' ${DECLS[@]+"${DECLS[@]}"})" ${NOT_RUN[@]+"${NOT_RUN[@]}"} <<'PY'
 import json, os, sys
 rec, stopped, node, box, commit, stand, decls = sys.argv[1:8]
 steps = [json.loads(l) for l in open(os.path.join(rec, "steps.jsonl"))]
