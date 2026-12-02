@@ -554,6 +554,43 @@ mod tests {
         assert_eq!(verify_component(b"other\n", FEEDS, Format::Sigstore, &FEEDS_C, &root).unwrap_err().check, "signature");
     }
 
+    // open-billie 0.3.0 (gate J17), signed by its release workflow: one SHA256SUMS for
+    // the platform's .deb and the kid bundles, as both public rows pin it.
+    const BILLIE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/open-billie-v0.3.0/SHA256SUMS");
+    const BILLIE: &str = include_str!("../../tests/fixtures/signature/open-billie-v0.3.0/SHA256SUMS.sigstore.json");
+    const BILLIE_C: Component = Component {
+        repo: "USAREUR-AF/open-billie",
+        tag: "v0.3.0",
+        signer: "https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml",
+    };
+
+    #[test]
+    fn item_9_open_billie_published_bundle_is_accepted_at_both_public_rows_pin() {
+        let root = TrustRoot::parse(super::super::EMBEDDED_ROOT, "embedded").unwrap();
+        let v = verify_component(BILLIE_SUMS, BILLIE, Format::Sigstore, &BILLIE_C, &root).unwrap();
+        assert_eq!(v.identity, format!("{}@refs/tags/v0.3.0", BILLIE_C.signer));
+        // The fixture is the file both rows pin, and each row's files are lines of it.
+        let pins: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../../ops/pins/fleet-pins.yaml")).unwrap();
+        let sums = String::from_utf8_lossy(BILLIE_SUMS);
+        for name in ["billie-platform", "billie-kid-weather-station-bite"] {
+            let row = &pins["components"][name];
+            assert_eq!(row["fleet"].as_str().unwrap(), format!("USAREUR-AF/open-billie@v0.3.0@sha256:{}", hex(&Sha256::digest(BILLIE_SUMS))), "{name}");
+            assert_eq!(row["release"]["bundle"].as_str(), Some("sigstore"), "{name}");
+            assert_eq!(row["release"]["signer"].as_str(), Some(BILLIE_C.signer), "{name}");
+            assert_eq!(row["opt_in"].as_bool(), Some(true), "{name}: no goatnet runs it unless it opts in");
+            for arch in ["amd64", "arm64"] {
+                let file = row["release"]["files"][arch].as_str().unwrap();
+                assert!(sums.lines().any(|l| l.split_whitespace().nth(1) == Some(file)), "{name} {arch}: {file} is not a line of the signed SHA256SUMS");
+            }
+        }
+        // Another tag, another workflow of the repository, or other bytes are refused.
+        assert_eq!(verify_component(BILLIE_SUMS, BILLIE, Format::Sigstore, &Component { tag: "v0.2.1", ..BILLIE_C }, &root).unwrap_err().check, "identity");
+        let other = Component { signer: "https://github.com/USAREUR-AF/open-billie/.github/workflows/ci.yml", ..BILLIE_C };
+        assert_eq!(verify_component(BILLIE_SUMS, BILLIE, Format::Sigstore, &other, &root).unwrap_err().check, "identity");
+        assert_eq!(verify_component(b"other\n", BILLIE, Format::Sigstore, &BILLIE_C, &root).unwrap_err().check, "signature");
+    }
+
     #[test]
     fn item_9_a_bundle_for_another_file_tag_or_signer_is_refused() {
         assert_eq!(real(b"other\n", REAL, "runner-v0.8.0").unwrap_err().check, "signature");

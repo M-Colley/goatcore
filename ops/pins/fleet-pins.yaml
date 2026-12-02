@@ -523,6 +523,41 @@ components:
       bundle: sigstore
       files: {amd64: goat-feeds-0.5.0-linux-amd64, arm64: goat-feeds-0.5.0-linux-arm64}
       signer: https://github.com/USAREUR-AF/goatstuff/.github/workflows/goat-feeds-release.yml
+  # The Billie node's sensor platform and its kids (gate J17; docs/design/
+  # goatbuilder-build-targets.md section 3.4), from open-billie's v0.3.0 release: one
+  # SHA256SUMS, keyless-signed by its release.yml at the tag (Sigstore bundle v0.3),
+  # lists the platform's .deb and the kid bundles, so both rows carry one pin and one
+  # verification. A kid is pinned only as a file of a signed release: an unsigned kid
+  # bundle has no row. Opt-in: only a goatnet whose row lists them under `opt_in:`
+  # runs them. The file names carry the versions, so a newer release moves the pin and
+  # the names together.
+  billie-platform:
+    opt_in: true
+    owns_state: true             # the node's identity and fabric credentials stay on a rollback
+    rollback: pin-revert
+    var: billie_platform_release
+    artifact_type: release
+    fleet: "USAREUR-AF/open-billie@v0.3.0@sha256:4fd47e3eceb575abea7c5cad2359bd56e56a630060d718ae0b04417fe703ac23"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: billie-platform_0.3.0-5d88a39_amd64.deb, arm64: billie-platform_0.3.0-5d88a39_arm64.deb}
+      signer: https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml
+  # open-billie's synthetic example kid: weather-station messages decoded by a first-bite
+  # dictionary, one UDP listener. A kid is stateless (open-billie keeps the previous
+  # version for its own rollback).
+  billie-kid-weather-station-bite:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: billie_kid_weather_station_bite_release
+    artifact_type: release
+    fleet: "USAREUR-AF/open-billie@v0.3.0@sha256:4fd47e3eceb575abea7c5cad2359bd56e56a630060d718ae0b04417fe703ac23"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: billie-kid-weather-station-bite_0.1.0_amd64.tar.gz, arm64: billie-kid-weather-station-bite_0.1.0_arm64.tar.gz}
+      signer: https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml
   # The mesh front of a cloud compliance dashboard (compliance-proxy-deploy.yml).
   # Its play turns the proxy on for every host it runs on and needs the cloud
   # function it fronts to exist first, so it runs only on a goatnet that lists
