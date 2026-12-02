@@ -481,7 +481,7 @@ issued to two subjects.
 | `kratos-c5-bulk-backfill-hub-only` | K7, K8, K13 | Runs at the hub only |
 | `kratos-x6-group-remove-at-a-edit-at-b` | C43, K6 | Group stays removed |
 | `kratos-x11-session-revoke-reaches-b` | C47 | No session at B |
-| `kratos-x13-recovery-link-other-site` | C42, K3, K10 | Link names A's host; redeems at A |
+| `kratos-x13-recovery-link-other-site` | C42, K3, K10 | A recovery link and a recovery code minted at A are refused by B's Kratos while cut off and after heal (no such flow at B), and redeemed at A. Not checked: the link naming A's host, and the mail queue (rule X13's other half, not built) |
 | `hydra-c5-client-declared-state` | K15 | `hydra_client` equal at both sites |
 | `hydra-x11-consent-revoke-reaches-b` | K14 | No consent or token for the subject at B |
 
@@ -533,14 +533,14 @@ and, for a one-site-only path, when its refusal scenario passes.
 | N19 | X15 | every site, by the X15 rule | `netbird-x15-enrol-both-sides-serial`: designed (pending) | not measured | n/a |
 | K1 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K2 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
-| K3 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
+| K3 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: built | not measured | built: B's Kratos refuses the link and the code A minted, in the same scenario (the recovery flow and its token or code are in no repset) |
 | K4 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | `kratos-c3-deactivate-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K5 | 3 | every site | `kratos-c3-delete-at-a-edit-at-b`: built | `kratos-c3-delete-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K6 | X6 | every site, by the X6 rule | `kratos-x6-group-remove-at-a-edit-at-b`: designed (pending) | not measured | n/a |
 | K7 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
 | K8 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |
 | K9 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
-| K10 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: designed (pending) | not measured | not built |
+| K10 | X13 | one site only: the issuing site (X13) | `kratos-x13-recovery-link-other-site`: built | not measured | built: B's Kratos refuses the link and the code A minted, in the same scenario (the recovery flow and its token or code are in no repset) |
 | K11 | 3 | every site | `kratos-c3-deactivate-at-a-edit-at-b`: built | `kratos-c3-deactivate-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | K12 | 2 | one site only: the record's owner | `kratos-c2-trait-edit-owner-only`: designed (pending) | not measured | not built |
 | K13 | 5 | one site only: the hub | `kratos-c5-bulk-backfill-hub-only`: built | `kratos-c5-bulk-backfill-hub-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | not built |

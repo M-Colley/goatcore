@@ -56,5 +56,4 @@ kratos-c2-trait-edit-owner-only	the console's refusal of a non-owner edit (ADR 1
 kratos-c2-reset-2fa-owner-only	the console's refusal of a non-owner reset (ADR 1205 D6) builds on PR #2076, program step 4
 kratos-x6-group-remove-at-a-edit-at-b	ledger kind kratos.identity.group and its guard not built (inventory X6, ADR 1193 extension)
 kratos-x11-session-revoke-reaches-b	ledger kind kratos.sessions not built (inventory X11); console C47 is in PR #2076
-kratos-x13-recovery-link-other-site	issuing-site host in the recovery link and the outbound mail queue not built (inventory X13, program step 7)
 hydra-x11-consent-revoke-reaches-b	ledger kind hydra.consent not built (inventory X11)

@@ -188,7 +188,7 @@ identity:
     - { id: default, url: "file:///etc/config/identity-schema.json" }
 selfservice:
   default_browser_return_url: "http://127.0.0.1:4433/"
-  methods: { password: { enabled: true } }
+  methods: { password: { enabled: true }, link: { enabled: true } }
   flows:
     settings:     { ui_url: "http://127.0.0.1:4433/settings" }
     login:        { ui_url: "http://127.0.0.1:4433/login" }
