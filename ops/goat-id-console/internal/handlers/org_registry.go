@@ -46,6 +46,8 @@ func orgStoreError(w http.ResponseWriter, err error) {
 		onboardError(w, http.StatusNotFound, "org_not_found", err.Error())
 	case errors.Is(err, orgstore.ErrConflict):
 		onboardError(w, http.StatusConflict, "org_conflict", err.Error())
+	case errors.Is(err, orgstore.ErrNotOwnerSite):
+		onboardError(w, http.StatusConflict, codeNotOwner, err.Error())
 	case errors.Is(err, orgstore.ErrCycle):
 		onboardError(w, http.StatusConflict, "org_cycle", err.Error())
 	case errors.Is(err, orgstore.ErrValidation):

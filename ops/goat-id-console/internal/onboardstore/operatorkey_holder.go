@@ -147,6 +147,20 @@ func (s *Store) CollectOperatorKeyAs(ctx context.Context, id, handle, holderIden
 	if !strings.EqualFold(row.Handle, strings.TrimSpace(handle)) {
 		return "", ErrNotFound
 	}
+	// With a site configured only the owner site hands the key over
+	// (owner.go): the row and its secret replicate, so another site could
+	// otherwise deliver the same secret again and bind its holder in its own
+	// copy. Checked after the requester binding, so a caller who is not the
+	// requester learns nothing about the row. The row is locked above.
+	if !s.site.SingleSite() {
+		var owner string
+		if err := tx.GetContext(ctx, &owner, `SELECT owner_site FROM operator_keys WHERE id = $1`, id); err != nil {
+			return "", fmt.Errorf("collect operator key: read owner: %w", err)
+		}
+		if !s.owns(owner) {
+			return "", ErrNotOwnerSite
+		}
+	}
 	if row.Status != OperatorKeyActive {
 		return "", fmt.Errorf("%w: %s", ErrOperatorKeyWrongState, row.Status)
 	}

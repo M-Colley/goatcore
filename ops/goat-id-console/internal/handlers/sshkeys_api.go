@@ -173,6 +173,10 @@ func (s *Server) sshKeyDecision(w http.ResponseWriter, r *http.Request, action s
 	case errors.Is(err, onboardstore.ErrNotFound):
 		onboardError(w, http.StatusNotFound, "not_found", "ssh key not found")
 		return
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		onboardError(w, http.StatusConflict, codeNotOwner,
+			"another site owns this key ("+ownerLabel(before.OwnerSite)+"); "+action+" it there")
+		return
 	case errors.Is(err, onboardstore.ErrSSHKeyWrongState):
 		// 409: the request is well-formed, the STATE refuses it. Naming the
 		// current state saves the caller a second round-trip to find out why.

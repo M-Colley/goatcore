@@ -31,14 +31,17 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/nation"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgstore"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
 
 //go:embed schema.sql
 var schemaSQL string
 
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
-// tables and columns unchanged.
-var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}}
+// tables and columns unchanged. Version 2 adds orgs.owner_site (owner.go) and
+// is applied only by a store opened with a site (WithSite): a single-site
+// console stays at version 1, which is the schema cmd/store-migrate copies.
+var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}}
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
 // comes after every table it references). cmd/store-migrate copies them in
@@ -78,10 +81,13 @@ var (
 
 // Sentinel errors handlers translate to HTTP verdicts.
 var (
-	ErrNotFound   = errors.New("org not found")
-	ErrConflict   = errors.New("conflict")
-	ErrCycle      = errors.New("parent edge would create a cycle")
-	ErrValidation = errors.New("validation")
+	ErrNotFound = errors.New("org not found")
+	ErrConflict = errors.New("conflict")
+	// ErrNotOwnerSite: an edit of an org's facts at a site that does not own
+	// the org (owner.go).
+	ErrNotOwnerSite = errors.New("another site owns this org")
+	ErrCycle        = errors.New("parent edge would create a cycle")
+	ErrValidation   = errors.New("validation")
 )
 
 // Org is one registry row.
@@ -110,6 +116,10 @@ type Org struct {
 	Status      string `db:"status" json:"status"`
 	CreatedBy   string `db:"created_by" json:"created_by,omitempty"`
 	CreatedAt   int64  `db:"created_at" json:"created_at"`
+	// OwnerSite is the Spock node name of the site that owns this org's facts:
+	// the site that registered it, or the hub after the backfill (owner.go).
+	// Empty on a single-site console.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 }
 
 // OrgView is an Org joined with its current parent and aliases — the list /
@@ -137,11 +147,28 @@ type Store struct {
 	// Now is the clock; overridable in tests so effective-dating is
 	// assertable without sleeping.
 	Now func() time.Time
+	// site is this console's site and the goatnet's hub; the zero value is
+	// single-site (owner.go).
+	site siteid.Identity
+}
+
+// Option configures Open.
+type Option func(*Store)
+
+// WithSite opens the registry as one site of a goatnet: a new org is owned by
+// that site, and an org's facts are edited only at its owner site (owner.go).
+// A single-site identity changes nothing.
+func WithSite(site siteid.Identity) Option {
+	return func(s *Store) { s.site = site }
 }
 
 // Open connects to the Postgres database at dsn and applies any migration not
 // yet recorded, then the idempotent data backfills. Safe to call repeatedly.
-func Open(dsn string) (*Store, error) {
+func Open(dsn string, opts ...Option) (*Store, error) {
+	st := &Store{Now: time.Now}
+	for _, o := range opts {
+		o(st)
+	}
 	ctx := context.Background()
 	db, err := pgstore.Open(ctx, dsn)
 	if err != nil {
@@ -153,9 +180,28 @@ func Open(dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("org registry: %w", err)
 	}
-	if err := pgstore.Migrate(ctx, db, Migrations); err != nil {
+	before, err := pgstore.SchemaVersion(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("read schema version: %w", err)
+	}
+	migrations := Migrations[:1]
+	if !st.site.SingleSite() {
+		migrations = Migrations
+	}
+	if err := pgstore.Migrate(ctx, db, migrations); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	logOwnerSiteMigration(before, st.site)
+	// Version 2 carries owner_site on orgs. A console with no site on a
+	// registry whose orgs replicate would edit every site's orgs, so it does
+	// not start (owner.go).
+	if st.site.SingleSite() {
+		if err := pgstore.RefuseSiteLessOnReplicated(ctx, db, 2, "orgs", "org registry"); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	if err := pgstore.RequireTables(ctx, db, Tables...); err != nil {
 		_ = db.Close()
@@ -182,7 +228,8 @@ func Open(dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, Now: time.Now}, nil
+	st.db = db
+	return st, nil
 }
 
 // backfillNationAlpha3 folds every stored alpha-2 nation onto its alpha-3 form.
@@ -361,9 +408,17 @@ func (s *Store) CreateOrg(o Org) (Org, error) {
 		return Org{}, fmt.Errorf("%w: %q is an alias of an existing org", ErrConflict, o.ID)
 	}
 	o.CreatedAt = s.Now().Unix()
-	_, err := s.db.ExecContext(context.Background(), `INSERT INTO orgs (id, display_name, kind, composition, sector, gov_branch, nation, echelon_hint, provenance, status, created_by, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		o.ID, o.DisplayName, o.Kind, o.Composition, o.Sector, o.GovBranch, o.Nation, o.EchelonHint, o.Provenance, o.Status, o.CreatedBy, o.CreatedAt)
+	// With a site configured the new org is owned by this site (owner.go).
+	args := []any{o.ID, o.DisplayName, o.Kind, o.Composition, o.Sector, o.GovBranch, o.Nation, o.EchelonHint, o.Provenance, o.Status, o.CreatedBy, o.CreatedAt}
+	ownerCol, ownerVal := "", ""
+	if !s.site.SingleSite() {
+		args = append(args, s.site.Site)
+		ownerCol, ownerVal = ", owner_site", fmt.Sprintf(", $%d", len(args))
+		o.OwnerSite = s.site.Site
+	}
+	_, err := s.db.ExecContext(context.Background(), `INSERT INTO orgs (id, display_name, kind, composition, sector, gov_branch, nation, echelon_hint, provenance, status, created_by, created_at`+ownerCol+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12`+ownerVal+`)`,
+		args...)
 	if err != nil {
 		if pgstore.IsUniqueViolation(err) {
 			// Org ids are ONE flat namespace per goatnet, so a Polish CIS and a
@@ -682,7 +737,14 @@ func (s *Store) UpdateOrg(name string, u OrgUpdate) (OrgView, error) {
 	}
 	args = append(args, id)
 	q := `UPDATE orgs SET ` + strings.Join(sets, ", ") + fmt.Sprintf(` WHERE id = $%d`, len(args))
-	if _, err := s.db.ExecContext(context.Background(), q, args...); err != nil {
+	// With a site configured only the owner site edits an org's facts
+	// (owner.go); any other site gets ErrNotOwnerSite.
+	owned, args := s.ownerFilter(args)
+	res, err := s.db.ExecContext(context.Background(), q+owned, args...)
+	if err != nil {
+		return OrgView{}, err
+	}
+	if err := s.ownedWriteLanded(id, res); err != nil {
 		return OrgView{}, err
 	}
 	return s.GetOrg(id)

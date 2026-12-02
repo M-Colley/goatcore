@@ -57,7 +57,11 @@ type SSHKey struct {
 	// revoke and resubmit.
 	SkipReason     string `db:"skip_reason"      json:"skip_reason,omitempty"`
 	SkipReportedBy string `db:"skip_reported_by" json:"skip_reported_by,omitempty"`
-	SkipReportedAt int64  `db:"skip_reported_at" json:"skip_reported_at,omitempty"`
+	// OwnerSite is the Spock node name of the site that owns this key's
+	// approve and reject decisions (owner.go). Empty on a single-site console.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
+
+	SkipReportedAt int64 `db:"skip_reported_at" json:"skip_reported_at,omitempty"`
 }
 
 // AuthorizedKeysLine renders the key as it belongs in authorized_keys.
@@ -238,12 +242,14 @@ func (s *Store) SubmitSSHKey(ctx context.Context, k *SSHKey, ttlDays int) (*SSHK
 		return nil, gerr
 	}
 
+	// With a site configured the new row is owned by this site (owner.go).
+	col, ph, args := s.ownerInsert([]any{k.ID, k.CreatedAt, k.Handle, k.Email, k.Env, k.KeyType, k.KeyBody, k.Comment,
+		k.Fingerprint, k.Status, k.ExpiresAt, k.Note})
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO ssh_keys (id, created_at, handle, email, env, key_type, key_body, comment,
-		                       fingerprint, status, expires_at, note)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		k.ID, k.CreatedAt, k.Handle, k.Email, k.Env, k.KeyType, k.KeyBody, k.Comment,
-		k.Fingerprint, k.Status, k.ExpiresAt, k.Note)
+		                       fingerprint, status, expires_at, note`+col+`)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12`+ph+`)`,
+		args...)
 	if err != nil {
 		return nil, fmt.Errorf("insert ssh key: %w", err)
 	}
@@ -295,11 +301,19 @@ func (s *Store) ListSSHKeys(ctx context.Context, status string) ([]SSHKey, error
 
 // setSSHKeyState is the one guarded transition helper: it moves a row only from
 // an expected state, so no caller can skip the gate by ordering calls cleverly.
-func (s *Store) setSSHKeyState(ctx context.Context, id, from, to, actor string) error {
+//
+// ownerOnly marks a decision (approve, reject): with a site configured only
+// the owner site makes it (owner.go) and any other site gets ErrNotOwnerSite.
+// An installer's report passes false and is accepted at every site.
+func (s *Store) setSSHKeyState(ctx context.Context, id, from, to, actor string, ownerOnly bool) error {
+	owned, args := "", []any{to, actor, time.Now().Unix(), id, from}
+	if ownerOnly {
+		owned, args = s.ownerFilter("owner_site", args)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE ssh_keys SET status = $1, decided_by = $2, decided_at = $3
-		 WHERE id = $4 AND status = $5`,
-		to, actor, time.Now().Unix(), id, from)
+		 WHERE id = $4 AND status = $5`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("ssh key %s -> %s: %w", from, to, err)
 	}
@@ -310,8 +324,12 @@ func (s *Store) setSSHKeyState(ctx context.Context, id, from, to, actor string) 
 	if n == 1 {
 		return nil
 	}
-	if _, gerr := s.SSHKeyByID(ctx, id); gerr != nil {
+	k, gerr := s.SSHKeyByID(ctx, id)
+	if gerr != nil {
 		return gerr
+	}
+	if ownerOnly && k.Status == from && !s.owns(k.OwnerSite) {
+		return ErrNotOwnerSite
 	}
 	return ErrSSHKeyWrongState
 }
@@ -319,12 +337,12 @@ func (s *Store) setSSHKeyState(ctx context.Context, id, from, to, actor string) 
 // ApproveSSHKey is THE GATE: submitted -> approved. Only an approved key is
 // ever handed to the installer.
 func (s *Store) ApproveSSHKey(ctx context.Context, id, actor string) error {
-	return s.setSSHKeyState(ctx, id, SSHKeySubmitted, SSHKeyApproved, actor)
+	return s.setSSHKeyState(ctx, id, SSHKeySubmitted, SSHKeyApproved, actor, true)
 }
 
 // RejectSSHKey declines a submission: submitted -> rejected.
 func (s *Store) RejectSSHKey(ctx context.Context, id, actor string) error {
-	return s.setSSHKeyState(ctx, id, SSHKeySubmitted, SSHKeyRejected, actor)
+	return s.setSSHKeyState(ctx, id, SSHKeySubmitted, SSHKeyRejected, actor, true)
 }
 
 // MarkSSHKeyInstalled records that the installer actually placed the key:
@@ -332,7 +350,7 @@ func (s *Store) RejectSSHKey(ctx context.Context, id, actor string) error {
 // difference between "an admin said yes" and "it is on the hosts" — the same
 // sent-vs-used distinction the enrolled stage draws for mesh credentials.
 func (s *Store) MarkSSHKeyInstalled(ctx context.Context, id, actor string) error {
-	if err := s.setSSHKeyState(ctx, id, SSHKeyApproved, SSHKeyInstalled, actor); err != nil {
+	if err := s.setSSHKeyState(ctx, id, SSHKeyApproved, SSHKeyInstalled, actor, false); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx,

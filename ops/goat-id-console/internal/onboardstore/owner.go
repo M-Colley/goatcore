@@ -2,6 +2,7 @@ package onboardstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,6 +39,10 @@ import (
 //   - an action queued for a proposal is owned by the proposal's owner, at
 //     whichever site it was queued, so the site that mints for a person is the
 //     site that owns their record;
+//   - an ssh key and an operator key are approved or rejected, an operator
+//     key is collected, and a reactivation request is declined, only at the
+//     owner site (C24, C27, C22); a request whose hold has ended is closed on
+//     a read only at the owner site, and left as it is anywhere else;
 //   - a row with an empty owner_site, written before the site was configured,
 //     is the hub's, and stays so: no write ever fills it in, since a rewrite of
 //     every such row at the hub could replace, on heal, a change another site
@@ -46,7 +51,14 @@ import (
 // Revocations are not owner-filtered, because a revocation may be made at any
 // site (docs/design/island-mode-write-inventory.md, class 3): the offboard
 // mark, request and claim (C10, C11), the offboard leg's result written
-// through SetProposalStatus and SetProposalResult, and RevokeInvite (C14).
+// through SetProposalStatus and SetProposalResult, RevokeInvite (C14),
+// RevokeSSHKey (C25) and RevokeOperatorKey (C28).
+//
+// Not owner-filtered either, by their class in the inventory: a submission of
+// an ssh key, a request for an operator key or a reactivation request, which
+// any site accepts (C23, C26: unique by value; C21: new rows), and an
+// installer's report on an ssh key, which arrives from hosts at every site
+// (C24, X9).
 //
 // Single-site (no WithSite, or a zero identity): no statement names the
 // column, every row is this console's, and the schema stays at version 1.
@@ -60,22 +72,39 @@ ALTER TABLE onboard_actions   ADD COLUMN IF NOT EXISTS owner_site TEXT COLLATE "
 ALTER TABLE onboard_proposals ADD COLUMN IF NOT EXISTS claim_site TEXT COLLATE "C" NOT NULL DEFAULT '';
 `
 
-// logOwnerSiteMigration states, once per Open, what happened to schema version
-// 2: before is the database's version before this Open ran its migrations.
+// ownerSiteKeysSQL is migration version 3: owner_site on the three tables whose
+// decisions are made by the owner site (approve and reject of an ssh key or an
+// operator key, collection of an operator key, decline of a reactivation
+// request). Additive, and empty on every existing row.
+const ownerSiteKeysSQL = `
+ALTER TABLE ssh_keys                        ADD COLUMN IF NOT EXISTS owner_site TEXT COLLATE "C" NOT NULL DEFAULT '';
+ALTER TABLE operator_keys                   ADD COLUMN IF NOT EXISTS owner_site TEXT COLLATE "C" NOT NULL DEFAULT '';
+ALTER TABLE probation_reactivation_requests ADD COLUMN IF NOT EXISTS owner_site TEXT COLLATE "C" NOT NULL DEFAULT '';
+`
+
+// logOwnerSiteMigration states, once per Open, what happened to the owner_site
+// schema versions (2 and 3): before is the database's version before this
+// Open ran its migrations.
 func logOwnerSiteMigration(before int, site siteid.Identity) {
+	const last = 3
 	switch {
 	case site.SingleSite() && before < 2:
-		slog.Info("onboarding store: schema version 2 (owner_site) not applied: no site is set (GOAT_SITE), so the store stays at version 1, the version store-migrate export copies back to SQLite")
+		slog.Info("onboarding store: schema versions 2 and 3 (owner_site) not applied: no site is set (GOAT_SITE), so the store stays at version 1, the version store-migrate export copies back to SQLite")
 	case site.SingleSite():
-		slog.Info("onboarding store: the schema is at version 2 (owner_site) and no site is set (GOAT_SITE): the owner_site columns stay in place and are not read")
-	case before < 2:
-		slog.Info("onboarding store: applied schema version 2 (owner_site): this console has a site, so rows carry the site that owns them",
+		slog.Info(fmt.Sprintf("onboarding store: the schema is at version %d (owner_site) and no site is set (GOAT_SITE): the owner_site columns stay in place and are not read", before))
+	case before < last:
+		applied := "versions 2 and 3"
+		if before == 2 {
+			applied = "version 3"
+		}
+		slog.Info("onboarding store: applied schema "+applied+" (owner_site): this console has a site, so rows carry the site that owns them",
 			slog.String("site", site.Site), slog.String("hub", site.Hub))
 	}
 }
 
 // OwnedTables are the tables that carry owner_site.
-var OwnedTables = []string{"onboard_proposals", "onboard_invites", "onboard_actions"}
+var OwnedTables = []string{"onboard_proposals", "onboard_invites", "onboard_actions",
+	"ssh_keys", "operator_keys", "probation_reactivation_requests"}
 
 // Site returns the site identity the store was opened with.
 func (s *Store) Site() siteid.Identity { return s.site }
@@ -133,6 +162,27 @@ func (s *Store) noRowErr(ctx context.Context, table, id string, fallback error) 
 		return ErrNotOwnerSite
 	}
 	return fallback
+}
+
+// requireOwner returns ErrNotOwnerSite when another site owns the row, before
+// a write that has work to do first (minting a key). Single-site: nil. An
+// unknown id is left for the write itself to report.
+func (s *Store) requireOwner(ctx context.Context, table, id string) error {
+	return s.noRowErr(ctx, table, id, nil)
+}
+
+// ownedWriteLanded returns ErrNotOwnerSite when an owner-filtered UPDATE that
+// had no row count check before matched no row because another site owns the
+// row. Single-site, and for any other outcome, it returns nil, so the write
+// reports what it always reported.
+func (s *Store) ownedWriteLanded(ctx context.Context, table, id string, res sql.Result) error {
+	if s.site.SingleSite() {
+		return nil
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		return nil //nolint:nilerr // an unknown row count is treated as written, as before
+	}
+	return s.noRowErr(ctx, table, id, nil)
 }
 
 // ownerFilter returns the SQL that restricts a statement to rows this site

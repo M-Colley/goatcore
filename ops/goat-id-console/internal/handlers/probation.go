@@ -719,6 +719,10 @@ func (s *Server) handleReactivationDecline(w http.ResponseWriter, r *http.Reques
 	}
 	actor := actorFromCtx(r.Context())
 	ok, err := s.Onboard.DeclineReactivationRequest(r.Context(), req.ID, actor.Email, reason)
+	if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+		s.renderError(w, r, http.StatusConflict, "Another site owns this reactivation request. Decline it there.")
+		return
+	}
 	if err != nil || !ok {
 		s.renderError(w, r, http.StatusConflict, "This reactivation request is not open.")
 		return

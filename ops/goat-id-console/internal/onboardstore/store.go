@@ -32,10 +32,14 @@ import (
 var schemaSQL string
 
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
-// tables and columns unchanged. Version 2 adds owner_site (owner.go) and is
-// applied only by a store opened with a site (WithSite): a single-site console
-// stays at version 1, which is the schema cmd/store-migrate copies.
-var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}}
+// tables and columns unchanged. Versions 2 and 3 add owner_site (owner.go) and
+// are applied only by a store opened with a site (WithSite): a single-site
+// console stays at version 1, which is the schema cmd/store-migrate copies.
+var Migrations = []pgstore.Migration{
+	{Version: 1, SQL: schemaSQL},
+	{Version: 2, SQL: ownerSiteSQL},
+	{Version: 3, SQL: ownerSiteKeysSQL},
+}
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
 // comes after every table it references). cmd/store-migrate copies them in
@@ -98,7 +102,7 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	// proposal, so it does not start. With no replication (a goatnet back to
 	// one site) the version 2 columns are left in place and not read.
 	if st.site.SingleSite() {
-		if err := refuseSingleSiteOnReplicatedV2(ctx, db); err != nil {
+		if err := pgstore.RefuseSiteLessOnReplicated(ctx, db, 2, "onboard_proposals", "onboarding store"); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
@@ -233,30 +237,3 @@ func (s *Store) Close() error { return s.db.Close() }
 // DB exposes the underlying handle for tests and out-of-band queries. Not part
 // of the stable surface.
 func (s *Store) DB() *sqlx.DB { return s.db }
-
-// refuseSingleSiteOnReplicatedV2 returns an error when the store is at schema
-// version 2 or above and onboard_proposals is in a Spock replication set.
-func refuseSingleSiteOnReplicatedV2(ctx context.Context, db *sqlx.DB) error {
-	v, err := pgstore.SchemaVersion(ctx, db)
-	if err != nil {
-		return fmt.Errorf("read schema version: %w", err)
-	}
-	if v < 2 {
-		return nil
-	}
-	var replicated bool
-	if err := db.GetContext(ctx, &replicated, `SELECT to_regclass('spock.replication_set_table') IS NOT NULL`); err != nil {
-		return fmt.Errorf("look for Spock: %w", err)
-	}
-	if replicated {
-		if err := db.GetContext(ctx, &replicated, `SELECT EXISTS (
-			SELECT 1 FROM spock.replication_set_table
-			 WHERE set_reloid = to_regclass(quote_ident(current_schema()) || '.onboard_proposals'))`); err != nil {
-			return fmt.Errorf("read the Spock replication sets: %w", err)
-		}
-	}
-	if !replicated {
-		return nil
-	}
-	return fmt.Errorf("the onboarding store is at schema version %d, which carries owner_site, and its tables replicate, but this console has no site: set GOAT_SITE and GOAT_HUB_SITE (docs/design/island-mode-multi-writer.md §9.1 P5)", v)
-}

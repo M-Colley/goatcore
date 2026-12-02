@@ -114,7 +114,7 @@ func run() error {
 	if err := requireDSN("ORG_DB_DSN", cfg.OrgDBDSN, "ORG_DB_PATH"); err != nil {
 		return err
 	}
-	orgs, err := orgstore.Open(cfg.OrgDBDSN)
+	orgs, err := orgstore.Open(cfg.OrgDBDSN, orgstore.WithSite(cfg.Site))
 	if err != nil {
 		return fmt.Errorf("org store: %w", err)
 	}

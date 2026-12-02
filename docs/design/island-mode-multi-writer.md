@@ -107,7 +107,8 @@ Status that changes on a read or a timer (invite expiry, lease reaping) is compu
 read, and reapers act only at the owner site. Routine runtime writes on admin rows (API-key
 digest backfill, ssh installer reports) move to per-site tables.
 
-Built of class 2, in the console's onboarding store (`internal/onboardstore/owner.go`):
+Built of class 2, in the console's two stores (`internal/onboardstore/owner.go`,
+`internal/orgstore/owner.go`):
 
 - `owner_site` on `onboard_proposals`, `onboard_invites` and `onboard_actions`, and
   `claim_site` on `onboard_proposals`, as schema version 2. A console applies it only when
@@ -271,7 +272,8 @@ is the way back.
 **Step B — schema, on Postgres**
 
 1. Versioned migration table in both modules; version 1 is the step A schema. The
-   onboarding store has a version 2 (`owner_site`, §3.1), applied only by a console that
+   onboarding store has versions 2 and 3 and the org registry a version 2 (`owner_site`,
+   §3.1), applied only by a console that
    has a site.
 2. Migrations for §3.1 and §3.2, each expand-then-contract.
 3. Invite store and peerview hold records into Postgres.

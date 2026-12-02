@@ -47,14 +47,26 @@ func (s *Store) RequestReactivation(ctx context.Context, peerID, peerName, handl
 		RequestedAt:   time.Now().UTC().Unix(),
 		Status:        ReactivationOpen,
 	}
+	// With a site configured a new row is owned by this site (owner.go). A
+	// request that reopens a declined row keeps that row's owner: the conflict
+	// arm does not set owner_site.
+	ownerCol, ownerVal := "", ""
+	var arg any = req
+	if !s.site.SingleSite() {
+		ownerCol, ownerVal = ", owner_site", ", :owner_site"
+		arg = struct {
+			ReactivationRequest
+			OwnerSite string `db:"owner_site"`
+		}{req, s.site.Site}
+	}
 	res, err := s.db.NamedExecContext(ctx, `INSERT INTO probation_reactivation_requests
-		(id, peer_id, peer_name, handle, hold_entered_at, requested_at, status)
-		VALUES (:id, :peer_id, :peer_name, :handle, :hold_entered_at, :requested_at, :status)
+		(id, peer_id, peer_name, handle, hold_entered_at, requested_at, status`+ownerCol+`)
+		VALUES (:id, :peer_id, :peer_name, :handle, :hold_entered_at, :requested_at, :status`+ownerVal+`)
 		ON CONFLICT(peer_id, hold_entered_at) DO UPDATE SET
 			peer_name=excluded.peer_name, handle=excluded.handle,
 			requested_at=excluded.requested_at, status='open',
 			decided_by='', decided_at=0, decision_reason=''
-		WHERE probation_reactivation_requests.status='declined'`, req)
+		WHERE probation_reactivation_requests.status='declined'`, arg)
 	if err != nil {
 		return ReactivationRequest{}, false, fmt.Errorf("insert reactivation request: %w", err)
 	}
@@ -113,11 +125,13 @@ func (s *Store) GetReactivationRequest(ctx context.Context, id string) (Reactiva
 }
 
 // DeclineReactivationRequest changes only an open request row. It deliberately
-// has no mesh dependency or side effect.
+// has no mesh dependency or side effect. With a site configured only the
+// owner site declines (owner.go); any other site gets ErrNotOwnerSite.
 func (s *Store) DeclineReactivationRequest(ctx context.Context, id, actor, reason string) (bool, error) {
+	owned, args := s.ownerFilter("owner_site", []any{ReactivationDeclined, actor, time.Now().UTC().Unix(), reason, id, ReactivationOpen})
 	res, err := s.db.ExecContext(ctx, `UPDATE probation_reactivation_requests
 		SET status=$1, decided_by=$2, decided_at=$3, decision_reason=$4
-		WHERE id=$5 AND status=$6`, ReactivationDeclined, actor, time.Now().UTC().Unix(), reason, id, ReactivationOpen)
+		WHERE id=$5 AND status=$6`+owned, args...)
 	if err != nil {
 		return false, fmt.Errorf("decline reactivation request: %w", err)
 	}
@@ -125,17 +139,27 @@ func (s *Store) DeclineReactivationRequest(ctx context.Context, id, actor, reaso
 	if err != nil {
 		return false, fmt.Errorf("decline reactivation rows affected: %w", err)
 	}
-	return n == 1, nil
+	if n == 1 {
+		return true, nil
+	}
+	return false, s.noRowErr(ctx, "probation_reactivation_requests", id, nil)
 }
 
 // CloseReactivationRequest closes the request for one exact hold. It is used
 // only after the release is verified, or while reading the queue when the hold
 // is provably gone.
+//
+// With a site configured only the owner site stores the close (owner.go). At
+// any other site it matches no row and reports false without an error: this
+// runs on a read of the queue, and a read there must not write a row that site
+// does not own. The request stays in that site's queue until the owner's read
+// closes it.
 func (s *Store) CloseReactivationRequest(ctx context.Context, peerID string, enteredAt time.Time, actor string) (bool, error) {
+	owned, args := s.ownerFilter("owner_site", []any{ReactivationClosed, actor,
+		time.Now().UTC().Unix(), peerID, enteredAt.UTC().Unix(), ReactivationOpen})
 	res, err := s.db.ExecContext(ctx, `UPDATE probation_reactivation_requests
 		SET status=$1, decided_by=$2, decided_at=$3
-		WHERE peer_id=$4 AND hold_entered_at=$5 AND status=$6`, ReactivationClosed, actor,
-		time.Now().UTC().Unix(), peerID, enteredAt.UTC().Unix(), ReactivationOpen)
+		WHERE peer_id=$4 AND hold_entered_at=$5 AND status=$6`+owned, args...)
 	if err != nil {
 		return false, fmt.Errorf("close reactivation request: %w", err)
 	}

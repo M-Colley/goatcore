@@ -175,8 +175,8 @@ func TestSingleSiteClaimUnchangedAndSchemaStaysAtVersion1(t *testing.T) {
 	// single-site afterwards (the site removed again) still works on it, and
 	// claims any row, owned or not.
 	a := openAt(t, dsn, siteHub)
-	if v := schemaVersion(t, a); v != 2 {
-		t.Fatalf("schema version with a site = %d, want 2", v)
+	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want {
+		t.Fatalf("schema version with a site = %d, want %d", v, want)
 	}
 	owned := approvedProposal(t, a, "owned-by-a")
 	again, err := Open(dsn)
@@ -299,8 +299,8 @@ func TestSingleSiteOpenRefusesAReplicatedVersion2Store(t *testing.T) {
 	ctx := context.Background()
 	dsn := pgtest.DSN(t)
 	s := openAt(t, dsn, siteHub)
-	if v := schemaVersion(t, s); v != 2 {
-		t.Fatalf("schema version = %d, want 2 after an open with a site", v)
+	if v := schemaVersion(t, s); v < 2 {
+		t.Fatalf("schema version = %d, want 2 or above after an open with a site", v)
 	}
 	for _, q := range []string{
 		`CREATE SCHEMA IF NOT EXISTS spock`,

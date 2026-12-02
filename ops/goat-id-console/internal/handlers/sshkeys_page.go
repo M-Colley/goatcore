@@ -146,6 +146,9 @@ func (s *Server) handleSSHKeyDecision(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, onboardstore.ErrNotFound):
 		s.renderSSHKeyQueue(w, r, &flash{Level: "error", Message: "that key no longer exists"})
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		s.renderSSHKeyQueue(w, r, &flash{Level: "error",
+			Message: "another site owns this key (" + ownerLabel(before.OwnerSite) + "); " + action + " it there"})
 	case errors.Is(err, onboardstore.ErrSSHKeyWrongState):
 		// Name the state. Two admins working the queue at once is normal, and
 		// "cannot approve a key that is currently revoked" explains itself.

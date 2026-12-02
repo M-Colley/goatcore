@@ -4,11 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
@@ -189,5 +192,94 @@ func TestDraftSweepActsOnlyOnOwnedDrafts(t *testing.T) {
 	}
 	if seen := sweep(b); !seen[ofB] || len(seen) != 1 {
 		t.Fatalf("sweep at site_b reached %v; want its own draft only", seen)
+	}
+}
+
+// Decisions on ssh keys and operator keys, collection of an operator key and
+// an org edit (inventory C24, C27, C32) are made at the owner site. The
+// console at any other site answers 409 not_owner; a refused operator-key
+// approval writes no key file.
+func TestKeyAndOrgDecisionAPIsRefuseNonOwnerSite(t *testing.T) {
+	ctx := context.Background()
+	a, b := twoSites(t)
+	keyDir := t.TempDir()
+	a.Cfg.OperatorKeyDir = keyDir
+
+	ssh, err := b.Onboard.SubmitSSHKey(ctx, &onboardstore.SSHKey{Handle: "keyed", KeyType: testPubKeyType, KeyBody: testPubKeyBody, Env: "zagros"}, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"approve", "reject"} {
+		res := postMachine(t, a.Routes(), "/api/onboard/ssh-keys/"+ssh.ID+"/"+action, nil)
+		if res.code != http.StatusConflict || !strings.Contains(res.body, `"not_owner"`) {
+			t.Fatalf("ssh key %s at site_a = %d %s; want 409 not_owner", action, res.code, res.body)
+		}
+	}
+	if got, _ := b.Onboard.SSHKeyByID(ctx, ssh.ID); got.Status != onboardstore.SSHKeySubmitted {
+		t.Fatalf("ssh key after the refused decisions is %q, want submitted", got.Status)
+	}
+	if res := postMachine(t, b.Routes(), "/api/onboard/ssh-keys/"+ssh.ID+"/approve", nil); res.code != http.StatusOK {
+		t.Fatalf("ssh key approve at the owner = %d %s; want 200", res.code, res.body)
+	}
+
+	op, err := b.Onboard.RequestOperatorKey(ctx, &onboardstore.OperatorKey{Handle: "requester", Env: "zagros"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"approve", "reject"} {
+		res := postMachine(t, a.Routes(), "/api/onboard/operator-keys/"+op.ID+"/"+action, nil)
+		if res.code != http.StatusConflict || !strings.Contains(res.body, `"not_owner"`) {
+			t.Fatalf("operator key %s at site_a = %d %s; want 409 not_owner", action, res.code, res.body)
+		}
+	}
+	if entries, err := os.ReadDir(keyDir); err != nil || len(entries) != 0 {
+		t.Fatalf("the refused approval left %d file(s) in the key directory (err %v)", len(entries), err)
+	}
+	if got, _ := b.Onboard.OperatorKey(ctx, op.ID); got.Status != onboardstore.OperatorKeyRequested || got.Fingerprint != "" {
+		t.Fatalf("operator key after the refused decisions = %+v; want still requested, nothing minted", got)
+	}
+}
+
+func TestOrgUpdateAPIRefusesNonOwnerSite(t *testing.T) {
+	a, b := twoSites(t)
+	dsn := pgtest.DSN(t)
+	for _, s := range []*Server{a, b} {
+		orgs, err := orgstore.Open(dsn, orgstore.WithSite(s.Cfg.Site))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = orgs.Close() })
+		s.Orgs = orgs
+	}
+	if _, err := b.Orgs.CreateOrg(orgstore.Org{ID: "of-b", Kind: "partner", Nation: "SVN", CreatedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"display_name": "Changed", "justification": "test"}
+	rr := orgReq(t, a.Routes(), "POST", "/api/org-registry/orgs/of-b/update", "runner-key", body)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"not_owner"`) {
+		t.Fatalf("org update at site_a = %d %s; want 409 not_owner", rr.Code, rr.Body.String())
+	}
+	if v, _ := b.Orgs.GetOrg("of-b"); v.DisplayName != "" {
+		t.Fatalf("the refused update changed the org: %+v", v)
+	}
+	if rr := orgReq(t, b.Routes(), "POST", "/api/org-registry/orgs/of-b/update", "runner-key", body); rr.Code != http.StatusOK {
+		t.Fatalf("org update at the owner = %d %s; want 200", rr.Code, rr.Body.String())
+	}
+}
+
+// A reactivation request is declined at the site that owns it.
+func TestReactivationDeclineRefusesNonOwnerSite(t *testing.T) {
+	ctx := context.Background()
+	a, b := twoSites(t)
+	req, _, err := b.Onboard.RequestReactivation(ctx, "peer-9", "peer", "handle", time.Unix(1_760_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := webForm(t, a, "/reactivation-requests/"+req.ID+"/decline", url.Values{"reason": {"not yet"}})
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "Another site owns this reactivation request") {
+		t.Fatalf("decline at site_a = %d %s; want 409 naming the owner rule", rr.Code, rr.Body.String())
+	}
+	if got, _ := b.Onboard.GetReactivationRequest(ctx, req.ID); got.Status != onboardstore.ReactivationOpen {
+		t.Fatalf("request after the refused decline is %q, want open", got.Status)
 	}
 }

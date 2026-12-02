@@ -215,3 +215,33 @@ func RequireTables(ctx context.Context, q sqlx.QueryerContext, tables ...string)
 	}
 	return nil
 }
+
+// RefuseSiteLessOnReplicated returns an error when the store is at schema
+// version minVersion or above, which carries owner_site, and table is in a
+// Spock replication set. A console with no site applies no owner filter, so
+// there it would act on every site's rows. A store that does not replicate (a
+// goatnet back to one site) is left alone. store names the store in the error.
+func RefuseSiteLessOnReplicated(ctx context.Context, db *sqlx.DB, minVersion int, table, store string) error {
+	v, err := SchemaVersion(ctx, db)
+	if err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if v < minVersion {
+		return nil
+	}
+	var replicated bool
+	if err := db.GetContext(ctx, &replicated, `SELECT to_regclass('spock.replication_set_table') IS NOT NULL`); err != nil {
+		return fmt.Errorf("look for Spock: %w", err)
+	}
+	if replicated {
+		if err := db.GetContext(ctx, &replicated, `SELECT EXISTS (
+			SELECT 1 FROM spock.replication_set_table
+			 WHERE set_reloid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)))`, table); err != nil {
+			return fmt.Errorf("read the Spock replication sets: %w", err)
+		}
+	}
+	if !replicated {
+		return nil
+	}
+	return fmt.Errorf("the %s is at schema version %d, which carries owner_site, and its tables replicate, but this console has no site: set GOAT_SITE and GOAT_HUB_SITE (docs/design/island-mode-multi-writer.md §9.1 P5)", store, v)
+}
