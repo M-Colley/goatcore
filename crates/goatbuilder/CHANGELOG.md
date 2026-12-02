@@ -10,7 +10,7 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
-## 1.0.0-rc.1 — 2026-12-02
+## 0.10.0 — 2026-12-02
 
 ### For someone deploying
 
@@ -288,6 +288,30 @@ default.
 #### Added: a stand-up records the machine it runs from and where each step's start-up goes
 
 `goatbuilder standup` and `goat-standup.sh` write the controller's cores, load averages and free memory as the first row of the timings file, show it, and warn when the one-minute load is above 75% of the cores or less than 1024 MB of memory is free. Each step keeps a start-up trace under `<state dir>/standup-<site>-startup/`: the time it passed each layer before its first task, names and times only, in files of mode 0600. `ops/goatbuilder/speed/startup-split.py` reads a run's traces back.
+
+#### Fixed: a long list of trunk commits no longer cuts off the fresh-source refusal or refuses a branch
+
+The fresh-source check (`ops/scripts/fresh-source.sh`, run by `deploy`,
+`preflight`, `rollback` and the scripts before the first host) lists the first
+ten commits a checkout lacks, or the first five a branch carries. When the list
+was longer than the pipe could take at once, the script could stop while
+printing it: a checkout behind the trunk was refused without its count line
+and its `fix:` command, so goatbuilder printed a generic fix, and a branch far
+ahead of the trunk was refused when it should have run with a warning. The
+list is now cut without stopping the script, so both reach their last line.
+
+#### Fixed: a member group of a target type carries only the type's components
+
+A goatnet member group that is the group of a target type declaring components (its `services:` and its phases' `component:`) now gets a `pins.yml` naming exactly those components. A goat-processors machine's group carries the runner's pin and none of the core set, and an opt-in component a type declares lands only in the groups of a type that lists it, so opting a goatnet in to goat-processors-runner no longer puts it on the core groups. `goatbuilder diff`, `verify` and `status` therefore expect the type's components on its machines alone. An opt-in component no type declares is placed goatnet-wide as before. `ops/pins/generate-pins.py` renders the same bytes.
+
+#### Added: a target type's may_run: lists components its machines may also run
+
+A target type file may list `may_run:`, components of `ops/pins/fleet-pins.yaml`
+a machine of the type may also run. `join-node` does not install them;
+`goatbuilder deploy --component <c> --group <group>` puts one on a machine. The
+type's member group carries their pins beside its own components'. The network
+tap lists first-bite, so `goatbuilder pins` and `ops/pins/generate-pins.py` render
+`first_bite_release` into a tap's group and `deploy` finds it there.
 
 ### For someone contributing
 

@@ -109,6 +109,26 @@ class BaseCurrent(unittest.TestCase):
         r = self.run_check(head)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_a_withdrawn_section_renamed_on_the_current_base_passes_only_when_listed(self):
+        # main folded 2.0.0-rc.1, never tagged; the release is renamed 1.5.0.
+        write(self.r, CL, UNRELEASED.format(body="", released="## 2.0.0-rc.1 — 2099-03-01\n\nNothing.\n\n" + RELEASE_2))
+        git(self.r, "commit", "-q", "-am", "chore(release): goatbuilder 2.0.0-rc.1")
+        renamed = {CL: UNRELEASED.format(body="", released="## 1.5.0 — 2099-03-01\n\nNothing.\n\n" + RELEASE_2)}
+        r = self.run_check(self.branch("renamed", "main", renamed))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("2.0.0-rc.1", r.stderr)
+        listed = dict(renamed, **{"ops/release/changelog-withdrawn.txt": "# withdrawn\n2.0.0-rc.1 replaced by 1.5.0\n"})
+        r = self.run_check(self.branch("renamed-listed", "main", listed))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_the_withdrawn_list_does_not_excuse_another_release(self):
+        head = self.branch("stale-listed", self.cut,
+                           {CL: UNRELEASED.format(body="a hand line\n", released=""),
+                            "ops/release/changelog-withdrawn.txt": "2.0.0-rc.1 replaced by 1.5.0\n"})
+        r = self.run_check(head)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("2.0.0", r.stderr)
+
     def test_without_a_merge_base_it_fails_and_says_why_never_a_silent_pass(self):
         orphan_repo = Path(self._tmp.name) / "other"
         git(self._tmp.name, "init", "-q", "-b", "main", str(orphan_repo))

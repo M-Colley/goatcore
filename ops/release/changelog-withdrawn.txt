@@ -1,0 +1,7 @@
+# Sections of crates/goatbuilder/CHANGELOG.md that were folded on main and never
+# tagged, then replaced by another version. ops/ci/check-changelog-base-current.py does
+# not ask a pull request to hold them. One line per version: <version> <what replaced it>.
+#
+# 1.0.0-rc.1: folded on main, not tagged; the same release is 0.10.0. A 1.0.0-rc.N is
+# cut only once every code row of docs/design/goatbuilder-v1-gate.md is built.
+1.0.0-rc.1 replaced by 0.10.0
