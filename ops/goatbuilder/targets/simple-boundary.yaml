@@ -14,6 +14,11 @@ families: [small-computer, host-class]
 # on the boundary monitor's port, and PLATFORM-ADMIN on tcp 22, which is how
 # join-node finishes it in phases 11 to 14.
 mesh_groups: [SIMPLE-BOUNDARY]
+# What phase 13's play is made from: refused before any phase without it.
+inputs:
+  - var: simple_bn
+    kind: mapping
+    why: "simple-bn.yml builds the sender and the boundary monitor from it: declare simple_bn (node, crossing, receiver, encryption, feeds, profiles) in group_vars/<site>_simple_boundary_hosts/vars.yml, as docs/design/simple-boundary-node.md section 7 gives it"
 # What `doctor --target simple-boundary --live` reads on each machine: the
 # sender and the monitor running, the receiver file root's alone, the monitor on
 # the mesh address only, and the declared encryption stage's tunnel up.

@@ -93,7 +93,7 @@
           "var": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
           "refuse": { "type": "array", "items": { "type": "string" } },
           "why": { "type": "string", "minLength": 1, "pattern": "^[^\\n\\r]+$" },
-          "kind": { "description": "string (the default): one value; list: a YAML list in host_vars or group_vars with at least one entry, where an empty list is refused as the role's default", "enum": ["string", "list"] }
+          "kind": { "description": "string (the default): one value; list: a YAML list in host_vars or group_vars with at least one entry, where an empty list is refused as the role's default; mapping: a YAML mapping in host_vars or group_vars with at least one key, where an empty one is refused", "enum": ["string", "list", "mapping"] }
         }
       }
     },

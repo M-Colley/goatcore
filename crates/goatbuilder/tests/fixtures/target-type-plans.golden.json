@@ -11137,6 +11137,11 @@
       "detail": "join-node: site=zagros  node=node-x  class=simple-boundary  via=mesh  (DRY RUN — nothing executes)"
     },
     {
+      "name": "declared",
+      "ok": true,
+      "detail": "node-x: simple_bn: 2 keys (ops/ansible/group_vars/zagros_simple_boundary_hosts/vars.yml)"
+    },
+    {
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
@@ -11687,6 +11692,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=zagros-b  node=node-x  class=simple-boundary  via=mesh  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "declared",
+      "ok": true,
+      "detail": "node-x: simple_bn: 2 keys (ops/ansible/group_vars/zagros_b_simple_boundary_hosts/vars.yml)"
     },
     {
       "name": "probe-ran",

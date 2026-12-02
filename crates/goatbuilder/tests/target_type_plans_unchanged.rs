@@ -81,6 +81,10 @@ fn zagros() -> tempfile::TempDir {
         );
         write(d.join(format!("ops/ansible/group_vars/{site}_obs_hosts/vars.yml")), &format!("{scrape}{facts}"));
     }
+    // simple-boundary's input, which join-node refuses a machine without (GB-414).
+    for site in ["zagros", "zagros_b", "zagros_c"] {
+        write(d.join(format!("ops/ansible/group_vars/{site}_simple_boundary_hosts/vars.yml")), "simple_bn:\n  node: sb-1\n  feeds: [radar-a]\n");
+    }
     // network-jump's input, which join-node refuses a machine without (GB-414).
     for site in ["zagros", "zagros_b", "zagros_c"] {
         write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/vars.yml")), "herd_connector_image: \"ghcr.io/example-org/herd-connector:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001\"\n");
