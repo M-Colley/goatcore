@@ -132,6 +132,12 @@ on:
       - 'ops/ansible/zenoh-deploy.yml'
       - 'ops/ansible/zenoh-acl-migrate.yml'
       - '.github/workflows/coupled-fact-guards.yml'
+      # Admin stores' replication-set lists: the check and the Go table lists it reads.
+      - 'ops/ci/check-admin-repset-tables.py'
+      - 'ops/goat-zenoh-portal/internal/registry/registry.go'
+      - 'ops/goat-zenoh-portal/internal/registry/leaves.go'
+      - 'ops/goat-id-console/internal/onboardstore/store.go'
+      - 'ops/goat-id-console/internal/orgstore/store.go'
       # Image digest guard (ADR 0703): anything that names an image.
       # Rust toolchain guard: every workflow names an exact Rust release.
       - 'ops/ci/check-rust-toolchain-pinned.sh'
@@ -248,6 +254,10 @@ jobs:
         run: python3 ops/ci/check-assay-probe-identity.py
       - name: every leaf read goes through goat_leaf, never a checkout-staged copy (#2165)
         run: python3 ops/ci/check-leaf-paths-through-goat-leaf.py
+      - name: The admin stores' replication-set lists match the tables each store declares
+        run: |
+          python3 ops/ci/check-admin-repset-tables.py --self-test
+          python3 ops/ci/check-admin-repset-tables.py
       - name: no acceptance row needs an operator context on a host (ADR 1207)
         run: python3 ops/ci/check-no-operator-context-on-hosts.py
       - name: goat_leaf finds a leaf from a brand-new worktree (#2165)

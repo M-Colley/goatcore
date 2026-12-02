@@ -141,6 +141,82 @@ spock_mesh_netbird_mgmt_tables:
   # Not a NetBird table: the hub's directives (ADR 1205), installed below.
   - goat_hub_directives
 
+# Island mode, design 9.1 P3 (ADR 1165): the portal registry and the id
+# console's two stores, each in its own replication set. With these in a
+# goatnet's spock_mesh_databases every site holds a copy of the admin data while
+# the surfaces still write at one site only (ADR 1084 D3); opening a write class
+# is a separate switch (design 9.2), not this list.
+#
+#   spock_mesh_databases:
+#     - name: portal_registry
+#       replication_sets: [portal_registry]
+#       repset: {name: portal_registry, tables: "{{ spock_mesh_portal_registry_tables }}"}
+#     - name: id_console_onboard
+#       replication_sets: [id_console]
+#       repset: {name: id_console, tables: "{{ spock_mesh_id_console_onboard_tables }}"}
+#     - name: id_console_orgs
+#       replication_sets: [id_console]
+#       repset: {name: id_console, tables: "{{ spock_mesh_id_console_orgs_tables }}"}
+#
+# Each list is the store's own `Tables` list in Go (and, for the portal,
+# `TablesSince1`) less the tables in
+# spock_mesh_admin_local_tables; ops/ci/check-admin-repset-tables.py holds the
+# three to the Go source, so a new table is a decision made here.
+#
+# Rows are seeded by site-seed-from-peer.yml before the subscription, as for
+# netbird: membership is added with synchronize_data false.
+spock_mesh_portal_registry_tables:
+  - vendors
+  - topics
+  - topic_schemas
+  - topic_code_examples
+  - slots
+  - machine_grants
+  - envelopes
+  - grants
+  - govern_admins
+  - org_multipub_pools
+  - multipub_topics
+  - govern_meta
+  - data_access_requests
+  - probation
+  - topic_budgets
+  # Added after version 1 (TablesSince1): leaves issued per slot, and
+  # carriage (ADR 1251). carriage_pods also carries a pod's last pull, a
+  # counter that moves to the per-site store with the others (design 3.2).
+  - slot_leaves
+  - carriage_pods
+  - carriage_rules
+  - carriage_opt_outs
+  - carriage_keyless
+  - carriage_local_rules
+
+spock_mesh_id_console_onboard_tables:
+  - onboard_proposals
+  - onboard_invites
+  - ssh_keys
+  - operator_keys
+  - onboard_actions
+  - probation_reactivation_requests
+
+spock_mesh_id_console_orgs_tables:
+  - orgs
+  - org_parent_edges
+  - org_aliases
+  - org_match_overrides
+
+# Design 3.2: tables that stay at their site and are in no set. The last has
+# had no writer since progress.go and is dropped by schema step B.
+spock_mesh_admin_local_tables:
+  portal_registry:
+    - audit_events
+    - audit_replay_cursor
+    - vendor_progress
+    - trashgoat_specs
+    - vendor_topic_activity
+  id_console_onboard: []
+  id_console_orgs: []
+
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary
 # write at one site undo a revocation made at another during a partition. The
 # guard records revocations in a replicated, insert-only ledger and stops any

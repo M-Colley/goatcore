@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""The admin stores' replication-set lists match the tables each store declares.
+
+For the portal registry and the id console's two stores, the tables in
+spock-mesh-peering's list plus the tables declared local (design 3.2) must be
+exactly the store's `Tables` list in Go, with no table in both. A table added
+to a store without a decision here fails this check.
+"""
+import pathlib
+import re
+import sys
+
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+DEFAULTS = REPO / "ops/ansible/roles/spock-mesh-peering/defaults/main.yml"
+# database -> ([(Go file, variable naming its tables)], replication-set list).
+# The portal's migrations after version 1 add tables of their own (TablesSince1).
+STORES = {
+    "portal_registry": (
+        [("ops/goat-zenoh-portal/internal/registry/registry.go", "Tables"),
+         ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
+        "spock_mesh_portal_registry_tables"),
+    "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables")],
+                           "spock_mesh_id_console_onboard_tables"),
+    "id_console_orgs": ([("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
+                        "spock_mesh_id_console_orgs_tables"),
+}
+
+
+def go_tables(sources):
+    out = []
+    for path, var in sources:
+        m = re.search(r"^var " + re.escape(var) + r" = \[\]string\{([^}]*)\}", (REPO / path).read_text(), re.M)
+        if not m:
+            raise SystemExit(f"check-admin-repset-tables: no `var {var}` list in {path}")
+        out += re.findall(r'"([a-z0-9_]+)"', m.group(1))
+    return out
+
+
+def problems(defaults):
+    out = []
+    local = defaults.get("spock_mesh_admin_local_tables") or {}
+    for db, (sources, var) in STORES.items():
+        path = " + ".join(f"{p} {v}" for p, v in sources)
+        declared, rep, loc = set(go_tables(sources)), list(defaults.get(var) or []), list(local.get(db) or [])
+        for t in sorted(set(rep) & set(loc)):
+            out.append(f"{db}: {t} is in {var} and in spock_mesh_admin_local_tables")
+        for t in sorted(declared - set(rep) - set(loc)):
+            out.append(f"{db}: {t} is in {path} and in neither {var} nor spock_mesh_admin_local_tables")
+        for t in sorted((set(rep) | set(loc)) - declared):
+            out.append(f"{db}: {t} is listed for replication or as local, and {path} does not declare it")
+        if len(rep) != len(set(rep)):
+            out.append(f"{db}: {var} lists a table twice")
+    return out
+
+
+def main():
+    defaults = yaml.safe_load(DEFAULTS.read_text())
+    if "--self-test" in sys.argv:
+        broken = dict(defaults)
+        broken["spock_mesh_id_console_orgs_tables"] = [t for t in defaults["spock_mesh_id_console_orgs_tables"] if t != "orgs"]
+        if not any("orgs is in" in p for p in problems(broken)):
+            raise SystemExit("check-admin-repset-tables: self-test did not catch a missing table")
+        broken = dict(defaults)
+        broken["spock_mesh_portal_registry_tables"] = [t for t in defaults["spock_mesh_portal_registry_tables"] if t != "slot_leaves"]
+        if not any("slot_leaves is in" in p for p in problems(broken)):
+            raise SystemExit("check-admin-repset-tables: self-test did not catch a missing table added after version 1")
+        print("check-admin-repset-tables: self-test ok")
+        return
+    bad = problems(defaults)
+    for p in bad:
+        print(f"FAIL: {p}")
+    if bad:
+        raise SystemExit(1)
+    print("check-admin-repset-tables: ok (3 stores)")
+
+
+if __name__ == "__main__":
+    main()
