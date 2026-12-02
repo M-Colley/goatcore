@@ -39,21 +39,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The pull request's recorded base commit is a commit of the base branch.
-      - name: move the working tree to the pull request's base commit
+      # Keep the scanner from the trusted checkout. An edited PR can retain a
+      # base commit whose scanner predates the options this workflow passes.
+      - name: fetch the pull request's commits as data
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --quiet origin "${BASE_SHA}"
           fi
-          git checkout --quiet --detach "${BASE_SHA}"
-
-      - name: fetch the pull request's commits as data
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
           git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/leak-gate/head"
           if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --quiet origin "${HEAD_SHA}"

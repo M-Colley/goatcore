@@ -38,7 +38,7 @@ How to follow each rule:
 
 - **W1.** Find the commit a version tag points at with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`, and write the tag in the comment. Dependabot moves the SHA and the comment together when the action publishes a new version.
 - **W2 and W3.** A top-level `permissions` block sets every scope it does not name to `none`. A job that needs more declares its own `permissions` with every scope it uses, `contents: read` included. A job that pulls from the package registry, for example through `.github/actions/apt-failover`, declares `packages: read`. A job that calls a reusable workflow grants every scope the called workflow asks for; `ops/ci/check-reusable-workflow-permissions.py` refuses a caller that grants less.
-- **W4.** `leak-gate.yml` and `agent-references.yml` are the pattern for a gate that must run its script from the pull request's recorded base commit. They check out with no `ref`, pass `github.event.pull_request.base.sha` to a run step through `env:`, and run `git checkout --detach "$BASE_SHA"` there. `contributor-trust.yml` checks out `github.base_ref`, the base branch by name. The pull request's head is fetched as data for the scan and is never executed.
+- **W4.** `leak-gate.yml` checks out with no `ref` and keeps that trusted base-branch scanner throughout the run. It passes `github.event.pull_request.base.sha` through `env:` as a comparison input and fetches missing commits without checking them out. `agent-references.yml` also checks out with no `ref`, then moves its working tree to the recorded base commit. `contributor-trust.yml` checks out `github.base_ref`, the base branch by name. The pull request's head is fetched as data for the scan and is never executed.
 
 Status of the rules on `main`:
 
@@ -53,6 +53,24 @@ No check refuses a workflow that breaks W1 to W4. Before you push a workflow cha
 ```bash
 scorecard --local=. --checks=Pinned-Dependencies,Token-Permissions,Dangerous-Workflow --show-details
 ```
+
+## Leak-gate on edits to older pull requests
+
+**Built:** `leak-gate.yml` runs the scanner from its trusted base-branch
+checkout, including when a title or body edit triggers the workflow. The
+recorded base and head remain the inputs to the diff and commit-message scan.
+Moving the working tree to an older recorded base would replace the scanner
+with a version that may not support the current workflow's arguments, such
+as `--messages` and `--text-env`.
+
+**Measured:** `tests/test_leak_gate_workflow.py` runs the workflow's shell
+steps against synthetic local repositories with an older scanner at the
+recorded base, a newer trusted scanner, and a PR that replaces the scanner.
+A closing reference passes, matches in added lines, messages, title, body
+and branch name fail without printing the matched value, and a missing
+needle list fails closed. Missing commits are fetched, the trusted checkout
+stays in place, and the PR's scanner never runs. These local results do not
+establish a passing hosted recheck of an existing PR after merge.
 
 ## Every ops/ci script is run by something
 
