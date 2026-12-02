@@ -55,5 +55,53 @@ class AssembledTree(unittest.TestCase):
         self.assertNotIn("LAYER_ONLY_VAR", text)
 
 
+class TwoBranchesMerge(unittest.TestCase):
+    """Two branches that each add a variable merge without a conflict in
+    .envrc.example, and the merged file passes --check. A count in the file
+    would change on both branches and conflict on that line."""
+
+    def git(self, root, *args):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(["git", "-C", str(root), "-c", "user.name=t",
+                               "-c", "user.email=t@t", *args],
+                              env=env, capture_output=True, text=True)
+
+    def generate_and_commit(self, root, message):
+        # The generator scans tracked files only: stage the new reader first.
+        self.assertEqual(self.git(root, "add", "-A").returncode, 0)
+        r = subprocess.run([sys.executable, str(root / "ops/scripts/generate-envrc-example.py")],
+                           cwd=root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git(root, "add", "-A").returncode, 0)
+        self.assertEqual(self.git(root, "commit", "-q", "-m", message).returncode, 0)
+
+    def test_additions_on_two_branches_merge_cleanly(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        self.assertEqual(self.git(root, "init", "-q", "-b", "main").returncode, 0)
+        (root / "ops/scripts").mkdir(parents=True)
+        shutil.copy(GENERATOR, root / "ops/scripts/generate-envrc-example.py")
+        for i in range(12):
+            (root / f"ops/scripts/base_{i:02d}.py").write_text(reads(f"BASE_{i:02d}_VAR"))
+        self.generate_and_commit(root, "base")
+
+        self.assertEqual(self.git(root, "checkout", "-q", "-b", "one").returncode, 0)
+        (root / "ops/scripts/aaa_tool.py").write_text(reads("AAA_FIRST_VAR"))
+        self.generate_and_commit(root, "one")
+
+        self.assertEqual(self.git(root, "checkout", "-q", "main").returncode, 0)
+        # A different number of additions than branch one, so a count in the
+        # file would differ on the two branches.
+        (root / "ops/scripts/zzz_tool.py").write_text(reads("ZZZ_LAST_VAR"))
+        (root / "ops/scripts/zzz_more.py").write_text(reads("ZZZ_MORE_VAR"))
+        self.generate_and_commit(root, "two")
+
+        r = self.git(root, "merge", "-q", "--no-edit", "one")
+        self.assertEqual(r.returncode, 0, "merge conflicted:\n" + r.stdout + r.stderr)
+        r = subprocess.run([sys.executable, str(root / "ops/scripts/generate-envrc-example.py"),
+                            "--check"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

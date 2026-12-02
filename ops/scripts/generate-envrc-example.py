@@ -192,7 +192,6 @@ def split_families(names):
 def render(found):
     names = sorted(found)
     families, singles, env_prefixes = split_families(names)
-    secret_count = sum(1 for n in names if SECRETISH.search(n))
 
     L = []
     a = L.append
@@ -206,8 +205,9 @@ def render(found):
     a("# ${VAR:?} / ${VAR:-} forms. A variable appears here because something")
     a("# consumes it, which is the only claim this file is entitled to make.")
     a("#")
-    a(f"# {len(names)} variables, {secret_count} of them secret-bearing by name.")
-    a("#")
+    # No counts in this file. A total in the header changes with every added
+    # variable, so every pull request that adds one conflicts with every other
+    # on that line. `--check` prints the variable count instead.
     a("# THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.")
     a("# .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).")
     a("# Legacy *.envrc values load only during the references-only migration.")
@@ -228,8 +228,10 @@ def render(found):
         a("# every line below with your new environment's prefix substituted for")
         a("# <ENV>. Prefixes currently in use:")
         a("#")
-        for chunk in [env_prefixes[i:i + 6] for i in range(0, len(env_prefixes), 6)]:
-            a("#   " + "  ".join(chunk))
+        # One prefix per line, so a new prefix adds a line instead of
+        # reflowing a shared one.
+        for pfx in env_prefixes:
+            a("#   " + pfx)
         a("# " + "=" * 74)
         a("")
         for sfx in sorted(families):
@@ -260,7 +262,6 @@ def render(found):
         a("#")
         for line in [note[i:i + 72] for i in range(0, len(note), 72)]:
             a("# " + line)
-        a(f"# {len(group)} variables.")
         a("# " + "=" * 74)
         a("")
         for n in group:
