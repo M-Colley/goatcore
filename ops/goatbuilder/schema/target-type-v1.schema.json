@@ -129,6 +129,15 @@
         "$ref": "#/definitions/name"
       }
     },
+    "may_run": {
+      "description": "Components of ops/pins/fleet-pins.yaml a machine of the type may also run (a tap that runs first-bite, design section 3.8): the type's group carries their pins, and `goatbuilder deploy` puts one on a machine. join-node installs none of them.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
     "source": {
       "description": "The repository the type's plays from: source are in, pinned by a full commit or by a tag and the SSH key that signs it (design section 3.10). A run fetches it with the person's own git access and holds the kept copy to it; the loader checks the URL holds no credential and that exactly one of commit and tag pins it.",
       "type": "object",

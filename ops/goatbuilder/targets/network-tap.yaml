@@ -18,6 +18,10 @@ declares: [tap]
 # reach: INFRA and PLATFORM-ADMIN reach it, and it initiates only to INFRA on
 # the management plane. The site's rule intents carry those rules.
 mesh_groups: [TAP]
+# What reads the recording is a service the machine may run, not part of the type
+# (section 3.8): first-bite, put on a tap by goatbuilder deploy. The tap's group
+# carries its pin; join-node does not install it.
+may_run: [first-bite]
 phases:
   - label: "network tap (section 3.8: the ports, the bridge or the egress drop, the watchdog, the recording ring)"
     component: goatrope

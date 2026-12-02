@@ -84,7 +84,7 @@ def apply_opt_in(goatnets, components):
 
 # Which components a member group carries (goatbuilder's pins::Placement, same
 # words; ADR 1257 decision 2). A member group that is the group of a target type
-# declaring components (its `services:` and its phases' `component:`) carries
+# declaring components (its `services:`, its `may_run:` and its phases' `component:`) carries
 # exactly those. An opt-in component some type declares lands only in the
 # groups of a type that lists it. Every other group carries every component of
 # its goatnet, as before.
@@ -98,7 +98,7 @@ def load_placement(repo_root):
     for path in sorted(paths, key=os.path.basename):
         with open(path) as f:
             t = yaml.safe_load(f) or {}
-        comps = set(t.get("services") or [])
+        comps = set(t.get("services") or []) | set(t.get("may_run") or [])
         comps.update(e["component"] for e in (t.get("phases") or []) if isinstance(e, dict) and e.get("component"))
         name_us = str(t["type"]).replace("-", "_")
         types.append((t.get("group") or "{site_us}_%s_hosts" % name_us, comps))
