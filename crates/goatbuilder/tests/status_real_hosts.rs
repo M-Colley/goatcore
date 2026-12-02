@@ -602,7 +602,7 @@ fn c3_measure_keeps_a_private_record_and_prints_one_line_with_no_names() {
     assert!(s.contains("AGREE"), "{s}");
     assert!(s.contains("reached 4 of 4 machine(s)"), "{s}");
     assert!(s.contains("2 component(s)"), "{s}");
-    assert!(s.contains("goatbuilder 0."), "the version is in the line: {s}");
+    assert!(s.contains(concat!("goatbuilder ", env!("CARGO_PKG_VERSION"), ";")), "the version is in the line: {s}");
     for f in ["status.json", "diff.json", "verify-portal.json", "verify-herd.json", "record.json"] {
         assert!(out.join(f).is_file(), "{f} kept in the private directory");
     }
