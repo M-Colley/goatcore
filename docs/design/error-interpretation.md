@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Built** (2026-10-28): the catalog, the shared crate, `goat explain` and `goatbuilder explain`, both binaries' top-level error paths, the CI gate and the generated reference. The semantic layer is **designed, not built** (§"The fourth layer") |
 | Decision | [ADR 1199](../adr/1199-one-error-catalog-interpreted-by-both-clis.md) |
-| Sources | `ops/errors/catalog.yaml` (the catalog) · `crates/goat-errors/` (the crate) · `crates/goat-cli/src/cmd/explain.rs`, `crates/goatbuilder/src/main.rs` (the verbs and the error paths) · `ops/ci/check-error-catalog.py` + `.github/workflows/error-catalog.yml` (the gate) · [`docs/reference/errors.md`](../reference/errors.md) and one page per code under `docs/reference/errors/` (generated) |
+| Sources | `ops/errors/catalog.yaml` (the catalog) · `crates/goat-errors/` (the crate) · `crates/goat-cli/src/cmd/explain.rs`, `crates/goatbuilder/src/main.rs` (the verbs and the error paths) · `ops/ci/check-error-catalog.py` + `.github/workflows/error-catalog.yml` (the gate) · [`docs/reference/errors.md`](../reference/errors.md) (hand-written index) and one page per code under `docs/reference/errors/` (generated) |
 | Audience | platform admins and operators who read the errors; anyone adding an error to either binary |
 
 ## What this is
@@ -118,7 +118,7 @@ command migrations remain subject to the per-file baselines.
 - every `matches:` pattern compiles (Python `re`; the crate's own tests compile them with the Rust engine, which is authoritative)
 - every code a binary cites in Rust exists in the catalog; every `#[error("E_…")]` variant in `errors.rs` exists in the catalog
 - every row of `docs/design/goat-cli-error-codes.md` is in the catalog with the same exit code, and every `E_*` entry has a row there
-- `docs/reference/errors.md` equals what `--write` renders from the catalog
+- `docs/reference/errors.md` is a hand-written index and lists no codes; `--write` leaves it alone. A generated table of every code there gained a row from every pull request that added a code, at the same place, so any two such pull requests conflicted. `--table` prints that table to stdout instead (built)
 - `docs/reference/errors/<CODE>.md` exists for every code and equals what `--write` renders for it, and the directory holds no page for a code the catalog does not have
 - a `retired` mark, where there is one, names a release tag and a reason: `^(goatbuilder/v|goat-cli-v)\d+\.\d+\.\d+: .+`
 
@@ -130,8 +130,8 @@ The crate's tests prove the three layers on real messages: a passthrough deploy 
 
 1. Add the entry to `ops/errors/catalog.yaml`. For a tool's error, put the exact words it prints in `matches:` (quote the stderr; keep the pattern literal).
 2. If a binary should emit the code itself, cite it: `Err(goat_errors::coded("GB-032", …))` in goatbuilder; a `GoatError` variant plus a row in `goat-cli-error-codes.md` in goat.
-3. `python3 ops/ci/check-error-catalog.py --write` regenerates the reference and the code's page; `cargo test -p goat-errors` compiles the patterns.
+3. `python3 ops/ci/check-error-catalog.py --write` regenerates the code's page and the English `errors.ftl`; `cargo test -p goat-errors` compiles the patterns.
 
 ## Hosting the reference
 
-`docs/reference/errors.md` is generated in this repository, and so is one page per code, `docs/reference/errors/<CODE>.md` (for example [`GB-064`](../reference/errors/GB-064.md)). A code's page is titled with the code and the entry's title and carries what it means, why it happens, what to do and where to read more, so a search for a code finds a page about that code alone (built). The operator-facing book (`docs/goat-cli-book/`, served at `docs.<site>`) is translated into 29 languages under a currency gate, so a chapter there is a translation campaign, not a file copy; the reference goes into the book's Troubleshooting chapter as a link in the next book release, and the book's generated `reference.md` carries `goat explain`'s own help already.
+`docs/reference/errors.md` is a hand-written index that points at the pages and lists no codes; one page per code is generated in this repository, `docs/reference/errors/<CODE>.md` (for example [`GB-064`](../reference/errors/GB-064.md)). A code's page is titled with the code and the entry's title and carries what it means, why it happens, what to do and where to read more, so a search for a code finds a page about that code alone (built). The operator-facing book (`docs/goat-cli-book/`, served at `docs.<site>`) is translated into 29 languages under a currency gate, so a chapter there is a translation campaign, not a file copy; the reference goes into the book's Troubleshooting chapter as a link in the next book release, and the book's generated `reference.md` carries `goat explain`'s own help already.

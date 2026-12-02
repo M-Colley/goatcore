@@ -13,13 +13,15 @@ contract:
     crates/goat-cli/src/errors.rs exists in the catalog
   * every `E_*` row of docs/design/goat-cli-error-codes.md is in the catalog and vice versa,
     with the same exit code
-  * docs/reference/errors.md equals what --write generates from the catalog
+  * docs/reference/errors.md is hand-written and never generated: a table of every code there
+    would gain a row from every pull request that adds a code, at the same place, so any two
+    such pull requests would conflict. `--table` prints that table instead
   * docs/reference/errors/<CODE>.md, one page per code, each equal what --write generates, and
     the directory holds no page for a code the catalog does not have
 
 Exit 0 ok; 1 with every defect printed; 2 when an input cannot be read.
 
-usage: check-error-catalog.py [--repo DIR] [--write] [--self-test]
+usage: check-error-catalog.py [--repo DIR] [--write] [--table] [--self-test]
 """
 import argparse, os, re, sys, tempfile
 
@@ -30,6 +32,7 @@ except ImportError:
     sys.exit(2)
 
 CATALOG = "ops/errors/catalog.yaml"
+# The hand-written index of the reference; --table prints the full table.
 REFERENCE = "docs/reference/errors.md"
 # One page per code, named by the code, so a search for a code finds a page whose
 # title is that code. Generated from CATALOG, never edited by hand.
@@ -138,7 +141,7 @@ def check_codes_doc(repo, data, codes, problems):
 def render(data):
     out = []
     out.append("# Error reference — goat and goatbuilder\n")
-    out.append("Generated from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --write`; do not edit here. "
+    out.append("Printed from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --table`. "
                "Look a code up with `goat explain <code>` or `goatbuilder explain <code>`; paste any error text to "
                "`goat explain -` / `goatbuilder explain -` to have it interpreted (ADR 1199, "
                "[error-interpretation.md](../design/error-interpretation.md)).\n")
@@ -248,7 +251,7 @@ def self_test():
         with open(os.path.join(t, CATALOG), "w") as f:
             yaml.safe_dump(good, f)
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\n')
-        write(os.path.join(t, REFERENCE), render(good))
+        write(os.path.join(t, REFERENCE), "hand-written\n")
         os.makedirs(os.path.join(t, PAGES))
         for e in good["entries"]:
             write(os.path.join(t, page_path(e["code"])), render_page(e))
@@ -260,6 +263,9 @@ def self_test():
         os.makedirs(os.path.dirname(os.path.join(t, FTL)))
         write(os.path.join(t, FTL), render_ftl(good))
         assert run(t, write=False) == 0, "a complete catalog must pass"
+        assert run(t, write=True) == 0
+        with open(os.path.join(t, REFERENCE)) as f:
+            assert f.read() == "hand-written\n", "--write must leave the hand-written reference index alone"
         for mark, ok in (("goatbuilder/v0.6.0: standup reads the site from the plan", True),
                          ("goat-cli-v0.6.1: goat no longer reads profiles", True),
                          ("0.6.0: no tag", False), ("goatbuilder/v0.6: not a version", False),
@@ -301,20 +307,6 @@ def run(repo, write):
     codes = check_entries(repo, data, problems)
     check_citations(repo, codes, problems)
     check_codes_doc(repo, data, codes, problems)
-    ref = os.path.join(repo, REFERENCE)
-    want = render(data)
-    if write:
-        os.makedirs(os.path.dirname(ref), exist_ok=True)
-        with open(ref, "w") as f:
-            f.write(want)
-        print(f"wrote {REFERENCE}")
-    else:
-        have = ""
-        if os.path.exists(ref):
-            with open(ref) as f:
-                have = f.read()
-        if have != want:
-            problems.append(f"{REFERENCE} is out of date: regenerate with ops/ci/check-error-catalog.py --write")
     pages = os.path.join(repo, PAGES)
     want_pages = {f"{e['code']}.md": render_page(e) for e in data.get("entries") or []
                   if CODE_SHAPE.match(str(e.get("code", "")))}
@@ -368,11 +360,16 @@ def run(repo, write):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-    ap.add_argument("--write", action="store_true", help=f"regenerate {REFERENCE}, {PAGES}/ and {FTL}")
+    ap.add_argument("--write", action="store_true", help=f"regenerate {PAGES}/ and {FTL}")
+    ap.add_argument("--table", action="store_true",
+                    help="print the table of every code to stdout (not kept in the tree)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.table:
+        sys.stdout.write(render(load(a.repo)))
+        return 0
     return run(a.repo, a.write)
 
 
