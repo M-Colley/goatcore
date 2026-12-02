@@ -6741,3 +6741,39 @@ entries:
       - "installs no such kid"
       - "GB-471: .* declares sensors whose kid has no release pin"
     exit: 2
+
+  - code: GB-473
+    tool: goatbuilder
+    title: a machine's name in the inventory is not an ADR 1282 name
+    what: "`goatbuilder labels` prints a machine's name on its label, so it first holds every machine of the group to the name ADR 1282 sets: `<role>-<slot>-<env>-<site>-<hw>`, the slot `a` or `b` (its `router_role`) for a paired role and two digits for any other, the env the site's `goatnet_rung`, the site its `site_name_code` (else `site_id`), the role and hardware tag from `ops/bootstrap/machine-names.yaml`. A machine built before the decision is held by its `machine_canonical_name`. The message lists each refused name with its line and the reason. The same rules run in CI as `ops/ci/check-machine-names.py`. Nothing was written."
+    causes:
+      - "a machine built before ADR 1282 keeps its old host name and declares no machine_canonical_name"
+      - "the site declares no goatnet_rung, or the name's env, site or slot disagrees with goatnet_rung, site_name_code or router_role"
+      - "the role or hardware tag is not in ops/bootstrap/machine-names.yaml"
+      - "two machines carry one name, or the group names no machine"
+    fixes:
+      - "declare machine_canonical_name on each machine built before ADR 1282, and goatnet_rung and site_name_code in the site's variables"
+      - "correct the name or the variable the message names; a new role or tag is added to ops/bootstrap/machine-names.yaml"
+      - "check the inventory the same way with ops/ci/check-machine-names.py --inventory <file>"
+    read: docs/design/site-node-naming.md
+    matches:
+      - "name\\(s\\) refused by ADR 1282"
+      - "has no machine \\(no host in it, directly or through its children\\)"
+    exit: 2
+
+  - code: GB-474
+    tool: goatbuilder
+    title: a machine's label cannot be filled from the inventory
+    what: "A machine's label carries the place in words (`site_location`), its port's MAC once confirmed (`goat_mac`) and, on the box label, its model (`goat_model`, a platform of `ops/bootstrap/hardware-classes.yaml` that the name's hardware tag lists). One of those is missing or not valid. The message lists each machine and what to declare. Nothing was written."
+    causes:
+      - "the site declares no site_location"
+      - "the machine declares no goat_model, a model hardware-classes.yaml does not list, or a model outside its name's hardware tag"
+      - "goat_mac is not six two-digit hex fields joined by ':'"
+    fixes:
+      - "declare site_location in the site's variables and goat_model on each machine (host line or host_vars)"
+      - "a platform a tag lacks is added to the tag's platforms in ops/bootstrap/machine-names.yaml"
+      - "leave goat_mac unset until the MAC is confirmed: the label then prints a blank MAC line"
+    read: docs/design/site-node-naming.md
+    matches:
+      - "machine label\\(s\\) cannot be filled"
+    exit: 2

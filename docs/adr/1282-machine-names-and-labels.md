@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. The name check (`ops/ci/check-machine-names.py`) and its vocabulary (`ops/bootstrap/machine-names.yaml`) are built; the label sheet output of goatbuilder is designed, not built |
+| Status | Proposed. The name check (`ops/ci/check-machine-names.py`) and its vocabulary (`ops/bootstrap/machine-names.yaml`) are built, and so is the label sheet (`goatbuilder labels`) |
 | Date | 2026-12-02 |
 | Repo scope | goat core (`ops/bootstrap/machine-names.yaml`, `ops/ci/check-machine-names.py`, `docs/design/site-node-naming.md`, `docs/operations/bare-metal-install.md`); each deployment's overlay (its inventory) |
 | Supersedes | [ADR 0311](0311-peer-naming-convention.md), on acceptance |
@@ -84,7 +84,7 @@ first uses it. A name never leaves the form to fit a machine.
 |---|---|---|
 | `goatnet_rung` | site | `dev`, `preprod`, `prod` or `lab`; the `env` field. Required |
 | `site_name_code` | site | the `site` field. When unset, the site's `site_id` is the code. It names the site in machine names only: `site_id`, and every secret and group name derived from it, are unchanged |
-| `site_location` | site | the place in words, printed on the label's location line (designed, read by the label sheet) |
+| `site_location` | site | the place in words, printed on the label's location line |
 | `router_role` | host | `A` or `B` on a machine of a paired role; its `slot` is the same letter in lower case |
 | `machine_canonical_name` | host | on a machine built before this decision: the name it takes when it is rebuilt |
 
@@ -129,7 +129,7 @@ and on the top of its case, and the same on its box. The label carries:
 The box label adds the model and a line for the serial number.
 
 The label sheet is generated from the site's inventory by goatbuilder, for Letter and A4 paper
-(designed, not built; [`site-node-naming.md`](../design/site-node-naming.md) describes it).
+(`goatbuilder labels`; [`site-node-naming.md`](../design/site-node-naming.md) describes it).
 
 ### 8. Who labels, and when
 

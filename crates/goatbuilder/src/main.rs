@@ -40,6 +40,7 @@ mod inputs;
 mod inspect;
 mod joinmany;
 mod joinnode;
+mod labels;
 mod ladder;
 mod output;
 mod pins;
@@ -1087,6 +1088,16 @@ pub enum Cmd {
         #[arg(long, value_name = "FILE")]
         html: Option<PathBuf>,
     },
+    /// Write the label sheet of a site's machines (ADR 1282), from the inventory.
+    /// Reads the inventory only
+    ///
+    /// A front, a top and a box label for each machine of an inventory group,
+    /// with its name, its role in words, its rung, site and location, its
+    /// persistent port and that port's MAC (a blank line until `goat_mac` is
+    /// declared), and on the box its model and serial. One self-contained HTML file per paper size; print it
+    /// from a browser. Every name is held to ADR 1282 first (GB-473), and a
+    /// label that cannot be filled is refused (GB-474); nothing is written then.
+    Labels(LabelsArgs),
     /// Replace this binary with the release its goatnet serves at
     /// `get.<site>.<zone>/goatbuilder/`: the download is checked against its
     /// `.sha256` and the signed `SHA256SUMS` before anything is touched, and the
@@ -1418,6 +1429,35 @@ fn takes_fixture(cmd: &Cmd) -> bool {
     )
 }
 
+/// `goatbuilder labels`' arguments, built by their own function so the verb
+/// adds nothing to the frame of the command tree's builder.
+#[derive(clap::Args, Debug)]
+pub struct LabelsArgs {
+    /// The inventory group whose machines are labelled, directly or through
+    /// its child groups (a site's group, e.g. `zagros_site`).
+    pub group: String,
+    /// The INI inventory [default: ops/ansible/inventory/mgmt-hosts.ini of the checkout].
+    #[arg(long, value_name = "FILE")]
+    pub inventory: Option<PathBuf>,
+    /// The group_vars directory [default: the inventory's ../group_vars].
+    #[arg(long = "group-vars", value_name = "DIR")]
+    pub group_vars: Option<PathBuf>,
+    /// The paper size of the sheet.
+    #[arg(long, value_enum, default_value_t = LabelPaper::Both)]
+    pub paper: LabelPaper,
+    /// The directory the sheet is written to.
+    #[arg(long, value_name = "DIR", default_value = ".")]
+    pub out: PathBuf,
+}
+
+/// `goatbuilder labels --paper`.
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum LabelPaper {
+    Letter,
+    A4,
+    Both,
+}
+
 /// `goatbuilder update`'s subcommands.
 #[derive(Subcommand, Debug)]
 pub enum UpdateAction {
@@ -1468,6 +1508,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Promote { .. } => "promote",
         Cmd::Secrets { .. } => "secrets",
         Cmd::Endstate { .. } => "endstate",
+        Cmd::Labels(_) => "labels",
         Cmd::Assay { .. } => "assay",
         Cmd::JoinNode { .. } => "join-node",
         Cmd::Grow { .. } => "grow",
@@ -2021,6 +2062,20 @@ fn main() {
         Cmd::Assay { site, plan, only, vars, rows_out, values } => assay::run(
             &repo,
             &assay::Options { site, plan: *plan, only: only.as_deref(), vars, json_out: rows_out.as_deref(), values: values.as_deref(), stream: matches!(cli.output, OutputFormat::Table) },
+        ),
+        Cmd::Labels(LabelsArgs { group, inventory, group_vars, paper, out }) => labels::run(
+            &repo,
+            &labels::Options {
+                group,
+                inventory: inventory.as_deref(),
+                group_vars: group_vars.as_deref(),
+                papers: match paper {
+                    LabelPaper::Letter => vec![labels::Paper::Letter],
+                    LabelPaper::A4 => vec![labels::Paper::A4],
+                    LabelPaper::Both => vec![labels::Paper::Letter, labels::Paper::A4],
+                },
+                out,
+            },
         ),
         Cmd::Survey { envs, all, intra, inter, html } => {
             let html = html.as_deref().map(survey::html_path);

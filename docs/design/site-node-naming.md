@@ -9,7 +9,7 @@ is the decision; this document is how each part works and what state it is in.
 | The vocabulary, `ops/bootstrap/machine-names.yaml` | built |
 | The name check, `ops/ci/check-machine-names.py`, run in CI on `ops/bootstrap/examples/` | built |
 | The check run by a deployment on its own inventory | built (`--inventory`); not run on any deployment |
-| The label sheet output of goatbuilder | designed, not built |
+| The label sheet, `goatbuilder labels` | built |
 | Labelling steps in the site build-out documents | written |
 
 ## The name
@@ -55,9 +55,9 @@ The check and the label sheet read these variables; a deployment's inventory dec
 | `site_location` | site | the place in words, for the label |
 | `router_role` | host | `A` or `B`, on a machine of a paired role |
 | `machine_canonical_name` | host | on a machine built before ADR 1282: the name it takes when it is rebuilt |
-| `goat_model` | host | the machine's platform in `ops/bootstrap/hardware-classes.yaml`, for the label sheet (designed) |
-| `goat_mac` | host | the confirmed MAC of the machine's persistent port, for the label sheet (designed) |
-| `goat_serial` | host | the machine's serial number, for the box label (designed) |
+| `goat_model` | host | the machine's platform in `ops/bootstrap/hardware-classes.yaml`, for the label sheet. Required by `goatbuilder labels` |
+| `goat_mac` | host | the confirmed MAC of the machine's persistent port; unset, the label prints a blank MAC line |
+| `goat_serial` | host | the machine's serial number; unset, the box label prints a blank serial line |
 
 ## The check
 
@@ -109,14 +109,32 @@ and the same on the box:
 | host name today | the host name, for a machine with `machine_canonical_name` |
 | model and serial (box only) | `goat_model`, and `goat_serial` or a blank line |
 
-## The label sheet (designed, not built)
+## The label sheet
 
-`goatbuilder labels --env <goatnet> --site <site> [--paper letter|a4|both] [--out <dir>]` reads
-the overlay checkout's inventory and writes one self-contained, print-ready HTML file per paper
-size, with a front label, a top label and a box label for each machine of the site. It refuses,
-with an error from `ops/errors/catalog.yaml`, a machine whose name the check would refuse, and a
-machine with no `goat_model`, a model not in `hardware-classes.yaml`, or a model outside its
-name's hardware tag. A PDF is made with the browser's print.
+`goatbuilder labels` writes the sheet from the inventory. It reads only the inventory and
+writes one self-contained, print-ready HTML file per paper size, with a front label, a top label
+and a box label for each machine of an inventory group (directly or through its child groups).
+A PDF is made with the browser's print.
+
+```bash
+goatbuilder labels zagros_site --inventory ops/bootstrap/examples/zagros-host-site.ini --out /tmp
+goatbuilder labels <site group>                       # the checkout's ops/ansible/inventory/mgmt-hosts.ini
+goatbuilder labels <site group> --paper a4 --out <dir>
+```
+
+| Option | Default |
+|---|---|
+| `--inventory <file>` | `ops/ansible/inventory/mgmt-hosts.ini` of the checkout |
+| `--group-vars <dir>` | the inventory's `../group_vars` |
+| `--paper letter\|a4\|both` | `both`: `labels-<group>-letter.html` and `labels-<group>-a4.html` |
+| `--out <dir>` | the current directory |
+
+Before it writes anything, it holds every machine of the group to the name, with the rules of
+`ops/ci/check-machine-names.py` (GB-473), and refuses a machine whose label cannot be filled
+(GB-474): a site with no `site_location`, a machine with no `goat_model`, a model that
+`hardware-classes.yaml` does not list or that its name's hardware tag does not list, or a
+`goat_mac` that is not a MAC. The vocabulary and the platforms are carried in the binary; the
+inventory is the deployment's.
 
 ## Who labels, and when
 

@@ -131,6 +131,8 @@ Commands:
               off
   survey      How consistent the software is inside each goatnet and across the ladder's goatnets,
               read in one parallel pass. Reads only
+  labels      Write the label sheet of a site's machines (ADR 1282), from the inventory. Reads the
+              inventory only
   update      Replace this binary with the release its goatnet serves at
               `get.<site>.<zone>/goatbuilder/`: the download is checked against its `.sha256` and
               the signed `SHA256SUMS` before anything is touched, and the swap is atomic. Already

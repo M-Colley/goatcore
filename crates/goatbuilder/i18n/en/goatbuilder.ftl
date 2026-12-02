@@ -68,6 +68,11 @@ help-cmd-survey-long =
     How consistent the software is inside each goatnet and across the ladder's goatnets, read in one parallel pass. Reads only.
 
     Inside a goatnet: main's declared ref against each host's newest ledger row and the containers it runs from that image (a running one; a stopped one only on a warm standby with none running), hosts of one goatnet that disagree, the goat CLI on each host against the one its goatnet serves, and what goat-get serves against main. Across goatnets: one row per component, one column per goatnet, with the ladder's grade for every difference, as promote status grades it. Exit 3 on any drift or anything unread; a difference the ladder declares is reported, not failed.
+help-cmd-labels = Write the label sheet of a site's machines (ADR 1282), from the inventory. Reads the inventory only
+help-cmd-labels-long =
+    Write the label sheet of a site's machines (ADR 1282), from the inventory. Reads the inventory only
+
+    A front, a top and a box label for each machine of an inventory group, with its name, its role in words, its rung, site and location, its persistent port and that port's MAC (a blank line until `goat_mac` is declared), and on the box its model and serial. One self-contained HTML file per paper size; print it from a browser. Every name is held to ADR 1282 first (GB-473), and a label that cannot be filled is refused (GB-474); nothing is written then.
 help-cmd-update = Replace this binary with the release its goatnet serves at `get.<site>.<zone>/goatbuilder/`: the download is checked against its `.sha256` and the signed `SHA256SUMS` before anything is touched, and the swap is atomic. Already current: one row, exit 0. `--check` reads only (exit 3 when behind). The surface: `GOATBUILDER_UPDATE_URL`, else `--site` from its group_vars, else the one the last update used
 help-cmd-completion = Print a shell completion script to stdout (`goatbuilder completion zsh >> ~/.zshrc`). For live candidates a static script cannot know — the sites, components and goatnets this checkout declares — wire a hook to `goatbuilder _complete` (see the generated script's header)
 help-cmd-docs = The command reference: `goatbuilder docs` points at it; `--markdown` emits the whole thing, walked from the live command tree so it can never drift from `--help`
