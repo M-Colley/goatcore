@@ -1213,6 +1213,10 @@ const DefaultClaimRequeueAfter = 10 * time.Minute
 // Status-guarded UPDATE per row (mirrors ArchiveStaleInvites): a row that
 // reported back between read and write is left alone, and the sweep is
 // idempotent. after <= 0 uses DefaultClaimRequeueAfter.
+// requeueBeforeUpdate, when set (tests only), runs between RequeueStaleClaims'
+// list and its update of each row.
+var requeueBeforeUpdate func(id string)
+
 func (s *Store) RequeueStaleClaims(ctx context.Context, after time.Duration) ([]Proposal, error) {
 	if after <= 0 {
 		after = DefaultClaimRequeueAfter
@@ -1253,13 +1257,16 @@ func (s *Store) RequeueStaleClaims(ctx context.Context, after time.Duration) ([]
 			target = ProposalOffboardRequested
 		}
 		note := fmt.Sprintf("re-queued: runner did not report back within %s", after)
+		if requeueBeforeUpdate != nil {
+			requeueBeforeUpdate(p.ID)
+		}
 		clear := ""
 		if !s.site.SingleSite() {
 			clear = ", claim_site = ''"
 		}
 		res, err := s.db.ExecContext(ctx,
-			`UPDATE onboard_proposals SET status = $1, claimed_at = 0, note = $2`+clear+` WHERE id = $3 AND status = $4`,
-			target, note, p.ID, p.Status)
+			`UPDATE onboard_proposals SET status = $1, claimed_at = 0, note = $2`+clear+` WHERE id = $3 AND status = $4 AND claimed_at = $5`,
+			target, note, p.ID, p.Status, p.ClaimedAt)
 		if err != nil {
 			return moved, fmt.Errorf("requeue stale claims: %s: %w", p.ID, err)
 		}
