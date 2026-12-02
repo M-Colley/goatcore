@@ -126,7 +126,15 @@ con() { # con <site> <METHOD> <path> [json]   the console's machine API, with th
   curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \
     -H 'Content-Type: application/json' ${4:+-d "$4"}
 }
-con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-approved and approved at that site
+con_status() { # con_status <site> <METHOD> <path> [json]  -> "<http status> <error code>", the code "-" when none
+  # For a write the scenario expects may be refused: con fails on any 4xx.
+  local port="CONSOLE_PORT_$1" out code
+  out="$(curl -sS -o "$SCRATCH/con_status.body" -w '%{http_code}' -X "$2" "http://127.0.0.1:${!port}$3" \
+    -H "Authorization: Bearer $CONSOLE_TOKEN" -H 'Content-Type: application/json' ${4:+-d "$4"})"
+  code="$(jq -r '.error.code // "-"' "$SCRATCH/con_status.body" 2>/dev/null || echo -)"
+  echo "$out $code"
+}
+con_intake() { # con_intake <site> <handle> <email>  -> the id of a new proposal filed at that site, not yet decided
   local body id
   body="$(jq -cn --arg h "$2" --arg e "$3" --arg env "$CONSOLE_ENV" '{env: $env, manifest: {
     identity: {handle: $h, email: $e, name: $h, status: "active", added_by: "admin@example.org"},
@@ -136,7 +144,12 @@ con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-a
     ory_idp: {enabled: false, sites: [], groups: [], fido2_required: false},
     zenoh: {enabled: false}}}')"
   id="$(con "$1" POST /api/onboard/intake "$body" | jq -r .id)"
-  [[ -n "$id" && "$id" != null ]] || { echo "con_admit: the console at site $1 returned no proposal id" >&2; return 1; }
+  [[ -n "$id" && "$id" != null ]] || { echo "con_intake: the console at site $1 returned no proposal id" >&2; return 1; }
+  echo "$id"
+}
+con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-approved and approved at that site
+  local id
+  id="$(con_intake "$1" "$2" "$3")"
   con "$1" POST "/api/onboard/proposals/$id/sponsor-approve" '{}' >/dev/null
   con "$1" POST "/api/onboard/proposals/$id/approve" '{}' >/dev/null
   echo "$id"
