@@ -1,0 +1,25 @@
+# A Billie node (docs/design/goatbuilder-build-targets.md section 3.4): the
+# small computer that runs the sensor kit's relays, one kid per sensor wired to
+# it. join-node builds it by push from a reachable Ubuntu 24.04 host.
+#
+# open-billie, the platform's own repository, installs it at a pinned, signed
+# release: the release components billie-platform and one per kid in
+# ops/pins/fleet-pins.yaml, all files of one SHA256SUMS signed by its release
+# workflow. A machine of this type declares its sensors in billie_sensors in its
+# host_vars; a kid's entry runs only where a declared sensor names it, so a node
+# with no sensor runs no kid. A declared sensor whose kid has no pin is refused
+# (GB-471), never skipped. Its root is encrypted: it holds the node's fabric
+# identity. No site declares one yet, so standup builds none.
+schema: goatbuilder-target/v1
+type: billie
+families: [small-computer, host-class]
+encryption: root
+declares: [sensors]
+phases:
+  - label: "Billie platform (its package at the pinned release, then billie's own init, apply and verify)"
+    component: billie-platform
+    skip: "the Billie platform installs at a pinned, signed release, and it has no pin here: nothing is installed, and this machine runs no relays"
+  - label: "kid weather-station-bite (its bundle at the pinned release, then billie's own kid install, configure and activate)"
+    component: billie-kid-weather-station-bite
+    sensor_kid: weather-station-bite
+    skip: "the kid weather-station-bite installs at a pinned, signed release, and it has no pin here"

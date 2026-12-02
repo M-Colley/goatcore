@@ -158,6 +158,11 @@ pub(crate) struct Entry {
     /// A release component of the pins, installed at its pin.
     #[serde(default)]
     pub component: Option<String>,
+    /// The kid a component entry installs (a type that `declares: [sensors]`):
+    /// the entry runs only where a declared sensor names it, and is a declared
+    /// skip elsewhere.
+    #[serde(default)]
+    pub sensor_kid: Option<String>,
     #[serde(default)]
     pub skip: Option<String>,
 }
@@ -883,6 +888,14 @@ fn shape_problem(t: &TargetType) -> Option<String> {
         if e.component.is_some() && e.skip.is_none() {
             return Some(format!("phase entry {n} names a component and no skip: the reason when no pin for it exists"));
         }
+        if let Some(k) = &e.sensor_kid {
+            if e.component.is_none() || !t.declares.iter().any(|d| d == crate::sensors::DECLARES) {
+                return Some(format!("phase entry {n} names the sensor kid {k}: only a component entry of a type that declares sensors has one"));
+            }
+            if t.phases.iter().filter(|x| x.sensor_kid.as_deref() == Some(k.as_str())).count() > 1 {
+                return Some(format!("the sensor kid {k} is installed by more than one phase entry"));
+            }
+        }
         if e.builtin.is_none() && e.label.is_none() {
             return Some(format!("phase entry {n} has no label"));
         }
@@ -998,6 +1011,14 @@ impl Targets {
     /// is not valid). Empty for any other type.
     pub(crate) fn declarations(&self, repo: &Path, t: &TargetType, site: &str, node: &str) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
+        if t.declares.iter().any(|d| d == crate::sensors::DECLARES) {
+            let (sensors, at) = crate::sensors::declared(repo, node)?;
+            let kids: Vec<&str> = t.phases.iter().filter_map(|e| e.sensor_kid.as_deref()).collect();
+            if let Some(s) = sensors.iter().find(|s| !kids.contains(&s.kid.as_str())) {
+                return Err(goat_errors::coded("GB-471", format!("{node} declares a sensor for the kid {} ({at}), and the type {} installs no such kid (it installs: {}). Nothing on the machine was changed", s.kid, t.name, if kids.is_empty() { "none".to_string() } else { kids.join(", ") })).into());
+            }
+            out.push((crate::sensors::line(&sensors), at));
+        }
         if t.declares.iter().any(|d| d == crate::tap::KEY) {
             let (tap, at) = crate::tap::required(repo, &t.name, node)?;
             out.push((tap.line(), at));
@@ -1332,7 +1353,7 @@ mod tests {
 
     #[test]
     fn the_shipped_types_load_with_and_without_a_checkout_that_has_them() {
-        let want = ["breakglass", "core", "federation-boundary", "first-bite", "goat-processors", "network-jump", "network-tap", "obs", "octo-pod", "phone", "simple-boundary"];
+        let want = ["billie", "breakglass", "core", "federation-boundary", "first-bite", "goat-processors", "network-jump", "network-tap", "obs", "octo-pod", "phone", "simple-boundary"];
         assert_eq!(load(&repo()).unwrap().names(), want);
         let empty = tempfile::tempdir().unwrap();
         let t = load(empty.path()).unwrap();

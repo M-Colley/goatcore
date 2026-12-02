@@ -63,6 +63,7 @@ mod standup;
 mod survey;
 mod tap;
 mod tap_machine;
+mod sensors;
 mod targets;
 #[cfg(test)]
 mod test_support;

@@ -52,12 +52,13 @@
       ]
     },
     "declares": {
-      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8).",
+      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
-          "tap"
+          "tap",
+          "sensors"
         ]
       }
     },
@@ -240,6 +241,10 @@
         },
         "component": {
           "description": "A release component of the pins (artifact_type: release): installed at its pin, or skipped with the reason in skip.",
+          "$ref": "#/definitions/name"
+        },
+        "sensor_kid": {
+          "description": "For a component entry of a type that declares sensors: the kid it installs. The entry runs only where a sensor the machine declares (billie_sensors) names this kid, and is a declared skip elsewhere (checked by the loader).",
           "$ref": "#/definitions/name"
         },
         "skip": {

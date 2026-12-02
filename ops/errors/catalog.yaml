@@ -6709,3 +6709,35 @@ entries:
     exit: 1
     matches:
       - "^GB-463: "
+
+  - code: GB-470
+    tool: goatbuilder
+    title: a Billie node's sensor declaration is not valid
+    what: "A machine of a type that declares `sensors` (the Billie node) lists, in its host_vars, `billie_sensors`: each sensor wired to it, with the `kid` that decodes it, its `transport` (udp or tcp), `port`, the node's `bind_address` on the sensor link, the `source_cidr` the sensor sends from, an optional `listener` of the kid, and optionally the link's `interface` and `address` together. No list, or an empty one, is a node with no sensor, which runs no kid. The message names what in the declaration is wrong and the file it is in. join-node refuses before any phase, a dry run too. Nothing on the machine was changed."
+    causes:
+      - "the value is not a list, or a sensor is not a mapping or has an unknown key"
+      - "a key is missing or templated, or a value is not the kind named (an IPv4 address, a network, a port from 1 to 65535)"
+      - "one kid is declared twice, or an interface is given without its address, or the address is not the bind address"
+      - "billie_sensors is declared in more than one host_vars file of the machine"
+    fixes:
+      - "correct billie_sensors in ops/ansible/host_vars/<machine>.yml, as ops/goatbuilder/targets/README.md shows"
+    read: ops/goatbuilder/targets/README.md
+    matches:
+      - "billie_sensors \\(.*\\) is not valid: "
+    exit: 2
+
+  - code: GB-471
+    tool: goatbuilder
+    title: a Billie node declares a sensor whose kid it cannot install
+    what: "A declared sensor's kid is installed only from a pinned, signed release, by the type's entry for that kid (`sensor_kid` in the type file). The type has no entry for the kid the sensor names, or the pins have no release pin of that kid's component for the machine's group. A declared sensor is refused, never skipped: the node would run none of the relays its declaration asks for. join-node refuses before any phase. Nothing on the machine was changed."
+    causes:
+      - "the sensor names a kid the type file does not install"
+      - "the goatnet's pins have no row, or no release pin for the group, of the kid's component"
+    fixes:
+      - "correct the sensor's kid, or remove the sensor from billie_sensors"
+      - "pin the kid's release component for the group (ops/pins/fleet-pins.yaml), as the public opt-in rows show"
+    read: ops/goatbuilder/targets/README.md
+    matches:
+      - "installs no such kid"
+      - "GB-471: .* declares sensors whose kid has no release pin"
+    exit: 2

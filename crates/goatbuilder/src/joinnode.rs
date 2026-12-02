@@ -1311,7 +1311,22 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // What the type converges as: its file's phases, in order.
     let cx = Converge { repo, r: &r, o, gv: &gv, site_group: &site_group, group: &group, upper: &upper, founder_site: &founder_site, founder_group: &founder_group, pre: &pre, inv: &inv_after };
     let v13 = Values::new(converged, site, &founder_site).sourced(repo, converged);
+    // The kids a Billie node's sensors name (a type that declares sensors): a
+    // kid's entry runs only where one names it.
+    let sensors = if converged.declares.iter().any(|d| d == crate::sensors::DECLARES) { crate::sensors::declared(repo, node)?.0 } else { Vec::new() };
+    let mut unpinned_kids: Vec<String> = Vec::new();
     for e in converged.phases.iter().filter(|e| e.applies(joiner)) {
+        if let Some(k) = &e.sensor_kid {
+            if !sensors.iter().any(|s| &s.kid == k) {
+                let why = format!("no sensor of {node} names the kid {k} (billie_sensors in its host_vars): it is not installed, and no relay of it runs");
+                ev.push(p(13, "SKIP", &e.tagged(&converged.name, &v13), format!("echo {}", sh_quote(&format!(">> {why}")))));
+                continue;
+            }
+            if let (Some(c), crate::release_deploy::Pinned::No(why)) = (&e.component, crate::release_deploy::pinned(repo, e.component.as_deref().unwrap_or_default(), o.env, &group)?) {
+                unpinned_kids.push(format!("{k} (the release component {c}: {why})"));
+                continue;
+            }
+        }
         if let Some(name) = &e.builtin {
             cx.builtin(name, &mut ev)?;
         } else if let Some(reason) = &e.skip {
@@ -1341,6 +1356,13 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         } else {
             ev.push(p(13, "A", &e.tagged(&converged.name, &v13), v13.command(&e.plays, &r, &pre, &inv_after, &format!(" -l {node}"))));
         }
+    }
+    // A declared sensor whose kid has no pin is refused, never skipped: the node
+    // would run none of the relays its declaration asks for.
+    if !unpinned_kids.is_empty() && o.from <= 13 && o.to >= 13 {
+        let why = format!("GB-471: {node} declares sensors whose kid has no release pin for {group}: {}. A declared sensor's kid is installed from a pinned, signed release, and none is here. Nothing was changed.", unpinned_kids.join("; "));
+        ev.insert(0, p(o.from.max(1), "GATE", "a declared sensor's kid has no release pin: refused before the node changes (GB-471)", format!("echo {} >&2; exit 1", sh_quote(&why))));
+        ev.push(p(13, "GATE", "a declared sensor's kid has no release pin (GB-471)", format!("echo {} >&2; exit 1", sh_quote(&why))));
     }
     // A core at the founder's site with no standby declared is refused at the
     // run's first phase too, so a run (or a resume) stops before the node changes.
