@@ -265,6 +265,38 @@ mod tests {
         check_with(b, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin")], &[TRUNK_ENV, "GOAT_DEPLOY_OFFLINE"]).unwrap()
     }
 
+    /// A list of commits longer than one pipe buffer: the script prints its
+    /// first lines and still reaches its count line and its fix (behind), and
+    /// still runs (ahead). Cutting the list with `head` under `pipefail` ended
+    /// the script on SIGPIPE before both.
+    #[test]
+    fn a_long_list_of_commits_keeps_its_count_and_its_fix() {
+        let (root, a, b) = pair("long");
+        let long = "x".repeat(1000);
+        for i in 0..100 {
+            fs::write(a.join("ops/ansible/x"), format!("{i}")).unwrap();
+            git(&a, &["commit", "-qam", &format!("role change {i} {long}")]);
+        }
+        git(&a, &["push", "-q", "origin", "main"]);
+        let f = run(&b);
+        assert!(f.refused());
+        assert!(f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 90 more"), "{}", f.check.detail);
+        assert!(f.check.detail.contains("would remove on the host"), "{}", f.check.detail);
+        assert!(f.check.fix.as_deref().unwrap().contains("pull --ff-only origin main"), "{:?}", f.check.fix);
+
+        git(&b, &["pull", "-q", "--ff-only", "origin", "main"]);
+        git(&b, &["checkout", "-qb", "feat"]);
+        for i in 0..100 {
+            fs::write(b.join("docs-f"), format!("{i}")).unwrap();
+            git(&b, &["add", "-A"]);
+            git(&b, &["commit", "-qm", &format!("feature commit {i} {long}")]);
+        }
+        let f = run(&b);
+        assert!(!f.refused(), "{}", f.check.detail);
+        assert!(f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 95 more"), "{}", f.check.detail);
+        drop(root);
+    }
+
     #[test]
     fn current_runs_behind_refuses_ahead_warns() {
         let (root, a, b) = pair("c3");

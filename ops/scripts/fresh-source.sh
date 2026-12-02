@@ -126,7 +126,9 @@ if [ -n "$MISSING" ]; then
     echo "fresh-source: GB-064 REFUSE — this checkout is behind $TRUNK in what a deploy reads (${PATHS[*]}); refusing before any host is touched (contract C3)."
     echo "  HEAD $(git -C "$REPO" rev-parse --short HEAD) (${branch:-detached HEAD}); $TRUNK $(git -C "$REPO" rev-parse --short "$SHA")"
     echo "  $N commit(s) on $TRUNK not in this checkout change those paths (newest first):"
-    printf '%s\n' "$MISSING" | head -10 | sed 's/^/    /'
+    # sed reads the whole list: head would close the pipe early, and printf
+    # would end the script on SIGPIPE (pipefail) before the count and the fix.
+    printf '%s\n' "$MISSING" | sed -n '1,10s/^/    /p'
     if [ "$N" -gt 10 ]; then echo "    … and $((N - 10)) more"; fi
     echo "  A role, play or group_vars file rendered from this tree would remove on the host what those commits added, and the play would report success."
     echo "  fix: $FIX"
@@ -141,7 +143,7 @@ if [ "$QUIET" = 0 ]; then
     N="$(printf '%s\n' "$AHEAD" | grep -c .)"
     {
       echo "fresh-source: WARN — this checkout carries $N commit(s) not on $TRUNK; they are deployed with this run:"
-      printf '%s\n' "$AHEAD" | head -5 | sed 's/^/    /'
+      printf '%s\n' "$AHEAD" | sed -n '1,5s/^/    /p'
       if [ "$N" -gt 5 ]; then echo "    … and $((N - 5)) more"; fi
     } >&2
   fi
