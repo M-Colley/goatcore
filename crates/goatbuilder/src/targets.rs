@@ -237,6 +237,10 @@ pub(crate) struct TargetType {
     pub source: Option<TypeSource>,
     #[serde(default)]
     pub phases: Vec<Entry>,
+    /// Read from a private overlay's directory, not goatcore's: such a type may
+    /// declare a group of its site's own taxonomy (ADR 1275 2e).
+    #[serde(skip)]
+    pub overlay: bool,
 }
 
 impl TargetType {
@@ -768,7 +772,8 @@ pub(crate) fn load(repo: &Path) -> Result<Targets> {
     let mut types = BTreeMap::new();
     let mut places = BTreeMap::new();
     for (name, (at, text)) in collect(repo, &from, shipped::<ShippedTypes>(), TYPES_DIR, OVERLAY_TYPES_DIR)? {
-        let t: TargetType = read(&types_schema, &at, &text)?;
+        let mut t: TargetType = read(&types_schema, &at, &text)?;
+        t.overlay = at.starts_with(OVERLAY_TYPES_DIR);
         if format!("{}.yaml", t.name) != name {
             return Err(invalid(&at, format!("it names the type '{}'; the file's name is the type's", t.name)));
         }
