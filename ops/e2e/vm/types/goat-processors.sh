@@ -65,7 +65,7 @@ gp_selftest() {
 
 type_cases() {
   step router 0 -- gp_router
-  step phase-13 0 "release verified: $GP_DEB" "goat-processors-runner-deploy.yml" "goat-processors runner | 8 acceptance replay" "failed=0" "!fatal:" -- join_13
+  step phase-13 0 "release verified:" "$GP_DEB ($VM_ARCH) sha256" "goat-processors-runner-deploy.yml" "goat-processors runner | 8 acceptance replay" "failed=0" "!fatal:" -- join_13
   step running 0 "active" "0.8.1" -- vm_ssh 'systemctl is-active goat-processors; goat-processors version'
   step conformance-vectors 0 "the same vectors" -- gp_vectors_same
   step conformance-replay 0 "failed []" -- gp_selftest
