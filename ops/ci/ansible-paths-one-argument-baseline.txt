@@ -54,8 +54,6 @@ ops/ansible/roles/snitch-bundle/tasks/Linux.yml :: Extract snitch probe key from
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | export the trust bundle on the CA holder
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | mint a join token on the CA holder
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | up spire-agent
-ops/ansible/roles/spire/tasks/main.yml :: spire | check which registration entries exist
-ops/ansible/roles/spire/tasks/main.yml :: spire | create missing registration entries (CN-bearing via dns_name)
 ops/ansible/roles/spire/tasks/main.yml :: spire | drop a retired partner's bundle from the SPIRE datastore
 ops/ansible/roles/spire/tasks/main.yml :: spire | export trust-bundle (CA) to host for the router to trust
 ops/ansible/roles/spire/tasks/main.yml :: spire | generate one-time join token (only when agent not yet attested)

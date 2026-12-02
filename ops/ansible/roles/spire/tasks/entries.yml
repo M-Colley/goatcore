@@ -1,0 +1,60 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Reconcile the declarative registration entries (create-if-missing), parented
+# to this host's agent. Imported by main.yml.
+
+- name: spire | check which registration entries exist under this host's agent
+  # Filtered by parent AND spiffe id, the same pair the create below writes. A
+  # filter on the spiffe id alone also finds an entry another agent parents (a
+  # second server on a shared datastore, a migration's old entry), reads it as
+  # present and creates nothing, so this agent's workload never gets an SVID
+  # while the deploy reports clean (ADR 1164, Consequences).
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - entry
+      - show
+      - -parentID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ item.spiffe_id }}"
+    chdir: "{{ spire_compose_dir }}"
+  register: spire_entry_show
+  changed_when: false
+  loop: "{{ spire_registration_entries }}"
+  loop_control:
+    label: "{{ item.spiffe_id }}"
+
+- name: spire | create missing registration entries (CN-bearing via dns_name)
+  # SPIRE 1.11 flag is `-dns` (not `-dnsName`); the FIRST -dns becomes the SVID
+  # Subject CN — which is how the CN-only Zenoh ACL admits the SVID.
+  # -x509SVIDTTL takes integer SECONDS (the server.conf duration-string form
+  # like "1h" does NOT apply here — passing a stripped "1" would mint 1-second
+  # SVIDs). spire_*_ttl_seconds carries the seconds value.
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - entry
+      - create
+      - -parentID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ item.item.spiffe_id }}"
+      - -selector
+      - "{{ item.item.selector }}"
+      - -dns
+      - "{{ item.item.cn_dns_name }}"
+      - -x509SVIDTTL
+      - "{{ item.item.x509_svid_ttl_seconds | default(spire_default_svid_ttl_seconds) }}"
+  loop: "{{ spire_entry_show.results }}"
+  loop_control:
+    label: "{{ item.item.spiffe_id }}"
+  when: "'Found 0 entries' in item.stdout"
+  changed_when: true
