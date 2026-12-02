@@ -2601,6 +2601,9 @@ export PG_USER=""
 # ops/vm-image/zero-saas/laptop-phase11.sh
 export PHASE10_AVENUE=""
 
+# ops/e2e/vm/laptop-overlay.sh
+export PHASES=""
+
 # ops/scripts/phone-node-integrity.sh
 export PHONE_NODE_GATE_MIB=""
 

@@ -221,7 +221,7 @@ class ThenGoatProcessors(unittest.TestCase):
         case = re.search(r'case "\$THEN" in\n.*?\nesac', self.src, re.S).group(0)
         for then, jsite, rc, says in (("goat-processors", "", 2, "--then goat-processors needs --joiner-site"),
                                       ("goat-processors", "beta", 0, "2 3 4"),
-                                      ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors or federation-boundary")):
+                                      ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary or overlay")):
             script = (f'die() {{ echo "$*" >&2; exit 2; }}\nTHEN={then}; JSITE={jsite}; OBS_N=4; BG_N=5; HOSTS="2 3"\n'
                       + case + '\necho "$HOSTS"\n')
             p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
