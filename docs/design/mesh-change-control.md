@@ -274,6 +274,10 @@ built on the transfer-engine primitives in `members.rs`.
   role installs both files in `/etc/goat/warrant/acl/` from the checkout it
   deploys from, and the unit names that directory in
   `GOAT_ACL_DECLARATION_DIR`.
+- It reaches the NetBird management API over TLS with the public roots, and
+  also trusts the CA certificates the goat context names in its `ca-roots.pem`
+  (and nothing else): a goatlite's management serves a certificate its own
+  goatnet CA signed. Built; the `goat admin peer` verbs use the same client.
 - `--mode report|enforce`; the file's `converge:` is the ceiling — the CLI can
   lower `enforce` to `report`, never raise it.
 - Enforce adds before it removes, per group, and re-reads to verify (ADR 1088's

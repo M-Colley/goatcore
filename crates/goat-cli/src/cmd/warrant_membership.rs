@@ -2493,7 +2493,11 @@ pub async fn run_resume(ctx: &crate::cmd::Ctx, a: ResumeArgs) -> anyhow::Result<
 // Execution
 // ---------------------------------------------------------------------------
 
-fn nb_client(scope: &str, mgmt_url: Option<&str>) -> anyhow::Result<NetbirdClient> {
+fn nb_client(
+    scope: &str,
+    mgmt_url: Option<&str>,
+    roots_pem: &[u8],
+) -> anyhow::Result<NetbirdClient> {
     let scoped = format!("{}_NB_API_TOKEN", scope.to_uppercase().replace('-', "_"));
     let token = std::env::var("GOAT_NB_API_TOKEN")
         .ok()
@@ -2513,7 +2517,8 @@ fn nb_client(scope: &str, mgmt_url: Option<&str>) -> anyhow::Result<NetbirdClien
                 "NetBird management URL not set — pass --mgmt-url or export $GOAT_NB_MGMT_URL"
             )
         })?;
-    Ok(NetbirdClient::new(url, token))
+    NetbirdClient::with_roots(url, token, roots_pem)
+        .map_err(|e| anyhow::anyhow!("the goat context's ca-roots.pem: {e}"))
 }
 
 /// Taxonomy prefixes longer than ours that start with ours (see [`is_managed`]).
@@ -2666,7 +2671,11 @@ pub async fn run_apply(ctx: &crate::cmd::Ctx, a: ApplyArgs) -> anyhow::Result<()
     let mode = mode_under_pause(requested, &pause);
     announce_pause(&pause, &a);
 
-    let nb = nb_client(&a.scope, a.mgmt_url.as_deref())?;
+    let roots = ctx
+        .profile
+        .netbird_tls_roots()
+        .map_err(|e| anyhow::anyhow!("{}: {e}", ctx.profile.ca_roots_path().display()))?;
+    let nb = nb_client(&a.scope, a.mgmt_url.as_deref(), &roots)?;
     let live = read_live(&nb).await?;
     let baselines = live.baselines(&decl);
     let mut plan = plan_membership(

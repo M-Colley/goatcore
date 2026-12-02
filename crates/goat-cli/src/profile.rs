@@ -409,7 +409,39 @@ impl Profile {
                 ),
             })?;
 
-        Ok(panoscope_core::netbird::NetbirdClient::new(mgmt_url, token))
+        let bad_roots = |why: String| crate::errors::GoatError::ProfileMissing {
+            context: self.context.clone(),
+            hint: format!(
+                "{} names the CA a NetBird management may chain to, and {why}; fix or remove it",
+                self.ca_roots_path().display()
+            ),
+        };
+        let roots = self.netbird_tls_roots().map_err(bad_roots)?;
+        panoscope_core::netbird::NetbirdClient::with_roots(mgmt_url, token, &roots)
+            .map_err(bad_roots)
+    }
+
+    /// The CA certificates this context names (its `ca-roots.pem`), which a
+    /// NetBird management server's certificate may chain to besides the public
+    /// roots: a goatlite's management serves a certificate its goatnet's own CA
+    /// signed. Nothing else is added; empty when the context has no such file.
+    /// A file that cannot be read, or larger than any set of roots (1 MiB), is
+    /// an error, never taken as no roots.
+    pub fn netbird_tls_roots(&self) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let f = match std::fs::File::open(self.ca_roots_path()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("it cannot be read: {e}")),
+        };
+        let mut pem = Vec::new();
+        f.take(1 << 20 | 1)
+            .read_to_end(&mut pem)
+            .map_err(|e| format!("it cannot be read: {e}"))?;
+        if pem.len() > 1 << 20 {
+            return Err("it is larger than 1 MiB".into());
+        }
+        Ok(pem)
     }
 
     /// Best-effort derive the NetBird mgmt URL from the profile's
@@ -1001,5 +1033,68 @@ mod portal_token_env_tests {
         if let Some(v) = prev {
             unsafe { std::env::set_var("GOAT_PORTAL_TOKEN", v) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tls_roots_tests {
+    use super::Profile;
+
+    #[test]
+    fn only_the_contexts_own_roots_are_added() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Profile {
+            dir: t.path().to_path_buf(),
+            context: "zagros".into(),
+        };
+        assert!(
+            p.netbird_tls_roots().unwrap().is_empty(),
+            "a context that names no CA adds none"
+        );
+        std::fs::create_dir_all(p.context_dir()).unwrap();
+        std::fs::write(
+            p.ca_roots_path(),
+            "-----BEGIN CERTIFICATE-----\nCTX\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(p.netbird_tls_roots().unwrap())
+                .unwrap()
+                .matches("BEGIN CERTIFICATE")
+                .count(),
+            1
+        );
+        // Another context's roots are not this one's.
+        let q = Profile {
+            dir: t.path().to_path_buf(),
+            context: "beta".into(),
+        };
+        assert!(q.netbird_tls_roots().unwrap().is_empty());
+        // Too large to be a set of roots: an error, not "none".
+        std::fs::write(p.ca_roots_path(), vec![b'a'; (1 << 20) + 2]).unwrap();
+        assert!(p
+            .netbird_tls_roots()
+            .unwrap_err()
+            .contains("larger than 1 MiB"));
+    }
+
+    #[test]
+    fn a_goatnet_ca_reaches_the_client_and_a_bad_one_is_refused() {
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let ca = params.self_signed(&key).unwrap().pem();
+        let url = || "https://netbird.zagros.example.org".to_string();
+        let c =
+            panoscope_core::netbird::NetbirdClient::with_roots(url(), "t".into(), ca.as_bytes())
+                .unwrap();
+        assert!(c.is_enabled());
+        let bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        assert!(panoscope_core::netbird::NetbirdClient::with_roots(
+            url(),
+            "t".into(),
+            bad.as_bytes()
+        )
+        .is_err());
     }
 }
