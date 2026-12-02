@@ -61,6 +61,20 @@ Status words: **built** (the code is on `main`), **designed** (decided, not
 implemented), **not built**, **in review** (a pull request is open),
 **measured** (a named run with a record passed), **not measured** (exists and has not been exercised by the named test).
 
+**Fallback proofs.** Some rows need a person outside this repository's
+work: a partner running a second goatnet, an outside reader, an operator at a
+standing goatnet. For such a row a fallback run may be kept: the row's own
+test, run in a synthetic environment (synthetic goatnets on cloud virtual
+machines, an agent session in place of a reader). The real proof stays the
+row's target. A fallback never changes a row to **measured**. A row may read
+**passed by fallback** only by the operator's decision, recorded in the row
+as the operator's with the date it was made, and with the fallback run's
+record linked beside the real proof the row still names. Until
+that decision, a fallback run is recorded in the row as a fallback and the
+row keeps its status. A fallback run says in its record what it stands in for:
+an agent session is not a person, and a synthetic goatnet is not a standing
+one.
+
 ### A. The promise is written and tested
 
 | # | Requirement | Status | Proven by |
