@@ -3,7 +3,7 @@
 # run.sh cannot run because nothing there can enrol a machine (gates J1 and J3;
 # ops/e2e/vm/README.md).
 #
-#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|goat-processors]]]
+#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|goat-processors|federation-boundary]]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #   founder.sh ... --phase-11-self [--joiner-site NAME]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
@@ -67,6 +67,13 @@
 # phase by phase and doctor --target, then the row's acceptance: the conformance vectors
 # the installed package carries are the engines' repository's at the release's commit,
 # byte for byte, and the runner replays every one and matches each.
+# With --then federation-boundary an eighth VM (10.88.0.8) is a federation boundary (ADR
+# 1219) that joins the founder's site the same way: the harness adds the PEERING-EDGE
+# class to the goatlite's ACL, and the site's membership declaration places the
+# machine's peer in PEERING-EDGE alone, which join-node phase 10 waits for (GB-456); the
+# laptop runs the declaration's converger (goat warrant apply) while phase 10 runs, as a
+# governed goatnet's management host does on a timer. Phase 13 is the type's declared
+# skip; then doctor --target federation-boundary.
 # Each phase is recorded with its result; the phases not run are named, with the
 # reason.
 #
@@ -116,7 +123,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,91p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,106p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -177,6 +184,9 @@ BG_N=5; BG_ADDR="10.88.0.$BG_N"; BG_MEM="${FOUNDER_BG_MB:-2048}"; BG="$NET-break
 NJ_N=6; NJ_ADDR="10.88.0.$NJ_N"; NJ_MEM="${FOUNDER_NJ_MB:-2048}"; NJ="$NET-network-jump-1"
 # --then simple-boundary: a simple boundary at the founder's site, after the node.
 SB_N=7; SB_ADDR="10.88.0.$SB_N"; SB_MEM="${FOUNDER_SB_MB:-2048}"; SB="$NET-simple-boundary-1"
+# --then federation-boundary: a federation boundary at the founder's site, after the node.
+# Its VM's host name is its node name: the membership declaration names its peer by it.
+FB_N=8; FB_ADDR="10.88.0.$FB_N"; FB_MEM="${FOUNDER_FB_MB:-2048}"; FB="$NET-federation-boundary-1"
 case "$THEN" in
   "") ;;
   obs)
@@ -194,7 +204,10 @@ case "$THEN" in
   goat-processors)
     [ -n "$JSITE" ] || die "--then goat-processors needs --joiner-site: the machine joins the joining site, after its core"
     HOSTS="2 3 $OBS_N" ;;
-  *) die "--then takes obs, breakglass, network-jump, simple-boundary or goat-processors" ;;
+  federation-boundary)
+    [ -n "$JSITE" ] || die "--then federation-boundary needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
+    HOSTS="2 3 $FB_N" ;;
+  *) die "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors or federation-boundary" ;;
 esac
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
 export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
@@ -267,6 +280,7 @@ if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "
 if [ "$THEN" = network-jump ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/nj.qcow2" 30G; seed nj ubuntu "$NJ_N"; fi
 if [ "$THEN" = simple-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/sb.qcow2" 30G; seed sb ubuntu "$SB_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
+if [ "$THEN" = federation-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/fb.qcow2" 30G; seed "$FB" ubuntu "$FB_N"; fi
 if [ "$THEN" = breakglass ]; then
   # Its second interface is the out-of-band link, a bearer with its own way out: QEMU's
   # user network on 198.51.100.0/24, its default route above the LAN's (ADR 1114 §5).
@@ -287,6 +301,7 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
 [ "$THEN" != network-jump ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 [ "$THEN" != simple-boundary ] || boot sb "$R/sb.qcow2" "$SB_N" "$SB_MEM" 2 ""
+[ "$THEN" != federation-boundary ] || boot "$FB" "$R/fb.qcow2" "$FB_N" "$FB_MEM" 2 ""
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
@@ -961,6 +976,40 @@ PY
     [ -n "$STOPPED" ] || step gp-running "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$OBS_ADDR systemctl is-active goat-processors && ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$OBS_ADDR goat-processors version | grep -F $GP_VERSION" || STOPPED="the runner running at $GP_VERSION"
     [ -n "$STOPPED" ] || host_step gp-conformance-vectors gp_vectors_same || STOPPED="the runner's conformance vectors"
     [ -n "$STOPPED" ] || host_step gp-conformance-replay gp_replay || STOPPED="the runner's replay of its conformance vectors"
+  fi
+  # --then federation-boundary: a federation boundary joins the founder's site, declared as
+  # a person adds one: the class at the site, the machine's line under its type's group,
+  # the class in the goatlite's ACL (the PEERING-EDGE group and PLATFORM-ADMIN reaching it
+  # on SSH, one way: GB-431), and the site's membership declaration placing the machine's
+  # peer in PEERING-EDGE alone (exact:), which phase 10 waits for (GB-456): its key
+  # carries no group (ADR 1219; ADR 1275 Decision 4). The declaration's converger runs
+  # on a timer on a governed goatnet's management host (warrant-membership.yml); a
+  # goatlite runs none, so the laptop runs the same `goat warrant apply` every 15 s
+  # (from ~/.local/bin, where the laptop's provisioning installs goat: this shell is
+  # not a login shell, so its PATH does not have it)
+  # while phase 10 runs, bounded to one change (any other change refuses the whole run).
+  if [ -z "$STOPPED" ] && [ "$THEN" = federation-boundary ]; then
+    FBG="$(printf '%s' "$NET" | tr '-' '_')_federation_boundary_hosts"
+    MEMB="ops/warrant/membership/$NET"
+    on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, federation-boundary: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, federation-boundary: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the federation-boundary class at $NET"
+    [ -n "$STOPPED" ] || class_acl PEERING-EDGE "A federation edge router (ADR 1219): placed by the membership declaration; reached by the administrator on SSH only." || STOPPED="the PEERING-EDGE class in the goatlite's ACL"
+    [ -n "$STOPPED" ] || step fb-acl "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the PEERING-EDGE class"
+    DECLS+=("the PEERING-EDGE class in the goatlite's ACL: the group in its taxonomy (ops/ansible/netbird_acl_taxonomy.yml) and the rule PLATFORM-ADMIN to PEERING-EDGE on tcp 22, one way, in its rule intents, regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && printf '\n[$FBG]\n$FB ansible_host=$FB_ADDR ansible_user=ubuntu\n' >> ops/ansible/inventory/mgmt-hosts.ini && mkdir -p ops/ansible/group_vars/$FBG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > ops/ansible/group_vars/$FBG/vars.yml && mkdir -p $MEMB && printf 'version: 1\nscope: $NET\nconverge: enforce\n' > $MEMB/_scope.yaml && printf 'version: 1\nscope: $NET\ngenerated_from: \"\"\nidentity_hashes: {}\npeople: {}\n' > $MEMB/_baseline.generated.yaml && printf 'version: 1\nentries:\n  - peer: $FB\n    exact: [$UPN-PEERING-EDGE]\n    owner: admin@example.org\n    reason: the federation boundary of $NET, placed in PEERING-EDGE alone (ADR 1219)\n' > $MEMB/substrate.yaml" || STOPPED="declaring the federation boundary"
+    DECLS+=("the federation boundary $FB: the federation-boundary class at $NET in goatbuilder.yaml, its line under [$FBG] in inventory/mgmt-hosts.ini, group_vars/$FBG with its site (site_id), the NetBird client the run pins ($NB_VERSION) and the host-class family, and the site's membership declaration $MEMB (converge: enforce; no person baseline; one entry: $FB exact [$UPN-PEERING-EDGE])")
+    STAND_INS+=("the membership declaration's converger, which a governed goatnet runs on its management host on a timer (warrant-membership.yml): the laptop runs the same goat warrant apply --mode enforce --max-changes 1 every 15 s while join-node phase 10 runs, in a goat context $NET that names the goatnet's root as its CA (ca-roots.pem), and the stored token under the declared posture; its log is fb-converger.log")
+    [ -n "$STOPPED" ] || for n in $(seq 1 15); do
+      if [ "$n" = 10 ]; then
+        on_laptop "cd ~/goatcore && mkdir -p ~/.goat/contexts/$NET && cp ops/enrollment/ca/$NET/root-cert.pem ~/.goat/contexts/$NET/ca-roots.pem && rm -f /tmp/fb-converger.stop && : > /tmp/fb-converger.log && (nohup sh -c 'export PATH=\$HOME/.local/bin:\$PATH; while [ ! -e /tmp/fb-converger.stop ]; do python3 ops/secrets/posture.py exec -- env GOAT_CONTEXT=$NET goat warrant apply --membership --scope $NET --file $MEMB --acl-declaration ops/ansible --mode enforce --max-changes 1 --mgmt-url https://netbird.$zone --state-dir /tmp/fb-warrant-state >> /tmp/fb-converger.log 2>&1; echo \"-- \$(date -u +%H:%M:%SZ) exit \$?\" >> /tmp/fb-converger.log; sleep 15; done' > /dev/null 2>&1 &)" || { STOPPED="starting the membership converger"; break; }
+      fi
+      rc=0; step "fb-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $FB --class federation-boundary --address $FB_ADDR --from $n --to $n" || rc=1
+      if [ "$n" = 10 ]; then
+        on_laptop "touch /tmp/fb-converger.stop; sleep 1; cat /tmp/fb-converger.log" > "$RECORD/fb-converger.log" 2>&1 || true
+        mask "$RECORD/fb-converger.log"
+      fi
+      [ "$rc" = 0 ] || { STOPPED="join-node --class federation-boundary phase $n"; break; }
+    done
+    [ -n "$STOPPED" ] || step fb-doctor-target "goatbuilder -v --offline doctor --target federation-boundary --site $NET --node $FB --all" || STOPPED="doctor --target federation-boundary"
   fi
 fi
 if [ -z "$STOPPED" ] && [ "$ANSWER11" = 0 ]; then
