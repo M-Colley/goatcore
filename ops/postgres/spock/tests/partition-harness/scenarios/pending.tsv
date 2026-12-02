@@ -2,11 +2,8 @@
 # A name moves out of this file when its scenario file lands in this directory.
 portal-c1-schema-upload-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-slot-claim-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c2-vendor-edit-owner-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-collect-once-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c2-machine-enroll-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c2-budget-edit-owner-only	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
-portal-c2-decide-off-owner-refused	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c3-offboard-at-a-edit-at-b	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c3-grant-revoke-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)
 portal-c4-alias-both-sides	scenario not written yet; the portal registry is on Postgres and in the harness (admin-stores.sh)

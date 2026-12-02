@@ -6,3 +6,6 @@ console-c1-reactivation-request-both-sides	inventory C21 key not built: the requ
 console-c4-same-email-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's onboarding store, so two live proposals for one email reach no queue
 console-c4-org-slug-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's org store; last-write-wins keeps one org's facts and the other's reach no queue
 console-c4-ssh-key-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's onboarding store; each site keeps its own ssh_keys row for the pair
+portal-c2-vendor-edit-owner-only	design §3.1 class 2 not built for the portal (gate row I1): vendors has no owner_site, so B's edit is accepted and last-write-wins keeps it at both sites
+portal-c2-budget-edit-owner-only	design §3.1 class 2 not built for the portal (gate row I1): topic_budgets has no owner_site, so B's edit is accepted and last-write-wins keeps it at both sites
+portal-c2-decide-off-owner-refused	design §3.1 class 2 not built for the portal (gate row I1): data_access_requests and probation have no owner_site, so B's decisions are accepted and last-write-wins keeps them at both sites

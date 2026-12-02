@@ -121,6 +121,19 @@ reg_topic() { # reg_topic <site> <org> <key pattern>  -> the new topic's id, or 
   fi
 }
 
+reg_owned() { # reg_owned <site> <table>  -> the design's owner filter for a class 2 write at that site
+  # Design §3.1 class 2: a write to an owned row carries AND owner_site = <this
+  # site>, so a site that does not own the row changes nothing. A table without
+  # owner_site (the portal registry today) gets no filter: the write is made as
+  # the portal makes it now, and a scenario that expects the refusal fails.
+  if [[ "$(reg "$1" "SELECT count(*) FROM information_schema.columns WHERE table_name = '$2' AND column_name = 'owner_site';")" == 1 ]]; then
+    echo " AND $2.owner_site = 'site_$1'"
+  fi
+}
+reg_rows() { # reg_rows <site> <write ... RETURNING 1>  -> the number of rows the write changed
+  reg "$1" "WITH w AS ($2) SELECT count(*) FROM w;"
+}
+
 con() { # con <site> <METHOD> <path> [json]   the console's machine API, with the runner's token
   local port="CONSOLE_PORT_$1"
   curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \
