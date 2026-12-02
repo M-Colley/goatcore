@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Stand-in for `docker exec ... <container> psql ... -tAc <sql>`: answers the
+# schema version FAKE_SCHEMA_<container> names, or fails as psql does when the
+# table is missing (the value "missing").
+set -u
+container=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ "${args[$i]}" == psql ]]; then container="${args[$((i - 1))]}"; break; fi
+done
+var="FAKE_SCHEMA_${container//-/_}"
+val="${!var:-missing}"
+if [[ "$val" == missing ]]; then
+  echo 'ERROR:  relation "schema_migrations" does not exist' >&2
+  exit 1
+fi
+echo "$val"

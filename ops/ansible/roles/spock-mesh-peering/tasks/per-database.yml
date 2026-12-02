@@ -17,6 +17,10 @@
 #                      synchronize_data := false (see defaults/main.yml
 #                      for the truncate-direction hazard rationale).
 
+- name: "spock-mesh | [{{ spock_db.name }}] refuse a schema below its floor at any site"
+  ansible.builtin.include_tasks: schema-floor.yml
+  when: spock_db.name in (spock_mesh_schema_floor | default({}))
+
 - name: "spock-mesh | [{{ spock_db.name }}] grant spock-schema permissions to replicator"
   ansible.builtin.command:
     argv:

@@ -94,6 +94,19 @@ spock_mesh_databases:
   - name: "{{ spock_mesh_database }}"
     replication_sets: "{{ spock_mesh_replication_sets }}"
 
+# The lowest version a database's own schema (its schema_migrations table)
+# must be at, here and at every peer, before this role wires the database
+# into replication (tasks/schema-floor.yml). A database not named here has
+# no floor, and none is named yet. A store gets its floor in the change that
+# adds the first migration an older copy could not apply alongside it: for
+# the portal registry, the revocation ledger that parks a kind it does not
+# know, so that an older registry never refuses a revocation that reaches it
+# (design island-mode-multi-writer.md section 9.1, P3).
+#
+#   spock_mesh_schema_floor:
+#     portal_registry: <that migration's version>
+spock_mesh_schema_floor: {}
+
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
 # why are recorded in the ADR + ha-multi-site.md §5.6). Referenced from

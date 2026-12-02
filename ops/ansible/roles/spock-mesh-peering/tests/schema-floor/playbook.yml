@@ -1,0 +1,22 @@
+---
+# Runs tasks/schema-floor.yml on localhost against the stand-in docker in
+# bin/: this site's container is pg-here, the one peer's is pg-peer
+# (FAKE_SCHEMA_pg_here, FAKE_SCHEMA_pg_peer set by run.sh).
+- name: spock-mesh-peering | schema floor
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spock_mesh_postgres_container: pg-here
+    spock_mesh_local_node_name: site_here
+    spock_mesh_schema_floor:
+      portal_registry: 8
+    spock_db:
+      name: "{{ floor_db }}"
+    spock_mesh_target_peers:
+      - inventory_hostname: peer
+        node_name: site_peer
+  tasks:
+    - name: The floor check
+      ansible.builtin.include_tasks: ../../tasks/schema-floor.yml
+      when: spock_db.name in spock_mesh_schema_floor
