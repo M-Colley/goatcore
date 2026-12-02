@@ -297,12 +297,18 @@ uses — **carries, refuses, and round-trips**:
   one silently half-works — a peering can be established, mutually authenticated,
   and carrying nothing, with nothing logged at either end.
 
-With a counterparty that runs its own side, phase 14 does not reach PASS yet.
-The refusal rows need probe sessions that hold the partner's identity, and
-`spire/svid-chains` needs the partner's SPIRE server. Neither is on your side,
-so those rows stay open and the verdict is INCOMPLETE (exit 3). Moving each row
-to the side that owns its surface is designed, not built
-([federation-acceptance.md](../design/federation-acceptance.md) §6.4).
+With a counterparty that runs its own side, run phase 14 as a bilateral
+session: both sides run `goatbuilder federate test <partner> --bilateral <attempt>`
+with the same attempt number, within `FED_SESSION_WAIT` of each other. Each side
+then proves the rows whose surface it owns, and the partner's half arrives
+signed in its result
+([federation-acceptance.md](../design/federation-acceptance.md) §6.4). The
+refusal rows need one more setting at each side: your own probe launcher, as
+`FED_PROBE_LAUNCHER_OURS` (below). Without it, the partner's refusal rows stay
+BLOCKED, name you, and the verdict is INCOMPLETE (exit 3). Your edge's log and
+your SPIRE server are read from your declarations. This is built and tested in
+the federation test environment; it has not yet run between two goatnets on
+real machines.
 
 When you run both sides yourself, each side can be given the other's surfaces,
 and phase 14 can pass. The command derives only your own side. Give it the
@@ -317,16 +323,15 @@ partner's in the environment of the run, at each side:
   [federation-acceptance.md](../design/federation-acceptance.md#24-run-owned-time-limited-probes)
   §2.4.
 
-No probe launcher ships for a deployment. The one in the federation test
-environment (`ops/federation-e2e/lib/probe-launcher.sh`) drives that
-environment's lab hosts only. A one-party phase 14 PASS on your hardware needs a
-launcher written to that contract. Tutorial 4's runs pass because their harness
-supplies these surfaces and the probe sessions. Without
-them, the rows that need them are BLOCKED and phase 14 ends INCOMPLETE (exit 3),
-as it does with a partner that runs its own side. Once §6.4 is built, each side
-proves its own rows and needs none of the partner's surfaces. It still needs a
-launcher of its own, which starts probe sessions holding its own identities
-against the partner's edge (`FED_PROBE_LAUNCHER_OURS`, not yet on `main`).
+goatcore ships a launcher for a deployment's edge hosts,
+`ops/federation/standup/probe-launcher.sh`; its header lists its settings
+(`FED_PL_SSH` or `FED_PL_LOCAL`, `FED_PL_DIR` for the identities it installs,
+`FED_PL_PINS` for its image). Given as `FED_PROBE_LAUNCHER` with the partner's
+identities, it runs on the partner's edge host, which only a party running both
+goatnets can do. Given as `FED_PROBE_LAUNCHER_OURS` with your own identities, it
+runs on your edge host and dials the partner's, which is what each side of a
+bilateral session gives. The two are refused together. Without a launcher, the
+rows that need one are BLOCKED and phase 14 ends INCOMPLETE (exit 3).
 
 The access decision itself is a reviewable record: one file per partner under
 `ops/federation/partners/` in your goatnet's own repository, changed by pull
