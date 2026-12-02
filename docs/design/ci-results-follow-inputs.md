@@ -44,6 +44,23 @@ Everything a job reads is either in the checkout or named by a digest.
 A job that follows this rule passes with outbound network access limited to
 the registries its pinned inputs come from.
 
+**The Ansible collections.** Built: the jobs that install
+`ops/ansible/requirements.yml` (`ci.yml` python-and-ansible and python-tests,
+`deploy-e2e.yml` hermetic, `vm-types.yml`, `goatlite-vm-image.yml` build)
+run `ops/ci/ansible-collections.sh install`. While the collections' inputs
+(`ops/ansible/requirements.yml`, `ops/ci/ansible-collections/Dockerfile`) are
+those recorded in `ops/ci/ansible-collections/pin.txt`, it pulls the image
+`ansible-collections.yml` published from main, by digest, checks its revision
+label, and installs the tarballs it holds with `ansible-galaxy collection
+install --offline`. When the inputs changed, no image is recorded, or the pull
+fails three times, it installs from Ansible Galaxy through
+`ops/ci/ansible-galaxy-install.sh`, which reports a Galaxy that does not answer
+as `environment` (exit 69). A pull request that changes the inputs builds the
+image and installs from it with Galaxy switched off. Not built: a recorded
+image; `pin.txt` names one once main has published it. Not built:
+`ansible-syntax-check.yml` and `postgres-encoding-migrate.yml`, which install
+their own capped versions of three collections from Galaxy.
+
 ### Rule 2. Stages keep their results
 
 A long job is split into stages, each a job of its own, that hand their

@@ -110,8 +110,11 @@ jobs:
         # Each input is bounded and retried, and names itself in an annotation when it
         # still fails, so an unanswering mirror, index or Galaxy reads as the input it is
         # (docs/design/ci-results-follow-inputs.md, rule 1). apt goes through the mirror
-        # the apt-failover step above chose; Galaxy through ops/ci/ansible-galaxy-install.sh.
+        # the apt-failover step above chose; the collections from the image this repository
+        # publishes (ops/ci/ansible-collections.sh), Galaxy only when their inputs changed.
         timeout-minutes: 8
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=controller tools::$what failed (exit $rc)"; exit "$rc"; }; }
@@ -120,7 +123,7 @@ jobs:
           # libpcsclite-dev: ca-init links piv-go (the YubiKey path) even in dev mode
           dep "apt-get install" sudo apt-get "${apt_o[@]}" install -y -qq --no-install-recommends age jq openssh-client netcat-openbsd libpcsclite-dev pkg-config
           dep "pip install" python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema yq 'ansible-core>=2.16,<2.21'
-          dep "ansible collections" ops/ci/ansible-galaxy-install.sh -r ops/ansible/requirements.yml
+          dep "ansible collections" ops/ci/ansible-collections.sh install
       - name: Every prerequisite the hermetic tier needs is present (seconds, not a failed run)
         run: ops/e2e/prereqs.sh
       - name: Build goatbuilder

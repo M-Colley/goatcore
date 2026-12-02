@@ -1,0 +1,10 @@
+# The published image of Ansible collections that CI jobs install instead of
+# fetching from Ansible Galaxy, while the collections' inputs
+# (ops/ansible/requirements.yml and ops/ci/ansible-collections/Dockerfile) are
+# as they were at `revision` (ops/ci/ansible-collections.sh). After a change to
+# those inputs merges and main publishes the image, point this file at it:
+#   ops/ci/ansible-collections.sh pin ghcr.io/usareur-af/ansible-collections@sha256:<digest>
+# While no image is recorded, or the inputs differ, jobs install from Galaxy.
+image=
+revision=
+inputs=

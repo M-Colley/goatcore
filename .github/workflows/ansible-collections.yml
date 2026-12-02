@@ -1,0 +1,74 @@
+name: ansible-collections
+
+# The Ansible collections CI jobs install, published as one image, so that a
+# job installs them without reaching Ansible Galaxy
+# (ops/ci/ansible-collections.sh; docs/design/ci-results-follow-inputs.md).
+# A pull request that changes the collections' inputs builds the image and
+# installs from it with Galaxy switched off. A push to main also publishes it;
+# ops/ci/ansible-collections/pin.txt is then pointed at the published digest
+# (the step summary prints the command).
+#
+# Rollback: rm this file. Jobs install from Galaxy whenever pin.txt records no
+# image or names one whose inputs differ.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ansible/requirements.yml'
+      - 'ops/ci/ansible-collections/Dockerfile'
+      - 'ops/ci/ansible-collections.sh'
+      - '.github/workflows/ansible-collections.yml'
+  pull_request:
+    paths:
+      - 'ops/ansible/requirements.yml'
+      - 'ops/ci/ansible-collections/Dockerfile'
+      - 'ops/ci/ansible-collections.sh'
+      - '.github/workflows/ansible-collections.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: ansible-core
+        run: python3 -m pip install --quiet --retries 5 --timeout 30 'ansible-core==2.20.3'
+      # The one step that reaches Galaxy.
+      - name: Download the collections and build the image
+        run: ops/ci/ansible-collections.sh build ansible-collections:ci
+      # A proxy that answers nothing: any request to Galaxy fails.
+      - name: The image installs with Galaxy switched off
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+          HTTP_PROXY: http://127.0.0.1:9
+        run: ops/ci/ansible-collections.sh install-image ansible-collections:ci
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="ghcr.io/usareur-af/ansible-collections:sha-${GITHUB_SHA:0:12}"
+          docker tag ansible-collections:ci "$ref"
+          docker push "$ref"
+          digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$ref")"
+          {
+            echo "Published \`$digest\`, built from $GITHUB_SHA."
+            echo
+            echo "Point CI at it: \`ops/ci/ansible-collections.sh pin $digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
