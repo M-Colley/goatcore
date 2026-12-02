@@ -157,7 +157,19 @@ Three mechanisms:
    published in the compose overlay + a serving profile; verify at deploy. The end-to-end path
    exercised so far is the bootstrap + trust-sync below, which does not depend on it.)
 2. **Bootstrap** — a one-time `spire-server bundle set` per partner that provides `bundle_b64`
-   (the out-of-band first exchange `https_spiffe` needs before it can self-refresh). For a
+   (the out-of-band first exchange `https_spiffe` needs before it can self-refresh), set only while
+   the server answers NotFound for that trust domain: a rerun never replaces a bundle the refresh
+   already advanced, and any other answer stops the run (`roles/spire/tasks/partner-bundle-bootstrap.yml`,
+   tested in `tests/test_spire_partner_bundle_bootstrap.py`). A held bundle that differs from
+   `bundle_b64` is reported on every run, with the way to replace it: the held bundle is what this
+   server trusts for the partner, and replacing it is a deliberate step, never a side effect of a
+   deploy. After the partner's CA rotates the bundle endpoint's refresh has replaced it; setting
+   `bundle_b64` to the held bundle (`spire-server bundle list -id spiffe://<trust domain> -format pem`,
+   base64-encoded) ends the report. A wrong bundle (set by hand, or a partner that rebuilt its CA,
+   whose endpoint the held bundle can no longer verify) is replaced, once `bundle_b64` is confirmed to
+   be the partner's current bundle, with `spire-server bundle delete -id spiffe://<trust domain>`
+   (`-mode dissociate` when registration entries federate with it) and a deploy, which sets
+   `bundle_b64`. For a
    cross-sovereign peering, goat-peering-spire's phase 13 sets it only when the server holds no
    bundle for the partner, or the exchanged file's `spiffe_sequence` is newer, so a rerun never
    replaces a bundle the refresh already advanced (`roles/goat-peering-spire/tasks/bundle-import.yml`).

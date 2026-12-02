@@ -1,0 +1,85 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# One-time out-of-band bootstrap of each declared partner's PUBLIC bundle
+# (`spire_federates_with[].bundle_b64`), so the https_spiffe bundle endpoint can
+# verify the partner and refresh the bundle from then on. Imported by main.yml.
+#
+# Set only while this server holds no bundle for that trust domain (its answer
+# is a NotFound error); any other answer stops the run. A held bundle is never
+# replaced: once the partner's CA rotates, the refreshed bundle is newer than the
+# one written in group_vars, and setting it again on every deploy would take the
+# server back to the old one. A partner rebuilt under the same trust domain is
+# recovered by `spire-server bundle delete -id spiffe://<trust domain>` and a
+# deploy.
+
+- name: spire | which partner bundles this server already holds
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - bundle
+      - list
+      - -id
+      - "spiffe://{{ item.trust_domain | regex_replace('^spiffe://', '') }}"
+      - -format
+      - pem
+  register: spire_partner_bundle_held
+  changed_when: false
+  failed_when: >-
+    not (spire_partner_bundle_held.rc == 0 and 'BEGIN CERTIFICATE' in spire_partner_bundle_held.stdout)
+    and not (spire_partner_bundle_held.rc != 0 and 'code = NotFound' in (spire_partner_bundle_held.stderr ~ spire_partner_bundle_held.stdout))
+  loop: "{{ (spire_federates_with | default([])) | selectattr('bundle_b64', 'defined') | selectattr('bundle_b64') | list }}"
+  loop_control:
+    label: "{{ item.trust_domain }}"
+  when: spire_federation_enabled | default(false) | bool
+
+- name: spire | set each partner bundle this server does not hold yet
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - bundle
+      - set
+      - -format
+      - pem
+      - -id
+      - "spiffe://{{ item.item.trust_domain | regex_replace('^spiffe://', '') }}"
+    stdin: "{{ item.item.bundle_b64 | b64decode }}"
+    stdin_add_newline: false
+  changed_when: true
+  loop: "{{ spire_partner_bundle_held.results | default([]) | rejectattr('skipped', 'defined') | selectattr('rc', 'ne', 0) | selectattr('stderr', 'search', 'code = NotFound') | list }}"
+  loop_control:
+    label: "{{ item.item.trust_domain }}"
+
+# A held bundle that differs from bundle_b64 is never replaced here, and never
+# silently: the run says so, and names the way to replace it. After the partner's
+# CA rotates, the bundle endpoint's refresh has already replaced it, and the
+# difference is that refresh. A bundle that is wrong (set by hand, or the
+# partner rebuilt its CA so the refresh cannot verify its endpoint) is replaced by
+# deleting it, then deploying again, which bootstraps bundle_b64.
+- name: spire | say when a held partner bundle differs from bundle_b64
+  ansible.builtin.debug:
+    msg: >-
+      spire: WARNING the bundle this server holds for {{ item.item.trust_domain }}
+      differs from its bundle_b64 in group_vars, and is left as it is. If the
+      partner rotated its CA, the bundle endpoint's refresh replaced it: set
+      bundle_b64 to the held bundle (spire-server bundle list -id
+      spiffe://{{ item.item.trust_domain | regex_replace('^spiffe://', '') }} -format pem,
+      base64-encoded) and this warning stops. If the held bundle is wrong, first
+      confirm bundle_b64 is the partner's current bundle, then replace it:
+      docker exec spire-server {{ spire_bin_dir }}/spire-server bundle delete
+      -id spiffe://{{ item.item.trust_domain | regex_replace('^spiffe://', '') }}
+      (add -mode dissociate if registration entries federate with it), then
+      deploy again.
+  loop: "{{ spire_partner_bundle_held.results | default([]) | rejectattr('skipped', 'defined') | selectattr('rc', 'eq', 0) | list }}"
+  loop_control:
+    label: "{{ item.item.trust_domain }}"
+  when: >-
+    (item.stdout | regex_findall('-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----') | map('regex_replace', '\\s', '') | sort)
+    != (item.item.bundle_b64 | b64decode | regex_findall('-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----') | map('regex_replace', '\\s', '') | sort)

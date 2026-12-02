@@ -282,22 +282,12 @@
 # --- Federation (Phase C, recognition layer; docs/design/federated-trust-model.md) -----
 # One-time out-of-band bootstrap: import each declared partner's PUBLIC bundle so
 # the https_spiffe endpoint can verify the partner and self-refresh thereafter.
-# Idempotent — `bundle set` upserts. Only partners that supply `bundle_b64` are
+# Set only while the server holds none for that trust domain, never over a held
+# bundle (partner-bundle-bootstrap.yml). Only partners that supply `bundle_b64` are
 # bootstrapped here (others are expected pre-seeded or reachable). trust-sync
 # then folds the federated bundles into the router trust every tick.
 - name: spire | bootstrap federated partner bundles (one-time bundle set)
-  when:
-    - spire_federation_enabled | default(false)
-    - item.bundle_b64 is defined and item.bundle_b64 | length > 0
-  loop: "{{ spire_federates_with | default([]) }}"
-  loop_control:
-    label: "{{ item.trust_domain }}"
-  ansible.builtin.shell:
-    cmd: >-
-      echo '{{ item.bundle_b64 }}' | base64 -d |
-      docker exec -i spire-server {{ spire_bin_dir }}/spire-server
-      bundle set -format pem -id spiffe://{{ item.trust_domain }}
-  changed_when: false
+  ansible.builtin.import_tasks: partner-bundle-bootstrap.yml
 
 - name: spire | drop a retired partner's bundle from the SPIRE datastore
   # Defence in depth behind the edge trust file. The file is what a router reads,
