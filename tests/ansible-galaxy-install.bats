@@ -22,6 +22,7 @@ case "$2" in
 install)
   n=$(cat "$STATE.install"); echo $((n + 1)) >"$STATE.install"
   if [ "$n" -eq 0 ] && [ -n "${INSTALL_HANG:-}" ]; then sleep 30; fi
+  if [ -n "${INSTALL_FAILS_WITH:-}" ]; then printf '%s\n' "$INSTALL_FAILS_WITH"; exit "${INSTALL_RC:-250}"; fi
   echo "installed"
   ;;
 verify)
@@ -61,4 +62,18 @@ SH
   VERIFY_FAILS=9 run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
   [ "$status" -eq 1 ]
   [[ "$output" == *"does not match its manifest (ansible-galaxy collection verify --offline"* ]]
+}
+
+@test "a Galaxy answer that is not its API counts as Galaxy, not the requirements file" {
+  INSTALL_FAILS_WITH="KeyError: 'results'" run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
+  [ "$status" -eq 69 ]
+  [[ "$output" == *"environment: Ansible Galaxy did not answer after 3 attempts (last exit 250)"* ]]
+  [ "$(grep -c 'collection install' "$CALLS")" -eq 3 ]
+}
+
+@test "an install error that names no network cause still fails with its own exit" {
+  INSTALL_FAILS_WITH="ERROR! Failed to resolve the requested dependencies map" INSTALL_RC=1 run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed (exit 1), not a network cause"* ]]
+  [ "$(grep -c 'collection install' "$CALLS")" -eq 1 ]
 }
