@@ -541,7 +541,7 @@ const CONNECT_SECONDS: u64 = 20;
 const READ_SECONDS: u64 = 300;
 
 /// A child's stdout, or an error once `limit` passes (the child is killed).
-fn with_deadline(mut child: std::process::Child, limit: std::time::Duration) -> Result<Vec<u8>, String> {
+pub(crate) fn with_deadline(mut child: std::process::Child, limit: std::time::Duration) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let reader = std::thread::spawn(move || {

@@ -16,6 +16,7 @@ mod ansible_yaml;
 mod argv_secrets;
 mod assay;
 mod awake;
+mod billie_machine;
 mod bundle;
 mod complete;
 mod config;

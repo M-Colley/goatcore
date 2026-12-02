@@ -15,6 +15,9 @@ type: billie
 families: [small-computer, host-class]
 encryption: root
 declares: [sensors]
+# doctor --target billie --live: each declared sensor's kid runs (a kid no
+# sensor names is a warning), and billie verify passes.
+checks: [billie]
 phases:
   - label: "Billie platform (its package at the pinned release, then billie's own init, apply and verify)"
     component: billie-platform

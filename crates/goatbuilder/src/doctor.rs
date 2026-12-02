@@ -2360,6 +2360,15 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             });
         }
     }
+    if !is_tap && t.declares.iter().any(|d| d == crate::sensors::DECLARES) {
+        for m in &machines {
+            let name = format!("sensors {m}");
+            checks.push(match targets.declarations(repo, t, site, m) {
+                Ok(lines) => ok(&name, lines.into_iter().map(|(line, at)| format!("{line} ({at})")).collect::<Vec<_>>().join("; ")),
+                Err(e) => refused(&name, format!("{e:#}"), "declare the machine's sensors in billie_sensors in its host_vars (docs/design/goatbuilder-build-targets.md section 3.4)"),
+            });
+        }
+    }
     // The machines that declare the small-computer family, which the type accepts.
     let small: Vec<&String> = machines
         .iter()
@@ -2422,6 +2431,28 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     } else if first_bite {
         checks.push(ok("first-bite", format!("not checked: --live reads on each machine of {type_name} its installed release, its settings against the declared interface and dictionary, and its service")));
     }
+    let billie = t.checks.iter().any(|c| c == crate::billie_machine::KEY);
+    if live && billie {
+        let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
+        let inv = crate::push::inventory_args(&transport);
+        // The platform's pin, as join-node reads it: with none, nothing is installed.
+        let unpinned = match crate::release_deploy::pinned_anywhere(repo, "billie-platform", &group) {
+            Ok(crate::release_deploy::Pinned::No(why)) => Some(why),
+            _ => None,
+        };
+        let hosts = crate::standup::inventory_hosts(repo, &[&group], false);
+        for m in &machines {
+            // Nothing runs as root on a name that is not one host of the group.
+            if let Err(why) = crate::billie_machine::one_host(m, &group, &hosts) {
+                checks.push(Check { name: format!("billie {m}"), ok: false, detail: format!("refused: {why}"), fix: Some(format!("name one machine of inventory group [{group}] with --node, or leave --node out")) });
+                continue;
+            }
+            let declared = crate::sensors::declared(repo, m).map(|(s, _)| s.into_iter().map(|s| s.kid).collect()).map_err(|e| format!("{e:#}"));
+            checks.extend(crate::billie_machine::rows(repo, &inv, m, declared, unpinned.as_deref()));
+        }
+    } else if billie {
+        checks.push(ok("billie", format!("not checked: --live reads on each machine of {type_name} which kids run against its declared sensors, and runs billie verify")));
+    }
     if transport.is_some() && !small.is_empty() {
         let model = crate::small_computer::model(targets.models(crate::small_computer::FAMILY));
         for m in &small {
@@ -2432,7 +2463,7 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             checks.extend(rows);
         }
     }
-    if live && !is_tap && !updates && !boundary && !first_bite && small.is_empty() {
+    if live && !is_tap && !updates && !boundary && !first_bite && !billie && small.is_empty() {
         checks.push(ok("live", format!("not checked: {type_name} declares nothing this reads on a machine, and no machine of it declares the {} family", crate::small_computer::FAMILY)));
     }
     let unread = machines.is_empty() || machines.iter().any(|m| !read_roots.contains(m));
