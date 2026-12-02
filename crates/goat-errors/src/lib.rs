@@ -379,8 +379,9 @@ pub fn interpret_with(cat: &Catalog, text: &str) -> Interpretation {
 // The entries' prose (title, what, each cause) localizes; codes, fixes (the
 // commands an operator types), read paths, exit codes, labels and every JSON
 // field never do (docs/design/goat-cli-i18n.md §"The error catalog"). The
-// English arbiter is generated from ops/errors/catalog.yaml into
-// i18n/en/errors.ftl; the locales are filled by ops/scripts/translate-ftl.py.
+// English arbiter is the catalog itself (ops/errors/catalog.yaml); no English
+// .ftl is kept, and ops/scripts/translate-ftl.py renders one from the catalog
+// when it fills the locales.
 // A non-English render is bilingual: the localized line, then `(en: …)` with
 // the binding English, as goat renders its own errors (ADR 1024 decision 7).
 
@@ -400,12 +401,15 @@ pub fn set_language(tag: &str) {
     let _ = LANG.set(tag.to_string());
 }
 
-/// The locales this build carries a translation of the catalog for.
+/// The locales this build renders the catalog in: English (the entries
+/// themselves) and every locale it carries a translation for.
 pub fn locales() -> Vec<String> {
     let mut v: Vec<String> = Locales::iter()
         .filter_map(|p| p.strip_suffix("/errors.ftl").map(str::to_string))
         .collect();
+    v.push("en".to_string());
     v.sort();
+    v.dedup();
     v
 }
 
@@ -769,7 +773,7 @@ mod tests {
     fn every_locale_resolves_every_entry_without_a_raw_key() {
         let cat = catalog();
         let locs = locales();
-        assert!(locs.contains(&"en".to_string()), "the English arbiter is embedded");
+        assert!(locs.contains(&"en".to_string()), "English is always a locale");
         for tag in locs.iter().filter(|t| t.as_str() != "en") {
             let b = load_bundle(tag).unwrap_or_else(|| panic!("{tag}: catalog does not load"));
             for e in cat.codes() {

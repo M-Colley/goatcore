@@ -67,6 +67,14 @@ FTL_NAME = CATALOGS["goat-cli"][1]
 # returned no entry"); 25 keeps every reply well inside it.
 CHUNK = 25
 ARBITER = "en"
+# Catalogs whose English is rendered from a source file on demand, never kept
+# as a committed en/ file: the error catalog's English is the catalog's own
+# prose (ops/errors/catalog.yaml), and a committed copy in catalog order took a
+# block from every pull request that added a code, at the same place, so any
+# two such pull requests conflicted there.
+RENDERED_ARBITER = {"goat-errors": REPO / "ops" / "ci" / "check-error-catalog.py"}
+# Set by main() per catalog: the English file run_catalog() reads.
+ARBITER_PATH: "Path | None" = None
 # tlh (Klingon) is a deliberately-partial easter-egg catalog (goat-cli-i18n.md);
 # it is NOT held to English completeness, so it is excluded from drift + fill.
 SKIP_LOCALES = {ARBITER, "tlh"}
@@ -146,6 +154,22 @@ def contract_tokens(block: list[str]) -> "tuple[set[str], set[str]]":
 
 def missing_ids(en_order: list[str], en_msgs, lang_msgs) -> list[str]:
     return [mid for mid in en_order if mid not in lang_msgs and mid not in ARBITER_ONLY]
+
+
+def render_arbiter(name: str) -> Path:
+    """Write the English of a RENDERED_ARBITER catalog to a temporary file and
+    return its path. The renderer is the catalog gate's own render_ftl, so the
+    text is the one the gate has always judged."""
+    import importlib.util
+    import tempfile
+    spec = importlib.util.spec_from_file_location("check_error_catalog", RENDERED_ARBITER[name])
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    text = mod.render_ftl(mod.load(str(REPO)))
+    fd, path = tempfile.mkstemp(prefix=f"{name}-en-", suffix=".ftl")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    return Path(path)
 
 
 def locale_dirs(only: "list[str] | None") -> list[str]:
@@ -256,13 +280,21 @@ def main() -> int:
         names = sorted(CATALOGS)
     rc = 0
     for name in names:
-        global I18N_DIR, FTL_NAME
+        global I18N_DIR, FTL_NAME, ARBITER_PATH
         I18N_DIR, FTL_NAME = CATALOGS[name]
-        if not (I18N_DIR / ARBITER / FTL_NAME).exists():
-            print(f"{name}: no catalog at {I18N_DIR / ARBITER / FTL_NAME} — skipped")
-            continue
+        if name in RENDERED_ARBITER:
+            ARBITER_PATH = render_arbiter(name)
+        else:
+            ARBITER_PATH = I18N_DIR / ARBITER / FTL_NAME
+            if not ARBITER_PATH.exists():
+                print(f"{name}: no catalog at {ARBITER_PATH} — skipped")
+                continue
         print(f"== {name}")
-        r = run_catalog(args)
+        try:
+            r = run_catalog(args)
+        finally:
+            if name in RENDERED_ARBITER:
+                ARBITER_PATH.unlink(missing_ok=True)
         if r and args.check and name in REPORT_ONLY:
             print(f"(reported, not failing: {name} drift is filled by "
                   f"ops/scripts/translate-ftl.py --apply --catalog {name}; English renders meanwhile)")
@@ -273,7 +305,7 @@ def main() -> int:
 
 def run_catalog(args) -> int:
 
-    en_path = I18N_DIR / ARBITER / FTL_NAME
+    en_path = ARBITER_PATH or (I18N_DIR / ARBITER / FTL_NAME)
     if not en_path.exists():
         sys.exit(f"FAIL: arbiter catalog missing at {en_path}")
     en_msgs, en_order = parse_messages(en_path)
@@ -387,6 +419,14 @@ def self_test() -> int:
         bad_bt, bad_pl = contract_tokens(["a-one = lancez `goat docteur` pour { $ctx }"])
         check((en_bt, en_pl) == (good_bt, good_pl), "a translation that keeps every token passes")
         check(en_bt != bad_bt, "a translated command is caught")
+    rendered = render_arbiter("goat-errors")
+    try:
+        msgs, _ = parse_messages(rendered)
+        check(any(m.endswith("-title") for m in msgs), "the error catalog's English renders from the catalog")
+    finally:
+        rendered.unlink(missing_ok=True)
+    check(not (CATALOGS["goat-errors"][0] / ARBITER / CATALOGS["goat-errors"][1]).exists(),
+          "the error catalog's English is not a committed file")
     print("self-test: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 

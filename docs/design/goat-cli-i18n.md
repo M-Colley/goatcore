@@ -238,7 +238,7 @@ Neither conversion sweeps every string — full externalization (help text, all 
 | Catalog set | English arbiter | What it holds | Locales |
 |---|---|---|---|
 | `goat-cli` | `crates/goat-cli/i18n/en/goat_cli.ftl` | goat's own prose (help, doctor, status, errors, storm brake) | 29 + the `tlh` easter egg |
-| `goat-errors` | `crates/goat-errors/i18n/en/errors.ftl`, **generated** from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --write` | each catalog entry's title, what and causes (ADR 1199) | 29 |
+| `goat-errors` | `ops/errors/catalog.yaml` itself: no English `.ftl` is kept (a copy in catalog order conflicted between any two pull requests that added a code); `translate-ftl.py --catalog goat-errors` renders it with the catalog gate's `render_ftl` when it fills the locales, and `check-error-catalog.py` fails if `crates/goat-errors/i18n/en/errors.ftl` comes back (built) | each catalog entry's title, what and causes (ADR 1199) | 29 |
 | `goatbuilder` | `crates/goatbuilder/i18n/en/goatbuilder.ftl`, **generated** from the doc comments on `Cli`/`Cmd` by `GOATBUILDER_I18N_WRITE=1 cargo test -p goatbuilder i18n::` | help: the root, the global flags, every verb | 29 |
 
 **What localizes, and what never does.** The rule is this document's boundary, applied to the two new sets:

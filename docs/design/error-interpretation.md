@@ -130,7 +130,7 @@ The crate's tests prove the three layers on real messages: a passthrough deploy 
 
 1. Add the entry to `ops/errors/catalog.yaml`. For a tool's error, put the exact words it prints in `matches:` (quote the stderr; keep the pattern literal).
 2. If a binary should emit the code itself, cite it: `Err(goat_errors::coded("GB-032", …))` in goatbuilder; a `GoatError` variant plus a row in `goat-cli-error-codes.md` in goat.
-3. `python3 ops/ci/check-error-catalog.py --write` regenerates the code's page and the English `errors.ftl`; `cargo test -p goat-errors` compiles the patterns.
+3. `python3 ops/ci/check-error-catalog.py --write` regenerates the code's page; `cargo test -p goat-errors` compiles the patterns.
 
 ## Hosting the reference
 

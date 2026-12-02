@@ -39,8 +39,12 @@ REFERENCE = "docs/reference/errors.md"
 PAGES = "docs/reference/errors"
 # The English Fluent catalog of the entries' prose — the arbiter the other
 # locales are translated from (docs/design/goat-cli-i18n.md §"CLI catalog
-# currency"). Generated from CATALOG, never edited by hand; the translations
-# beside it are filled by ops/scripts/translate-ftl.py --catalog goat-errors.
+# currency"). Never kept in the tree: ops/scripts/translate-ftl.py --catalog
+# goat-errors renders it with render_ftl below when it fills the translations,
+# and the binaries render English from the catalog itself. A committed copy in
+# catalog order took a block from every pull request that added a code, at the
+# same place, so any two such pull requests conflicted there. The gate fails
+# if the file comes back.
 FTL = "crates/goat-errors/i18n/en/errors.ftl"
 CODES_DOC = "docs/design/goat-cli-error-codes.md"
 GOAT_ERRORS_RS = "crates/goat-cli/src/errors.rs"
@@ -260,8 +264,6 @@ def self_test():
         assert "goatbuilder explain GB-001" in page and "exits with 2" in page
         assert md_prose("no <site> in `a <b> *`, 2 * 3") == "no &lt;site> in `a <b> *`, 2 \\* 3"
         assert "**Retired.**" in render_page({**good["entries"][0], "retired": "goatbuilder/v0.6.0: gone"})
-        os.makedirs(os.path.dirname(os.path.join(t, FTL)))
-        write(os.path.join(t, FTL), render_ftl(good))
         assert run(t, write=False) == 0, "a complete catalog must pass"
         assert run(t, write=True) == 0
         with open(os.path.join(t, REFERENCE)) as f:
@@ -282,9 +284,12 @@ def self_test():
         assert run(t, write=False) == 0
         assert ftl_text("run `x { $y }`") == 'run `x {"{"} $y {"}"}`', "braces are escaped as Fluent literals"
         assert "gb-001-cause-1 = c" in render_ftl(good), "causes are numbered from 1"
-        write(os.path.join(t, FTL), "stale\n")
-        assert run(t, write=False) == 1, "a stale English errors.ftl must fail"
+        assert run(t, write=True) == 0 and not os.path.exists(os.path.join(t, FTL)), \
+            "--write must not create the English errors.ftl"
+        os.makedirs(os.path.dirname(os.path.join(t, FTL)))
         write(os.path.join(t, FTL), render_ftl(good))
+        assert run(t, write=False) == 1, "a committed English errors.ftl must fail"
+        os.remove(os.path.join(t, FTL))
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-009", x)\n')
         assert run(t, write=False) == 1, "a cited code missing from the catalog must fail"
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\n')
@@ -333,21 +338,9 @@ def run(repo, write):
         if stale or extra:
             problems.append(f"{PAGES}/ is out of date ({len(stale)} page(s) differ or are missing, "
                             f"{len(extra)} have no catalog entry): regenerate with ops/ci/check-error-catalog.py --write")
-    ftl = os.path.join(repo, FTL)
-    want_ftl = render_ftl(data)
-    if write:
-        os.makedirs(os.path.dirname(ftl), exist_ok=True)
-        with open(ftl, "w") as f:
-            f.write(want_ftl)
-        print(f"wrote {FTL}")
-    else:
-        have_ftl = ""
-        if os.path.exists(ftl):
-            with open(ftl) as f:
-                have_ftl = f.read()
-        if have_ftl != want_ftl:
-            problems.append(f"{FTL} is out of date: regenerate with ops/ci/check-error-catalog.py --write, "
-                            "then fill the locales with ops/scripts/translate-ftl.py --apply --catalog goat-errors")
+    if os.path.exists(os.path.join(repo, FTL)):
+        problems.append(f"{FTL} is not kept in the tree (the English renders from {CATALOG}): "
+                        f"remove it with git rm {FTL}")
     for p in problems:
         print(p)
     if problems:
@@ -360,7 +353,7 @@ def run(repo, write):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-    ap.add_argument("--write", action="store_true", help=f"regenerate {PAGES}/ and {FTL}")
+    ap.add_argument("--write", action="store_true", help=f"regenerate {PAGES}/")
     ap.add_argument("--table", action="store_true",
                     help="print the table of every code to stdout (not kept in the tree)")
     ap.add_argument("--self-test", action="store_true")
