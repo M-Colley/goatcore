@@ -57,8 +57,8 @@ install --offline`. When the inputs changed, no image is recorded, or the pull
 fails three times, it installs from Ansible Galaxy through
 `ops/ci/ansible-galaxy-install.sh`, which reports a Galaxy that does not answer
 as `environment` (exit 69). A pull request that changes the inputs builds the
-image and installs from it with Galaxy switched off. Not built: a recorded
-image; `pin.txt` names one once main has published it. Not built:
+image and installs from it with Galaxy switched off. Built: `pin.txt` records
+the image main published, so these jobs install without reaching Galaxy. Not built:
 `ansible-syntax-check.yml`, which installs its own capped versions of three
 collections from Galaxy.
 

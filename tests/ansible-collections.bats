@@ -41,7 +41,9 @@ SH
   unset GITHUB_OUTPUT GHCR_TOKEN
 
   cp "$REPO_ROOT/ops/ci/ansible-collections.sh" "$REPO_ROOT/ops/ci/ansible-galaxy-install.sh" "$repo/ops/ci/"
-  cp "$REPO_ROOT/ops/ci/ansible-collections/Dockerfile" "$REPO_ROOT/ops/ci/ansible-collections/pin.txt" "$repo/ops/ci/ansible-collections/"
+  cp "$REPO_ROOT/ops/ci/ansible-collections/Dockerfile" "$repo/ops/ci/ansible-collections/"
+  # The repository's pin.txt with its values cleared: no image recorded.
+  sed -E 's/^(image|revision|inputs)=.*/\1=/' "$REPO_ROOT/ops/ci/ansible-collections/pin.txt" >"$repo/ops/ci/ansible-collections/pin.txt"
   printf 'collections:\n  - name: ansible.posix\n    version: ">=1.5.0"\n' >"$repo/ops/ansible/requirements.yml"
   git -C "$repo" init -q
   commit "the image's commit"
@@ -66,7 +68,7 @@ pinned() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"no published image is recorded"* ]]
   [[ "$output" == *"source=galaxy"* ]]
-  ! grep -q '^docker pull' "$CALLS"
+  ! grep -q '^docker pull' "$CALLS" || false
   grep -q "ansible-galaxy collection install --timeout 60 -r $repo/ops/ansible/requirements.yml" "$CALLS"
 }
 
@@ -113,7 +115,7 @@ pinned() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"inputs changed since"* ]]
   [[ "$output" == *"source=galaxy"* ]]
-  ! grep -q '^docker pull' "$CALLS"
+  ! grep -q '^docker pull' "$CALLS" || false
   run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" changed
   [ "$output" = "changed=true" ]
 }
@@ -147,7 +149,7 @@ pinned() {
   run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" install
   [ "$status" -eq 1 ]
   [[ "$output" == *"is labelled revision '0000000000000000000000000000000000000000'"* ]]
-  ! grep -q 'collection install' "$CALLS"
+  ! grep -q 'collection install' "$CALLS" || false
 }
 
 @test "an image without a requirements.yml fails, and does not reach Galaxy" {
@@ -156,5 +158,5 @@ pinned() {
   run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" install
   [ "$status" -eq 1 ]
   [[ "$output" == *"has no /collections/requirements.yml"* ]]
-  ! grep -q 'collection install' "$CALLS"
+  ! grep -q 'collection install' "$CALLS" || false
 }
