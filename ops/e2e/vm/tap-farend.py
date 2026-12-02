@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""tap-farend.py: the far ends of a tap VM's links (ops/e2e/vm/types/network-tap.sh).
+
+vm.sh with VM_TAP_FAREND=<base> puts two far ends, a and b, on each tap interface's
+QEMU hub: UDP datagram peers on the loopback, one Ethernet frame a datagram. Hub i's
+end a is QEMU's port base+10i, which this script reaches from base+10i+1; end b is
+base+10i+2, reached from base+10i+3. A hub passes every frame to every other port on
+it, so a frame sent from end a reaches the machine's interface and end b; a frame the
+machine forwards from another interface reaches both ends.
+
+    tap-farend.py BASE feed --from 1a --to 2a [--count N] [--expect N] [--wait S]
+
+sends a numbered feed of N frames from one end and counts the feed's frames that
+arrive at another, printing the run's id, so the machine's recording of the same feed
+can be counted (tap-count.py). Exit 0 when the count is --expect (default: N)."""
+import argparse
+import os
+import socket
+import struct
+import sys
+import time
+
+ETHERTYPE = 0x88B5  # IEEE 802 local experimental: nothing else on the link uses it
+MAGIC = b"goatfeed"
+
+
+def end_ports(base, name):
+    if len(name) != 2 or not name[0].isdigit() or name[1] not in "ab":
+        raise SystemExit(f"tap-farend: an end is <hub><a|b>, such as 1a, not {name!r}")
+    p = base + 10 * int(name[0]) + (0 if name[1] == "a" else 2)
+    return p, p + 1  # QEMU's port, ours
+
+
+def frame(run, seq):
+    src = bytes.fromhex("020000000001")
+    dst = bytes.fromhex("020000000002")  # an address nothing holds: a bridge floods it
+    body = MAGIC + run + struct.pack(">I", seq)
+    return dst + src + struct.pack(">H", ETHERTYPE) + body.ljust(46, b"\0")
+
+
+def ours(data, run):
+    if len(data) < 14 + 20 or struct.unpack(">H", data[12:14])[0] != ETHERTYPE:
+        return None
+    body = data[14:]
+    if body[:8] != MAGIC or body[8:16] != run:
+        return None
+    return struct.unpack(">I", body[16:20])[0]
+
+
+def feed(a):
+    qsrc, msrc = end_ports(a.base, a.src)
+    qdst, mdst = end_ports(a.base, a.dst)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx.bind(("127.0.0.1", msrc))
+    rx = tx if mdst == msrc else socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if rx is not tx:
+        rx.bind(("127.0.0.1", mdst))
+    run = os.urandom(8)
+    print(f"run {run.hex()}: {a.count} frames from end {a.src}, counted at end {a.dst}", flush=True)
+    seen = set()
+    for seq in range(a.count):
+        tx.sendto(frame(run, seq), ("127.0.0.1", qsrc))
+        time.sleep(a.gap)
+        seen |= drain(rx, run, 0)
+    seen |= drain(rx, run, a.wait)
+    print(f"sent {a.count} from end {a.src}; received {len(seen)} of them at end {a.dst}")
+    want = a.count if a.expect is None else a.expect
+    ok = len(seen) == want
+    print("as expected" if ok else f"expected {want}")
+    return 0 if ok else 1
+
+
+def drain(rx, run, wait):
+    """The feed's frames waiting at rx now, and any that arrive within `wait` seconds."""
+    got, until = set(), time.time() + wait
+    while True:
+        left = until - time.time()
+        if left <= 0:
+            rx.setblocking(False)  # what is queued, then return
+        else:
+            rx.settimeout(min(0.2, left))
+        try:
+            data, _ = rx.recvfrom(65535)
+        except (socket.timeout, BlockingIOError):
+            if time.time() >= until:
+                return got
+            continue
+        seq = ours(data, run)
+        if seq is not None:
+            got.add(seq)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("base", type=int)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("feed")
+    f.add_argument("--from", dest="src", required=True)
+    f.add_argument("--to", dest="dst", required=True)
+    f.add_argument("--count", type=int, default=500)
+    f.add_argument("--expect", type=int)
+    f.add_argument("--wait", type=float, default=3.0)
+    f.add_argument("--gap", type=float, default=0.002)
+    a = ap.parse_args()
+    sys.exit(feed(a))
+
+
+if __name__ == "__main__":
+    main()

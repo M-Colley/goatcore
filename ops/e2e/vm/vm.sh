@@ -7,6 +7,8 @@
 VM_TAP_MODEL="${VM_TAP_MODEL:-e1000}"
 # Set before vm_up: VM_WORK, VM_ARCH (amd64|arm64), VM_UBUNTU (24.04), VM_PORT,
 # VM_MEM, VM_CPUS, VM_TAPS (how many extra wired interfaces), VM_IMAGES (the cache).
+# VM_TAP_FAREND=<udp port base>: each extra interface's hub also carries two far ends,
+# a and b (ops/e2e/vm/tap-farend.py).
 # VM_LINK=<local udp port>:<remote udp port>, VM_LINK_ADDR=<address/prefix> and
 # VM_LINK_MAC=<n>: one more interface, link0, a wire to another VM of this machine
 # whose VM_LINK names the same two ports the other way round.
@@ -84,6 +86,21 @@ EOF
   fi
 }
 
+# vm_tap_net N: the netdev and device arguments of extra interface N, one a line: one
+# end of hub N, with VM_TAP_FAREND its far ends a and b, each a UDP datagram peer on
+# the loopback (one frame a datagram): end a is QEMU's port base+10N, whose peer is
+# base+10N+1; end b is base+10N+2, whose peer is base+10N+3.
+vm_tap_net() {
+  local p e
+  printf '%s\n' -netdev "hubport,id=t$1,hubid=$1" -device "$VM_TAP_MODEL,netdev=t$1,mac=$(vm_mac "$1")"
+  [ -n "${VM_TAP_FAREND:-}" ] || return 0
+  for e in 0 2; do
+    p=$((VM_TAP_FAREND + 10 * $1 + e))
+    printf '%s\n' -netdev "dgram,id=f$1$e,local.type=inet,local.host=127.0.0.1,local.port=$p,remote.type=inet,remote.host=127.0.0.1,remote.port=$((p + 1))" \
+      -netdev "hubport,id=h$1$e,hubid=$1,netdev=f$1$e"
+  done
+}
+
 # vm_mac N: QEMU's own locally administered prefix, and the interface's number.
 vm_mac() { printf '%s:%02x' "$(printf '%s:' 52 54 00 00 00 | sed 's/:$//')" "$1"; }
 
@@ -95,11 +112,11 @@ vm_up() {
   local -a m net
   if [ "$VM_ARCH" = "$(dpkg --print-architecture 2>/dev/null || echo amd64)" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then VM_ACCEL=kvm; fi
   net=(-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$VM_PORT-:22" -device "virtio-net-pci,netdev=n0,mac=$(vm_mac 0)")
-  # Each extra interface is one end of a QEMU hub with nothing else on it: a link
-  # that is up and carries what the test sends.
-  local i
+  # Each extra interface is one end of a QEMU hub, with nothing else on it but the far
+  # ends VM_TAP_FAREND puts there: a link that is up and carries what the test sends.
+  local i a
   for i in $(seq 1 "$VM_TAPS"); do
-    net+=(-netdev "hubport,id=t$i,hubid=$i" -device "$VM_TAP_MODEL,netdev=t$i,mac=$(vm_mac "$i")")
+    while IFS= read -r a; do net+=("$a"); done < <(vm_tap_net "$i")
   done
   # The wire to the other VM: its frames go as UDP datagrams between two loopback ports.
   [ -z "${VM_LINK:-}" ] || net+=(-netdev "dgram,id=l0,local.type=inet,local.host=127.0.0.1,local.port=${VM_LINK%%:*},remote.type=inet,remote.host=127.0.0.1,remote.port=${VM_LINK##*:}" -device "virtio-net-pci,netdev=l0,mac=$(vm_mac "$VM_LINK_MAC")")
