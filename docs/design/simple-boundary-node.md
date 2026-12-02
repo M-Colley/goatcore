@@ -624,6 +624,11 @@ and the two tunnel addresses agreed with them, and give them our tunnel address 
 `-e state=absent` stops the services and removes the files.
 
 Checks on the host: `systemctl is-active simple-bn-sender bn-monitor`, `curl http://<mesh address>:8740/healthz`.
+From the operator's machine, `goatbuilder doctor --target simple-boundary --site <site> --live` reads the same on each
+machine of the type, as root over Ansible, and changes nothing: the sender and the monitor running, the receiver file
+mode 600 and root's, the monitor listening on the mesh address only, and the declared stage's tunnel up (a WireGuard
+handshake in the last 180 s at stage 1, an installed IPsec child SA at stage 2). A fact it cannot read is UNKNOWN,
+never a pass. Built.
 Tests: `python3 -m unittest discover -s ops/simple-bn/tests`.
 
 ## 8a. Repeating a feed into a partner's IPsec gateway

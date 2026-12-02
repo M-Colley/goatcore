@@ -14,6 +14,10 @@ families: [small-computer, host-class]
 # on the boundary monitor's port, and PLATFORM-ADMIN on tcp 22, which is how
 # join-node finishes it in phases 11 to 14.
 mesh_groups: [SIMPLE-BOUNDARY]
+# What `doctor --target simple-boundary --live` reads on each machine: the
+# sender and the monitor running, the receiver file root's alone, the monitor on
+# the mesh address only, and the declared encryption stage's tunnel up.
+checks: [simple-boundary]
 phases:
   - label: "simple boundary (ADR 1253: the sender and the boundary monitor, from the group's simple_bn declaration)"
     plays:

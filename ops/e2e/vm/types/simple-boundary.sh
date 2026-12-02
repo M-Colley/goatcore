@@ -55,6 +55,8 @@ type_cases() {
   step monitor-mesh-only 7 -- vm_ssh 'curl -fsS -m 5 http://127.0.0.1:8740/healthz'
   step receiver 0 "cat034 from 40011" "cat048 from 40011" "cat034 from 40012" "cat048 from 40012" -- vm_ssh 'sleep 5; cat /run/vm-receiver.json'
   step receiver-file-mode 0 "600 root" -- vm_ssh 'sudo stat -c "%a %U" /etc/simple-bn/receiver.env'
+  # doctor --live reads the same on the machine, through the type's checks: [simple-boundary].
+  step doctor-live 0 "simple boundary $NODE" "the monitor answers on the mesh address only (100.127.0.9:8740)" "encryption stage 0" "!UNKNOWN" -- "${DOCTOR[@]}" --live
   # Run it a second time: that run must report no changes.
   step phase-13-again 0 "Phase 13 " "changed=0" "!fatal:" -- "${JOIN[@]}" --from 13 --to 13
 }
