@@ -63,6 +63,9 @@ jobs:
       # steps refuse with their codes and a stopped run resumes from its journal.
       - name: The re-seed helper's steps refuse and resume as journaled
         run: python3 ops/scripts/spock-reseed.py --self-test
+      # The jobs below run the published image while its inputs are unchanged.
+      - name: ci-image.sh pulls only while the image's inputs are unchanged
+        run: ops/postgres/spock/tests/ci-image/test.sh
 
   reproducible:
     # Build the image twice from this commit with the settings
@@ -76,7 +79,13 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # Nothing new to prove when the image's inputs are those of the published
+      # image (ops/postgres/spock/ci-image.sh); main builds and publishes it.
+      - name: Have the image's inputs changed?
+        id: img
+        run: ops/postgres/spock/ci-image.sh changed
       - name: Build twice
+        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
@@ -89,6 +98,7 @@ jobs:
               ops/postgres/spock
           done
       - name: Same layers from both builds
+        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
         run: python3 ops/postgres/spock/tests/reproducible/compare.py "$RUNNER_TEMP/a.tar" "$RUNNER_TEMP/b.tar"
 
   smoke-test:
@@ -102,9 +112,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.img.outputs.pulled != 'true'
 
       - name: Build image (native arch only)
+        if: steps.img.outputs.pulled != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ops/postgres/spock
@@ -310,8 +328,15 @@ jobs:
         guard: ['0', '1']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
+        if: steps.img.outputs.pulled != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ops/postgres/spock
@@ -332,8 +357,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
+        if: steps.img.outputs.pulled != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ops/postgres/spock
@@ -361,8 +393,15 @@ jobs:
           python-version: '3.12'
       - name: Install the pinned Ansible test runner
         run: python3 -m pip install ansible-core==2.20.3
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
+        if: steps.img.outputs.pulled != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ops/postgres/spock
@@ -395,6 +434,12 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # A pull request whose image inputs are unchanged builds nothing here: it
+      # would push nothing, and the published image is the same tree's.
+      - name: Have the image's inputs changed?
+        id: img
+        run: ops/postgres/spock/ci-image.sh changed
+
       # No setup-qemu — our Dockerfile has only COPY statements over a
       # multi-arch base. Buildx pulls pre-built per-arch layers and layers
       # our files on top; nothing executes on the target platform.
@@ -422,6 +467,7 @@ jobs:
 
       - name: Build and push
         id: build
+        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ops/postgres/spock

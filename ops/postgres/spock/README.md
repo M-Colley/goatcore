@@ -20,6 +20,15 @@ Published as `ghcr.io/usareur-af/postgres-spock` by the matching CI workflow
 ([.github/workflows/postgres-spock.yml](../../../.github/workflows/postgres-spock.yml)),
 multi-arch (`linux/amd64` + `linux/arm64`).
 
+CI jobs that run the image (the partition harness, the smoke, revoke, exporter
+and forward-origins tests, the Ory soak) pull the published image named in
+`ci-image.txt` by digest while the image's inputs (`Dockerfile`, `conf/`,
+`init/`, `build/`) are as they were at the commit it was built from
+(`ci-image.sh`), so they do not depend on the package sources the build
+fetches from. A change to those inputs makes the jobs build the image again;
+after it merges and main publishes the image, `ci-image.sh pin <image>@sha256:<digest>`
+points `ci-image.txt` at it.
+
 ## Layout
 
 ```

@@ -8,7 +8,7 @@
 # ${VAR:?} / ${VAR:-} forms. A variable appears here because something
 # consumes it, which is the only claim this file is entitled to make.
 #
-# 1119 variables, 150 of them secret-bearing by name.
+# 1120 variables, 150 of them secret-bearing by name.
 #
 # THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.
 # .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).
@@ -484,7 +484,7 @@ export ZH_KEY=""  # SECRET
 #
 # Named here because something reads them, so a missing one breaks a run t
 # he same way a missing secret does.
-# 969 variables.
+# 970 variables.
 # ==========================================================================
 
 # ops/scripts/goat-standup.sh
@@ -705,6 +705,9 @@ export CHECK_ROOT=""
 
 # ops/scripts/render-doc-pdf.sh, ops/scripts/render-netbird-groups-reference.sh
 export CHROME=""
+
+# ops/postgres/spock/ci-image.sh
+export CI_IMAGE_PULL_WAIT=""
 
 # ops/e2e/vm/founder.sh
 export CLASS=""

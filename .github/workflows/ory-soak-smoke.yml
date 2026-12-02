@@ -89,7 +89,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock-test:contribs
       - name: Build postgres-spock-test:contribs
+        if: steps.img.outputs.pulled != 'true'
         run: docker build -t postgres-spock-test:contribs ops/postgres/spock
       - name: Save image to artifact
         run: docker save postgres-spock-test:contribs -o /tmp/postgres-spock-test.tar

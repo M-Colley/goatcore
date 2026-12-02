@@ -1,0 +1,9 @@
+# The published postgres-spock image that CI jobs run instead of building one,
+# while the image's inputs (Dockerfile, conf/, init/, build/) are as they were
+# at `revision` (ci-image.sh). After a change to those inputs merges and main
+# publishes the image, point this file at it:
+#   ops/postgres/spock/ci-image.sh pin ghcr.io/usareur-af/postgres-spock@sha256:<digest>
+# Until then, jobs build the image themselves.
+image=ghcr.io/usareur-af/postgres-spock@sha256:6c37ed66bab3ac2a8c1087b88a29eeff141876125852d2f2a06a0c6c0c499b92
+revision=8bd2467166cfc1c28c3c6a7a1a102687e940174e
+inputs=ee6cce45d62358564b3a20b9f44c8e51291c86fde6abdd6818ad9bf8a277add0
