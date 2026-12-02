@@ -134,6 +134,40 @@ reg_rows() { # reg_rows <site> <write ... RETURNING 1>  -> the number of rows th
   reg "$1" "WITH w AS ($2) SELECT count(*) FROM w;"
 }
 
+reg_pool() { # reg_pool <n>   at A: a slot pool of n free slots (idx 0..n-1), as InitializeSlotPool bakes it
+  # With the design's slot_ranges table (§3.1 class 2), the lower half of the
+  # pool is A's range and the upper half B's, as the hub cuts it at bake time.
+  local i sql=""
+  for ((i = 0; i < $1; i++)); do
+    sql+="INSERT INTO slots (slot_id, idx) VALUES ('$(xid)$(xid | cut -c1-12)', $i);"
+  done
+  if [[ "$(reg a "SELECT to_regclass('slot_ranges') IS NOT NULL;")" == t ]]; then
+    sql+="INSERT INTO slot_ranges (site, lo, hi) VALUES ('site_a', 0, $(($1 / 2 - 1))), ('site_b', $(($1 / 2)), $(($1 - 1)));"
+  fi
+  reg a "$sql"
+}
+reg_ranged() { # reg_ranged <site>  -> the design's range filter for a slot claim at that site
+  # Without slot_ranges (the portal today) there is no filter: the claim takes
+  # the lowest free slot fleet-wide, as AllocateSlot does.
+  if [[ "$(reg "$1" "SELECT to_regclass('slot_ranges') IS NOT NULL;")" == t ]]; then
+    echo " AND EXISTS (SELECT 1 FROM slot_ranges r WHERE r.site = 'site_$1' AND slots.idx BETWEEN r.lo AND r.hi)"
+  fi
+}
+reg_claim() { # reg_claim <site> <system handle>  -> the claimed slot's anchor, or "refused: <reason>"
+  # allocateSlot (ops/goat-zenoh-portal/internal/registry/slots.go): refuse an
+  # alias that already holds a live slot, then assign the lowest free slot and
+  # advance its generation, in one transaction.
+  local dup out
+  dup="$(reg "$1" "SELECT count(*) FROM slots WHERE assigned_to = '$2' AND revoked_at IS NULL;")"
+  if [[ "$dup" != 0 ]]; then echo "refused: alias taken"; return 0; fi
+  out="$(reg "$1" "UPDATE slots SET assigned_to = '$2', assigned_at = $(now_s), revoked_at = NULL, identity_id = NULL,
+                     enrolled_by = NULL, cert_minted_at = NULL, collected_at = NULL, generation = generation + 1
+                   WHERE slot_id = (SELECT slot_id FROM slots WHERE assigned_to IS NULL$(reg_ranged "$1")
+                                    ORDER BY idx LIMIT 1 FOR UPDATE SKIP LOCKED)
+                   RETURNING slot_id;")"
+  echo "${out:-refused: slot pool exhausted}"
+}
+
 con() { # con <site> <METHOD> <path> [json]   the console's machine API, with the runner's token
   local port="CONSOLE_PORT_$1"
   curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \
