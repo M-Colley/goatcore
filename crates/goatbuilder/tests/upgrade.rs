@@ -359,6 +359,83 @@ fn every_release_is_pinned_for_each_platform() {
     assert!(include_str!("upgrade/fetch.sh").contains("releases.sha256"));
 }
 
+/// fetch.sh tries a failed download again and still checks what arrives
+/// against its pin. Run on a copy of the script beside pins of its own, with a
+/// stand-in `curl` first on PATH that fails the first request for each URL.
+#[test]
+fn fetch_tries_a_failed_download_again_and_still_checks_the_pin() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let here = d.path().join("upgrade");
+    let bin = d.path().join("bin");
+    let state = d.path().join("state");
+    for p in [&here, &bin, &state] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::fs::write(here.join("fetch.sh"), include_str!("upgrade/fetch.sh")).unwrap();
+    std::fs::set_permissions(here.join("fetch.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The stand-in serves each file's own name as its body, or WRONG's value.
+    let body = |name: &str| goat_selfupdate::sha256_hex(format!("{name}\n").as_bytes());
+    let mut pins = String::new();
+    for os in ["linux", "darwin"] {
+        for arch in ["amd64", "arm64"] {
+            let a = format!("goatbuilder-{os}-{arch}");
+            pins.push_str(&format!("{}  v9.9.9/{a}\n", body(&a)));
+        }
+    }
+    std::fs::write(here.join("releases.sha256"), pins).unwrap();
+    std::fs::write(here.join("signatures.sha256"), format!("{}  v9.9.9/SHA256SUMS\n", body("SHA256SUMS"))).unwrap();
+    std::fs::write(
+        bin.join("curl"),
+        "#!/bin/sh\n\
+         # called as: curl -fsSL -o <file> <url>\n\
+         out=\"$3\"; url=\"$4\"\n\
+         echo \"$url\" >> \"$STATE/calls\"\n\
+         mark=\"$STATE/$(echo \"$url\" | tr '/:' '__')\"\n\
+         if [ -n \"$ALWAYS_FAIL\" ] || [ ! -e \"$mark\" ]; then : > \"$mark\"; exit 22; fi\n\
+         if [ -n \"$WRONG\" ]; then echo \"$WRONG\" > \"$out\"; else basename \"$url\" > \"$out\"; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let run = |out: &str, env: &[(&str, &str)]| {
+        for e in std::fs::read_dir(&state).unwrap() {
+            std::fs::remove_file(e.unwrap().path()).unwrap();
+        }
+        let mut c = Command::new("bash");
+        c.arg(here.join("fetch.sh"))
+            .arg(d.path().join(out))
+            .env("PATH", &path)
+            .env("STATE", &state)
+            .env("FETCH_RETRY_WAIT", "0")
+            .env("GOATBUILDER_RELEASES_URL", "https://releases.example.org/download");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let o = c.output().unwrap();
+        let calls = std::fs::read_to_string(state.join("calls")).unwrap_or_default().lines().count();
+        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned(), calls)
+    };
+
+    // Each of the two files fails once and arrives on its second try.
+    let (rc, err, calls) = run("ok", &[]);
+    assert_eq!(rc, Some(0), "{err}");
+    assert!(err.contains("failed (try 1 of 4); trying again in 0s"), "{err}");
+    assert_eq!(calls, 4, "{err}");
+    assert!(d.path().join("ok/v9.9.9/SHA256SUMS").is_file());
+
+    // Tried again or not, a body that is not the pinned one is refused.
+    let (rc, err, _) = run("wrong", &[("WRONG", "another build")]);
+    assert_eq!(rc, Some(1), "{err}");
+    assert!(err.contains("the pin in releases.sha256 is"), "{err}");
+
+    // A download that keeps failing stops after the last try.
+    let (rc, err, calls) = run("down", &[("ALWAYS_FAIL", "1"), ("FETCH_TRIES", "3")]);
+    assert_eq!(rc, Some(1), "{err}");
+    assert!(err.contains("failed 3 times"), "{err}");
+    assert_eq!(calls, 3, "{err}");
+}
+
 /// Every line of releases.sha256 reads the same to each of its readers
 /// (fetch.sh splits on whitespace, released.rs on two spaces, and the
 /// compatibility check reads the same file): 64 lowercase hex characters, two

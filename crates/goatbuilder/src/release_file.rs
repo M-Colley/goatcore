@@ -46,6 +46,9 @@ const MAX_FILE: u64 = 512 * 1024 * 1024;
 const MAX_SMALL: u64 = 1024 * 1024;
 /// How long one of those may take in all.
 const SMALL_DEADLINE: Duration = Duration::from_secs(120);
+/// How many times a web read is tried. Only a transient failure is tried
+/// again ([`transient`]); what is read is verified the same either way.
+const WEB_TRIES: u32 = 4;
 
 /// A release pin, split.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +148,9 @@ pub(crate) enum Source {
         base: String,
         connect: Duration,
         stall: Duration,
+        /// The wait before the first retry of a transient failure; it doubles
+        /// for each later one.
+        retry: Duration,
     },
     /// A directory holding `<owner>/<repo>/<tag>/<name>`: an operator's mirror.
     Dir(PathBuf),
@@ -159,6 +165,7 @@ impl Source {
             base: "https://github.com".into(),
             connect: Duration::from_secs(20),
             stall: Duration::from_secs(60),
+            retry: Duration::from_secs(2),
         }
     }
 
@@ -186,25 +193,65 @@ impl Source {
                 base,
                 connect,
                 stall,
+                retry,
             } => {
                 let url = format!("{base}/{}/releases/download/{}/{name}", pin.repo, pin.tag);
                 let agent = ureq::AgentBuilder::new()
                     .timeout_connect(*connect)
                     .timeout_read(*stall)
                     .build();
-                let mut req = agent.get(&url);
-                if limit <= MAX_SMALL {
-                    req = req.timeout(SMALL_DEADLINE);
-                }
-                let resp = req.call().map_err(|e| format!("{url}: {e}"))?;
-                let mut out = Vec::new();
-                resp.into_reader()
-                    .take(limit + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|e| format!("{url}: {e} after {} bytes", out.len()))?;
-                within(out, limit, &url)
+                read_web(&url, limit, *retry, || {
+                    let mut req = agent.get(&url);
+                    if limit <= MAX_SMALL {
+                        req = req.timeout(SMALL_DEADLINE);
+                    }
+                    req.call().map_err(Box::new)
+                })
             }
         }
+    }
+}
+
+/// Whether a failed web request is worth another try: no answer or a broken
+/// connection, a rate limit (429), or a server fault (5xx and above). Any other
+/// answer, such as 404, is final.
+fn transient(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Status(code, _) => *code == 429 || *code >= 500,
+        ureq::Error::Transport(_) => true,
+    }
+}
+
+/// The body `call` answers, at most `limit` bytes, tried up to [`WEB_TRIES`]
+/// times: a transient failure, or a body cut off while it is read, is tried
+/// again after `wait`, doubled each time. A body over `limit` is not retried.
+fn read_web(
+    url: &str,
+    limit: u64,
+    mut wait: Duration,
+    call: impl Fn() -> std::result::Result<ureq::Response, Box<ureq::Error>>,
+) -> std::result::Result<Vec<u8>, String> {
+    let mut tries = 1;
+    loop {
+        let (why, again) = match call() {
+            Ok(resp) => {
+                let mut out = Vec::new();
+                match resp.into_reader().take(limit + 1).read_to_end(&mut out) {
+                    Ok(_) => return within(out, limit, url),
+                    Err(e) => (format!("{url}: {e} after {} bytes", out.len()), true),
+                }
+            }
+            Err(e) => {
+                let again = transient(&e);
+                (format!("{url}: {e}"), again)
+            }
+        };
+        if !again || tries >= WEB_TRIES {
+            return Err(if tries > 1 { format!("{why} (tried {tries} times)") } else { why });
+        }
+        std::thread::sleep(wait);
+        wait *= 2;
+        tries += 1;
     }
 }
 
@@ -224,7 +271,7 @@ impl Source {
     /// attestations API's answer for it, or the same kept beside the file.
     fn attestations(&self, pin: &Pin, name: &str, sha256: &str) -> std::result::Result<Vec<u8>, String> {
         match self {
-            Source::Web { base, connect, stall } => {
+            Source::Web { base, connect, stall, retry } => {
                 let api = if base == "https://github.com" { "https://api.github.com".to_string() } else { format!("{base}/api") };
                 // Provenance only: another predicate is never read.
                 let url = format!("{api}/repos/{}/attestations/sha256:{sha256}?predicate_type=provenance&per_page=30", pin.repo);
@@ -234,17 +281,17 @@ impl Source {
                     .timeout_read(*stall)
                     .redirect_auth_headers(ureq::RedirectAuthHeaders::Never)
                     .build();
-                let mut req = agent.get(&url).set("Accept", "application/vnd.github+json").timeout(SMALL_DEADLINE);
                 // A token in the environment lifts the API's per-address limit for
                 // unauthenticated reads; it is sent to GitHub's API alone, and never
-                // printed (the error below names the URL, not the request).
-                if let Some(t) = api_token(&api, &|k| std::env::var(k).ok()) {
-                    req = req.set("Authorization", &format!("Bearer {t}"));
-                }
-                let resp = req.call().map_err(|e| format!("{url}: {e}"))?;
-                let mut out = Vec::new();
-                resp.into_reader().take(MAX_SMALL + 1).read_to_end(&mut out).map_err(|e| format!("{url}: {e} after {} bytes", out.len()))?;
-                within(out, MAX_SMALL, &url)
+                // printed (the error names the URL, not the request).
+                let token = api_token(&api, &|k| std::env::var(k).ok());
+                read_web(&url, MAX_SMALL, *retry, || {
+                    let mut req = agent.get(&url).set("Accept", "application/vnd.github+json").timeout(SMALL_DEADLINE);
+                    if let Some(t) = &token {
+                        req = req.set("Authorization", &format!("Bearer {t}"));
+                    }
+                    req.call().map_err(Box::new)
+                })
             }
             _ => self.get(pin, &Declared::attestations_of(name), MAX_SMALL),
         }
@@ -698,6 +745,86 @@ mod tests {
         let mut r = attested_release();
         r.declared.files.insert("amd64".into(), "tool-linux-arm64.attestations.json".into());
         assert!(check(&r, "amd64").contains("(check: declaration)"));
+    }
+
+    /// A stand-in for GitHub's release downloads on a local port, serving
+    /// `mirror` as `/<repo>/releases/download/<tag>/<name>`. Its first
+    /// requests are answered with the statuses in `first`, in order, and no
+    /// body; after those it serves the files. The count is of every request.
+    fn web(mirror: PathBuf, first: Vec<u16>) -> (Source, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::BufRead;
+        use std::sync::atomic::Ordering;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { break };
+                let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap_or("").to_string();
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap() == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let i = n.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = match first.get(i) {
+                    Some(c) => (*c, Vec::new()),
+                    None => match std::fs::read(mirror.join(path.trim_start_matches('/').replacen("/releases/download/", "/", 1))) {
+                        Ok(b) => (200, b),
+                        Err(_) => (404, Vec::new()),
+                    },
+                };
+                let _ = write!(s, "HTTP/1.1 {status} Stand-in\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(&body);
+            }
+        });
+        let src = Source::Web {
+            base,
+            connect: Duration::from_secs(5),
+            stall: Duration::from_secs(5),
+            retry: Duration::from_millis(10),
+        };
+        (src, seen)
+    }
+
+    #[test]
+    fn a_web_read_that_fails_for_a_moment_is_tried_again_and_still_verified() {
+        use std::sync::atomic::Ordering;
+        let r = release();
+        // A 503 and a 502 before the checksums file is served; then the
+        // signature bundle and the file are read first time.
+        let (src, seen) = web(r.mirror.clone(), vec![503, 502]);
+        let f = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap();
+        assert_eq!(std::fs::read(&f.path).unwrap(), b"arm64 build\n");
+        assert_eq!(seen.load(Ordering::SeqCst), 5);
+        // Tried again or not, what arrives is verified as before: a file
+        // changed at the source is refused after a failed first read too.
+        let r = release();
+        std::fs::write(r.mirror.join(REPO).join(TAG).join("tool-linux-arm64"), b"another build\n").unwrap();
+        let (src, _) = web(r.mirror.clone(), vec![503]);
+        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
+        assert_eq!(code(&e), "GB-381", "{e:#}");
+        assert!(!kept_dir(&r.store, "tool", &r.pin).join("tool-linux-arm64").exists(), "{e:#}");
+    }
+
+    #[test]
+    fn a_final_answer_is_not_tried_again_and_a_lasting_failure_stops_after_the_last_try() {
+        use std::sync::atomic::Ordering;
+        let r = release();
+        let (src, seen) = web(r.mirror.clone(), vec![404]);
+        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
+        assert!(format!("{e:#}").contains("404") && !format!("{e:#}").contains("tried"), "{e:#}");
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+        let (src, seen) = web(r.mirror.clone(), vec![503; WEB_TRIES as usize]);
+        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
+        assert!(format!("{e:#}").contains(&format!("(tried {WEB_TRIES} times)")), "{e:#}");
+        assert_eq!(seen.load(Ordering::SeqCst), WEB_TRIES as usize);
+        assert!(!r.store.exists(), "nothing written: {e:#}");
     }
 
     #[test]

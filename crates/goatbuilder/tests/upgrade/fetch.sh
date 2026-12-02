@@ -12,7 +12,10 @@
 # repository when the release was added here, so a changed or substituted
 # download fails here rather than at the release's own word. A file already
 # in <dir> that matches its pin is not downloaded again, so a cached <dir>
-# needs no network. Then run the test with
+# needs no network. A download that fails is tried again, up to FETCH_TRIES
+# times (default 4), after a wait of FETCH_RETRY_WAIT seconds (default 2) that
+# doubles each time; what arrives is checked against its pin either way. Then
+# run the test with
 #
 #   GOATBUILDER_UPGRADE_DIR=<dir> cargo test -p goatbuilder --test upgrade
 set -euo pipefail
@@ -28,6 +31,22 @@ sha256() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
+# get <url> <file>: download, tried again on a failure as said above.
+get() {
+  local tries="${FETCH_TRIES:-4}" wait="${FETCH_RETRY_WAIT:-2}" n=1
+  while :; do
+    curl -fsSL -o "$2" "$1" && return 0
+    if [ "$n" -ge "$tries" ]; then
+      echo "fetch.sh: $1 failed $n times" >&2
+      return 1
+    fi
+    echo "fetch.sh: $1 failed (try $n of $tries); trying again in ${wait}s" >&2
+    sleep "$wait"
+    wait=$((wait * 2))
+    n=$((n + 1))
+  done
+}
+
 found=0
 while read -r want path; do
   case "$path" in */"$asset") ;; *) continue ;; esac
@@ -38,7 +57,7 @@ while read -r want path; do
   if [ -f "$out" ] && [ "$(sha256 "$out")" = "$want" ]; then
     echo "cached  $path"
   else
-    curl -fsSL -o "$out.part" "$base/goatbuilder/$version/$asset"
+    get "$base/goatbuilder/$version/$asset" "$out.part"
     got="$(sha256 "$out.part")"
     if [ "$got" != "$want" ]; then
       rm -f "$out.part"
@@ -65,7 +84,7 @@ while read -r want path; do
     echo "cached  $path"
     continue
   fi
-  curl -fsSL -o "$out.part" "$base/goatbuilder/$version/$file"
+  get "$base/goatbuilder/$version/$file" "$out.part"
   got="$(sha256 "$out.part")"
   if [ "$got" != "$want" ]; then
     rm -f "$out.part"
