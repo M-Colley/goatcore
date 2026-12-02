@@ -85,9 +85,149 @@ pub fn set_level_in_test(l: Option<Level>) {
     LEVEL_IN_TEST.with(|c| c.set(l));
 }
 
-/// Whether a line of level `at` prints on stderr at the level in force.
+/// Whether a line of level `at` prints on stderr at the level in force. Under
+/// `--progress json` no human line does: stderr is the events.
 pub fn shows(at: Level) -> bool {
-    level() >= at
+    !json() && level() >= at
+}
+
+// ------------------------------------------------------------ --progress json
+
+/// The schema every `--progress json` event carries.
+pub const PROGRESS_SCHEMA: &str = "goatbuilder.progress/v1";
+
+static JSON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static JSON_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `--progress json`: stderr carries one event per line instead of the human
+/// lines, and the tools' output goes to the logs only.
+pub fn set_json(on: bool) {
+    JSON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn json() -> bool {
+    #[cfg(test)]
+    if let Some(v) = JSON_IN_TEST.with(|c| c.get()) {
+        return v;
+    }
+    JSON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub fn set_json_in_test(on: Option<bool>) {
+    JSON_IN_TEST.with(|c| c.set(on));
+}
+
+/// Whether the command line asks for `--progress json`, read before clap
+/// parses it, so a line clap refuses still ends as an event.
+pub fn preparse_json<I: IntoIterator<Item = String>>(args: I) -> bool {
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            return false;
+        }
+        if a == "--progress=json" || (a == "--progress" && it.next().as_deref() == Some("json")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A line for a person, printed outside the runner: on stderr, or under
+/// `--progress json` in the run's log only, so every stderr line is an event.
+pub fn human(line: &str) {
+    if json() {
+        log(line);
+    } else {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+}
+
+/// A refusal before or outside a verb's report: under `--progress json` it ends
+/// the run as a `run-finish` event with its text and code, and exits; otherwise
+/// it returns, and the caller prints its human lines.
+pub fn refuse_if_json(exit: i32, text: &str, code: Option<&str>) {
+    if json() {
+        log(&format!("goatbuilder: {text}"));
+        run_finish_error(exit, text, code);
+        std::process::exit(exit);
+    }
+}
+
+/// An event as one line: `schema`, `event`, `at`, then the event's own fields.
+pub fn event_line(event: &str, fields: serde_json::Value) -> String {
+    let mut m = serde_json::Map::new();
+    m.insert("schema".into(), PROGRESS_SCHEMA.into());
+    m.insert("event".into(), event.into());
+    m.insert(
+        "at".into(),
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true).into(),
+    );
+    if let serde_json::Value::Object(f) = fields {
+        for (k, v) in f {
+            if !v.is_null() {
+                m.insert(k, v);
+            }
+        }
+    }
+    serde_json::Value::Object(m).to_string()
+}
+
+static STARTED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The run began: under `--progress json`, the `run-start` event.
+pub fn run_start(verb: &str) {
+    *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    if !json() {
+        return;
+    }
+    let run = run_dir().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
+    let line = event_line(
+        "run-start",
+        serde_json::json!({"run": run, "verb": verb, "log": log_path().map(|p| p.display().to_string())}),
+    );
+    log(&line);
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// The run ended with `exit`: under `--progress json`, the `run-finish` event,
+/// naming the step that stopped it when one did.
+pub fn run_finish(exit: i32, stopped_at: Option<&str>) {
+    if !json() {
+        return;
+    }
+    let secs = STARTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .map(|t| (t.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    let line = event_line(
+        "run-finish",
+        serde_json::json!({"exit": exit, "secs": secs, "step": stopped_at}),
+    );
+    log(&line);
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// The run ended on an error: under `--progress json`, the `run-finish` event
+/// with the error's text and its catalog code.
+pub fn run_finish_error(exit: i32, error: &str, code: Option<&str>) {
+    if !json() {
+        return;
+    }
+    let secs = STARTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .map(|t| (t.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    let line = event_line(
+        "run-finish",
+        serde_json::json!({"exit": exit, "secs": secs, "error": error, "code": code}),
+    );
+    log(&line);
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// How many log-only run directories (no `run.json`) each verb keeps.
@@ -464,6 +604,26 @@ pub fn failure_block(
     out
 }
 
+/// A failed step's facts for its `step-finish` event: why (as the failure block
+/// shows it), the matched catalog codes, and the first entry's first fix.
+pub fn failure_parts(step_log: Option<&Path>, captured: bool) -> (Vec<String>, Vec<String>, Option<String>) {
+    let text = step_log
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let why = if captured { catalogued_lines(&text) } else { why_lines(&text) };
+    let i = goat_errors::interpret(&text);
+    let (codes, fix) = if i.unrecognised {
+        (Vec::new(), None)
+    } else {
+        (
+            i.hits.iter().map(|h| h.code.clone()).collect(),
+            i.hits.first().and_then(|h| h.entry.fixes.first().cloned()),
+        )
+    };
+    (why, codes, fix)
+}
+
 /// The lines that say why a step failed: each line a catalog pattern matched,
 /// in the order they appear, at most 10; with no match, the last 15 lines.
 pub fn why_lines(text: &str) -> Vec<String> {
@@ -511,6 +671,18 @@ pub fn catalogued_lines(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--progress json` is read before clap parses the line, in both spellings,
+    /// and not from a value after `--`.
+    #[test]
+    fn preparse_json_reads_both_spellings() {
+        let v = |a: &[&str]| preparse_json(a.iter().map(|s| s.to_string()));
+        assert!(v(&["goatbuilder", "--progress", "json", "standup"]));
+        assert!(v(&["goatbuilder", "standup", "--progress=json"]));
+        assert!(!v(&["goatbuilder", "--progress", "text", "standup"]));
+        assert!(!v(&["goatbuilder", "secrets", "exec", "--", "x", "--progress", "json"]));
+        assert!(!v(&["goatbuilder", "--progress"]));
+    }
 
     #[test]
     fn the_flags_choose_the_level() {

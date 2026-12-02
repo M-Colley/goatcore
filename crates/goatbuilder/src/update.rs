@@ -269,7 +269,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let want = goat_selfupdate::parse_checksum(&sha_txt).ok_or_else(|| unread(format!("{sha_url} holds no sha256 digest")))?;
     let signature = signed(repo, &probe, &s.base, &asset, &want, &latest, fetch_total)?;
     if matches!(o.output, OutputFormat::Table) {
-        eprintln!("downloading {bin_url} …");
+        crate::progress::human(&format!("downloading {bin_url} …"));
     }
     let bin = download(&bin_url, connect)?;
     if let Err(m) = goat_selfupdate::verify(&bin, &want) {
@@ -599,7 +599,7 @@ pub fn notice(output: OutputFormat) {
         return;
     }
     if let Some(line) = notice_line(now(), |base| latest(&agent(NOTICE_TIMEOUT), base, NOTICE_TIMEOUT).ok()) {
-        eprintln!("{line}");
+        crate::progress::human(&line);
     }
 }
 

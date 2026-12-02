@@ -47,6 +47,17 @@ place and erased when the phase ends; in a pipe or a log a new one prints every
 30 seconds. Past one and a half times its usual time it says `longer than
 usual`, which is a hint, never a limit.
 
+A program follows a run with `--progress json`: stderr then carries one JSON
+object per line (`goatbuilder.progress/v1`: `run-start`, `step-start`,
+`step-running` every 30 seconds, `step-finish` with the result, and on a failure
+why, the codes and the fix, then `run-finish`), the tools' output goes to the log
+only, and the result stays on stdout, so `-o json --progress json` gives both.
+Every stderr line is then an event: goatbuilder's own notes go to the log, and
+a refusal is the `run-finish` event with its error and code. In max-speed, a
+step that runs beside others (a phase 12 wave step, an observability leg, the
+image pull) ends with its own `step-finish` when the run waits for it; the wave
+steps carry `node`, their id in the stand-up's graph, to tell them apart.
+
 The whole output, at debug, always goes to that log, `output.log` in the run's
 directory, so a quiet or normal run loses nothing. A run that writes a record
 keeps the log beside it; any other run keeps the newest 20 of its verb. A failed

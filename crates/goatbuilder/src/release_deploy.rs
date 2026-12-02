@@ -281,12 +281,12 @@ pub fn run(repo: &Path, cmd: &ReleaseFileCmd) -> i32 {
             };
             match got {
                 Ok(r) => {
-                    eprintln!(">> {name}: {}", r.line());
+                    crate::progress::human(&format!(">> {name}: {}", r.line()));
                     println!("{}", r.vars.display());
                     EXIT_OK
                 }
                 Err(e) => {
-                    eprintln!("{}", refusal(&e));
+                    crate::progress::human(&refusal(&e));
                     EXIT_REFUSED
                 }
             }

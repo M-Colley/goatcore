@@ -112,12 +112,14 @@ Options:
       --dry-run
           Print every phase and command; run nothing
 
-      --timeout <SECS>
-          Seconds to bound the connect/reach phase before failing fast — the one phase that can
-          block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
-          play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish)
+          for a program, with the tools' output in the run's log only. Results stay on stdout either
+          way
           
-          [env: GOATBUILDER_TIMEOUT=]
+          [default: text]
+          [possible values: text, json]
 
       --mode <MODE>
           How the steps run: sequential or max-speed. join-node's graph is a chain of its phases
@@ -128,6 +130,13 @@ Options:
           - sequential: One step at a time, the observability legs and the image pull included
           - max-speed:  Everything the graph allows side by side: the legs and the image pull beside
             the phases, and phase 12 in waves
+
+      --timeout <SECS>
+          Seconds to bound the connect/reach phase before failing fast — the one phase that can
+          block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
+          play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
+          
+          [env: GOATBUILDER_TIMEOUT=]
 
       --graph <GRAPH>
           The view of the run's graph drawn before its first step: main (a run's default) or

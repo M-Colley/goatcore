@@ -1,0 +1,9 @@
+# --progress json (goatbuilder-output-levels.md): a command line the parser
+# refuses ends as a run-finish event too, with GB-242.
+bin.name = "goatbuilder"
+args = ["--progress", "json", "standup", "--no-such-flag"]
+status.code = 2
+stdout = ""
+stderr = """
+{"schema":"goatbuilder.progress/v1","event":"run-finish","at":"[..]","exit":2,"error":"unexpected argument '--no-such-flag' found[..]","code":"GB-242"}
+"""

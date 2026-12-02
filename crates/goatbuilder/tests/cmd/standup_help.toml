@@ -118,17 +118,26 @@ Options:
           - main:     One node per phase, with the legs and where they join
           - detailed: Every step inside every phase, and which may run together
 
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish)
+          for a program, with the tools' output in the run's log only. Results stay on stdout either
+          way
+          
+          [default: text]
+          [possible values: text, json]
+
+      --bundle <DIR>
+          A site bundle (goatbuilder bundle): its images are loaded on the hosts before the
+          pre-pull, which then fetches only what the bundle lacked and names each one. Refused
+          before phase 1 when it is not this run's (GB-458)
+
       --timeout <SECS>
           Seconds to bound the connect/reach phase before failing fast — the one phase that can
           block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
           play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
           
           [env: GOATBUILDER_TIMEOUT=]
-
-      --bundle <DIR>
-          A site bundle (goatbuilder bundle): its images are loaded on the hosts before the
-          pre-pull, which then fetches only what the bundle lacked and names each one. Refused
-          before phase 1 when it is not this run's (GB-458)
 
       --check
           Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder

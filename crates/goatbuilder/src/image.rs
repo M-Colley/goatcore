@@ -681,7 +681,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             (Place::Reads, _) => {}
             (_, Some(line)) => {
                 if !step.directions.is_empty() {
-                    eprintln!("{}", step.directions);
+                    crate::progress::human(step.directions);
                 }
                 let mut c = match step.place {
                     Place::Machine => {

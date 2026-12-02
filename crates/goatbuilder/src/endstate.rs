@@ -102,7 +102,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         ) {
             // The assay's own words can be a python traceback's worth of path:
             // wrapped, like everything else a person reads.
-            eprintln!("{}", crate::tutor::fill(&format!("goatbuilder: the assay did not run, so the functional grade reads unknown: {e}"), "", "  ").trim_end());
+            crate::progress::human(crate::tutor::fill(&format!("goatbuilder: the assay did not run, so the functional grade reads unknown: {e}"), "", "  ").trim_end());
         }
         if rows.is_file() {
             assay_rows = Some(rows);
@@ -126,7 +126,9 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let page = o.stream && std::io::IsTerminal::is_terminal(&std::io::stdout());
     let status = if page {
         cmd.stdout(Stdio::null()).status()
-    } else if o.stream {
+    } else if o.stream || crate::progress::json() {
+        // Under --progress json stderr is the events: the runner keeps the
+        // output in the run's log instead.
         cmd.status()
     } else {
         cmd.stdout(Stdio::from(std::io::stderr())).status()

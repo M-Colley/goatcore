@@ -223,7 +223,7 @@ fn ssh_args(h: &HostMap, say: bool) -> Vec<String> {
     match w.jump.get_or_init(|| resolve_jump(&w.repo, &w.site, &w.members)) {
         Some((u, p)) => {
             if say {
-                eprintln!("goatbuilder: {} is not reachable directly; jumping through the {} door ({u}@127.0.0.1:{p})", h.host, w.site);
+                crate::progress::human(&format!("goatbuilder: {} is not reachable directly; jumping through the {} door ({u}@127.0.0.1:{p})", h.host, w.site));
             }
             jump_args(h, u, *p)
         }

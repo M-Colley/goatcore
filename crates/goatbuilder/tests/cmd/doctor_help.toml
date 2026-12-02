@@ -9,53 +9,62 @@ transport, and that every component's playbook resolves to a definite target mod
 Usage: goatbuilder doctor [OPTIONS]
 
 Options:
-      --env <ENV>        Limit the environment checks to one environment
-  -o, --output <OUTPUT>  Output format: a table for a person; JSON or YAML for a program [default:
-                         table] [possible values: table, json, yaml]
-  -C, --repo <DIR>       The repository root. Defaults to the checkout this binary is run in
-      --site <SITE>      Also scan every input a standup of this site will reach (role asserts, `|
-                         mandatory`, the secrets its plays template) and list each one that is
-                         missing, all at once, before any host is touched
-      --all              Print every check, not only the problems. `-o json` always has them all
-      --yes              Confirm a declarative verb without prompting (for automation)
-      --credentials      Check the stored credentials as well: the AWS profile, and whether a
-                         1Password session is open. Either can prompt you (a Keychain or biometric
-                         prompt, or a wait on a passphrase), so a plain run reads only what is
-                         declared on this machine and prompts for nothing
-      --frozen           Refuse any run that would need to fast-forward the checkout (strict C3)
-      --browser-tests    Require the browser tests' toolchain (the console's Playwright suite the
-                         release's live rows run). Without this flag a missing toolchain is a note,
-                         not a failure
-      --offline          An islanded site: do not fetch the trunk; judge the checkout against the
-                         cached one, and record the run as offline (C3; ops/scripts/fresh-source.sh)
-      --mock <DIR>       Run against a fixture directory instead of hosts: no registry, no
-                         transport, deterministic (goatbuilder-conformance.md §"The fixture")
-      --target <TARGET>  Check the site's machines of one target type (ops/goatbuilder/targets/)
-                         instead: the platform family each declares, and that the type's plays are
-                         in this tree. Reads only; reaches no host. Needs --site
-      --lang <TAG>       Language for help and error explanations (a tag such as fr, uk, de); output
-                         a pipeline reads stays English. Default: the OS locale [env: GOAT_LANG=]
-      --node <NODE>      With --target: check this machine alone, by its inventory name
-      --color <COLOR>    Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto`
-                         colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML
-                         are never colored [default: auto] [possible values: auto, always, never]
-      --live             With --target: also read each machine over Ansible and check the end state
-                         its type declares (a network tap's), and, as root, that of each machine of
-                         the small-computer family against what its model delivers. It changes
-                         nothing
-  -v, --verbose...       Show more while a command runs, on stderr: -v adds the full output of the
-                         tools underneath (ansible, the scripts), -vv also every command run and the
-                         name and source of each setting and input it reads, never a value. The
-                         default shows one line per step. The whole output always goes to the run's
-                         log, output.log, whose path prints at the start of a run with steps and on
-                         any failure. -o json|yaml stays a clean document at every level. RUST_LOG
-                         still sets the trace filter
-  -q, --quiet            Show only failures on stderr, and only the verdict and the problems in the
-                         table. Each failure prints in full, as at every level
-      --timeout <SECS>   Seconds to bound the connect/reach phase before failing fast — the one
-                         phase that can block on an unreachable host (`update`'s fetch of the served
-                         version). Does NOT cap a play's own run or the binary download
-                         (stall-bounded). Also reads GOATBUILDER_TIMEOUT [env: GOATBUILDER_TIMEOUT=]
-  -h, --help             Print help
+      --env <ENV>            Limit the environment checks to one environment
+  -o, --output <OUTPUT>      Output format: a table for a person; JSON or YAML for a program
+                             [default: table] [possible values: table, json, yaml]
+  -C, --repo <DIR>           The repository root. Defaults to the checkout this binary is run in
+      --site <SITE>          Also scan every input a standup of this site will reach (role asserts,
+                             `| mandatory`, the secrets its plays template) and list each one that
+                             is missing, all at once, before any host is touched
+      --all                  Print every check, not only the problems. `-o json` always has them all
+      --yes                  Confirm a declarative verb without prompting (for automation)
+      --credentials          Check the stored credentials as well: the AWS profile, and whether a
+                             1Password session is open. Either can prompt you (a Keychain or
+                             biometric prompt, or a wait on a passphrase), so a plain run reads only
+                             what is declared on this machine and prompts for nothing
+      --frozen               Refuse any run that would need to fast-forward the checkout (strict C3)
+      --browser-tests        Require the browser tests' toolchain (the console's Playwright suite
+                             the release's live rows run). Without this flag a missing toolchain is
+                             a note, not a failure
+      --offline              An islanded site: do not fetch the trunk; judge the checkout against
+                             the cached one, and record the run as offline (C3;
+                             ops/scripts/fresh-source.sh)
+      --mock <DIR>           Run against a fixture directory instead of hosts: no registry, no
+                             transport, deterministic (goatbuilder-conformance.md §"The fixture")
+      --target <TARGET>      Check the site's machines of one target type (ops/goatbuilder/targets/)
+                             instead: the platform family each declares, and that the type's plays
+                             are in this tree. Reads only; reaches no host. Needs --site
+      --lang <TAG>           Language for help and error explanations (a tag such as fr, uk, de);
+                             output a pipeline reads stays English. Default: the OS locale [env:
+                             GOAT_LANG=]
+      --node <NODE>          With --target: check this machine alone, by its inventory name
+      --color <COLOR>        Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto`
+                             colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and
+                             YAML are never colored [default: auto] [possible values: auto, always,
+                             never]
+      --live                 With --target: also read each machine over Ansible and check the end
+                             state its type declares (a network tap's), and, as root, that of each
+                             machine of the small-computer family against what its model delivers.
+                             It changes nothing
+  -v, --verbose...           Show more while a command runs, on stderr: -v adds the full output of
+                             the tools underneath (ansible, the scripts), -vv also every command run
+                             and the name and source of each setting and input it reads, never a
+                             value. The default shows one line per step. The whole output always
+                             goes to the run's log, output.log, whose path prints at the start of a
+                             run with steps and on any failure. -o json|yaml stays a clean document
+                             at every level. RUST_LOG still sets the trace filter
+  -q, --quiet                Show only failures on stderr, and only the verdict and the problems in
+                             the table. Each failure prints in full, as at every level
+      --progress <PROGRESS>  How progress reaches stderr: text for a person, or json, one event per
+                             line (goatbuilder.progress/v1: run-start, step-start, step-running,
+                             step-finish, run-finish) for a program, with the tools' output in the
+                             run's log only. Results stay on stdout either way [default: text]
+                             [possible values: text, json]
+      --timeout <SECS>       Seconds to bound the connect/reach phase before failing fast — the one
+                             phase that can block on an unreachable host (`update`'s fetch of the
+                             served version). Does NOT cap a play's own run or the binary download
+                             (stall-bounded). Also reads GOATBUILDER_TIMEOUT [env:
+                             GOATBUILDER_TIMEOUT=]
+  -h, --help                 Print help
 """
 stderr = ""

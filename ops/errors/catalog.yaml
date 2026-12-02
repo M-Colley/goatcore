@@ -6579,6 +6579,7 @@ entries:
     causes:
       - "the run's output goes to a file, a pipe or a harness"
       - "the flag was passed in a script"
+      - "--progress json was passed too: stderr then carries a program's events, not a person's terminal"
     fixes:
       - "run the stand-up at a terminal with --show-setup-key"
       - "or leave the flag out, and make another setup key in the NetBird dashboard under Setup Keys when you need one"

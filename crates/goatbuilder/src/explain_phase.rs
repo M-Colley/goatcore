@@ -220,12 +220,12 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
         return None;
     }
     if report {
-        eprintln!(
+        crate::progress::human(&format!(
             "goatbuilder: --report writes a report of an error explain interpreted; `explain {}` answers from the phase catalog and has none to write. Run it without --report",
             input.join(" ")
-        );
+        ));
         // Two requests that exclude each other: the command line's own code.
-        eprintln!("  (GB-242 — goatbuilder explain GB-242)");
+        crate::progress::human("  (GB-242 — goatbuilder explain GB-242)");
         return Some(2);
     }
     let exit = match answer(&input[0], input.get(1).map(String::as_str), format) {
@@ -234,10 +234,10 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
             0
         }
         Answer::Refused(text) => {
-            eprintln!("goatbuilder: {text}");
+            crate::progress::human(&format!("goatbuilder: {text}"));
             match format {
                 OutputFormat::Table => {
-                    eprintln!("  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})")
+                    crate::progress::human(&format!("  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"))
                 }
                 _ => {
                     let interp = goat_errors::interpret_coded(NO_SUCH_PHASE, &text);

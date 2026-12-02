@@ -1,13 +1,15 @@
 # goatbuilder output levels: what a command shows while it runs
 
-Status: built in part, 2026-11-29. **Built** (the second and third PRs below):
+Status: built in part, 2026-12-01. **Built** (the second to fourth PRs below):
 the four levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the
 failure block, quiet's table, debug's setting names for the project settings
-and a run's inputs, and the running line of a step that runs in the
-foreground, with its usual time and its task, all unit- and fixture-tested, not
-measured on a host. **Designed, not built**: running lines for steps that run
-at the same time, `--progress json`, steps for `grow` and `image`, and the
-read-only verbs' child processes at verbose and debug.
+and a run's inputs, the running line of a step that runs in the foreground,
+with its usual time and its task, and `--progress json`'s events, steps that
+run side by side included, all unit- and fixture-tested, not measured on a
+host. **Designed, not built**: running lines for steps that run at the same
+time (in text, and `step-running` for them in JSON), the `skipped` and
+`stopped` results, steps for `grow` and `image`, and the read-only verbs' child
+processes at verbose and debug.
 Tracking issue: #1562.
 
 | Related | |
@@ -266,19 +268,34 @@ Every event carries `schema` and `event`:
 | Event | Fields besides `schema`, `event`, `at` |
 |---|---|
 | `run-start` | `run`, `verb`, `log` |
-| `step-start` | `step` (the step id: a phase number, `image-pull`, a leg's id), `name`, `usual_secs` (absent when unknown) |
+| `step-start` | `step` (the step id: a phase number, `image-pull`, a leg's id), `node` (the graph node, for a step that runs beside others under one phase id), `name`, `usual_secs` (absent when unknown) |
 | `step-running` | `step`, `elapsed_secs`, `task` (absent with no marker). Every 30 seconds while the step runs; a reader may ignore it |
-| `step-finish` | `step`, `name`, `secs`, `result`, `exit` (absent when the step started no command), `log` (the step's own log, when there is one); on a failure also `why` (the lines), `codes` (the matched catalog codes) and `fix` |
-| `run-finish` | `exit`, `secs`; on a failure also `step` (the one that stopped the run) |
+| `step-finish` | `step`, `node` (as on its `step-start`), `name`, `secs`, `result`, `exit` (absent when the step started no command), `log` (the step's own log, when there is one); on a failure also `why` (the lines), `codes` (the matched catalog codes) and `fix` |
+| `run-finish` | `exit`, `secs` (absent when the run was refused before it started); on a failure also `step` (the one that stopped the run); when the run ended on an error, `error` (its text) and `code` (its catalog code) instead of the human error lines |
 
-- `result` is one of `ok`, `failed`, `not-converged`, `skipped` (a step the plan
-  holds that did not run, with its reason in `why`) and `stopped` (a step that
-  ends the run on purpose, such as the operator step).
+- `result` is one of `ok`, `failed`, `not-converged`, `not-waited` (a step
+  running in the background when the run stopped, which the run did not wait
+  for; its log has its end), `skipped` (a step the plan holds that did not run,
+  with its reason in `why`) and `stopped` (a step that ends the run on purpose,
+  such as the operator step). `skipped` and `stopped` are designed, not built.
+- Steps run side by side in max-speed: phase 12's waves, the observability
+  legs and the image pull start in the background. Each step's `step-finish`
+  comes when the run waits for that step, keyed to it, with its own time and
+  result; opening the next step does not end it. Phase 12's wave steps share
+  the phase id `12`, so they carry `node`, their id in
+  `ops/goatbuilder/standup-dag.yaml`, and a reader pairs `step-start` with
+  `step-finish` by `step` and `node`.
 - Within `v1`, fields are added and never removed or retyped, as for the
   `-o json` documents (goatbuilder-output.md, rule 1).
 - The level still decides the log file's contents (always debug) and nothing
   else under `--progress json`: tool output never goes to stderr in JSON mode,
   only to the log.
+- Every stderr line is one event that parses as JSON. A verb's own lines for a
+  person (a deprecation note, `run record:`, `report written:`) go to the run's
+  log. A refusal, the parser's included (GB-242), is the `run-finish` event,
+  with its text in `error` and its code in `code`. `standup --show-setup-key`
+  is refused under `--progress json` (GB-434), because the key goes to a
+  terminal only and in no log.
 - When the step ids of #1564's declared graph land, `step` is the graph's node
   id, so a program can join events to the graph.
 
@@ -338,7 +355,8 @@ help, book, tutorial and tutor text.
    lines only.
 3. **Built**, but for concurrent steps. The running line: the usual time from
    run records, the task markers, the terminal and non-terminal forms.
-4. `--progress json` and its schema.
+4. **Built.** `--progress json` and its schema, with its own `step-finish` for
+   each step run in the background, and only events on stderr.
 5. The verbs without phases today: `grow` and `image` move to `runner::phase`,
    and the read-only verbs' child processes print as probes at verbose and debug.
    (Quiet's table for every verb came with PR 2.)

@@ -224,7 +224,9 @@ fn finish(repo: &Path, o: &Options, mut run: Vec<String>, store: bool) -> Result
         r.printed = true;
         return Ok(r);
     }
-    let status = if o.stream {
+    let status = if o.stream || crate::progress::json() {
+        // Under --progress json stderr is the events: the runner keeps the
+        // output in the run's log instead.
         cmd.status()
     } else {
         cmd.stdout(Stdio::from(std::io::stderr())).status()

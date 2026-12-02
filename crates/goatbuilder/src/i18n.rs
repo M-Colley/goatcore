@@ -201,7 +201,7 @@ pub fn warn_if_machine_translated() {
         lang = active.to_string(),
         channels = channels
     );
-    eprintln!("{notice}");
+    crate::progress::human(&notice);
 }
 
 #[cfg(test)]

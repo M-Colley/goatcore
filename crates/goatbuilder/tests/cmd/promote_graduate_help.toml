@@ -48,6 +48,11 @@ Options:
   -q, --quiet
           Show only failures on stderr, and only the verdict and the problems in the table. Each
           failure prints in full, as at every level
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish)
+          for a program, with the tools' output in the run's log only. Results stay on stdout either
+          way [default: text] [possible values: text, json]
       --timeout <SECS>
           Seconds to bound the connect/reach phase before failing fast — the one phase that can
           block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a

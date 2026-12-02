@@ -1275,7 +1275,7 @@ pub fn source_check(repo: &Path, type_name: &str, play: &str, planned: Option<&s
         }
         Err(e) => {
             let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone()).unwrap_or_default();
-            eprintln!("goatbuilder: {code} {e:#}");
+            crate::progress::human(&format!("goatbuilder: {code} {e:#}"));
             1
         }
     }

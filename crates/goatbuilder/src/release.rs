@@ -301,7 +301,7 @@ impl<'a> Run<'a> {
         let _ = std::fs::remove_dir_all(&wt);
         let out = Cmd::new(ov.owt.join("assemble.sh")).arg(&wt).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start {}/assemble.sh: {e}", ov.owt.display())))?;
         if !out.status.success() {
-            eprint!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            crate::progress::human(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim_end());
             return Err(goat_errors::coded("GB-028", format!("{}/assemble.sh could not build the scratch tree {}", ov.owt.display(), wt.display())).into());
         }
         let wt_s = wt.display().to_string();

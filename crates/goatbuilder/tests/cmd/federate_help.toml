@@ -111,16 +111,25 @@ Options:
           Show only failures on stderr, and only the verdict and the problems in the table. Each
           failure prints in full, as at every level
 
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish)
+          for a program, with the tools' output in the run's log only. Results stay on stdout either
+          way
+          
+          [default: text]
+          [possible values: text, json]
+
+      --context-dir <DIR>
+          The six verbs: the directory holding federation.toml, mtls.cert.pem and ca-roots.pem
+          (default: $GOAT_CONTEXT_DIR, else the goat context directory, found the way goat finds it)
+
       --timeout <SECS>
           Seconds to bound the connect/reach phase before failing fast — the one phase that can
           block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
           play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
           
           [env: GOATBUILDER_TIMEOUT=]
-
-      --context-dir <DIR>
-          The six verbs: the directory holding federation.toml, mtls.cert.pem and ca-roots.pem
-          (default: $GOAT_CONTEXT_DIR, else the goat context directory, found the way goat finds it)
 
       --cert <FILE>
           The six verbs: our mTLS certificate (default: mtls.cert.pem in the context directory)
