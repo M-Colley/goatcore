@@ -63,12 +63,13 @@
       }
     },
     "checks": {
-      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up.",
+      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
           "automatic-updates",
+          "first-bite",
           "simple-boundary"
         ]
       }

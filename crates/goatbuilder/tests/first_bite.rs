@@ -85,3 +85,13 @@ fn with_an_attested_pin_phase_13_runs_first_bites_play() {
     let c = rows(&out).into_iter().find(|x| x["name"] == "component first-bite").unwrap_or_else(|| panic!("{out}"));
     assert!(c["detail"].as_str().unwrap().starts_with(&format!("pinned at {pin}")), "{c}");
 }
+
+#[test]
+fn doctor_target_names_what_live_reads_on_each_machine() {
+    let t = checkout("host-class");
+    let (_, out) = run(t.path(), &["doctor", "--target", "first-bite", "--site", "zagros"]);
+    let r = rows(&out);
+    let fb = r.iter().find(|x| x["name"] == "first-bite").unwrap_or_else(|| panic!("{out}"));
+    assert!(fb["detail"].as_str().unwrap().contains("not checked: --live reads on each machine of first-bite its installed release"), "{fb}");
+    assert!(r.iter().all(|x| x["name"] != "live"), "first-bite declares what --live reads: {out}");
+}

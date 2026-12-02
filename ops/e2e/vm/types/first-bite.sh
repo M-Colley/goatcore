@@ -21,6 +21,10 @@ HOST_VARS="platform_family: host-class
 first_bite_interface: tap0
 first_bite_dictionary: weather-station"
 [ "$VM_ARCH" != arm64 ] || HOST_VARS="${HOST_VARS/host-class/small-computer}"
+# doctor --target first-bite --live reads the machine (its release, settings and service).
+# On arm64 the machine is a small computer, whose board and root rows then say the VM is
+# not a board the builder made, so doctor exits 1 there while the first-bite row passes.
+FB_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || FB_LIVE_EXIT=1
 COMPONENTS="  first-bite:
     var: first_bite_release
     artifact_type: release
@@ -65,6 +69,7 @@ type_cases() {
   # shellcheck disable=SC2016 # expanded on the VM
   step installed 0 "$FB_PIN" "\"artifact_type\": \"release\"" "FIRST_BITE_INTERFACE=tap0" "BITE_DICT_PATH=/etc/first-bite/dictionary" -- vm_ssh 'set -e; cat "$(dirname "$(readlink -e /opt/goat/releases/first-bite/current)")/.ref"; echo; cat /var/lib/goat/first-bite/deploy-history.jsonl; systemctl is-active first-bite; sudo grep -E "^(FIRST_BITE_INTERFACE|BITE_DICT_PATH)=" /etc/first-bite/first-bite.env'
   step decodes 0 '"message_type":"Heartbeat"' -- fb_feed
+  step doctor-live "$FB_LIVE_EXIT" "installed and capturing: $FB_FILE is in place" "!FAIL  first-bite $NODE" -- "${DOCTOR[@]}" --live
   step phase-13-again 0 "failed=0" "!fatal:" -- join_13
   # A dictionary the release does not have: refused before the installer; the running
   # first-bite stays, and no file is current, so verify says not converged.
@@ -72,6 +77,7 @@ type_cases() {
   step no-current-kept-running 0 "active" -- vm_ssh 'set -e; test ! -e /opt/goat/releases/first-bite/current; systemctl is-active first-bite'
   # A settings file that captures on another interface: GB-416, until it is put right.
   step phase-13-other-interface 1 "GB-416 /etc/first-bite/first-bite.env captures on eth9" -- fb_env_then_13 "s/^FIRST_BITE_INTERFACE=.*/FIRST_BITE_INTERFACE=eth9/"
+  step doctor-live-other-interface 1 "captures on eth9, not the declared tap0 (GB-416)" -- "${DOCTOR[@]}" --live
   step phase-13-put-right 0 "failed=0" "!fatal:" -- fb_env_then_13 "s/^FIRST_BITE_INTERFACE=.*/FIRST_BITE_INTERFACE=tap0/"
   # The rollback: a second release installed, then the one before put back.
   step repin 0 "pinned $FB_PIN2" -- fb_repin
@@ -81,6 +87,7 @@ type_cases() {
   step rollback 0 "rolling first-bite (artifact_type=release) to the previous file" "!NOT rolled back" -- "$GB" rollback first-bite 1 --site "$SITE" --yes
   step installed-after-rollback 0 "$FB_PIN" "!$FB_PIN2" "active" -- fb_running
   step decodes-after-rollback 0 '"message_type":"Heartbeat"' -- fb_feed
+  step doctor-live-after-rollback "$FB_LIVE_EXIT" "installed and capturing: $FB_FILE is in place" "!FAIL  first-bite $NODE" -- "${DOCTOR[@]}" --live
 }
 
 # The ref the current archive was installed from, and the service's state.

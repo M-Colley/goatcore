@@ -29,6 +29,7 @@ mod envrefs;
 mod explain_phase;
 mod fastlane;
 mod federate;
+mod first_bite_machine;
 mod fresh;
 mod fun;
 mod grow;
