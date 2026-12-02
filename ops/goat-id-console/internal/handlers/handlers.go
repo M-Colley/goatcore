@@ -2156,6 +2156,12 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, 403, tierGrantRefusal)
 		return
 	}
+	// ADR 1205 D10: a platform admin is made only at the hub.
+	if msg := s.platformGrantAwayFromHub(); msg != "" && adminTierRank(groups) >= platformTier {
+		s.emitAudit(r, actor, "create_identity", nil, idp.Key, nil, map[string]interface{}{"email": email, "groups": groups}, false, "refused", msg)
+		s.renderError(w, r, 403, msg)
+		return
+	}
 	mintVerified := false
 	if s.stepUpRequired("mint_recovery_link") {
 		out := s.requireStepUp(w, r, actor, "create_identity")
@@ -2503,6 +2509,13 @@ func (s *Server) handleInviteCreate(w http.ResponseWriter, r *http.Request) {
 	if groupsOutrankActor(actorFromCtx(r.Context()), groups) {
 		s.emitAuditWithInviteToken(r, actorFromCtx(r.Context()), "mint_invite", "", idp.Key, nil, map[string]interface{}{"preset_groups": groups}, false, "refused", tierGrantRefusal)
 		s.renderError(w, r, 403, tierGrantRefusal)
+		return
+	}
+	// ADR 1205 D10: an invite that redeems into a platform admin is made
+	// only at the hub.
+	if msg := s.platformGrantAwayFromHub(); msg != "" && adminTierRank(groups) >= platformTier {
+		s.emitAuditWithInviteToken(r, actorFromCtx(r.Context()), "mint_invite", "", idp.Key, nil, map[string]interface{}{"preset_groups": groups}, false, "refused", msg)
+		s.renderError(w, r, 403, msg)
 		return
 	}
 	ttlH, err := strconv.Atoi(r.FormValue("ttl_hours"))

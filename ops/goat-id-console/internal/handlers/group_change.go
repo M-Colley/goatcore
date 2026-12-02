@@ -83,6 +83,11 @@ func (s *Server) applyGroupChange(w http.ResponseWriter, r *http.Request, idpKey
 		// ADR 1071 as amended: no service key grants the platform tier.
 		ceilMsg = operatorKeyPlatformRefusalVr6w
 	}
+	// ADR 1205 D10: a change that adds the platform tier is made only at the
+	// hub, by any actor. Lowering or removing it is allowed here.
+	if d10 := s.platformGrantAwayFromHub(); ceilMsg == "" && d10 != "" && adminTierRank(newGroups) >= platformTier && metadataRankBelowPlatformVr6w(before) {
+		ceilMsg = d10
+	}
 	if ceilMsg != "" {
 		s.emitAudit(r, actor, "patch_groups", before, idpKey, beforeGroups, newAfter(), false, "refused", ceilMsg)
 		return nil, &groupChangeError{http.StatusForbidden, ceilMsg}

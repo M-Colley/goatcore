@@ -864,7 +864,11 @@ func (s *Server) apiMintInvite(w http.ResponseWriter, r *http.Request) {
 	// invite form: a per-person operator key may not pre-bind an invite to
 	// the platform tier (inviteTierCeilingVr6w). A service key is uncapped
 	// (ADR 1071).
-	if msg := inviteTierCeilingVr6w(r, prebound.Tier); msg != "" {
+	msg := inviteTierCeilingVr6w(r, prebound.Tier)
+	if d10 := s.platformGrantAwayFromHub(); msg == "" && d10 != "" && strings.TrimSpace(prebound.Tier) != "" && inviteTierRankVr6w(prebound.Tier) >= platformTier {
+		msg = d10 // ADR 1205 D10: a platform-tier invite is made only at the hub
+	}
+	if msg != "" {
 		s.emitAudit(r, Actor{Email: p.Handle}, "onboard_mint_invite", nil, "", nil,
 			map[string]interface{}{"tier": prebound.Tier, "env": env}, false, "refused", msg)
 		onboardError(w, http.StatusForbidden, "forbidden", msg)

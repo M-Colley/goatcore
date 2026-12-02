@@ -90,7 +90,9 @@ to `admin` within one interval of their first dashboard sign-in when Ory names t
 PLATFORM-ADMIN. It never demotes: an automatic demotion fired by a mistyped group or a Kratos
 outage would strip every admin on the goatnet at once. It now logs every human NetBird admin
 without an entitling, active Kratos identity as `STRAY` and publishes the count as
-`netbird_admin_reconcile_stray_admins`. The fix for a stray is `revoke`.
+`netbird_admin_reconcile_stray_admins`; a count above zero for 10 minutes raises `NetBirdStrayAdmin`
+(`ops/compose/mgmt-host/monitoring/rules/netbird-admin.yml`; ADR 1205 D10). Built. The fix for a stray
+is `revoke`.
 
 ## CA operator is not part of this
 
