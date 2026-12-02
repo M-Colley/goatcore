@@ -258,7 +258,89 @@ was not deleted. A value that goes into a command on the edge
 host is checked for its form first, and a handle it did not give is refused (X-PROBE-001).
 Tested with stubbed ssh, sudo, docker and curl (`tests/probe-launcher.bats`, an interrupted
 start among them) and, for the manifest's `key_deleted`, in `test_acceptance.py`; not yet run
-against a real edge host. How the identities it is given are issued is not built.
+against a real edge host.
+
+**The identities a side's own probes hold: built, not measured.** Each side issues them from its
+own peering CA, and no key or signing act crosses goatnets. `ops/federation/standup/probe-identities.sh`
+is the launcher a side gives as `FED_PROBE_LAUNCHER_OURS`: it wraps `probe-launcher.sh`, and for
+each `start` it puts the probe's identity in a fresh folder of mode 0700 on memory-backed storage
+on this host (`FED_CA_KEY_TMP`, else `/dev/shm`; anything else is refused, X-PROBE-001) and hands
+that folder to the probe launcher as `FED_PL_DIR`:
+
+- `agreed` holds a copy of our outward leaf (`FED_PROBE_PKI/peering-outward.pem` and its key), the
+  leaf the edge already presents; nothing new is issued;
+- `forged` holds a leaf issued for this run, CN `fed.<us>.<them>.acceptance-forged.<the run id's
+  last part>`, a name in our own prefix that no agreement lists;
+- `impersonate` holds a leaf issued for this run bearing the partner's core's name. The agreement
+  does not record that name, so it is given (`FED_PROBE_PARTNER_CORE_CN`) and never defaulted.
+  It is refused when it is any name our own side gives out, compared as TLS compares names
+  (case-insensitive, without a trailing dot):
+  - a name under `fed.<us>.`, every peering's inward name (`fed.<any>.<us>.*`), and the
+    republisher's name;
+  - a name with the form of a slot's anchor (32 hexadecimal characters, or a UUID);
+  - our core's name, which must be set (`FED_CORE_CN`, which goatbuilder's preflight sets for
+    the run; never the script's default), and its SAN names (`FED_CORE_SAN`);
+  - every subject our core's ACL admits by name: the literal `cert_common_names` of the
+    goat-zenoh role's `config.json5.j2` (`goat-zenoh-router`, the services' `-trial-peer` names
+    and the rest) and its templated forms (any `*-trial-peer`, any `*.unassigned`);
+  - the names the operator lists in `FED_PROBE_OUR_NAMES`, and those the deployment's core
+    group_vars files in `FED_PROBE_GROUP_VARS` hold (`zenoh_founder_cn`, each
+    `zenoh_sovereign_peerings` entry's `cn` and `republisher_cn`, the `zenoh_release_writers`,
+    `zenoh_active_slot_anchors`, `zenoh_universal_read_cns`, each `zenoh_fabric_wide_read`
+    entry's `cn`, and the `zenoh_seed_vendors`); a file there that cannot be read, or that sets
+    one of those names with a template expression the guard cannot resolve, stops the issue;
+  - every CN and DNS name, a wildcard included, of every certificate anywhere in our peering
+    PKI folder (`--our-leaves`, which the launcher sets to `FED_PROBE_PKI`), links inside it
+    followed:
+    each certificate block of a PEM file (`CERTIFICATE`, `X509 CERTIFICATE`, `TRUSTED
+    CERTIFICATE`; a bundle's later ones and one beside its key included), any other file
+    OpenSSL reads as a DER certificate, and the previous leaves a rotation keeps in
+    `.rotation-pending/`. Who issued a
+    certificate there is not asked. A certificate that cannot be read, a folder holding none, a
+    link out of the folder, a file over 1 MiB, anything that is neither a file nor a folder, and
+    a PKCS#7 (or CMS) or PKCS#12 bundle, PEM or DER, which the guard does not read, each stop
+    the issue.
+
+  With `FED_PROBE_CORE_CONFIG` naming a copy of our core's rendered config, every name in its
+  `cert_common_names` lists is refused as well; that covers everything the core admits by name.
+  Without it, what the guard cannot see is a name our core admits that comes from a group_vars
+  file not listed in `FED_PROBE_GROUP_VARS`, or from anywhere other than the role's template
+  and those files (a value set on the core host alone), and is not in `FED_PROBE_OUR_NAMES`.
+
+  Every value that reaches the signing configuration or a subject (the run id, the party ids,
+  the partner core's name) is checked as a whole string, so a line break or another character
+  outside its set is refused before anything is written.
+
+The two issued leaves come from `mint-peering-leaves.sh --probe <run id> --probe-kind
+<forged|impersonate>`, which opens the CA key the way it does for the peering leaves. It issues a
+leaf bearing a name outside our own prefix only with `--impersonate-for-run` naming the same run.
+That flag binds the leaf to the run, so a leaf is never issued for a run other than the one
+phase 14 is starting; it is not a separate approval, since `probe-identities.sh` supplies it for
+every impersonation probe it starts. A party id read from the agreement must be an id (2 to 16 of
+`a-z`, `0-9` and `-`), and the leaf's name must be a host name, or nothing is issued.
+Each leaf is `CA:FALSE`, clientAuth only and digitalSignature only, with the SAN URI
+`urn:goat:acceptance-probe:<run id>`. It is valid from a minute back until `FED_PROBE_TTL` plus 15
+minutes, because nothing on the federation path checks revocation and the lifetime is the only
+control. It is written only into the empty 0700 probe folder, never into a folder of leaves or a
+trust file. On the driver that folder is on memory-backed storage, which the launcher checks on
+Linux only (tmpfs or ramfs; on another system the operator's choice is taken as given), and a
+folder a killed run left there is removed at a later start once its process no longer runs
+and the folder is over an hour old. The pid check sees only this process namespace, where a
+live run in another container looks dead; the age keeps that run's copy, which exists only
+while its start runs. Its certificate facts (run, kind, CN, serial, SHA-256, notBefore, notAfter, issuer)
+are appended to our CA's issued-certificates record (`FED_PROBE_ISSUED_RECORD`). On a deployment that
+file is the record the CA's other issuances go to, or a file kept with it, so that every certificate
+the CA has issued is listed in one place. The folder on
+this host lives only while the launcher's `start` copies the identity to the edge host. It is
+deleted on any exit (a success, a failure, an interrupt or a termination, which ends the start
+first so that the start removes the probe from the edge host), and checked: the wrapper prints
+`KEY_DELETED_DRIVER=verified`, or `KEY_DELETED_DRIVER=failed` and exit 1. The run records it in
+its manifest as `key_deleted_driver`, beside `key_deleted`, also for a start that gave no handle
+(status `not started`), and `cleanup/probes` fails, required, on a copy that was not deleted.
+Tested with a CA made in the test and a stand-in probe launcher (`test_probe_identities.py`, an
+interrupted start among them) and, for the manifest, in `test_acceptance.py`. It has not run
+against a real edge host or a deployment's CA. Not built: generating the probe key on the edge
+host and signing its request on the driver, so that the key never crosses the network.
 
 **A side's own launcher, in a bilateral session** (built in the runner and on the in-process
 fabric, tests `test_own_surfaces_*` in `test_acceptance.py`; §6.4). `FED_PROBE_LAUNCHER_OURS`
