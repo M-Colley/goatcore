@@ -39,6 +39,8 @@ certificate subjects an update names, so no signer identity reaches a log.
 usage:
   goatbuilder-update-gate.py select --candidate <version> [--declared FILE]
       the installed releases to run, one per line, from this repository's tags
+      <version> is major.minor.patch or a pre-release (1.0.0-rc.1), which sorts below
+      its release; installed releases are never pre-releases
   goatbuilder-update-gate.py run --candidate-dir DIR --candidate <version>
       --installed-dir DIR [--signer OWNER/REPO] [--declared FILE] [--negative-bundle FILE]
       DIR holds goatbuilder-linux-amd64 per installed version as <version>/goatbuilder;
@@ -69,6 +71,10 @@ TAG_PREFIX = "goatbuilder/v"
 ASSET = "goatbuilder-linux-amd64"
 SIGNED = (ASSET, f"{ASSET}.sha256", "SHA256SUMS", "SHA256SUMS.cosign-bundle")
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+# A candidate may also be a pre-release (semver.org item 9): 1.0.0-rc.1. A numeric
+# identifier has no leading zero. Build metadata (+...) is not accepted.
+PRE_ID = r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+CANDIDATE = re.compile(rf"^(\d+)\.(\d+)\.(\d+)(?:-({PRE_ID}(?:\.{PRE_ID})*))?$")
 CODE = re.compile(r"\b(GB-\d{3})\b")
 VERSION = re.compile(r"\bgoatbuilder (\S+)")
 UPDATE_TIMEOUT = 600
@@ -117,10 +123,26 @@ class Result:
 
 
 def parse(v):
-    m = SEMVER.match(v)
+    """A release version's place in semver precedence (semver.org item 11): the
+    core first, then a pre-release below the same core without one, so
+    1.0.0-rc.1 < 1.0.0-rc.2 < 1.0.0 < 1.0.1. Accepts a pre-release; installed
+    versions and declared entries go through parse_release."""
+    m = CANDIDATE.match(v)
     if not m:
+        raise ValueError(f"{v!r} is not a release version (major.minor.patch, "
+                         "or a pre-release such as 1.0.0-rc.1)")
+    core = tuple(int(x) for x in m.groups()[:3])
+    if m.group(4) is None:
+        return core + ((1,),)
+    ids = tuple((0, int(i)) if i.isdigit() else (1, i) for i in m.group(4).split("."))
+    return core + ((0,) + ids,)
+
+
+def parse_release(v):
+    """parse, for a version an installed release can have: major.minor.patch only."""
+    if not SEMVER.match(v):
         raise ValueError(f"{v!r} is not a release version (major.minor.patch)")
-    return tuple(int(x) for x in m.groups())
+    return parse(v)
 
 
 # ---- which installed releases -----------------------------------------------------------
@@ -137,9 +159,9 @@ def select_installed(tags, candidate, floor):
         v = t[len(TAG_PREFIX):]
         if not SEMVER.match(v):
             continue
-        p = parse(v)
-        if p >= cand:
+        if parse(v) >= cand:
             continue
+        p = tuple(int(x) for x in SEMVER.match(v).groups())
         key = (0, p[1]) if p[0] == 0 else (p[0],)
         if p[0] == 0 and (0, p[1]) < fl:
             continue
@@ -159,7 +181,7 @@ def load_declared(path):
             if not str(e.get(k, "")).strip():
                 raise DeclaredError(f"{path}: refuses[{i}] has no {k}")
         v, code = str(e["version"]), str(e["code"])
-        parse(v)
+        parse_release(v)
         if not CODE.fullmatch(code):
             raise DeclaredError(f"{path}: refuses[{i}] code {code!r} is not a GB-NNN code")
         if code not in str(e["fix"]):
@@ -173,7 +195,7 @@ def load_declared(path):
             if not str(e.get(k, "")).strip():
                 raise DeclaredError(f"{path}: measured_elsewhere[{i}] has no {k}")
         sha, result = str(e["sha256"]).lower(), str(e["result"])
-        parse(str(e["version"]))
+        parse_release(str(e["version"]))
         if not SHA256.fullmatch(sha):
             raise DeclaredError(f"{path}: measured_elsewhere[{i}] sha256 is not 64 hex digits")
         m = re.fullmatch(r"refused (GB-\d{3})", result)

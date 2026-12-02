@@ -56,6 +56,37 @@ def test_a_candidate_that_is_not_semver_is_refused():
         gate.select_installed(TAGS, candidate="next", floor="0.4")
 
 
+def test_a_prerelease_candidate_faces_the_releases_below_its_core():
+    # 1.0.0-rc.1 is below 1.0.0, so neither 1.0.0 nor the rc itself is installed.
+    assert gate.select_installed(TAGS, candidate="1.0.0-rc.1", floor="0.7") == ["0.7.3"]
+    assert gate.select_installed(TAGS, candidate="1.1.0-rc.1", floor="0.7") == ["0.7.3", "1.0.0"]
+
+
+def test_a_prerelease_is_ordered_below_its_release_by_semver_precedence():
+    order = ["0.7.3", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-rc.1",
+             "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0", "1.0.1-rc.1", "1.0.1"]
+    assert sorted(reversed(order), key=gate.parse) == order
+
+
+@pytest.mark.parametrize("bad", ["1.0.0-", "1.0.0-rc..1", "1.0.0-rc.01", "1.0.0+build.1",
+                                 "1.0.0-rc.1+build.1", "1.0", "v1.0.0", "1.0.0-rc_1"])
+def test_a_malformed_version_is_still_refused(bad):
+    with pytest.raises(ValueError):
+        gate.parse(bad)
+
+
+def test_a_prerelease_candidate_is_accepted_and_a_malformed_one_exits_2(capsys):
+    # select reads this repository's tags; only the exit for the version is asserted.
+    assert gate.main(["select", "--candidate", "1.0.0-rc.1"]) == 0
+    assert gate.main(["select", "--candidate", "1.0.0-rc.01"]) == 2
+    assert "not a release version" in capsys.readouterr().err
+
+
+def test_a_declared_entry_is_never_a_prerelease():
+    with pytest.raises(ValueError):
+        gate.parse_release("1.0.0-rc.1")
+
+
 # ---- the declared file ----------------------------------------------------------------
 
 def write_declared(tmp_path, body):
