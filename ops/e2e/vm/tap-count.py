@@ -5,8 +5,10 @@ Run on the machine, as root: python3 - RUN PORT... < tap-count.py
 
 Reads every pcap file under goatrope's recording directory, /var/lib/goatrope/record,
 and counts the distinct frames of the feed whose run id is RUN, for each file whose
-path names one of the PORTs. Prints one line per port: "<port>: <n> frames of run
-<RUN>", and the files it read. A file that names no port is listed, not counted."""
+path names one of the PORTs. A frame of the feed is tap-farend.py's EtherType (the VM type) or
+a UDP datagram carrying ops/e2e/bench/tap-feed.py's payload (the bench). Prints, per port,
+"port <port>: <n> frames of run <RUN>" and "port <port> seqs: <ranges>" (such as 0-120,140-499,
+or none), and the files it read. A file that names no port is listed, not counted."""
 import os
 import struct
 import sys
@@ -40,13 +42,48 @@ def frames(path):
             yield data
 
 
-def seq_of(data, run):
-    if len(data) < 34 or struct.unpack(">H", data[12:14])[0] != ETHERTYPE:
+def udp_payload(data):
+    """The payload of an Ethernet frame holding a UDP datagram (IPv4, or IPv6 with no extension
+    header; one 802.1Q tag allowed), else None."""
+    if len(data) < 14:
         return None
-    body = data[14:]
-    if body[:8] != MAGIC or body[8:16] != run:
+    off, kind = 14, struct.unpack(">H", data[12:14])[0]
+    if kind == 0x8100 and len(data) >= 18:
+        off, kind = 18, struct.unpack(">H", data[16:18])[0]
+    if kind == 0x0800 and len(data) >= off + 20:
+        ihl = (data[off] & 0x0F) * 4
+        if data[off + 9] != 17 or ihl < 20:
+            return None
+        return data[off + ihl + 8:]
+    if kind == 0x86DD and len(data) >= off + 40:
+        if data[off + 6] != 17:
+            return None
+        return data[off + 48:]
+    return None
+
+
+def seq_of(data, run):
+    """The feed's sequence number in a frame: tap-farend.py's own EtherType (the VM type), or a
+    UDP datagram whose payload is the feed (ops/e2e/bench/tap-feed.py, the bench)."""
+    if len(data) >= 34 and struct.unpack(">H", data[12:14])[0] == ETHERTYPE:
+        body = data[14:]
+    else:
+        body = udp_payload(data)
+        if body is None:
+            return None
+    if len(body) < 20 or body[:8] != MAGIC or body[8:16] != run:
         return None
     return struct.unpack(">I", body[16:20])[0]
+
+
+def ranges_text(seqs):
+    out = []
+    for s in sorted(seqs):
+        if out and s == out[-1][1] + 1:
+            out[-1][1] = s
+        else:
+            out.append([s, s])
+    return ",".join(f"{a}-{b}" if a != b else str(a) for a, b in out) or "none"
 
 
 def main():
@@ -67,6 +104,7 @@ def main():
             print(f"file {os.path.relpath(path, ROOT)}: {count} frames of the feed{'' if port else ', names no port'}")
     for p in ports:
         print(f"port {p}: {len(seen[p])} frames of run {run.hex()}")
+        print(f"port {p} seqs: {ranges_text(seen[p])}")
 
 
 if __name__ == "__main__":
