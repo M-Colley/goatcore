@@ -37,6 +37,18 @@ name: rust-audit
 #     cleanup' in active-work.yaml. Until the upgrade lands, each
 #     advisory is `--ignore`d with the F-082 reference; the workflow
 #     stays green for new advisories that aren't in the ignore set.
+#
+#   RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, scalar multiplication bug in
+#     the AVX-512 backend). The AVX-512 (IFMA) code in 4.1.3 is compiled only
+#     under cfg(nightly), which the crate's build.rs sets only when rustc
+#     reports the nightly channel. Every build of the affected workspaces
+#     uses a pinned stable toolchain (ops/ci/check-rust-toolchain-pinned.sh
+#     refuses a floating or nightly one), there is no rust-toolchain file,
+#     and nothing passes --cfg nightly, so the vulnerable backend is not in
+#     any binary we build. The fix is curve25519-dalek 5.1.0, which needs
+#     x25519-dalek and ed25519-dalek 3.0: that upgrade is designed, not
+#     built. Ignored on the three rows that carry the crate: sdk, keyd,
+#     crates.
 
 on:
   # push: on main REMOVED — this workflow is a guard, not a publisher. It
@@ -88,10 +100,11 @@ jobs:
             ignores: ''
           - path: ops/grant-crypto/sdk
             # The grant-crypto SDK workspace (core + capi, ADR 1106). RustCrypto /
-            # zeroize / serde only — no zenoh, no transitive advisory cluster — so it
-            # scans clean with no ignores. (The zenoh tree lives in the separate
-            # grant-keyd workspace below, deliberately OUTSIDE the SDK.)
-            ignores: ''
+            # zeroize / serde only — no zenoh, no transitive advisory cluster. (The
+            # zenoh tree lives in the separate grant-keyd workspace below,
+            # deliberately OUTSIDE the SDK.)
+            # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
+            ignores: '--ignore RUSTSEC-2026-0620'
           - path: ops/grant-crypto/keyd
             # data-access M2.1: the grant-keyd service crate pins zenoh = 1.9.0
             # (fleet router pin). The crypto core itself (../sdk/core) is
@@ -108,13 +121,15 @@ jobs:
             # Both resolve with the coordinated zenoh upgrade tracked in
             # rust-supply-chain-debt-cleanup. Warnings (paste, rustls-pemfile
             # unmaintained) are non-failing.
-            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071'
+            # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
+            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620'
           - path: crates
             # Audit the CLI/tool workspace as well. The XML parser and S3
             # client now use patched releases; quinn-proto is 0.11.19.
-            # Only the existing F-082 Zenoh exceptions remain: pinned
+            # The F-082 Zenoh exceptions remain: pinned
             # lz4_flex (compression disabled) and rsa (no upstream fix).
-            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071'
+            # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
+            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620'
           - path: ops/federation/republisher
             # The outbound federation republisher (S5). Pins zenoh = 1.9.0, so it
             # inherits exactly the grant-keyd pair above and nothing else —
