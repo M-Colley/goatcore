@@ -23,6 +23,25 @@ Eight workflows are listed under R4 today. `leak-gate` and `contributor-trust` a
 
 A workflow with a `paths` filter runs only when a change touches those paths, so an upstream change (a package withdrawn from a mirror, an image tag removed) leaves it broken until an unrelated pull request touches them. `weekly-path-filtered.yml` starts every path-filtered workflow on `main` each Monday through `workflow_dispatch` (`ops/ci/weekly-path-filtered.py`), opens one issue per red workflow and closes it when the workflow is green again. A path-filtered workflow therefore declares `workflow_dispatch`; one that reads pull-request context and cannot run on `main` is listed with its reason in `ops/ci/weekly-path-filtered-exceptions.txt` (`tests/test_weekly_path_filtered.py` enforces this).
 
+
+## Merge queue
+
+`main` takes pull requests through GitHub's merge queue. A pull request is queued with `gh pr merge <N> --squash --auto` (or the "Merge when ready" button). The queue builds one commit per queued pull request: `main`, plus the entries ahead of it, plus this pull request. The required checks run on that commit, and the queue merges the entries whose checks pass. A pull request is tested against the `main` it lands on. Nobody merges `main` into a pull request only to keep it current. A push to a queued pull request takes it out of the queue.
+
+Every required check and required workflow must report on the queue's commit, or the queue waits until its timeout. Each one carries the `merge_group` trigger:
+
+| Check | Workflow | What it does in the merge group |
+|---|---|---|
+| `leak-gate` | `leak-gate.yml` | Scans that entry's own diff and commit messages (merge group base to head) with the scanner from `main`. The queue's commit is fetched as data and never checked out. |
+| `contributor-trust` | `contributor-trust.yml` | Reads the pull request number from the queue's branch name (`gh-readonly-queue/main/pr-<N>-<sha>`) and decides again for that pull request, with the check from `main`. A `security-reviewed` label removed while the pull request is queued still stops it. |
+| `commit-identity` | `commit-identity.yml` | Sets its status on the merge group's head commit. |
+| every commit is signed and verified | `verified-commits.yml` (organization `.github`) | Passes: GitHub creates and signs the queue's commits. |
+| CI | `ci.yml` | Runs the whole build: the `changes` job runs everything for any event but `pull_request`. The `ci-result` job is one check that fails when any `ci.yml` job failed or was cancelled. |
+
+A workflow that keys `concurrency` on `github.event.pull_request.number` adds `github.event.merge_group.head_ref` as the fallback, so the queue's runs do not share one group and cancel each other. `ci.yml` keys on `github.ref`, which is the queue's branch, and needs no change. The `merge_group` trigger takes no `paths` filter, so a path-filtered workflow that becomes required reports in the merge group only through a job that always runs, like `ci.yml`'s `changes` job.
+
+The queue is a rule in the `main-protection` ruleset: squash merge, up to five entries built at once, at least one, a wait of five minutes for more entries, and every entry's own commit must pass (`ALLGREEN`). The required checks are `leak-gate`, `contributor-trust`, `commit-identity` and the required workflow `verified-commits`. `ci-result` is not a required check. Until a ruleset requires it, the queue merges an entry when those four pass, and CI on the queue's commit reports without holding the merge.
+
 ## Rules for writing a workflow
 
 A new workflow, and every line you add to an existing one, follows these four rules ([ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md)). OpenSSF Scorecard reads each of them; [openssf-scorecard.md](openssf-scorecard.md) has the result per check.

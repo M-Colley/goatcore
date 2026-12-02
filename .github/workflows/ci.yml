@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue's commit for each queued pull request (main plus the
+  # entries ahead of it) runs the whole build: `changes` runs everything for
+  # any event but pull_request. docs/design/ci-discipline.md, "Merge queue".
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -20,9 +24,9 @@ jobs:
   # docs/, or a Markdown file at the repository root) skips rust, go and
   # python-and-ansible; a job skipped by its `if:` reports success, so its
   # check name still appears. docs/reference/ and docs/operators/ are read by
-  # tests and always count as code. Pushes to main, workflow_dispatch, a
-  # workflow change, any other path, or a diff that cannot be computed run
-  # everything.
+  # tests and always count as code. Pushes to main, merge groups,
+  # workflow_dispatch, a workflow change, any other path, or a diff that
+  # cannot be computed run everything.
   #
   # `rpi` is narrower: the Pi flash lint and scratch-disk flash steps in
   # python-and-ansible run only when a pull request changes
@@ -707,3 +711,22 @@ jobs:
         run: python3 ops/ci/test-warrant-registry.py
       - name: the matrix is the registry's expansion, and the registry is sound
         run: python3 ops/ci/check-warrant-registry.py
+
+  # One check for the whole build, so a ruleset can require it in the merge
+  # queue with a single name. It fails when any job above failed or was
+  # cancelled; a job skipped by its `if:` counts as passed. A new job joins
+  # `needs`. docs/design/ci-discipline.md, "Merge queue".
+  ci-result:
+    if: always()
+    needs: [changes, rust, go, python-and-ansible, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: ${RESULTS}"
+          case " ${RESULTS} " in
+            *" failure "*|*" cancelled "*) echo "::error title=ci-result::a CI job failed or was cancelled"; exit 1 ;;
+          esac

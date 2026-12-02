@@ -12,17 +12,24 @@
 # pull request's commits are fetched as data and diffed; they are never
 # checked out, built or run, so a change to the gate takes effect only after
 # it merges.
+#
+# merge_group: the merge queue builds a commit per queued pull request on top
+# of main and the entries ahead of it; this required check must report on it.
+# The run scans that entry's own diff (merge group base..head) with the
+# scanner from main, the same way: the queue's commit is fetched as data and
+# never checked out. docs/design/ci-discipline.md, "Merge queue".
 name: leak-gate
 
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
 
 permissions:
   contents: read
 
 concurrency:
-  group: leak-gate-${{ github.event.pull_request.number }}
+  group: leak-gate-${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,26 +38,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      # No `ref`: under pull_request_target that is the base branch, never the
-      # pull request.
+      # No `ref` under pull_request_target: that is the base branch, never the
+      # pull request. Under merge_group the default would be the queue's
+      # commit, which holds the pull request's code, so the ref is main.
       - name: check out the base branch (the gate as merged)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'merge_group' && 'main' || '' }}
           fetch-depth: 0
           persist-credentials: false
 
       # Keep the scanner from the trusted checkout. An edited PR can retain a
       # base commit whose scanner predates the options this workflow passes.
+      # A merge group has no pull request ref; its base and head are fetched
+      # by commit id below.
       - name: fetch the pull request's commits as data
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --quiet origin "${BASE_SHA}"
           fi
-          git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/leak-gate/head"
+          if [ -n "${PR_NUMBER:-}" ]; then
+            git fetch --no-tags --quiet origin "+refs/pull/${PR_NUMBER}/head:refs/leak-gate/head"
+          fi
           if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --quiet origin "${HEAD_SHA}"
           fi
@@ -58,8 +71,8 @@ jobs:
       - name: scan the added lines, the messages and the text
         env:
           GOAT_LEAK_NEEDLES: ${{ secrets.GOAT_LEAK_NEEDLES }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}

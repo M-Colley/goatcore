@@ -2649,7 +2649,7 @@ export PROVENANCE_ENFORCE=""
 # ops/ci/check-node-class-membership.sh
 export PROVENANCE_RECONCILE_ALLOWLIST=""
 
-# .github/commit-identity/check.py
+# .github/commit-identity/check.py, .github/workflows/leak-gate.yml
 export PR_NUMBER=""
 
 # ops/scripts/pr-readiness.sh

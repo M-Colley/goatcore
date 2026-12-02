@@ -29,7 +29,7 @@ class LeakGateWorkflow(unittest.TestCase):
         self.git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", message)
         return self.git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    def run_workflow(self, source=None, needles=True):
+    def run_workflow(self, source=None, needles=True, merge_group=False):
         with tempfile.TemporaryDirectory(prefix="leak-workflow-") as temporary:
             folder = Path(temporary)
             # Isolate Git configuration and use only local repositories.
@@ -84,13 +84,15 @@ class LeakGateWorkflow(unittest.TestCase):
             self.git(seed, "clone", "-q", "--depth=1", "--single-branch",
                      "--branch", "main", remote.as_uri(), str(runner))
             self.assertNotEqual(self.git(runner, "cat-file", "-e", base, check=False).returncode, 0)
+            # A merge group carries no pull request number, title, body or
+            # branch: its head is fetched by commit id.
             self.env.update({
                 "BASE_SHA": base,
                 "HEAD_SHA": head,
-                "PR_NUMBER": "7",
-                "PR_TITLE": NEEDLE if source == "title" else "Synthetic cleanup",
-                "PR_BODY": NEEDLE if source == "body" else "Closes #7.",
-                "PR_BRANCH": NEEDLE if source == "branch" else "fix/synthetic-cleanup",
+                "PR_NUMBER": "" if merge_group else "7",
+                "PR_TITLE": "" if merge_group else NEEDLE if source == "title" else "Synthetic cleanup",
+                "PR_BODY": "" if merge_group else NEEDLE if source == "body" else "Closes #7.",
+                "PR_BRANCH": "" if merge_group else NEEDLE if source == "branch" else "fix/synthetic-cleanup",
                 "GOAT_LEAK_NEEDLES": base64.b64encode(NEEDLE.encode()).decode() if needles else "",
                 "GITHUB_STEP_SUMMARY": str(folder / "summary.md"),
             })
@@ -120,6 +122,17 @@ class LeakGateWorkflow(unittest.TestCase):
         for source in ("diff", "message", "title", "body", "branch"):
             with self.subTest(source=source):
                 code, output = self.run_workflow(source=source)
+                self.assertEqual(code, 1, output)
+                self.assertIn("hits=1", output)
+                self.assertNotIn(NEEDLE, output)
+
+    def test_merge_group_scans_its_diff_and_messages(self):
+        code, output = self.run_workflow(merge_group=True)
+        self.assertEqual(code, 0, output)
+        self.assertIn("hits=0", output)
+        for source in ("diff", "message"):
+            with self.subTest(source=source):
+                code, output = self.run_workflow(source=source, merge_group=True)
                 self.assertEqual(code, 1, output)
                 self.assertIn("hits=1", output)
                 self.assertNotIn(NEEDLE, output)
