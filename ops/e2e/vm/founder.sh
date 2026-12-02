@@ -3,7 +3,7 @@
 # run.sh cannot run because nothing there can enrol a machine (gates J1 and J3;
 # ops/e2e/vm/README.md).
 #
-#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|goat-processors]]]
+#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|network-jump|goat-processors]]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #   founder.sh ... --phase-11-self [--joiner-site NAME]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
@@ -46,6 +46,11 @@
 # join-node --class breakglass phase by phase, into the BREAKGLASS group the goatlite's
 # ACL carries, through the acceptance rows of phase 15 (the mesh row and ADR 1114
 # section 5's dual-homing rows), then doctor --target breakglass.
+# With --then network-jump a sixth VM (10.88.0.6) is a network-gear jump box (ADR 1131)
+# that joins the founder's site the same way: its NetBird group is NETWORK-JUMP alone,
+# which nothing reaches (ADR 1280), so join-node finishes it at its declared LAN address.
+# Its play and role are goatstuff's at the commit the jump box's VM type pins, and the
+# pause image stands in for the connector's, which has no public build.
 # With --then goat-processors the fourth VM is a goat-processors machine (gate J11)
 # that joins the joining site as the obs machine does: the harness grows the goatnet's
 # ACL with the type's NetBird group, FUSION, which PLATFORM-ADMIN reaches on SSH (ADR
@@ -103,7 +108,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,78p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,83p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -160,6 +165,8 @@ NODE_AT="ansible_host=$NODE_ADDR "; CLASS_SECTION=""
 OBS_N=4; OBS_ADDR="10.88.0.$OBS_N"; OBS_MEM="${FOUNDER_OBS_MB:-3072}"; HOSTS="2 3"
 # --then breakglass: a break-glass machine at the founder's site, after the node.
 BG_N=5; BG_ADDR="10.88.0.$BG_N"; BG_MEM="${FOUNDER_BG_MB:-2048}"; BG="$NET-breakglass-1"
+# --then network-jump: a network-gear jump box at the founder's site, after the node.
+NJ_N=6; NJ_ADDR="10.88.0.$NJ_N"; NJ_MEM="${FOUNDER_NJ_MB:-2048}"; NJ="$NET-network-jump-1"
 case "$THEN" in
   "") ;;
   obs)
@@ -168,10 +175,13 @@ case "$THEN" in
   breakglass)
     [ -n "$JSITE" ] || die "--then breakglass needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
     HOSTS="2 3 $BG_N" ;;
+  network-jump)
+    [ -n "$JSITE" ] || die "--then network-jump needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
+    HOSTS="2 3 $NJ_N" ;;
   goat-processors)
     [ -n "$JSITE" ] || die "--then goat-processors needs --joiner-site: the machine joins the joining site, after its core"
     HOSTS="2 3 $OBS_N" ;;
-  *) die "--then takes obs, breakglass or goat-processors" ;;
+  *) die "--then takes obs, breakglass, network-jump or goat-processors" ;;
 esac
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
 export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
@@ -241,6 +251,7 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
 seed box ubuntu 2; seed node ubuntu "$NODE_N"
 if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
+if [ "$THEN" = network-jump ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/nj.qcow2" 30G; seed nj ubuntu "$NJ_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
 if [ "$THEN" = breakglass ]; then
   # Its second interface is the out-of-band link, a bearer with its own way out: QEMU's
@@ -260,6 +271,7 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != obs ] || boot obs "$R/obs.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != goat-processors ] || boot gp "$R/gp.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
+[ "$THEN" != network-jump ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
@@ -703,6 +715,33 @@ EOF
     # expects); the step passes when that is the only check it refuses.
     [ -n "$STOPPED" ] || step bg-doctor-target "goatbuilder -v --offline doctor --target breakglass --site $NET --node $BG --all > /tmp/bg-doctor.txt 2>&1; cat /tmp/bg-doctor.txt; [ \"\$(grep -c ^FAIL /tmp/bg-doctor.txt)\" = 1 ] && grep -q \"^FAIL  *encryption  *UNKNOWN\" /tmp/bg-doctor.txt" || STOPPED="doctor --target breakglass"
     [ -n "$STOPPED" ] || NOT_RUN+=("doctor --target breakglass's encryption check: the lab VM has no encrypted root, so it reads UNKNOWN and is the one check doctor refuses; a builder-made board is the check")
+  fi
+  # --then network-jump: a network-gear jump box joins the founder's site, declared as a
+  # person adds one (ADR 1183): the site says it has one, the class at the site, the
+  # machine's line in the type's inventory at its LAN address (where join-node finishes it,
+  # GB-432), and its connector image. Its play and role come from goatstuff at the commit
+  # the jump box's VM type pins, as an assembled tree has them.
+  if [ -z "$STOPPED" ] && [ "$THEN" = network-jump ]; then
+    NJG="$(printf '%s' "$NET" | tr '-' '_')_network_jump_hosts"
+    GS_REF="$(sed -n 's/^GOATSTUFF_REF=//p' "$HERE/types/network-jump.sh")"
+    GS_IMAGE="$(sed -n 's/^STAND_IN_IMAGE="\(.*\)"$/\1/p' "$HERE/types/network-jump.sh")"
+    case "$GS_REF:$GS_IMAGE" in [0-9a-f]*:*@sha256:*) ;; *) STOPPED="the pins of types/network-jump.sh (got '$GS_REF', '$GS_IMAGE')" ;; esac
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, network-jump: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, network-jump: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the network-jump class at $NET"
+    [ -n "$STOPPED" ] || on_laptop "set -e; d=\$(mktemp -d); git init -q \$d; git -C \$d fetch -q --depth 1 https://github.com/usareur-af/goatstuff $GS_REF; git -C \$d -c advice.detachedHead=false checkout -q FETCH_HEAD; [ \"\$(git -C \$d rev-parse HEAD)\" = $GS_REF ]; cp \$d/ops/ansible/herd-connector-deploy.yml ~/goatcore/ops/ansible/; cp -R \$d/ops/ansible/roles/herd-connector ~/goatcore/ops/ansible/roles/; rm -rf \$d" || STOPPED="goatstuff's herd-connector play at $GS_REF"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=ubuntu\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_image: \"$GS_IMAGE\"\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
+    DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION), the host-class family and the connector's values")
+    STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, which has no public build (ADR 1280 decision 5), so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
+    [ -n "$STOPPED" ] || for n in $(seq 1 15); do
+      if [ "$n" = 13 ]; then
+        on_laptop "ssh -o BatchMode=yes ubuntu@$NJ_ADDR 'sudo sh -eu'" <<'SPIFFE' || { STOPPED="the SPIFFE stand-in on $NJ"; break; }
+mkdir -p /run/spiffe
+for f in cert.pem key.pem spire-bundle.pem; do [ -e "/run/spiffe/$f" ] || printf 'stand-in, not a certificate\n' > "/run/spiffe/$f"; done
+chmod 600 /run/spiffe/key.pem
+SPIFFE
+      fi
+      step "nj-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $NJ --class network-jump --address $NJ_ADDR --from $n --to $n" || { STOPPED="join-node --class network-jump phase $n"; break; }
+    done
+    [ -n "$STOPPED" ] || step nj-doctor-target "goatbuilder -v --offline doctor --target network-jump --site $NET --node $NJ --all" || STOPPED="doctor --target network-jump"
   fi
   # --then goat-processors (gate J11): a goat-processors machine joins the site once its
   # core has. Its type's NetBird group is FUSION (ADR 1275 2d), and join-node mints its
