@@ -578,10 +578,14 @@ if [ "$RELEASE_MODE" = rollback ]; then
   for G in $MEMBERS; do
     RB_VARS="-e release_file_component=$COMP -e release_file_ledger=$LEDGER -e release_file_rollback=true"
     RB_PLAY=()
+    # A group that does not pin the component had nothing deployed by deploy, so it
+    # has nothing to go back to.
+    _want="$(grep -E "^${VAR}:" "$REPO/ops/ansible/group_vars/$G/pins.yml" 2>/dev/null | sed -E 's/^[^:]+:[[:space:]]*"?//; s/"?[[:space:]]*$//' || true)"
+    if [ -z "$_want" ]; then
+      note "$G: no $VAR in its pins.yml — $COMP was never deployed here, nothing rolled back, skipping"; continue
+    fi
     if [ "$CARRIED" = 1 ]; then
       # Its play is in the archive, the pin's: verified again first.
-      _want="$(grep -E "^${VAR}:" "$REPO/ops/ansible/group_vars/$G/pins.yml" 2>/dev/null | sed -E 's/^[^:]+:[[:space:]]*"?//; s/"?[[:space:]]*$//' || true)"
-      [ -n "$_want" ] || die "GB-381 refused before any host: $COMP's play is in its release, and $G has no pin for it (check: pin)"
       _got="$(release_fetch "$_want")"
       [ -n "$(release_field "$_got" play)" ] || die "$G: $(release_field "$_got" refused)"
       # As JSON: a path is one value, whatever it holds.

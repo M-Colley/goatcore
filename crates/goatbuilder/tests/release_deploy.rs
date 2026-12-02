@@ -359,6 +359,32 @@ fn a_rollback_runs_the_play_and_believes_only_a_new_rollback_row() {
 }
 
 #[test]
+fn a_rollback_skips_a_member_group_that_does_not_pin_the_component() {
+    let w = World::new();
+    w.deploy(&[]);
+    // A second member group of the goatnet, with hosts, that pins no `tool`:
+    // deploy put nothing there, so a rollback has nothing to do there.
+    let table = w.repo.join("ops/pins/fleet-pins.yaml");
+    let t = std::fs::read_to_string(&table).unwrap();
+    assert!(t.contains("members: [test_hosts]"), "{t}");
+    std::fs::write(&table, t.replace("members: [test_hosts]", "members: [test_hosts, other_hosts]")).unwrap();
+    std::fs::write(w.repo.join("ops/ansible/inventory/mgmt-hosts.ini"), "[test_hosts]\nhost-a ansible_host=192.0.2.11\n\n[other_hosts]\nhost-b ansible_host=192.0.2.12\n").unwrap();
+    std::fs::write(w.root.path().join("stub/row"), "{\"ts\": \"2026-11-24T01:00:00Z\", \"action\": \"rollback\", \"ref\": \"a\", \"prior_ref\": \"b\"}").unwrap();
+    let _ = std::fs::remove_file(w.root.path().join("stub/calls"));
+    for i in 0..2 {
+        let _ = std::fs::remove_file(w.root.path().join("stub/played"));
+        let o = if i == 0 { w.binary(&["rollback", "tool", "1", "--site", "test-site", "--yes"]) } else { w.script("rollback.sh", &["1", "--site", "test-site"]) };
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(t.contains("other_hosts: no tool_file in its pins.yml — tool was never deployed here, nothing rolled back, skipping"), "{t}");
+        assert!(t.contains("host-a: rolled back: b -> a"), "{t}");
+    }
+    let plays: Vec<String> = w.calls().lines().filter(|l| l.contains("release_file_rollback=true")).map(String::from).collect();
+    assert_eq!(plays.len(), 2, "{plays:?}");
+    assert!(plays.iter().all(|p| p.contains("-e target=test_hosts ")), "only the group that pins it: {plays:?}");
+}
+
+#[test]
 fn a_rollback_of_more_than_one_step_or_a_saved_plan_of_one_is_refused_gb379() {
     let w = World::new();
     let outs = [w.binary(&["rollback", "tool", "2", "--site", "test-site", "--yes"]), w.script("rollback.sh", &["2", "--site", "test-site"])];
