@@ -523,6 +523,24 @@ components:
       bundle: sigstore
       files: {amd64: goat-feeds-0.5.0-linux-amd64, arm64: goat-feeds-0.5.0-linux-arm64}
       signer: https://github.com/USAREUR-AF/goatstuff/.github/workflows/goat-feeds-release.yml
+  # goatrope (gate J21), the network tap's own software: the ports, the bridge or the egress
+  # drop, the watchdog, the recording ring (docs/design/goatbuilder-build-targets.md
+  # section 3.8). One archive for both architectures; SHA256SUMS keyless-signed by
+  # goatrope's release.yml (cosign's older bundle). Its play runs from the verified archive
+  # (`release.play`). Opt-in: only a goatnet whose row lists it under `opt_in:` runs it, and
+  # then only on its network taps' groups, where join-node phase 13 installs it.
+  goatrope:
+    opt_in: true
+    owns_state: true             # a tap keeps its declaration and its recording ring on a rollback
+    rollback: pin-revert
+    var: goatrope_release
+    artifact_type: release
+    fleet: "USAREUR-AF/goatrope@goatrope-v0.3.0@sha256:490cccc8d857d468b09c507ebec811fc0f1f8b6054283085134c65f000f60902"
+    release:
+      checksums: SHA256SUMS
+      files: {amd64: goatrope-0.3.0.tar.gz, arm64: goatrope-0.3.0.tar.gz}
+      signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
+      play: deploy/ansible/goatrope-deploy.yml
   # The Billie node's sensor platform and its kids (gate J17; docs/design/
   # goatbuilder-build-targets.md section 3.4), from open-billie's v0.3.0 release: one
   # SHA256SUMS, keyless-signed by its release.yml at the tag (Sigstore bundle v0.3),

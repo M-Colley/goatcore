@@ -4,10 +4,10 @@
 # machine is). There is no default. A new tap's root is encrypted.
 #
 # goatrope, the tap's own repository, installs the tap itself at a pinned,
-# signed release: the release component goatrope of ops/pins/fleet-pins.yaml.
-# Phase 13 installs it where it has a pin for the tap's group, and is a declared
-# skip that says why where it has none (no public pins row has it), and then a
-# machine joined as this type is not a working tap. No site declares a tap yet,
+# signed release: the release component goatrope of ops/pins/fleet-pins.yaml,
+# opt-in. Phase 13 installs it where it has a pin for the tap's group (the
+# goatnet lists it under opt_in:), and is a declared skip that says why where it
+# has none, and then a machine joined as this type is not a working tap. No site declares a tap yet,
 # so standup builds none.
 schema: goatbuilder-target/v1
 type: network-tap
