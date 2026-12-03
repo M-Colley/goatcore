@@ -197,7 +197,15 @@ touched. A local grant is allowed at the hub and at a site with no Spock node, a
 an error at any other site, and at a Spock site with no `goat.hub_site`; the error names
 the role that writes the setting. A replicated grant is applied as is only when its
 sending node is the hub, read from the Spock apply backend's server-set `backend_type`
-and the subscription's `sub_origin`. Otherwise it is applied with `PLATFORM-ADMIN` taken
+and the subscription's `sub_origin`. A re-seed's table copy (`goatbuilder join-node
+--reseed`, [spock-site-rebuild.md](../operations/spock-site-rebuild.md)) writes through a
+client backend the sync worker opens, not an apply backend; its rows are taken to come from
+the subscription's provider only while `goat_reseed_copy`, a table only a superuser may
+read or write and in no replication set, names that subscription and the session's role,
+the session's `application_name` is `<subscription>_copy` and a replication origin session
+is set up. The re-seed writes that row only when the provider is the hub, deletes it when
+the copy is over, and then compares the copied site's platform admins with the hub's
+(GB-349). Otherwise it is applied with `PLATFORM-ADMIN` taken
 out and the other groups kept, so the rest of the row still replicates, and logged in
 `goat_ceiling_refused` with the reason (`not_hub`, `forwarding` or `no_hub`), the groups
 as received and the commit timestamp of the sending site's commit. The trigger enforces

@@ -903,6 +903,46 @@ def marked_for_copy(side, db, sub, table):
                               AND format('%I.%I', ls.sync_nspname, ls.sync_relname)::regclass = {lit(table)}::regclass;""") != "0"
 
 
+MARKER = "public.goat_reseed_copy"
+
+
+def has_marker(side, db):
+    """True where the platform-admin guard (hub-authority/kratos.sql) keeps
+    its copy markers: a database whose identities it guards."""
+    return is_true(side.one(db, f"SELECT to_regclass({lit(MARKER)}) IS NOT NULL;"))
+
+
+def copy_name_fits(sub):
+    """Whether the copy's application_name, <sub>_copy, fits the 63 bytes
+    Postgres keeps of it, so the guard can tell this subscription's copy
+    from another's."""
+    return len((sub + "_copy").encode()) <= 63
+
+
+def copy_name_check(node, d, state):
+    """Refuse (GB-489) a copy from the hub whose session name the
+    platform-admin guard cannot tell from another subscription's copy.
+    `state` says what this run has changed in the database so far."""
+    db, fsub = d["db"], d["founder_sub"]["sub"]
+    if not copy_name_fits(fsub) and has_marker(node, db) and founder_is_hub(node, db, d["site_node"]):
+        raise Refused("GB-489", f"{db}: the copy from the hub {d['site_node']} through {fsub} runs as '{fsub}_copy', longer than the 63 bytes "
+                      "Postgres keeps of a session's name, so the platform-admin guard cannot tell it from another subscription's copy and would "
+                      "strip the hub's platform admins: "
+                      f"{state}; give the subscription a name of 58 bytes or fewer")
+
+
+def founder_is_hub(node, db, founder):
+    """True when the node's guard takes `founder` to be the hub."""
+    if not is_true(node.one(db, "SELECT to_regprocedure('goat_is_hub_node(text)') IS NOT NULL;")):
+        return False
+    return is_true(node.one(db, f"SELECT goat_is_hub_node({lit(founder)});"))
+
+
+def admin_ids(side, db):
+    return {r[0] for r in side.q(db, """SELECT id::text FROM public.identities
+                                        WHERE coalesce(metadata_public -> 'groups', '[]'::jsonb) ? 'PLATFORM-ADMIN';""")}
+
+
 def step_reseed(node, site, peers, j, a):
     dbs = lost_dbs(j)
     quiet(node, [d["db"] for d in dbs])
@@ -969,6 +1009,11 @@ def step_reseed(node, site, peers, j, a):
             raise Refused("GB-488", f"{d['db']}: {', '.join(gone)}, which an earlier run of this step truncated and the journal records for the copy, "
                           f"is no longer there (dropped or renamed): {d['db']} was truncated by that run; put the table back under its name, "
                           "or move the journal aside and rebuild from the lost step, with the export kept")
+        # The copy from the hub keeps the hub's platform admins only while the
+        # guard can tell its session by name, <sub>_copy, which Postgres cuts
+        # at 63 bytes. Whatever the export planned: what this step copies is
+        # read after the subscription from the founder stops.
+        copy_name_check(node, d, f"{d['db']} was truncated by an earlier run of this step" if d["db"] in truncated else f"nothing was changed in {d['db']}")
         if planned.get(d["db"]):
             st = f"{d['db']} was truncated by an earlier run of this step, and its copy waits for this one" if d["db"] in truncated else None
             tables = j.get("reseed").get("copied", {}).get(d["db"]) or planned[d["db"]]
@@ -981,6 +1026,11 @@ def step_reseed(node, site, peers, j, a):
             for r in stale_copy_roles(side, prefix):
                 drop_copy_role(side, r)
                 print(f"reseed: at the {label}: the copy role {r} an earlier run left was there: dropped")
+    # So is a copy marker: this run writes its own, when its founder is the hub.
+    for d in dbs:
+        if has_marker(node, d["db"]):
+            for r in node.q(d["db"], f"DELETE FROM {MARKER} RETURNING sub_name, copy_user, at;"):
+                print(f"reseed: {d['db']}: a copy marker an earlier run left: {r[0]} (role {r[1]}, {r[2]}): deleted")
     byname = {}
     for p in peers.values():
         for d in dbs:
@@ -1062,9 +1112,24 @@ def step_reseed(node, site, peers, j, a):
         if copy:
             # The copy runs as the subscription's roles: each side's copy role
             # is made before the truncate, so a refusal here empties nothing.
+            # The name check ran before any change; it runs again here, before
+            # the roles, the marker and the truncate, as the last word.
+            copy_name_check(node, d, state or f"in {db}, the subscription from the founder {fsub} and those this step pauses are disabled, "
+                                              "and no table was truncated")
             members = copy_members(node, site, db, fsub, state)
             copy_checks(node, site, db, members, copy, state)
             roles += make_copy_roles(node, site, db, members, local_node(node, db), d["site_node"], copy)
+            # Where the platform-admin guard runs, the copy's rows come from
+            # the founder only while a marker names the subscription and its
+            # role (hub-authority/kratos.sql), and only the hub's grants pass.
+            if has_marker(node, db):
+                if founder_is_hub(node, db, d["site_node"]):
+                    user = dsn_role(node, db, fsub, "sub_target_if")
+                    node.q(db, f"""INSERT INTO {MARKER} (sub_name, copy_user) VALUES ({lit(fsub)}, {lit(user)})
+                                   ON CONFLICT (sub_name) DO UPDATE SET copy_user = EXCLUDED.copy_user, at = clock_timestamp();""")
+                    print(f"reseed: {db}: the founder {d['site_node']} is the hub: the copy keeps the platform admins it holds (marker for {fsub}, role {user})")
+                else:
+                    print(f"reseed: {db}: the founder {d['site_node']} is not the hub: the copy carries no platform admin (the guard strips and logs each)")
             if marked:
                 # An earlier run truncated and marked these, and stopped before
                 # the subscription was enabled: they are not truncated again
@@ -1134,6 +1199,26 @@ def step_synced(node, site, peers, j, a):
             role = copy_role_name(side, db, name)
             if drop_copy_role(side, role):
                 print(f"synced: {db}: the copy is over, at the {label}: role {role} dropped")
+        # The copy is over: its marker goes.
+        if has_marker(node, db) and node.q(db, f"DELETE FROM {MARKER} WHERE sub_name = {lit(sub)} RETURNING sub_name;"):
+            print(f"synced: {db}: the copy is over: its marker for {sub} deleted")
+    # Every copy is over, its marker and its roles gone: the node's platform
+    # admins must be the hub's; one the hub does not hold is refused, not
+    # stripped, before the node's other subscriptions send anything on.
+    for d in lost_dbs(j):
+        db = d["db"]
+        if has_marker(node, db) and founder_is_hub(node, db, d["site_node"]):
+            while True:
+                extra = sorted(admin_ids(node, db) - admin_ids(site, db))
+                if not extra:
+                    break
+                if time.time() > deadline:
+                    raise Refused("GB-349", f"{db}: {len(extra)} identities hold PLATFORM-ADMIN at the node and not at the hub {d['site_node']}: {', '.join(extra)}; "
+                                  "only the hub makes a platform admin: remove the group from each at the node, or grant it at the hub, then run this step again")
+                time.sleep(2)
+            print(f"synced: {db}: the node's platform admins are the hub's")
+    for d in lost_dbs(j):
+        db = d["db"]
         waits = [(node, s["sub"], "the node's") for s in d["other_in"] if f"{db}:{s['sub']}" in paused]
         for _, s, _ in waits:
             node.q(db, f"SELECT spock.sub_enable({lit(s)}, immediate := true);")
@@ -1619,6 +1704,53 @@ def self_test():
     except RuntimeError as err:
         assert "connection" in str(err), err
     assert told == [0], told
+    # The guard tells the copy by its application_name, <sub>_copy, which
+    # Postgres cuts at 63 bytes: a longer one could match another
+    # subscription's copy.
+    assert copy_name_fits("s" * 58) and not copy_name_fits("s" * 59)
+    assert not copy_name_fits("\u00e9" * 29 + "s")
+    # The reseed step refuses a founder subscription from the hub whose copy
+    # name Postgres would cut (GB-489) before it changes anything, whatever
+    # the export planned: here no export plan, and the plan read at this step
+    # copies a and b.
+    class RecSide:
+        def __init__(self):
+            self.sql = []
+
+        def q(self, db, sql):
+            self.sql.append(sql)
+            return []
+
+        def one(self, db, sql):
+            self.sql.append(sql)
+            return ""
+    stubs = {"quiet": lambda n, dbs: None, "stale_copy_roles": lambda side, prefix: [], "local_node": lambda side, db: "zagros_b",
+             "has_marker": lambda side, db: True, "founder_is_hub": lambda side, db, f: True, "recreate": lambda *x, **k: False,
+             "plan_copy": lambda n, st, d: {"copy": ["a", "b"], "emptied": {}, "same": []}, "export_all": lambda *x: {},
+             "rows_digest": lambda x: "r", "copy_members": lambda *x: [], "copy_checks": lambda *x: None,
+             "make_copy_roles": lambda *x: [], "fk_order": lambda side, db, t: list(t), "dsn_role": lambda *x: "replicator",
+             "emptied_by": lambda *x: {}, "marked_for_copy": lambda *x: False}
+    saved = {k: globals()[k] for k in stubs}
+    globals().update(stubs)
+    try:
+        for long_name, want in (("s" * 60, "GB-489"), ("sub_a_to_b", None)):
+            jd = Journal(None)
+            jd.put("lost", ok=True, dbs=[{"db": "kratos", "founder_sub": {"sub": long_name, "sets": ["default"]}, "site_node": "zagros_a",
+                                          "other_in": [], "lost_in": [], "out_founder": None, "out_peers": []}])
+            jd.put("export", ok=True, rows_digest="r")
+            n_side, s_side = RecSide(), RecSide()
+            got = None
+            try:
+                step_reseed(n_side, s_side, {}, jd, argparse.Namespace(accept=None, journal=None))
+            except Refused as err:
+                got = err.code
+            assert got == want, (long_name, got)
+            truncates = [x for x in n_side.sql if "TRUNCATE" in x]
+            assert bool(truncates) == (want is None), (long_name, truncates)
+            if want:
+                assert not n_side.sql or all(x.lstrip().startswith("SELECT") and "sub_" not in x for x in n_side.sql), n_side.sql
+    finally:
+        globals().update(saved)
     print("spock-reseed: self-test ok")
     return 0
 

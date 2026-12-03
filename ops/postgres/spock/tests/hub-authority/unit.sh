@@ -92,6 +92,95 @@ node zagros_a
 check "node zagros_a, hub zagros_a"        "$(grant zagros_a)"  allowed
 check "node zagros_a, hub unset"           "$(grant '')"        refused
 
+# The table copy of a reseed (ops/scripts/spock-reseed.py) writes through a
+# client backend the sync worker opens: application_name <sub>_copy, the
+# subscription's own role, an origin session set up, and no "spock apply"
+# backend type. The guard takes the copy's rows to come from the
+# subscription's provider only while goat_reseed_copy names the subscription
+# and the role (a row only a superuser can write), and only for a session
+# that is all of that. Here the database copytest subscribes to hubdb, whose
+# node zagros_a is the hub; postgres is the subscription's role.
+echo "== the table copy of a reseed, database copytest from hubdb"
+docker exec "$C" psql -U postgres -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE hubdb;" -c "CREATE DATABASE copytest;"
+qd() { # qd <db> <sql>
+  docker exec -i "$C" psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -tAXq -c "$2"
+}
+for d in hubdb copytest; do
+  qd "$d" "CREATE EXTENSION IF NOT EXISTS spock;"
+  qd "$d" "CREATE TABLE identities (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), metadata_public jsonb);"
+done
+docker exec -i "$C" psql -U postgres -d copytest -v ON_ERROR_STOP=1 -q \
+  -c "SET client_min_messages = warning;" -f - < "$GUARD"
+qd hubdb "SELECT spock.node_create('zagros_a', 'host=/var/run/postgresql dbname=hubdb user=postgres');" >/dev/null
+qd copytest "SELECT spock.node_create('zagros_b', 'host=/var/run/postgresql dbname=copytest user=postgres');" >/dev/null
+qd copytest "SELECT spock.sub_create(subscription_name := 'sub_a_to_b',
+               provider_dsn := 'host=/var/run/postgresql dbname=hubdb user=postgres',
+               replication_sets := ARRAY['default'], synchronize_data := false,
+               synchronize_structure := false, forward_origins := ARRAY[]::text[]);" >/dev/null
+qd copytest "SELECT pg_replication_origin_create('unit_copy');" >/dev/null
+qd copytest "CREATE ROLE kratos_app NOLOGIN; GRANT SELECT, INSERT ON identities TO kratos_app;"
+
+check "goat_reseed_copy is owned by postgres" \
+  "$(qd copytest "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass('public.goat_reseed_copy');")" postgres
+check "goat_reseed_copy: no privilege for PUBLIC" \
+  "$(qd copytest "SELECT count(*) FROM aclexplode((SELECT relacl FROM pg_class WHERE oid = to_regclass('public.goat_reseed_copy'))) WHERE grantee = 0;")" 0
+forge() { # forge <role>: a marker written as <role> -> written | refused
+  if qd copytest "SET ROLE $1; INSERT INTO goat_reseed_copy (sub_name, copy_user) VALUES ('sub_a_to_b', 'kratos_app');" >/dev/null 2>&1; then
+    echo written
+  else
+    echo refused
+  fi
+}
+check "a marker written by a role that is not a superuser" "$(forge kratos_app)" refused
+check "a marker read by a role that is not a superuser" \
+  "$(qd copytest "SET ROLE kratos_app; SELECT count(*) FROM goat_reseed_copy;" >/dev/null 2>&1 && echo read || echo refused)" refused
+
+copy_grant() { # copy_grant <hub> <application_name> <origin: y|n>  -> kept | stripped | refused
+  local setup="" id
+  [[ "$3" == y ]] && setup="SELECT pg_replication_origin_session_setup('unit_copy');"
+  if ! id="$(qd copytest "SET goat.hub_site = '$1'; SET application_name = '$2'; $setup
+              INSERT INTO identities (metadata_public) VALUES ('{\"groups\":[\"PLATFORM-ADMIN\",\"OPS\"]}') RETURNING id;" 2>/dev/null)"; then
+    echo refused; return
+  fi
+  id="$(printf '%s\n' "$id" | grep -E '^[0-9a-f-]{36}$')"
+  [[ "$(qd copytest "SELECT metadata_public -> 'groups' ? 'PLATFORM-ADMIN' FROM identities WHERE id = '$id';")" == t ]] && echo kept || echo stripped
+}
+marker() { # marker <sub> <copy_user>: the one marker, or none for ''
+  qd copytest "DELETE FROM goat_reseed_copy;" >/dev/null
+  [[ -z "$1" ]] || qd copytest "INSERT INTO goat_reseed_copy (sub_name, copy_user) VALUES ('$1', '$2');" >/dev/null
+}
+marker sub_a_to_b postgres
+check "copy from the hub, marker, role, name and origin all hold" "$(copy_grant zagros_a sub_a_to_b_copy y)" kept
+check "copy from a provider that is not the hub"                  "$(copy_grant zagros_c sub_a_to_b_copy y)" stripped
+check "the copy's name is not <sub>_copy"                         "$(copy_grant zagros_a sub_x_to_b_copy y)" stripped
+check "no origin session: a local write at a node not the hub"    "$(copy_grant zagros_a sub_a_to_b_copy n)" refused
+marker sub_a_to_b replicator
+check "the marker names another role"                             "$(copy_grant zagros_a sub_a_to_b_copy y)" stripped
+marker sub_x_to_b postgres
+check "the marker names another subscription"                     "$(copy_grant zagros_a sub_a_to_b_copy y)" stripped
+marker "" ""
+check "no marker"                                                 "$(copy_grant zagros_a sub_a_to_b_copy y)" stripped
+check "each stripped copy grant is logged, reason not_hub" \
+  "$(qd copytest "SELECT count(*) || ' ' || string_agg(DISTINCT reason || ':' || origin, ',' ORDER BY reason || ':' || origin) FROM goat_ceiling_refused;")" "5 not_hub:unknown,not_hub:zagros_a"
+
+# A session that is not a superuser cannot read the marker: even one whose
+# role the marker names, with the copy's name and an origin session, is not
+# taken for the copy.
+qd copytest "CREATE ROLE copy_login LOGIN; GRANT SELECT, INSERT ON identities TO copy_login;
+             GRANT EXECUTE ON FUNCTION pg_replication_origin_session_setup(text) TO copy_login;"
+marker sub_a_to_b copy_login
+check "copy_login connects and sets up the origin session" \
+  "$(docker exec -i "$C" psql -U copy_login -d copytest -tAXq -c "SELECT pg_replication_origin_session_setup('unit_copy'); SELECT session_user;" 2>&1 | tail -n1)" copy_login
+nsu="$(docker exec -i "$C" psql -U copy_login -d copytest -tAXq -c "SET goat.hub_site = 'zagros_a'; SET application_name = 'sub_a_to_b_copy';
+       SELECT pg_replication_origin_session_setup('unit_copy');
+       INSERT INTO identities (metadata_public) VALUES ('{\"groups\":[\"PLATFORM-ADMIN\"]}') RETURNING id;" 2>/dev/null | grep -E '^[0-9a-f-]{36}$' || true)"
+if [[ -n "$nsu" ]] && [[ "$(qd copytest "SELECT metadata_public -> 'groups' ? 'PLATFORM-ADMIN' FROM identities WHERE id = '$nsu';")" == t ]]; then
+  nsu=kept
+else
+  nsu="not kept"
+fi
+check "a session that is not a superuser, the marker naming its role" "$nsu" "not kept"
+
 if (( fails > 0 )); then
   echo "== $fails case(s) failed"
   exit 1

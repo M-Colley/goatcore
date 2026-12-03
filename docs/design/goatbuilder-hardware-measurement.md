@@ -722,7 +722,7 @@ exit 1 when its condition does not hold:
 | 3 `export` | With no other client connected, compares each table of the founder's replication sets with the founder, by primary key and row digest, and writes the rows only the node holds, or holds changed, to `<journal>.export.json` (mode 0600). A row written at the node after the founder's last applied commit from it (`spock.progress.remote_commit_ts`; each row's own commit timestamp and origin from `pg_xact_commit_timestamp_origin`) is to be replayed; any other is for review. It also writes the copy's plan: the tables that differ and the replicated tables whose foreign keys reach them, which are copied; the tables already the same, which are left alone; and each table that is not replicated, holds rows and whose foreign keys reach a copied table, which the truncate empties | the export holds rows, or a table to empty, and `--accept` is not its digest (GB-388); a client is connected (GB-389); a table has no primary key (GB-390) |
 | 4 `size` | Sums the replicated tables' sizes on the founder, and reads the node's live cap | the data is more than a quarter of the node's cap (GB-347; `--size-fraction`): the copy would cost the founder its slot on the node |
 | 5 `reseed` | Checks the export again, disables the node's other healthy subscriptions, drops each lost subscription and creates it again with the same provider, replication sets and forwarded origins and no initial copy (on the founder too, for its lost subscription from the node). Then, with the subscription from the founder disabled, it reads the plan again, makes the copy roles (below), truncates the tables to copy in one statement with `CASCADE` in repair mode, runs `sub_resync_table` without truncate for each, and enables the subscription. Run again after its truncate, it keeps the accepted export, whose rows the node no longer holds, and so does step 3 | the rows only the node holds changed since the export, or the truncate would empty a table the export did not name (GB-388, and step 3 is opened again); a client is connected (GB-389); a copied table has a trigger that fires in replica mode (`ENABLE ALWAYS` or `ENABLE REPLICA`) and the copy's role on the node is not a superuser, or row-level security that applies to the copy's role on either side (GB-485); after a truncate, a table the truncate would now also empty is accepted on this step with the digest GB-388 names |
-| 6 `synced` | Waits for `spock.local_sync_status` to read `r` for every table and the subscription to read `replicating`, drops the copy roles, then enables the subscriptions step 5 disabled and waits for them, and the founder's re-created one, to read `replicating` | a table is not copied within the wait, or a slot on the node reads `lost` (GB-348; a disabled subscription from the founder is named) |
+| 6 `synced` | Waits for `spock.local_sync_status` to read `r` for every table and the subscription to read `replicating`, deletes the copy marker (below), drops the copy roles, then, once every database's copy is over, compares the identities holding `PLATFORM-ADMIN` on the node with the hub's when the founder is the hub, then enables the subscriptions step 5 disabled and waits for them, and the founder's re-created one, to read `replicating` | a table is not copied within the wait, or a slot on the node reads `lost` (GB-348; a disabled subscription from the founder is named); an identity holds `PLATFORM-ADMIN` on the node and not at the hub, named (GB-349) |
 | 7 `replay` | Writes each row to replay back on the node, parents before children, one statement per row, so it replicates to the founder. Rows not written, with Postgres's reason, and the rows for review go to `<journal>.handback.json` (mode 0600) | a row was not written and `--accept` is not the hand-back's digest (GB-391) |
 | 8 `converged` | Compares each copied table on the node and the founder, by row count and digest, and names each peer whose subscription from the node is lost too, to be rebuilt next | a table still differs after the wait (GB-349) |
 
@@ -800,6 +800,27 @@ the founder, and takes a table the truncate would now also empty on its own
 lost: they are not replicated), since the export cannot be taken again. A
 trigger on a partition of a copied partitioned table is checked with the
 table's own.
+
+In a database with the platform-admin guard (Kratos;
+`ops/postgres/spock/hub-authority/kratos.sql`, [island-mode-multi-writer.md](island-mode-multi-writer.md)),
+the copied rows pass through the guard. Step 5 writes a copy marker, a row in
+the guard's `goat_reseed_copy` naming the founder's subscription and the
+node's role for it, before the copy and only when the founder is the hub; the
+guard then takes the copy's rows to come from the hub, so the hub's platform
+admins are copied as they are. From a founder that is not the hub, no marker
+is written, and the guard takes `PLATFORM-ADMIN` out of each copied row and
+logs it, as for any replicated grant not from the hub. The guard tells the
+copy by its session name, `<subscription>_copy`, of which Postgres keeps 63
+bytes: when the founder is the hub and that name is longer, step 5 refuses
+before it changes anything (GB-489). A marker stays only while its copy can
+run: a run that stops after step 5 leaves it, and the next run's step 5
+deletes and names it before anything else. Step 6 deletes the marker once
+every table is copied, drops the copy roles, then, when the founder is the
+hub, compares the identities holding
+`PLATFORM-ADMIN` on the node with the hub's and refuses (GB-349, naming each)
+while the node holds one the hub does not. As step 5 says, such a database is
+copied only when the node's role for the founder's subscription is a
+superuser.
 
 When a side cannot be reached or a statement fails, the helper exits 2 with
 no code, and the verb stops at that step as for a refusal. The helper journals each step in

@@ -31,9 +31,20 @@
 --
 -- The sending node of a replicated row: inside Spock's apply, the backend's
 -- pg_stat_activity.backend_type is "spock apply <database oid>:<subscription
--- id>". The server sets it; a client session reads "client backend", and
--- the client-settable application_name is not used. The subscription's
--- sub_origin is the node it receives from.
+-- id>". The server sets it; a client session reads "client backend". The
+-- subscription's sub_origin is the node it receives from.
+--
+-- The table copy of a re-seed (ops/scripts/spock-reseed.py, `goatbuilder
+-- join-node --reseed`) is the one other replicated write: Spock's sync worker
+-- writes the copied rows through a client backend it opens, as the role the
+-- subscription's connection string names, with application_name
+-- <subscription>_copy and a replication origin session set up. Its rows come
+-- from the subscription's provider only while goat_reseed_copy, a table
+-- owned by postgres that no other role may read or write and that is in no
+-- replication set, names that subscription and that role: the re-seed writes
+-- the row before the copy, only when the provider is the hub, and deletes it
+-- when the copy is over. A client backend with an origin session that is not
+-- all of that reads 'unknown', and its grant is stripped.
 --
 -- goat_ceiling_refused is in no replication set: each site keeps its own.
 -- Each row holds the groups exactly as received and the id of the local
@@ -58,6 +69,15 @@ CREATE TABLE IF NOT EXISTS public.goat_ceiling_refused (
   committed_at    timestamptz
 );
 
+-- One row per subscription whose table copy is under way from the hub
+-- (above). Written and deleted only by the re-seed, as a superuser.
+CREATE TABLE IF NOT EXISTS public.goat_reseed_copy (
+  sub_name  text        PRIMARY KEY,
+  copy_user text        NOT NULL,
+  at        timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON public.goat_reseed_copy FROM PUBLIC;
+
 -- Copies each refused grant's commit timestamp into committed_at once its
 -- transaction has committed. Returns the number of rows stamped.
 CREATE OR REPLACE FUNCTION goat_ceiling_refused_stamp() RETURNS integer
@@ -77,7 +97,8 @@ END $$;
 
 -- The Spock node a replicated change being applied in this session came
 -- from, or NULL for a local write, or 'unknown' when the apply backend's
--- subscription cannot be read.
+-- subscription cannot be read, or for a client backend with an origin
+-- session that is not a re-seed's table copy from the hub (above).
 CREATE OR REPLACE FUNCTION goat_sending_node() RETURNS text
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
@@ -90,8 +111,23 @@ BEGIN
   END IF;
   SELECT backend_type INTO btype FROM pg_stat_activity WHERE pid = pg_backend_pid();
   sub := substring(btype FROM '^spock apply [0-9]+:([0-9]+)$');
-  IF sub IS NULL OR to_regclass('spock.subscription') IS NULL THEN
+  IF to_regclass('spock.subscription') IS NULL THEN
     RETURN 'unknown';
+  END IF;
+  IF sub IS NULL THEN
+    -- A re-seed's table copy: the marker names this session's subscription
+    -- (application_name, at most 63 bytes) and its role.
+    IF btype <> 'client backend' OR to_regclass('public.goat_reseed_copy') IS NULL
+       OR NOT has_table_privilege('public.goat_reseed_copy', 'SELECT') THEN
+      RETURN 'unknown';
+    END IF;
+    EXECUTE 'SELECT n.node_name::text FROM public.goat_reseed_copy m
+               JOIN spock.subscription s ON s.sub_name = m.sub_name
+               JOIN spock.node n ON n.node_id = s.sub_origin
+              WHERE m.copy_user = session_user
+                AND left(m.sub_name || ''_copy'', 63) = current_setting(''application_name'')'
+      INTO node;
+    RETURN coalesce(node, 'unknown');
   END IF;
   EXECUTE 'SELECT n.node_name::text FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin WHERE s.sub_id = $1::oid'
     INTO node USING sub;
