@@ -4,12 +4,12 @@
 # Written by `ops/ci/peering-fixtures.sh pin <name> <image>@sha256:<digest>`, which
 # .github/workflows/peering-fixtures.yml prints after it publishes from main.
 # Empty values: no image is recorded, and the fixture is built.
-forwarder-role.image=
-forwarder-role.revision=
-forwarder-role.inputs=
-forwarder-e2e.image=
-forwarder-e2e.revision=
-forwarder-e2e.inputs=
-host-firewall.image=
-host-firewall.revision=
-host-firewall.inputs=
+forwarder-e2e.image=ghcr.io/usareur-af/peering-fixture-forwarder-e2e@sha256:051c262ec36bfb06fda7acc00356a2db616233d77cde2d005bec34d9b1e1df5b
+forwarder-e2e.revision=87a7ff9871fd41f61b1a0969791adce6ea212776
+forwarder-e2e.inputs=a59b67281c407f7bcc7c1571d0d42ff0971857e21d11b88d4962c43a0c5d2ec3
+forwarder-role.image=ghcr.io/usareur-af/peering-fixture-forwarder-role@sha256:0fef1cc37da795bf8faa54c575d64aba1893b3a80bcdd253c3ad06510b07881e
+forwarder-role.revision=87a7ff9871fd41f61b1a0969791adce6ea212776
+forwarder-role.inputs=49d58aa84abe94adc167ba8283aecc6076047762d43f65ef68c2b14660188a57
+host-firewall.image=ghcr.io/usareur-af/peering-fixture-host-firewall@sha256:7b5a30e901935db9d6fb3446d3dba098e824723066f2e58e478d5a2ee2fb23fc
+host-firewall.revision=87a7ff9871fd41f61b1a0969791adce6ea212776
+host-firewall.inputs=665880ba87af4ffbab16b62c7cff27f18a9a2df77e1e1f11999b56e764361ff3
