@@ -101,19 +101,22 @@ export TD_HANDOFF
 TD_EDGE_PHASES="1,2,3,11,12,13,14"
 
 td_declare_two() { # $1 us, $2 them
-  local s="$1" them="$2"
-  docker exec -i "$HP-$s-ops" python3 - "$them" <<'PY'
+  # A reviewed change merged into the sovereign's trunk and fast-forwarded on the controller
+  # (core_declare): the plays' preflight refuses a local main that has diverged from origin.
+  local s="$1" them="$2" f="$WORK/$1/td-goatbuilder.yaml"
+  python3 - "$WORK/$s/clone/ops/goatbuilder/goatbuilder.yaml" "$them" "$f" <<'PY' || return 1
 import sys, yaml
-p = "/opt/goat/ops/goatbuilder/goatbuilder.yaml"
-cfg = yaml.safe_load(open(p)); them = sys.argv[1]
+p, them, out = sys.argv[1:4]
+cfg = yaml.safe_load(open(p))
 peers = [e for e in (cfg.get("peerings") or []) if e.get("with") == them]
 if len(peers) != 1:
     sys.exit(f"no single peerings: entry with {them} in {p}")
 peers[0]["drivers"] = "two"
-open(p, "w").write(yaml.safe_dump(cfg, sort_keys=False))
+open(out, "w").write(yaml.safe_dump(cfg, sort_keys=False))
 print(f"declared drivers: two for the peering with {them}")
 PY
-  docker exec "$HP-$s-ops" sh -c "cd /opt/goat && git config user.name '$s operator' && git config user.email 'ops@$s.test' && git add ops/goatbuilder/goatbuilder.yaml && git commit -q -m '$s: the peering with $them is run from two drivers' && git log --oneline -1"
+  core_declare "$s" ops/goatbuilder/goatbuilder.yaml "$f" "$s: the peering with $them is run from two drivers"
+  docker exec "$HP-$s-ops" git -C /opt/goat log --oneline -1
 }
 
 # The controller's goatbuilder, as an operator runs it there; $1 us, $2 them, then arguments.

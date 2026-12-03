@@ -1248,6 +1248,13 @@ def twodriver_end_state_checks():
     pa, pb = body.find('prepare_edge "$A" "$B" true'), body.find('prepare_edge "$B" "$A" false')
     dl = body.find("td_declare_two")
     check(pa >= 0 and pb >= 0 and dl > max(pa, pb), "twodrivers.sh: the controllers get no goat context (prepare_edge) before the run")
+    # `drivers: two` reaches the controller's checkout through its trunk (core_declare: commit in
+    # the clone, push to origin, fast-forward the driver), as a reviewed change does: the plays'
+    # preflight refuses a local main that has diverged from origin.
+    dm2 = re.search(r"^td_declare_two\(\) \{.*?^\}$", u1, re.S | re.M)
+    dbody = dm2.group(0) if dm2 else ""
+    check("core_declare" in dbody and "git commit" not in dbody and "git add" not in dbody,
+          "twodrivers.sh: td_declare_two commits on the controller instead of through its trunk (core_declare)")
     # The unit records the end state from these judges, and no step is a fixed failure.
     u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
     for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):
