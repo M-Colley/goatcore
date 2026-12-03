@@ -17,7 +17,7 @@ under the same path before and after.
 Design: [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md) §5.
 Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
 Program step: `island-mode-program.md` step 3.
-The id console's stores follow the same path: `docs/operations/id-console-postgres-cutover.md` (PR #2076).
+The id console's stores follow the same path: `docs/operations/id-console-postgres-cutover.md` (ADR 1165 step A).
 
 ## Order and soak
 
