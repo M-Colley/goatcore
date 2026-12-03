@@ -20,7 +20,7 @@
 # (58081). Images built here are tagged with the run's prefix.
 
 DBS+=(portal_registry id_console_onboard id_console_orgs)
-EXTRA+=("$PFX-console-a" "$PFX-console-b")
+EXTRA+=("$PFX-console-a" "$PFX-console-b" "$PFX-operator-proxy")
 CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
 CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
 CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
@@ -77,6 +77,12 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       "host=$PFX-$s user=postgres password=$PW dbname=portal_registry sslmode=disable"
   done
   echo "  portal registry at the portal's schema at both sites: $("${PY[@]}" tables portal_registry | wc -l | tr -d ' ') declared tables"
+  # The operator pages are reached the way a deployment reaches them: through
+  # one trusted proxy, which sets the X-Forwarded-* identity. Here that proxy is
+  # a curl container on the harness network (op, below), named in each
+  # console's TRUSTED_PROXY_HOSTS. The console trusts that identity from no
+  # other peer (checked below).
+  docker run -d --name "$PFX-operator-proxy" --network "$NET" --entrypoint sleep "$IMAGE" infinity >/dev/null
   for s in a b; do
     port="CONSOLE_PORT_$s"
     ts_run_published "${!port}" docker run -d --name "$PFX-console-$s" --network "$NET" -p "127.0.0.1:${!port}:8080" \
@@ -86,6 +92,7 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       -e GOAT_SITE="site_$s" -e GOAT_HUB_SITE="$CONSOLE_HUB" -e GOAT_ISLAND_WRITE_CLASSES="$CONSOLE_WRITE_CLASSES" \
       -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
       -e STEP_UP_ENFORCED=false \
+      -e TRUSTED_PROXY_HOSTS="$PFX-operator-proxy" \
       -e PERMISSIONS_YAML_PATH=/etc/goat-id-console/group-permissions.yml \
       -v "$REPO/ops/permissions/group-permissions.yml:/etc/goat-id-console/group-permissions.yml:ro" \
       "$CONSOLE_IMAGE" >/dev/null
@@ -99,6 +106,30 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
   echo "  console at both sites, its two stores migrated by the console"
 }
 
+admin_stores_seed() { # at A, before the baseline: the operator the proxy signs in, an IAM-ADMIN identity
+  # The console checks the signed-in operator against its own Kratos on each
+  # request (liveActor): the identity must exist there, active, with a group
+  # that grants admin on id-admin-console (ops/permissions/group-permissions.yml).
+  kratos_create a operator@example.org "Harness operator" '{"groups": ["IAM-ADMIN"]}' > "$WORK/operator.id"
+  [[ "$(cat "$WORK/operator.id")" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::the operator identity was not created at A"; exit 1; }
+}
+
+admin_stores_check_proxy() { # the operator identity is taken from the trusted proxy only
+  local s got
+  for s in a b; do
+    got="$(op_code "$s" docker exec "$PFX-operator-proxy")"
+    [[ "$got" == 200 ]] || { echo "::error::site $s: the operator page answered $got through the trusted proxy"; exit 1; }
+    got="$(op_code "$s" docker run --rm --network "$NET" --entrypoint /usr/bin/env "$IMAGE")"
+    [[ "$got" != 200 ]] || { echo "::error::site $s: the console took X-Forwarded-Email from a peer that is not its proxy"; exit 1; }
+  done
+  echo "  operator pages: the identity is taken from the trusted proxy, and refused from another peer"
+}
+op_code() { # op_code <site> <command that runs curl ...>  -> the HTTP status of GET /onboarding with the operator's headers
+  local s="$1"; shift
+  # shellcheck disable=SC2046  # op_headers is a list of words
+  "$@" curl -s -o /dev/null -w '%{http_code}' $(op_headers) "http://$PFX-console-$s:8080/onboarding" || true
+}
+
 admin_stores_wire() {
   wire portal_registry    "$("${PY[@]}" repset portal_registry)"
   wire id_console_onboard "$("${PY[@]}" repset id_console_onboard)"
@@ -106,6 +137,17 @@ admin_stores_wire() {
 }
 
 # ---------------------------------------------------------------- helpers for scenarios
+op_headers() { # the operator's identity as the proxy sets it (admin_stores_seed); words without spaces
+  echo "-H X-Forwarded-Email:operator@example.org -H X-Forwarded-User:$(cat "$WORK/operator.id") -H X-Forwarded-Groups:IAM-ADMIN"
+}
+op() { # op <site> <METHOD> <path> [curl args ...]   an operator page, through the trusted proxy; prints the body
+  local s="$1" m="$2" p="$3"; shift 3
+  # shellcheck disable=SC2046  # op_headers is a list of words
+  docker exec "$PFX-operator-proxy" curl -sS -X "$m" $(op_headers) "$@" "http://$PFX-console-$s:8080$p"
+}
+op_csrf() { # op_csrf <site>  -> the console's form token, read from an operator page
+  op "$1" GET /onboarding | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1
+}
 reg() { q "$1" portal_registry "$2"; }
 cdb() { q "$1" id_console_onboard "$2"; }
 now_s() { date +%s; }

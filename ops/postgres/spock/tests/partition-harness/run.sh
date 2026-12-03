@@ -453,7 +453,9 @@ nb a "INSERT INTO accounts (id, created_by, created_at, domain, domain_category,
                             network_identifier, network_net, network_serial)
       VALUES ('$ACCT', 'harness', now(), 'harness.test', 'private', true, 'harness-net',
               '{\"IP\":\"100.64.0.0\",\"Mask\":\"//8AAA==\"}', 0);"
+admin_stores_seed
 sync_all
+admin_stores_check_proxy
 FAILF="$WORK/baseline.fail"; : > "$FAILF"
 echo "== baseline (before any scenario)"
 drift_check baseline
