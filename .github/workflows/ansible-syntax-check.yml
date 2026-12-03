@@ -38,6 +38,9 @@ concurrency:
   group: ansible-syntax-check-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   register-uniqueness:
     runs-on: ubuntu-24.04
