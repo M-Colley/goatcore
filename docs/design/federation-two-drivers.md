@@ -524,3 +524,19 @@ phase 14. The scenario passes when:
 - each side is driven only from the hand-off objects: the scenario runs `command` on `run_on`,
   carries `result`, reads the confirm code from the edge driver's own JSON, runs `import` and
   `then`, and checks that the text of every stop names the same argvs.
+
+The federation test environment reads each condition as follows (`ops/federation-e2e/units/twodrivers.sh`,
+`ops/federation-e2e/lib/handoff.py`, `ops/federation-e2e/lib/edgekill.sh`; built, not measured):
+the text of each stop is the report's own `handoff` row, which must hold each of `command`,
+`import` and `then` as a whole line quoted as goatbuilder quotes it (`handoff.py stop-text`); each argv is run as the operator types it,
+with `--yes` after `goatbuilder`, since the harness has no terminal to confirm on (GB-008;
+`handoff.py run-line`); the
+journal is each controller's `federate status -o json`, in which phases 1 to 14 must have passed at
+their latest line and phases 1, 2, 3, 11, 12, 13 and 14 must each list an imported edge result with
+its sha256, the file still as imported (`handoff.py journal`); phase 14 with its evidence is the same
+status with phase 14 passed, no hand-off waiting, and an acceptance with verdict PASS, no check
+failed, blocked or skipped, on the agreement in the working folder (`handoff.py at14`); and on the
+first side the edge half of phase 11 is started in a process group of its own, killed by that
+group's id once its play runs, checked to have printed no way back, and run again with the same
+command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`). The harness
+checks these readers without Docker (`ops/federation-e2e/tests/test_harness.py`).

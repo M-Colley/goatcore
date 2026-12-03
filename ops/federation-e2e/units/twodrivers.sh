@@ -11,10 +11,14 @@
 # and the controller's route to the edge host is a blackhole. Each side then follows the
 # hand-offs the command gives, from phase 1 to phase 14.
 #
-# Steps, today (nothing of the two-driver run is built): the topology checks, then the
-# controller's phase 1 must stop with a hand-off naming the edge driver's `--side edge` run, and
-# the edge driver's goatbuilder must offer `--side`. While either fails the unit stops there,
-# and the contract's end-state checks (catalog: two-drivers-per-sovereign) read BLOCKED.
+# Steps: the topology checks, then the controller's phase 1 must stop with a hand-off naming the
+# edge driver's `--side edge` run, and the edge driver's goatbuilder must offer `--side`; while
+# either fails the unit stops there, and the contract's end-state checks (catalog:
+# two-drivers-per-sovereign) read BLOCKED. Then each side follows every hand-off, each stop's
+# text checked against its object; on the first side the edge half of phase TD_KILL_PHASE (11)
+# is killed while its play runs (TD_KILL_MARK, ansible-playbook) and run again (lib/edgekill.sh).
+# The end state is read from each controller's `federate status -o json` (lib/handoff.py
+# journal, at14).
 # shellcheck source=/dev/null
 . "$HERE/units/workspace.sh"
 
@@ -82,6 +86,11 @@ unit_main() {
 }
 
 TD_HANDOFF="$HERE/lib/handoff.py"
+export TD_HANDOFF
+# shellcheck source=/dev/null
+. "$HERE/lib/edgekill.sh"
+# The edge phases whose result the controller imports (docs/design/federation-two-drivers.md).
+TD_EDGE_PHASES="1,2,3,11,12,13,14"
 
 td_declare_two() { # $1 us, $2 them
   local s="$1" them="$2"
@@ -115,16 +124,21 @@ td_edge() {
 # fetched and checked out on the edge driver (the lab's origin is read-only to both).
 td_sync_checkout() { # $1 us, $2 commit
   local s="$1" c="$2" b="$WORK/$1/td-checkout.bundle"
-  docker exec "$HP-$s-ops" git -C /opt/goat bundle create /tmp/td.bundle --all >/dev/null 2>&1
-  docker cp -q "$HP-$s-ops:/tmp/td.bundle" "$b"
-  docker exec "$HP-$s-edrv" sh -c "[ -d /opt/goat/.git ] || git clone -q /srv/goat.git /opt/goat"
-  docker cp -q "$b" "$HP-$s-edrv:/tmp/td.bundle"
-  docker exec "$HP-$s-edrv" sh -c "cd /opt/goat && git fetch -q /tmp/td.bundle '+refs/*:refs/remotes/td/*' && git checkout -q --detach '$c' && git status --porcelain | grep -q . && exit 1 || exit 0"
+  # Every step's error stays in the step's log, and the first that fails ends the step. The
+  # files sit under /root, not /tmp: systemd mounts a tmpfs at /tmp inside each host, and
+  # docker cp reaches beneath it.
+  docker exec "$HP-$s-ops" git -C /opt/goat bundle create /root/td.bundle --all || { echo "the controller's checkout gave no bundle"; return 1; }
+  docker cp -q "$HP-$s-ops:/root/td.bundle" "$b" || return 1
+  docker exec "$HP-$s-edrv" sh -c "[ -d /opt/goat/.git ] || git clone -q /srv/goat.git /opt/goat" || return 1
+  docker cp -q "$b" "$HP-$s-edrv:/root/td.bundle" || return 1
+  docker exec "$HP-$s-edrv" sh -c "cd /opt/goat && git fetch -q /root/td.bundle '+refs/*:refs/remotes/td/*' && git checkout -q --detach '$c' && test -z \"\$(git status --porcelain)\" && test \"\$(git rev-parse HEAD)\" = '$c'" \
+    || { echo "the edge driver's checkout is not clean at $c"; return 1; }
+  echo "the edge driver's checkout is at $c, clean"
 }
 
 # One side, from phase 1 to the end, following every hand-off the command gives.
 td_follow() { # $1 us, $2 them
-  local s="$1" them="$2" i=0 out nx way run_on cmd commit res code imp thn rp f0
+  local s="$1" them="$2" i=0 out nx way run_on cmd commit res code imp thn rp f0 phase cl il tl
   out="$RECORD/td-$s-ctl-0.json"
   rec "td-$s-controller-run" -- bash -c "td_ctl '$s' '$them' -o json federate '$them' --as '$s' > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
   while [ "$i" -lt 20 ]; do
@@ -133,12 +147,16 @@ td_follow() { # $1 us, $2 them
     run_on="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["run_on"] or "")' "$nx")"
     [ -n "$run_on" ] || { echo "$s: no hand-off after $((i - 1)) hand-off(s)" >> "$RECORD/td-$s-follow.txt"; return 0; }
     printf '%s\n' "$nx" >> "$RECORD/td-$s-handoffs.jsonl"
+    # The person's text of this stop names the same argvs as its object.
+    rec "td-$s-handoff-$i-stop-text" -- python3 "$TD_HANDOFF" stop-text "$out"
     [ "$run_on" = edge ] || { rec "td-$s-handoff-$i-run-on-$run_on" -- bash -c "echo 'a controller-side hand-off from the controller itself: $nx'; exit 1"; return 0; }
     cmd="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["command"]))' "$nx")"
     commit="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["commit"])' "$nx")"
     # The controller's tree is clean before a hand-off: the command emits none otherwise.
     rec "td-$s-handoff-$i-controller-clean" -- docker exec "$HP-$s-ops" sh -c "cd /opt/goat && test -z \"\$(git status --porcelain)\" && git rev-parse HEAD | grep -qx '$commit'"
+    f0="$FAILS"
     rec "td-$s-handoff-$i-edge-at-the-commit" -- bash -c "td_sync_checkout '$s' '$commit'"
+    [ "$FAILS" = "$f0" ] || return 0
     : > "$RECORD/td-$s-carry-mismatch.txt"
     # Each carried work file, copied to the same path under the edge driver's <work> and checked.
     python3 -c 'import json,sys; [print(c["file"], c["sha256"]) for c in json.loads(sys.argv[1])["carry"] if c["in"] == "work"]' "$nx" | while read -r f h; do
@@ -149,8 +167,19 @@ td_follow() { # $1 us, $2 them
     done
     rec "td-$s-handoff-$i-carry-matches" -- bash -c "[ ! -s '$RECORD/td-$s-carry-mismatch.txt' ] || { cat '$RECORD/td-$s-carry-mismatch.txt'; exit 1; }"
     way="$RECORD/td-$s-edge-$i.json"
-    rec "td-$s-handoff-$i-edge-ran" -- bash -c \
-      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-edrv \$(python3 -c 'import json,shlex,sys; print(shlex.join(json.loads(sys.argv[1])))' '$cmd') -o json > '$way'; rc=\$?; tail -c 2000 '$way'; exit \$rc"
+    # Each argv as the operator types it, with --yes: the harness has no terminal (GB-008).
+    cl="$(python3 "$TD_HANDOFF" run-line "$cmd")" || { rec "td-$s-handoff-$i-command-reads" -- false; return 0; }
+    phase="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["phase"])' "$nx")"
+    if [ "$s" = "$A" ] && [ "$phase" = "${TD_KILL_PHASE:-11}" ] && [ ! -e "$RECORD/td-kill-tried" ]; then
+      # Killed during the edge half, then run again with the same --from on the same machine.
+      : > "$RECORD/td-kill-tried"
+      rec "td-edge-half-killed-and-resumed" -- bash -c \
+        "td_kill_resume '$HP-$s-edrv' '$them' '$way' '${TD_KILL_MARK:-ansible-playbook}' $cl"
+      rec "td-$s-handoff-$i-edge-ran" -- test -s "$way"
+    else
+      rec "td-$s-handoff-$i-edge-ran" -- bash -c \
+        "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-edrv $cl -o json > '$way'; rc=\$?; tail -c 2000 '$way'; exit \$rc"
+    fi
     # The confirm code from the edge run's own output, and nothing else.
     f0="$FAILS"
     rec "td-$s-handoff-$i-way-back" -- python3 "$TD_HANDOFF" wayback "$way"
@@ -159,14 +188,16 @@ td_follow() { # $1 us, $2 them
     rp="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["result_path"])' "$res")"
     code="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["confirm_code"])' "$res")"
     docker cp -q "$HP-$s-edrv:$rp" "$WORK/$s/td-result-$i"
-    docker cp -q "$WORK/$s/td-result-$i" "$HP-$s-ops:/tmp/td-result-$i"
-    imp="$(python3 "$TD_HANDOFF" fill "$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["import"]))' "$nx")" --result "/tmp/td-result-$i" --code "$code")"
+    docker cp -q "$WORK/$s/td-result-$i" "$HP-$s-ops:/root/td-result-$i"
+    imp="$(python3 "$TD_HANDOFF" fill "$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["import"]))' "$nx")" --result "/root/td-result-$i" --code "$code")"
     thn="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["then"]))' "$nx")"
+    il="$(python3 "$TD_HANDOFF" run-line "$imp")" && tl="$(python3 "$TD_HANDOFF" run-line "$thn")" \
+      || { rec "td-$s-handoff-$i-import-then-read" -- false; return 0; }
     rec "td-$s-handoff-$i-imported" -- bash -c \
-      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-ops \$(python3 -c 'import json,shlex,sys; print(shlex.join(json.loads(sys.argv[1])))' '$imp')"
+      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-ops $il"
     out="$RECORD/td-$s-ctl-$i.json"
     rec "td-$s-handoff-$i-then" -- bash -c \
-      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -e GOAT_AWS_MODE=none -w /opt/goat $HP-$s-ops \$(python3 -c 'import json,shlex,sys; print(shlex.join(json.loads(sys.argv[1])))' '$thn') -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
+      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -e GOAT_AWS_MODE=none -w /opt/goat $HP-$s-ops $tl -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
   done
   rec "td-$s-hand-offs-ended" -- bash -c "echo 'more than 20 hand-offs on $s'; exit 1"
 }
@@ -177,28 +208,17 @@ td_end_state() {
   for s in "$A" "$B"; do
     them="$(other "$s")"
     td_ctl "$s" "$them" -o json federate status "$them" > "$RECORD/td-$s-status.json" 2>&1 || true
-    rec "td-$s-controller-status-at-phase-14" -- python3 - "$RECORD/td-$s-status.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1])); ps = (d.get("peerings") or [{}])[0].get("phases", [])
-p14 = [x for x in ps if x.get("phase") == 14]
-print(p14[-1] if p14 else "no phase 14 in the status")
-sys.exit(0 if p14 and p14[-1].get("outcome") == "passed" else 1)
-PY
-    rec "td-$s-controller-journal-holds-every-phase-and-edge-digest" -- python3 - "$RECORD/td-$s-status.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1])); ps = (d.get("peerings") or [{}])[0].get("phases", [])
-passed = {x.get("phase") for x in ps if x.get("outcome") == "passed"}
-missing = [n for n in range(1, 15) if n not in passed]
-edge = {x.get("phase") for x in ps if x.get("edge_result_sha256") or x.get("imported_sha256")}
-print("not passed:", missing, "; phases with an imported edge result:", sorted(edge))
-sys.exit(0 if not missing and {1, 2, 3, 11, 12, 13, 14} <= edge else 1)
-PY
+    # status at phase 14 with its evidence: no hand-off waiting, and its acceptance passed whole.
+    rec "td-$s-controller-status-at-phase-14" -- python3 "$TD_HANDOFF" at14 "$RECORD/td-$s-status.json"
+    # The journal: every phase passed, each edge result imported with its sha256, still as imported.
+    rec "td-$s-controller-journal-holds-every-phase-and-edge-digest" -- python3 "$TD_HANDOFF" journal "$RECORD/td-$s-status.json" --edge "$TD_EDGE_PHASES"
     rec "td-acceptance-as-$s-with-$them" --expect-in "acceptance-counts:" --expect-in "skip=0" --expect-in "fail=0" \
       --expect-not-in "ACCEPTANCE FAILED" --expect-not-in "ACCEPTANCE INCOMPLETE" -- bash -c "cat '$RECORD'/td-$s-ctl-*.json '$RECORD'/td-$s-edge-*.json 2>/dev/null | tail -c 20000"
   done
   # The edge's leaf keys were made on the edge driver: none is on a controller.
   rec "td-private-keys-stay-where-they-were-made" -- bash -c \
     "bad=0; for s in $A $B; do o=\$(other \$s); l=\$(docker exec $HP-\$s-ops sh -c \"ls /var/lib/goat-federation/\$o/pki/*outward-key.pem /var/lib/goat-federation/\$o/pki/*inward-key.pem 2>/dev/null\"); [ -z \"\$l\" ] || { echo \"\$s controller holds edge leaf keys: \$l\"; bad=1; }; done; exit \$bad"
-  rec "td-edge-half-killed-and-resumed" -- bash -c "echo 'the kill of an edge half is measured once the hand-offs run end to end'; exit 1"
+  [ -e "$RECORD/td-kill-tried" ] || rec "td-edge-half-killed-and-resumed" -- bash -c \
+    "echo 'phase ${TD_KILL_PHASE:-11}: $A never handed its edge half off, so nothing was killed'; exit 1"
 }
 export -f td_ctl td_edge td_sync_checkout

@@ -3189,6 +3189,21 @@ export TARGET_IMAGE=""
 # ops/scripts/fresh-peer-probe.sh
 export TBD_SENTINELS=""
 
+# ops/federation-e2e/lib/edgekill.sh
+export TD_HANDOFF=""
+
+# ops/federation-e2e/units/twodrivers.sh
+export TD_KILL_MARK=""
+
+# ops/federation-e2e/units/twodrivers.sh
+export TD_KILL_PHASE=""
+
+# ops/federation-e2e/lib/edgekill.sh
+export TD_KILL_PIDFILE=""
+
+# ops/federation-e2e/lib/edgekill.sh
+export TD_KILL_WAIT=""
+
 # ops/ci/check-test-coverage-wired.py
 export TEST_COVERAGE_ALLOWLIST=""
 

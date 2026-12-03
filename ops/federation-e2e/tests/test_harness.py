@@ -76,6 +76,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -92,6 +93,11 @@ def read_json(path):
 def read_yaml(path):
     with open(path, encoding="utf-8") as fh:
         return yaml.safe_load(fh)
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def write_text(path, text):
@@ -1059,6 +1065,145 @@ def live_clone_gc_checks():
     check(-1 < init < off < commit < rm, f"live clone: auto gc is not off between init and commit in the repository clone removes (init {init}, gc.auto 0 {off}, commit {commit}, rm {rm})")
 
 
+def twodriver_end_state_checks():
+    """lib/handoff.py's end-state judges and lib/edgekill.sh, for the two-driver scenario (gate row B10)."""
+    h = os.path.join(ROOT, "lib", "handoff.py")
+    run = lambda *a: subprocess.run([sys.executable, h, *a], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as d:
+        # stop-text: the person's text in the report's own "handoff" row names every argv, quoted
+        # as goatbuilder quotes it (a safe word as it is, any other in single quotes).
+        cmd = ["goatbuilder", "federate", "xab", "--side", "edge", "--from", "11", "--to", "11", "--expect-commit", "c" * 40]
+        imp = ["goatbuilder", "federate", "import", "xab", "11", "{result}", "--sha256", "{code}"]
+        thn = ["goatbuilder", "federate", "xab", "--from", "12", "--note", "it's"]
+        lines = ["goatbuilder federate xab --side edge --from 11 --to 11 --expect-commit " + "c" * 40,
+                 "goatbuilder federate import xab 11 '{result}' --sha256 '{code}'",
+                 "goatbuilder federate xab --from 12 --note 'it'\\''s'"]
+        def report(text):
+            return {"ok": True, "handoff": {"phase": 11, "run_on": "edge", "command": cmd, "commit": "c" * 40, "carry": [],
+                    "result": "handoff/11/edge.json", "import": imp, "then": thn},
+                    "checks": [{"name": "handoff", "ok": True, "detail": text}, {"name": "note", "ok": True, "detail": lines[2]}]}
+        write_text(os.path.join(d, "st.json"), json.dumps(report("waiting:\n  " + "\n  ".join(lines))))
+        r = run("stop-text", os.path.join(d, "st.json"))
+        check(r.returncode == 0, f"stop-text: a text naming every argv is refused: {r.stderr.strip()}")
+        write_text(os.path.join(d, "st2.json"), json.dumps(report("waiting:\n  " + "\n  ".join(lines[:2]))))
+        r = run("stop-text", os.path.join(d, "st2.json"))
+        check(r.returncode == 2 and "then" in r.stderr, f"stop-text: a text without the then argv (named only in another row) passes: {r.returncode} {r.stderr.strip()}")
+        write_text(os.path.join(d, "st3.json"), json.dumps(report("waiting:\n  " + lines[0] + " --extra\n  " + "\n  ".join(lines[1:]))))
+        r = run("stop-text", os.path.join(d, "st3.json"))
+        check(r.returncode == 2, "stop-text: a line that only begins with the command passes")
+        write_text(os.path.join(d, "st4.json"), json.dumps({"ok": True}))
+        r = run("stop-text", os.path.join(d, "st4.json"))
+        check(r.returncode == 2, "stop-text: a report without a hand-off passes")
+        # journal: every phase 1..14 passed at its latest line, each edge phase imported and unchanged.
+        sha = "sha256:" + "ab" * 32
+        def status(phases=None, imported=None, **kw):
+            p = {"peering": "xab", "journal": "ok", "next": "",
+                 "phases": phases if phases is not None else [{"phase": n, "outcome": "passed", "at": "t", "run": "r", "attempts": 1} for n in range(1, 15)],
+                 "imported": imported if imported is not None else [{"phase": n, "file": f"handoff/{n}/edge.json", "sha256": sha, "at": "t", "run": "r", "file_now": "as imported"} for n in (1, 2, 3, 11, 12, 13, 14)]}
+            p.update(kw)
+            return {"schema": "goatbuilder.federate.status/v1", "peerings": [p]}
+        edge = "1,2,3,11,12,13,14"
+        def j(name, doc):
+            write_text(os.path.join(d, name), json.dumps(doc))
+            return run("journal", os.path.join(d, name), "--edge", edge)
+        r = j("j0.json", status())
+        check(r.returncode == 0, f"journal: a complete journal is refused: {r.stderr.strip()}")
+        r = j("j1.json", status(imported=[i for i in status()["peerings"][0]["imported"] if i["phase"] != 12]))
+        check(r.returncode == 2 and "12" in r.stderr, "journal: a missing phase 12 import passes")
+        imps = status()["peerings"][0]["imported"]; imps[3]["file_now"] = "changed: sha256:" + "cd" * 32
+        r = j("j2.json", status(imported=imps))
+        check(r.returncode == 2, "journal: an imported file changed since passes")
+        ph = status()["peerings"][0]["phases"] + [{"phase": 9, "outcome": "failed", "at": "t2", "run": "r2", "attempts": 2}]
+        r = j("j3.json", status(phases=ph))
+        check(r.returncode == 2 and "9" in r.stderr, "journal: a phase whose latest line failed passes")
+        r = j("j4.json", status(phases=[x for x in status()["peerings"][0]["phases"] if x["phase"] != 5]))
+        check(r.returncode == 2, "journal: a phase missing from the journal passes")
+        imps = status()["peerings"][0]["imported"]; imps[0]["sha256"] = "sha256:short"
+        r = j("j5.json", status(imported=imps))
+        check(r.returncode == 2, "journal: an import with no sha256 passes")
+        # at14: phase 14 passed, no hand-off waiting, acceptance PASS with nothing failed, skipped or blocked, on this agreement.
+        acc = {"verdict": "PASS", "counts": {"PASS": 12, "FAIL": 0, "BLOCKED": 0, "SKIP": 0, "NOT APPLICABLE": 2}, "agreement": "current", "path": "p"}
+        def a(name, doc):
+            write_text(os.path.join(d, name), json.dumps(doc))
+            return run("at14", os.path.join(d, name))
+        r = a("a0.json", status(acceptance=acc))
+        check(r.returncode == 0, f"at14: a peering at phase 14 with its evidence is refused: {r.stderr.strip()}")
+        r = a("a1.json", status())
+        check(r.returncode == 2, "at14: a status with no acceptance passes")
+        r = a("a2.json", status(acceptance=dict(acc, counts=dict(acc["counts"], SKIP=1))))
+        check(r.returncode == 2, "at14: an acceptance with a skipped check passes")
+        r = a("a3.json", status(acceptance=dict(acc, agreement="stale")))
+        check(r.returncode == 2, "at14: an acceptance on another agreement passes")
+        r = a("a4.json", status(acceptance=acc, handoff={"phase": 14}))
+        check(r.returncode == 2, "at14: a peering still waiting on the edge passes")
+        r = a("a5.json", status(acceptance=acc, phases=[x for x in status()["peerings"][0]["phases"] if x["phase"] != 14]))
+        check(r.returncode == 2, "at14: a peering without phase 14 passes")
+        # lib/edgekill.sh against a stand-in docker that runs the command here: the edge half is
+        # killed by its process group once its play runs, then run again to its way back.
+        bind = os.path.join(d, "bin"); os.mkdir(bind)
+        write_text(os.path.join(bind, "docker"), "#!/usr/bin/env bash\n[ \"$1\" = exec ] || exit 99\nshift\nwhile :; do case \"$1\" in -e|-w) shift 2 ;; -i) shift ;; *) break ;; esac; done\nshift\nexec \"$@\"\n")
+        os.chmod(os.path.join(bind, "docker"), 0o700)
+        code = " ".join(("ab" * 32)[i:i + 4] for i in range(0, 32, 4))
+        wb = json.dumps({"handoff": {"run_on": "controller", "command": None, "result_path": "/r", "result_sha256": "ab" * 32,
+                                     "confirm_code": code, "import": ["i"], "then": ["t"]}})
+        fake = os.path.join(d, "fake-edge")
+        write_text(fake, "#!/usr/bin/env bash\nm=\"$TD_TEST_DIR/started\"\nif [ -e \"$m\" ]; then printf '%s\\n' '" + wb + "'; exit 0; fi\n: > \"$m\"\nexec python3 -c 'import time; time.sleep(60)' fake-ansible-playbook\n")
+        os.chmod(fake, 0o700)
+        env = dict(os.environ, PATH=bind + os.pathsep + os.environ["PATH"], TD_TEST_DIR=d, TD_KILL_PIDFILE=os.path.join(d, "pgid"), TD_KILL_WAIT="20")
+        lib = os.path.join(ROOT, "lib", "edgekill.sh")
+        way = os.path.join(d, "way.json")
+        t0 = time.time()
+        r = subprocess.run(["bash", "-c", f". '{lib}' && td_kill_resume edrv xab '{way}' fake-ansible-playbook '{fake}'"], env=env, capture_output=True, text=True, timeout=60)
+        check(r.returncode == 0 and "killed" in r.stdout and time.time() - t0 < 30, f"edgekill: the edge half is not killed and resumed: {r.returncode} {r.stdout} {r.stderr}")
+        check(os.path.exists(way) and '"run_on": "controller"' in read_text(way), "edgekill: the resumed run's way back is not where the unit reads it")
+        if os.path.exists(os.path.join(d, "started")):
+            os.remove(os.path.join(d, "started"))
+        write_text(os.path.join(d, "quick"), "#!/usr/bin/env bash\nprintf '%s\\n' '" + wb + "'\n")
+        os.chmod(os.path.join(d, "quick"), 0o700)
+        r = subprocess.run(["bash", "-c", f". '{lib}' && td_kill_resume edrv xab '{way}' fake-ansible-playbook '{os.path.join(d, 'quick')}'"], env=env, capture_output=True, text=True, timeout=60)
+        check(r.returncode != 0 and "before" in (r.stdout + r.stderr), f"edgekill: an edge half that ended before the kill counts as killed: {r.returncode} {r.stdout} {r.stderr}")
+    # run-line: the argv the unit runs, as one shell line, with the operator's --yes after
+    # goatbuilder (no terminal to confirm on: GB-008), each word quoted for the shell.
+    r = run("run-line", json.dumps(["goatbuilder", "federate", "xab", "--side", "edge", "--from", "1", "--to", "1"]))
+    check(r.returncode == 0 and r.stdout.strip() == "goatbuilder --yes federate xab --side edge --from 1 --to 1", f"run-line: no --yes after goatbuilder: {r.stdout!r} {r.stderr.strip()}")
+    r = run("run-line", json.dumps(["goatbuilder", "--yes", "federate", "import", "xab", "1", "/tmp/a b.json"]))
+    check(r.returncode == 0 and r.stdout.strip() == "goatbuilder --yes federate import xab 1 '/tmp/a b.json'", f"run-line: --yes doubled or a word unquoted: {r.stdout!r}")
+    r = run("run-line", json.dumps(["sh", "-c", "true"]))
+    check(r.returncode == 2, "run-line: an argv that is not goatbuilder's is run")
+    u0 = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
+    check("shlex.join" not in u0 and u0.count('"$TD_HANDOFF" run-line') >= 3, "twodrivers.sh: runs a hand-off argv without handoff.py run-line")
+    # td_sync_checkout, against a stand-in docker: it fails when any of its steps fails (the
+    # controller's bundle, the copies, the edge's fetch or checkout), and passes when all do.
+    u1 = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
+    m = re.search(r"^td_sync_checkout\(\) \{.*?^\}$", u1, re.S | re.M)
+    check(m is not None, "twodrivers.sh: no td_sync_checkout")
+    if m:
+        with tempfile.TemporaryDirectory() as d:
+            bind = os.path.join(d, "bin"); os.mkdir(bind)
+            write_text(os.path.join(bind, "docker"), "#!/usr/bin/env bash\ncase \"$*\" in\n  *'bundle create'*) exit \"${STUB_BUNDLE_RC:-0}\" ;;\n  *'checkout -q --detach'*) exit \"${STUB_CHECKOUT_RC:-0}\" ;;\nesac\nexit 0\n")
+            os.chmod(os.path.join(bind, "docker"), 0o700)
+            fn = os.path.join(d, "fn.sh"); write_text(fn, m.group(0) + "\n")
+            def sync(**rc):
+                env = dict(os.environ, PATH=bind + os.pathsep + os.environ["PATH"], HP="fe2e-l1", WORK=d, **{k: str(v) for k, v in rc.items()})
+                os.makedirs(os.path.join(d, "xaa"), exist_ok=True)
+                return subprocess.run(["bash", "-c", f". '{fn}' && td_sync_checkout xaa {'c' * 40}"], env=env, capture_output=True, text=True, timeout=30)
+            r = sync()
+            check(r.returncode == 0, f"td_sync_checkout: refused when every step passed: {r.stdout} {r.stderr}")
+            r = sync(STUB_BUNDLE_RC=128)
+            check(r.returncode != 0, "td_sync_checkout: passes when the controller's checkout gave no bundle")
+            r = sync(STUB_CHECKOUT_RC=1)
+            check(r.returncode != 0, "td_sync_checkout: passes when the edge's checkout of the commit failed")
+    # docker cp reaches beneath a tmpfs: systemd mounts one at /tmp inside each host, so a file
+    # docker cp writes or reads there is not the one a process in the host sees.
+    for ln in u1.splitlines():
+        check(not ("docker cp" in ln and re.search(r'-(ops|edrv|edge|core)[^ ]*:/tmp/', ln)), f"twodrivers.sh: docker cp to or from /tmp in a host: {ln.strip()}")
+    # The unit records the end state from these judges, and no step is a fixed failure.
+    u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
+    for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):
+        check(needle in u, f"twodrivers.sh: does not use {needle}")
+    check("is measured once the hand-offs run end to end" not in u, "twodrivers.sh: the killed-and-resumed step is still a fixed failure")
+
+
 catalog_checks()
 backout_edge_check()
 srctree_checks()
@@ -1079,6 +1224,7 @@ refused_changed_nothing_checks()
 rotate_refusal_checks()
 live_images_checks()
 live_clone_gc_checks()
+twodriver_end_state_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")
