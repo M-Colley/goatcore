@@ -432,7 +432,7 @@ class Record(unittest.TestCase):
                 raise OSError("HTTP 500")
             return real_run
 
-        seams = ("fetch_job", "fetch_run", "workflow_at", "other_workflows_at", "on_main", "tree_equal", "symlinks_at")
+        seams = ("fetch_job", "fetch_run", "workflow_at", "other_workflows_at", "on_main", "tree_equal", "links_at")
         old = {s: getattr(g3, s, None) for s in seams}
         g3.fetch_job, g3.fetch_run = fetch_job, fetch_run
         if not real_git:
@@ -440,7 +440,7 @@ class Record(unittest.TestCase):
             g3.other_workflows_at = lambda sha: {} if others is None else others
             g3.on_main = lambda sha: on_main
             g3.tree_equal = lambda sha, paths: tree
-            g3.symlinks_at = lambda rev, paths: (links or {}).get(rev, [])
+            g3.links_at = lambda rev, paths: (links or {}).get(rev, [])
         import os
         from unittest import mock
         try:
@@ -719,9 +719,16 @@ class Record(unittest.TestCase):
         self.assertNotIn("python3 -m pip install pyyaml==6.0.2", g3.PRE_RUNS)
 
     def test_python_the_harness_scripts_run_from_stdin_ignores_the_working_directory(self):
-        lib = HERE.parent.parent / "ops/postgres/spock/tests/lib"
-        bare = [f"{f.name}:{n}" for f in sorted(lib.glob("*.sh"))
-                for n, line in enumerate(f.read_text().splitlines(), 1) if re.search(r"\bpython[0-9.]*\s+-(\s|$)", line)]
+        # Python reading its program from standard input, with any other flags,
+        # runs with -I, in every shell file of the harness and its library.
+        tests = HERE.parent.parent / "ops/postgres/spock/tests"
+        stdin = re.compile(r"\bpython[0-9.]*((?:\s+-[A-Za-z]+)*)\s+-(?:\s|$)")
+        self.assertTrue(stdin.search("python3 -u -") and not stdin.search("python3 -c x"), "the pattern")
+        harness_sh = sorted([*(tests / "partition-harness").rglob("*.sh"), *(tests / "lib").glob("*.sh")])
+        self.assertGreater(len(harness_sh), 10)
+        bare = [f"{f.relative_to(tests)}:{n}" for f in harness_sh
+                for n, line in enumerate(f.read_text().splitlines(), 1)
+                for m in stdin.finditer(line) if "-I" not in m.group(1).split()]
         self.assertEqual(bare, [])
 
     def test_a_symlink_where_the_filter_reads_passes_nothing(self):
@@ -766,7 +773,7 @@ class Record(unittest.TestCase):
         git("init", "-q")
         base = commit("base")
         self.assertEqual(verified_at(base)["1"], [])
-        self.assertEqual(g3.symlinks_at(base, filt), [])
+        self.assertEqual(g3.links_at(base, filt), [])
         scenario = self.root / g3.SCENARIOS / "portal-c1-a.sh"
         for why, make, path in (
             ("a scenario that is a symlink", lambda: (scenario.unlink(),
@@ -778,7 +785,7 @@ class Record(unittest.TestCase):
         ):
             make()
             sha = commit(why)
-            self.assertEqual(g3.symlinks_at(sha, filt), [path], why)
+            self.assertEqual(g3.links_at(sha, filt), [path], why)
             self.assertTrue(held(sha), why)
             git("reset", "-q", "--hard", base)
             git("update-ref", "refs/remotes/origin/main", base)
@@ -790,9 +797,15 @@ class Record(unittest.TestCase):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             os.symlink(target, self.root / path)
             sha = commit(why)
-            self.assertEqual(g3.symlinks_at(sha, filt), [path], why)
+            self.assertEqual(g3.links_at(sha, filt), [path], why)
             git("reset", "-q", "--hard", base)
             git("update-ref", "refs/remotes/origin/main", base)
+        # A gitlink (a submodule's commit) there is refused the same way.
+        git("update-index", "--add", "--cacheinfo", f"160000,{base},ops/postgres/spock/tests/sub")
+        git("commit", "-q", "-m", "a gitlink")
+        sha = git("rev-parse", "HEAD")
+        self.assertEqual(g3.links_at(sha, filt), ["ops/postgres/spock/tests/sub"], "a gitlink")
+        git("reset", "-q", "--hard", base)
         # The attested commit's own symlinks hold it, whatever HEAD holds.
         self.attest(["portal-c1-a"])
         self.assertEqual(self.verified(links={"HEAD": []})[0]["1"], [])

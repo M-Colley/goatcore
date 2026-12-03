@@ -578,7 +578,7 @@ Status: built in code; no goatnet sets the list.
   unchanged since that commit, so a later change to any of them holds the class until a
   new run is attested (the filter holds every path the harness reads while it runs, each
   directory whole, and every `.gitattributes`; no file or directory where it reads may be a
-  symlink, at the attested commit or at HEAD; every Python the harness job runs ignores the
+  symlink or gitlink, at the attested commit or at HEAD; every Python the harness job runs ignores the
   working directory (`-I`) or runs a script by its path; and the check runs on every pull
   request and every push to main); a bump of a
   pinned action makes the record refuse until the script's pin list is edited to match),

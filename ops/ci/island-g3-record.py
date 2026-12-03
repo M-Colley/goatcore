@@ -349,7 +349,7 @@ def attestation_names(a, verify, token, paths=()):
         run = fetch_run(a["run_id"], token)
         text, others = workflow_at(a["head_sha"]), other_workflows_at(a["head_sha"])
         if not text or not on_main(a["head_sha"]) or not tree_equal(a["head_sha"], paths) \
-                or symlinks_at(a["head_sha"], paths):
+                or links_at(a["head_sha"], paths):
             return set()
         steps = read_delay_steps(text)
         doc = yaml.load(text, Loader=StrictLoader)
@@ -453,11 +453,13 @@ def glob_re(pattern):
     return re.compile(out)
 
 
-def symlinks_at(rev, paths):
-    """Every symlink (git mode 120000) at commit `rev` where the filter `paths`
-    reads: a path the filter matches, or a directory a pattern names or lies
-    under (a directory a filter like dir/** names whole is one of these). git compares a symlink by its target's
-    name, so what one points at could change while the tree stays equal."""
+def links_at(rev, paths):
+    """Every symlink or gitlink (git mode 120000, 160000) at commit `rev` where
+    the filter `paths` reads: a path the filter matches, or a directory a
+    pattern names or lies under (a directory a filter like dir/** names whole
+    is one of these). git compares a symlink by its target's name and a
+    gitlink by a commit outside this tree, so what either stands for could
+    change while the tree stays equal."""
     r = git("ls-tree", "-r", "-z", "--full-tree", rev)
     if r.returncode != 0:
         raise OSError(r.stderr)
@@ -471,7 +473,7 @@ def symlinks_at(rev, paths):
         if not entry:
             continue
         meta, path = entry.split("\t", 1)
-        if meta.split()[0] == "120000" and (
+        if meta.split()[0] in ("120000", "160000") and (
                 path in above or any(q.fullmatch(path) for q in pats)):
             found.append(path)
     return found
@@ -513,11 +515,11 @@ def attested_names(verify, token):
     paths = decisive_paths((ROOT / WORKFLOW).read_text()) if verify and entries else []
     if paths:
         try:
-            linked = symlinks_at("HEAD", paths)
+            linked = links_at("HEAD", paths)
         except OSError as e:
             raise Refused(f"the tree at HEAD cannot be listed: {e}")
         if linked:
-            raise Refused(f"{', '.join(linked)} is a symlink where {WORKFLOW}'s filter reads: a delay run "
+            raise Refused(f"{', '.join(linked)} is a symlink or gitlink where {WORKFLOW}'s filter reads: a delay run "
                           f"is attested only for files that are their own content")
     names = set()
     for a in entries:
