@@ -19,3 +19,4 @@ portal-c4-alias-both-sides	design §3.1 class 4 not built: no value_collisions v
 portal-c3-offboard-at-a-edit-at-b	design §3.1 class 3 not built for the portal: portal_registry has no goat_revocations ledger, so the offboard is a hard delete with no ledger kind portal.vendor
 portal-c3-grant-revoke-both-sides	design §3.1 class 3 not built for the portal: portal_registry has no goat_revocations ledger, so the two revocations leave no ledger kind portal.grant rows
 portal-c5-slot-pool-init-once	inventory P36 not built: the portal bakes the slot pool at every site's boot, so a site started while cut off bakes its own copy and heal records insert_exists for every slot
+portal-c5-boot-migration-once	inventory P37 not built: the portal runs normalizeMachineCustodians at every site's boot, so two sites restarted while cut off both rewrite a legacy grant's key and heal logs each rewrite as an exception at the other site
