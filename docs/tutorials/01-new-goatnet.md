@@ -69,8 +69,8 @@ goatbuilder assay zagros --values ops/goatbuilder/fixtures/goatnet-from-scratch/
 `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/01-new-goatnet.txt` line for
 line, apart from the milliseconds. Read it before moving on:
 
-- The phases run in the doctrine's order: 6 the management stack, 11 the router
-  and the observability stack, 13 the service surface, 15 the rescue node.
+- The phases run in the doctrine's order: 5 the management stack, 9 the router
+  and the observability stack, 12 the service surface, 14 the rescue node.
 - Every component is **published** first with a serial number (1 to 5), then
   observed on each machine of its class until that machine's record names it.
 - The last line of `standup` says `declared → verified: 5 components on 4

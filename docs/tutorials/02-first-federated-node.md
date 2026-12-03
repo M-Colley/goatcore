@@ -19,7 +19,7 @@ A goatnet federating with **another** goatnet, owned by someone else, is a
 different act with its own trust model; that is tutorial 3's ground, not this
 one. Here both sites belong to the same goatnet and the same owner.
 
-## The three things that make a joiner different
+## The four things that make a joiner different
 
 1. **It declares itself a joiner.** Its site configuration says
    `goatnet_founder: false` and names the founder it attaches to
@@ -127,7 +127,7 @@ goatbuilder standup <env> --site <joiner-site> --dry-run
 ```
 
 As for the founder, the plan starts with the run's graph, and a real run takes
-`--mode sequential` (the default) or `--mode max-speed`.
+`--mode max-speed` (the default) or `--mode sequential`.
 
 The plan shows the joiner's passes and the founder-side mirror by name. When it
 reads right:
