@@ -47,8 +47,8 @@ at a time. It installs everything below except the first four rows, and every ve
 re-run. Each scenario starts with `reset`, so it begins with new CAs, new keys and a new
 agreement. `--keep` leaves the hosts as the last scenario left them.
 
-- **A host that already holds the private zenoh image** at the pinned digest (loaded with
-  `docker load`) needs no token: `--images-present` logs no host in, and the `images` step
+- **A host that already holds the zenoh image** at the pinned digest (loaded with
+  `docker load`) needs no pull: `--images-present` logs no host in, and the `images` step
   must find the image there at that digest. `images` uses every image a host already holds
   at its digest, and pulls the others.
 - **Ports.** The forwards on the laptop are `18000` and `18101` to `18103` for pasture, and
@@ -79,7 +79,7 @@ This is the drill's checklist. Each row is something the container run gets for 
 | The `wireguard` kernel module | `goat-peering-wg` creates a kernel interface | The runner's module, mounted | In the stock Ubuntu kernel; `prereqs` runs `modprobe wireguard` and refuses without it |
 | Inbound UDP 51820 from the other host's public address | The only inter-host path | One bridge, nothing filtered | A security-group rule on both hosts, below |
 | SSH from the laptop with passwordless sudo | Every verb runs as root | `docker exec` | The `ubuntu` user on the AWS image; SSH admitted from the laptop's /32 |
-| A token that can read `ghcr.io/usareur-af/zenoh-pqc` | The image is private; `live.sh` logs each host in with it over SSH stdin and logs out at the end | The runner is logged in | `--ghcr-token-env NAME`, default `GHCR_READ_TOKEN`; user `--ghcr-user`, default `x-access-token` |
+| Optional: a ghcr.io token | `ghcr.io/usareur-af/zenoh-pqc` is public, so with no token each host pulls it anonymously. With one, `live.sh` logs each host in over SSH stdin and logs out at the end | Anonymous pull | `--ghcr-token-env NAME`, default `GHCR_READ_TOKEN`; user `--ghcr-user`, default `x-access-token` |
 | Outbound to Ubuntu apt, PyPI, Ansible Galaxy, `ghcr.io` and Docker Hub | Packages, `ansible-core` in a venv, collections, both images by digest | Pre-built image | Default egress |
 | Docker, compose v2, `wireguard-tools`, `nftables`, `python3-venv`, git, openssl, curl, jq | The plays and the driver | Pre-built image | `prereqs` installs them from apt |
 | Ansible on the edge host, local connection | The driver runs where the fabric is, and the plays target this host | SSH to `127.0.0.1` | `overlay.py --local`: `ansible_connection=local`; the driver runs as root |

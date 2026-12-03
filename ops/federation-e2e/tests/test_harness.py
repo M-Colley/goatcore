@@ -1049,9 +1049,20 @@ def live_images_checks():
         check(r.returncode == 0 and "docker login" not in out and "logout" not in out, f"live --images-present: a dry run logs a host in or fails: {r.returncode} {out[-600:]}")
         r = subprocess.run(base + ["--images-present", "--record", d], env=dict(env, FED_LIVE_PORT_BASE_PASTURE="38", FED_LIVE_PORT_BASE_MEADOW="48"), capture_output=True, text=True)
         check(r.returncode == 0 and "-L 38000,38101-38103 to pasture; 48000,48101-48103 to meadow" in r.stderr, f"live: the forwards' ports do not move with FED_LIVE_PORT_BASE_*: {r.returncode} {r.stderr[-600:]}")
+    # The zenoh image is public: with no token the hosts pull it anonymously, and a token,
+    # when one is set, still logs each host in.
+    with tempfile.TemporaryDirectory() as d:
+        r = subprocess.run(base + ["--record", d], env=env, capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        check(r.returncode == 0 and "docker login" not in out and "anonymously" in out,
+              f"live: without a token a dry run logs a host in, or fails: {r.returncode} {out[-600:]}")
+        r = subprocess.run(base + ["--record", d], env=dict(env, GHCR_READ_TOKEN="fixture-token"), capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        check(r.returncode == 0 and out.count("docker login ghcr.io") == 2 and "fixture-token" not in out,
+              f"live: with a token a dry run does not log both hosts in: {r.returncode} {out[-600:]}")
     gb = os.path.join(tempfile.gettempdir(), "no-such-binary")
     r = subprocess.run(["bash", os.path.join(ROOT, "live.sh"), "--goat", gb, "--goatbuilder", gb, "--pasture-host", "192.0.2.11", "--meadow-host", "192.0.2.12"], env=env, capture_output=True, text=True)
-    check(r.returncode != 0 and "GHCR_READ_TOKEN" in r.stderr, f"live: without --images-present a missing token is not refused: {r.returncode} {r.stderr}")
+    check(r.returncode != 0 and "GHCR_READ_TOKEN" not in r.stderr, f"live: a missing token is refused, though the image is public: {r.returncode} {r.stderr}")
 
 
 def live_clone_gc_checks():

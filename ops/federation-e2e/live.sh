@@ -27,11 +27,12 @@
 #          [--pasture-key K]  [--meadow-key K]    default: ssh's own choice
 #          [--local-goatbuilder BIN]           runs phase 14 for scenario 1 from this laptop;
 #                                              default `goatbuilder` on PATH, else the script
-#          [--ghcr-token-env NAME]             the variable holding a token that can read
-#                                              ghcr.io/usareur-af/zenoh-pqc; default GHCR_READ_TOKEN
+#          [--ghcr-token-env NAME]             the variable holding a ghcr.io token; default
+#                                              GHCR_READ_TOKEN. Unset or empty: the hosts pull the
+#                                              zenoh image, which is public, anonymously
 #          [--ghcr-user USER]                  default x-access-token
-#          [--images-present]                  each host already holds the private zenoh image at its
-#                                              digest (docker load): no token, no login
+#          [--images-present]                  each host already holds the zenoh image at its
+#                                              digest (docker load): no pull, no login
 #          [--keep]                            leave the hosts as the run left them, logged in
 # Every flag has an environment form: FED_LIVE_PASTURE_HOST, FED_LIVE_MEADOW_KEY, ...
 #
@@ -89,7 +90,6 @@ missing=()
 [ "$DRY" = 1 ] || { [ -f "$GOAT" ] || missing+=("--goat (a Linux x86_64 goat)"); [ -f "$GB" ] || missing+=("--goatbuilder (a Linux x86_64 goatbuilder)"); }
 for t in ssh git curl openssl python3 tar gzip; do command -v "$t" >/dev/null || missing+=("$t on this laptop"); done
 case "$GHCR_TOKEN_ENV" in ''|*[!A-Za-z0-9_]*) missing+=("--ghcr-token-env must name a variable") ;; esac
-[ "$DRY" = 1 ] || [ "$PRESENT" = 1 ] || [ -n "${!GHCR_TOKEN_ENV:-}" ] || missing+=("\$$GHCR_TOKEN_ENV (a token that can read ghcr.io/usareur-af/zenoh-pqc; the image is private)")
 python3 -c 'import yaml' 2>/dev/null || missing+=("python PyYAML on this laptop (pip install pyyaml): the SPIRE pin is read from ops/pins/fleet-pins.yaml")
 [ "$DRY" = 1 ] || python3 -c 'import jsonschema' 2>/dev/null || missing+=("python jsonschema on this laptop (pip install jsonschema): the run record is validated")
 [ "${#missing[@]}" = 0 ] || die "missing: ${missing[*]}"
@@ -196,18 +196,22 @@ for s in pasture meadow; do
   else hput "$s" /usr/local/bin/goat 0755 < "$GOAT"; hput "$s" /usr/local/bin/goatbuilder 0755 < "$GB"; fi
   if [ "$DRY" = 1 ]; then echo "DRY  [$s] write /opt/fed-live/ops.tar.gz" >&2; else hput "$s" /opt/fed-live/ops.tar.gz 0644 < "$TARBALL"; fi
   rec "$s-prereqs" --expect-in "prereqs ok" -- "$BIN/on-$s" "sudo env FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh prereqs"
-  # The zenoh image is private. The token goes from this shell's variable, through
-  # printf (a builtin, so never an argument to a process), down SSH's stdin to
-  # `docker login --password-stdin`. Nothing on this laptop holds it in a file.
+  # The zenoh image is public: with no token the host pulls it anonymously. A token, when
+  # set, goes from this shell's variable, through printf (a builtin, so never an argument
+  # to a process), down SSH's stdin to `docker login --password-stdin`. Nothing on this
+  # laptop holds it in a file.
   if [ "$PRESENT" = 1 ]; then
     # The host holds the image at its digest already: no login, and `images` must find it there.
     PRESENT_IN=(--expect-in "present: $ZENOH_IMAGE")
+  elif [ -z "${!GHCR_TOKEN_ENV:-}" ]; then
+    say "[$s] \$$GHCR_TOKEN_ENV is not set: the host pulls the public zenoh image anonymously"
   elif [ "$DRY" = 1 ]; then
     echo "DRY  [$s] docker login ghcr.io -u $GHCR_USER --password-stdin, the token from \$$GHCR_TOKEN_ENV over SSH stdin" >&2
+    LOGGED_IN+=("$s")
   else
     printf '%s' "${!GHCR_TOKEN_ENV}" | "$BIN/on-$s" "sudo bash /opt/fed-live/live-host.sh login $GHCR_USER" || die "docker login on $s failed"
+    LOGGED_IN+=("$s")
   fi
-  [ "$PRESENT" = 1 ] || LOGGED_IN+=("$s")
   rec "$s-images" --expect-in "images ok" ${PRESENT_IN[@]+"${PRESENT_IN[@]}"} -- "$BIN/on-$s" "sudo env FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh images"
 done
 
