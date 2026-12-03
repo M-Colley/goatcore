@@ -264,10 +264,15 @@ func (s *OperatorKeyStore) RevocationLedgerError() error {
 // handle's directory key when that has a new value), and *shadowed becomes
 // the sticky shadowed set. A tombstone read failure is returned and nothing
 // is changed, so the caller keeps the last good set.
-func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]string) error {
+//
+// The returned announce tells the notice about newly shadowed and newly
+// env-revoked handles. The caller runs it after it has swapped next in and
+// released s.mu, so a notice never reaches a reader before the revocation it
+// reports is in force.
+func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]string) (announce func(), err error) {
 	onDisk, err := readRevokedHandles(s.dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var dirKeys map[string]string
 	loadDirKeys := func() error {
@@ -337,7 +342,7 @@ func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]s
 			continue
 		}
 		if err := loadDirKeys(); err != nil {
-			return err
+			return nil, err
 		}
 		delete(next, h)
 		if k, ok := dirKeys[h]; ok && k != envKey {
@@ -381,10 +386,11 @@ func (s *OperatorKeyStore) applyTombstones(next map[string]string, shadowed *[]s
 	s.mu.Unlock()
 
 	*shadowed = sticky
+	announce = func() {}
 	if notice != nil && (len(newShadowed) > 0 || len(newRevoked) > 0) {
-		notice(newShadowed, newRevoked)
+		announce = func() { notice(newShadowed, newRevoked) }
 	}
-	return nil
+	return announce, nil
 }
 
 func cloneSet(in map[string]struct{}) map[string]struct{} {

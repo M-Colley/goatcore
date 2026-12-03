@@ -215,20 +215,22 @@ func (s *OperatorKeyStore) Reload() (changed bool, err error) {
 		s.mu.Unlock()
 		return false, err
 	}
-	if terr := s.applyTombstones(next, &shadowed); terr != nil {
+	announce, terr := s.applyTombstones(next, &shadowed)
+	if terr != nil {
 		s.mu.Lock()
 		s.lastErr = terr
 		s.mu.Unlock()
 		return false, terr
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	changed = !sameKeys(s.merged, next)
 	s.merged = next
 	s.shadowed = shadowed
 	s.noteRefusedLocked(refused)
 	s.lastErr = nil
 	s.loadedAt = time.Now()
+	s.mu.Unlock()
+	announce()
 	return changed, nil
 }
 
@@ -282,7 +284,8 @@ func (s *OperatorKeyStore) Watch(ctx context.Context, interval time.Duration, on
 				}
 				continue
 			}
-			if terr := s.applyTombstones(next, &shadowed); terr != nil {
+			announce, terr := s.applyTombstones(next, &shadowed)
+			if terr != nil {
 				s.mu.Lock()
 				s.lastErr = terr
 				s.mu.Unlock()
@@ -299,6 +302,7 @@ func (s *OperatorKeyStore) Watch(ctx context.Context, interval time.Duration, on
 			s.lastErr = nil
 			s.loadedAt = time.Now()
 			s.mu.Unlock()
+			announce()
 			if (len(added) > 0 || len(removed) > 0) && onChange != nil {
 				onChange(added, removed)
 			}
