@@ -5,6 +5,7 @@
 #
 #   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|vendor-gateway|goat-processors|federation-boundary|overlay|network-tap|first-bite]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
+#   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump --node-address USER@ADDRESS
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
@@ -141,6 +142,28 @@
 # stored token, printing only how many files hold it, which must be none. The rest is
 # as --phase-11-stand-in.
 #
+# --node-address USER@ADDRESS (with --then network-tap or network-jump, gate rows J22 and
+# J16 on hardware): the --then machine is the real machine at ADDRESS, reached from this
+# machine over SSH as USER, which has sudo there; no VM is made for it. There is no
+# default: the run reaches only the machine named. It joins the lab's segment at the
+# address its VM would have (10.88.0.9 for a tap, 10.88.0.6 for a jump box) through
+# ops/e2e/vm/node-link.py: on this machine the segment end, a process with no root and
+# no bridge, carries the segment's frames to the machine and back as UDP datagrams on
+# FOUNDER_NODE_LINK_PORT (default the segment port + 200); on the machine the unit
+# goat-lab-link runs the tap end, a tap device lan0, at every boot. The laptop's key is
+# added to USER's authorized keys there, and the machine is declared as USER, with the
+# small-computer family when its board is a Raspberry Pi and host-class otherwise; its
+# disk is declared as it is. LAB ONLY: the frames cross the network between the two
+# unencrypted. A real tap's declaration takes its ports from FOUNDER_TAP_PORTS (one or
+# two names, two inline), its mode from FOUNDER_TAP_MODE (listen, the default, or
+# inline) and a watchdog module from FOUNDER_TAP_WATCHDOG_MODULE (none by default); its
+# row checks on QEMU's far ends are not run: on hardware the link is fed and counted by
+# gate row J22's bench session (ops/e2e/bench/tap-run.sh), on the machine as the run left
+# it, so such a run is a --keep run. Without --keep, the run's end takes goat-lab-link,
+# its files and the laptop's key off the machine again. FOUNDER_NODE_KNOWN_HOSTS names the
+# known-hosts file that holds the machine's host key (default: SSH's own); the host key
+# is never accepted unseen.
+#
 # FOUNDER_HOOK names a command to run on this machine after the VMs are up and before
 # the standup, for an experiment; the record names it. A run with one is not a run of
 # the checkout as it is.
@@ -158,7 +181,7 @@
 # not; 2: usage or environment.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""
+WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""; REAL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
@@ -171,11 +194,12 @@ while [ $# -gt 0 ]; do
     --then) THEN="${2:-}"; shift 2 ;;
     --class) CLASS="${2:-}"; shift 2 ;;
     --node-image) NODE_IMAGE="${2:-}"; shift 2 ;;
+    --node-address) REAL="${2:-}"; shift 2 ;;
     --avenue) AVENUE="${2:-}"; shift 2 ;;
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,158p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,180p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -295,6 +319,33 @@ case "$THEN" in
     HOSTS="2 3 $BT_N" ;;
   *) die "--then takes obs, breakglass, network-jump, simple-boundary, vendor-gateway, goat-processors, federation-boundary, overlay, network-tap or first-bite" ;;
 esac
+# --node-address: the --then machine is the real machine named, not a VM (gate rows J22
+# and J16 on hardware). Its user is the one the laptop reaches it as.
+TP_USER=ubuntu; NJ_USER=ubuntu; REAL_USER=""; REAL_ADDR=""; REAL_N=""
+TAP_MODE="${FOUNDER_TAP_MODE:-listen}"; TAP_PORTS="${FOUNDER_TAP_PORTS:-}"; TAP_WATCHDOG="${FOUNDER_TAP_WATCHDOG_MODULE:-}"
+LINK_PORT="${FOUNDER_NODE_LINK_PORT:-$((SEG + 200))}"
+if [ -n "$REAL" ]; then
+  REAL_USER="${REAL%%@*}"; REAL_ADDR="${REAL#*@}"
+  { [ "$REAL_USER@$REAL_ADDR" = "$REAL" ] && printf '%s' "$REAL_USER" | grep -Eqx '[a-z_][a-z0-9_-]{0,31}' \
+    && printf '%s' "$REAL_ADDR" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}'; } \
+    || die "--node-address is <user>@<IPv4 address> of the real machine, not $REAL"
+  case "$THEN" in
+    network-tap) REAL_N=$TP_N; TP_USER=$REAL_USER ;;
+    network-jump) REAL_N=$NJ_N; NJ_USER=$REAL_USER ;;
+    *) die "--node-address takes the machine of --then network-tap or network-jump: the real machine joins in place of its VM" ;;
+  esac
+  printf '%s' "$LINK_PORT" | grep -Eqx '[0-9]{4,5}' || die "FOUNDER_NODE_LINK_PORT is a UDP port: $LINK_PORT"
+  if [ "$THEN" = network-tap ]; then
+    printf '%s' "$TAP_PORTS" | grep -Eqx '[a-z][a-z0-9]{0,14}( [a-z][a-z0-9]{0,14})?' \
+      || die "--node-address with --then network-tap needs FOUNDER_TAP_PORTS: the real tap's one or two port names, such as \"eth1 eth2\""
+    case "$TAP_MODE" in
+      listen) ;;
+      inline) [ "${TAP_PORTS#* }" != "$TAP_PORTS" ] || die "FOUNDER_TAP_MODE inline needs two ports in FOUNDER_TAP_PORTS: the link crosses the tap" ;;
+      *) die "FOUNDER_TAP_MODE is listen or inline" ;;
+    esac
+    [ -z "$TAP_WATCHDOG" ] || printf '%s' "$TAP_WATCHDOG" | grep -Eqx '[a-z0-9_]{1,32}' || die "FOUNDER_TAP_WATCHDOG_MODULE is a kernel module name"
+  fi
+fi
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
 export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
 # shellcheck source=ops/e2e/vm/vm.sh
@@ -327,7 +378,9 @@ finish() {
     for f in "$RECORD"/*; do [ ! -f "$f" ] || sed -i "s/$(cat "$WORK/deadman-token")/<token-masked>/g" "$f"; done
   fi
   if [ "$KEEP" = 1 ]; then echo "kept: ssh -i $WORK/laptop-key -p $PORT lab@127.0.0.1 (pids ${PIDS[*]:-none})"
+    [ -z "$REAL" ] || echo "kept: $REAL keeps goat-lab-link (10.88.0.$REAL_N on the segment) and the laptop's key"
   else
+    [ -z "$REAL" ] || real_node_unlink || echo "founder: goat-lab-link or the laptop's key could not be taken off $REAL" >&2
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
     for p in "${PIDS[@]}"; do wait "$p" 2>/dev/null || true; done
     # The disks hold the goatnet's secrets store, its admin token among them, and the
@@ -361,6 +414,34 @@ boot() { # boot <name> <disk> <n> <memory> <cpus> <the way out, or nothing> [mor
     > "$R/$1.qemu" 2>&1 &
   PIDS+=("$!")
 }
+# The real machine (--node-address), reached from this machine; its host key is never
+# accepted unseen.
+on_real() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes ${FOUNDER_NODE_KNOWN_HOSTS:+-o "UserKnownHostsFile=$FOUNDER_NODE_KNOWN_HOSTS"} "$REAL" "$@"; }
+# host_user <n>: the user the laptop reaches machine 10.88.0.<n> as.
+host_user() { if [ -n "$REAL" ] && [ "$1" = "$REAL_N" ]; then echo "$REAL_USER"; else echo ubuntu; fi; }
+# real_node_link: the real machine on the lab's segment at 10.88.0.<REAL_N> (node-link.py):
+# the segment end here, the tap end there as the unit goat-lab-link, the laptop's key in
+# its user's authorized keys, and its board read for its family.
+real_node_link() {
+  local here
+  here="$(ip -4 route get "$REAL_ADDR" | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+  [ -n "$here" ] || { echo "founder: no route from this machine to $REAL_ADDR" >&2; return 1; }
+  python3 "$HERE/node-link.py" segment --group "230.0.0.1:$SEG" --node "$REAL_ADDR:$LINK_PORT" --listen "$here:$LINK_PORT" > "$RECORD/node-link-segment.log" 2>&1 &
+  PIDS+=("$!")
+  on_real 'sudo install -d -m 755 /usr/local/lib/goat-lab-link && sudo tee /usr/local/lib/goat-lab-link/node-link.py >/dev/null' < "$HERE/node-link.py" || return 1
+  python3 "$HERE/node-link.py" unit --script /usr/local/lib/goat-lab-link/node-link.py --dev lan0 --mac "$(mac "$REAL_N" 2)" \
+    --address "10.88.0.$REAL_N/24" --peer "$here:$LINK_PORT" --port "$LINK_PORT" | on_real 'sudo tee /etc/systemd/system/goat-lab-link.service >/dev/null' || return 1
+  on_real 'k=$(cat); mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { grep -qxF "$k" ~/.ssh/authorized_keys || printf "%s\n" "$k" >> ~/.ssh/authorized_keys; }' < "$WORK/laptop-admin.pub" || return 1
+  on_real 'sudo systemctl daemon-reload && sudo systemctl enable -q goat-lab-link && sudo systemctl restart goat-lab-link' || return 1
+  on_real 'printf "board: %s\n" "$(tr -d "\0" < /proc/device-tree/model 2>/dev/null || echo unknown)"; printf "arch: %s\n" "$(uname -m)"; printf "root: %s\n" "$(findmnt -no SOURCE /)"' > "$RECORD/real-node.txt" || return 1
+  if grep -q '^board: Raspberry Pi' "$RECORD/real-node.txt"; then REAL_FAMILY=small-computer; else REAL_FAMILY=host-class; fi
+}
+# real_node_unlink: the run's end without --keep: goat-lab-link, its files and the
+# laptop's key off the real machine.
+real_node_unlink() {
+  on_real 'sudo systemctl disable -q --now goat-lab-link; sudo rm -f /etc/systemd/system/goat-lab-link.service; sudo rm -rf /usr/local/lib/goat-lab-link /etc/systemd/system/goat-lab-link.service.d; sudo systemctl daemon-reload; k=$(cat); grep -vxF "$k" ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.goat-lab || true; cat ~/.ssh/authorized_keys.goat-lab > ~/.ssh/authorized_keys; rm -f ~/.ssh/authorized_keys.goat-lab' < "$WORK/laptop-admin.pub"
+}
+REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
@@ -370,14 +451,14 @@ if [ -n "$WIRE_PORTS" ]; then
   xorriso -as mkisofs -quiet -output "$R/box-seed.iso" -volid cidata -joliet -rock "$R/seed-box/user-data" "$R/seed-box/meta-data" "$R/seed-box/network-config" 2>/dev/null
 fi
 if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
-if [ "$THEN" = network-jump ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/nj.qcow2" 30G; seed nj ubuntu "$NJ_N"; fi
+if [ "$THEN" = network-jump ] && [ -z "$REAL" ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/nj.qcow2" 30G; seed nj ubuntu "$NJ_N"; fi
 if [ "$THEN" = simple-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/sb.qcow2" 30G; seed sb ubuntu "$SB_N"; fi
 if [ "$THEN" = vendor-gateway ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/vg.qcow2" 30G; seed vg ubuntu "$VG_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
 if [ "$THEN" = federation-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/fb.qcow2" 30G; seed "$FB" ubuntu "$FB_N"; fi
 if [ "$THEN" = overlay ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/ov.qcow2" 30G; seed ov ubuntu "$OBS_N"; fi
 TP_NET=()
-if [ "$THEN" = network-tap ]; then
+if [ "$THEN" = network-tap ] && [ -z "$REAL" ]; then
   # Its two wired links come up with no address, are not waited for at boot, and are named
   # tap0 and tap1 by their MAC (vm.sh's vm_mac 1 and 2, its tap interfaces' own).
   qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/tp.qcow2" 30G; seed tp ubuntu "$TP_N"
@@ -416,20 +497,25 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != goat-processors ] || boot gp "$R/gp.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != overlay ] || boot ov "$R/ov.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
-[ "$THEN" != network-jump ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
+[ "$THEN" != network-jump ] || [ -n "$REAL" ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 [ "$THEN" != simple-boundary ] || boot sb "$R/sb.qcow2" "$SB_N" "$SB_MEM" 2 ""
 [ "$THEN" != vendor-gateway ] || boot vg "$R/vg.qcow2" "$VG_N" "$VG_MEM" 2 ""
 [ "$THEN" != federation-boundary ] || boot "$FB" "$R/fb.qcow2" "$FB_N" "$FB_MEM" 2 ""
-[ "$THEN" != network-tap ] || boot tp "$R/tp.qcow2" "$TP_N" "$TP_MEM" 2 "" "${TP_NET[@]}"
+[ "$THEN" != network-tap ] || [ -n "$REAL" ] || boot tp "$R/tp.qcow2" "$TP_N" "$TP_MEM" 2 "" "${TP_NET[@]}"
 [ "$THEN" != first-bite ] || boot "$BT" "$R/bt.qcow2" "$BT_N" "$BT_MEM" 2 "" "${BT_NET[@]}"
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
+if [ -n "$REAL" ]; then
+  real_node_link || die "the real machine $REAL on the lab's segment (node-link.py; its log: $RECORD/node-link-segment.log)"
+  TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY
+fi
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
 # a Go program: names outside resolve the way out.
 on_laptop 'out=$(ip -o -4 addr | awk "/10.0.2.15/{print \$2}"); lan=$(ip -o -4 addr | awk "/10.88.0.1\//{print \$2}"); sudo resolvectl dns "$lan" ""; sudo resolvectl dns "$out" 10.0.2.3; sudo sysctl -qw net.ipv4.ip_forward=1; sudo iptables -t nat -A POSTROUTING -s 10.88.0.0/24 -o "$out" -j MASQUERADE; sudo iptables -P FORWARD ACCEPT'
-for h in $HOSTS; do wait_for on_laptop "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o BatchMode=yes ubuntu@10.88.0.$h 'cloud-init status --wait >/dev/null 2>&1; true'"; done
+for h in $HOSTS; do wait_for on_laptop "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o BatchMode=yes $(host_user "$h")@10.88.0.$h 'cloud-init status --wait >/dev/null 2>&1; true'"; done
 
 STEPS="$RECORD/steps.jsonl"; : > "$STEPS"; FAILS=0; STOPPED=""; NOT_RUN=(); STAND_INS=(); DECLS=()
+[ -z "$REAL" ] || STAND_INS+=("the real machine's link to the lab's LAN segment: ops/e2e/vm/node-link.py carries the segment's frames between this machine (the segment end, port $LINK_PORT) and $REAL_ADDR, where the unit goat-lab-link makes lan0 at 10.88.0.$REAL_N; the machine is otherwise as it was, $(tr '\n' ';' < "$RECORD/real-node.txt")")
 # step <name> <command on the laptop>
 step() {
   local rc=0 t0; t0=$(date +%s)
@@ -479,10 +565,22 @@ gp_fabric_read() {
   grep -m1 -F "\"$key/status\"" "$R/gp-fabric-read.txt" || { echo "no sample under $key read through the router at $NODE_ADDR"; return 1; }
   echo "read through $NODE_ADDR's router: $(grep -o "\"$key/[a-z]*\"" "$R/gp-fabric-read.txt" | LC_ALL=C sort | uniq -c | tr -s ' \n' ' ')"
 }
+# tap_decl: the network tap's host_vars. The VM's: listen from a bypass relay on its two
+# QEMU links, with QEMU's watchdog. A real tap's (--node-address): its ports, mode and
+# watchdog module from FOUNDER_TAP_PORTS, FOUNDER_TAP_MODE and FOUNDER_TAP_WATCHDOG_MODULE.
+# Management is lan0 either way: the VM's LAN, or goat-lab-link's tap on the real machine.
+tap_decl() {
+  local mode=listen ports="tap0, tap1" wd=i6300esb
+  [ -z "$REAL" ] || { mode="$TAP_MODE"; ports="$(printf '%s' "$TAP_PORTS" | sed 's/ /, /')"; wd="$TAP_WATCHDOG"; }
+  printf 'tap:\n  mode: %s\n' "$mode"
+  [ "$mode" != listen ] || printf '  source: bypass-relay\n'
+  printf '  ports: [%s]\n  management: lan0\ngoatrope_record:\n  ports: [%s]\n  filter: ""\n  file_mb: 5\n  files: 4\n' "$ports" "$ports"
+  [ -z "$wd" ] || printf 'tap_watchdog_module: %s\n' "$wd"
+}
 # The network tap's checks (gate J21): on the tap, over the laptop; the far ends of its
 # links are on this machine.
 TP_FEED=(python3 "$HERE/tap-farend.py" "$TP_FAREND" feed)
-tp_on() { on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$TP_ADDR 'sudo sh -eu'"; }
+tp_on() { on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR 'sudo sh -eu'"; }
 # tp_expect <file> <text>...: the file holds each text.
 tp_expect() {
   local f="$1" w; shift
@@ -523,7 +621,7 @@ tp_recorded() {
   local run feed="$1"; shift
   run="$(sed -n 's/^run \([0-9a-f]\{16\}\):.*/\1/p' "$RECORD/$feed.log")"
   [ -n "$run" ] || { echo "no run id in $feed's log"; return 1; }
-  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$TP_ADDR 'sudo systemctl kill -s USR2 goatrope-record@tap0 goatrope-record@tap1 && sleep 2 && sudo python3 - $run tap0 tap1'" < "$HERE/tap-count.py" > "$R/$feed-count.txt" || return 1
+  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR 'sudo systemctl kill -s USR2 goatrope-record@tap0 goatrope-record@tap1 && sleep 2 && sudo python3 - $run tap0 tap1'" < "$HERE/tap-count.py" > "$R/$feed-count.txt" || return 1
   tp_expect "$R/$feed-count.txt" "$@"
 }
 # The tap stops: every recorder stopped and both ports down; the link is the far ends'.
@@ -887,6 +985,12 @@ EOF
   # on the box. The goatnet's root is not put in any system store: the NetBird client
   # gets it from mesh-enroll-host.yml, for that client alone.
   for h in $HOSTS; do
+    if [ -n "$REAL" ] && [ "$h" = "$REAL_N" ]; then
+      # lan0 is goat-lab-link's tap, not netplan's: resolved takes its names directly, and
+      # again each time the unit starts.
+      on_real "sudo mkdir -p /etc/systemd/system/goat-lab-link.service.d && printf '[Service]\nExecStartPost=/bin/sh -c \"sleep 2; resolvectl dns lan0 10.88.0.2; resolvectl domain lan0 ~$zone\"\n' | sudo tee /etc/systemd/system/goat-lab-link.service.d/dns.conf >/dev/null && sudo systemctl daemon-reload && sudo resolvectl dns lan0 10.88.0.2 && sudo resolvectl domain lan0 '~$zone'"
+      continue
+    fi
     on_laptop "ssh ubuntu@10.88.0.$h 'sudo mkdir -p /etc/systemd/network/10-netplan-lan.network.d && printf \"[Network]\nDNS=10.88.0.2\nDomains=~$zone\n\" | sudo tee /etc/systemd/network/10-netplan-lan.network.d/dns.conf >/dev/null && sudo networkctl reload'"
   done
   # The operator machine joins the goatnet's mesh as the founder's admin peer, which is
@@ -1054,13 +1158,13 @@ EOF
     case "$GS_REF:$GS_IMAGE" in [0-9a-f]*:*@sha256:*) ;; *) STOPPED="the pins of types/network-jump.sh (got '$GS_REF', '$GS_IMAGE')" ;; esac
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, network-jump: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, network-jump: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the network-jump class at $NET"
     [ -n "$STOPPED" ] || on_laptop "set -e; d=\$(mktemp -d); git init -q \$d; git -C \$d fetch -q --depth 1 https://github.com/usareur-af/goatstuff $GS_REF; git -C \$d -c advice.detachedHead=false checkout -q FETCH_HEAD; [ \"\$(git -C \$d rev-parse HEAD)\" = $GS_REF ]; cp \$d/ops/ansible/herd-connector-deploy.yml ~/goatcore/ops/ansible/; cp -R \$d/ops/ansible/roles/herd-connector ~/goatcore/ops/ansible/roles/; rm -rf \$d" || STOPPED="goatstuff's herd-connector play at $GS_REF"
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=ubuntu\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_image: \"$GS_IMAGE\"\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
-    DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION), the host-class family and the connector's values")
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=$NJ_USER\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nplatform_family: $NJ_FAMILY\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_image: \"$GS_IMAGE\"\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
+    DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION), the $NJ_FAMILY family and the connector's values")
     STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, which has no public build (ADR 1280 decision 5), so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
-    [ -n "$STOPPED" ] || lab_disk_unencrypted "$NJG" || STOPPED="declaring $NJG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$NJG" || STOPPED="declaring $NJG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 13 ]; then
-        on_laptop "ssh -o BatchMode=yes ubuntu@$NJ_ADDR 'sudo sh -eu'" <<'SPIFFE' || { STOPPED="the SPIFFE stand-in on $NJ"; break; }
+        on_laptop "ssh -o BatchMode=yes $NJ_USER@$NJ_ADDR 'sudo sh -eu'" <<'SPIFFE' || { STOPPED="the SPIFFE stand-in on $NJ"; break; }
 mkdir -p /run/spiffe
 for f in cert.pem key.pem spire-bundle.pem; do [ -e "/run/spiffe/$f" ] || printf 'stand-in, not a certificate\n' > "/run/spiffe/$f"; done
 chmod 600 /run/spiffe/key.pem
@@ -1423,45 +1527,45 @@ PY
     [ -n "$STOPPED" ] || class_acl TAP "A network tap (section 3.8, ADR 1275 2b): records a link; reached by the administrator on SSH only." || STOPPED="the TAP class in the goatlite's ACL"
     [ -n "$STOPPED" ] || step tp-acl "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the TAP class"
     DECLS+=("the TAP class in the goatlite's ACL: the group in its taxonomy (ops/ansible/netbird_acl_taxonomy.yml) and the rule PLATFORM-ADMIN to TAP on tcp 22, one way, in its rule intents, regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$TPG]\n$TP ansible_host=$TP_ADDR ansible_user=ubuntu\n' >> inventory/mgmt-hosts.ini && mkdir -p group_vars/$TPG host_vars && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$TPG/vars.yml && cat > host_vars/$TP.yml" <<EOF || STOPPED="declaring the network tap"
-tap:
-  mode: listen
-  source: bypass-relay
-  ports: [tap0, tap1]
-  management: lan0
-goatrope_record:
-  ports: [tap0, tap1]
-  filter: ""
-  file_mb: 5
-  files: 4
-tap_watchdog_module: i6300esb
-EOF
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$TPG]\n$TP ansible_host=$TP_ADDR ansible_user=$TP_USER\n' >> inventory/mgmt-hosts.ini && mkdir -p group_vars/$TPG host_vars && printf 'site_id: $NET\nplatform_family: $TP_FAMILY\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$TPG/vars.yml && cat > host_vars/$TP.yml" < <(tap_decl) || STOPPED="declaring the network tap"
+    if [ -n "$REAL" ]; then
+      DECLS+=("the network tap $TP, the real machine $REAL_ADDR: the network-tap class at $NET in goatbuilder.yaml, its line under [$TPG] in inventory/mgmt-hosts.ini as $TP_USER, group_vars/$TPG with its site (site_id), the $TP_FAMILY family and the NetBird client the run pins ($NB_VERSION), and host_vars/$TP.yml: $TAP_MODE on $TAP_PORTS, management on lan0, every port recorded in a ring of 4 files of 5 MB$([ -z "$TAP_WATCHDOG" ] || echo ", and its watchdog's module $TAP_WATCHDOG")")
+    else
     DECLS+=("the network tap $TP: the network-tap class at $NET in goatbuilder.yaml, its line under [$TPG] in inventory/mgmt-hosts.ini, group_vars/$TPG with its site (site_id), the host-class family (an amd64 VM) and the NetBird client the run pins ($NB_VERSION), and host_vars/$TP.yml: listen from a bypass relay on tap0 and tap1, management on lan0, both ports recorded in a ring of 4 files of 5 MB, and its watchdog's module i6300esb")
     STAND_INS+=("the network tap's monitored link: two QEMU hubs, tap0 and tap1, each with two far ends that are UDP endpoints on the run's host (ops/e2e/vm/tap-farend.py sends and counts a known feed of 500 frames); its watchdog is QEMU's i6300esb, and its root is the cloud image's, not encrypted")
+    fi
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '    opt_in: \[goatrope\]' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/a\    opt_in: [goatrope]' ops/pins/lite-pins.yaml; } && grep -qx '    opt_in: \[goatrope\]' ops/pins/lite-pins.yaml" || STOPPED="listing goatrope for $NET"
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '      - $TPG' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $TPG/}}' ops/pins/lite-pins.yaml; } && grep -qx '      - $TPG' ops/pins/lite-pins.yaml" || STOPPED="making $TPG a member of $NET"
     [ -n "$STOPPED" ] || sign_intent_script tp-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step tp-pins "goatbuilder -v --offline pins --yes && python3 ~/tp-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^goatrope_release: ops/ansible/group_vars/$TPG/pins.yml" || STOPPED="the pins and the signed intent with $TPG"
     DECLS+=("goatrope, the public pins' opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the tap's group $TPG a member of $NET, its pins.yml (goatrope_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
-    [ -n "$STOPPED" ] || lab_disk_unencrypted "$TPG" || STOPPED="declaring $TPG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$TPG" || STOPPED="declaring $TPG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "tp-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $TP --class network-tap --address $TP_ADDR --from $n --to $n" || { STOPPED="join-node --class network-tap phase $n"; break; }
     done
-    # The lab VM's root is the cloud image's, not encrypted, so doctor --live fails the tap's
-    # root row (as types/network-tap.sh expects); the step passes when every row doctor
-    # refuses is about that root, and the tap's own rows hold.
-    [ -n "$STOPPED" ] || step tp-doctor-target "goatbuilder -v --offline doctor --target network-tap --site $NET --node $TP --all --live > /tmp/tp-doctor.txt 2>&1; cat /tmp/tp-doctor.txt; grep -q \"listen from a bypass-relay, fail-open\" /tmp/tp-doctor.txt && grep -q \"tap0, tap1 in no bridge, and every frame they would send is dropped\" /tmp/tp-doctor.txt && grep -q \"a hardware watchdog restarts a hung machine\" /tmp/tp-doctor.txt && grep -q \"^FAIL  *tap $TP root\" /tmp/tp-doctor.txt && ! grep \"^FAIL\" /tmp/tp-doctor.txt | grep -v -E \"^FAIL +(tap $TP root|encryption +UNKNOWN)\"" || STOPPED="doctor --target network-tap"
-    [ -n "$STOPPED" ] || NOT_RUN+=("doctor --target network-tap's root row: the lab VM's root is the cloud image's, not encrypted, so that row fails and is the one doctor refuses; a builder-made board is the check")
-    [ -n "$STOPPED" ] || host_step tp-machine tp_machine || STOPPED="what phase 13 put on the tap"
-    [ -n "$STOPPED" ] || host_step tp-goatrope-check tp_goatrope_check || STOPPED="goatrope check on the tap"
-    [ -n "$STOPPED" ] || host_step tp-sends-nothing tp_silent || STOPPED="the listening tap sends nothing"
-    [ -n "$STOPPED" ] || host_step tp-feed-1 "${TP_FEED[@]}" --from 1a --to 1b || STOPPED="the feed on tap0's link"
-    [ -n "$STOPPED" ] || host_step tp-feed-2 "${TP_FEED[@]}" --from 2a --to 2b || STOPPED="the feed on tap1's link"
-    [ -n "$STOPPED" ] || host_step tp-feed-not-across "${TP_FEED[@]}" --from 1a --to 2a --expect 0 || STOPPED="nothing crosses from tap0's link to tap1's"
-    [ -n "$STOPPED" ] || host_step tp-recorded-1 tp_recorded tp-feed-1 "port tap0: 500 frames" "port tap1: 0 frames" || STOPPED="the recording of tap0's feed"
-    [ -n "$STOPPED" ] || host_step tp-recorded-2 tp_recorded tp-feed-2 "port tap1: 500 frames" "port tap0: 0 frames" || STOPPED="the recording of tap1's feed"
-    [ -n "$STOPPED" ] || host_step tp-stopped tp_stop || STOPPED="stopping the tap"
-    [ -n "$STOPPED" ] || host_step tp-feed-tap-stopped "${TP_FEED[@]}" --from 1a --to 1b || STOPPED="the feed on tap0's link with the tap stopped"
+    if [ -z "$REAL" ]; then
+      # The lab VM's root is the cloud image's, not encrypted, so doctor --live fails the tap's
+      # root row (as types/network-tap.sh expects); the step passes when every row doctor
+      # refuses is about that root, and the tap's own rows hold.
+      [ -n "$STOPPED" ] || step tp-doctor-target "goatbuilder -v --offline doctor --target network-tap --site $NET --node $TP --all --live > /tmp/tp-doctor.txt 2>&1; cat /tmp/tp-doctor.txt; grep -q \"listen from a bypass-relay, fail-open\" /tmp/tp-doctor.txt && grep -q \"tap0, tap1 in no bridge, and every frame they would send is dropped\" /tmp/tp-doctor.txt && grep -q \"a hardware watchdog restarts a hung machine\" /tmp/tp-doctor.txt && grep -q \"^FAIL  *tap $TP root\" /tmp/tp-doctor.txt && ! grep \"^FAIL\" /tmp/tp-doctor.txt | grep -v -E \"^FAIL +(tap $TP root|encryption +UNKNOWN)\"" || STOPPED="doctor --target network-tap"
+      [ -n "$STOPPED" ] || NOT_RUN+=("doctor --target network-tap's root row: the lab VM's root is the cloud image's, not encrypted, so that row fails and is the one doctor refuses; a builder-made board is the check")
+      [ -n "$STOPPED" ] || host_step tp-machine tp_machine || STOPPED="what phase 13 put on the tap"
+      [ -n "$STOPPED" ] || host_step tp-goatrope-check tp_goatrope_check || STOPPED="goatrope check on the tap"
+      [ -n "$STOPPED" ] || host_step tp-sends-nothing tp_silent || STOPPED="the listening tap sends nothing"
+      [ -n "$STOPPED" ] || host_step tp-feed-1 "${TP_FEED[@]}" --from 1a --to 1b || STOPPED="the feed on tap0's link"
+      [ -n "$STOPPED" ] || host_step tp-feed-2 "${TP_FEED[@]}" --from 2a --to 2b || STOPPED="the feed on tap1's link"
+      [ -n "$STOPPED" ] || host_step tp-feed-not-across "${TP_FEED[@]}" --from 1a --to 2a --expect 0 || STOPPED="nothing crosses from tap0's link to tap1's"
+      [ -n "$STOPPED" ] || host_step tp-recorded-1 tp_recorded tp-feed-1 "port tap0: 500 frames" "port tap1: 0 frames" || STOPPED="the recording of tap0's feed"
+      [ -n "$STOPPED" ] || host_step tp-recorded-2 tp_recorded tp-feed-2 "port tap1: 500 frames" "port tap0: 0 frames" || STOPPED="the recording of tap1's feed"
+      [ -n "$STOPPED" ] || host_step tp-stopped tp_stop || STOPPED="stopping the tap"
+      [ -n "$STOPPED" ] || host_step tp-feed-tap-stopped "${TP_FEED[@]}" --from 1a --to 1b || STOPPED="the feed on tap0's link with the tap stopped"
+    else
+      # A real tap: doctor reads its own root, and goatrope compares the machine with its
+      # declaration; the link is fed and counted by gate row J22's bench session.
+      [ -n "$STOPPED" ] || step tp-doctor-target "goatbuilder -v --offline doctor --target network-tap --site $NET --node $TP --all --live" || STOPPED="doctor --target network-tap"
+      [ -n "$STOPPED" ] || host_step tp-goatrope-check tp_goatrope_check || STOPPED="goatrope check on the tap"
+      [ -n "$STOPPED" ] || NOT_RUN+=("the network tap's link checks on QEMU's far ends: on a real tap the link is fed and counted by gate row J22's bench session (ops/e2e/bench/tap-run.sh), on this machine as the run leaves it")
+    fi
   fi
   # --then first-bite (gate J20): a first-bite machine joins the founder's site, declared as
   # a person adds one: the class at the site and in the goatlite's ACL (FIRST-BITE, ADR

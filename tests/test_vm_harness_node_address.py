@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""ops/e2e/vm/founder.sh --node-address USER@ADDRESS: the --then machine of network-tap or
+network-jump is a real machine, not a VM (gate rows J22 and J16 on hardware).
+
+Here: the option's checks, run as the harness runs them; no VM made or booted for the
+real machine; its link to the lab's segment (node-link.py) set up and taken down again
+with the machine stood in for; the laptop reaching it as its own user; the tap's
+declaration for a VM and for a real tap, read as YAML; and the real tap's checks."""
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
+LAB_MAC = "52:54:00:00:09:02"  # opsec-allow: QEMU's own prefix
+
+
+def sh(script, cwd=None, env=None):
+    return subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True, timeout=60,
+                          env={**os.environ, **(env or {})})
+
+
+def function(src, name):
+    start = src.index(f"\n{name}() {{") + 1
+    return src[start:src.index("\n}\n", start) + 3]
+
+
+class NodeAddress(unittest.TestCase):
+    src = SCRIPT.read_text()
+
+    def checks(self):
+        start = self.src.index("# --node-address: the --then machine is the real machine named")
+        return self.src[start:self.src.index("\nfi\n", start) + 4]
+
+    def run_checks(self, then, real, env=None):
+        p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6\n%s\n'
+               'echo "n=$REAL_N tp=$TP_USER nj=$NJ_USER mode=$TAP_MODE ports=$TAP_PORTS port=$LINK_PORT"\n'
+               % (then, real, self.checks()), env=env)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_without_the_option_every_machine_is_a_vm_reached_as_ubuntu(self):
+        rc, out = self.run_checks("network-tap", '""')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("n= tp=ubuntu nj=ubuntu", out)
+
+    def test_a_real_tap_takes_its_user_address_and_ports(self):
+        rc, out = self.run_checks("network-tap", "goatnet@192.0.2.10", {"FOUNDER_TAP_PORTS": "enx001122334455 eth1"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("n=9 tp=goatnet nj=ubuntu mode=listen ports=enx001122334455 eth1 port=23510", out)
+        rc, out = self.run_checks("network-jump", "goatnet@192.0.2.10")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("n=6 tp=ubuntu nj=goatnet", out)
+
+    def test_what_the_option_refuses(self):
+        tap = {"FOUNDER_TAP_PORTS": "eth1 eth2"}
+        for then, real, env, says in (
+                ("obs", "goatnet@192.0.2.10", {}, "takes the machine of --then network-tap or network-jump"),
+                ("network-tap", "192.0.2.10", tap, "is <user>@<IPv4 address>"),
+                ("network-tap", "goatnet@pi.example.org", tap, "is <user>@<IPv4 address>"),
+                ("network-tap", "goatnet@192.0.2.10", {}, "needs FOUNDER_TAP_PORTS"),
+                ("network-tap", "goatnet@192.0.2.10", {"FOUNDER_TAP_PORTS": "eth1", "FOUNDER_TAP_MODE": "inline"},
+                 "inline needs two ports"),
+                ("network-tap", "goatnet@192.0.2.10", {**tap, "FOUNDER_TAP_MODE": "mirror"}, "is listen or inline"),
+                ("network-tap", "goatnet@192.0.2.10", {**tap, "FOUNDER_NODE_LINK_PORT": "x"}, "is a UDP port")):
+            rc, out = self.run_checks(then, real, env)
+            self.assertEqual(rc, 2, (then, real, env, out))
+            self.assertIn(says, out)
+
+    def test_no_vm_is_made_or_booted_for_the_real_machine(self):
+        self.assertIn('if [ "$THEN" = network-jump ] && [ -z "$REAL" ]; then qemu-img create', self.src)
+        self.assertIn('if [ "$THEN" = network-tap ] && [ -z "$REAL" ]; then', self.src)
+        self.assertIn('[ "$THEN" != network-jump ] || [ -n "$REAL" ] || boot nj', self.src)
+        self.assertIn('[ "$THEN" != network-tap ] || [ -n "$REAL" ] || boot tp', self.src)
+
+    def test_the_laptop_reaches_each_machine_as_its_user(self):
+        f = function(self.src, "host_user")
+        p = sh(f + 'REAL=goatnet@192.0.2.10; REAL_N=9; REAL_USER=goatnet\nfor h in 2 3 9; do host_user $h; done\n'
+                   'REAL=""; host_user 9\n')
+        self.assertEqual(p.stdout.split(), ["ubuntu", "ubuntu", "goatnet", "ubuntu"])
+        self.assertIn('$(host_user "$h")@10.88.0.$h', self.src)
+        for s in ("ansible_host=$TP_ADDR ansible_user=$TP_USER", "ansible_host=$NJ_ADDR ansible_user=$NJ_USER",
+                  "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR", "ssh -o BatchMode=yes $NJ_USER@$NJ_ADDR",
+                  "platform_family: $TP_FAMILY", "platform_family: $NJ_FAMILY"):
+            self.assertIn(s, self.src)
+        self.assertNotIn("ubuntu@$TP_ADDR", self.src)
+        self.assertNotIn("ubuntu@$NJ_ADDR", self.src)
+
+    def test_the_link_is_set_up_and_taken_down_on_the_machine(self):
+        link, unlink = function(self.src, "real_node_link"), function(self.src, "real_node_unlink")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "laptop-admin.pub").write_text("ssh-ed25519 AAAAlaptop lab\n")
+            stub = (f'HERE={ROOT}/ops/e2e/vm; RECORD={d}; WORK={d}; REAL=goatnet@127.0.0.1; REAL_ADDR=127.0.0.1; REAL_N=9\n'
+                    'SEG=23310; LINK_PORT=$(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((\'127.0.0.1\', 0)); print(s.getsockname()[1])"); PIDS=()\n'
+                    "mac() { printf '52:54:00:00:%02x:%02x' \"$1\" \"$2\"; }\n"
+                    f'on_real() {{ n=$(ls {d}/call-* 2>/dev/null | wc -l); printf "%s\\n" "$*" > {d}/call-$n; cat > {d}/stdin-$n; '
+                    f'case "$*" in *device-tree*) printf "board: Raspberry Pi 5 Model B Rev 1.1\\narch: aarch64\\nroot: /dev/mapper/rootfs\\n";; esac; }}\n')
+            p = sh(stub + link + unlink + 'real_node_link; rc=$?; echo "rc=$rc family=$REAL_FAMILY"; kill "${PIDS[@]}"; wait 2>/dev/null\n'
+                   'real_node_unlink\n')
+            self.assertIn("rc=0 family=small-computer", p.stdout, p.stderr)
+            calls = [Path(d, f"call-{i}").read_text() for i in range(6)]
+            stdin = [Path(d, f"stdin-{i}").read_text() for i in range(6)]
+            self.assertIn("tee /usr/local/lib/goat-lab-link/node-link.py", calls[0])
+            self.assertEqual(stdin[0], (ROOT / "ops/e2e/vm/node-link.py").read_text())
+            self.assertIn("tee /etc/systemd/system/goat-lab-link.service", calls[1])
+            self.assertRegex(stdin[1], rf"tap --dev lan0 --mac {LAB_MAC} --address 10\.88\.0\.9/24 "
+                                       r"--peer 127\.0\.0\.1:\d+ --listen 0\.0\.0\.0:\d+\n")
+            self.assertIn("authorized_keys", calls[2])
+            self.assertEqual(stdin[2], "ssh-ed25519 AAAAlaptop lab\n")
+            self.assertIn("systemctl enable -q goat-lab-link", calls[3])
+            self.assertIn("board: Raspberry Pi 5", Path(d, "real-node.txt").read_text())
+            self.assertIn("disable -q --now goat-lab-link", calls[5])
+            self.assertIn('grep -vxF "$k" ~/.ssh/authorized_keys', calls[5])
+            self.assertEqual(stdin[5], "ssh-ed25519 AAAAlaptop lab\n")
+            self.assertIn("node-link segment: 230.0.0.1:23310 <-> 127.0.0.1:", Path(d, "node-link-segment.log").read_text())
+
+    def test_the_real_machine_keeps_its_link_only_on_a_kept_run(self):
+        f = function(self.src, "finish")
+        self.assertIn('[ -z "$REAL" ] || echo "kept: $REAL keeps goat-lab-link', f)
+        self.assertIn('[ -z "$REAL" ] || real_node_unlink', f)
+        self.assertLess(f.index("real_node_unlink"), f.index('rm -f "$R"/*.qcow2'))
+
+    def test_the_host_key_is_never_accepted_unseen(self):
+        f = function(self.src, "on_real")
+        self.assertIn("StrictHostKeyChecking=yes", f)
+        self.assertIn("BatchMode=yes", f)
+        self.assertNotIn("accept-new", f)
+        self.assertNotIn("UserKnownHostsFile=/dev/null", f)
+
+
+class TapDeclaration(unittest.TestCase):
+    src = SCRIPT.read_text()
+
+    def decl(self, env):
+        p = sh(function(self.src, "tap_decl") + "tap_decl\n", env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return yaml.safe_load(p.stdout)
+
+    def test_the_vm_tap_is_declared_as_before(self):
+        self.assertEqual(self.decl({"REAL": ""}), {
+            "tap": {"mode": "listen", "source": "bypass-relay", "ports": ["tap0", "tap1"], "management": "lan0"},
+            "goatrope_record": {"ports": ["tap0", "tap1"], "filter": "", "file_mb": 5, "files": 4},
+            "tap_watchdog_module": "i6300esb"})
+
+    def test_a_real_tap_is_declared_from_its_ports_and_mode(self):
+        d = self.decl({"REAL": "goatnet@192.0.2.10", "TAP_MODE": "inline", "TAP_PORTS": "enx001122334455 eth1",
+                       "TAP_WATCHDOG": ""})
+        self.assertEqual(d["tap"], {"mode": "inline", "ports": ["enx001122334455", "eth1"], "management": "lan0"})
+        self.assertEqual(d["goatrope_record"]["ports"], ["enx001122334455", "eth1"])
+        self.assertNotIn("tap_watchdog_module", d)
+        d = self.decl({"REAL": "goatnet@192.0.2.10", "TAP_MODE": "listen", "TAP_PORTS": "eth1", "TAP_WATCHDOG": "bcm2835_wdt"})
+        self.assertEqual(d["tap"], {"mode": "listen", "source": "bypass-relay", "ports": ["eth1"], "management": "lan0"})
+        self.assertEqual(d["tap_watchdog_module"], "bcm2835_wdt")
+
+    def test_a_real_tap_runs_doctor_live_and_goatrope_check_and_names_the_bench_session(self):
+        start = self.src.index('if [ -z "$STOPPED" ] && [ "$THEN" = network-tap ]; then')
+        leg = self.src[start:self.src.index("\n  fi\n", self.src.index("tp-feed-tap-stopped", start))]
+        real = leg[leg.index("    else\n      # A real tap"):]
+        self.assertIn("doctor --target network-tap --site $NET --node $TP --all --live\"", real)
+        self.assertIn("host_step tp-goatrope-check tp_goatrope_check", real)
+        self.assertIn("ops/e2e/bench/tap-run.sh", real)
+        for vm_only in ("tp_machine", "tp_silent", "TP_FEED", "tp_stop"):
+            self.assertNotIn(vm_only, real)
+        self.assertIn('[ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$TPG"', leg)
+        self.assertIn('cat > host_vars/$TP.yml" < <(tap_decl)', leg)
+
+
+if __name__ == "__main__":
+    unittest.main()
