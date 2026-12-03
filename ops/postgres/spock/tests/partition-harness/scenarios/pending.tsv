@@ -27,11 +27,7 @@ console-x12-merge-refused-while-cut-off	scenario not written yet; the console st
 cross-c3-offboard-at-a-reissue-at-b	console offboard runs on SQLite until PR #2076 merges; ledger kind netbird.subject not built (inventory X5)
 cross-c3-hold-at-a-release-at-b	ledger kind netbird.hold and the hold record in Postgres not built (inventory X6, design §5 B3); console C17 is in PR #2076
 cross-x5-revoke-at-a-mint-at-b	ledger kind netbird.subject not built (inventory X5)
-netbird-x6-role-demote-at-a-login-at-b	ledger kind netbird.user.role and its guard not built (inventory X6, ADR 1193 extension)
-netbird-x6-group-remove-at-a-edit-at-b	ledger kind netbird.group_peer and its guard not built (inventory X6, ADR 1193 extension)
 netbird-x15-enrol-both-sides-serial	hub network_serial repair after heal and the usage-limit check in value_collisions not built (inventory X15); needs a NetBird client to observe the network map
 kratos-c2-trait-edit-owner-only	the console's refusal of a non-owner edit (ADR 1205 D6) builds on PR #2076, program step 4
 kratos-c2-reset-2fa-owner-only	the console's refusal of a non-owner reset (ADR 1205 D6) builds on PR #2076, program step 4
-kratos-x6-group-remove-at-a-edit-at-b	ledger kind kratos.identity.group and its guard not built (inventory X6, ADR 1193 extension)
-kratos-x11-session-revoke-reaches-b	ledger kind kratos.sessions not built (inventory X11); console C47 is in PR #2076
 hydra-x11-consent-revoke-reaches-b	ledger kind hydra.consent not built (inventory X11)

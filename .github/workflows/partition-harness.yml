@@ -112,3 +112,4 @@ jobs:
           kratos-c5-bulk-backfill-hub-only
           hydra-c5-client-declared-state
           kratos-x13-recovery-link-other-site
+          netbird-x6-group-remove-at-a-edit-at-b
