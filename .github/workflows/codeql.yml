@@ -76,6 +76,7 @@ jobs:
           # Go's extractor traces a real build; the other two read source.
           build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
           queries: security-and-quality
+          config-file: ./.github/codeql/codeql-config.yml
 
       # Build the same modules on pull requests and main for comparable coverage.
       # A module that does not build is reported and left out of the

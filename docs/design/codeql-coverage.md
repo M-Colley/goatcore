@@ -18,6 +18,15 @@ commit that was never analyzed. A whole run takes about three minutes, most
 of it the Go builds; the workflow is not a required check and runs beside the
 others. `ops/ci/unfiltered-pr-workflows.txt` lists it with this reason.
 
+Built: `.github/codeql/codeql-config.yml` leaves test directories out of the
+analysis (`tests/`, and any `tests/`, `__tests__/` or `testdata/` below the
+root). Before it, test code produced 91 of the repository's alerts, and none
+of the security alerts among them led to a fix: 25 were dismissed as used in
+tests and 2 as false positives. Only directories named for tests are
+excluded. Files called `test_*.py` outside them stay in, because some are live
+checks: the four security alerts fixed in `ops/smoketest/apptests/` came from
+those. Go is built under the tracer, so the setting does not change Go.
+
 A Go module that fails to build still emits a warning and is excluded from
 extraction, as before. This change does not strengthen that existing behavior
 or turn off the separately managed Code Quality scan.
