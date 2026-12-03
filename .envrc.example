@@ -1500,6 +1500,9 @@ export GH_REPO=""
 # .github/actions/apt-failover/action.yml, ops/ci/ansible-collections.sh …
 export GITHUB_ACTOR=""
 
+# ops/ci/island-g3-record.py
+export GITHUB_API_URL=""
+
 # ops/ci/check-mermaid-renders.sh, ops/ci/check-no-agent-references.sh …
 export GITHUB_BASE_REF=""
 

@@ -37,9 +37,12 @@ tasks/assert-admin-write-host.yml and `goatbuilder join-node` read it (GB-475).
     island-g3-record.py --explain what holds each class back
 """
 import json
+import os
 import re
 import shlex
+import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -49,11 +52,37 @@ INVENTORY = "docs/design/island-mode-write-inventory.md"
 SCENARIOS = "ops/postgres/spock/tests/partition-harness/scenarios"
 RECORD = "ops/ansible/files/island-write-class-g3.json"
 WORKFLOW = ".github/workflows/partition-harness.yml"
+# Each delay run that counts: committed beside the record, checked by --verify.
+ATTESTATIONS = "ops/ansible/files/island-write-class-g3-attestations.json"
+RECORD_SCRIPT = "ops/ci/island-g3-record.py"
+ATTEST_KEYS = {"workflow", "job", "job_id", "run_id", "head_sha", "conclusion", "names"}
+UNVERIFIED = 0
 CLASSES = ["1", "2", "3", "4", "5"]
 # Design §9.2: the classes a path of a §8 rule is gated under.
 X_CLASSES = {"X9": ["2"], "X3": ["4"], "X6": ["2", "3"], "X11": ["3"], "X13": []}
 # The inventory sections whose tables list the write paths (§3 to §7).
 PATH_SECTIONS = ("3.", "4.", "5.", "6.", "7.")
+
+
+class StrictLoader(yaml.SafeLoader):
+    """A safe YAML loader that refuses a key repeated in one mapping (YAML
+    keeps the last) and a merge key (it brings in keys the mapping does not
+    show), so the workflow is read as GitHub and a reader see it."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise yaml.constructor.ConstructorError(None, None, "a merge key (<<)", key_node.start_mark)
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"the key {key!r} twice", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+                             lambda loader, node: loader.construct_mapping(node))
 
 
 class Refused(Exception):
@@ -178,7 +207,7 @@ PRE_USES = {
         {"context": "ops/postgres/spock", "load": True, "tags": DELAY_IMAGE}, BUILD_IF),
 }
 PRE_RUNS = {
-    "python3 -m pip install pyyaml==6.0.2",
+    "python3 -I -m pip install pyyaml==6.0.2",
     "python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true",
     "ops/postgres/spock/ci-image.sh load postgres-spock:harness",
 }
@@ -187,7 +216,17 @@ PRE_RUN_KEYS = {"name", "id", "run"}
 
 
 def read_delay_names():
-    """The scenarios the workflow's HARNESS_MODE: delay steps pass to run.sh.
+    """The scenarios the workflow's HARNESS_MODE: delay steps pass to run.sh."""
+    try:
+        text = (ROOT / WORKFLOW).read_text()
+    except OSError as e:
+        raise Refused(f"{WORKFLOW} cannot be read: {e}")
+    return set().union(*read_delay_steps(text).values())
+
+
+def read_delay_steps(text):
+    """{job id: the scenarios its HARNESS_MODE: delay steps pass to run.sh} in
+    the workflow `text`.
 
     A delay step may hold only a name, an id, the harness's own environment
     (IMAGE, HARNESS_MODE, HARNESS_DELAY_SECONDS) and a run: that is exactly
@@ -201,10 +240,10 @@ def read_delay_names():
     Anything else is refused, so a name counted here is one the step passes to
     run.sh under the runner's default shell, as the commit holds it."""
     try:
-        doc = yaml.safe_load((ROOT / WORKFLOW).read_text())
-    except (OSError, yaml.YAMLError) as e:
+        doc = yaml.load(text, Loader=StrictLoader)
+    except yaml.YAMLError as e:
         raise Refused(f"{WORKFLOW} cannot be read: {e}")
-    names, found = set(), False
+    names, found = {}, False
     if not isinstance(doc, dict):
         raise Refused(f"{WORKFLOW} is not a workflow")
     jobs = doc.get("jobs")
@@ -245,9 +284,246 @@ def read_delay_names():
             if not args or args[0] != HARNESS_RUN or "\n" in run.strip() \
                     or not all(re.fullmatch(r"[a-z0-9-]+", a) for a in args[1:]):
                 raise Refused(f"{where} must run exactly {HARNESS_RUN} followed by scenario names")
-            names.update(args[1:])
+            names.setdefault(job_id, set()).update(args[1:])
     if not found:
         raise Refused(f"{WORKFLOW} has no HARNESS_MODE: delay step")
+    return names
+
+
+def actions_api(what, token):
+    """One authenticated Actions API read in this repository."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        raise OSError("GITHUB_REPOSITORY is not set")
+    req = urllib.request.Request(f"{api}/repos/{repo}/actions/{what}", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def fetch_job(job_id, token):
+    """The Actions API's record of job `job_id`: the first call."""
+    return actions_api(f"jobs/{int(job_id)}", token)
+
+
+def fetch_run(run_id, token):
+    """The Actions API's record of run `run_id`: the second call."""
+    return actions_api(f"runs/{int(run_id)}", token)
+
+
+def workflow_at(sha):
+    """The harness workflow as commit `sha` holds it, fetched once if this
+    checkout lacks it; empty when it cannot be read."""
+    show = ["git", "-C", str(ROOT), "show", f"{sha}:{WORKFLOW}"]
+    r = subprocess.run(show, capture_output=True, text=True)
+    if r.returncode != 0:
+        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", "origin", sha],
+                       capture_output=True, text=True)
+        r = subprocess.run(show, capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def attestation_names(a, verify, token, paths=()):
+    """The names attestation `a` lets count: none unless it is well formed and,
+    with verify, two Actions API reads (the job, then its run) agree that the
+    job is the delay job of a push or dispatch of the harness workflow's path
+    in this repository on main, at the attested commit and the job's own
+    attempt, that attempt and the job concluded success with its delay steps
+    successful; the commit is on main,
+    the paths that decide a run are the same there as at HEAD, and the delay
+    step of that job at that commit runs each name."""
+    if not isinstance(a, dict) or set(a) != ATTEST_KEYS or a["workflow"] != WORKFLOW \
+            or a["conclusion"] != "success" or not re.fullmatch(r"[0-9a-f]{40}", str(a["head_sha"])) \
+            or type(a["job_id"]) is not int or type(a["run_id"]) is not int \
+            or not isinstance(a["names"], list) \
+            or not all(isinstance(n, str) and re.fullmatch(r"[a-z0-9-]+", n) for n in a["names"]):
+        return set()
+    names = set(a["names"])
+    if not verify:
+        return names
+    if not token:
+        return set()
+    try:
+        job = fetch_job(a["job_id"], token)
+        run = fetch_run(a["run_id"], token)
+        text, others = workflow_at(a["head_sha"]), other_workflows_at(a["head_sha"])
+        if not text or not on_main(a["head_sha"]) or not tree_equal(a["head_sha"], paths) \
+                or symlinks_at(a["head_sha"], paths):
+            return set()
+        steps = read_delay_steps(text)
+        doc = yaml.load(text, Loader=StrictLoader)
+        own = delay_job_identity(doc, a["job"], WORKFLOW)
+        for path, other in others.items():
+            if path == WORKFLOW:
+                continue
+            other_doc = yaml.load(other, Loader=StrictLoader)
+            if not isinstance(other_doc, dict) or other_doc.get("name", path) == own["workflow"] \
+                    or own["job"] in job_names(other_doc):
+                return set()
+    except Exception:  # an API, network, git or reading error verifies nothing
+        return set()
+    if not own or not isinstance(job, dict) or type(job.get("id")) is not int or job["id"] != a["job_id"] \
+            or type(job.get("run_id")) is not int or job["run_id"] != a["run_id"] \
+            or job.get("head_sha") != a["head_sha"] or job.get("head_branch") != "main" \
+            or job.get("name") != own["job"] or job.get("workflow_name") != own["workflow"] \
+            or job.get("status") != "completed" or job.get("conclusion") != "success":
+        return set()
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    head_repo = run.get("head_repository") if isinstance(run, dict) else None
+    if not isinstance(run, dict) or type(run.get("id")) is not int or run["id"] != a["run_id"] \
+            or run.get("event") not in ("push", "workflow_dispatch") or run.get("path") != WORKFLOW \
+            or not repo or not isinstance(head_repo, dict) or head_repo.get("full_name") != repo \
+            or run.get("head_branch") != "main" or run.get("head_sha") != a["head_sha"] \
+            or type(run.get("run_attempt")) is not int or type(job.get("run_attempt")) is not int \
+            or run["run_attempt"] != job["run_attempt"] or run.get("name") != job.get("workflow_name") \
+            or run.get("conclusion") != "success":
+        return set()
+    ran = job.get("steps")
+    if not isinstance(ran, list) or not all(isinstance(s, dict) for s in ran):
+        return set()
+    for step in own["delay_steps"]:
+        mine = [s for s in ran if s.get("name") == step]
+        if not mine or any(s.get("conclusion") != "success" for s in mine):
+            return set()
+    return names if names <= steps.get(a["job"], set()) else set()
+
+
+def job_names(doc):
+    """Every job's name as the Actions API gives it: its name:, else its id."""
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    if not isinstance(jobs, dict):
+        return []
+    return [j.get("name", k) if isinstance(j, dict) else k for k, j in jobs.items()]
+
+
+def delay_job_identity(doc, job_id, path):
+    """The names the Actions API gives job `job_id` of the workflow `doc` at
+    `path`, and its delay steps; empty when another job carries its name or a
+    delay step has no name of its own."""
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    job = jobs.get(job_id) if isinstance(jobs, dict) else None
+    if not isinstance(job, dict):
+        return {}
+    name = job.get("name", job_id)
+    if job_names(doc).count(name) != 1:
+        return {}
+    delay = [s.get("name") for s in job.get("steps") or []
+             if isinstance(s, dict) and isinstance(s.get("env"), dict) and str(s["env"].get("HARNESS_MODE", "")) == "delay"]
+    if not delay or not all(isinstance(n, str) and n for n in delay):
+        return {}
+    return {"job": name, "workflow": doc.get("name", path), "delay_steps": delay}
+
+
+def decisive_paths(text):
+    """The paths whose content decides a harness run: the workflow's own
+    pull_request paths filter, which its push to main must repeat exactly,
+    and this script."""
+    try:
+        doc = yaml.load(text, Loader=StrictLoader)
+    except yaml.YAMLError as e:
+        raise Refused(f"{WORKFLOW} cannot be read: {e}")
+    on = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+    pr = on.get("pull_request") if isinstance(on, dict) else None
+    push = on.get("push") if isinstance(on, dict) else None
+    paths = pr.get("paths") if isinstance(pr, dict) else None
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
+        raise Refused(f"{WORKFLOW} has no pull_request paths filter: it names what decides a delay run")
+    if not isinstance(push, dict) or push.get("branches") != ["main"] or push.get("paths") != paths:
+        raise Refused(f"{WORKFLOW} must run on a push to main (branches: [main]) with its pull_request paths "
+                      f"filter, so a run on main is one of what that filter names")
+    return paths + [RECORD_SCRIPT]
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", str(ROOT)] + list(args), capture_output=True, text=True)
+
+
+def on_main(sha):
+    """Whether commit `sha` is on main (an ancestor of origin/main)."""
+    return git("merge-base", "--is-ancestor", sha, "refs/remotes/origin/main").returncode == 0
+
+
+def glob_re(pattern):
+    """A workflow paths-filter pattern as a regex: **/ any directories or none,
+    ** any path, * one name."""
+    out = ""
+    for part in re.split(r"(\*\*/|\*\*|\*)", pattern):
+        out += {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(part, re.escape(part))
+    return re.compile(out)
+
+
+def symlinks_at(rev, paths):
+    """Every symlink (git mode 120000) at commit `rev` where the filter `paths`
+    reads: a path the filter matches, or a directory a pattern names or lies
+    under (a directory a filter like dir/** names whole is one of these). git compares a symlink by its target's
+    name, so what one points at could change while the tree stays equal."""
+    r = git("ls-tree", "-r", "-z", "--full-tree", rev)
+    if r.returncode != 0:
+        raise OSError(r.stderr)
+    pats = [glob_re(p) for p in paths]
+    above = set()
+    for p in paths:
+        parts = re.split(r"\*", p)[0].split("/")
+        above |= {"/".join(parts[:i]) for i in range(1, len(parts))}
+    found = []
+    for entry in r.stdout.split("\0"):
+        if not entry:
+            continue
+        meta, path = entry.split("\t", 1)
+        if meta.split()[0] == "120000" and (
+                path in above or any(q.fullmatch(path) for q in pats)):
+            found.append(path)
+    return found
+
+
+def tree_equal(sha, paths):
+    """Whether every path in `paths` (workflow filter globs) is the same at
+    `sha` as at HEAD."""
+    return git("diff", "--quiet", sha, "HEAD", "--", *[f":(glob){p}" for p in paths]).returncode == 0
+
+
+def other_workflows_at(sha):
+    """{path: text} of every workflow file at commit `sha`."""
+    r = git("ls-tree", "--name-only", sha, "--", ".github/workflows/")
+    if r.returncode != 0:
+        raise OSError(r.stderr)
+    out = {}
+    for path in r.stdout.split():
+        if path.endswith((".yml", ".yaml")):
+            s = git("show", f"{sha}:{path}")
+            if s.returncode != 0:
+                raise OSError(s.stderr)
+            out[path] = s.stdout
+    return out
+
+
+def attested_names(verify, token):
+    """Every name a committed attestation lets count (see attestation_names)."""
+    global UNVERIFIED
+    try:
+        doc = json.loads((ROOT / ATTESTATIONS).read_text())
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError) as e:
+        raise Refused(f"{ATTESTATIONS} cannot be read: {e}")
+    entries = doc.get("attestations") if isinstance(doc, dict) else None
+    if not isinstance(entries, list):
+        raise Refused(f"{ATTESTATIONS} has no attestations list")
+    paths = decisive_paths((ROOT / WORKFLOW).read_text()) if verify and entries else []
+    if paths:
+        try:
+            linked = symlinks_at("HEAD", paths)
+        except OSError as e:
+            raise Refused(f"the tree at HEAD cannot be listed: {e}")
+        if linked:
+            raise Refused(f"{', '.join(linked)} is a symlink where {WORKFLOW}'s filter reads: a delay run "
+                          f"is attested only for files that are their own content")
+    names = set()
+    for a in entries:
+        names |= attestation_names(a, verify, token, paths)
+    if not verify:
+        UNVERIFIED = len(entries)
     return names
 
 
@@ -324,6 +600,8 @@ def path_blocker(pid, row, ctx):
         return f"{pid}: not measured inside the replication delay"
     if scen not in ctx.delay:
         return f"{pid}: {scen} is not on the delay step of {WORKFLOW}"
+    if scen not in ctx.attested:
+        return f"{pid}: no verified delay run attests {scen} ({ATTESTATIONS})"
     verdict = plain(row["Verdict (designed)"])
     if re.fullmatch(r"every site(, [^?]+)?", verdict):
         return None
@@ -343,8 +621,8 @@ def one_site_only(pid, refused, ctx):
 
 
 class Context:
-    def __init__(self, pending, failing, delay):
-        self.pending, self.failing, self.delay = pending, failing, delay
+    def __init__(self, pending, failing, delay, attested):
+        self.pending, self.failing, self.delay, self.attested = pending, failing, delay, attested
 
     def unmeasured(self, pid, names, what):
         for n in names:
@@ -356,7 +634,9 @@ class Context:
         return None
 
 
-def compute():
+def compute(verify=False, token=None):
+    global UNVERIFIED
+    UNVERIFIED = 0
     secs = sections((ROOT / INVENTORY).read_text())
     paths = read_paths(secs)
     verdicts = read_verdicts(secs)
@@ -369,7 +649,7 @@ def compute():
             raise Refused(f"{INVENTORY}: §11 gives {pid} class {said}, §3 to §7 give {paths[pid]}")
     pending, failing = read_tsv("pending.tsv"), read_tsv("expected-failing.tsv")
     unpassed = pending | failing
-    ctx = Context(pending, failing, read_delay_names())
+    ctx = Context(pending, failing, read_delay_names(), attested_names(verify, token))
     classes = {}
     for c in CLASSES:
         blocking = []
@@ -397,13 +677,17 @@ def render(classes):
 
 
 def main(argv):
+    verify = "--verify" in argv
     try:
-        classes = compute()
+        classes = compute(verify, os.environ.get("GITHUB_TOKEN"))
         text = render(classes)
     except Refused as e:
         print(f"island-g3-record: {e}", file=sys.stderr)
         return 1
     target = ROOT / RECORD
+    if UNVERIFIED:
+        print(f"island-g3-record: unverified: {UNVERIFIED} attestation(s) not checked against the Actions API; "
+              f"CI checks each with --verify")
     if "--explain" in argv:
         for c, blocking in classes.items():
             print(f"class {c}: " + ("passed" if not blocking else f"not passed, {len(blocking)} items"))

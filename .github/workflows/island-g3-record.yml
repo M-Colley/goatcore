@@ -1,0 +1,44 @@
+name: island-g3-record
+
+# Gate G3 per write class (gate row I4): ops/ci/island-g3-record.py checks the
+# committed record (ops/ansible/files/island-write-class-g3.json) and each
+# delay-run attestation beside it with two Actions API reads (the job, its
+# run). It runs on every pull request and every push to main, with no path
+# filter: a change to anything that decided an attested run re-checks the
+# record. docs/design/island-mode-multi-writer.md §9.2.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: an attested commit must be on main, and the
+          # paths that decided its run the same as here.
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: install the G3 record's YAML reader
+        run: python3 -I -m pip install --quiet pyyaml==6.0.2
+      - name: the island write-class G3 record is current
+        env:
+          # Two Actions API reads per attestation (actions: read), on this step only.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 ops/ci/island-g3-record.py --verify
+      - name: the island write-class G3 record's tests
+        run: python3 ops/ci/test_island_g3_record.py

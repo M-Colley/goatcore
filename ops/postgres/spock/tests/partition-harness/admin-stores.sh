@@ -45,7 +45,7 @@ admin_stores_build() { # in the background while the sites come up; writes $STOR
   # The portal's own build image, read from its Dockerfile.
   go_image="$(awk '$1 == "FROM" && $3 == "AS" && $4 == "build" { print $2; exit }' "$portal/Dockerfile")"
   [[ -n "$go_image" ]] || { echo "::error::no build stage image in $portal/Dockerfile"; return 1; }
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 \
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e GOWORK=off \
     -v "$portal:/src:ro" -v "$HERE/portal-schema/main.go:/helper.go:ro" -v "$WORK:/out" "$go_image" \
     sh -ec 'cp -r /src /tmp/m && mkdir -p /tmp/m/cmd/harness-schema &&
             grep -v "^//go:build ignore" /helper.go > /tmp/m/cmd/harness-schema/main.go &&

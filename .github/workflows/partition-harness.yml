@@ -14,22 +14,42 @@ on:
   pull_request:
     paths:
       - 'ops/postgres/spock/**'
-      - 'ops/goat-zenoh-portal/internal/registry/**'
-      - 'ops/goat-zenoh-portal/internal/pgstore/**'
-      - 'ops/goat-zenoh-portal/go.mod'
-      - 'ops/goat-zenoh-portal/go.sum'
-      - 'ops/goat-zenoh-portal/Dockerfile'
+      - 'ops/goat-zenoh-portal/**'
       - 'ops/goat-id-console/**'
       - 'ops/permissions/group-permissions.yml'
       - 'ops/onboard-runner/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-drift-watch/**'
+      - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
       - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
       - 'ops/pins/fleet-pins.yaml'
       - 'ops/validation/identity-roundtrip.sh'
       - 'docs/design/island-mode-write-inventory.md'
       - '.github/workflows/partition-harness.yml'
+      - '**/.gitattributes'
+  # A run on main can attest a delay scenario for the G3 record
+  # (ops/ci/island-g3-record.py), which reads this filter: keep both the same.
+  push:
+    branches: [main]
+    paths:
+      - 'ops/postgres/spock/**'
+      - 'ops/goat-zenoh-portal/**'
+      - 'ops/goat-id-console/**'
+      - 'ops/permissions/group-permissions.yml'
+      - 'ops/onboard-runner/**'
+      - 'ops/ansible/roles/spock-mesh-peering/**'
+      - 'ops/ansible/roles/ory-narrow-repset/**'
+      - 'ops/ansible/roles/spock-drift-watch/**'
+      - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
+      - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
+      - 'ops/pins/fleet-pins.yaml'
+      - 'ops/validation/identity-roundtrip.sh'
+      - 'docs/design/island-mode-write-inventory.md'
+      - '.github/workflows/partition-harness.yml'
+      - '**/.gitattributes'
   workflow_dispatch:
 
 concurrency:
@@ -61,7 +81,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: python3 -m pip install pyyaml==6.0.2
+        run: python3 -I -m pip install pyyaml==6.0.2
       - name: Coverage registry (no containers)
         run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
       - name: The shards take every scenario exactly once (no containers)
@@ -121,7 +141,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: python3 -m pip install pyyaml==6.0.2
+        run: python3 -I -m pip install pyyaml==6.0.2
       - name: Coverage registry (no containers)
         run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
       # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);

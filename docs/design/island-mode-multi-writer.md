@@ -565,11 +565,26 @@ Status: built in code; no goatnet sets the list.
   defaults, needs, matrix, container, condition or env of their own, running the image the
   job builds with the workflow's delay, after only steps that prepare the harness, each
   exactly as the script lists it: an action at its commit with its inputs and condition,
-  or a command), and the path is safe at every site, or one
+  or a command; a name there counts only once a delay run is attested for it in
+  `ops/ansible/files/island-write-class-g3-attestations.json`, which
+  `.github/workflows/island-g3-record.yml` checks with two Actions API reads per
+  attestation, the job and its run, which must agree: a push or dispatch of
+  `.github/workflows/partition-harness.yml` in this repository on main, of a commit on
+  main, at the job's own attempt, which concluded success, the delay job itself (no other
+  job or workflow at that commit under its name) completed with its delay step successful, and the name on the
+  delay step at that commit; the paths the workflow's own filter names, and the record script, must be
+  unchanged since that commit, so a later change to any of them holds the class until a
+  new run is attested (the filter holds every path the harness reads while it runs, each
+  directory whole, and every `.gitattributes`; no file or directory where it reads may be a
+  symlink, at the attested commit or at HEAD; every Python the harness job runs ignores the
+  working directory (`-I`) or runs a script by its path; and the check runs on every pull
+  request and every push to main); a bump of a
+  pinned action makes the record refuse until the script's pin list is edited to match),
+  and the path is safe at every site, or one
   site only with its refusal at a second site measured by a named scenario that passes.
   Every scenario a §11 cell names must exist and be neither pending nor failing. The
   result, only whether each class passed, is committed as
-  `ops/ansible/files/island-write-class-g3.json`; docs-guards checks it is current, and
+  `ops/ansible/files/island-write-class-g3.json`; `island-g3-record.yml` checks it is current, and
   `--explain` lists what holds each class back. A table the script cannot read, a path
   with two §11 rows, and a §11 class that differs from §3 to §7 are refused, never
   passed. `assert-admin-write-host.yml` refuses (GB-475) a class the record does not
