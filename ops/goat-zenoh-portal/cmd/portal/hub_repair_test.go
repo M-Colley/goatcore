@@ -1,8 +1,11 @@
 package main
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
@@ -12,6 +15,15 @@ import (
 // in: at the hub they remove the row, and a second run finds none.
 func TestHubRepairVerbs(t *testing.T) {
 	dsn := registrytest.DSN(t)
+	// From version 6 the hub is the server setting goat.hub_site.
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET goat.hub_site = %L', current_database(), 'site_a'); END $$`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
 	r, err := registry.Open(dsn)
 	if err != nil {
 		t.Fatal(err)

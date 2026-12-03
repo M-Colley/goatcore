@@ -37,6 +37,10 @@ type Probation struct {
 	DecidedAt   *int64 `db:"decided_at"   json:"decided_at,omitempty"`
 	DecidedBy   string `db:"decided_by"   json:"decided_by"`
 	Note        string `db:"note"         json:"note"`
+	// HeldSite is the site that made the hold (schema version 9; "" before it,
+	// or at a portal with no site). Two sites may each hold one entity: it is on
+	// probation while any of its holds is open.
+	HeldSite string `db:"held_site" json:"held_site"`
 	// Expired is computed (not stored): the cure_by deadline has passed while
 	// the entry is still open. Surfaced so the COP can flag it — the deadline
 	// never triggers an action on its own (ADR 1068: flags, never auto-deletes).
@@ -64,8 +68,10 @@ const (
 // lingers unbounded. 14 days matches the ADR 1068 open-question lean.
 const DefaultCureWindow = 14 * 24 * time.Hour
 
-// ErrProbationOpen means the ref already has an OPEN probation entry — a ref
-// can't be double-held (the partial unique index enforces it).
+// ErrProbationOpen means the ref already has an OPEN probation entry made at
+// this site: one open hold per ref per site (the partial unique index
+// probation_ref_site_open_idx enforces it). A hold made at another site is a
+// second hold, kept beside it (design island-mode-multi-writer.md §5.2).
 var ErrProbationOpen = errors.New("entity is already on probation")
 
 func newProbationID() (string, error) {
@@ -88,8 +94,9 @@ func validProbationKind(k string) bool {
 
 // HoldProbation enters an entity into probation. Assigns id / held_at /
 // disposition / a default cure_by when unset. Returns ErrProbationOpen when the
-// ref already has an open entry (no double-hold). held_by is the operator
-// and must be set by the caller.
+// ref already has an open entry made at this site (one open hold per ref per
+// site, schema version 9; another site's hold is kept beside it). held_by is
+// the operator and must be set by the caller.
 func (r *Registry) HoldProbation(ctx context.Context, p *Probation) error {
 	if strings.TrimSpace(p.Ref) == "" {
 		return fmt.Errorf("probation ref is required")

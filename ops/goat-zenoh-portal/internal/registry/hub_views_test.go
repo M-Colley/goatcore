@@ -229,7 +229,7 @@ func TestTheHubForgetsARetiredSitesHubView(t *testing.T) {
 // the stored rows and every start is refused. The hub removes the stray range,
 // and the declared list starts again.
 func TestTheHubRemovesAnOverlappingRange(t *testing.T) {
-	r := open(t)
+	r, _ := openWithHub(t, "site_c") // version 6: the server names the hub
 	ctx := t.Context()
 	declared, err := registry.ParseSlotRanges("site_a:0-1,site_b:2-3")
 	if err != nil {
@@ -284,7 +284,7 @@ func TestTheHubRemovesAnOverlappingRange(t *testing.T) {
 // While the sites record different hubs, no site removes a slot range, not
 // even the one configured as the hub.
 func TestNoSiteRemovesARangeWhileTheHubsDiffer(t *testing.T) {
-	r := open(t)
+	r, _ := openWithHub(t, "site_a") // version 6: the server names the hub
 	ctx := t.Context()
 	ranges, err := registry.ParseSlotRanges("site_a:0-1,site_b:2-3")
 	if err != nil {

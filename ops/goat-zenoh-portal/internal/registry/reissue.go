@@ -353,7 +353,9 @@ func (r *Registry) ApplyReissue(ctx context.Context, actor string, c ReissueCand
 	assignedAt := c.Cutoff
 	for _, q := range []string{
 		`DELETE FROM machine_grants WHERE ` + reissueMachineGrantsWhere,
-		`UPDATE slots SET enrolled_by = NULL WHERE ` + reissueCustodyWhere,
+		// The custody end of schema version 10, the only write of a slot's
+		// enrolment record allowed away from its owner and the hub.
+		`SELECT portal_end_custody($1, $2)`,
 		`DELETE FROM topic_budgets WHERE ` + reissueBudgetsWhere,
 	} {
 		if _, err := tx.ExecContext(ctx, q, c.SlotID, assignedAt); err != nil {

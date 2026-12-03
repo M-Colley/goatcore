@@ -265,7 +265,9 @@ func endAnchorAllowances(ctx context.Context, tx *sqlx.Tx, anchor string) error 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM machine_grants WHERE custodian = $1`, anchor); err != nil {
 		return fmt.Errorf("machine grant: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE slots SET enrolled_by = NULL WHERE enrolled_by = $1`, anchor); err != nil {
+	// portal_end_custody (schema version 10): the custody of the anchor's
+	// machines ends at whichever site ends the anchor, as only authority goes.
+	if _, err := tx.ExecContext(ctx, `SELECT portal_end_custody($1)`, anchor); err != nil {
 		return fmt.Errorf("custody: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM topic_budgets WHERE owner = $1`, anchor); err != nil {

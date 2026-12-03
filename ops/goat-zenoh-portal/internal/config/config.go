@@ -95,8 +95,11 @@ type Config struct {
 
 	// SlotRanges is each site's share of the slot pool (env
 	// PORTAL_SLOT_RANGES, flag --slot-ranges): comma-separated site:lo-hi, the
-	// same list at every site of the goatnet. With GOAT_SITE set, a portal claims
-	// slots only inside its own ranges. Empty declares none.
+	// same list at every site of the goatnet. The hub writes it; a portal at
+	// any other site writes none and refuses to start unless the list is the
+	// one the hub wrote (design island-mode-multi-writer.md §5.2). With
+	// GOAT_SITE set, a portal claims slots only inside its own ranges. Empty
+	// declares none, and is refused with GOAT_SITE set.
 	SlotRanges string
 
 	// RosterPath is the committed declared-half registry artifact
@@ -474,7 +477,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 	fs.BoolVar(&cfg.LazySlotStorage, "lazy-slot-storage", envBool("PORTAL_LAZY_SLOT_STORAGE", false), "Per-uuid mode: the router does not pre-cut a store per pool slot; live-add the slot's <anchor>/** store via admin-REST at mint (must match the router's zenoh_lazy_slot_storage)")
 	fs.IntVar(&cfg.TopicBudgetSelfBlock, "topic-budget-self-block", envInt("PORTAL_TOPIC_BUDGET_SELF_BLOCK", 0), "Automatic self-service topic-budget allowance every onboarded slot holds (must equal zenoh_topic_budget_self_block); 0 disables the budget-projection endpoint")
 	fs.StringVar(&cfg.DBDSN, "db-dsn", envOr("PORTAL_DB_DSN", ""), "Postgres DSN of the registry database (required)")
-	fs.StringVar(&cfg.SlotRanges, "slot-ranges", envOr("PORTAL_SLOT_RANGES", ""), "Each site's share of the slot pool, site:lo-hi[,site:lo-hi...], the same at every site; empty declares none")
+	fs.StringVar(&cfg.SlotRanges, "slot-ranges", envOr("PORTAL_SLOT_RANGES", ""), "Each site's share of the slot pool, site:lo-hi[,site:lo-hi...], the same at every site; written at the hub only; empty declares none")
 	fs.StringVar(&cfg.DBPath, "db", envOr("PORTAL_DB", ""), "SQLite registry path of the pre-Postgres build; not opened, only refused with the import instruction")
 	fs.StringVar(&cfg.RosterPath, "roster-path", envOr("PORTAL_ROSTER_PATH", ""), "Path to the committed declared-half registry docs/operators/roster.json (Data-Access COP reconciliation); empty disables")
 	fs.StringVar(&cfg.ReleaseSetsPath, "release-sets-path", envOr("PORTAL_RELEASE_SETS_PATH", ""), "Path to the committed release-set registry ops/permissions/release-sets.yaml (ADR 1027 B2 governance reveal); empty disables")

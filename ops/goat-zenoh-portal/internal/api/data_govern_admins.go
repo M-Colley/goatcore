@@ -296,6 +296,10 @@ func (s *Server) handleRemoveGovernAdmin(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusConflict, "last_admin", err.Error())
 			return
 		}
+		if errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "remove", "could not remove the nomination")
 		return
 	}

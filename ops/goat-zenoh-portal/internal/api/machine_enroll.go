@@ -296,6 +296,9 @@ func (s *Server) enrollOne(ctx context.Context, actor, custodian string, grant *
 			return nil, &mintFailure{http.StatusConflict, "quota_exhausted",
 				fmt.Sprintf("custodian %q has no remaining machine quota", custodian)}
 		}
+		if errors.Is(err, registry.ErrNotOwnerSite) || errors.Is(err, registry.ErrSlotRestamped) {
+			return nil, &mintFailure{http.StatusConflict, "not_owner_site", err.Error()}
+		}
 		if errors.Is(err, registry.ErrAffiliationVariant) {
 			// The enrollment inherited the grant's spelling and sent nothing of
 			// its own, so this is not the caller's typo: the registry already

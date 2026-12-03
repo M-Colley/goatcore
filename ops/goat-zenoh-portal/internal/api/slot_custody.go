@@ -85,9 +85,13 @@ func (s *Server) handlePutSlotCustody(w http.ResponseWriter, r *http.Request) {
 		affiliation = grant.Affiliation
 	}
 
-	if err := s.reg.RecordMachineEnrollment(r.Context(), anchor, custodian,
-		req.NodeClass, req.Autonomy, affiliation, req.Workloads); err != nil {
+	// A re-stamp of the slot's enrolment record: at the hub only, captured for
+	// the slot's current assignment (design island-mode-multi-writer.md §5.2).
+	if err := s.reg.RestampMachineCustody(r.Context(), anchor, custodian,
+		req.NodeClass, req.Autonomy, affiliation, req.Workloads, actorOf(r)); err != nil {
 		switch {
+		case errors.Is(err, registry.ErrNotOwnerSite):
+			writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 		case errors.Is(err, registry.ErrSlotNotEnrollable):
 			writeError(w, http.StatusNotFound, "slot_not_enrollable",
 				fmt.Sprintf("slot %q is unknown, unassigned or revoked", anchor))

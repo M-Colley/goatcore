@@ -16,104 +16,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/jmoiron/sqlx"
 )
-
-// normalizeMachineCustodians rewrites legacy handle-keyed custodian values to the
-// canonical anchor form, in machine_grants AND in the slots.enrolled_by stamps the
-// quota join counts — both or neither, since normalizing only one side is what
-// splits a quota. Runs at Open(); idempotent, so every boot after the first
-// rewrites nothing.
-//
-// A row whose anchor form ALREADY exists is left alone and logged: two grants for
-// one person is an operator-resolvable conflict, and silently merging them would
-// pick a quota nobody chose.
-func normalizeMachineCustodians(ctx context.Context, db *sqlx.DB) error {
-	type aliasRow struct {
-		SlotID string `db:"slot_id"`
-		Alias  string `db:"assigned_to"`
-	}
-	var live []aliasRow
-	if err := db.SelectContext(ctx, &live,
-		`SELECT slot_id, assigned_to FROM slots WHERE assigned_to IS NOT NULL AND revoked_at IS NULL`); err != nil {
-		return fmt.Errorf("read live slot aliases: %w", err)
-	}
-	anchorFor := make(map[string]string, len(live))
-	for _, a := range live {
-		if _, dup := anchorFor[a.Alias]; !dup {
-			anchorFor[a.Alias] = a.SlotID
-		}
-	}
-	if len(anchorFor) == 0 {
-		return nil // per-vendor goatnet, or an uninitialized pool
-	}
-
-	var granted []string
-	if err := db.SelectContext(ctx, &granted, `SELECT custodian FROM machine_grants`); err != nil {
-		return fmt.Errorf("read machine grants: %w", err)
-	}
-	haveAnchorRow := map[string]bool{}
-	for _, c := range granted {
-		haveAnchorRow[c] = true
-	}
-	for _, c := range granted {
-		anchor, isHandle := anchorFor[c]
-		if !isHandle || anchor == c {
-			continue
-		}
-		if haveAnchorRow[anchor] {
-			slog.Warn("machine grant carries both a handle-keyed and an anchor-keyed row; leaving both for operator resolution (quota is read from the anchor row)",
-				"handle", c, "anchor", anchor)
-			continue
-		}
-		if _, err := db.ExecContext(ctx, `UPDATE machine_grants SET custodian = $1 WHERE custodian = $2`, anchor, c); err != nil {
-			return fmt.Errorf("normalize grant custodian %q: %w", c, err)
-		}
-		haveAnchorRow[anchor] = true
-		slog.Info("normalized machine grant custodian to its slot anchor", "handle", c, "anchor", anchor)
-	}
-
-	var stamped []string
-	if err := db.SelectContext(ctx, &stamped,
-		`SELECT DISTINCT enrolled_by FROM slots WHERE enrolled_by IS NOT NULL`); err != nil {
-		return fmt.Errorf("read custody stamps: %w", err)
-	}
-	for _, c := range stamped {
-		anchor, isHandle := anchorFor[c]
-		if !isHandle || anchor == c {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, `UPDATE slots SET enrolled_by = $1 WHERE enrolled_by = $2`, anchor, c); err != nil {
-			return fmt.Errorf("normalize custody stamp %q: %w", c, err)
-		}
-		slog.Info("normalized custody stamp to the custodian's slot anchor", "handle", c, "anchor", anchor)
-	}
-
-	// slot_leaves.issued_for_custodian (GHSA-rr3p) is copied from enrolled_by,
-	// by migration 2's backfill before this normalization runs, so it can hold
-	// the same legacy spelling; the machine-quota quarantine count keys on the
-	// anchor form.
-	var leafCustodians []string
-	if err := db.SelectContext(ctx, &leafCustodians,
-		`SELECT DISTINCT issued_for_custodian FROM slot_leaves WHERE issued_for_custodian <> ''`); err != nil {
-		return fmt.Errorf("read leaf custodians: %w", err)
-	}
-	for _, c := range leafCustodians {
-		anchor, isHandle := anchorFor[c]
-		if !isHandle || anchor == c {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, `UPDATE slot_leaves SET issued_for_custodian = $1 WHERE issued_for_custodian = $2`, anchor, c); err != nil {
-			return fmt.Errorf("normalize leaf custodian %q: %w", c, err)
-		}
-	}
-	return nil
-}
 
 // Machine-enrollment domain errors. Callers errors.Is against these.
 var (
@@ -127,6 +33,10 @@ var (
 	// ErrSlotNotEnrollable means the target slot is unknown, unassigned, or
 	// revoked — nothing to stamp a custody edge onto.
 	ErrSlotNotEnrollable = errors.New("slot is not assigned (cannot record machine enrollment)")
+	// ErrSlotRestamped is an enrolment of a slot whose current assignment the
+	// hub has re-stamped (schema version 10, design island-mode-multi-writer.md
+	// §5.2): a new enrolment needs a new assignment of the slot.
+	ErrSlotRestamped = errors.New("the hub re-stamped this slot's enrolment record")
 	// ErrInvalidWorkload rejects a PLATFORM sub-workload declaration outside the
 	// function-workload taxonomy, or workloads on a non-PLATFORM node-class.
 	ErrInvalidWorkload = errors.New("invalid platform workload")
@@ -638,6 +548,24 @@ func (r *Registry) MachineQuotaFor(ctx context.Context, custodian string) (*Mach
 // the SPIRE role registers SVIDs from (ADR 1098, Option B) — the portal records
 // the composition, SPIRE owns the SVIDs.
 func (r *Registry) RecordMachineEnrollment(ctx context.Context, slotID, custodian, nodeClass, autonomy, affiliation string, workloads []string) error {
+	return r.recordEnrolment(ctx, slotID, custodian, nodeClass, autonomy, affiliation, workloads, "")
+}
+
+// RestampMachineCustody is the operator's custody re-stamp of an existing slot
+// (PUT /api/slots/{anchor}/custody): the same checks as RecordMachineEnrollment,
+// written as a re-stamp, which runs only at the hub and is captured for the
+// slot's current assignment (schema version 10, design §5.2). Within that
+// assignment it overrides the owning site's enrolment.
+func (r *Registry) RestampMachineCustody(ctx context.Context, slotID, custodian, nodeClass, autonomy, affiliation string, workloads []string, actor string) error {
+	if actor == "" {
+		actor = "operator"
+	}
+	return r.recordEnrolment(ctx, slotID, custodian, nodeClass, autonomy, affiliation, workloads, actor)
+}
+
+// recordEnrolment checks and writes a slot's enrolment record: an enrolment at
+// the owning site when restampBy is empty, otherwise the hub's re-stamp.
+func (r *Registry) recordEnrolment(ctx context.Context, slotID, custodian, nodeClass, autonomy, affiliation string, workloads []string, restampBy string) error {
 	if slotID == "" || custodian == "" {
 		return errors.New("slot id and custodian handle required")
 	}
@@ -715,10 +643,19 @@ func (r *Registry) RecordMachineEnrollment(ctx context.Context, slotID, custodia
 		return ErrQuotaExhausted
 	}
 
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE slots SET enrolled_by = $1, node_class = $2, autonomy = $3, affiliation = $4, workloads = $5, enrolled_at = $6
-		 WHERE slot_id = $7`,
-		custodian, nodeClass, autonomy, affiliation, strings.Join(workloads, ","), time.Now().Unix(), slotID); err != nil {
+	// portal_enrol_slot / portal_restamp_slot (schema version 10): the record
+	// is an owner-site column class, written only through these.
+	if restampBy == "" {
+		_, err = tx.ExecContext(ctx, `SELECT portal_enrol_slot($1, $2, $3, $4, $5, $6)`,
+			slotID, custodian, nodeClass, autonomy, affiliation, strings.Join(workloads, ","))
+	} else {
+		_, err = tx.ExecContext(ctx, `SELECT portal_restamp_slot($1, $2, $3, $4, $5, $6, $7)`,
+			slotID, custodian, nodeClass, autonomy, affiliation, strings.Join(workloads, ","), restampBy)
+	}
+	if err != nil {
+		if err = mapSiteError(err); errors.Is(err, ErrNotFound) {
+			return ErrSlotNotEnrollable
+		}
 		return fmt.Errorf("stamp machine enrollment: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

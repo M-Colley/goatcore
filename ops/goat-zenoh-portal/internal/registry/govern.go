@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 )
@@ -158,26 +159,15 @@ func (r *Registry) ListGovernAdmins(ctx context.Context, org string, onlyActive 
 // monotonic). ErrNotFound on an unknown id; removing an already-removed row is
 // a no-op that succeeds.
 func (r *Registry) RemoveGovernAdmin(ctx context.Context, id, removedBy string) error {
-	g, err := r.GetGovernAdmin(ctx, id)
-	if err != nil {
-		return err
-	}
-	if g.Status != GovernAdminActive {
-		return nil
-	}
-	var n int
-	if err := r.db.GetContext(ctx, &n,
-		`SELECT COUNT(*) FROM govern_admins WHERE org = $1 AND status = $2`,
-		g.Org, GovernAdminActive); err != nil {
-		return err
-	}
-	if n <= 1 {
+	// portal_remove_govern_admin (schema version 8): only at the hub, with the
+	// org's active admins counted there; GP003 is the last admin, GP001 a site
+	// that is not the hub.
+	_, err := r.db.ExecContext(ctx, `SELECT portal_remove_govern_admin($1, $2)`, id, removedBy)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "GP003" {
 		return ErrLastGovernAdmin
 	}
-	_, err = r.db.ExecContext(ctx,
-		`UPDATE govern_admins SET status = $1, removed_at = $2, removed_by = $3 WHERE id = $4 AND status = $5`,
-		GovernAdminRemoved, nowUnix(), removedBy, id, GovernAdminActive)
-	return err
+	return mapSiteError(err)
 }
 
 // GovernNarrowedOrgs returns the set of orgs holding at least one ACTIVE

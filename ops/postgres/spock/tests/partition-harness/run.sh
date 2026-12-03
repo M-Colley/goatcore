@@ -277,8 +277,13 @@ echo "  replicating: ${DBS[*]}"
 # setting goat.hub_site, written as ory-narrow-repset writes it from
 # goatnet_hub_site; never a replicated row. Set after the subscriptions, so
 # the scenarios also show that running apply workers read it after a reload.
+# The hub epoch (goatnet_hub_epoch, 128 bits of random hex, new at every hub
+# move) the same way: the portal registry's re-stamps of a slot's enrolment
+# record carry it (schema version 10). One value per run, at both sites.
+HUB_EPOCH="$(openssl rand -hex 16)"
 for s in a b; do
-  printf '%s\n' "SET goat.hub_site = '';" "ALTER SYSTEM SET goat.hub_site = 'site_a';" "SELECT pg_reload_conf();" \
+  printf '%s\n' "SET goat.hub_site = '';" "ALTER SYSTEM SET goat.hub_site = 'site_a';" \
+    "SET goat.hub_epoch = '';" "ALTER SYSTEM SET goat.hub_epoch = '$HUB_EPOCH';" "SELECT pg_reload_conf();" \
     | docker exec -i "$PFX-$s" psql -U postgres -d kratos -v ON_ERROR_STOP=1 -q >/dev/null
 done
 sleep 1
@@ -459,7 +464,8 @@ fi
 
 # Scenarios leave rows behind, and one that diverges would make every later
 # one fail on its drift. After each scenario, both sites go back to the rows
-# they held at baseline. The revocation ledgers and the operator-key filer
+# they held at baseline, the tables a store keeps at each site included
+# (harness.py reset-tables). The revocation ledgers and the operator-key filer
 # table are insert-only and keep every row; no scenario reuses an id.
 snapshot_baseline() {
   local s db t
@@ -468,7 +474,7 @@ snapshot_baseline() {
     while read -r t; do
       insert_only_table "$t" && continue
       q "$s" "$db" "CREATE TABLE harness_baseline.\"$t\" AS SELECT * FROM public.\"$t\";"
-    done < <("${PY[@]}" tables "$db")
+    done < <("${PY[@]}" reset-tables "$db")
   done; done
 }
 reset_to_baseline() {
@@ -479,7 +485,7 @@ reset_to_baseline() {
       insert_only_table "$t" && continue
       sql+=" DELETE FROM public.\"$t\" x WHERE NOT EXISTS (SELECT 1 FROM harness_baseline.\"$t\" b WHERE b::text = x::text);"
       sql+=" INSERT INTO public.\"$t\" SELECT * FROM harness_baseline.\"$t\" b WHERE NOT EXISTS (SELECT 1 FROM public.\"$t\" x WHERE x::text = b::text);"
-    done < <("${PY[@]}" tables "$db")
+    done < <("${PY[@]}" reset-tables "$db")
     q "$s" "$db" "$sql" >/dev/null
   done; done
   sync_all

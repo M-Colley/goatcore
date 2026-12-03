@@ -170,17 +170,25 @@ func (r *Registry) RepairAffiliations(ctx context.Context, req AffiliationRepair
 	}
 
 	for _, row := range result.Rows {
-		query := `UPDATE machine_grants SET affiliation = $1 WHERE custodian = $2 AND affiliation = $3`
+		var n int64
 		if row.Kind == "slot" {
-			query = `UPDATE slots SET affiliation = $1 WHERE slot_id = $2 AND affiliation = $3`
-		}
-		updated, err := tx.ExecContext(ctx, query, req.To, row.ID, row.Affiliation)
-		if err != nil {
-			return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, err)
-		}
-		n, err := updated.RowsAffected()
-		if err != nil {
-			return nil, fmt.Errorf("count affiliation repair rows: %w", err)
+			// A slot's affiliation is part of its enrolment record, an
+			// owner-site column class (schema version 10, design §5.2): the
+			// repair is the hub's re-stamp of the record, captured.
+			if err := tx.GetContext(ctx, &n, `SELECT portal_restamp_affiliation($1, $2, $3, $4)`,
+				row.ID, row.Affiliation, req.To, actor); err != nil {
+				return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, mapSiteError(err))
+			}
+		} else {
+			updated, err := tx.ExecContext(ctx,
+				`UPDATE machine_grants SET affiliation = $1 WHERE custodian = $2 AND affiliation = $3`,
+				req.To, row.ID, row.Affiliation)
+			if err != nil {
+				return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, err)
+			}
+			if n, err = updated.RowsAffected(); err != nil {
+				return nil, fmt.Errorf("count affiliation repair rows: %w", err)
+			}
 		}
 		if n != 1 {
 			return nil, ErrAffiliationRepairStale

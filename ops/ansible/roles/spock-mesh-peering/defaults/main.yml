@@ -203,6 +203,9 @@ spock_mesh_portal_registry_tables:
   - slot_ranges
   - slot_collections
   - portal_hub_views
+  # Added at schema version 10: the hub's captured re-stamps of a slot's
+  # enrolment record.
+  - portal_slot_restamps
   # Added after version 1 (TablesSince1): leaves issued per slot, and
   # carriage (ADR 1251). carriage_pods also carries a pod's last pull, a
   # counter that moves to the per-site store with the others (design 3.2).

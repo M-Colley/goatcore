@@ -228,6 +228,63 @@ con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-a
   echo "$id"
 }
 
+# Slots, ranges and a slot's enrolment record (schema version 10). The
+# harness's portal databases record no site name, so a scenario about an
+# owner-site class names each site and its hub in its seed (reg_sites); the
+# harness resets every declared table after each scenario, these included.
+reg_sites() { # reg_sites   each site records its own name and site_a as its hub (SetSite, SetHub)
+  local s
+  for s in a b; do
+    reg "$s" "INSERT INTO portal_site (singleton, site, set_at, hub) VALUES (true, 'site_$s', $(now_s), 'site_a')
+              ON CONFLICT (singleton) DO UPDATE SET site = EXCLUDED.site, set_at = EXCLUDED.set_at, hub = EXCLUDED.hub;
+              INSERT INTO portal_hub_views (site, hub, set_at) VALUES ('site_$s', 'site_a', $(now_s))
+              ON CONFLICT (site) DO UPDATE SET hub = EXCLUDED.hub, set_at = EXCLUDED.set_at;" >/dev/null
+  done
+}
+reg_hub_pool() { # reg_hub_pool <n>   n free slots at the hub, as InitializeSlotPool writes them
+  reg a "INSERT INTO slots (slot_id, idx) SELECT 'slot-$RUN-' || i, i FROM generate_series(0, $1 - 1) i;" >/dev/null
+}
+reg_ranges() { # reg_ranges <site:lo-hi> ...   the hub's slot ranges, as ApplySlotRanges writes them at the hub
+  local r
+  for r in "$@"; do
+    reg a "INSERT INTO slot_ranges (site, lo, hi) VALUES ('site_${r%%:*}', $(cut -d: -f2 <<<"$r" | cut -d- -f1), ${r##*-});" >/dev/null
+  done
+}
+reg_claim_idx() { # reg_claim_idx <site> <system>  -> the claimed slot's idx   AllocateSlot: the first free slot this site may claim
+  reg "$1" "UPDATE slots SET assigned_to = '$2', assigned_at = $(now_s), revoked_at = NULL,
+                   assignment_id = gen_random_uuid()::text, generation = generation + 1,
+                   enrolled_by = NULL, node_class = NULL, autonomy = NULL, affiliation = NULL,
+                   workloads = NULL, enrolled_at = NULL
+             WHERE slot_id = (SELECT slot_id FROM slots WHERE assigned_to IS NULL AND portal_slot_claimable(idx)
+                               ORDER BY idx LIMIT 1)
+            RETURNING idx;"
+}
+reg_slot_at() { # reg_slot_at <site> <idx>  -> the slot id at that index
+  reg "$1" "SELECT slot_id FROM slots WHERE idx = $2 AND slot_id LIKE 'slot-$RUN-%';"
+}
+reg_do() { # reg_do <site> <word> <sql>  -> word, or "refused: <reason>"
+  local out
+  if out="$(reg "$1" "$3" 2>&1)"; then
+    echo "$2"
+  else
+    echo "refused: $(grep -E 'ERROR' <<<"$out" | sed -E 's/^.*ERROR: *//' | paste -sd ' ' -)"
+  fi
+}
+reg_enrol() { # reg_enrol <site> <slot id> <custodian>  -> enrolled | refused: ...   RecordMachineEnrollment
+  reg_do "$1" enrolled "SELECT portal_enrol_slot('$2', '$3', 'SENSOR', 'manual', 'unit-x', '');"
+}
+reg_restamp() { # reg_restamp <site> <slot id> <custodian>  -> restamped | refused: ...   RestampMachineCustody
+  reg_do "$1" restamped "SELECT portal_restamp_slot('$2', '$3', 'SENSOR', 'manual', 'unit-x', '', 'harness-operator');"
+}
+reg_reallocate() { # reg_reallocate <site> <slot id> <system>   RevokeSlot, then AllocateSlot of the same slot
+  reg "$1" "UPDATE slots SET assigned_to = NULL, assigned_at = NULL, revoked_at = $(now_s), generation = generation + 1
+             WHERE slot_id = '$2';
+            UPDATE slots SET assigned_to = '$3', assigned_at = $(now_s), revoked_at = NULL,
+                   assignment_id = gen_random_uuid()::text, generation = generation + 1,
+                   enrolled_by = NULL, node_class = NULL, autonomy = NULL, affiliation = NULL,
+                   workloads = NULL, enrolled_at = NULL, identity_id = NULL
+             WHERE slot_id = '$2';" >/dev/null
+}
 con_ledger() { # con_ledger <site> <kind> <subject>  -> ledger rows for that subject (design §3.1 class 3)
   # The design gives the console's onboard database the ADR 1193 ledger,
   # goat_revocations; a database without one has no ledger, and the answer says so.

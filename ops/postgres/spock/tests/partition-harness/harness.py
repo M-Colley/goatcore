@@ -14,6 +14,8 @@ Subcommands:
   pins                       shell assignments NB_IMAGE, KRATOS_IMAGE, HYDRA_IMAGE
   tables <db>                replicated tables of netbird | kratos | hydra |
                              portal_registry | id_console_onboard | id_console_orgs
+  reset-tables <db>          the tables reset after each scenario: the replicated
+                             ones and the store's tables kept at each site
   repset <db>                the replication set that database's tables are in
   drift-env <out> <portA> <portB> <pwvar>
                              env file for ops/ansible/roles/spock-drift-watch
@@ -71,6 +73,19 @@ def go_string_list(path, var):
 
 def load(path):
     return yaml.safe_load(path.read_text())
+
+
+# Tables a store keeps at each site and the harness does not replicate. They
+# are reset to their baseline after each scenario with the replicated ones, so
+# a site name one scenario records does not carry into the next.
+SITE_TABLES = {
+    "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables"),
+                        ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
+}
+
+
+def reset_tables(db):
+    return tables(db) + [t for path, var in SITE_TABLES.get(db, []) for t in go_string_list(path, var)]
 
 
 def tables(db):
@@ -260,6 +275,8 @@ def main(argv):
         pins()
     elif cmd == "tables":
         print("\n".join(tables(args[0])))
+    elif cmd == "reset-tables":
+        print("\n".join(reset_tables(args[0])))
     elif cmd == "repset":
         print(REPSET[args[0]])
     elif cmd == "drift-env":

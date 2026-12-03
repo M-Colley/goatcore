@@ -192,10 +192,25 @@ func cmdServe(args []string) error {
 			}
 		}
 	}
-	if err := reg.EnsureSlotRanges(context.Background(), ranges); err != nil {
+	// The registry's hub checks read the server setting goat.hub_site, so
+	// GOAT_HUB_SITE must name the same hub; then the slot ranges, which only
+	// the hub writes and every other site must match (design island-mode-multi-writer.md §5.2).
+	if err := reg.RequireHub(context.Background(), site.Hub); err != nil {
 		return err
 	}
-	slog.Info("registry site", "site", site.Site, "slot_ranges", cfg.SlotRanges)
+	if err := reg.ApplySlotRanges(context.Background(), ranges, site.Site, site.Hub); err != nil {
+		return err
+	}
+	// The data fixes made at start run only at the hub (or a single-site
+	// portal) and write only values that are empty or wrong (design
+	// island-mode-multi-writer.md §5.2); away from the hub they write nothing.
+	fills, err := reg.RunStartFills(context.Background())
+	if err != nil {
+		return err
+	}
+	slog.Info("start fills", "at_hub", site.SingleSite() || site.IsHub(),
+		"labels", fills.Labels, "grants", fills.Grants, "stamps", fills.Stamps)
+	slog.Info("registry site", "site", site.Site, "hub", site.Hub, "slot_ranges", cfg.SlotRanges)
 
 	// Per-uuid slot-pool mode (ADR 1025): bake the deterministic slot pool into
 	// the registry once. Idempotent (no-op once populated). The salt + size MUST

@@ -408,6 +408,9 @@ issued to two subjects.
 | `portal-c1-grant-both-sides` | P26 | Two grant rows |
 | `portal-c1-govern-nominate-both-sides` | P29 | Both nominations present |
 | `portal-c2-slot-claim-both-sides` | P1, P14-P16 | Each claim is from its own site's range; no anchor assigned twice |
+| `portal-c2-enrolment-owner-only` | P9, P15 | An enrolment asked at a site that does not own the slot is refused; the owner's enrolment record stands at both sites (design [island-mode-multi-writer.md](island-mode-multi-writer.md) §5.2, version 10) |
+| `portal-c2-custody-restamp-by-hub` | P15 | A custody re-stamp at a site that is not the hub is refused; the hub's re-stamp overrides the owner's enrolment within one assignment, at both sites |
+| `portal-c2-restamp-after-reallocation` | P15 | A re-stamp of an assignment the owner has since revoked and re-allocated is not applied; the new assignment's record stands |
 | `portal-c2-vendor-edit-owner-only` | P3-P5 | The non-owner edit is refused |
 | `portal-c2-collect-once-both-sides` | P7 | One collection; the second site refuses |
 | `portal-c2-machine-enroll-both-sides` | P9 | Two machines on two anchors |
