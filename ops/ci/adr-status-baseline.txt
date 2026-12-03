@@ -24,4 +24,3 @@
 
 1033   # `goat health` network-health surface exists
 1038   # `goat access` / `goat blob` / `goat schema` (Phase G) exist
-1129   # `goat warrant` exists (ACL generated from ops/warrant/)

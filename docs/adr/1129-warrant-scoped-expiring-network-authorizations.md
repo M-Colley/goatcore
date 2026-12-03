@@ -1,6 +1,6 @@
 # ADR 1129 — warrant: scoped, evidenced, expiring network authorizations on two planes
 
-**Status:** Proposed (2026-08-13, platform) · **Design:** [warrant.md](../design/warrant.md) · **Track:** `warrant`
+**Status:** Accepted (2026-08-13, platform) — built in part: the port-set registry and generator (`ops/warrant/port-sets.yaml`, `generate.py`), `expires:` with the scheduled removal (`ops/warrant/expire.py`), and `goat warrant why-blocked` (`crates/goat-cli/src/cmd/warrant.rs`), from the initial imports 5436489c0 and a106302df; the per-node listening-surface publisher (D2) is not built · **Design:** [warrant.md](../design/warrant.md) · **Track:** `warrant`
 
 **The name.** A **warrant** is a narrowly-scoped authorization, issued quickly by
 a named authority, that **expires**. That is not a metaphor for what this

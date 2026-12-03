@@ -1,6 +1,6 @@
 # ADR 0322 — wg-cp0 declarative substrate: one source-of-truth, one reconcile pipeline
 
-**Status:** Proposed (2026-05-13).
+**Status:** Accepted — built: ops/enrollment/cmd/wg-cp0 (reconcile, onboard, rotate, update-endpoints, update-ttl, remove, add-relay; dry-run unless `--apply`), ops/enrollment/peerset, `bundle-create --reuse-keypair-from`, and `wg syncconf` reload in the wg-cp0-server role; not in use while [ADR 1192](1192-wg-cp0-paused-public-dns-entry-point.md) pauses wg-cp0. Proposed 2026-05-13.
 **Date:** 2026-05-13
 **Series:** silent-control-plane (composes with ADR 0313 / 0314 / 0315 / 0316 / 0319 / 0321).
 **Prerequisite:** [ADR 0321](0321-wg-cp0-perimeter-not-acl.md) — open-perimeter must ship first; this ADR is "additive hardening on top of a working mesh," not a co-requisite for one.

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-05-01) |
+| Status | Proposed (2026-05-01) — built in part: an opt-in io_uring runtime behind `GOAT_RELAY_USE_URING` (goat-relay/src/runtime.rs, listener/uring_compat.rs, the WebSocket accept path in listener/ws.rs); the default runtime is still tokio `current_thread`, and the QUIC adapter (listener/quic_uring.rs) is not built |
 | Repo scope | goat core (goat-relay binary) |
 | Supersedes | none |
 | Superseded by | none |

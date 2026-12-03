@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: the management image's service-user commands, rotation included (`ops/netbird/patches/service-user-token-bootstrap.patch`, #1436), and standup phase 11's step (`ops/scripts/standup-bootstrap-token.py`, #1442, #1457) |
 | Date | 2026-11-27 |
 | Repo scope | goat core (`ops/netbird/patches/service-user-token-bootstrap.patch`, `.github/workflows/netbird-mgmt.yml`, `ops/pins/fleet-pins.yaml`, `crates/goatbuilder/src/standup.rs`, `ops/scripts/goat-standup.sh`, `ops/scripts/netbird-service-identities.py`, `ops/secrets/posture.py`, `ops/ansible/dashboard-deploy.yml`, `ops/netbird/service-identities.yaml`), private overlays (a deployment that pins its own management image bumps that pin) |
 | Supersedes | — |

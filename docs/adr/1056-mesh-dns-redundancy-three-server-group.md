@@ -1,6 +1,6 @@
 # ADR 1056 — Mesh DNS redundancy via a 3-server nameserver group
 
-**Status:** Proposed
+**Status:** Accepted — built: the per-site `mesh_dns_servers` list of one to three mesh-resident CoreDNS replicas registered as one NetBird nameserver group (`ops/ansible/goat-coredns.yml`). Amended by [ADR 1235](1235-per-site-mesh-dns-nameserver-groups.md) (Proposed).
 **Date:** 2026-06-20
 **Driver:** a single mesh CoreDNS that goes unreachable when its relay path flaps takes down all service-subdomain resolution (`Nameservers 0/1`).
 **Design:** [`mesh-dns-redundancy.md`](../design/mesh-dns-redundancy.md). **Companion:** `dns-service-discovery.md`.

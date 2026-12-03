@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted. No live effect on merge: the groups exist only once a scope that declares them is re-applied, and no peer is declared into them here |
+| Status | Accepted — built in part: `PEERING-EDGE` in the group taxonomy (`ops/ansible/netbird_acl_taxonomy.yml`), the identity grammar and the class guards (`ops/ci/check-node-class-membership.sh`, `ops/ci/check-membership-reconcile.py`), placed by `ops/ansible/mesh-enroll-host.yml` and `join-node` (#1623); not built: the `FABRIC-CORE` group (decision 2). The rules and assertions are each deployment's intents. No live effect on merge: the groups exist only once a scope that declares them is re-applied, and no peer is declared into them here |
 | Date | 2026-11-06 |
 | Deciders | operator |
 | Repo scope | goat core (node-class vocabulary, live-membership guards) |

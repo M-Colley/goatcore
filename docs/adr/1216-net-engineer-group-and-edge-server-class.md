@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted. No live effect on merge: the groups exist only once a scope is re-applied, and no person or machine is declared into them |
+| Status | Accepted — built in this repository: the port-set `device-admin` (`ops/warrant/port-sets.yaml`), the guards `ops/ci/check-node-class-membership.sh` and `ops/ci/check-no-all-any-port-policies.py`, and the lifecycle sweep's exempt bucket (`ops/scripts/lifecycle-sweep.py`). `NET-ENGINEER` and `EDGE-SERVER` and their rules (decisions 1, 2, 4 and 5) belong in a deployment's group taxonomy and rule matrix (`ops/ansible/netbird_acl_taxonomy.yml`, `netbird_acl_matrix.yml`), which this repository's copies do not yet carry. No live effect on merge: the groups exist only once a scope is re-applied, and no person or machine is declared into them |
 | Date | 2026-11-02 |
 | Deciders | operator |
 | Repo scope | goat core (mesh ACL declaration, identity grammar, portal mint, lifecycle sweep) |
