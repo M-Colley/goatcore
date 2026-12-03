@@ -318,6 +318,15 @@ def step_lost(node, site, peers, j, a):
     for label, side in (("node", node), ("founder", site)):
         for c in left_copy_roles(side):
             print("lost: " + copy_role_line(f"the {label}", c))
+    # So is a copy marker a reseed left (the platform-admin guard trusts a copy
+    # only while one names it), and deleted: in a database this rebuild
+    # copies, the marker of its founder subscription stays while that copy is
+    # under way, for its synced step to end.
+    rebuilt = {d["db"]: d["founder_sub"]["sub"] for d in dbs}
+    for db in spock_dbs(node):
+        if has_marker(node, db):
+            for line in clear_left_markers(node, db, "lost", rebuilt.get(db)):
+                print(line)
     if not dbs:
         raise Refused("GB-345", "no slot the site keeps for the node's subscriptions reads wal_status = lost, and neither does the node's slot for the site's subscription from it: there is nothing to seed again, and copying a healthy node again only costs the copy")
     for d in dbs:
@@ -912,6 +921,36 @@ def has_marker(side, db):
     return is_true(side.one(db, f"SELECT to_regclass({lit(MARKER)}) IS NOT NULL;"))
 
 
+def clear_left_markers(node, db, step, keep=None):
+    """Delete each copy marker in `db` and name it, in one statement. The one
+    kept is `keep`'s, the subscription from the founder a rebuild of `db`
+    copies through, and only while that copy is under way (the subscription
+    enabled, a table not yet copied): the synced step of that rebuild deletes
+    it. The lines to print."""
+    busy = "SELECT NULL::text WHERE false"
+    if keep:
+        busy = f"""SELECT {lit(keep)}::text WHERE EXISTS (
+                       SELECT 1 FROM spock.local_sync_status ls
+                       JOIN spock.subscription s ON s.sub_id = ls.sync_subid
+                       WHERE s.sub_name = {lit(keep)} AND s.sub_enabled
+                         AND ls.sync_relname IS NOT NULL AND ls.sync_status <> 'r')"""
+    rows = node.q(db, f"""WITH busy(sub) AS ({busy}),
+                         gone AS (DELETE FROM {MARKER} m WHERE m.sub_name NOT IN (SELECT sub FROM busy WHERE sub IS NOT NULL)
+                                  RETURNING m.sub_name, m.copy_user, m.at::text)
+                    SELECT 'deleted', sub_name, copy_user, at FROM gone
+                    UNION ALL
+                    SELECT 'kept', m.sub_name, m.copy_user, m.at::text FROM {MARKER} m WHERE m.sub_name IN (SELECT sub FROM busy)
+                    ORDER BY 2;""")
+    lines = []
+    for what, sub, user, at in rows:
+        if what == "kept":
+            lines.append(f"{step}: {db}: the copy marker for {sub}, the subscription from the founder this rebuild copies through "
+                         f"(role {user}, {at}): its copy is under way: kept; this rebuild's synced step deletes it")
+        else:
+            lines.append(f"{step}: {db}: a copy marker an earlier run left: {sub} (role {user}, {at}): deleted")
+    return lines
+
+
 def copy_name_fits(sub):
     """Whether the copy's application_name, <sub>_copy, fits the 63 bytes
     Postgres keeps of it, so the guard can tell this subscription's copy
@@ -1029,8 +1068,8 @@ def step_reseed(node, site, peers, j, a):
     # So is a copy marker: this run writes its own, when its founder is the hub.
     for d in dbs:
         if has_marker(node, d["db"]):
-            for r in node.q(d["db"], f"DELETE FROM {MARKER} RETURNING sub_name, copy_user, at;"):
-                print(f"reseed: {d['db']}: a copy marker an earlier run left: {r[0]} (role {r[1]}, {r[2]}): deleted")
+            for line in clear_left_markers(node, d["db"], "reseed", d["founder_sub"]["sub"]):
+                print(line)
     byname = {}
     for p in peers.values():
         for d in dbs:
@@ -1749,6 +1788,80 @@ def self_test():
             assert bool(truncates) == (want is None), (long_name, truncates)
             if want:
                 assert not n_side.sql or all(x.lstrip().startswith("SELECT") and "sub_" not in x for x in n_side.sql), n_side.sql
+            else:
+                # The reseed step's sweep keeps only its own founder
+                # subscription's marker while that copy is under way.
+                swept = [" ".join(x.split()) for x in n_side.sql if "DELETE FROM public.goat_reseed_copy" in x]
+                assert len(swept) == 1, n_side.sql
+                assert all(f"s.sub_name = {lit(long_name)}" in x and "s.sub_enabled" in x for x in swept), swept
+    finally:
+        globals().update(saved)
+    # A copy marker is kept only for the subscription from the founder this
+    # rebuild copies through, in a database it rebuilds, while that copy is
+    # under way (enabled, a table not yet copied); every other marker is
+    # deleted and named, in one statement per database.
+    class MarkSide:
+        def __init__(self, rows=()):
+            self.sql, self.rows = [], list(rows)
+
+        def q(self, db, sql):
+            self.sql.append((db, sql))
+            return self.rows if "goat_reseed_copy" in sql else []
+
+        def one(self, db, sql):
+            self.sql.append((db, sql))
+            return ""
+    ms = MarkSide([["deleted", "sub_gone", "replicator", "2026-12-03 14:01:01+00"],
+                   ["kept", "sub_a_to_b", "replicator", "2026-12-03 14:02:02+00"]])
+    lines = clear_left_markers(ms, "kratos", "lost", "sub_a_to_b")
+    assert lines == ["lost: kratos: a copy marker an earlier run left: sub_gone (role replicator, 2026-12-03 14:01:01+00): deleted",
+                     "lost: kratos: the copy marker for sub_a_to_b, the subscription from the founder this rebuild copies through "
+                     "(role replicator, 2026-12-03 14:02:02+00): its copy is under way: kept; this rebuild's synced step deletes it"], lines
+    marker_sql = [x for _, x in ms.sql if "goat_reseed_copy" in x]
+    assert len(ms.sql) == 1 and len(marker_sql) == 1, ms.sql
+    one = " ".join(marker_sql[0].split())
+    assert one.startswith("WITH ") and "DELETE FROM public.goat_reseed_copy" in one and "RETURNING" in one, one
+    assert "s.sub_name = 'sub_a_to_b'" in one and "s.sub_enabled" in one and "ls.sync_status <> 'r'" in one, one
+    # With no subscription to keep, every marker goes.
+    ms = MarkSide()
+    clear_left_markers(ms, "other", "lost", None)
+    one = " ".join(ms.sql[0][1].split())
+    assert "DELETE FROM public.goat_reseed_copy" in one and "sub_enabled" not in one, one
+    # The lost step sweeps every Spock database, keeping nothing in one it
+    # does not rebuild.
+    lost_stubs = {"spock_dbs": lambda side: ["kratos", "other"], "local_node": lambda side, db: None,
+                  "has_marker": lambda side, db: True, "left_copy_roles": lambda side: []}
+    saved = {k: globals()[k] for k in lost_stubs}
+    globals().update(lost_stubs)
+    try:
+        ns = MarkSide()
+        try:
+            step_lost(ns, MarkSide(), {}, Journal(None), argparse.Namespace())
+            raise AssertionError("the lost step found something to rebuild")
+        except Refused as err:
+            assert err.code == "GB-345", err
+        swept = [(db, " ".join(x.split())) for db, x in ns.sql if "goat_reseed_copy" in x]
+        assert [db for db, _ in swept] == ["kratos", "other"], ns.sql
+        assert all("DELETE FROM public.goat_reseed_copy" in x and "sub_enabled" not in x for _, x in swept), swept
+    finally:
+        globals().update(saved)
+    # In a database the lost step finds to rebuild, its sweep keeps the
+    # marker of that database's subscription from the founder while its copy
+    # is under way; in one it does not, nothing.
+    lost_stubs = {"spock_dbs": lambda side: ["kratos", "other"], "has_marker": lambda side, db: True,
+                  "left_copy_roles": lambda side: [],
+                  "local_node": lambda side, db: None if db == "other" else ("zagros_a" if side is fs else "zagros_b"),
+                  "subs_all": lambda side, db: [{"sub": "sub_a_to_b", "provider": "zagros_a", "slot": "spk_a_b"}],
+                  "subs_from": lambda side, db, origin: [], "slot_state": lambda side, slot: ("lost", "")}
+    saved = {k: globals()[k] for k in lost_stubs}
+    ns, fs = MarkSide(), MarkSide()
+    globals().update(lost_stubs)
+    try:
+        out = step_lost(ns, fs, {}, Journal(None), argparse.Namespace())
+        assert [d["db"] for d in out["dbs"]] == ["kratos"], out
+        swept = {db: " ".join(x.split()) for db, x in ns.sql if "goat_reseed_copy" in x}
+        assert "s.sub_name = 'sub_a_to_b'" in swept["kratos"] and "s.sub_enabled" in swept["kratos"], swept
+        assert "sub_enabled" not in swept["other"], swept
     finally:
         globals().update(saved)
     print("spock-reseed: self-test ok")

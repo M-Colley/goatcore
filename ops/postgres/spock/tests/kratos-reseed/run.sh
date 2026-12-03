@@ -19,7 +19,7 @@
 # the hub). WAL is written until A's slots for B and B's for A read
 # wal_status = lost (CAP, 64MB by default). B returns and is rebuilt from A
 # with spock-reseed.py's eight steps, as `goatbuilder join-node --reseed` runs
-# them. Before its reseed step, B holds a copy marker an earlier run left, and
+# them. Before its lost step, B holds a copy marker an earlier run left, and
 # a role that is not a superuser tries to write one. Between its reseed and
 # synced steps, a session at B that looks like the copy grants PLATFORM-ADMIN
 # to an identity the hub does not hold.
@@ -31,7 +31,7 @@
 #     PLATFORM-ADMIN: B holds the fourth identity without it, logged by the
 #     guard, and the reseed step names other's founder as not the hub;
 #   - a marker written by a role that is not a superuser is refused, the
-#     reseed step deletes and names the marker an earlier run left, and no
+#     lost step deletes and names the marker an earlier run left, and no
 #     marker is left on B after the synced step;
 #   - the synced step refuses with GB-349 naming the identity granted at B in
 #     the copy's window, and passes once that identity is removed at B;
@@ -226,11 +226,16 @@ elif q b kratos "SET ROLE kratos_app; INSERT INTO goat_reseed_copy (sub_name, co
 else
   ev "a copy marker written by a role that is not a superuser: refused"
 fi
-# A marker an earlier run left: the reseed step deletes it and names it.
+# A marker an earlier run left: the lost step deletes it and names it, before
+# anything else is done.
 q b kratos "INSERT INTO goat_reseed_copy (sub_name, copy_user) VALUES ('sub_gone', 'replicator');" >/dev/null 2>&1 \
   || ev "FAIL: no copy marker could be left at B"
 
 step lost || { ev "FAIL: B's lost step"; exit 1; }
+grep -q "^lost: kratos: a copy marker an earlier run left: sub_gone (role replicator, .*): deleted$" "$OUT/b-lost.txt" \
+  || { ev "FAIL: B's lost step did not name and delete the marker an earlier run left"; ok=0; }
+[[ "$(q b kratos "SELECT count(*) FROM goat_reseed_copy;")" == 0 ]] \
+  || { ev "FAIL: a copy marker an earlier run left is still at B after the lost step"; ok=0; }
 step caught-up || { ev "FAIL: B's caught-up step"; exit 1; }
 rc=0; step export || rc=$?
 ACCEPT=()
@@ -254,8 +259,6 @@ for st in export size reseed; do
 done
 grep -q "^reseed: kratos: for the copy, at the founder: role spock_reseed_copy_" "$OUT/b-reseed.txt" \
   || { ev "FAIL: B's reseed step made no copy role at the founder, so the roles left at GB-349 are not checked"; ok=0; }
-grep -q "a copy marker an earlier run left: sub_gone" "$OUT/b-reseed.txt" \
-  || { ev "FAIL: B's reseed step did not name the marker an earlier run left"; ok=0; }
 grep -q "^reseed: kratos: the founder site_a is the hub" "$OUT/b-reseed.txt" \
   || { ev "FAIL: B's reseed step did not name kratos's founder as the hub"; ok=0; }
 grep -q "^reseed: other: the founder other_a is not the hub" "$OUT/b-reseed.txt" \

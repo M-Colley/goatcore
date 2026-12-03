@@ -717,7 +717,7 @@ exit 1 when its condition does not hold:
 
 | Step | What it checks or does | Refuses when |
 |---|---|---|
-| 1 `lost` | Reads, in every database with a Spock node, the slot at its provider of each of the node's subscriptions, and the node's slot for each subscription the founder and the peers hold from it, and names any copy role a reseed left (step 5) | no slot the node needs reads `lost` (GB-345): nothing to rebuild; the node subscribes to a site not given, or has no subscription from the founder (GB-390) |
+| 1 `lost` | Reads, in every database with a Spock node, the slot at its provider of each of the node's subscriptions, and the node's slot for each subscription the founder and the peers hold from it, names any copy role a reseed left (step 5), and deletes and names any copy marker one left (below) | no slot the node needs reads `lost` (GB-345): nothing to rebuild; the node subscribes to a site not given, or has no subscription from the founder (GB-390) |
 | 2 `caught-up` | Reads the founder's subscription from the node, and that subscription's slot on the node against the node's WAL position. Passes with a note when that slot is lost: the founder can never take the node's writes, and step 3 carries them | the founder has not taken the node's own writes within the wait (GB-346) |
 | 3 `export` | With no other client connected, compares each table of the founder's replication sets with the founder, by primary key and row digest, and writes the rows only the node holds, or holds changed, to `<journal>.export.json` (mode 0600). A row written at the node after the founder's last applied commit from it (`spock.progress.remote_commit_ts`; each row's own commit timestamp and origin from `pg_xact_commit_timestamp_origin`) is to be replayed; any other is for review. It also writes the copy's plan: the tables that differ and the replicated tables whose foreign keys reach them, which are copied; the tables already the same, which are left alone; and each table that is not replicated, holds rows and whose foreign keys reach a copied table, which the truncate empties | the export holds rows, or a table to empty, and `--accept` is not its digest (GB-388); a client is connected (GB-389); a table has no primary key (GB-390) |
 | 4 `size` | Sums the replicated tables' sizes on the founder, and reads the node's live cap | the data is more than a quarter of the node's cap (GB-347; `--size-fraction`): the copy would cost the founder its slot on the node |
@@ -813,8 +813,12 @@ logs it, as for any replicated grant not from the hub. The guard tells the
 copy by its session name, `<subscription>_copy`, of which Postgres keeps 63
 bytes: when the founder is the hub and that name is longer, step 5 refuses
 before it changes anything (GB-489). A marker stays only while its copy can
-run: a run that stops after step 5 leaves it, and the next run's step 5
-deletes and names it before anything else. Step 6 deletes the marker once
+run: a run that stops after step 5 leaves it, and the next run's step 1
+deletes and names every marker in every database, in one statement per
+database, keeping only the marker of the subscription from the founder that
+run copies through, in a database it rebuilds, while that copy is under way
+(enabled, a table not yet copied); that run's step 6 deletes it. Step 5 does
+the same before it writes its own. Step 6 deletes the marker once
 every table is copied, drops the copy roles, then, when the founder is the
 hub, compares the identities holding
 `PLATFORM-ADMIN` on the node with the hub's and refuses (GB-349, naming each)

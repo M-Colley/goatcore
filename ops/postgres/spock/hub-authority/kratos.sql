@@ -43,8 +43,11 @@
 -- owned by postgres that no other role may read or write and that is in no
 -- replication set, names that subscription and that role: the re-seed writes
 -- the row before the copy, only when the provider is the hub, and deletes it
--- when the copy is over. A client backend with an origin session that is not
--- all of that reads 'unknown', and its grant is stripped.
+-- when the copy is over; a row a stopped re-seed left is deleted by the next
+-- re-seed's first step, unless it names the subscription that re-seed copies
+-- through while its copy is under way. A client backend with an origin
+-- session that is not all of that reads 'unknown', and its grant is
+-- stripped.
 --
 -- goat_ceiling_refused is in no replication set: each site keeps its own.
 -- Each row holds the groups exactly as received and the id of the local
