@@ -48,8 +48,10 @@ cleanup() {
 trap cleanup EXIT
 
 log "image"
+# The base is the ubuntu:24.04 release the CI apt cache was built from, by digest: a newer base
+# needs packages the cache does not hold (docs/design/ci-apt-failover.md).
 build_with_mirror_fallback --progress=plain -t "$IMG" - <<'EOF' || fail "building the test image"
-FROM ubuntu:24.04
+FROM ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 ARG UBUNTU_MIRROR=
 # CI passes the runner's Ubuntu mirror (.github/actions/apt-failover); unset, the image's sources stay.
 RUN if [ -n "$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \

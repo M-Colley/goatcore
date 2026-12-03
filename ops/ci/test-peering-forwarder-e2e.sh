@@ -33,7 +33,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/ops/ci/docker-build-mirror-fallback.sh"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
-IMAGE="${PF_E2E_IMAGE:-ubuntu:24.04}"
+# The base is the ubuntu:24.04 release the CI apt cache was built from, by digest: a newer base
+# needs packages the cache does not hold (docs/design/ci-apt-failover.md).
+IMAGE="${PF_E2E_IMAGE:-ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852}"
 P="pf-e2e-$$"
 WORK="$(mktemp -d)"
 WAN=198.51.100

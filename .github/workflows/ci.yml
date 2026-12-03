@@ -407,6 +407,8 @@ jobs:
         run: python3 -m pip install -q pyyaml ansible-core pytest
       - name: fixture image build failures stay visible
         run: python3 ops/ci/test_peering_build_failures.py
+      - name: the fixture images build from the ubuntu release the apt cache holds, by digest
+        run: python3 ops/ci/test_peering_fixture_base_pinned.py
       - name: the partner file's forwarder block is validated
         run: python3 -m pytest -q ops/ci/test_validate_partners_forwarder.py
       - name: the partner file's acceptance block is validated

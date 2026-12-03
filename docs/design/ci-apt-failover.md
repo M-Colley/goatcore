@@ -128,6 +128,8 @@ The runner image's own extra sources (for example packages.microsoft.com) are no
 
 `ci.yml` `python-and-ansible` installs `linux-modules-extra-$(uname -r)` for the runner's running Azure kernel, for its scsi_debug flash test. A cache built on one day holds only that day's kernel. On a newer runner kernel with the archive down, that install misses, and the test fails rather than skips. The cache must be refreshed when the runner kernel changes. The design of that test is the owner's decision, not part of the failover. `federation-e2e.yml` has the same limit for wireguard, and only on a kernel without its own module.
 
+The same holds for a base image. A floating `ubuntu:24.04` released after the cache was built carries newer libraries than the cache holds, and an install through the cache stops with unmet dependencies. Built: the peering-forwarder and peering-host-firewall fixtures (`ops/ci/test-peering-forwarder-role.sh`, `ops/ci/test-peering-forwarder-e2e.sh`, `ops/ci/test-host-firewall-role.sh`) build from the release the cache was built from, `ubuntu:noble-20261024.1`, by digest; `ops/ci/test_peering_fixture_base_pinned.py` holds them to one pinned base. A new cache moves that digest in the same change.
+
 ## Wired jobs
 
 - `ci.yml`: go, python-and-ansible, python-tests, peering-forwarder, peering-host-firewall, bats-bash32 and go-vuln.
