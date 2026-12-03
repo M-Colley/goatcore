@@ -137,6 +137,10 @@ chmod 644 "$WORK/management.json"
 NB_TABLES=()
 # goat_* tables are goat's ledgers, not NetBird's or Ory's: insert-only, never reset.
 goat_table() { [[ "$1" == goat_* ]]; }
+# Insert-only tables stay across scenarios, as the ledgers do: a trigger fired
+# ALWAYS refuses their DELETE, in replica mode too. Their rows have random ids
+# and replicate, so they are equal at both sites (onboardstore.ReplicatedTables).
+insert_only_table() { goat_table "$1" || [[ "$1" == operator_key_requesters ]]; }
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
 nb_list="'$(IFS=,; echo "${NB_TABLES[*]}" | sed "s/,/','/g")'"
 for s in a b; do
@@ -455,14 +459,14 @@ fi
 
 # Scenarios leave rows behind, and one that diverges would make every later
 # one fail on its drift. After each scenario, both sites go back to the rows
-# they held at baseline. The revocation ledger is insert-only and keeps every
-# row; no scenario reuses an id.
+# they held at baseline. The revocation ledgers and the operator-key filer
+# table are insert-only and keep every row; no scenario reuses an id.
 snapshot_baseline() {
   local s db t
   for s in a b; do for db in "${DBS[@]}"; do
     q "$s" "$db" "CREATE SCHEMA harness_baseline;"
     while read -r t; do
-      goat_table "$t" && continue
+      insert_only_table "$t" && continue
       q "$s" "$db" "CREATE TABLE harness_baseline.\"$t\" AS SELECT * FROM public.\"$t\";"
     done < <("${PY[@]}" tables "$db")
   done; done
@@ -472,7 +476,7 @@ reset_to_baseline() {
   for s in a b; do for db in "${DBS[@]}"; do
     sql="SET session_replication_role = replica;"
     while read -r t; do
-      goat_table "$t" && continue
+      insert_only_table "$t" && continue
       sql+=" DELETE FROM public.\"$t\" x WHERE NOT EXISTS (SELECT 1 FROM harness_baseline.\"$t\" b WHERE b::text = x::text);"
       sql+=" INSERT INTO public.\"$t\" SELECT * FROM harness_baseline.\"$t\" b WHERE NOT EXISTS (SELECT 1 FROM public.\"$t\" x WHERE x::text = b::text);"
     done < <("${PY[@]}" tables "$db")

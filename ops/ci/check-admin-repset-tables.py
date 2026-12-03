@@ -4,7 +4,8 @@
 
 For the portal registry and the id console's two stores, the tables in
 spock-mesh-peering's list plus the tables declared local (design 3.2) must be
-exactly the store's `Tables` list in Go, with no table in both. A table added
+exactly the store's `Tables` list in Go (for the console's onboarding store, with its
+`ReplicatedTables`), with no table in both. A table added
 to a store without a decision here fails this check.
 """
 import pathlib
@@ -22,7 +23,8 @@ STORES = {
         [("ops/goat-zenoh-portal/internal/registry/registry.go", "Tables"),
          ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
         "spock_mesh_portal_registry_tables"),
-    "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables")],
+    "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
+                            ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables")],
                            "spock_mesh_id_console_onboard_tables"),
     "id_console_orgs": ([("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
                         "spock_mesh_id_console_orgs_tables"),

@@ -46,6 +46,13 @@ var Migrations = []pgstore.Migration{
 // this order.
 var Tables = []string{"onboard_proposals", "onboard_invites", "ssh_keys", "operator_keys", "onboard_actions", "probation_reactivation_requests"}
 
+// ReplicatedTables are tables that replicate between sites with Tables but
+// that cmd/store-migrate never copies. operator_key_requesters records who
+// filed each operator-key request: every site needs it to check the
+// two-person rule (inventory C27), and a checkpoint import must still carry
+// no filer (GHSA-2w7v), so it is not in Tables. Its rows are insert-only.
+var ReplicatedTables = []string{"operator_key_requesters"}
+
 // Store wraps the Postgres handle for the onboarding tables.
 type Store struct {
 	db *sqlx.DB
@@ -181,6 +188,16 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create operator_key_requesters: %w", err)
 	}
+	// Who filed a request is what the two-person rule compares the decider
+	// against, so a filer row is never updated or deleted: the trigger fires
+	// ALWAYS, also when replication applies a change from another site.
+	// TRUNCATE is a statement, not refused here (a replication resync of the
+	// table uses it). Under a lock, so two consoles opening the store at once
+	// do not race on replacing the function.
+	if err := guardRequesters(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := backfillOrgSource(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
@@ -237,3 +254,40 @@ func (s *Store) Close() error { return s.db.Close() }
 // DB exposes the underlying handle for tests and out-of-band queries. Not part
 // of the stable surface.
 func (s *Store) DB() *sqlx.DB { return s.db }
+
+// requestersGuardLock serializes guardRequesters between consoles opening one
+// database at once.
+const requestersGuardLock = 0x6f706b72 // "opkr"
+
+// guardRequesters makes operator_key_requesters insert-only: a trigger,
+// enabled ALWAYS, refuses every UPDATE and DELETE of a filer row, also in
+// replica mode. Idempotent.
+func guardRequesters(ctx context.Context, db *sqlx.DB) error {
+	tx, err := db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("guard operator_key_requesters: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, requestersGuardLock); err != nil {
+		return fmt.Errorf("guard operator_key_requesters: %w", err)
+	}
+	for _, q := range []string{
+		`CREATE OR REPLACE FUNCTION operator_key_requesters_insert_only() RETURNS trigger
+		LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'operator_key_requesters is insert-only: % refused', TG_OP;
+		END $$`,
+		`CREATE OR REPLACE TRIGGER operator_key_requesters_insert_only
+			BEFORE UPDATE OR DELETE ON operator_key_requesters
+			FOR EACH ROW EXECUTE FUNCTION operator_key_requesters_insert_only()`,
+		`ALTER TABLE operator_key_requesters ENABLE ALWAYS TRIGGER operator_key_requesters_insert_only`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("guard operator_key_requesters: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("guard operator_key_requesters: %w", err)
+	}
+	return nil
+}

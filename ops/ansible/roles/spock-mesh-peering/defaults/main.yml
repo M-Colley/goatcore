@@ -211,6 +211,10 @@ spock_mesh_id_console_onboard_tables:
   - operator_keys
   - onboard_actions
   - probation_reactivation_requests
+  # onboardstore.ReplicatedTables: who filed each operator-key request, so
+  # every site can check the two-person rule. Insert-only (a trigger refuses
+  # UPDATE and DELETE); never copied by store-migrate.
+  - operator_key_requesters
 
 spock_mesh_id_console_orgs_tables:
   - orgs

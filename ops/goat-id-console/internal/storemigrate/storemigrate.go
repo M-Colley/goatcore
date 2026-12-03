@@ -59,6 +59,11 @@ type Store struct {
 	// Tables in foreign-key order: a table comes after every table it
 	// references, so inserting in this order never trips a foreign key.
 	Tables []string
+	// Uncopied are tables of the store that are never copied, and that an
+	// import also requires empty, so it adopts no row already there: the
+	// onboarding store's filer table (onboardstore.ReplicatedTables), whose
+	// rows may arrive from another site (GHSA-2w7v).
+	Uncopied []string
 	// SQLiteSchema is the schema the SQLite build created (its schema.sql,
 	// verbatim, plus any column only its additive ALTER list added). Export
 	// applies it to the new file so the old image opens it as its own.
@@ -86,6 +91,7 @@ type Store struct {
 var Onboard = Store{
 	Name:         "onboard",
 	Tables:       onboardstore.Tables,
+	Uncopied:     onboardstore.ReplicatedTables,
 	MaxSchema:    pgstore.MaxVersion(onboardstore.Migrations),
 	SQLiteSchema: onboardSQLiteSchema + onboardSQLiteAdditive,
 	ExportOrder: map[string]string{
@@ -243,6 +249,15 @@ func Import(ctx context.Context, st Store, sqlitePath, dsn string) ([]TableRepor
 		return nil, fmt.Errorf("%s: %w", st.Name, err)
 	}
 
+	for _, t := range st.Uncopied {
+		var n int
+		if err := ptx.GetContext(ctx, &n, `SELECT COUNT(*) FROM `+t); err != nil {
+			return nil, fmt.Errorf("%s.%s: count postgres rows: %w", st.Name, t, err)
+		}
+		if n != 0 {
+			return nil, fmt.Errorf("%s.%s: postgres table already holds %d rows; import only fills an empty database", st.Name, t, n)
+		}
+	}
 	shared := map[string][]string{}
 	lateByTable := map[string][]string{}
 	for _, t := range st.Tables {

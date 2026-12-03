@@ -50,7 +50,8 @@ REPSET = {"netbird": "netbird_mgmt", "kratos": "ory_narrow", "hydra": "ory_narro
 STORE_TABLES = {
     "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "Tables"),
                         ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
-    "id_console_onboard": [("ops/goat-id-console/internal/onboardstore/store.go", "Tables")],
+    "id_console_onboard": [("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
+                           ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables")],
     "id_console_orgs": [("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
 }
 

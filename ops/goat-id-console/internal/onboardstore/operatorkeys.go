@@ -373,20 +373,28 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 	if row.RequestedBy == "" {
 		row.RequestedBy = operatorKeyRequesterDirect
 	}
-	// The filer is written first: a key row without one is refused, never
-	// decided under a weaker rule.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
+	// The filer row and the key row commit together, filer first: a key row
+	// without a filer is refused, never decided under a weaker rule, and a
+	// refused key row leaves no filer behind.
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin operator key request: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
 		row.ID, row.RequestedBy); err != nil {
 		return nil, fmt.Errorf("record operator key requester: %w", err)
 	}
 	// With a site configured the new row is owned by this site (owner.go).
 	col, ph, args := s.ownerInsert([]any{row.ID, row.CreatedAt, row.Handle, row.Email, row.Env, row.Reason, row.Status})
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO operator_keys (id, created_at, handle, email, env, reason, status`+col+`)
 		VALUES ($1, $2, $3, $4, $5, $6, $7`+ph+`)`,
-		args...)
-	if err != nil {
+		args...); err != nil {
 		return nil, fmt.Errorf("insert operator key: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit operator key request: %w", err)
 	}
 	return row, nil
 }
