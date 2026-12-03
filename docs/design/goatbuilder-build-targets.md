@@ -135,6 +135,8 @@ One data file per family, under `ops/goatbuilder/families/`. A model joins a fam
 
 One file per role: `ops/goatbuilder/targets/<type>.yaml`. `standup`, `join-node` and the image tooling all read it.
 
+**Built: `goatbuilder doctor` reads them too.** Its `targets` row loads every type and family file with the function `standup` and `join-node` use (`targets::load`). A file this goatbuilder cannot read, such as one a newer `main` checkout wrote for a later release, fails the doctor with the standup's own message and code (GB-374), so `doctor` no longer passes a checkout that `standup` refuses. Tested in `crates/goatbuilder/src/doctor.rs` (`the_doctor_refuses_target_files_the_standup_refuses`) and through the binary in `crates/goatbuilder/tests/doctor_reads_target_files.rs`.
+
 ```yaml
 # ops/goatbuilder/targets/breakglass.yaml (sketch; the schema is part of the foundation)
 type: breakglass
