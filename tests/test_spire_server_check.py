@@ -19,7 +19,10 @@ Checked:
   - server.conf names another trust domain: refused;
   - the running CA names another trust domain: refused;
   - the running CA is not one the sibling holds for that trust domain: refused;
-  - the federated bundle expected is not held: refused.
+  - the federated bundle expected is not held: refused;
+  - run without spire_ca_as_held_by, as join-node's gate that each server holds the
+    other's bundle runs it: passes, the CA comparison skipped (its task delegates
+    to that host, and Ansible resolves delegate_to before when).
 
 Run: python3 -m pytest tests/test_spire_server_check.py
 """
@@ -86,7 +89,7 @@ class ServerCheck(unittest.TestCase):
                         "-keyout", str(d / "k.pem"), "-out", str(d / "c.pem")], check=True, capture_output=True)
         return (d / "c.pem").read_text()
 
-    def run_with(self, own, held, conf_td=TD, running="true", agent_only=False, federated=None):
+    def run_with(self, own, held, conf_td=TD, running="true", agent_only=False, federated=None, held_by="zagros-b-core-1"):
         f = self.tmp / "fake"
         (f / "own.pem").write_text(own)
         (f / f"held-{TD}.pem").write_text(held)
@@ -100,7 +103,9 @@ class ServerCheck(unittest.TestCase):
             "[zagros_b_hosts]\nzagros-b-core-1 ansible_connection=local\n")
         args = ["ansible-playbook", "-i", str(self.tmp / "inventory.ini"), str(PLAY),
                 "-e", "target=zagros_hosts", "-l", "mgmt-zagros-01", "-e", f"spire_expected_trust_domain={TD}",
-                "-e", "spire_ca_as_held_by=zagros-b-core-1", "-e", "ansible_become=false"]
+                "-e", "ansible_become=false"]
+        if held_by is not None:
+            args += ["-e", f"spire_ca_as_held_by={held_by}"]
         if federated is not None:
             args += ["-e", "spire_expected_federated_bundle=zagros-b.zagros.lan"]
         env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", ANSIBLE_NOCOLOR="1", FAKE_DIR=str(f))
@@ -142,6 +147,12 @@ class ServerCheck(unittest.TestCase):
         ca = self.cert(f"spiffe://{TD}")
         r = self.run_with(ca, ca, federated="")
         self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_without_a_named_host_the_ca_comparison_is_skipped(self):
+        ca = self.cert(f"spiffe://{TD}")
+        r = self.run_with(ca, self.cert(f"spiffe://{TD}"), federated="zagros-b.zagros.lan", held_by=None)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("is undefined", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

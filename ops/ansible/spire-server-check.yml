@@ -116,7 +116,9 @@
           bundle list -id {{ ('spiffe://' ~ spire_expected_trust_domain) | quote }} -format pem | python3 -c "$FPS"
       environment:
         FPS: *fps
-      delegate_to: "{{ spire_ca_as_held_by }}"
+      # Ansible resolves delegate_to before when: unset, it names this host, and
+      # the task is skipped by its when.
+      delegate_to: "{{ spire_ca_as_held_by | default(inventory_hostname) }}"
       register: spire_check_held_fps
       changed_when: false
       when: (spire_ca_as_held_by | default('')) | length > 0
