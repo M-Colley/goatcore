@@ -137,6 +137,28 @@ A site's nodes travel as one set, arrive as one set, and come up one at a time a
 | **On arrival** | Cable and power one node at a time; match each to the manifest by its label and MAC before the next; a machine with no label is labelled before it is cabled. Report each node as it comes up. |
 | **Unbuilt machines** | Do not image a machine on arrival. Imaging follows the documented build, on a plan agreed by the platform admins, once the site's assigned nodes are up. |
 
+## 6a. Reinstall a running x86 node remotely, with no USB and no hands
+
+When a node is already installed without the LUKS layout (or must be rebuilt) and nobody is at the site, it can reinstall itself from its own disk. It needs a login with sudo on the running system and one other machine on the same LAN to serve the installer. Firmware is not touched: no network boot, no boot-order change. Measured on four OnLogic Karbon 801s (about 40 minutes for one machine, about 55 for three at once on a 100 Mb/s LAN).
+
+1. **Installer media on the serving machine.** Download `ubuntu-24.04.x-live-server-amd64.iso`, verify `SHA256SUMS` with its signature (`gpg --verify SHA256SUMS.gpg SHA256SUMS` against `ubuntu-archive-keyring.gpg`) and `sha256sum -c`. Copy `casper/vmlinuz` and `casper/initrd` out of the ISO.
+2. **Answer file.** Start from §3's `user-data.yaml`. Add `dropbear-initramfs` to `packages`, write the operator keys to `/target/etc/dropbear/initramfs/authorized_keys`, set `DROPBEAR_OPTIONS="-p 2222 -s -j -k"` and `IP=dhcp` in `initramfs.conf`, and run `curtin in-target -- update-initramfs -u -k all` in `late-commands`, so the first boot can be unlocked over SSH. Use a one-time LUKS passphrase here; it is replaced after the first unlock.
+3. **Serve it** for the install window only: a directory with a random path per machine, `user-data`, an empty `meta-data` and an empty `vendor-data` (the installer asks for it repeatedly when it is missing), the ISO, and an empty index at the root. For example `systemd-run --unit install-http --property=RuntimeMaxSec=7200 python3 -m http.server 8099 --bind <LAN address> --directory <dir>`. Python's server ignores `Range`: probe with `HEAD`.
+4. **One-time boot entry on the node.** The ISO is larger than a 2 GB `/boot`, so the installer fetches it into RAM (`url=`; 16 GB of RAM is enough for a 4 GB ISO). Copy `vmlinuz` and `initrd` to `/boot/<dir>/`, add `/etc/grub.d/09_autoinstall`:
+   ```
+   menuentry 'autoinstall' --id autoinstall {
+     search --no-floppy --fs-uuid --set=root <UUID of /boot>
+     linux /<dir>/vmlinuz ip=dhcp url=http://<server>/<token>/ubuntu.iso autoinstall 'ds=nocloud;s=http://<server>/<token>/' ---
+     initrd /<dir>/initrd
+   }
+   ```
+   then set `GRUB_DEFAULT=saved`, `update-grub`, `grub-set-default` to the installed system, `grub-reboot autoinstall`, and reboot. If the installer never starts, the next power cycle boots the old system.
+5. **Expect** three full ISO transfers before the installer reads the answer file, and a new DHCP address at each boot stage (installer, initramfs, installed system). Find the machine by its cabled port's MAC.
+6. **Unlock** when port 2222 answers: `printf '%s' <passphrase> | ssh -p 2222 root@<address> cryptroot-unlock`. Send it without a trailing newline: a piped newline makes `cryptroot-unlock` refuse the passphrase.
+7. **Replace the one-time passphrase** with the permanent one from the team store (`cryptsetup luksAddKey`, `cryptsetup open --test-passphrase`, `cryptsetup luksRemoveKey`), then bind the TPM and carve docker-data with `mgmt-host-luks.yml` narrowed to the node.
+
+Before the window, check the team store's CLI is signed in: every passphrase read fails once it locks.
+
 ## Raspberry Pi (arm64, no TPM)
 
 The Pi path is not yet turnkey the way the x86 autoinstall is. Read this
