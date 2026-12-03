@@ -72,6 +72,11 @@
 # the guard also refuses hosts of the inventory that name different hubs, two
 # hosts that declare the same `goatnet_site` (two writers at one site), and a
 # surface's own site, hub or list variable set apart from the goatnet's.
+# It also refuses (GB-475) a listed class whose gate G3 has not passed in
+# files/island-write-class-g3.json, the record ops/ci/island-g3-record.py
+# computes from the write inventory and the partition harness. The surfaces'
+# own lists (<surface>_island_write_classes) and the G3 record are checked in
+# every play that includes this file, whatever admin_write_island_surface says.
 #
 # USAGE — first pre_task of every admin-mutation play:
 #   pre_tasks:
@@ -136,6 +141,37 @@
     or _admin_write_island_classes is not iterable
     or (_admin_write_island_classes | map('string') | list | difference(['1', '2', '3', '4', '5']) | length > 0)
 
+# The three surfaces that gate writes by class each render their own list
+# (<surface>_island_write_classes, defaulting to island_write_classes). Their
+# lists are checked here in every play that includes this file, whatever
+# admin_write_island_surface says: a run's -e beats a play's vars, and the
+# surface roles render their list either way.
+- name: "admin-write guard | refuse a surface's class list that is not well formed"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING: {{ item }} is {{ lookup('vars', item, default=[]) | to_json }} for
+      {{ inventory_hostname }}. It must be a list holding only the write classes
+      1 to 5, and it is left unset: the surface reads island_write_classes.
+  loop: [id_admin_console_island_write_classes, portal_island_write_classes, onboard_runner_island_write_classes]
+  when: >-
+    lookup('vars', item, default=[]) is string
+    or lookup('vars', item, default=[]) is mapping
+    or lookup('vars', item, default=[]) is not iterable
+    or (lookup('vars', item, default=[]) | map('string') | list | difference(['1', '2', '3', '4', '5']) | length > 0)
+
+- name: "admin-write guard | refuse a surface's class list set apart from island_write_classes"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING: {{ inventory_hostname }} sets {{ item }} to
+      {{ lookup('vars', item) | to_json }} while island_write_classes is
+      {{ _admin_write_island_classes | to_json }}. A surface reads its classes
+      only from island_write_classes, declared once in the goatnet's group_vars;
+      remove {{ item }}.
+  loop: [id_admin_console_island_write_classes, portal_island_write_classes, onboard_runner_island_write_classes]
+  when: >-
+    (lookup('vars', item, default=_admin_write_island_classes) | map('string') | sort | list)
+    != (_admin_write_island_classes | map('string') | sort | list)
+
 - name: "admin-write guard | refuse hosts that disagree about island_write_classes"
   ansible.builtin.fail:
     msg: >-
@@ -185,6 +221,35 @@
   when:
     - _admin_write_island_on | bool
     - goatnet_hub_site | default('') | trim | length == 0
+
+# Gate G3, per class (goatbuilder 1.0 gate row I4): a class is listed only once
+# its write paths are measured. ops/ci/island-g3-record.py computes the record
+# from the write inventory and the partition harness and CI holds it current.
+# It is read here, inside the condition, into no variable, and so are the
+# classes it is checked for: neither the inventory nor a run's -e can stand in
+# for either. It is checked whenever any list
+# a surface reads holds a class, in every play that includes this file.
+- name: "admin-write guard | island mode opens only a class whose gate G3 has passed (GB-475)"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING (GB-475): the write classes open here are {{ ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | to_json }}
+      (island_write_classes), and
+      {%- if (lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0 %}
+      there is no gate G3 record at files/island-write-class-g3.json beside this play,
+      so no class can be shown to have passed.
+      {%- else %}
+      gate G3 has not passed for class
+      {{ ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | reject('in', ((lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | join(', class ') }}
+      (files/island-write-class-g3.json). A class opens only when every write path
+      in it has a measured verdict and none of its partition-harness scenarios is
+      pending or failing; ops/ci/island-g3-record.py --explain lists what holds
+      each class back. Remove the class from the list.
+      {%- endif %}
+  when:
+    - ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | length > 0
+    - >-
+      (lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0
+      or (([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | reject('in', ((lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0)
 
 - name: "admin-write guard | island mode needs a site name on the admin writer"
   ansible.builtin.fail:

@@ -1205,7 +1205,8 @@ impl Converge<'_> {
         let names = present.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
         let targets = targets::load(repo)?;
         let Some(t) = targets.get(self.o.class) else { return Ok(()) };
-        let open = targets::list_entries(repo, t, site, node, "island_write_classes")?.is_some_and(|(n, _)| n > 0);
+        let listed = targets::list_entries(repo, t, site, node, "island_write_classes")?.filter(|(n, _)| *n > 0);
+        let open = listed.is_some();
         let mut missing = Vec::new();
         if !open {
             missing.push("a write class open at every site (island_write_classes, in the goatnet's group_vars)".to_string());
@@ -1218,6 +1219,9 @@ impl Converge<'_> {
         }
         if !missing.is_empty() {
             return Err(goat_errors::coded("GB-479", format!("the end-state model marks {names} present at {site}, and an admin surface is built at a joining site only where the admin-write guard installs it: {node} lacks {}. Declare {}, or declare the surface absent at {site} (its switch false in group_vars/{site_group}/, or a deviation in ops/pins/fleet-pins.yaml) with its reason. Nothing on the node was changed", missing.join("; "), if missing.len() == 1 { "it" } else { "them" })).into());
+        }
+        if let Some((_, at)) = &listed {
+            g3_passed(repo, at)?;
         }
         let absent: Vec<String> = present.iter().filter(|(_, play)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play)| format!("{name} (ops/ansible/{play})")).collect();
         if !absent.is_empty() {
@@ -2118,6 +2122,42 @@ fn admin_ledger(name: &str) -> &'static str {
         "id-admin-console" => "id-admin-console",
         _ => "onboard-runner",
     }
+}
+
+/// The gate G3 record the admin-write guard reads (gate row I4), written by
+/// `ops/ci/island-g3-record.py` and held current by CI.
+const G3_RECORD: &str = "ops/ansible/files/island-write-class-g3.json";
+
+/// GB-475 unless every class in `island_write_classes`, as declared in `at`
+/// (a vars file, repo-relative), is recorded as passed in [`G3_RECORD`]: the
+/// admin-write guard refuses the admin surfaces otherwise. Only a value of
+/// exactly `true` passes a class; no record passes none.
+fn g3_passed(repo: &Path, at: &str) -> Result<()> {
+    let listed: Vec<String> = crate::ansible_yaml::read(repo, at)
+        .map_err(|e| goat_errors::coded("GB-475", format!("{e}: island_write_classes cannot be read there")))?
+        .and_then(|v| v.get("island_write_classes").and_then(|l| l.as_sequence()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|c| match c {
+            serde_yaml::Value::Number(n) => n.to_string(),
+            serde_yaml::Value::String(s) => s.trim().to_string(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    let record = crate::ansible_yaml::read(repo, G3_RECORD).ok().flatten();
+    let passed = |c: &str| record.as_ref().and_then(|r| r.get("passed")).and_then(|p| p.get(c)) == Some(&serde_yaml::Value::Bool(true));
+    let mut held: Vec<&str> = listed.iter().map(String::as_str).filter(|c| !passed(c)).collect();
+    held.sort_unstable();
+    held.dedup();
+    if held.is_empty() {
+        return Ok(());
+    }
+    let why = if record.is_none() {
+        format!("there is no gate G3 record at {G3_RECORD}, so no class can be shown to have passed")
+    } else {
+        format!("gate G3 has not passed for class {} ({G3_RECORD})", held.join(", class "))
+    };
+    Err(goat_errors::coded("GB-475", format!("island_write_classes ({at}) lists {}, and {why}: the admin-write guard refuses every admin surface while it does. A class opens only when every write path in it has a measured verdict and none of its partition-harness scenarios is pending or failing; `python3 ops/ci/island-g3-record.py --explain` lists what holds each class back. Remove the class from island_write_classes. Nothing on the node was changed", listed.join(", "))).into())
 }
 
 /// The health publishers a joining site declares (gate row I3): each one the
@@ -4320,6 +4360,7 @@ mod tests {
         std::fs::write(&gv, island).unwrap();
         std::fs::create_dir_all(a.join("host_vars")).unwrap();
         std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
+        g3_record(t.path(), &["1"]);
         let surfaces = r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#;
         // Still gaps in the model (no class open): no admin step.
         fake_model(t.path(), r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": {"row": "I1, I4", "why": "w"}}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": {"row": "I1, I4", "why": "w"}}}"#);
@@ -4357,6 +4398,57 @@ mod tests {
         let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-463"), "{e}");
         assert!(e.to_string().contains("onboard-runner (ops/ansible/onboard-runner-deploy.yml)"), "{e}");
+    }
+
+    /// The gate G3 record the admin-write guard reads
+    /// (`ops/ansible/files/island-write-class-g3.json`), with `passed` the
+    /// classes that have passed.
+    fn g3_record(repo: &Path, passed: &[&str]) {
+        let map: serde_json::Map<String, serde_json::Value> = ["1", "2", "3", "4", "5"].iter().map(|c| (c.to_string(), serde_json::Value::Bool(passed.contains(c)))).collect();
+        let f = repo.join("ops/ansible/files");
+        std::fs::create_dir_all(&f).unwrap();
+        std::fs::write(f.join("island-write-class-g3.json"), serde_json::json!({ "passed": map }).to_string()).unwrap();
+    }
+
+    /// Gate row I4: a class is opened only once its gate G3 has passed. When
+    /// island_write_classes lists a class the G3 record does not pass, or
+    /// there is no record, the run is refused before any phase (GB-475),
+    /// naming the class: the admin-write guard would refuse every admin
+    /// surface at the node.
+    #[test]
+    fn a_listed_class_whose_g3_has_not_passed_is_refused_before_any_phase() {
+        let t = joiner_checkout();
+        let a = t.path().join("ops/ansible");
+        for play in ["portal-deploy.yml", "id-admin-console-deploy.yml", "onboard-runner-deploy.yml"] {
+            std::fs::write(a.join(play), "---\n").unwrap();
+        }
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        std::fs::create_dir_all(a.join("host_vars")).unwrap();
+        std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
+        fake_model(t.path(), r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let refused = |why: &str| {
+            let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().unwrap_or_else(|| panic!("{why}: not refused"));
+            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-475"), "{why}: {e}");
+            e.to_string()
+        };
+        let e = refused("no record");
+        assert!(e.contains("ops/ansible/files/island-write-class-g3.json"), "{e}");
+        g3_record(t.path(), &["1"]);
+        let e = refused("class 3 not passed");
+        assert!(e.contains("class 3") && !e.contains("class 1"), "{e}");
+        assert!(e.contains("ops/ansible/group_vars/zagros_b_hosts/island.yml"), "names where the list is: {e}");
+        // A record whose value is not exactly true does not pass the class.
+        std::fs::write(a.join("files/island-write-class-g3.json"), r#"{"passed": {"1": true, "3": "true"}}"#).unwrap();
+        assert!(refused("a string").contains("class 3"));
+        // A class listed twice, not side by side, is named once.
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [3, 2, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        g3_record(t.path(), &["1"]);
+        let e = refused("3 listed twice");
+        assert!(e.contains("has not passed for class 2, class 3 (") && e.matches("class 3").count() == 1, "{e}");
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        g3_record(t.path(), &["1", "3"]);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(ph.iter().any(|p| p.label.starts_with("[admin surfaces] portal")), "{:#?}", ph.iter().map(|p| &p.label).collect::<Vec<_>>());
     }
 
     /// A health publisher join-node deploys runs with its own leaf, which

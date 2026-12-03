@@ -1,0 +1,15 @@
+code: GB-475
+tool: goatbuilder
+title: island_write_classes lists a write class whose gate G3 has not passed
+what: "A write class is opened at every site (island_write_classes) only once its gate G3 has passed (docs/design/island-mode-multi-writer.md section 8; gate row I4): every write path of the class has a measured verdict in the write inventory's section 11, and none of its partition-harness scenarios is pending or failing. ops/ci/island-g3-record.py computes that per class into ops/ansible/files/island-write-class-g3.json, and CI holds the file current. join-node refused before any phase ran, and the admin-write guard and the portal, id console and onboard-runner roles refuse in every play, while island_write_classes or a surface's own class list holds a class that file does not record as passed. The message names the class and where the list is declared."
+causes:
+  - "island_write_classes, in the goatnet's group_vars, lists a class whose write paths are not all measured, or one of whose harness scenarios is pending or failing"
+  - "the checkout has no ops/ansible/files/island-write-class-g3.json"
+fixes:
+  - "remove the class from island_write_classes; python3 ops/ci/island-g3-record.py --explain lists what holds each class back"
+  - "restore the record from the checkout's commit: git checkout -- ops/ansible/files/island-write-class-g3.json. Never write it by hand or with --write to open a class: CI recomputes it from the inventory and the harness"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+  - "^GB-475: "
+  - "REFUSING \\(GB-475\\): "

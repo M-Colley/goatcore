@@ -10,6 +10,12 @@
 #     host, NOT sourced from the deploying laptop's direnv. Generate once, reuse
 #     forever, and register it in the portal's service-key store so a portal
 #     redeploy from any laptop keeps it (the runner-key fragility fix). ---
+# Gate G3 per write class (GB-475), in every play that runs this role and
+# whatever --tags selects: ops/ansible/tasks/assert-island-write-class-g3.yml.
+- name: "island write classes | gate G3"
+  ansible.builtin.import_tasks: ../../../tasks/assert-island-write-class-g3.yml
+  tags: [always]
+
 - name: Require the goatnet's hub when this host declares its site
   ansible.builtin.assert:
     that:

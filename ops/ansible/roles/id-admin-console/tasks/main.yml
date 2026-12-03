@@ -10,6 +10,12 @@
 #      oauth2-proxy-id-console:4180 (rendered by traefik-acme.yml
 #      when id_admin_console_enabled: true).
 
+# Gate G3 per write class (GB-475), in every play that runs this role and
+# whatever --tags selects: ops/ansible/tasks/assert-island-write-class-g3.yml.
+- name: "island write classes | gate G3"
+  ansible.builtin.import_tasks: ../../../tasks/assert-island-write-class-g3.yml
+  tags: [always]
+
 - name: Require the goatnet's hub when this host declares its site
   ansible.builtin.assert:
     that:

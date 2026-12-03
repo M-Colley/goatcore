@@ -412,7 +412,7 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 | G0 preconditions | ADR 1193 / PR #1538 merged and rolled out; F-581 guards live on all goatnets; prod standby replicating (#1953); harness green on main |
 | G1 step A | Round-trip rehearsal byte-equal on the dev goatnet; three goatnets on Postgres |
 | G2 step B | Migration table at the §3 schema on three goatnets; SQLite gone from main |
-| G3 per class | Harness scenarios for that class green; ADR 1084 D3 lifted for that class in group_vars |
+| G3 per class | Harness scenarios for that class green; ADR 1084 D3 lifted for that class in group_vars. Computed per class, built: `ops/ci/island-g3-record.py` (§9.2, the gate) |
 | G4 drills | Partition drill passes on a two-node dev goatnet, then on preprod |
 
 ## 9. Turning on a write class (program step 6)
@@ -455,6 +455,35 @@ today. With a class in it:
   that misbehaves with `sever` (ADR 1205), which needs no change to the list.
 
 Status: built in code; no goatnet sets the list.
+
+- **The gate.** A class is listed only once its gate G3 has passed (§8).
+  `ops/ci/island-g3-record.py` computes that for each class from the write inventory
+  and the partition harness: every path of the class ([inventory](island-mode-write-inventory.md)
+  §3 to §7; a §8 rule path under the classes this section gates it under, and any other
+  rule path under every class) has a measured verdict in inventory §11, and no scenario of
+  the class is in `pending.tsv` or `expected-failing.tsv` (a pending or failing scenario
+  whose name gives no class holds every class). A verdict is measured when the path's one
+  scenario is built and passes across a cut, the same scenario passes inside the
+  replication delay and is on the `HARNESS_MODE: delay` step of
+  `.github/workflows/partition-harness.yml` (a step holding only a name, the harness's
+  own environment and exactly `run.sh` with scenario names, in a job and workflow with no
+  defaults, needs, matrix, container, condition or env of their own), and the path is safe at every site, or one
+  site only with its refusal at a second site measured by a named scenario that passes.
+  Every scenario a §11 cell names must exist and be neither pending nor failing. The
+  result, only whether each class passed, is committed as
+  `ops/ansible/files/island-write-class-g3.json`; docs-guards checks it is current, and
+  `--explain` lists what holds each class back. A table the script cannot read, a path
+  with two §11 rows, and a §11 class that differs from §3 to §7 are refused, never
+  passed. `assert-admin-write-host.yml` refuses (GB-475) a class the record does not
+  pass, or a missing record, whenever `island_write_classes` or a surface's own
+  `<surface>_island_write_classes` holds it, in every play that includes the guard; it
+  reads the file and the classes inside the task's condition so no variable stands in
+  for them, and refuses a surface list set apart from `island_write_classes`. The id
+  console, portal and onboard-runner roles start with the same G3 check
+  (`ops/ansible/tasks/assert-island-write-class-g3.yml`, every tag), so a play that runs
+  them without the guard, such as `site-refresh.yml`, refuses too, and their env
+  templates never render a class the record does not pass, whatever tags a run skips.
+  `goatbuilder join-node` refuses a listed class the same way before any phase. Built; no class passes today.
 
 - **The list.** `island_write_classes` defaults to `[]` in `ops/ansible/group_vars/all.yml`.
   `tasks/assert-admin-write-host.yml` refuses a value that is not a list of 1 to 5, a

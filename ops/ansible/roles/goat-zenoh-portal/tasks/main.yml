@@ -19,6 +19,12 @@
 #   - The community-onboarding packet is on the host at
 #     portal_onboarding_packet_path (rsync'd from the repo).
 
+# Gate G3 per write class (GB-475), in every play that runs this role and
+# whatever --tags selects: ops/ansible/tasks/assert-island-write-class-g3.yml.
+- name: "island write classes | gate G3"
+  ansible.builtin.import_tasks: ../../../tasks/assert-island-write-class-g3.yml
+  tags: [always]
+
 - name: Refuse replay enablement pending owner governance
   ansible.builtin.assert:
     that:
