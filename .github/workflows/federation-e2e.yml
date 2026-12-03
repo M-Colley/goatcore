@@ -70,10 +70,10 @@ jobs:
           python-version: '3.12'
       # The compiler ci.yml's rust job pins (ADR 0707), so the binaries proved here are built
       # by the same one.
-      - name: Install Rust toolchain (1.95.0, pinned)
+      - name: Install Rust toolchain (1.100.0, pinned)
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
-          toolchain: '1.95.0'
+          toolchain: '1.100.0'
       - name: Cache cargo registry + build target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -81,7 +81,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             crates/target
-          key: federation-e2e-cargo-${{ runner.os }}-1.95.0-${{ hashFiles('crates/Cargo.lock') }}
+          key: federation-e2e-cargo-${{ runner.os }}-1.100.0-${{ hashFiles('crates/Cargo.lock') }}
       # The hosts carry every package a scenario needs in their image. The runner needs the
       # harness's Python packages, pinned with hashes, the kernel's wireguard module, and jq
       # and pkg-config, which its image already has. A declared input that cannot be reached

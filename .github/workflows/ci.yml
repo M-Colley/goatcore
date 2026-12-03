@@ -99,9 +99,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A pinned toolchain: rustfmt's output is toolchain-dependent, so a floating
-      # `stable` can turn the format check red on an unchanged tree.
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # 1.95.0
+      # The Rust every workflow pins (ADR 0707): a floating `stable` can turn this
+      # job red on an unchanged tree, and the release builds use the same one.
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
