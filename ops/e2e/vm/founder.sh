@@ -114,9 +114,8 @@
 # joins the founder's site the same way, into FIRST-BITE alone (ADR 1284), which the
 # harness adds to the goatlite's ACL as for a simple boundary. Besides its LAN interface it
 # has one wired link, tap0, a QEMU hub with no far end, which its host_vars declare as its
-# capture interface, with the release's weather-station dictionary. The public pins have no
-# first-bite row, so the run adds the one the first-bite VM type pins (types/first-bite.sh),
-# opt-in, to its own checkout and lists it for the goatnet. It runs join-node --class
+# capture interface, with the release's weather-station dictionary. The run lists the public
+# pins' opt-in first-bite row (ops/pins/fleet-pins.yaml) for the goatnet. It runs join-node --class
 # first-bite phase by phase (phase 13 verifies the release's attestation and installs it),
 # doctor --target first-bite --live, and reads the machine's NetBird groups: FIRST-BITE alone.
 # Each phase is recorded with its result; the phases not run are named, with the
@@ -176,7 +175,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,159p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,158p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -1446,14 +1445,11 @@ EOF
   # 1284: PLATFORM-ADMIN reaches it on SSH, one way, which join-node requires, GB-431), its
   # line under its type's group, its capture interface and dictionary in its host_vars, and
   # first-bite's release listed for the goatnet, with the machine's group a member and the
-  # intent signed again. The public pins have no first-bite row, so the run adds the one the
-  # first-bite VM type pins, opt-in, to its own checkout.
+  # intent signed again: the public pins' opt-in row, as merged.
   if [ -z "$STOPPED" ] && [ "$THEN" = first-bite ]; then
     BTG="$(printf '%s' "$NET" | tr '-' '_')_first_bite_hosts"
-    BT_PIN="$(sed -n 's/^FB_PIN="\(.*\)"$/\1/p' "$HERE/types/first-bite.sh")"
-    BT_AMD64="$(sed -n 's/^FB_amd64="\(.*\)"$/\1/p' "$HERE/types/first-bite.sh")"
-    BT_ARM64="$(sed -n 's/^FB_arm64="\(.*\)"$/\1/p' "$HERE/types/first-bite.sh")"
-    case "$BT_PIN $BT_AMD64 $BT_ARM64" in "USAREUR-AF/first-bite@"*"@sha256:"*" first-bite-"*".tar.gz first-bite-"*".tar.gz") ;; *) STOPPED="the pin of types/first-bite.sh (got '$BT_PIN', '$BT_AMD64', '$BT_ARM64')" ;; esac
+    BT_AMD64="$(sed -n '/^  first-bite:$/,/^  [a-z]/s/^      files: {amd64: \([^,]*\), arm64: .*}$/\1/p' "$HERE/../../pins/fleet-pins.yaml")"
+    case "$BT_AMD64" in first-bite-*.tar.gz) ;; *) STOPPED="first-bite's release row in the public pins, ops/pins/fleet-pins.yaml (got '$BT_AMD64')" ;; esac
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, first-bite: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, first-bite: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the first-bite class at $NET"
     [ -n "$STOPPED" ] || class_acl FIRST-BITE "A first-bite machine (section 3.2, ADR 1284): decodes captured messages; reached by the administrator on SSH only." || STOPPED="the FIRST-BITE class in the goatlite's ACL"
     [ -n "$STOPPED" ] || step bt-acl "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the FIRST-BITE class"
@@ -1464,26 +1460,11 @@ first_bite_dictionary: weather-station
 EOF
     DECLS+=("the first-bite machine $BT: the first-bite class at $NET in goatbuilder.yaml, its line under [$BTG] in inventory/mgmt-hosts.ini, group_vars/$BTG with its site (site_id), the host-class family (an amd64 VM) and the NetBird client the run pins ($NB_VERSION), and host_vars/$BT.yml: capture on tap0 with the release's weather-station dictionary")
     STAND_INS+=("the first-bite machine's capture link: tap0, a QEMU hub with no far end, so nothing reaches it; its root is the cloud image's, not encrypted")
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '  first-bite:' ops/pins/fleet-pins.yaml || cat >> ops/pins/fleet-pins.yaml; } && grep -qx '  first-bite:' ops/pins/fleet-pins.yaml" <<EOF || STOPPED="first-bite's release row in the run's public pins"
-  first-bite:
-    opt_in: true
-    owns_state: true
-    rollback: pin-revert
-    var: first_bite_release
-    artifact_type: release
-    fleet: "$BT_PIN"
-    release:
-      checksums: SHA256SUMS
-      bundle: attestation
-      files: {amd64: $BT_AMD64, arm64: $BT_ARM64}
-      signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml
-EOF
-    STAND_INS+=("first-bite's release row: the public pins (ops/pins/fleet-pins.yaml) have none, so the run appends, to its own checkout, the opt-in row the first-bite VM type pins (ops/e2e/vm/types/first-bite.sh: $BT_PIN, its archives held to their GitHub artifact attestation)")
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '    opt_in: \[first-bite\]' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/a\    opt_in: [first-bite]' ops/pins/lite-pins.yaml; } && grep -qx '    opt_in: \[first-bite\]' ops/pins/lite-pins.yaml" || STOPPED="listing first-bite for $NET"
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '      - $BTG' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $BTG/}}' ops/pins/lite-pins.yaml; } && grep -qx '      - $BTG' ops/pins/lite-pins.yaml" || STOPPED="making $BTG a member of $NET"
     [ -n "$STOPPED" ] || sign_intent_script bt-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step bt-pins "goatbuilder -v --offline pins --yes && python3 ~/bt-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^first_bite_release: ops/ansible/group_vars/$BTG/pins.yml" || STOPPED="the pins and the signed intent with $BTG"
-    DECLS+=("first-bite, the run's opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the machine's group $BTG a member of $NET, its pins.yml (first_bite_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    DECLS+=("first-bite, the public pins' opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the machine's group $BTG a member of $NET, its pins.yml (first_bite_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "bt-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $BT --class first-bite --address $BT_ADDR --from $n --to $n" || { STOPPED="join-node --class first-bite phase $n"; break; }
     done

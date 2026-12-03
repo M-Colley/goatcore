@@ -5,7 +5,7 @@ join-node mints its key with FIRST-BITE alone (ADR 1284) and refuses before the 
 changes unless the site's rule intents let PLATFORM-ADMIN reach FIRST-BITE on SSH
 (GB-431), so the harness adds the class as for a simple boundary (class_acl, tested
 there). Here: the leg's order, each declaration edit run against the line the harness
-writes, the release row it adds to the run's own pins, the machine's capture link in
+writes, the public pins' first-bite row it lists (and never adds to), the machine's capture link in
 the seed, the doctor step run as step wraps it, and the groups check with the database
 stood in for."""
 import re
@@ -19,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
 TYPE = ROOT / "ops/e2e/vm/types/first-bite.sh"
+PINS = ROOT / "ops/pins/fleet-pins.yaml"
 
 
 def sh(script, cwd=None, stdin=None, env=None):
@@ -37,9 +38,8 @@ class ThenFirstBite(unittest.TestCase):
         return b[start:b.index("\nEOF", start)] + "\n"
 
     def pins(self):
-        out = sh(f'for v in FB_PIN FB_amd64 FB_arm64; do sed -n "s/^$v=\\"\\(.*\\)\\"$/\\1/p" {TYPE}; done').stdout.split()
-        self.assertEqual(len(out), 3, out)
-        return out
+        row = yaml.safe_load(PINS.read_text())["components"]["first-bite"]
+        return row["fleet"], row["release"]["files"]["amd64"], row["release"]["files"]["arm64"]
 
     def test_then_takes_first_bite_with_a_joining_site(self):
         case = re.search(r'case "\$THEN" in\n.*?\nesac', self.src, re.S).group(0)
@@ -54,7 +54,7 @@ class ThenFirstBite(unittest.TestCase):
     def test_the_acl_pins_and_class_come_before_the_first_join_and_every_phase_runs(self):
         b = self.leg()
         join = b.index('step "bt-join-$n"')
-        for s in ("first-bite: {}}}", "class_acl FIRST-BITE ", "step bt-acl", "host_vars/$BT.yml", "  first-bite:\n    opt_in: true",
+        for s in ("first-bite: {}}}", "class_acl FIRST-BITE ", "step bt-acl", "host_vars/$BT.yml", 'BT_AMD64="$(sed',
                   "opt_in: \\[first-bite\\]", "      - $BTG", "sign_intent_script bt-sign-intent.py", "step bt-pins"):
             self.assertLess(b.index(s), join, s)
         self.assertIn("for n in $(seq 1 15)", b)
@@ -75,49 +75,36 @@ class ThenFirstBite(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(f.read_text(), "    sites:\n      - {name: zagros, role: founder, classes: {core: {}, first-bite: {}}}\n")
 
-    def test_the_type_files_pin_is_what_the_leg_reads(self):
+    def test_the_leg_reads_the_public_rows_archive(self):
         pin, amd64, arm64 = self.pins()
         self.assertRegex(pin, r"^USAREUR-AF/first-bite@v[0-9.]+@sha256:[0-9a-f]{64}$")
         self.assertRegex(amd64, r"^first-bite-.*x86_64.*\.tar\.gz$")
-        self.assertRegex(arm64, r"^first-bite-.*aarch64.*\.tar\.gz$")
-        case = re.search(r'    case "\$BT_PIN \$BT_AMD64 \$BT_ARM64" in .*? esac', self.leg()).group(0)
-        for args, stopped in (((pin, amd64, arm64), ""), (("", amd64, arm64), "the pin of types/first-bite.sh")):
-            p = sh(f'STOPPED=""; BT_PIN="{args[0]}"; BT_AMD64="{args[1]}"; BT_ARM64="{args[2]}"\n{case}\necho "$STOPPED"\n')
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn(stopped, p.stdout)
-            self.assertEqual(bool(p.stdout.strip()), bool(stopped))
-
-    def test_the_release_row_is_appended_to_the_runs_pins_once(self):
         b = self.leg()
-        line = next(l for l in b.splitlines() if "cat >> ops/pins/fleet-pins.yaml" in l)
-        cmd = re.search(r'on_laptop "(cd ~/goatcore && .*?fleet-pins\.yaml)"', line).group(1).replace("cd ~/goatcore && ", "")
-        pin, amd64, arm64 = self.pins()
-        body = self.heredoc_after(b, "cat >> ops/pins/fleet-pins.yaml").replace("$BT_PIN", pin).replace("$BT_AMD64", amd64).replace("$BT_ARM64", arm64)
+        read = next(l for l in b.splitlines() if l.strip().startswith('BT_AMD64="$(sed'))
+        case = re.search(r'    case "\$BT_AMD64" in .*? esac', b).group(0)
         with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "ops/pins/fleet-pins.yaml"
-            f.parent.mkdir(parents=True)
-            f.write_text((ROOT / "ops/pins/fleet-pins.yaml").read_text())
-            for _ in range(2):
-                p = sh(cmd, d, stdin=body)
+            here = Path(d) / "ops/e2e/vm"
+            here.mkdir(parents=True)
+            (Path(d) / "ops/pins").mkdir()
+            for table, got, stopped in ((PINS.read_text(), amd64, ""),
+                                        (PINS.read_text().replace("\n  first-bite:\n", "\n  not-first-bite:\n"), "", "first-bite's release row in the public pins")):
+                (Path(d) / "ops/pins/fleet-pins.yaml").write_text(table)
+                p = sh(f'STOPPED=""; HERE={here}\n{read}\n{case}\necho "[$BT_AMD64]"; echo "$STOPPED"\n')
                 self.assertEqual(p.returncode, 0, p.stderr)
-            table = yaml.safe_load(f.read_text())
-            row = table["components"]["first-bite"]
-            self.assertEqual(f.read_text().count("\n  first-bite:\n"), 1)
-            self.assertTrue(row["opt_in"])
-            self.assertEqual(row["var"], "first_bite_release")
-            self.assertEqual(row["artifact_type"], "release")
-            self.assertEqual(row["fleet"], pin)
-            self.assertEqual(row["release"]["files"], {"amd64": amd64, "arm64": arm64})
-            self.assertEqual(row["release"]["bundle"], "attestation")
-            # Every row the public pins carry is kept as it is.
-            public = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())["components"]
-            self.assertEqual({k: v for k, v in table["components"].items() if k != "first-bite"}, public)
-        # The row is the one the first-bite VM type renders for its own pins.
+                self.assertIn(f"[{got}]", p.stdout)
+                self.assertIn(stopped, p.stdout)
+                self.assertEqual(bool(p.stdout.split("\n", 1)[1].strip()), bool(stopped))
+
+    def test_the_leg_adds_no_pins_row_of_its_own(self):
+        b = self.leg()
+        self.assertNotIn("cat >> ops/pins/fleet-pins.yaml", b)
+        self.assertNotIn("types/first-bite.sh", b)
+        self.assertNotIn("first-bite's release row:", b)
+        # The public row is the one the first-bite VM type pins.
         t = TYPE.read_text()
-        for key in ("var: first_bite_release", "artifact_type: release", "rollback: pin-revert", "checksums: SHA256SUMS",
-                    "bundle: attestation", "signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml"):
-            self.assertIn(key, t)
-            self.assertIn(key, body)
+        pin, amd64, arm64 = self.pins()
+        for v in (pin, amd64, arm64):
+            self.assertIn(f'"{v}"', t)
 
     def test_first_bite_is_listed_and_the_machines_group_is_a_member_once(self):
         lines = [l for l in self.leg().splitlines() if "lite-pins.yaml" in l and "sed -i" in l]

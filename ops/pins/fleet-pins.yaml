@@ -541,6 +541,28 @@ components:
       files: {amd64: goatrope-0.3.0.tar.gz, arm64: goatrope-0.3.0.tar.gz}
       signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
       play: deploy/ansible/goatrope-deploy.yml
+  # first-bite (gate J20), the decoder: it decodes binary messages captured on a
+  # network interface against a declarative dictionary (docs/design/
+  # goatbuilder-build-targets.md section 3.2). first-bite signs no checksums file:
+  # each archive carries its own GitHub artifact attestation by first-bite's
+  # release.yml at the tag (`bundle: attestation`); the pin fixes the unsigned
+  # SHA256SUMS by its digest. Its play is ops/ansible/first-bite-deploy.yml, found
+  # by the component's name, which calls the archive's own installer. Opt-in: only a
+  # goatnet whose row lists it under `opt_in:` carries it, and then on its first-bite
+  # machines' groups, where join-node phase 13 installs it, and on its network taps'
+  # groups, whose type may run it (`may_run`), where join-node does not install it.
+  first-bite:
+    opt_in: true
+    owns_state: true             # a machine keeps its settings and dictionary on a rollback
+    rollback: pin-revert
+    var: first_bite_release
+    artifact_type: release
+    fleet: "USAREUR-AF/first-bite@v1.1.0@sha256:b8776f12584ae4bf283ca647b87c86d21b5e0835ff3ae153c4d8e7d89f4bc499"
+    release:
+      checksums: SHA256SUMS
+      bundle: attestation
+      files: {amd64: first-bite-1.1.0-x86_64-linux-gnu.tar.gz, arm64: first-bite-1.1.0-aarch64-linux-gnu.tar.gz}
+      signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml
   # The Billie node's sensor platform and its kids (gate J17; docs/design/
   # goatbuilder-build-targets.md section 3.4), from open-billie's v0.3.0 release: one
   # SHA256SUMS, keyless-signed by its release.yml at the tag (Sigstore bundle v0.3),

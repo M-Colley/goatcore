@@ -249,7 +249,7 @@ instead of signing its checksums file, so its row says `bundle: attestation`:
       signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml
 ```
 
-The public pins have no first-bite row; a deployment with a decoder declares it.
+The public pins carry this row at `v1.1.0`, opt-in: a goatnet runs it only when its row lists `first-bite` under `opt_in:`.
 
 ## A Billie node
 

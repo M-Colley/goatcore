@@ -636,6 +636,60 @@ mod tests {
         assert_ne!(verify_component(b"other\n", GOATROPE, Format::Cosign, &GOATROPE_C, &root).unwrap_err().check, "identity");
     }
 
+    // first-bite 1.1.0 (gate J20), the decoder: each archive attested by first-bite's
+    // release workflow at the tag; the public row pins the unsigned SHA256SUMS by its digest.
+    const FB_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/first-bite-v1.1.0/SHA256SUMS");
+
+    #[test]
+    fn item_9_first_bite_published_attestation_is_accepted_at_the_public_rows_pin() {
+        let pins: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../../ops/pins/fleet-pins.yaml")).unwrap();
+        let row = &pins["components"]["first-bite"];
+        assert_eq!(
+            row["fleet"].as_str().unwrap(),
+            format!("USAREUR-AF/first-bite@v1.1.0@sha256:{}", hex(&Sha256::digest(FB_SUMS)))
+        );
+        assert_eq!(row["var"].as_str(), Some("first_bite_release"));
+        assert_eq!(row["artifact_type"].as_str(), Some("release"));
+        assert_eq!(row["opt_in"].as_bool(), Some(true), "no goatnet runs it unless it opts in");
+        assert_eq!(row["release"]["checksums"].as_str(), Some("SHA256SUMS"));
+        assert_eq!(row["release"]["bundle"].as_str(), Some("attestation"));
+        assert_eq!(row["release"]["signer"].as_str(), Some(FB_C.signer));
+        assert!(row["release"]["play"].is_null(), "its play is goatcore's first-bite-deploy.yml, found by the name");
+        assert!(row["deploy_playbook"].is_null(), "found by the component's name");
+        let sums = String::from_utf8_lossy(FB_SUMS);
+        let digest = |file: &str| {
+            sums.lines()
+                .find(|l| l.split_whitespace().nth(1) == Some(file))
+                .and_then(|l| l.split_whitespace().next())
+                .map(str::to_string)
+        };
+        for (arch, want) in [
+            ("amd64", "first-bite-1.1.0-x86_64-linux-gnu.tar.gz"),
+            ("arm64", "first-bite-1.1.0-aarch64-linux-gnu.tar.gz"),
+        ] {
+            let file = row["release"]["files"][arch].as_str().unwrap();
+            assert_eq!(file, want, "{arch}");
+            assert!(digest(file).is_some(), "{arch}: {file} is not a line of the pinned SHA256SUMS");
+        }
+        // The amd64 archive, at the digest the pinned SHA256SUMS lists for it, is accepted
+        // under the row's signer at the row's tag; another tag or workflow is refused.
+        let amd64 = row["release"]["files"]["amd64"].as_str().unwrap();
+        assert_eq!(digest(amd64).as_deref(), Some(FB_SHA));
+        let a = attested(amd64, FB_SHA, FB.trim_end(), &FB_C).unwrap();
+        assert_eq!(a.verified.identity, format!("{}@refs/tags/v1.1.0", FB_C.signer));
+        assert_eq!(attested(amd64, FB_SHA, FB.trim_end(), &Component { tag: "v1.0.0", ..FB_C }).unwrap_err().check, "identity");
+        let other = Component { signer: "https://github.com/USAREUR-AF/first-bite/.github/workflows/ci.yml", ..FB_C };
+        assert_eq!(attested(amd64, FB_SHA, FB.trim_end(), &other).unwrap_err().check, "identity");
+        let other_repo = Component { repo: "example-org/first-bite", signer: "https://github.com/example-org/first-bite/.github/workflows/release.yml", ..FB_C };
+        assert_eq!(attested(amd64, FB_SHA, FB.trim_end(), &other_repo).unwrap_err().check, "identity");
+        // The arm64 archive the row names is attested by the same bundle, at its own digest.
+        let arm64 = row["release"]["files"]["arm64"].as_str().unwrap();
+        let arm64_sha = digest(arm64).unwrap();
+        let b = attested(arm64, &arm64_sha, FB.trim_end(), &FB_C).unwrap();
+        assert_eq!(b.verified.identity, format!("{}@refs/tags/v1.1.0", FB_C.signer));
+    }
+
     // The vendor bridges' picogrid-ecn 0.1.0 (gate J19), signed by vendor-bridges'
     // bridge-release.yml at its tag, as the public table pins it.
     const BRIDGE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/picogrid-ecn-v0.1.0/SHA256SUMS");
