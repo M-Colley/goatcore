@@ -6,11 +6,17 @@ name: island-g3-record
 # run). It runs on every pull request and every push to main, with no path
 # filter: a change to anything that decided an attested run re-checks the
 # record. docs/design/island-mode-multi-writer.md §9.2.
+#
+# merge_group: in the merge queue it checks the queue's commit for each entry
+# (main plus the entries ahead plus this one) against origin/main, so it can
+# be a required check. It reads no pull request context.
+# docs/design/ci-discipline.md, "Merge queue".
 
 on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
 
 permissions:
   contents: read
@@ -21,7 +27,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  record:
+  island-g3-record:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

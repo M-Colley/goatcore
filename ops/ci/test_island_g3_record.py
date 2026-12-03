@@ -677,13 +677,57 @@ class Record(unittest.TestCase):
             c, _ = self.verified(**kw)
             self.assertTrue(c["1"], why)
 
+    def test_the_record_reads_no_pull_request_context(self):
+        # In the merge queue there is no pull request: the record reads only
+        # the repository, its token and API address, origin/main and HEAD.
+        src = (HERE / "island-g3-record.py").read_text()
+        self.assertEqual(sorted(set(re.findall(r'os\.environ(?:\.get)?\(\s*"([A-Z_]+)"', src))),
+                         ["GITHUB_API_URL", "GITHUB_REPOSITORY", "GITHUB_TOKEN"])
+        self.assertNotIn("GITHUB_EVENT", src)
+
+    def test_a_queued_merge_is_checked_as_the_commit_it_would_put_on_main(self):
+        # A merge_group run checks out the queue's commit (main plus the
+        # entries ahead plus this one) on gh-readonly-queue/main/...; HEAD is
+        # that commit and origin/main is main.
+        import subprocess
+        self.harness(["portal-c1-a"], ["portal-c1-a"])
+        (self.root / g3.INVENTORY).write_text(inventory([("P1", "1")], [measured("P1", "1", "portal-c1-a")]))
+        run_sh = self.root / "ops/postgres/spock/tests/partition-harness/run.sh"
+        for f in (run_sh, self.root / "README.md"):
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("one\n")
+        (self.root / g3.ATTESTATIONS).unlink()
+
+        def git(*args):
+            return subprocess.run(GIT + ["-C", str(self.root)] + list(args), check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "attested")
+        sha = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", sha)
+        queue = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_HEAD_REF": "", "GITHUB_BASE_REF": ""}
+        for n, (why, path, held) in enumerate((("an entry that changes no deciding path", self.root / "README.md", False),
+                                               ("an entry that changes run.sh", run_sh, True)), 7):
+            git("checkout", "-q", "-b", f"gh-readonly-queue/main/pr-{n}-{sha}", sha)
+            path.write_text("two\n")
+            git("commit", "-q", "-am", why)
+            self.attest(["portal-c1-a"], head_sha=sha)
+            from unittest import mock
+            import os
+            with mock.patch.dict(os.environ, dict(queue, GITHUB_REF=f"refs/heads/gh-readonly-queue/main/pr-{n}-{sha}")):
+                c, _ = self.verified(job={"head_sha": sha}, run={"head_sha": sha}, real_git=True)
+            self.assertEqual(bool(c["1"]), held, why)
+            git("checkout", "-q", "--detach", sha)
+
     def test_the_record_check_runs_on_every_pull_request_and_push_to_main(self):
         # Any later change to what decided a run re-checks the record, so the
         # check that runs --verify has no path filter.
         repo = HERE.parent.parent
         import yaml
         wf = yaml.safe_load((repo / ".github/workflows/island-g3-record.yml").read_text())
-        self.assertEqual(wf[True], {"pull_request": None, "push": {"branches": ["main"]}})
+        self.assertEqual(wf[True], {"pull_request": None, "push": {"branches": ["main"]}, "merge_group": None})
         self.assertEqual(wf["permissions"], {"contents": "read", "actions": "read"})
         steps = [s for j in wf["jobs"].values() for s in j["steps"]]
         verify = [s for s in steps if "island-g3-record.py --verify" in s.get("run", "")]
