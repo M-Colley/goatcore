@@ -1283,6 +1283,20 @@ def twodriver_end_state_checks():
         check(r.returncode == 2, "stopped: a stop after a failed phase passes")
         r = st([(n, "passed") for n in range(1, 5)] + [(5, "stopped")], handoff={"phase": 5})
         check(r.returncode == 2, "stopped: a stop with a hand-off waiting passes")
+    # A step that runs a unit function in `bash -c` needs the function exported (the kill step's
+    # td_kill_resume from lib/edgekill.sh was not: "command not found").
+    ek = read_text(os.path.join(ROOT, "lib", "edgekill.sh"))
+    exported = set()
+    for src in (u1, ek):
+        for line in src.splitlines():
+            if line.startswith("export -f "):
+                exported.update(line.split()[2:])
+    called = set(re.findall(r'"\s*(td_[a-z_]+) ', u1))
+    check(called and not (called - exported), f"twodrivers.sh: bash -c steps call functions that are not exported: {sorted(called - exported)}")
+    # A failed edge run or then step leaves its fatal line in the driver's own run log
+    # (~/.goat/state/runs/<run>/logs): the unit copies that run's logs into the record.
+    check("td_run_logs" in fbody and "/root/.goat/state/runs" in u1,
+          "twodrivers.sh: a failed edge run or then step does not copy the driver's run logs into the record")
     # The unit records the end state from these judges, and no step is a fixed failure.
     u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
     for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):

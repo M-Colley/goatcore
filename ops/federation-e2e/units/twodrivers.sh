@@ -173,6 +173,16 @@ td_sync_checkout() { # $1 us, $2 commit
   echo "the edge driver's checkout is at $c, clean"
 }
 
+# The driver's latest goatbuilder run (its run.json and logs/, where a failed play's fatal line
+# is), copied into the record: $1 container, $2 record name.
+td_run_logs() {
+  local c="$1" name="$2" r
+  r="$(docker exec "$c" sh -c 'ls -1dt /root/.goat/state/runs/*/ 2>/dev/null | head -1')" || return 0
+  [ -n "$r" ] || return 0
+  mkdir -p "$RECORD/$name"
+  docker cp -q "$c:$r." "$RECORD/$name/" 2>/dev/null || true
+}
+
 # One side, from a phase to the next stop for a person or the end, following every hand-off.
 td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that stops for a person]
   # Each hand-off in turn, until a run hands none off: at a phase that stops for a person
@@ -217,6 +227,7 @@ td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that
     way="$RECORD/td-$s-edge-$phase.json"
     # Each argv as the operator types it, with --yes: the harness has no terminal (GB-008).
     cl="$(python3 "$TD_HANDOFF" run-line "$cmd")" || { rec "td-$s-handoff-$phase-command-reads" -- false; return 0; }
+    f0="$FAILS"
     if [ "$s" = "$A" ] && [ "$phase" = "${TD_KILL_PHASE:-11}" ] && [ ! -e "$RECORD/td-kill-tried" ]; then
       # Killed during the edge half, then run again with the same --from on the same machine.
       : > "$RECORD/td-kill-tried"
@@ -227,6 +238,7 @@ td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that
       rec "td-$s-handoff-$phase-edge-ran" -- bash -c \
         "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-edrv $cl -o json > '$way'; rc=\$?; tail -c 2000 '$way'; exit \$rc"
     fi
+    [ "$FAILS" = "$f0" ] || td_run_logs "$HP-$s-edrv" "td-$s-edge-$phase-run"
     # The confirm code from the edge run's own output, and nothing else.
     f0="$FAILS"
     rec "td-$s-handoff-$phase-way-back" -- python3 "$TD_HANDOFF" wayback "$way"
@@ -243,8 +255,10 @@ td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that
     rec "td-$s-handoff-$phase-imported" -- bash -c \
       "td_ctl_exec '$s' '$them' $il"
     out="$RECORD/td-$s-ctl-$phase.json"
+    f0="$FAILS"
     rec "td-$s-handoff-$phase-then" -- bash -c \
       "td_ctl_exec '$s' '$them' $tl -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
+    [ "$FAILS" = "$f0" ] || td_run_logs "$HP-$s-ops" "td-$s-ctl-$phase-run"
   done
   rec "td-$s-hand-offs-ended" -- bash -c "echo 'more than 20 hand-offs on $s'; exit 1"
 }
@@ -268,4 +282,4 @@ td_end_state() {
   [ -e "$RECORD/td-kill-tried" ] || rec "td-edge-half-killed-and-resumed" -- bash -c \
     "echo 'phase ${TD_KILL_PHASE:-11}: $A never handed its edge half off, so nothing was killed'; exit 1"
 }
-export -f td_ctl_exec td_ctl td_edge td_sync_checkout
+export -f td_ctl_exec td_ctl td_edge td_sync_checkout td_kill_resume
