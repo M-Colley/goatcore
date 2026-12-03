@@ -180,3 +180,38 @@ jobs:
 
       - name: A joining site's Grafana client is written only at the hub (localhost only)
         run: python3 ops/ansible/tests/grafana-client-at-hub/test_grafana_client_at_hub.py
+
+  # Its own job: per-role-syntax-check is near its limit.
+  netbird-dashboard-read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install ansible collections used by roles
+        # Roles import modules from ansible.posix (sysctl, authorized_key,
+        # etc.), community.general (timezone, htpasswd, etc.), and
+        # community.docker (docker_image, docker_compose_v2 — panoscope,
+        # goat-zenoh-portal, airdefenders, isitup, …). Without these,
+        # ansible-playbook --syntax-check warns "No module named
+        # 'ansible_collections.<ns>.<col>'" and the syntax-check.sh
+        # scripts exit non-zero. Pin major versions to keep the gate
+        # stable; bump explicitly when a role takes a new module.
+        run: |
+          ansible-galaxy collection install \
+            'ansible.posix:>=1.5,<3.0' \
+            'community.general:>=8.0,<11.0' \
+            'community.docker:>=3.4,<5.0'
+          ansible-galaxy collection list | grep -E 'ansible\.posix|community\.general|community\.docker'
+
+      - name: A read-only NetBird dashboard reaches management only to read (localhost only)
+        run: |
+          python3 ops/ansible/tests/dashboard-read-only/test_dashboard_read_only.py
+          python3 ops/ansible/tests/dashboard-read-only/test_read_only_every_route.py

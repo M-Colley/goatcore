@@ -378,9 +378,10 @@ http:
         trustForwardHeader: false
 {% endif %}
 
-{% if netbird_dashboard_split_enabled | default(false) | bool %}
-    # Mesh change control (docs/design/mesh-change-control.md §2, ADR 1189):
-    # the catch-all refusal for mgmt-read.<site>, and for group writes and
+{% if (netbird_dashboard_split_enabled | default(false) | bool) or (netbird_dashboard_read_only | default(false) | bool) %}
+    # Mesh change control (docs/design/mesh-change-control.md §2, ADR 1189),
+    # and the read-only dashboard at a site that is not the hub
+    # (netbird_dashboard_read_only): the catch-all refusal for mgmt-read.<site>, and for group writes and
     # non-/api/ paths on mgmt-admin.<site>. No request can come from
     # 255.255.255.255, so every request this middleware sees gets 403.
     mgmt-read-refuse:
@@ -502,6 +503,25 @@ http:
         - mesh-source-allowlist
       tls:
         certResolver: le
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-mesh-apex takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-mesh-apex-api-write-refuse:
+      priority: 70
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
 
 {% if signal_federation_ingress_enabled | default(false) %}
     # mesh-control-path Phase 3 (ADR 1085 Amendment 1) — public federation
@@ -639,8 +659,14 @@ http:
 {%   endif %}
 {% endfor %}
 {# Mesh change control's two dashboard names (mesh-change-control.md §2). #}
+{# mgmt-read's name is the one the dashboard's env calls                  #}
+{# (netbird_dashboard_mgmt_read_url, as the netbird-dashboard role sets it). #}
+{% set _read_host = (netbird_dashboard_mgmt_read_url | default('https://mgmt-read.' ~ site_id ~ '.' ~ site_dns_zone)) | urlsplit('hostname') %}
+{% if netbird_dashboard_read_only | default(false) | bool %}
+{%   set _mesh.names = _mesh.names + [_read_host] %}
+{% endif %}
 {% if netbird_dashboard_split_enabled | default(false) | bool %}
-{%   set _mesh.names = _mesh.names + ['admin-dashboard.' ~ _site_zone, 'mgmt-read.' ~ _site_zone] %}
+{%   set _mesh.names = _mesh.names + ['admin-dashboard.' ~ _site_zone, _read_host] %}
 {%   if warrant_membership_enabled | default(false) | bool %}
 {%     set _mesh.names = _mesh.names + ['mgmt-admin.' ~ _site_zone] %}
 {%   endif %}
@@ -721,6 +747,24 @@ http:
       tls:
         certResolver: le
 
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-public takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-public-api-write-refuse:
+      priority: 70
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - enrollment
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
 {% if relay_health_enabled | default(false) %}
     # ADR 1058 — token-gated relay-metrics ingest. On the ENROLLMENT entrypoint
     # so relays reach it via the rathole :443 path (relays aren't mesh peers →
@@ -783,11 +827,32 @@ http:
         - mesh-source-allowlist
       tls:
         certResolver: le
-{% if netbird_dashboard_split_enabled | default(false) | bool %}
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-mesh takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-mesh-api-write-refuse:
+      priority: 70
+      rule: "Host(`mgmt.{{ site_id }}.{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
+{% if (netbird_dashboard_split_enabled | default(false) | bool) or (netbird_dashboard_read_only | default(false) | bool) %}
 
     # Mesh change control — two dashboard addresses (docs/design/
     # mesh-change-control.md §2, ADR 1189). Rendered only where
-    # netbird_dashboard_split_enabled.
+    # netbird_dashboard_split_enabled; mgmt-read alone also where
+    # netbird_dashboard_read_only (a site that is not the hub, whose dashboard
+    # only reads).
     #
     # mgmt-read — the everyday dashboard's API endpoint. Reads of the
     # management API only: GET/HEAD/OPTIONS under /api/, forwarded to the same
@@ -796,7 +861,7 @@ http:
     # dashboard.<site>, because nothing but a read reaches the server here.
     mgmt-read:
       priority: 60
-      rule: "Host(`mgmt-read.{{ site_id }}.{{ public_mgmt_fqdn }}`) && PathPrefix(`/api/`) && (Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      rule: "Host(`{{ _read_host }}`) && PathPrefix(`/api/`) && (Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
       entryPoints:
         - websecure
       service: mgmt
@@ -811,7 +876,7 @@ http:
     # before reaching any backend.
     mgmt-read-refuse:
       priority: 1
-      rule: "Host(`mgmt-read.{{ site_id }}.{{ public_mgmt_fqdn }}`)"
+      rule: "Host(`{{ _read_host }}`)"
       entryPoints:
         - websecure
       service: noop@internal
@@ -819,6 +884,8 @@ http:
         - mgmt-read-refuse
       tls:
         certResolver: le
+{% endif %}
+{% if netbird_dashboard_split_enabled | default(false) | bool %}
 
 {%   if warrant_membership_enabled | default(false) | bool %}
     # mgmt-admin — the admin dashboard's API endpoint on a goatnet where

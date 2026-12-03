@@ -70,6 +70,18 @@
   gather_facts: false
   become: true
   tasks:
+    # The sidecar forwards straight to management, past Traefik and the
+    # write-refusing routes of a read-only site (netbird_dashboard_read_only,
+    # docs/design/mesh-change-control.md §2). A lab play; never at such a site.
+    - name: Not at a read-only dashboard's site
+      ansible.builtin.assert:
+        that:
+          - not (netbird_dashboard_read_only | default(false) | bool)
+        fail_msg: >-
+          {{ inventory_hostname }} declares netbird_dashboard_read_only: this
+          play would expose management past the routes that refuse its writes.
+        quiet: true
+
     - name: Stop any prior mgmt-expose container (idempotent re-run)
       ansible.builtin.command:
         argv: [docker, rm, -f, mgmt-expose]

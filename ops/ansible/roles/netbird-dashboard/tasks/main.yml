@@ -30,6 +30,17 @@
           1Password-backed; ≥16 chars)
       See docs/operations/dashboard-bringup.md §"Pre-flight env vars".
 
+- name: "dashboard | a read-only dashboard runs no admin container"
+  ansible.builtin.assert:
+    that:
+      - not ((netbird_dashboard_read_only | bool) and (netbird_dashboard_split_enabled | bool))
+    fail_msg: >-
+      netbird_dashboard_read_only and netbird_dashboard_split_enabled are both
+      true for {{ inventory_hostname }}. The split runs a second dashboard that
+      writes through the full management API; a read-only dashboard runs none.
+      Set one of them.
+    quiet: true
+
 # -- F-566: say out loud when the render replaces another goatnet's --------
 # A host repurposed from one goatnet to another keeps its old dashboard.env until
 # something re-renders it, so the dashboard keeps pointing at the old goatnet's
@@ -90,7 +101,8 @@
 
 # -- Provision OIDC client in Hydra (idempotent upsert) --------------------
 # Hydra admin API at 127.0.0.1:4445 (loopback only — bound by docker-compose.ory.yml).
-# Run only on Router-A (Ory primary site). The check uses HTTP status:
+# Run only on Router-A (Ory primary site), and not where the client is written
+# at the goatnet's hub (netbird_dashboard_oidc_client_at_hub). The check uses HTTP status:
 # 404 means create; 200 means already exists, then PUT to ensure config matches.
 
 - name: "dashboard | check whether OIDC client already exists in Hydra"
@@ -99,7 +111,9 @@
     method: GET
     status_code: [200, 404]
   register: dashboard_oidc_client_check
-  when: router_role | lower == 'a'
+  when:
+    - router_role | lower == 'a'
+    - not (netbird_dashboard_oidc_client_at_hub | bool)
 
 - name: "dashboard | create OIDC client in Hydra (first run)"
   ansible.builtin.uri:
@@ -118,7 +132,7 @@
       # OAuth 2.0 Client" — see this task's commit message for the
       # gotcha details.
       audience:
-        - "{{ netbird_dashboard_oidc_client_id }}"
+        - "{{ netbird_dashboard_oidc_audience }}"
       grant_types: "{{ netbird_dashboard_oidc_grant_types }}"
       response_types: "{{ netbird_dashboard_oidc_response_types }}"
       scope: "{{ netbird_dashboard_oidc_scopes | join(' ') }}"
@@ -140,6 +154,7 @@
       access_token_strategy: "{{ netbird_dashboard_oidc_access_token_strategy }}"
   when:
     - router_role | lower == 'a'
+    - not (netbird_dashboard_oidc_client_at_hub | bool)
     - dashboard_oidc_client_check is defined
     - dashboard_oidc_client_check.status == 404
   notify: restart management-a
@@ -155,7 +170,7 @@
   vars:
     cur: "{{ dashboard_oidc_client_check.json | default({}) }}"
     desired_scope: "{{ netbird_dashboard_oidc_scopes | join(' ') }}"
-    desired_audience: ["{{ netbird_dashboard_oidc_client_id }}"]
+    desired_audience: ["{{ netbird_dashboard_oidc_audience }}"]
   ansible.builtin.set_fact:
     dashboard_oidc_client_needs_update: >-
       {{
@@ -170,6 +185,7 @@
       }}
   when:
     - router_role | lower == 'a'
+    - not (netbird_dashboard_oidc_client_at_hub | bool)
     - dashboard_oidc_client_check is defined
     - dashboard_oidc_client_check.status == 200
 
@@ -184,7 +200,7 @@
       client_name: "netbird-dashboard ({{ site_id }})"
       client_secret: "{{ netbird_dashboard_oidc_client_secret }}"
       audience:
-        - "{{ netbird_dashboard_oidc_client_id }}"
+        - "{{ netbird_dashboard_oidc_audience }}"
       grant_types: "{{ netbird_dashboard_oidc_grant_types }}"
       response_types: "{{ netbird_dashboard_oidc_response_types }}"
       scope: "{{ netbird_dashboard_oidc_scopes | join(' ') }}"
@@ -195,6 +211,7 @@
       access_token_strategy: "{{ netbird_dashboard_oidc_access_token_strategy }}"
   when:
     - router_role | lower == 'a'
+    - not (netbird_dashboard_oidc_client_at_hub | bool)
     - dashboard_oidc_client_check is defined
     - dashboard_oidc_client_check.status == 200
     - dashboard_oidc_client_needs_update | default(false)

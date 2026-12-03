@@ -202,12 +202,23 @@ def main() -> int:
         handler_names,
     )
 
-    # -- Item 8 (audience whitelist): client_id in audience array --
+    # -- Item 8 (audience whitelist): the audience the dashboard asks for is
+    # the one its client whitelists, and defaults to the client id --
     print("\n[8/9] audience whitelist (Hydra rejects unknown audiences)")
     t.assert_contains(
-        "tasks: POST body audience contains client_id",
+        "tasks: POST body audience is the dashboard's audience",
         tasks_text,
-        '- "{{ netbird_dashboard_oidc_client_id }}"',
+        '- "{{ netbird_dashboard_oidc_audience }}"',
+    )
+    t.assert_contains(
+        "template: AUTH_AUDIENCE is the same audience",
+        (ROLE_ROOT / "templates" / "dashboard.env.j2").read_text(),
+        "AUTH_AUDIENCE={{ netbird_dashboard_oidc_audience }}",
+    )
+    t.assert_contains(
+        "defaults: the audience defaults to the client id",
+        (ROLE_ROOT / "defaults" / "main.yml").read_text(),
+        'netbird_dashboard_oidc_audience: "{{ netbird_dashboard_oidc_client_id }}"',
     )
 
     # -- Item 9: every dashboard router has the
