@@ -5304,6 +5304,7 @@ entries:
     fixes:
       - "run the re-seed again; it starts at this step and waits again"
       - "on the node: SELECT * FROM spock.local_sync_status; and read its Postgres log"
+      - "a copy role a reseed left (spock_reseed_copy_<hash>_<database oid>, which the lost step and the slots detector name): the synced step drops it; to drop it by hand, in the database its oid names, DROP OWNED BY <role>; DROP ROLE <role>;"
     read: docs/design/goatbuilder-hardware-measurement.md
     exit: 1
     matches:

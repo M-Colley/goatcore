@@ -1,0 +1,13 @@
+code: GB-488
+tool: goatbuilder
+title: a table the re-seed truncated is no longer there
+what: "An earlier run of the re-seed's reseed step truncated a database, and its journal records the tables that truncate covered for the copy. Run again, one of them is no longer there under its name: it was dropped or renamed. The step stops before it changes anything more in that database; that database is still truncated, and the accepted export still holds the node's own rows. The message names each table."
+causes:
+  - "the table was renamed or dropped by hand, or by a migration, while the re-seed was stopped"
+fixes:
+  - "put the table back under its name, then run the re-seed again; it starts at this step"
+  - "or move the journal aside and rebuild from the lost step, keeping the accepted export file the replay step needs"
+read: docs/operations/spock-site-rebuild.md
+exit: 1
+matches:
+  - "GB-488: "

@@ -80,6 +80,10 @@ An `in` line means the site cannot receive from that provider. An `out` line
 means that subscriber cannot receive from this site. The run exits 1 with
 GB-387 while any slot is lost.
 
+It also names any copy role a reseed left on the site or at the founder
+(`spock_reseed_copy_<hash>_<database oid>`), as the rebuild's step 1 (`lost`)
+does.
+
 ### 2. Stop the site's writers
 
 On the site's Postgres host, stop every service that connects to a
@@ -139,14 +143,43 @@ The run starts at step 3 and goes on:
 |---|---|---|
 | 3 `export` | compares again and writes the export | the digest is not the one given (GB-388), a client is connected (GB-389) |
 | 4 `size` | sums the tables to copy against the site's slot cap | the copy is more than a quarter of the cap (GB-347; `--size-fraction` in the script avenue) |
-| 5 `reseed` | checks the export still matches, pauses the site's other subscriptions, drops and creates again each lost subscription of the site and the founder's lost subscription from it, truncates the tables in the plan once, in repair mode (not replicated), and copies each one again from the founder | the rows only the site holds changed since the export, or the truncate would empty a table the export did not name (GB-388; step 3 runs again), a client is connected (GB-389) |
-| 6 `synced` | waits for every table to be copied and every subscription to replicate, both ways | a table is not copied in time, or a slot on the site is lost during the copy (GB-348) |
+| 5 `reseed` | checks the export still matches, pauses the site's other subscriptions, drops and creates again each lost subscription of the site and the founder's lost subscription from it, makes, on the site and at the founder, a copy role that cannot log in and holds only what the copy needs (on the site: the replication-origin functions, `SET` on `session_replication_role`, `INSERT` on the copied tables and on `spock.progress`; at the founder: `SELECT` on the copied tables), makes the subscription's role on that side a member of it unless that role is a superuser, truncates the tables in the plan once, in repair mode (not replicated), and copies each one again from the founder. A copy role an earlier run of the site left is dropped first, and named | the rows only the site holds changed since the export, or the truncate would empty a table the export did not name (GB-388; step 3 runs again), a client is connected (GB-389), a copied table has a trigger that fires in replica mode (`ENABLE ALWAYS` or `ENABLE REPLICA`) and the site's copy role is not a superuser, or row-level security that applies to the copy's role on either side (GB-485; nothing is truncated) |
+| 6 `synced` | waits for every table to be copied and every subscription to replicate, both ways, then drops the copy roles step 5 made | a table is not copied in time, or a slot on the site is lost during the copy (GB-348; a copy role that is not there is named, and step 5 makes it again; a subscription from the founder left disabled is named, and step 5 resumes the copy) |
 | 7 `replay` | writes each `replay` row back on the site, parents first, one statement per row | a row could not be written (GB-391) |
 | 8 `converged` | compares every table on the site and the founder, by row count and digest | a table still differs after the wait (GB-349) |
 
 A refusal stops the run at its step. Fix the cause and run the same command
 again: it starts at the step that refused. Steps that passed are not taken
 again.
+
+A copy role a reseed left is dropped by step 6 when it passes, and by the next
+rebuild of the same site at step 5. To drop one by hand, when no rebuild of
+that site is running, connect to the database its oid names and run
+`DROP OWNED BY <role>; DROP ROLE <role>;`.
+
+Step 5 run again after its truncate keeps the accepted export. When an
+earlier run stopped after marking tables for the copy and before enabling the
+subscription from the founder, it resumes that copy without truncating again,
+marking only the tables that run truncated and had not marked. When the
+subscription from the founder had to be created again (its slot lost while the
+step was stopped), step 5 truncates and copies the tables that run truncated
+with any the founder changed since. A table that run truncated and that is no
+longer there stops step 5 (GB-488): put it back under its name, or move the
+journal aside and rebuild from step 1, keeping the export file. An export
+written again over one with another digest keeps the older one beside it, as
+`<journal>.export.<digest>.json`.
+When, after one database was truncated, the truncate of another would also
+empty a table the export did not name, GB-388 names each such table with its
+row count and gives a digest: run step 5 again with `--accept <that digest>`
+to empty it too, losing those rows (the export cannot be taken
+again once a database was truncated).
+
+When GB-485 refuses a trigger in a database whose guards must fire during the
+copy (the revocation and hub-authority guards on Kratos), the copy needs a
+superuser as the site's role: change the role in the site's interface
+connection string for the founder's subscription to a superuser, run the
+reseed again, and once step 6 has passed, put the replication role back in
+that connection string, so no superuser password stays in it.
 
 ### 4. If step 7 hands rows back
 
