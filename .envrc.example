@@ -1426,6 +1426,9 @@ export FOUNDER_BOX_MB=""
 export FOUNDER_BOX_WIRE=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_BT_MB=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_FB_MB=""
 
 # ops/e2e/vm/founder.sh
