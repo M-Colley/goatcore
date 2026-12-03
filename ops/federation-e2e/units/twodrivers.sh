@@ -89,7 +89,15 @@ unit_main() {
     rec "td-$s-edge-driver-offers-side-edge" --expect-in="--side" -- docker exec "$HP-$s-edrv" goatbuilder federate --help
   done
   [ "$FAILS" = "$f0" ] || die "the two-driver run is not built: the controller's phase 1 gives no hand-off to an edge driver (docs/design/federation-two-drivers.md, What has to be built)"
-  for s in "$A" "$B"; do td_follow "$s" "$(other "$s")"; done
+  # Phase 5 stops for a person on each side; the signed packages, CA certificates and SPIFFE
+  # bundles are exchanged by hand (FED_NO_DIRECTORY), as for the one-driver units.
+  for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" "" 5; done
+  exchange "$A" "$B" goatbuilder td
+  # Phase 10 stops for a person on each side: review what apply rendered, admit the edge on the core.
+  for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" 6 10; done
+  review_and_admit "$A" "$B" td
+  review_and_admit "$B" "$A" td
+  for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" 11 ""; done
   td_end_state
 }
 
@@ -165,26 +173,37 @@ td_sync_checkout() { # $1 us, $2 commit
   echo "the edge driver's checkout is at $c, clean"
 }
 
-# One side, from phase 1 to the end, following every hand-off the command gives.
-td_follow() { # $1 us, $2 them
-  local s="$1" them="$2" i=0 out nx way run_on cmd commit res code imp thn rp f0 phase cl il tl
-  out="$RECORD/td-$s-ctl-0.json"
-  rec "td-$s-controller-run" -- bash -c "td_ctl '$s' '$them' -o json federate '$them' --as '$s' > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
+# One side, from a phase to the next stop for a person or the end, following every hand-off.
+td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that stops for a person]
+  # Each hand-off in turn, until a run hands none off: at a phase that stops for a person
+  # (5, the packages exchanged by hand; 10, review and admission) the status must show that stop.
+  local s="$1" them="$2" from="${3:-}" stop="${4:-}" i=0 out nx way run_on cmd commit res code imp thn rp f0 phase cl il tl
+  out="$RECORD/td-$s-ctl-${from:-1}-0.json"
+  rec "td-$s-controller-run-from-${from:-1}" -- bash -c "td_ctl '$s' '$them' -o json federate '$them' --as '$s' ${from:+--from $from} > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
   while [ "$i" -lt 20 ]; do
     i=$((i + 1))
     nx="$(python3 "$TD_HANDOFF" next "$out")" || { rec "td-$s-handoff-$i-reads" -- false; return 0; }
     run_on="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["run_on"] or "")' "$nx")"
-    [ -n "$run_on" ] || { echo "$s: no hand-off after $((i - 1)) hand-off(s)" >> "$RECORD/td-$s-follow.txt"; return 0; }
+    if [ -z "$run_on" ]; then
+      echo "$s: no hand-off after $((i - 1)) hand-off(s) from ${from:-1}" >> "$RECORD/td-$s-follow.txt"
+      if [ -n "$stop" ]; then
+        td_ctl "$s" "$them" -o json federate status "$them" > "$RECORD/td-$s-status-$stop.json" 2>&1 || true
+        rec "td-$s-stops-at-phase-$stop" -- python3 "$TD_HANDOFF" stopped "$RECORD/td-$s-status-$stop.json" "$stop"
+      fi
+      return 0
+    fi
     printf '%s\n' "$nx" >> "$RECORD/td-$s-handoffs.jsonl"
+    # Steps and files are named by the hand-off's phase, unique across the follows of one side.
+    phase="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["phase"])' "$nx")"
     # The person's text of this stop names the same argvs as its object.
-    rec "td-$s-handoff-$i-stop-text" -- python3 "$TD_HANDOFF" stop-text "$out"
-    [ "$run_on" = edge ] || { rec "td-$s-handoff-$i-run-on-$run_on" -- bash -c "echo 'a controller-side hand-off from the controller itself: $nx'; exit 1"; return 0; }
+    rec "td-$s-handoff-$phase-stop-text" -- python3 "$TD_HANDOFF" stop-text "$out"
+    [ "$run_on" = edge ] || { rec "td-$s-handoff-$phase-run-on-$run_on" -- bash -c "echo 'a controller-side hand-off from the controller itself: $nx'; exit 1"; return 0; }
     cmd="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["command"]))' "$nx")"
     commit="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["commit"])' "$nx")"
     # The controller's tree is clean before a hand-off: the command emits none otherwise.
-    rec "td-$s-handoff-$i-controller-clean" -- docker exec "$HP-$s-ops" sh -c "cd /opt/goat && test -z \"\$(git status --porcelain)\" && git rev-parse HEAD | grep -qx '$commit'"
+    rec "td-$s-handoff-$phase-controller-clean" -- docker exec "$HP-$s-ops" sh -c "cd /opt/goat && test -z \"\$(git status --porcelain)\" && git rev-parse HEAD | grep -qx '$commit'"
     f0="$FAILS"
-    rec "td-$s-handoff-$i-edge-at-the-commit" -- bash -c "td_sync_checkout '$s' '$commit'"
+    rec "td-$s-handoff-$phase-edge-at-the-commit" -- bash -c "td_sync_checkout '$s' '$commit'"
     [ "$FAILS" = "$f0" ] || return 0
     : > "$RECORD/td-$s-carry-mismatch.txt"
     # Each carried work file, copied to the same path under the edge driver's <work> and checked.
@@ -194,38 +213,37 @@ td_follow() { # $1 us, $2 them
       docker cp -q "$WORK/$s/td-carry" "$HP-$s-edrv:/var/lib/goat-federation/$them/$f"
       [ "$(sha256sum "$WORK/$s/td-carry" | cut -d' ' -f1)" = "$h" ] || echo "carry $f: sha256 differs" >> "$RECORD/td-$s-carry-mismatch.txt"
     done
-    rec "td-$s-handoff-$i-carry-matches" -- bash -c "[ ! -s '$RECORD/td-$s-carry-mismatch.txt' ] || { cat '$RECORD/td-$s-carry-mismatch.txt'; exit 1; }"
-    way="$RECORD/td-$s-edge-$i.json"
+    rec "td-$s-handoff-$phase-carry-matches" -- bash -c "[ ! -s '$RECORD/td-$s-carry-mismatch.txt' ] || { cat '$RECORD/td-$s-carry-mismatch.txt'; exit 1; }"
+    way="$RECORD/td-$s-edge-$phase.json"
     # Each argv as the operator types it, with --yes: the harness has no terminal (GB-008).
-    cl="$(python3 "$TD_HANDOFF" run-line "$cmd")" || { rec "td-$s-handoff-$i-command-reads" -- false; return 0; }
-    phase="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["phase"])' "$nx")"
+    cl="$(python3 "$TD_HANDOFF" run-line "$cmd")" || { rec "td-$s-handoff-$phase-command-reads" -- false; return 0; }
     if [ "$s" = "$A" ] && [ "$phase" = "${TD_KILL_PHASE:-11}" ] && [ ! -e "$RECORD/td-kill-tried" ]; then
       # Killed during the edge half, then run again with the same --from on the same machine.
       : > "$RECORD/td-kill-tried"
       rec "td-edge-half-killed-and-resumed" -- bash -c \
         "td_kill_resume '$HP-$s-edrv' '$them' '$way' '${TD_KILL_MARK:-ansible-playbook}' $cl"
-      rec "td-$s-handoff-$i-edge-ran" -- test -s "$way"
+      rec "td-$s-handoff-$phase-edge-ran" -- test -s "$way"
     else
-      rec "td-$s-handoff-$i-edge-ran" -- bash -c \
+      rec "td-$s-handoff-$phase-edge-ran" -- bash -c \
         "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-edrv $cl -o json > '$way'; rc=\$?; tail -c 2000 '$way'; exit \$rc"
     fi
     # The confirm code from the edge run's own output, and nothing else.
     f0="$FAILS"
-    rec "td-$s-handoff-$i-way-back" -- python3 "$TD_HANDOFF" wayback "$way"
+    rec "td-$s-handoff-$phase-way-back" -- python3 "$TD_HANDOFF" wayback "$way"
     [ "$FAILS" = "$f0" ] || return 0
     res="$(python3 "$TD_HANDOFF" wayback "$way")"
     rp="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["result_path"])' "$res")"
     code="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["confirm_code"])' "$res")"
-    docker cp -q "$HP-$s-edrv:$rp" "$WORK/$s/td-result-$i"
-    docker cp -q "$WORK/$s/td-result-$i" "$HP-$s-ops:/root/td-result-$i"
-    imp="$(python3 "$TD_HANDOFF" fill "$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["import"]))' "$nx")" --result "/root/td-result-$i" --code "$code")"
+    docker cp -q "$HP-$s-edrv:$rp" "$WORK/$s/td-result-$phase"
+    docker cp -q "$WORK/$s/td-result-$phase" "$HP-$s-ops:/root/td-result-$phase"
+    imp="$(python3 "$TD_HANDOFF" fill "$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["import"]))' "$nx")" --result "/root/td-result-$phase" --code "$code")"
     thn="$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["then"]))' "$nx")"
     il="$(python3 "$TD_HANDOFF" run-line "$imp")" && tl="$(python3 "$TD_HANDOFF" run-line "$thn")" \
-      || { rec "td-$s-handoff-$i-import-then-read" -- false; return 0; }
-    rec "td-$s-handoff-$i-imported" -- bash -c \
+      || { rec "td-$s-handoff-$phase-import-then-read" -- false; return 0; }
+    rec "td-$s-handoff-$phase-imported" -- bash -c \
       "td_ctl_exec '$s' '$them' $il"
-    out="$RECORD/td-$s-ctl-$i.json"
-    rec "td-$s-handoff-$i-then" -- bash -c \
+    out="$RECORD/td-$s-ctl-$phase.json"
+    rec "td-$s-handoff-$phase-then" -- bash -c \
       "td_ctl_exec '$s' '$them' $tl -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
   done
   rec "td-$s-hand-offs-ended" -- bash -c "echo 'more than 20 hand-offs on $s'; exit 1"

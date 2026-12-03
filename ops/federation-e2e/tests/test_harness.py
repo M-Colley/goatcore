@@ -1237,7 +1237,7 @@ def twodriver_end_state_checks():
     check(dm is not None and tm is not None and names(dm.group(0)) == names(tm.group(0)),
           f"twodrivers.sh: td_ctl_exec's environment is not drive's: {sorted(names(dm.group(0)) ^ names(tm.group(0))) if dm and tm else 'no td_ctl_exec'}")
     for step in ("imported", "then"):
-        ln = [x for x in u1.splitlines() if f'"td-$s-handoff-$i-{step}"' in x]
+        ln = [x for x in u1.splitlines() if f'"td-$s-handoff-$phase-{step}"' in x]
         nxt = u1.splitlines()[u1.splitlines().index(ln[0]) + 1] if ln else ""
         check("td_ctl_exec" in nxt, f"twodrivers.sh: the controller's {step} step does not run in td_ctl_exec")
     # The controller holds the operator's goat context (profile, CA roots, declaration) and its
@@ -1255,6 +1255,34 @@ def twodriver_end_state_checks():
     dbody = dm2.group(0) if dm2 else ""
     check("core_declare" in dbody and "git commit" not in dbody and "git add" not in dbody,
           "twodrivers.sh: td_declare_two commits on the controller instead of through its trunk (core_declare)")
+    # Phases 5 and 10 stop for a person and hand nothing off (FED_NO_DIRECTORY: the packages are
+    # exchanged by hand; phase 10: review and admission). The unit follows each side to the
+    # phase-5 stop, exchanges as the one-driver units do, follows from 6 to the phase-10 stop,
+    # reviews and admits on both sides, then follows from 11 to the end.
+    order = [body.find(x) for x in ('td_follow "$s" "$(other "$s")" "" 5', 'exchange "$A" "$B"',
+                                    'td_follow "$s" "$(other "$s")" 6 10', 'review_and_admit "$A" "$B"',
+                                    'review_and_admit "$B" "$A"', 'td_follow "$s" "$(other "$s")" 11 ""')]
+    check(all(i >= 0 for i in order) and order == sorted(order),
+          f"twodrivers.sh: unit_main does not follow to 5, exchange, follow 6-10, admit both, follow from 11: {order}")
+    fm = re.search(r"^td_follow\(\) \{.*?^\}$", u1, re.S | re.M)
+    fbody = fm.group(0) if fm else ""
+    check('--from' in fbody.split("while")[0] and '"$TD_HANDOFF" stopped' in fbody,
+          "twodrivers.sh: td_follow neither starts from a phase nor checks the stop it ends at")
+    with tempfile.TemporaryDirectory() as d:
+        def st(phases, handoff=None):
+            p = {"peering": "xab", "phases": [{"phase": n, "outcome": o} for n, o in phases]}
+            if handoff:
+                p["handoff"] = handoff
+            write_text(os.path.join(d, "s.json"), json.dumps({"peerings": [p]}))
+            return run("stopped", os.path.join(d, "s.json"), "5")
+        r = st([(n, "passed") for n in range(1, 5)] + [(5, "stopped")])
+        check(r.returncode == 0, f"stopped: a run stopped by hand at 5 is refused: {r.stderr.strip()}")
+        r = st([(n, "passed") for n in range(1, 5)] + [(5, "failed")])
+        check(r.returncode == 2, "stopped: a phase 5 that failed reads as stopped")
+        r = st([(n, "passed") for n in range(1, 4)] + [(4, "failed"), (5, "stopped")])
+        check(r.returncode == 2, "stopped: a stop after a failed phase passes")
+        r = st([(n, "passed") for n in range(1, 5)] + [(5, "stopped")], handoff={"phase": 5})
+        check(r.returncode == 2, "stopped: a stop with a hand-off waiting passes")
     # The unit records the end state from these judges, and no step is a fixed failure.
     u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
     for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):

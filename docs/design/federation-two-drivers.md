@@ -642,5 +642,9 @@ status with phase 14 passed, no hand-off waiting, and an acceptance with verdict
 failed, blocked or skipped, on the agreement in the working folder (`handoff.py at14`); and on the
 first side the edge half of phase 11 is started in a process group of its own, killed by that
 group's id once its play runs, checked to have printed no way back, and run again with the same
-command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`). The harness
-checks these readers without Docker (`ops/federation-e2e/tests/test_harness.py`).
+command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`). Phases 5 and
+10 stop for a person and hand nothing off: each side is followed to the phase-5 stop, the
+packages are exchanged by hand as for the one-driver scenarios, each side is followed from 6 to
+the phase-10 stop, both cores are reviewed and admitted, and each side is followed from 11; each
+stop is read from the same status, with that phase stopped, every phase before it passed and no
+hand-off waiting (`handoff.py stopped`). The harness checks these readers without Docker (`ops/federation-e2e/tests/test_harness.py`).

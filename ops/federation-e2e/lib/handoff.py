@@ -29,6 +29,10 @@
                                      evidence: phase 14 passed, no hand-off waiting, and an
                                      acceptance that passed with nothing failed, blocked or
                                      skipped, on the agreement in the working folder
+    handoff.py stopped STATUS N      the same status shows the peering stopped for a person at
+                                     phase N (5: the packages exchanged by hand; 10: review and
+                                     admission): phase N stopped, every phase before it passed,
+                                     and no hand-off waiting
 
 The confirm code is read from the edge run's own report and nothing else: never from the
 result file, the controller, or anything carried with the file.
@@ -247,6 +251,20 @@ def cmd_at14(path):
     print(f"phase 14 passed at {x.get('at')}; acceptance PASS {c} at {a.get('path')}")
 
 
+def cmd_stopped(path, n):
+    p = one_peering(path)
+    last = latest(p)
+    x = last.get(n)
+    if not x or x.get("outcome") != "stopped":
+        die(f"phase {n} is not stopped for a person: {x!r}")
+    bad = [k for k in range(1, n) if (last.get(k) or {}).get("outcome") != "passed"]
+    if bad:
+        die(f"phase {n} stopped, but phases before it did not pass: " + ", ".join(f"{k} ({(last.get(k) or {}).get('outcome', 'none')})" for k in bad))
+    if p.get("handoff"):
+        die(f"a hand-off is waiting at the phase-{n} stop: {json.dumps(p['handoff'])[:300]}")
+    print(f"stopped for a person at phase {n}; phases 1 to {n - 1} passed")
+
+
 def cmd_run_line(a):
     a = argv(json.loads(a), "argv")
     if a[0] != "goatbuilder":
@@ -280,6 +298,9 @@ def main(av):
         return
     if len(av) == 2 and av[0] == "run-line":
         cmd_run_line(av[1])
+        return
+    if len(av) == 3 and av[0] == "stopped" and av[2].isdigit():
+        cmd_stopped(av[1], int(av[2]))
         return
     if len(av) == 2 and av[0] == "at14":
         cmd_at14(av[1])
