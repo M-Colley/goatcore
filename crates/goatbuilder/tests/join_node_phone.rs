@@ -478,6 +478,8 @@ fn goatbuilder(s: &Site, args: &[&str]) -> (Output, serde_json::Value) {
         .env("HOME", &s.root)
         .env("GOAT_SECRET_STORE", "env")
         .env("DELTA_PG_PASS", "pg-stand-in")
+        // The platform-admin roster the host baseline seeds (GB-477 refuses an empty one).
+        .env("PLATFORM_ADMIN_SSH_PUBKEYS", "ssh-ed25519 stand-in-key admin@example.org")
         // The founder's management API token, which the mesh DNS step reads.
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         .env("GOAT_NO_FUN", "1")

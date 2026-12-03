@@ -525,6 +525,8 @@ impl Hollow {
             .env("GOAT_NO_FUN", "1")
             .env("GOAT_LANG", "en")
             .env("NO_COLOR", "1")
+            // The platform-admin roster join-node's baseline seeds (GB-477 refuses an empty one).
+            .env("PLATFORM_ADMIN_SSH_PUBKEYS", "ssh-ed25519 stand-in-key admin@example.org")
             .current_dir(r);
         c
     }

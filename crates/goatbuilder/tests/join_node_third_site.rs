@@ -56,6 +56,9 @@ const NODE_PASS: &str = "NODEPASS-SENTINEL-0002";
 const MINTED_KEY: &str = "MINTEDKEY-SENTINEL-0003";
 const PG_PASS: &str = "PGPASS-SENTINEL-0004";
 
+/// The platform-admin roster the host baseline seeds (GB-477 refuses an empty one).
+const ADMIN_ROSTER: &str = "ssh-ed25519 stand-in-key admin@example.org";
+
 struct Site {
     _tmp: tempfile::TempDir,
     root: PathBuf,
@@ -344,6 +347,7 @@ fn join_node_with(s: &Site, from: Option<&str>, extra: &[&str]) -> (Output, serd
         .env("GAMMA_NB_SETUP_KEY", SETUP_KEY)
         .env("GAMMA_NODE_PASS", &s.node_pass)
         .env("GAMMA_PG_PASS", PG_PASS)
+        .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         .env("GOAT_NO_FUN", "1")
@@ -901,6 +905,7 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
         .env("GAMMA_NB_SETUP_KEY", SETUP_KEY)
         .env("GAMMA_NODE_PASS", &s.node_pass)
         .env("GAMMA_PG_PASS", PG_PASS)
+        .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         .env("GOAT_NO_FUN", "1")

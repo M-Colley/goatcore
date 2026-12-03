@@ -347,7 +347,7 @@ export PAGERDUTY_INTEGRATION_KEY=""  # SECRET
 # ops/ansible/roles/deadman-watch/defaults/main.yml
 export PAGERDUTY_INTEGRATION_KEY_EU=""  # SECRET
 
-# ops/ansible/group_vars/all.yml, ops/scripts/node-seed.py
+# crates/goatbuilder/src/joinnode.rs, ops/ansible/group_vars/all.yml …
 export PLATFORM_ADMIN_SSH_PUBKEYS=""  # SECRET
 
 # ops/scripts/create-decode-health-identity.sh, ops/scripts/create-provenance-guard-identity.sh

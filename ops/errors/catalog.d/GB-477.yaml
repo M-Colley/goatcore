@@ -1,0 +1,14 @@
+code: GB-477
+tool: goatbuilder
+title: the platform-admin roster is empty, so the host baseline would refuse the node
+what: "The host baseline (mgmt-host-baseline.yml) seeds the platform-admin roster into the node's authorized_keys and refuses to build a host with an empty one, so that no machine is built that its operators cannot log into. It asserts this only after its package upgrades, about a hundred tasks in. join-node checks the roster before its first phase when the run includes the baseline: PLATFORM_ADMIN_SSH_PUBKEYS, which ops/ansible/group_vars/all.yml reads into admin_authorized_keys, has no value or reference under the secrets posture, and no group_vars or host_vars file sets admin_authorized_keys itself. No phase has run."
+causes:
+  - "PLATFORM_ADMIN_SSH_PUBKEYS is not set in this shell or under the secrets posture"
+  - "the variable is set but holds only blank lines"
+fixes:
+  - "set PLATFORM_ADMIN_SSH_PUBKEYS to the platform admins' SSH public keys, one per line, then re-run with the same --from"
+  - "or set admin_authorized_keys in the site's group_vars"
+read: docs/design/goatbuilder.md
+matches:
+  - "GB-477: "
+exit: 2

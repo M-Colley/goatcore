@@ -218,6 +218,50 @@ fn unset_variable_refusal(phases: &[Phase], from: u32, to: u32, get: &dyn Fn(&st
     )
 }
 
+/// The roster the host baseline seeds and asserts non-empty
+/// (ops/ansible/group_vars/all.yml reads it into admin_authorized_keys).
+const ADMIN_ROSTER: &str = "PLATFORM_ADMIN_SSH_PUBKEYS";
+
+/// Whether a group_vars or host_vars file other than group_vars/all.yml (which
+/// reads ADMIN_ROSTER) sets admin_authorized_keys itself: the play then takes
+/// that list, and this check leaves the judgement to it.
+fn admin_roster_declared(repo: &Path) -> bool {
+    fn walk(dir: &Path, skip: &Path) -> bool {
+        let Ok(rd) = std::fs::read_dir(dir) else { return false };
+        rd.flatten().any(|e| {
+            let p = e.path();
+            if p.is_dir() {
+                return walk(&p, skip);
+            }
+            p != skip && std::fs::read_to_string(&p).is_ok_and(|t| t.lines().any(|l| l.starts_with("admin_authorized_keys:")))
+        })
+    }
+    let a = repo.join("ops/ansible");
+    walk(&a.join("group_vars"), &a.join("group_vars/all.yml")) || walk(&a.join("host_vars"), Path::new(""))
+}
+
+/// GB-477 when a phase in `from..=to` runs the host baseline and the
+/// platform-admin roster has no key: ADMIN_ROSTER has no value or reference
+/// (`have`) and no group_vars or host_vars file sets admin_authorized_keys.
+/// The baseline asserts the roster only after its upgrades, about a hundred
+/// tasks into the node; this refuses before phase 1 changes anything.
+fn admin_roster_refusal(repo: &Path, phases: &[Phase], from: u32, to: u32, have: &dyn Fn(&str) -> Option<String>) -> Option<anyhow::Error> {
+    let ph = phases.iter().find(|p| p.n >= from && p.n <= to && p.kind != "MANUAL" && p.cmd.contains("mgmt-host-baseline.yml"))?;
+    if have(ADMIN_ROSTER).is_some_and(|v| v.lines().any(|l| !l.trim().is_empty())) || admin_roster_declared(repo) {
+        return None;
+    }
+    Some(
+        goat_errors::coded(
+            "GB-477",
+            format!(
+                "phase {} (\"{}\") seeds the platform-admin roster into the node's authorized_keys and refuses an empty one, and the roster is empty: {ADMIN_ROSTER} has no value under this secrets posture, and no group_vars or host_vars file sets admin_authorized_keys. No phase has run. Set {ADMIN_ROSTER} to the platform admins' SSH public keys, one per line (ops/ansible/group_vars/all.yml reads it), then re-run",
+                ph.n, ph.label
+            ),
+        )
+        .into(),
+    )
+}
+
 /// Where NetBird's client writes the SSH client configuration of the machine it
 /// runs on (NetBird's own fixed path, the same on every machine).
 pub(crate) const NETBIRD_SSH_CONFIG: &str = "/etc/ssh/ssh_config.d/99-netbird.conf";
@@ -2022,6 +2066,14 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
             return Err(e);
         }
     }
+    // Before any host: the host baseline refuses an empty platform-admin
+    // roster only after its upgrades (gate rows C1/C5).
+    if !o.dry_run {
+        let have = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty()).or_else(|| crate::secrets::available(repo, &[k.to_string()]).contains(k).then(|| "held by the secrets posture".to_string()));
+        if let Some(e) = admin_roster_refusal(repo, &phases, o.from, o.to, &have) {
+            return Err(e);
+        }
+    }
     // Every value the run uses, with its source (gate row F2): the run record
     // carries it, and a dry run prints it. A secret by its source only.
     // Listing reads the secrets posture; a dry run prints those probes too.
@@ -2213,6 +2265,41 @@ mod tests {
             let reads: Vec<String> = plan.iter().flat_map(|p| crate::envrefs::unset(&p.cmd, &none)).collect();
             assert!(reads.is_empty(), "{class}: {reads:?}");
         }
+    }
+
+    /// Gate rows C1/C5: the host baseline asserts a non-empty platform-admin
+    /// roster about a hundred tasks in, after its upgrades. A run whose roster
+    /// is empty is refused before phase 1 with GB-477, naming the variable and
+    /// where it is read; a key, a group_vars or host_vars list, or a range
+    /// without the baseline lets it run.
+    #[test]
+    fn an_empty_admin_roster_is_refused_before_any_phase_runs() {
+        let t = joiner_checkout();
+        let gv = t.path().join("ops/ansible/group_vars");
+        std::fs::write(gv.join("all.yml"), "admin_authorized_keys: >-\n  {{ lookup('env', 'PLATFORM_ADMIN_SSH_PUBKEYS') }}\n").unwrap();
+        for class in ["core", "obs"] {
+            let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            let none = |_: &str| None;
+            let e = admin_roster_refusal(t.path(), &ph, 0, 99, &none).expect("refused");
+            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-477"), "{e}");
+            let text = e.to_string();
+            assert!(text.starts_with("phase 5 (") && text.contains("PLATFORM_ADMIN_SSH_PUBKEYS") && text.contains("group_vars/all.yml") && text.contains("No phase has run"), "{text}");
+            let blank = |_: &str| Some(" \n\n".to_string());
+            assert!(admin_roster_refusal(t.path(), &ph, 0, 99, &blank).is_some(), "{class}: blank lines are no key");
+            let key = |n: &str| (n == "PLATFORM_ADMIN_SSH_PUBKEYS").then(|| "ssh-ed25519 AAAAC3Nza admin@example.org\n".to_string());
+            assert!(admin_roster_refusal(t.path(), &ph, 0, 99, &key).is_none(), "{class}");
+            // An obs node converges with the baseline again in phase 13 (ops/goatbuilder/targets/obs.yaml).
+            let from6 = admin_roster_refusal(t.path(), &ph, 6, 99, &none).map(|e| e.to_string());
+            match class {
+                "obs" => assert!(from6.as_deref().is_some_and(|t| t.starts_with("phase 13 (")), "{from6:?}"),
+                _ => assert!(from6.is_none(), "{class}: the baseline is outside --from 6: {from6:?}"),
+            }
+            assert!(admin_roster_refusal(t.path(), &ph, 0, 4, &none).is_none(), "{class}: the baseline is outside --to 4");
+        }
+        // A list set in the site's own group_vars is the play's to judge.
+        std::fs::write(gv.join("zagros_b_hosts/keys.yml"), "admin_authorized_keys:\n  - \"ssh-ed25519 AAAAC3Nza admin@example.org\"\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(admin_roster_refusal(t.path(), &ph, 0, 99, &|_: &str| None).is_none());
     }
 
     fn opts<'a>(site: &'a str, class: &'a str, env: &'a str) -> Options<'a> {
