@@ -73,12 +73,15 @@ jobs:
       - name: Every secret a deploy templates has a reference line (judged in goat-credentials' CI)
         run: python3 ops/ci/check-secrets-coverage.py
 
+  # Two parts per distribution, side by side: the hermetic tier, and a release
+  # component (its own clone, container and network; it needs no registry).
   hermetic:
-    name: hermetic (${{ matrix.host_distro }} hosts) — the real drivers on container hosts, proved from the ledger
+    name: ${{ matrix.part }} (${{ matrix.host_distro }} hosts) — the real drivers on container hosts, proved from the ledger
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
+        part: [hermetic, release-file]
         host_distro: [ubuntu, debian]
     permissions:
       contents: read
@@ -130,15 +133,16 @@ jobs:
         working-directory: crates
         run: cargo build -p goatbuilder
       - name: The hermetic tier
+        if: matrix.part == 'hermetic'
         run: ops/e2e/hermetic.sh --host-distro "${{ matrix.host_distro }}" --goatbuilder crates/target/debug/goatbuilder --record "$RUNNER_TEMP/e2e-report"
       - name: A release component, on a container host (its published files, both avenues)
-        if: success() || failure()
+        if: matrix.part == 'release-file'
         run: ops/e2e/release-file.sh --host-distro "${{ matrix.host_distro }}" --goatbuilder crates/target/debug/goatbuilder --record "$RUNNER_TEMP/e2e-report/release-file"
       - name: Upload the run record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: deploy-e2e-hermetic-record-${{ matrix.host_distro }}
+          name: deploy-e2e-${{ matrix.part }}-record-${{ matrix.host_distro }}
           path: ${{ runner.temp }}/e2e-report
           if-no-files-found: warn
 
