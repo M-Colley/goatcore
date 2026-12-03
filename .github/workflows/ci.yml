@@ -317,7 +317,7 @@ jobs:
         run: |
           set -uo pipefail
           dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
-          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest ansible-core yamllint
+          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist ansible-core yamllint
           dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server
           dep "ansible collections" ops/ci/ansible-collections.sh install
@@ -333,7 +333,9 @@ jobs:
         run: |
           set -o pipefail
           export PYTHONPATH="$PWD/ops/consistency/python"
-          python3 -m pytest -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
+          # -n auto: one worker per runner core. A test that fails only here shares a
+          # port, a path or a file with another test.
+          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
 
   # The federation standup tests, apart from python-and-ansible: they were 78%
   # of its pytest time (measured 2026-11-19 on main: 1085 of 1399 test-seconds,
