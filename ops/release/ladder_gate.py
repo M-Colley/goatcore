@@ -190,6 +190,7 @@ def _extra_vars(args):
                 out.update(json.loads(s))
                 continue
             except ValueError:
+                # Not JSON after all: read it as key=value tokens below.
                 pass
         for tok in s.split():
             if "=" in tok:
@@ -252,6 +253,7 @@ def play_decisions(repo, args, skip_reason="", skip_ack=""):
                             if line.startswith(c["var"] + ":"):
                                 digest = digest_of(line.split(":", 1)[1])
                 except FileNotFoundError:
+                    # No pins file for this group: the digest stays empty and is handled below.
                     pass
             if not digest:
                 continue

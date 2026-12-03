@@ -268,7 +268,6 @@ def append_reference(refs_file, name, reference, identity, user):
                 if line.split("=", 1)[1].strip().strip('"\'') == reference:
                     return
                 raise RuntimeError(f"{other} already declares {name} with another value; refusing to overwrite it")
-    text = refs_file.read_text() if refs_file.exists() else ""
     stamp = dt.date.today().isoformat()
     block = (f"\n# NetBird service identity '{identity}' (service user {user}), minted {stamp} by "
              f"ops/scripts/netbird-service-identities.py; the value is in 1Password\nexport {name}={json.dumps(reference)}\n")

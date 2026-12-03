@@ -157,6 +157,7 @@ def token(t):
             if isinstance(pin, str) and re.fullmatch(r"[a-z0-9]{1,16}", pin):
                 out["pin"] = pin
         except (KeyError, TypeError, ValueError, RecursionError):
+            # A header that does not parse leaves the pin unreported.
             pass
     return out
 

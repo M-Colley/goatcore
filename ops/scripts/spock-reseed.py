@@ -1815,8 +1815,8 @@ def self_test():
                    ["kept", "sub_a_to_b", "replicator", "2026-12-03 14:02:02+00"]])
     lines = clear_left_markers(ms, "kratos", "lost", "sub_a_to_b")
     assert lines == ["lost: kratos: a copy marker an earlier run left: sub_gone (role replicator, 2026-12-03 14:01:01+00): deleted",
-                     "lost: kratos: the copy marker for sub_a_to_b, the subscription from the founder this rebuild copies through "
-                     "(role replicator, 2026-12-03 14:02:02+00): its copy is under way: kept; this rebuild's synced step deletes it"], lines
+                     ("lost: kratos: the copy marker for sub_a_to_b, the subscription from the founder this rebuild copies through "
+                      "(role replicator, 2026-12-03 14:02:02+00): its copy is under way: kept; this rebuild's synced step deletes it")], lines
     marker_sql = [x for _, x in ms.sql if "goat_reseed_copy" in x]
     assert len(ms.sql) == 1 and len(marker_sql) == 1, ms.sql
     one = " ".join(marker_sql[0].split())

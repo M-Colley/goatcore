@@ -131,6 +131,7 @@ def standup_outputs(paths, repo=None):
             import standup_written
             own += [p for p in paths if p not in own and standup_written.is_recorded(repo, p)]
         except ImportError:
+            # No standup_written module beside this file: only the fixed patterns apply.
             pass
     return own, [p for p in paths if p not in own]
 

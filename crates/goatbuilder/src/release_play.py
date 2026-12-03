@@ -151,7 +151,6 @@ def main(dest, play, ansible):
         off = sorted(set(f) ^ set(files)) or sorted(k for k in f if f[k] != files[k])
         no("%s is not the archive's (%s); remove it and run again" % (dest, off[0][:80]))
     if l != want:
-        off = sorted(set(l) ^ set(want)) or sorted(k for k in l if l[k] != want[k])
         # This checkout's own roles and variables moved on; the play did not.
         for rel in l:
             os.unlink(os.path.join(dest, rel))

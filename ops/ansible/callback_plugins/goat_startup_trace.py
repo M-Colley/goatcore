@@ -37,6 +37,7 @@ class CallbackModule(CallbackBase):
             with os.fdopen(fd, "a") as f:
                 f.write("%.6f\t%s\n" % (time.time(), layer))
         except OSError:
+            # Tracing is best effort: a trace file that cannot be written must not stop the play.
             pass
 
     def v2_playbook_on_start(self, playbook):
