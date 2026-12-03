@@ -3,9 +3,9 @@
 # run.sh cannot run because nothing there can enrol a machine (gates J1 and J3;
 # ops/e2e/vm/README.md).
 #
-#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in [--joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|goat-processors|federation-boundary|overlay|network-tap]]]
+#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|goat-processors|federation-boundary|overlay|network-tap]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
-#   founder.sh ... --phase-11-self [--joiner-site NAME]
+#   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
 # DIR/laptop.qcow2 is `ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR`;
@@ -23,10 +23,13 @@
 # password, the phase-10 re-run promotes the account, the service user and its token
 # are made in the dashboard and stored under the declared posture; LAB ONLY, and the
 # record names it), the founder stands up from phase 12, and the node runs every
-# join-node phase, then doctor --target. With --joiner-site the node is the first core
-# machine of a new site that joins the founder's goatnet (the harness declares the site
-# as a person would); without it, a second core machine at the founder's own site. The
-# node runs join-node phase by phase. With --then obs a fourth VM (10.88.0.4) is an
+# join-node phase, then doctor --target. An answer to phase 11 needs --joiner-site: the
+# node is the first core machine of a new site that joins the founder's goatnet (the
+# harness declares the site as a person would). A second core machine at the founder's
+# own site would be its streaming standby, which the harness does not declare, and
+# join-node phase 13 refuses it (GB-440), so the run refuses that before any VM. Without
+# an answer to phase 11 the node is a second core machine at the founder's site and joins
+# up to phase 12. The node runs join-node phase by phase. With --then obs a fourth VM (10.88.0.4) is an
 # observability machine that joins the joining site once its core has passed doctor:
 # the harness declares it as a person adds one (has_obs_host, its [<site>_obs_hosts]
 # group, the core as its scrape target), and it runs join-node --class obs phase by
@@ -155,7 +158,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,138p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,141p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -175,6 +178,9 @@ fi
 [ -n "$RECORD" ] || die "--record names the directory for the run's record"
 [ "$SELF11$ANSWER11" != 11 ] || die "--phase-11-self and --phase-11-stand-in are two answers to phase 11: give one"
 [ "$SELF11" = 0 ] || ANSWER11=1   # what runs after phase 11 is the same
+# Past phase 12 a second core at the founder's site is its streaming standby, which the
+# harness does not declare: join-node phase 13 refuses it (GB-440).
+[ "$ANSWER11" = 0 ] || [ -n "$JSITE" ] || die "--phase-11-stand-in and --phase-11-self need --joiner-site <site>: the node joins as the first core of a new site (a second core at $NET's own site is its standby, which this harness does not declare; join-node refuses it, GB-440)"
 for t in qemu-system-x86_64 qemu-img ssh scp curl python3 sha256sum xorriso; do command -v "$t" >/dev/null || die "$t is needed"; done
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "no usable /dev/kvm"
 WORK="$(cd "$WORK" && pwd)"; IMAGE="$(cd "$(dirname "$IMAGE")" && pwd)/$(basename "$IMAGE")"

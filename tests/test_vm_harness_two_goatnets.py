@@ -109,6 +109,19 @@ class FounderSettings(unittest.TestCase):
         self.assertIn('netdev=wire,mac=$WIRE_MAC"', text)
         self.assertIn('set-name: wire0\\n    addresses: [%s]\\n\' "$WIRE_MAC" "$WIRE_ADDR"', text)
 
+    def test_a_phase_11_answer_needs_a_joining_site(self):
+        # the node would be a second core at the founder's own site, its streaming
+        # standby, which join-node phase 13 refuses (GB-440): refused before any VM
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "laptop.qcow2").write_bytes(b"")
+            (Path(d) / "img").write_bytes(b"")
+            for answer in ("--phase-11-stand-in", "--phase-11-self"):
+                p = subprocess.run(["bash", str(FOUNDER), "--work", d, "--image", f"{d}/img", "--record", f"{d}/rec", answer],
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("need --joiner-site <site>", p.stderr)
+                self.assertFalse((Path(d) / "rec").exists(), "nothing written before the refusal")
+
     def test_unset_is_the_goatnet_it_always_was(self):
         text = FOUNDER.read_text()
         self.assertIn('NET="${FOUNDER_NET:-zagros}"', text)
