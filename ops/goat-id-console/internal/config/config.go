@@ -118,6 +118,12 @@ type Config struct {
 	// GOAT_HUB_SITE (design island-mode-multi-writer.md §9.1 P5). The zero
 	// value is single-site: both unset. Load refuses exactly one of them set.
 	Site siteid.Identity
+
+	// WriteClasses is the set of write classes open at every site of the
+	// goatnet, from GOAT_ISLAND_WRITE_CLASSES (design §9.2). Read only when
+	// the console has a site and is not the hub; Load refuses a value that is
+	// not a list of 1 to 5.
+	WriteClasses siteid.WriteClasses
 	// OrgDBDSN is the first-class org registry (ADR 1112,
 	// docs/design/org-hierarchy-and-dedup.md): orgs + effective-dated parent
 	// edges + aliases, in its OWN Postgres database beside the onboarding
@@ -375,6 +381,18 @@ type Config struct {
 	ServiceOperatorHandles []string
 }
 
+// WriteClassOpen reports whether this console may make writes of class c
+// (docs/design/island-mode-multi-writer.md §9.2): always when it is
+// single-site or the hub; at any other site only when the class is in
+// GOAT_ISLAND_WRITE_CLASSES. The HTTP routes are gated per route
+// (handlers/write_classes.go); this is for the jobs that write on a timer.
+func (c *Config) WriteClassOpen(class int) bool {
+	if c.Site.SingleSite() || c.Site.IsHub() {
+		return true
+	}
+	return c.WriteClasses.Open(class)
+}
+
 func Load() (*Config, error) {
 	c := &Config{
 		ListenAddr:          envOr("LISTEN_ADDR", ":8080"),
@@ -450,6 +468,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.Site = site
+	classes, err := siteid.WriteClassesFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	c.WriteClasses = classes
 	c.OrgDBDSN = strings.TrimSpace(os.Getenv("ORG_DB_DSN"))
 	c.OrgMatchEnabled = envBoolDefault("ORG_MATCH_ENABLED", false)
 	c.RequireRegisteredOrg = envBoolDefault("ONBOARD_REQUIRE_REGISTERED_ORG", false)

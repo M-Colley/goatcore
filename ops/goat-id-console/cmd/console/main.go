@@ -26,6 +26,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/spiffemtls"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 )
@@ -63,6 +64,7 @@ func run() error {
 	}
 
 	cfg.Site.Log(slog.Default())
+	siteid.LogWriteClasses(slog.Default(), cfg.Site, cfg.WriteClasses)
 
 	perms, err := permissions.Load(cfg.PermissionsYAMLPath)
 	if err != nil {
@@ -135,7 +137,18 @@ func run() error {
 	// the derived affiliation.kind). Failure is logged, not fatal: a stuck
 	// sweep must not keep the console down, and one failed row does not stop
 	// the rest, so the counts are reported alongside any failure.
-	done, left, err := srv.CompleteDrafts(context.Background())
+	// The jobs below write owned records (write class 2) on a timer or at
+	// start. Away from the hub they run only while class 2 is open at this
+	// site; the HTTP routes have their own gate (handlers/write_classes.go).
+	ownedWrites := cfg.WriteClassOpen(siteid.ClassOwnedRecord)
+	if !ownedWrites {
+		slog.Info("write class 2 is not open at this site: the draft sweep, the enrollment watcher, the stale-invite sweep and the stale-claim requeue sweep do not run here",
+			slog.String("site", cfg.Site.Site), slog.String("hub", cfg.Site.Hub))
+	}
+	var done, left int
+	if ownedWrites {
+		done, left, err = srv.CompleteDrafts(context.Background())
+	}
 	if err != nil {
 		slog.Warn("onboarding draft sweep: some rows failed", slog.Any("err", err))
 	}
@@ -167,9 +180,9 @@ func run() error {
 		Interval: cfg.EnrollWatchInterval,
 		Audit:    auditEmitter,
 	}
-	if enrollWatcher.Enabled() {
+	if ownedWrites && enrollWatcher.Enabled() {
 		go enrollWatcher.Run(ctx)
-	} else {
+	} else if ownedWrites {
 		slog.Info("enrollment watcher disabled (no ENROLL_WATCH_NB_TOKEN); proposals stay at `onboarded`")
 	}
 
@@ -182,7 +195,7 @@ func run() error {
 	// proposal is pending — so an invite sweep hung off it would quietly stop
 	// running in three situations that have nothing to do with invites. This
 	// touches only the console's own SQLite.
-	if cfg.InviteArchiveAfter > 0 {
+	if ownedWrites && cfg.InviteArchiveAfter > 0 {
 		// Say the sweep is armed, once, at boot. Without this line the healthy
 		// steady state — nothing stale, nothing moved — is INDISTINGUISHABLE
 		// from the sweep never having started, because the only other output is
@@ -225,14 +238,14 @@ func run() error {
 				}
 			}
 		}()
-	} else {
+	} else if ownedWrites {
 		slog.Info("stale-invite sweep disabled (ONBOARD_INVITE_ARCHIVE_AFTER=off); dead invites stay on the working list")
 	}
 
 	// Stale-claim requeue sweep (goat#977): a claim a dead runner abandoned has
 	// no other exit, so this puts it back on the runner's queue. See
 	// RequeueStaleClaims.
-	if cfg.ClaimRequeueAfter > 0 {
+	if ownedWrites && cfg.ClaimRequeueAfter > 0 {
 		// Announce at boot so a healthy empty steady state is distinguishable
 		// from the sweep never starting (same as the invite sweep).
 		slog.Info("stale-claim requeue sweep armed",
@@ -283,7 +296,7 @@ func run() error {
 				}
 			}
 		}()
-	} else {
+	} else if ownedWrites {
 		slog.Info("stale-claim requeue sweep disabled (ONBOARD_CLAIM_REQUEUE_AFTER=off); a claim a runner never reports back on stays stuck")
 	}
 

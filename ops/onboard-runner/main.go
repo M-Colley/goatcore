@@ -72,6 +72,16 @@ func main() {
 		os.Exit(2)
 	}
 	site.Log(log)
+	// The write classes open at every site (design §9.2). The runner writes
+	// through the console, which refuses a write whose class is closed at
+	// this site; the runner reads the setting to state it and to refuse a
+	// value it cannot read.
+	classes, err := writeClassesFromEnv()
+	if err != nil {
+		log.Error("refusing to start: " + err.Error())
+		os.Exit(2)
+	}
+	logWriteClasses(log, site, classes)
 
 	if *portalURL == "" {
 		log.Error("missing --portal (or PORTAL_URL) — the cert-mint leg needs the portal endpoint")

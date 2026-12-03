@@ -115,6 +115,9 @@ jobs:
       - name: External-service client and delegation lifecycle (loopback only)
         run: python3 ops/ansible/tests/test-external-service-lifecycle.py
 
+      - name: Admin-write guard, single-homed and island mode (localhost only)
+        run: python3 ops/ansible/tests/admin-write-guard/test_admin_write_guard.py
+
       - name: Back out one peering of two on one edge, core and forwarder (localhost only)
         run: |
           python3 ops/federation/standup/test_backout_core.py

@@ -1,0 +1,20 @@
+---
+# Runs tasks/assert-admin-write-host.yml against the hosts of the test's
+# inventory, on localhost only (connection local, no privilege). A host that
+# gets past the guard writes "<host> INSTALLED" to the output; the test reads
+# which hosts did, which were skipped and whether the play failed.
+- name: Admin-write guard under test
+  hosts: all
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Guard
+      ansible.builtin.include_tasks: ../../tasks/assert-admin-write-host.yml
+      vars:
+        # A case sets test_island_surface false to stand for a play that is
+        # not one of the three island-mode surfaces.
+        admin_write_island_surface: "{{ test_island_surface | default(true) }}"
+
+    - name: Past the guard
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} INSTALLED"

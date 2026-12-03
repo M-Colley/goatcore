@@ -125,6 +125,9 @@ func TestPlatformAdminUserCreateIsRefusedAwayFromTheHub(t *testing.T) {
 	create := func(site siteid.Identity) (int, string, *tcKratos) {
 		s, rt := tcServer(t)
 		s.Cfg.Site = site
+		// Every write class open: D10 refuses even then, while a closed class
+		// would refuse the route first (write_classes.go).
+		s.Cfg.WriteClasses = siteid.OpenClasses(1, 2, 3, 4, 5)
 		rec := tcPost(t, s, tcAsPA, "/users/new?idp=tenant", url.Values{
 			"email": {"new@example.org"}, "name": {"Robin"}, "groups": {"PLATFORM-ADMIN"}})
 		return rec.Code, rec.Body.String(), rt
@@ -150,6 +153,9 @@ func TestPlatformAdminInviteFormIsRefusedAwayFromTheHub(t *testing.T) {
 	mint := func(site siteid.Identity) (int, string) {
 		s, _ := tcServer(t)
 		s.Cfg.Site = site
+		// Every write class open: D10 refuses even then, while a closed class
+		// would refuse the route first (write_classes.go).
+		s.Cfg.WriteClasses = siteid.OpenClasses(1, 2, 3, 4, 5)
 		rec := tcPost(t, s, tcAsPA, "/invites?idp=tenant", url.Values{
 			"preset_groups": {"PLATFORM-ADMIN"}, "ttl_hours": {"24"}})
 		return rec.Code, rec.Body.String()

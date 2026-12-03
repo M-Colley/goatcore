@@ -142,6 +142,15 @@ func cmdServe(args []string) error {
 		return err
 	}
 	site.Log(slog.Default())
+	// The write classes open at every site (design §9.2). None of the
+	// portal's write classes is built for two writers, so away from the hub
+	// the portal refuses every write, whatever the list holds
+	// (siteid.RefuseWritesAwayFromHub below).
+	classes, err := siteid.WriteClassesFromEnv()
+	if err != nil {
+		return err
+	}
+	siteid.LogWriteClasses(slog.Default(), site, classes)
 
 	reg, err := registry.Open(cfg.DBDSN)
 	if err != nil {
@@ -259,7 +268,7 @@ func cmdServe(args []string) error {
 
 	httpSrv := &http.Server{
 		Addr:    cfg.Listen,
-		Handler: srv.Routes(),
+		Handler: siteid.RefuseWritesAwayFromHub(site, srv.Routes()),
 		// Block 50A.1 timeout discipline.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

@@ -18,8 +18,15 @@ import (
 )
 
 // siteServer is newOnboardTestServer for one site of a goatnet, on a database
-// shared with the other site's server.
+// shared with the other site's server. Every write class is open, so a test
+// of the owner rule meets the owner rule and not the write-class gate.
 func siteServer(t *testing.T, dsn string, site siteid.Identity) *Server {
+	t.Helper()
+	return siteServerWithClasses(t, dsn, site, siteid.OpenClasses(1, 2, 3, 4, 5))
+}
+
+// siteServerWithClasses is siteServer with a chosen set of open write classes.
+func siteServerWithClasses(t *testing.T, dsn string, site siteid.Identity, classes siteid.WriteClasses) *Server {
 	t.Helper()
 	ob, err := onboardstore.Open(dsn, onboardstore.WithSite(site))
 	if err != nil {
@@ -34,6 +41,7 @@ func siteServer(t *testing.T, dsn string, site siteid.Identity) *Server {
 		IdPOrder:               []string{"tenant"},
 		DefaultIdP:             "tenant",
 		Site:                   site,
+		WriteClasses:           classes,
 	}
 	perms := &permissions.Matrix{
 		SchemaVersion: 1,

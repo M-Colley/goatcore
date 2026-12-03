@@ -160,6 +160,9 @@ func (s *Server) resolveSponsorByEmail(ctx context.Context, email string) (*spon
 // queue is the deliberate exception under /onboarding: it is a credential
 // mint, not an onboarding step, so it takes adminGate (#210).
 func (s *Server) onboardGate(next http.HandlerFunc) http.HandlerFunc {
+	// The write-class check runs once the caller is authenticated
+	// (write_classes.go).
+	next = s.writeClassAfterAuth(next)
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor := s.actorFromHeaders(r)
 		if s.Cfg.DevBypassAuth || s.Permissions.AnyGroupGrants(actor.Groups, "id-admin-console", "admin") {

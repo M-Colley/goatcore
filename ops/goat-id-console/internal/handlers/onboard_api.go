@@ -187,6 +187,9 @@ const ctxKeyOnboardPrincipal onboardCtxKey = 0
 // neither auth path is configured (no operator keys AND no portal delegation) the
 // routes 503 — fail-closed, no silent open. An unknown/unresolvable key is 401.
 func (s *Server) onboardAPIGate(next http.HandlerFunc) http.HandlerFunc {
+	// The write-class check runs once the caller is authenticated
+	// (write_classes.go).
+	next = s.writeClassAfterAuth(next)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if len(s.Cfg.OnboardOperatorAPIKeys) == 0 && strings.TrimSpace(s.Cfg.PortalInternalURL) == "" {
 			onboardError(w, http.StatusServiceUnavailable, "not_configured", "onboard API auth not configured")

@@ -268,3 +268,12 @@ onboard_runner_aff_trait_enabled: false
 #     and the binary refuses to start on one of the two without the other. ---
 onboard_runner_site: "{{ goatnet_site | default('') }}"
 onboard_runner_hub_site: "{{ goatnet_hub_site | default('') }}"
+
+# --- The write classes open at every site (island_write_classes, a
+#     goatnet-level list of 1 to 5 declared once in the goatnet's group_vars;
+#     docs/design/island-mode-multi-writer.md §9.2). Rendered as
+#     GOAT_ISLAND_WRITE_CLASSES on every host, empty when no class is open;
+#     the surface reads it only when the host declares `goatnet_site`. The runner reads it when it has a site: at
+#     the hub it accepts every write; anywhere else it refuses every write
+#     whose class is not in the list. With no site it ignores the setting. ---
+onboard_runner_island_write_classes: "{{ island_write_classes | default([]) }}"

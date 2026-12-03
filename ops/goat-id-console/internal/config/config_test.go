@@ -264,3 +264,38 @@ func TestLoadSiteIdentity(t *testing.T) {
 		t.Errorf("Site = %+v, want site_b under hub site_a", c.Site)
 	}
 }
+
+// GOAT_ISLAND_WRITE_CLASSES is a list of the write classes 1 to 5. A value
+// that is not one stops the console at start. The classes matter only away
+// from the hub: single-site and at the hub every class is open.
+func TestLoadWriteClasses(t *testing.T) {
+	t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+	t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+	t.Setenv("GOAT_SITE", "")
+	t.Setenv("GOAT_HUB_SITE", "")
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "9")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOAT_ISLAND_WRITE_CLASSES") {
+		t.Fatalf("class 9: err = %v, want a refusal naming GOAT_ISLAND_WRITE_CLASSES", err)
+	}
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "2")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.WriteClassOpen(1) || !c.WriteClassOpen(2) {
+		t.Error("single-site: every class is open, whatever the list holds")
+	}
+	t.Setenv("GOAT_SITE", "site_a")
+	t.Setenv("GOAT_HUB_SITE", "site_a")
+	if c, err = Load(); err != nil || !c.WriteClassOpen(1) || !c.WriteClassOpen(5) {
+		t.Fatalf("the hub: every class is open; got %+v, %v", c.WriteClasses, err)
+	}
+	t.Setenv("GOAT_SITE", "site_b")
+	if c, err = Load(); err != nil || c.WriteClassOpen(1) || !c.WriteClassOpen(2) {
+		t.Fatalf("site_b with class 2: want only class 2 open; got %q, %v", c.WriteClasses.String(), err)
+	}
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "")
+	if c, err = Load(); err != nil || c.WriteClassOpen(2) {
+		t.Fatalf("site_b with no list: want no class open; got %q, %v", c.WriteClasses.String(), err)
+	}
+}

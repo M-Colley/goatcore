@@ -349,7 +349,8 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 
 **Plain:** a class is opened one goatnet at a time and one site at a time, by
 configuration only, after its harness scenarios pass. Closing it again is the same
-setting removed. Built: P5 (§9.1). The rest of this section is designed, not built.
+setting removed. Built: P5 (§9.1) and the switch (§9.2). The rest of this section is
+designed, not built.
 
 ### 9.1 What every class needs first
 
@@ -382,6 +383,47 @@ today. With a class in it:
   write, as the single home does today.
 - A site can be left out by not deploying the surfaces there; the hub can stop a site
   that misbehaves with `sever` (ADR 1205), which needs no change to the list.
+
+Status: built in code; no goatnet sets the list.
+
+- **The list.** `island_write_classes` defaults to `[]` in `ops/ansible/group_vars/all.yml`.
+  `tasks/assert-admin-write-host.yml` refuses a value that is not a list of 1 to 5, a
+  list on a goatnet with no `goatnet_hub_site`, and a play whose hosts do not all carry
+  the same list, which is what a list set in one site's or host's vars looks like at
+  deploy time. This repository holds no goatnet's group_vars, so there is no static
+  check of where the list is declared.
+- **The guard.** With the list empty it is unchanged. With a class in it, a host that
+  declares `goatnet_site` installs the surface whatever its `router_role`; a host
+  without one follows the single-home rules, and the admin writer without one fails
+  (`ops/ansible/tests/admin-write-guard/`).
+- **The surfaces.** The three roles pass the list as `GOAT_ISLAND_WRITE_CLASSES`. A
+  surface reads it only when it has a site, and refuses to start on a value it cannot
+  read.
+  - The id console classes every route that writes in one table
+    (`internal/handlers/write_classes.go`), read from the C rows of the inventory, and
+    a test fails when a mutating route has no entry. Away from the hub a write whose
+    class is not open is answered 409 `write_class_closed`, naming the class, before
+    its handler runs. A route that needs two classes needs both open. Org merge and
+    unmerge are made only at the hub. A route that writes no replicated store is not
+    gated. The jobs that write owned records on a timer (the draft sweep, the
+    enrollment watcher, the stale-invite and stale-claim sweeps) run away from the hub
+    only while class 2 is open.
+  - The onboard-runner reads and states the list; it writes through the console.
+  - The portal refuses every request that is not a read (GET, HEAD, OPTIONS) away from
+    the hub, whatever the list holds: none of its write classes is built for two writers
+    (§9.3), and it has no route table yet. Two reads still write the registry at any
+    site: a bundle download stamps its count and time on `vendors`
+    (`RecordBundleDownload`) and a carriage pull its time and generation on
+    `carriage_pods` (`RecordCarriagePull`). The registry is in no replication set, so
+    each lands only in that site's registry. They are the download counters of §3.2,
+    which move to the per-site `portal_local` before the registry joins a replication
+    set (§9.1 P3); until then a row they touch would replicate whole and could replace
+    another site's edit of that vendor or pod on heal.
+- **Paths the inventory marks with a shape rather than a class**, and the class the
+  console gates them under until their own rule is built: an installer's report on an
+  ssh key (X9) as class 2; a key reissue request and a parent edge (X3) as class 4; a
+  group change (X6) as classes 2 and 3; a session revoke (X11) as class 3; an admin
+  recovery link (X13) is not gated, because it writes only this site's Kratos tables.
 
 Order across sites, for each class: open it at one site next to the hub, soak, then the
 next site; on a phone-sized site last. Order across classes: 1, 2, 3, 4, 5. A class opens

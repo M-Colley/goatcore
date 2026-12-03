@@ -643,6 +643,9 @@ func (s *Server) Routes() http.Handler {
 // deeper in, so a future self-service route cannot quietly serve an anonymous
 // caller. DevBypassAuth is honored because actorFromHeaders applies it.
 func (s *Server) selfServiceAuth(next http.HandlerFunc) http.HandlerFunc {
+	// The write-class check runs once the caller is authenticated
+	// (write_classes.go).
+	next = s.writeClassAfterAuth(next)
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor := s.actorFromHeaders(r)
 		if strings.TrimSpace(actor.Email) == "" {
@@ -670,6 +673,9 @@ func (s *Server) selfServiceAuth(next http.HandlerFunc) http.HandlerFunc {
 // today, and future grants are a YAML edit). Threads the resolved IdP
 // into context. Fail-closed: nil/unloaded matrix admits nobody.
 func (s *Server) adminGate(next http.HandlerFunc) http.HandlerFunc {
+	// The write-class check runs once the caller is authenticated
+	// (write_classes.go).
+	next = s.writeClassAfterAuth(next)
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor := s.actorFromHeaders(r)
 		if !s.Cfg.DevBypassAuth {
