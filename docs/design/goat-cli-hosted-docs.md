@@ -1,6 +1,6 @@
 # goat CLI — hosted docs (`docs.nova`), a mesh-internal docs service
 
-Status: proposed (design). Sibling to the download surface [`goat-cli-mesh-download.md`](goat-cli-mesh-download.md); composes `goat-cli.md` ([ADR 1019](../adr/1019-goat-cli-unified-operator-binary.md)), [`goat-cli-onboarding-and-delight.md`](goat-cli-onboarding-and-delight.md), [`goat-cli-i18n.md`](goat-cli-i18n.md), [`goat-cli-install.md`](../operations/goat-cli-install.md), [`goat-cli-error-codes.md`](goat-cli-error-codes.md), [`goat-cli-tui.md`](goat-cli-tui.md).
+Status: built: the reference generator (`goat docs --markdown`, `crates/goat-cli/src/cmd/docs.rs`) and the book (`docs/goat-cli-book/`), the release docs job (`.github/workflows/goat-release.yml` through `_release-binary.yml`), and the serving role (`ops/ansible/roles/goat-docs/`, `ops/ansible/goat-docs-deploy.yml`); a deploy is operator-run. Sibling to the download surface [`goat-cli-mesh-download.md`](goat-cli-mesh-download.md); composes `goat-cli.md` ([ADR 1019](../adr/1019-goat-cli-unified-operator-binary.md)), [`goat-cli-onboarding-and-delight.md`](goat-cli-onboarding-and-delight.md), [`goat-cli-i18n.md`](goat-cli-i18n.md), [`goat-cli-install.md`](../operations/goat-cli-install.md), [`goat-cli-error-codes.md`](goat-cli-error-codes.md), [`goat-cli-tui.md`](goat-cli-tui.md).
 
 ## Why
 

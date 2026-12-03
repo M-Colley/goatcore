@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: Bleating Edge, Fieldkit Gatepost (tested against a local mock of the pod API), the scope guard and the console ratification queue; Gatepost against a real pod is not built until the pod API serves it; usability with operators unmeasured ([ADR 1251](../adr/1251-every-source-keeps-its-identity-through-a-pod-carriage-rules-provenance-at-entry-and-pod-local-authority.md), Accepted) |
+| Status | Built: Bleating Edge, Fieldkit Gatepost (tested against a local mock of the pod API), the scope guard and the console ratification queue; the pod API serves Gatepost (`ops/goat-pod-api/internal/server/server.go`, #1118), built; Gatepost on a real pod is unmeasured; usability with operators unmeasured ([ADR 1251](../adr/1251-every-source-keeps-its-identity-through-a-pod-carriage-rules-provenance-at-entry-and-pod-local-authority.md), Accepted) |
 | Scope | Small offline pages that let an operator who is not a developer do one job a developer would otherwise do with the CLI |
 | Related | [`pod-carriage-and-provenance.md`](pod-carriage-and-provenance.md) (Gatepost's actions), [`operator-action-audit.md`](operator-action-audit.md) (one door, one audit) |
 

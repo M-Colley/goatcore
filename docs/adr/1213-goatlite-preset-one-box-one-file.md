@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed; decisions 1–3 and most of 4 built 2026-11-02 (unproven on hardware until the drill of decision 6 passes; a goatlite is a learning and first-goatnet shape, never a production one) |
+| Status | Accepted — built in part: decisions 1–3 and most of 4 built 2026-11-02 (`ops/scripts/goatlite-render.py`, `ops/pins/lite-pins.yaml`), unproven on hardware until the drill of decision 6 passes (a goatlite is a learning and first-goatnet shape, never a production one) |
 | Date | 2026-10-31 |
 | Deciders | operator |
 | Repo scope | goat core (`goatbuilder`, the standup path, the gym) |

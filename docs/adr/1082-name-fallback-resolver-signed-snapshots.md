@@ -1,6 +1,6 @@
 # ADR 1082 — Name fallback resolver: single-signer signed snapshots, graded staleness, in-process client fallback
 
-**Status:** Accepted. Phase 1 built (this PR); phases 2/3 designed-not-built, adoption-gated. Design: [`name-fallback-resolver.md`](../design/name-fallback-resolver.md).
+**Status:** Accepted. Phase 1 built (`crates/goat-cli/src/names.rs`, `cmd/names.rs`: live DNS first, then the newest validly signed snapshot with graded staleness); phases 2 and 3 not built, adoption-gated. Design: [`name-fallback-resolver.md`](../design/name-fallback-resolver.md).
 **Repo scope:** goat core — generator (`ops/dns/generate-mesh-hosts.py`), signer (`ops/enrollment/cmd/name-snapshot-sign/`), CI gates (`ops/ci/check-name-snapshot-sig.sh` + the `dns-registry-sync` job), serving (`ops/ansible/roles/goat-get/`), client resolver (`crates/goat-cli/src/names.rs` + `status`/`doctor` wiring). goat-clientd (separate repo) adoption is a named follow-on.
 **Related:** `dns-service-discovery.md` · [`bootstrap-bundle.md`](../design/bootstrap-bundle.md) (the signing-machinery precedent) · [`federated-trust-model.md`](../design/federated-trust-model.md) (recognition ≠ authorization — why couriers carry artifacts, not authority) · [`complexity-budget-and-encapsulation.md`](https://github.com/usareur-af/goatdocs/blob/main/docs/design/complexity-budget-and-encapsulation.md) ([ADR 1016](1016-complexity-budget-substrate-encapsulation.md)) · F-039 · F-197 · [ADR 1019](1019-goat-cli-unified-operator-binary.md)
 

@@ -144,7 +144,7 @@ The SPIRE trust domain and the CA stay as they were: both are locked once minted
 
 ### Growing into a full environment
 
-Status: designed, not built. Gate rows G1 and G2.
+Status: built in part: the hand-over, gate row G1 (`goatbuilder grow`, `crates/goatbuilder/src/grow.rs`, #804), and the first-run budget, gate row G2 (`crates/goatbuilder/tests/goatlite_budget.rs`, #480); the other growth steps designed, not built.
 
 Reach is the first of the growth steps, not the last. `goatbuilder grow` takes a running goatlite into a full-preset goatnet on the same box, with the same name, CA and database, in numbered steps that each show what they change first: custody of the identity root, reach (the `lite.internet` render above), the hand-over of `goatlite.yaml` and the rendered file set to a full configuration, the secrets store, the tier ceiling and promotion rungs, an observability host, and a second core. Of these, `goatbuilder grow` runs the hand-over today (gate row G1, built); the other steps are designed. The first run gains nothing from this: no fact, prompt, outside account or phase, and nothing is provisioned ahead of growth. The design, with the identity-root options, what the name fixes for good, and whether a second site can join a running one, is [goatlite-growth.md](goatlite-growth.md).
 

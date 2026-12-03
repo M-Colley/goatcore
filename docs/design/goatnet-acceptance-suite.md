@@ -1,6 +1,6 @@
 # Goatnet e2e acceptance suite — every provisioned aspect proves itself live
 
-**Status:** built (ADR [1115](../adr/1115-goatnet-e2e-acceptance-suite.md)): 78 rows,
+**Status:** built (ADR [1115](../adr/1115-goatnet-e2e-acceptance-suite.md)): 96 rows in `ops/validation/acceptance-tests.yaml`,
 the runner, value derivation, standup phase 13 in both avenues, and the verb
 `goatbuilder assay <site>` (2026-10-29), and every probe type in the library,
 `oidc-flow`, `bus-roundtrip` and `enroll-probe` included (§"The three live-plane

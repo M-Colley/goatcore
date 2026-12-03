@@ -7,7 +7,7 @@ that contains everything needed to stand up a fresh goat site
 or restart the whole system after total loss — and nothing that carries
 mission data, identity, secrets, or runtime state.
 
-**Status (2026-04-22):** design locked. Implementation tracked in
+**Status:** built in part. Built: the bundle builder `ops/bootstrap/rebuild.sh` (§6: tag, tarball, sign, age-encrypt, optional upload) and the image fetcher `ops/bootstrap/pull-image.sh`. No bundle has been published and no stand-up step reads one ([cold-start-designs-reconciled.md](cold-start-designs-reconciled.md), row "Bootstrap bundle"). Design locked 2026-04-22. Implementation tracked in
 `../project/phase3-logistics.md`.
 
 ## Table of contents

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-11-29). Decided by the program coordinator under the maintainer delegation of that day, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns network-jump to being refused at join-node's first phase (GB-430). Built in `crates/goatbuilder/src/joinnode.rs` and `ops/goatbuilder/targets/network-jump.yaml`; not measured |
+| Status | Accepted (2026-11-29). Decided by the program coordinator under the maintainer delegation of that day, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns network-jump to being refused at join-node's first phase (GB-430). Built in `crates/goatbuilder/src/joinnode.rs` and `ops/goatbuilder/targets/network-jump.yaml`; measured: the founder VM harness's `--then network-jump` leg passed on `main`, enrolled in `NETWORK-JUMP` alone (gate row J15, #1755) |
 | Date | 2026-11-29 |
 | Repo scope | goat core (`ops/goatbuilder/targets/network-jump.yaml`, `crates/goatbuilder/src/joinnode.rs`) |
 | Supersedes | — |

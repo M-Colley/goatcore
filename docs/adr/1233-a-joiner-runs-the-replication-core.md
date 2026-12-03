@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Proposed — built: every site that replicates is declared to run the replication core, and a joining site's missing services are graded GAP with their gate rows (`ops/goatbuilder/endstate/catalog.yaml`, `ops/goatbuilder/endstate/endstate.py`, `join-node`; #671); acceptance is the operator's (§Decision) |
 | Date | 2026-11-13; revised 2026-11-14 |
 | Deciders | operator (acceptance) |
 | Repo scope | goat core (goatbuilder end-state catalog, `endstate.py`, `join-node`, acceptance) |

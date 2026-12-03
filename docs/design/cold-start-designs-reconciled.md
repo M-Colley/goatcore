@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Written.** A reconciliation of designs and code that already exist. It builds nothing. The decision it led to is [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md), Accepted on 2026-11-28 and not built. The build order is tracked in [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) |
+| Status | **Written.** A reconciliation of designs and code that already exist. It builds nothing. The decision it led to is [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md), Accepted on 2026-11-28 and built in part: `goatbuilder bundle` writes a site bundle's images and manifest (#1622), and `standup --bundle` and `join-node --bundle` load them on the hosts (#1643); per part in [site-bundle.md](site-bundle.md). The build order is tracked in [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) |
 | Reads with | [goatbuilder-speed.md](goatbuilder-speed.md) (the budget and the levers) · [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) (row C1 and group D) · [bootstrap-bundle.md](bootstrap-bundle.md) · [self-healing-substrate-sync.md](self-healing-substrate-sync.md) · [goatbuilder-pull-converger-options.md](goatbuilder-pull-converger-options.md) · [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) |
 
 ## What this is

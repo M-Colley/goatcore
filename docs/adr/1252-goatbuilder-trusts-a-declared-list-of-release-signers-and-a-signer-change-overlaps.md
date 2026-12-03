@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: `goatbuilder update` trusts the declared `RELEASE_SIGNERS`, then the checkout's configured signer as an addition, and never its own build provenance (`crates/goatbuilder/src/update.rs`, #1036); the bridge for installs from before the move is not part of this decision |
 | Date | 2026-11-19 |
 | Repo scope | goat core (`goatbuilder`) |
 | Amends | [ADR 1228](1228-goatbuilder-keeps-its-four-surfaces-and-removes-only-in-a-major-release.md) (adds a fifth promise: an installed 1.x can always update to the next release) |
