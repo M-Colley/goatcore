@@ -33,6 +33,9 @@
    arrived late, naming the gap, and fails one with a number lost, naming the gap's length.
    Every check units/rotation.sh marks for a refused key (rot_checks) is a check of the
    key-rotation scenario, so a refusal can never mark a check the catalog does not hold.
+   Before the first key turns, units/rotation.sh journals both sides' confirmations (phases
+   5 and 6, with the partner's key, its CA fingerprint and our agreement's digest), as the
+   partner's step after a transport rotation does.
 7. lib/hostfw.sh's edge values, rendered by roles/goat-host-firewall and read by
    lib/fwdeclared.py: the probe sessions' REST ports (PL_PORT to PL_PORT+2) are admitted
    from the docker host and from the ops host, the driver's address when FE2E_DRIVER is
@@ -988,6 +991,41 @@ def refused_changed_nothing_checks():
           "refused changed nothing: a rotation that runs does not mark its refused-changed-nothing check NOT APPLICABLE before it records rotate-<key>-ran")
 
 
+def rotation_confirmed_checks():
+    """units/rotation.sh journals each side's two confirmations before the first key turns, the
+    way the partner's step after a transport rotation does: phases 5 and 6 with the partner's
+    verifying key, the partner's CA fingerprint from the partner's package, and our agreement's
+    digest. The lab binds the keyring by hand, so without this the first side to rotate
+    transport has no confirmation on record and stops at phase 5 for the call."""
+    u = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    main = re.search(r"^unit_main\(\) \{.*?^\}$", u, re.S | re.M)
+    body = main.group(0) if main else ""
+    check(0 <= body.find("rot_confirmed") < body.find("for k in $ROT_KEYS"),
+          "rotation.sh: unit_main does not journal the confirmations before the first key")
+    with tempfile.TemporaryDirectory() as d:
+        for s in ("xaa", "xab"):
+            os.makedirs(os.path.join(d, s, "keys"))
+            write_text(os.path.join(d, s, "keys", "signing.pub"), f"PUB-{s}\n")
+        # docker stands in for each driver: the partner's package carries its CA fingerprint,
+        # our agreement's digest comes from sha256sum, each read on the host that holds it.
+        script = ('set -u; NATED=xaa; PARTNER=xab; AVENUE=goatbuilder; RECORD="$1"; '
+                  'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; drv_host() { echo "drv-$1"; }; '
+                  'rec() { shift; [ "$1" = -- ] && shift; "$@"; }; '
+                  'docker() { case "$*" in '
+                  '*sha256sum*) echo "DIGEST-on-$2-$(basename "$(dirname "$4")")  x" ;; '
+                  '*ca_fingerprint*) echo "FP-on-$2" ;; *) echo "docker $*" ;; esac; }; '
+                  'drive_x() { echo "drive_x $* :: $DRIVE_EXTRA"; }; '
+                  'export -f other drv_host docker drive_x; '
+                  'eval "$(sed -n \'/^rot_confirmed()/,/^}/p\' units/rotation.sh)"; '
+                  'WORK="$1"; rot_confirmed xaa; rot_confirmed xab')
+        p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
+        out = (p.stdout + p.stderr).strip()
+        for s, them in (("xaa", "xab"), ("xab", "xaa")):
+            want = (f"drive_x {s} {them} goatbuilder 5 6 :: --partner-key PUB-{them} "
+                    f"--partner-ca-fingerprint FP-on-drv-{them} --agreement-digest DIGEST-on-drv-{s}-{them}")
+            check(p.returncode == 0 and want in out, f"rotation.sh: {s}'s confirmations are not journaled as the partner step's are: {p.returncode} {out!r}")
+
+
 def rotate_refusal_checks():
     """units/rotation.sh reads a key the goatbuilder under test refuses to rotate
     from the refusal's code, and marks that key's checks BLOCKED instead of
@@ -1339,6 +1377,7 @@ handoff_checks()
 samples_checks()
 burst_checks()
 drive_rotate_checks()
+rotation_confirmed_checks()
 gbrelease_checks()
 joinsite_checks()
 joinsite_lab_checks()

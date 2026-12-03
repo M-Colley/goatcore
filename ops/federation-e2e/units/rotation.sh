@@ -267,8 +267,22 @@ rot_retired() { # $1 key
   esac
 }
 
+# Both confirmations journaled on one side, as a call would leave them: phases 5 and 6 with
+# the partner's verifying key, the partner's CA fingerprint from its package, and our
+# agreement's digest, the values the partner's step after a transport rotation passes. The
+# lab binds the keyring by hand, so without this the side that rotates transport first has
+# none, and its rotate and the ordinary command after it stop at phase 5 for the call.
+rot_confirmed() { # $1 side
+  local s="$1" them pub fp ad; them="$(other "$s")"
+  pub="$(cat "$WORK/$them/keys/signing.pub")"
+  fp="$(docker exec "$(drv_host "$them")" python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identity"]["ca_fingerprint"])' "/var/lib/goat-federation/$s/ours.canonical.json")"
+  ad="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/agreement.json" | cut -d' ' -f1)"
+  rec "rot-confirmed-$s" -- bash -c "DRIVE_EXTRA='--partner-key $pub --partner-ca-fingerprint $fp --agreement-digest $ad' drive_x '$s' '$them' '$AVENUE' 5 6"
+}
+
 unit_main() {
   rot_peering_up
+  rot_confirmed "$NATED"; rot_confirmed "$PARTNER"
   say "rotation: a flow each way for the whole scenario, then each key in turn on each side"
   flow_start "$NATED" "$PARTNER" a2b reader
   flow_start "$PARTNER" "$NATED" b2a reader
