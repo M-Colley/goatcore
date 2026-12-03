@@ -12,7 +12,10 @@
 #   site_dns_zone                            mesh DNS zone (e.g. <site_dns_zone>)
 #   netbird_dashboard_oidc_client_secret     env-sourced via lookup; ≥16 chars
 #                                            (1Password-backed, exported from
-#                                            .envrc.local)
+#                                            .envrc.local). Not for a read-only
+#                                            dashboard: its client is public and
+#                                            is written at the hub
+#                                            (dashboard-oidc-client-at-hub.yml)
 #
 # Pre-flight (operator-fired BEFORE running this playbook):
 #   1. Ory deployed at this site (ory-deploy.yml ran successfully).
@@ -30,7 +33,8 @@
 #          --out-key <the site's leaf directory>/dashboard-a-key.pem
 #      (the required root-CA flags are elided: --root-cert, --root-key,
 #      --age-identity, --ca-id, --site-id — see cert-sign --help)
-#   4. NETBIRD_DASHBOARD_<SITE>_DASHBOARD_OIDC_CLIENT_SECRET env var set
+#   4. Unless the dashboard is read-only (netbird_dashboard_read_only):
+#      NETBIRD_DASHBOARD_<SITE>_DASHBOARD_OIDC_CLIENT_SECRET env var set
 #      (32+ chars; one-time generation via `openssl rand -base64 32`,
 #      stored in 1Password under "Dashboard OIDC client secret — <site>").
 #
@@ -85,6 +89,20 @@
       register: traefik_check
       changed_when: false
       failed_when: traefik_check.stdout == ""
+
+    # A Hydra client is a class 5 write made only at the hub
+    # (island-mode-write-inventory.md K15): a read-only dashboard's client is
+    # written there by dashboard-oidc-client-at-hub.yml, never at this site.
+    - name: "read-only | the dashboard's client is written at the hub"
+      ansible.builtin.assert:
+        that:
+          - netbird_dashboard_oidc_client_at_hub | default(false) | bool
+        fail_msg: >-
+          read_only needs netbird_dashboard_oidc_client_at_hub: true, with the
+          client written at the hub by dashboard-oidc-client-at-hub.yml. Nothing
+          was written.
+        quiet: true
+      when: netbird_dashboard_read_only | default(false) | bool
 
     # read_only needs exactly one replicated account with its owner and JWT
     # group sync off (docs/design/mesh-change-control.md §2). Read only: a

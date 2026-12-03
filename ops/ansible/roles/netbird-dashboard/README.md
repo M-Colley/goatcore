@@ -27,9 +27,9 @@ operator-fired via `ops/ansible/dashboard-deploy.yml`, not part of
 |---|---|---|
 | `site_id` | `group_vars/<site>_hosts/vars.yml` | e.g. `vega` |
 | `site_dns_zone` | per-site group_vars (set to `netbird-prod.goat.example` for prod sites) | matches the Ory role |
-| `netbird_dashboard_oidc_client_secret` | `<SITE>_DASHBOARD_OIDC_CLIENT_SECRET` env var, 1Password-backed | ≥16 chars; same value on Router-A |
+| `netbird_dashboard_oidc_client_secret` | `<SITE>_DASHBOARD_OIDC_CLIENT_SECRET` env var, 1Password-backed | ≥16 chars; same value on Router-A. Not set for a read-only dashboard (`netbird_dashboard_read_only`): its client is public, with no secret |
 
-The secret is rendered into `dashboard.env` at mode 0600. It is also
+For a confidential client, the secret is rendered into `dashboard.env` at mode 0600. It is also
 written into Hydra's `hydra_client.secret` row (bcrypt-hashed) when the
 role POSTs the OIDC client. Both copies must match — the role drives
 both writes from the same input, so they cannot drift unless an operator
@@ -52,6 +52,8 @@ commands, OIDC-client smoke, dogfood validation.
   handler fires on change.
 - OIDC-client upsert: GET → 200 means PUT (refresh config); 404 means
   POST (first create). Either path leaves Hydra in the same desired
-  state. Client_secret is part of both POST + PUT bodies.
+  state. A confidential client's secret is part of both POST + PUT bodies,
+  and is checked at Hydra's token endpoint, since a GET never returns it.
+  A public client's body carries no secret.
 - `docker compose pull` + `up -d` is no-op if image digest unchanged.
 - Smoke-test is read-only.

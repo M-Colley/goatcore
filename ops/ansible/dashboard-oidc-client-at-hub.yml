@@ -1,0 +1,231 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# dashboard-oidc-client-at-hub.yml: write a joining site's NetBird dashboard
+# OAuth2 client at the goatnet's hub.
+#
+# A Hydra client is a class 5 write that only the hub makes
+# (docs/design/island-mode-write-inventory.md, K15): it is declared once, at
+# the hub, and replicates to every site's Hydra. A joining site's read-only
+# dashboard (dashboard-deploy.yml with netbird_dashboard_read_only=true;
+# docs/design/mesh-change-control.md §2) therefore gets its client here, under
+# its own id, `netbird-dashboard-<site_id>`, with its own redirect URIs and
+# the joining site's management audience (its `auth_audience`,
+# management.json AuthAudience), which management checks on every token.
+#
+# The client is public, as a read-only dashboard's is: no secret,
+# token_endpoint_auth_method none with PKCE, no refresh grant. Its metadata
+# records the site that owns it (goat_site), and the play refuses to rewrite a
+# client of that id another site owns or that records no owner. The client
+# tasks are the netbird-dashboard role's own
+# (roles/netbird-dashboard/tasks/oidc-client.yml). This play restarts nothing:
+# the hub's management does not read the joining site's client.
+#
+#   cd ops/ansible
+#   ansible-playbook -i <inventory> dashboard-oidc-client-at-hub.yml \
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts
+#
+# The client is written at the hub's admin writer, the one host of the hub's
+# group that runs Hydra and whose writes Spock replicates: the host whose
+# router_role is admin_write_role (A unless moved), or the group's only host
+# when none declares a router_role (ADR 1084 §D3,
+# tasks/assert-admin-write-host.yml). Never the group's first host by
+# position.
+#
+# The play refuses, before any write, when the inventory holds no host of
+# either group, when the hub's group has no single admin writer, when the
+# joining site's group declares no site_id, site_dns_zone or auth_audience,
+# when its site_id is not one DNS label or its site_dns_zone not a host name,
+# when another group of the inventory declares the same site_id, when its
+# auth_audience is another site's, when the goatnet names no hub
+# (goatnet_hub_site), when the target is not the hub (its Spock node name,
+# derived as spock-mesh-peering derives it, must equal goatnet_hub_site), when
+# the joining site is the hub's own site, and when Hydra holds a client of
+# that id another site owns.
+
+- name: Check the hub and the joining site before any write
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Both groups have a host in the inventory
+      ansible.builtin.assert:
+        that:
+          - target is defined and (groups[target] | default([]) | length) > 0
+          - joining_site_group is defined and (groups[joining_site_group] | default([]) | length) > 0
+        fail_msg: >-
+          Pass -e target=<the hub's group> and -e joining_site_group=<the joining
+          site's group>, each a group with a host in this inventory. target is
+          {{ target | default('unset') }}, joining_site_group is
+          {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    - name: Find the hub's admin writer
+      ansible.builtin.set_fact:
+        _hub_writers: >-
+          {%- set declared = groups[target] | select('in', hostvars) | map('extract', hostvars) | selectattr('router_role', 'defined') | list -%}
+          {%- if declared | length == 0 -%}
+          {{ groups[target] if (groups[target] | length) == 1 else [] }}
+          {%- else -%}
+          {%- set w = [] -%}
+          {%- for h in groups[target] -%}
+          {%- if (hostvars[h].router_role | default('') | string) == (hostvars[h].admin_write_role | default('A') | string) -%}{%- set _ = w.append(h) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ w }}
+          {%- endif -%}
+
+    - name: The hub's group has one admin writer
+      ansible.builtin.assert:
+        that:
+          - _hub_writers | length == 1
+        fail_msg: >-
+          {{ target }} has no single admin writer to write the client at: the host
+          whose router_role is its admin_write_role (A unless moved), or the
+          group's only host when none declares a router_role (ADR 1084 §D3).
+          {{ _hub_writers | length }} of {{ groups[target] | join(', ') }} qualify.
+          Declare router_role for each host of the hub's group in the inventory.
+        quiet: true
+
+    - name: Name the hub's admin writer for the write below
+      ansible.builtin.add_host:
+        name: "{{ _hub_writers[0] }}"
+        groups: dashboard_oidc_client_hub_writer
+      changed_when: false
+
+- name: Write the joining site's NetBird dashboard OAuth2 client at the hub's Hydra
+  hosts: dashboard_oidc_client_hub_writer
+  gather_facts: false
+  become: false
+
+  vars:
+    admin_write_surface: "a joining site's NetBird dashboard OAuth2 client (Hydra, class 5)"
+    _joining: "{{ hostvars[groups[joining_site_group][0]] }}"
+    _joining_site: "{{ _joining.site_id | default('') }}"
+    # The hosts of every other group that declares the joining site's site_id,
+    # and the audiences every other site's hosts declare.
+    _same_site_elsewhere: >-
+      {{ hostvars | dict2items | selectattr('value.site_id', 'defined')
+         | selectattr('value.site_id', 'equalto', _joining_site)
+         | map(attribute='key') | reject('in', groups[joining_site_group]) | list }}
+    _other_audiences: >-
+      {{ hostvars | dict2items | rejectattr('key', 'in', groups[joining_site_group])
+         | selectattr('value.auth_audience', 'defined') | map(attribute='value.auth_audience') | unique | list }}
+    _joining_url: "https://dashboard.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}"
+    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+
+    # Read by roles/netbird-dashboard/tasks/oidc-client.yml.
+    netbird_dashboard_hydra_admin_url: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"
+    netbird_dashboard_oidc_client_id: "netbird-dashboard-{{ _joining_site }}"
+    netbird_dashboard_oidc_client_name: "netbird-dashboard ({{ _joining_site }})"
+    netbird_dashboard_oidc_public_client: true
+    netbird_dashboard_oidc_client_metadata:
+      goat_site: "{{ _joining_site }}"
+    netbird_dashboard_oidc_audience: "{{ _joining.auth_audience | default('') }}"
+    netbird_dashboard_oidc_redirect_uris_effective:
+      - "{{ _joining_url }}/peers"
+      - "{{ _joining_url }}/access-control"
+      - "{{ _joining_url }}/silent-auth"
+    netbird_dashboard_post_logout_redirect_uris:
+      - "{{ _joining_url }}/"
+
+  pre_tasks:
+    # A hard failure, never the guard's skip: a skipped host would end this
+    # play with no client written, and the joining site's dashboard would
+    # then start with a sign-in that fails.
+    - name: This host is the hub's admin writer
+      ansible.builtin.assert:
+        that:
+          - >-
+            (router_role is defined and (router_role | string) == (admin_write_role | default('A') | string))
+            or (router_role is not defined and (groups[target] | length) == 1)
+        fail_msg: >-
+          {{ inventory_hostname }} is not the admin writer of {{ target }}
+          (router_role {{ router_role | default('undeclared') }}, admin_write_role
+          {{ admin_write_role | default('A') }}): a Hydra client is written only there.
+        quiet: true
+
+    - name: "Guard — admin writes are single-homed (ADR 1084 §D3)"
+      ansible.builtin.include_tasks: tasks/assert-admin-write-host.yml
+
+    - name: The joining site declares its name, zone and management audience
+      ansible.builtin.assert:
+        that:
+          - (_joining_site | length) > 0
+          - (_joining.site_dns_zone | default('') | length) > 0
+          - (_joining.auth_audience | default('') | length) > 0
+        fail_msg: >-
+          {{ joining_site_group }} declares no site_id, site_dns_zone or
+          auth_audience in its group_vars; the client's id, redirect URIs and
+          audience are built from them.
+        quiet: true
+
+    - name: The joining site's name and zone are DNS names
+      ansible.builtin.assert:
+        that:
+          # \Z, not $: $ also matches before a trailing newline.
+          - _joining_site is match('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\Z')
+          - _joining.site_dns_zone is match('(?=.{1,253}\\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\\Z')
+        fail_msg: >-
+          {{ joining_site_group }}'s site_id must be one DNS label (lower-case
+          letters, digits and '-') and its site_dns_zone a host name; the
+          client's redirect URIs are built from them.
+        quiet: true
+
+    - name: The joining site's name and audience are its own
+      ansible.builtin.assert:
+        that:
+          - _same_site_elsewhere | length == 0
+          - _joining.auth_audience not in _other_audiences
+        fail_msg: >-
+          {{ joining_site_group }}'s site_id {{ _joining_site }} or auth_audience
+          {{ _joining.auth_audience }} is declared by another site in this
+          inventory ({{ _same_site_elsewhere | join(', ') or 'audience' }}). Each
+          site's client and its management audience are its own.
+        quiet: true
+
+    - name: This is the goatnet's hub
+      ansible.builtin.assert:
+        that:
+          - (goatnet_hub_site | default('') | length) > 0
+          - _this_node == goatnet_hub_site
+        fail_msg: >-
+          A Hydra client is written only at the goatnet's hub (ADR 1205; write
+          inventory K15). {{ target }} is Spock node {{ _this_node }}, and the
+          goatnet's hub (goatnet_hub_site) is
+          {{ goatnet_hub_site | default('undeclared') }}.
+        quiet: true
+
+    - name: The joining site is not the hub
+      ansible.builtin.assert:
+        that:
+          - _joining_site | replace('-', '_') != site_id | default('') | replace('-', '_')
+        fail_msg: >-
+          {{ joining_site_group }} is the hub's own site: its dashboard client is
+          written by dashboard-deploy.yml at its own Hydra.
+        quiet: true
+
+    - name: Wait for the Hydra admin API
+      ansible.builtin.uri:
+        url: "{{ netbird_dashboard_hydra_admin_url }}/health/ready"
+        status_code: 200
+      register: _hydra_ready
+      until: _hydra_ready is succeeded
+      retries: 5
+      delay: 2
+
+  tasks:
+    # The role's client tasks refuse a client of this id that records another
+    # owner, or none (netbird_dashboard_oidc_client_metadata.goat_site).
+    - name: Write the client with the netbird-dashboard role's client tasks
+      ansible.builtin.include_role:
+        name: netbird-dashboard
+        tasks_from: oidc-client.yml
+
+    - name: Say what was written
+      ansible.builtin.debug:
+        msg: >-
+          {{ netbird_dashboard_oidc_client_id }} at the hub's Hydra:
+          {{ 'created' if (dashboard_oidc_client_create is defined and dashboard_oidc_client_create is not skipped)
+             else ('updated (drift)' if (dashboard_oidc_client_update is defined and dashboard_oidc_client_update is not skipped)
+             else 'no change') }}
+          (audience {{ netbird_dashboard_oidc_audience }}).

@@ -27,6 +27,8 @@ import yaml
 ROLE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = ROLE_ROOT / "defaults" / "main.yml"
 TASKS = ROLE_ROOT / "tasks" / "main.yml"
+# The OAuth2 client tasks, included from main.yml and from the hub play.
+CLIENT_TASKS = ROLE_ROOT / "tasks" / "oidc-client.yml"
 HANDLERS = ROLE_ROOT / "handlers" / "main.yml"
 ENV_TEMPLATE = ROLE_ROOT / "templates" / "dashboard.env.j2"
 
@@ -82,7 +84,7 @@ def main() -> int:
     print("=" * 60)
 
     defaults = yaml.safe_load(DEFAULTS.read_text())
-    tasks_text = TASKS.read_text()
+    tasks_text = TASKS.read_text() + CLIENT_TASKS.read_text()
     handlers = yaml.safe_load(HANDLERS.read_text())
     env_template = ENV_TEMPLATE.read_text()
 

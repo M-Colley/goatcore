@@ -14,7 +14,9 @@ dashboard-deploy.yml's read-only store gate against a stand-in docker.
 
 Skipped, and saying so, when ansible-playbook is not on PATH.
 """
+import grp
 import os
+import pwd
 from pathlib import Path
 import re
 import shutil
@@ -168,13 +170,13 @@ def dashboard_env(read_url=None):
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
 class ReadOnlyStoreGate(unittest.TestCase):
-    """dashboard-deploy.yml's two read-only gate tasks, run as they stand in the
+    """dashboard-deploy.yml's read-only gate tasks, run as they stand in the
     play, with a stand-in docker that answers the SELECT."""
 
-    def run_gate(self, answer, read_only=True):
+    def run_gate(self, answer, read_only=True, client_at_hub=True):
         tasks = yaml.safe_load((ANSIBLE / "dashboard-deploy.yml").read_text())[0]["pre_tasks"]
         gate = [t for t in tasks if str(t.get("name", "")).startswith("read-only | ")]
-        self.assertEqual(len(gate), 2, [t.get("name") for t in tasks])
+        self.assertEqual(len(gate), 3, [t.get("name") for t in tasks])
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
@@ -187,7 +189,8 @@ class ReadOnlyStoreGate(unittest.TestCase):
                 "hosts": "localhost", "gather_facts": False, "connection": "local",
                 # The stand-in docker answers; the real one is never reached.
                 "environment": {"PATH": f"{bin_dir}{os.pathsep}/usr/bin:/bin"},
-                "vars": {"netbird_dashboard_read_only": read_only}, "tasks": gate}]))
+                "vars": {"netbird_dashboard_read_only": read_only,
+                         "netbird_dashboard_oidc_client_at_hub": client_at_hub}, "tasks": gate}]))
             env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False")
             p = subprocess.run(["ansible-playbook", "-i", "localhost,", str(play)],
                                capture_output=True, text=True, env=env, cwd=ANSIBLE)
@@ -207,11 +210,71 @@ class ReadOnlyStoreGate(unittest.TestCase):
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn("The read-only dashboard is not deployed", out)
 
+    def test_a_read_only_site_whose_client_is_not_written_at_the_hub_is_refused_first(self):
+        rc, out, calls = self.run_gate("1,1,0", client_at_hub=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("read_only needs netbird_dashboard_oidc_client_at_hub", out)
+        self.assertEqual(calls, "", "refused before the store is read")
+
     def test_a_site_that_is_not_read_only_is_not_asked(self):
         rc, out, calls = self.run_gate("0,0,0", read_only=False)
         self.assertEqual(rc, 0, out)
         self.assertEqual(calls, "")
 
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class ReadOnlyDashboardIsAPublicClient(unittest.TestCase):
+    def test_the_env_carries_no_secret_and_no_offline_access(self):
+        env = dashboard_env()
+        self.assertEqual(env["AUTH_CLIENT_SECRET"], "")
+        self.assertNotIn("offline_access", env["AUTH_SUPPORTED_SCOPES"].split())
+        self.assertNotIn(SECRET, "\n".join(env.values()))
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class ReadOnlyRoleWritesNoClientHere(unittest.TestCase):
+    """The netbird-dashboard role itself, whatever play includes it: a
+    read-only dashboard's client is written at the hub, under the site's id."""
+
+    def run_role(self, **overrides):
+        extra = dict(SITE_VARS, netbird_dashboard_read_only=True, router_role="A")
+        extra.update(overrides)
+        with tempfile.TemporaryDirectory() as tmp:
+            # The role's rollback-ledger dependency runs before any task of the
+            # role and records a pending row: keep it in the temp dir, owned by
+            # this user, and run without privilege escalation.
+            extra.update(ansible_become=False,
+                         rollback_ledger_dir=str(Path(tmp) / "ledger"),
+                         rollback_ledger_owner=pwd.getpwuid(os.getuid()).pw_name,
+                         rollback_ledger_group=grp.getgrgid(os.getgid()).gr_name)
+            play = Path(tmp) / "role.yml"
+            play.write_text(yaml.safe_dump([{
+                "hosts": "localhost", "gather_facts": False, "connection": "local",
+                "tasks": [{"ansible.builtin.include_role": {"name": "netbird-dashboard"}}]}]))
+            extra_file = Path(tmp) / "extra.yml"
+            extra_file.write_text(yaml.safe_dump(extra))
+            p = subprocess.run(["ansible-playbook", "-i", "localhost,", str(play), "-e", f"@{extra_file}"],
+                               capture_output=True, text=True, cwd=ANSIBLE,
+                               env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False",
+                                        ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles")))
+            return p.returncode, p.stdout + p.stderr
+
+    def test_read_only_without_the_hub_writing_the_client_stops_first(self):
+        for overrides in ({}, {"netbird_dashboard_oidc_client_at_hub": False},
+                          {"netbird_dashboard_oidc_client_at_hub": True}):
+            with self.subTest(overrides=overrides):
+                rc, out = self.run_role(**overrides)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("read-only dashboard's client is written at the hub", out)
+                self.assertIn("No client and no dashboard was written", out)
+                # The guard is the role's first task after its prerequisites:
+                # no task of the role that writes ran before it.
+                role_tasks = [line for line in out.splitlines()
+                              if line.startswith("TASK [netbird-dashboard :")]
+                self.assertEqual(len(role_tasks), 2, out)
+                self.assertIn("Require site_id", role_tasks[0])
+                self.assertIn("read-only dashboard's client is written at the hub", role_tasks[1])
 
 
 class LabPlaysPastTraefik(unittest.TestCase):
