@@ -95,6 +95,10 @@ unit_main() {
   # bundles are exchanged by hand (FED_NO_DIRECTORY), as for the one-driver units.
   for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" "" 5; done
   exchange "$A" "$B" goatbuilder td
+  # Phase 5 again on each side, over what the exchange placed: goatbuilder records the by-hand
+  # step as done at --from 6 only while phase 5 reads what it read when it stopped (run.rs,
+  # Run::begin), and the exchange changed that.
+  for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" 5 5; done
   # Phase 10 stops for a person on each side: review what apply rendered, admit the edge on the core.
   for s in "$A" "$B"; do td_follow "$s" "$(other "$s")" 6 10; done
   review_and_admit "$A" "$B" td
@@ -216,8 +220,8 @@ td_follow() { # $1 us, $2 them, [$3 the phase to start from], [$4 the phase that
     if [ -z "$run_on" ]; then
       echo "$s: no hand-off after $((i - 1)) hand-off(s) from ${from:-1}" >> "$RECORD/td-$s-follow.txt"
       if [ -n "$stop" ]; then
-        td_ctl "$s" "$them" -o json federate status "$them" > "$RECORD/td-$s-status-$stop.json" 2>&1 || true
-        rec "td-$s-stops-at-phase-$stop" -- python3 "$TD_HANDOFF" stopped "$RECORD/td-$s-status-$stop.json" "$stop"
+        td_ctl "$s" "$them" -o json federate status "$them" > "$RECORD/td-$s-status-$stop${from:+-from-$from}.json" 2>&1 || true
+        rec "td-$s-stops-at-phase-$stop${from:+-from-$from}" -- python3 "$TD_HANDOFF" stopped "$RECORD/td-$s-status-$stop${from:+-from-$from}.json" "$stop"
       fi
       return 0
     fi

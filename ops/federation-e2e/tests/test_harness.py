@@ -1259,15 +1259,20 @@ def twodriver_end_state_checks():
     # exchanged by hand; phase 10: review and admission). The unit follows each side to the
     # phase-5 stop, exchanges as the one-driver units do, follows from 6 to the phase-10 stop,
     # reviews and admits on both sides, then follows from 11 to the end.
+    # After the exchange each side runs phase 5 again over what is placed now: goatbuilder records
+    # a by-hand step as done (at --from 6) only over what the phase read when it stopped.
     order = [body.find(x) for x in ('td_follow "$s" "$(other "$s")" "" 5', 'exchange "$A" "$B"',
+                                    'td_follow "$s" "$(other "$s")" 5 5',
                                     'td_follow "$s" "$(other "$s")" 6 10', 'review_and_admit "$A" "$B"',
                                     'review_and_admit "$B" "$A"', 'td_follow "$s" "$(other "$s")" 11 ""')]
     check(all(i >= 0 for i in order) and order == sorted(order),
-          f"twodrivers.sh: unit_main does not follow to 5, exchange, follow 6-10, admit both, follow from 11: {order}")
+          f"twodrivers.sh: unit_main does not follow to 5, exchange, run 5 again, follow 6-10, admit both, follow from 11: {order}")
     fm = re.search(r"^td_follow\(\) \{.*?^\}$", u1, re.S | re.M)
     fbody = fm.group(0) if fm else ""
     check('--from' in fbody.split("while")[0] and '"$TD_HANDOFF" stopped' in fbody,
           "twodrivers.sh: td_follow neither starts from a phase nor checks the stop it ends at")
+    check('stops-at-phase-$stop${from:+-from-$from}' in fbody,
+          "twodrivers.sh: a stop checked twice (phase 5, then 5 again) records two steps of one name")
     with tempfile.TemporaryDirectory() as d:
         def st(phases, handoff=None):
             p = {"peering": "xab", "phases": [{"phase": n, "outcome": o} for n, o in phases]}

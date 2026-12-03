@@ -644,7 +644,9 @@ first side the edge half of phase 11 is started in a process group of its own, k
 group's id once its play runs, checked to have printed no way back, and run again with the same
 command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`). Phases 5 and
 10 stop for a person and hand nothing off: each side is followed to the phase-5 stop, the
-packages are exchanged by hand as for the one-driver scenarios, each side is followed from 6 to
+packages are exchanged by hand as for the one-driver scenarios, each side runs phase 5 again over
+what the exchange placed (goatbuilder records the step done by hand at `--from 6` only while phase 5
+reads what it read when it stopped), each side is followed from 6 to
 the phase-10 stop, both cores are reviewed and admitted, and each side is followed from 11; each
 stop is read from the same status, with that phase stopped, every phase before it passed (phase
 5 still reads stopped at the phase-10 stop) and no hand-off waiting (`handoff.py stopped`). The
