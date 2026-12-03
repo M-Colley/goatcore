@@ -185,6 +185,8 @@ accept_solo() { # $1 us, $2 them, $3 avenue
   mkdir -p "$w"; cp "$WORK/$s/agreement-$them.json" "$w/agreement.json"
   local env=(
     "FED_WORK=$w" "GOAT_AWS_MODE=none" "FED_ACCEPTANCE_STRICT=1"
+    # The checks read the acceptance-counts line, which goatbuilder shows at verbose.
+    "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     "FED_OURS_REST=http://$(core_ip "$s"):8000"
     "FED_EDGE_LOG_OURS=docker exec $HP-$s-edge docker logs goat-zenoh-edge-$them"
     "FED_SPIRE_OURS=docker exec $HP-$s-core docker exec spire-server /opt/spire/bin/spire-server"

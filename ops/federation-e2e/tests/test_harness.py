@@ -71,6 +71,9 @@
     _MEADOW move the laptop's forwards. prereqs keeps a Docker with its compose plugin that the
     host already runs, and installs Ubuntu's docker.io only where there is none.
     clone turns auto gc off in the repository it removes, between its init and its commit.
+13. Phase 14 on the host (lib/engine.sh's accept_as, units/solo.sh's accept_solo) runs
+    goatbuilder at verbose, where it prints the acceptance-counts line the checks read,
+    unless the caller set GOATBUILDER_LEVEL; under env run as under run.sh.
 Exit 0 when all hold; prints one line per failure otherwise.
 """
 import json
@@ -1365,6 +1368,32 @@ def twodriver_end_state_checks():
     check("is measured once the hand-offs run end to end" not in u, "twodrivers.sh: the killed-and-resumed step is still a fixed failure")
 
 
+def acceptance_level_checks():
+    """Phase 14's checks read goatbuilder's acceptance-counts line, which it prints at verbose.
+    lib/engine.sh's accept_as and units/solo.sh's accept_solo run goatbuilder on the host with
+    an env list of their own, so each names the level: verbose unless the caller set one, as
+    run.sh and the containers' drive() do, under env run as under run.sh."""
+    for path, fn_name in (("lib/engine.sh", "accept_as"), ("units/solo.sh", "accept_solo")):
+        with tempfile.TemporaryDirectory() as d:
+            gb = os.path.join(d, "goatbuilder")
+            write_text(gb, '#!/bin/sh\necho "level=${GOATBUILDER_LEVEL:-unset}"\n')
+            os.chmod(gb, 0o755)
+            os.makedirs(os.path.join(d, "work", "xaa"))
+            write_text(os.path.join(d, "work", "xaa", "agreement-xab.json"), "{}\n")
+            script = ('core_ip() { echo 192.0.2.1; }; edge_ip() { echo 192.0.2.2; }; '
+                      'probe_port() { echo 8101; }; probe_zid() { echo z; }; '
+                      f'eval "$(sed -n \'/^{fn_name}()/,/^}}/p\' {path})"; '
+                      f'{fn_name} xaa xab goatbuilder')
+            base = {k: v for k, v in os.environ.items() if k != "GOATBUILDER_LEVEL"}
+            base.update(GB=gb, WORK=os.path.join(d, "work"), HP="fe2e")
+            for given, want in ((None, "level=verbose"), ("quiet", "level=quiet")):
+                e = dict(base) if given is None else {**base, "GOATBUILDER_LEVEL": given}
+                p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, env=e)
+                out = (p.stdout + p.stderr).strip()
+                check(p.returncode == 0 and out == want,
+                      f"{fn_name} ({path}): goatbuilder ran at {out!r}, not {want!r} (GOATBUILDER_LEVEL {given or 'unset'})")
+
+
 catalog_checks()
 backout_edge_check()
 srctree_checks()
@@ -1387,6 +1416,7 @@ rotate_refusal_checks()
 live_images_checks()
 live_clone_gc_checks()
 twodriver_end_state_checks()
+acceptance_level_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")
