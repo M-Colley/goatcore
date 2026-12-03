@@ -237,6 +237,7 @@ if [ -n "$RELEASE_MODE" ]; then VERIFY_ONLY=1; fi
 # <site>-zenoh and its key is zenoh-router, so neither convention finds it.
 SOURCE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["source"] else 0)')"
 PLAY_WORD=""
+NO_PLAY=""; HOSTS_PLAY=""; TARGET_FLAG=""
 # Ansible reads group_vars and host_vars beside the play or an inventory file: a play
 # kept elsewhere is run with one that names no host and is beside this checkout's own.
 PLAY_INV=""
@@ -267,8 +268,13 @@ else
   PLAY="$REPO/ops/ansible/${LEDGER}-deploy.yml"; [ -f "$PLAY" ] || PLAY="$REPO/ops/ansible/${COMP}-deploy.yml"
   # A release component with no play of its own runs the one that installs a release file.
   if [ "$RELEASE" = 1 ] && [ ! -f "$PLAY" ]; then PLAY="$REPO/ops/ansible/release-file-deploy.yml"; fi
-  [ -f "$PLAY" ] || die "no deploy playbook for $COMP (looked for ${LEDGER}-deploy.yml, ${COMP}-deploy.yml; declare deploy_playbook in fleet-pins.yaml if it is named otherwise)"
+  _no_play="no deploy playbook for $COMP (looked for ${LEDGER}-deploy.yml, ${COMP}-deploy.yml; declare deploy_playbook in fleet-pins.yaml if it is named otherwise)"
+  # A verify-only run reads the ledgers on the members and runs no play, so a
+  # component with no deploy play of its own (one a stand-up deploys, such as
+  # admit-audit) is read like any other, as goatbuilder verify reads it (#1793).
+  if [ ! -f "$PLAY" ] && [ "$VERIFY_ONLY" = 1 ]; then NO_PLAY="$_no_play"; else [ -f "$PLAY" ] || die "$_no_play"; fi
 fi
+if [ -z "$NO_PLAY" ]; then
 [ -n "$PLAY_WORD" ] || PLAY_WORD="$(basename "$PLAY")"
 # The target mode is decided by the play that actually declares `hosts:`. A
 # fleet-standard <component>-deploy.yml may be an alias that only imports the
@@ -293,6 +299,7 @@ grep -qE '^[[:space:]]*hosts:' "$HOSTS_PLAY" || die "$(basename "$PLAY") resolve
 # under set -e the assignment would end the run silently with exit 1.
 HOSTS_VAR="$(grep -m1 -E '^[[:space:]]*hosts:[[:space:]]*"?\{\{[[:space:]]*[a-z_]+' "$HOSTS_PLAY" | sed -E 's/.*\{\{[[:space:]]*([a-z_]+).*/\1/' || true)"
 if [ -n "$HOSTS_VAR" ]; then TARGET_FLAG="-e ${HOSTS_VAR}="; else TARGET_FLAG="-l "; fi
+fi
 NAME="${GOATNET//_/-}"
 [ -n "$SKIPPED" ] && note "skipping (absent: true, topology not skew): $SKIPPED"
 
@@ -458,7 +465,10 @@ fi
 # and previously the first anyone heard of it was an assert on the host,
 # one variable per run. Derive the whole set now and refuse before any host is
 # touched, naming every variable and the one command that resolves them.
-SECRETS_REPORT="$(python3 "$HERE/deploy-secrets-needed.py" --repo "$REPO" --component "$COMP" --ledger "$LEDGER" --play "$HOSTS_PLAY" $MEMBERS 2>&1)" && SECRETS_RC=0 || SECRETS_RC=$?
+# A component read with no play templates nothing, so it needs no secret.
+if [ -n "$NO_PLAY" ]; then SECRETS_REPORT=""; SECRETS_RC=0
+else SECRETS_REPORT="$(python3 "$HERE/deploy-secrets-needed.py" --repo "$REPO" --component "$COMP" --ledger "$LEDGER" --play "$HOSTS_PLAY" $MEMBERS 2>&1)" && SECRETS_RC=0 || SECRETS_RC=$?
+fi
 if [ "$SECRETS_RC" = 1 ]; then
   MISSING="$(printf '%s\n' "$SECRETS_REPORT" | awk '$3=="MISSING"{print $2}' | tr '\n' ' ')"
   note "secrets: $COMP on $NAME templates $(printf '%s\n' "$SECRETS_REPORT" | grep -c .) variable(s) from your environment; NOT SET: $MISSING"
@@ -529,7 +539,9 @@ GOAT_DEPLOY_SOURCE_TREE="$(python3 "$HERE/lib/source_of_record.py" describe --re
 export GOAT_DEPLOY_SOURCE_TREE
 note "source tree $(python3 "$HERE/lib/source_of_record.py" kind --repo "$REPO" 2>/dev/null || echo unknown) $GOAT_DEPLOY_SOURCE_TREE"
 note "goatnet $GOATNET ($NAME): groups [$MEMBERS] via $TRANSPORT"
-note "playbook $(basename "$PLAY") ${TARGET_FLAG}<group>; ledger component $LEDGER"
+if [ -n "$NO_PLAY" ]; then note "playbook none: $NO_PLAY; reading the ledgers runs no play; ledger component $LEDGER"
+else note "playbook $(basename "$PLAY") ${TARGET_FLAG}<group>; ledger component $LEDGER"
+fi
 
 # --- a release component: rollback.sh's three modes ------------------------------------
 ansible_read() { # <group> <shell words> [ansible flag ...]

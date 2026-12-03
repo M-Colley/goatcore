@@ -46,7 +46,7 @@ row() { printf '%s | CHANGED | rc=0 >> {"ref":"example/widget@sha256:%s","action
 
 # case  expected(0 = converged, 1 = refused)
 # one_host*: a component on the one host its group variable names (one_host_var).
-CASES="good:0 empty:1 missing:1 pending:1 ledger_rc:1 inv_rc:1 nothing:1 one_host:0 one_host_missing:1 one_host_templated:1 one_host_outside:1"
+CASES="good:0 empty:1 missing:1 pending:1 ledger_rc:1 inv_rc:1 nothing:1 one_host:0 one_host_missing:1 one_host_templated:1 one_host_outside:1 no_play:0"
 one_host() {   # <stubs dir> <YAML value of widget_host>
   local fix="${1%/stubs}/repo"
   awk '/^    var: widget_image$/ {print; print "    one_host_var: widget_host"; next} {print}' "$fix/ops/pins/fleet-pins.yaml" > "$fix/ops/pins/fleet-pins.yaml.new"
@@ -68,11 +68,22 @@ for c in $CASES; do
     one_host_missing) one_host "$S" host-b; row host-a > "$S/rows" ;;
     one_host_templated) one_host "$S" '"{{ groups.x[0] }}"' ;;
     one_host_outside) one_host "$S" host-z ;;
+    # A component with no deploy play: both avenues read its ledgers (#1793).
+    no_play) sed -i.bak '/deploy_playbook: widget-deploy.yml/d' "$T/repo/ops/pins/fleet-pins.yaml"
+             rm -f "$T/repo/ops/pins/fleet-pins.yaml.bak" "$T/repo/ops/ansible/widget-deploy.yml" ;;
   esac
   ( cd "$T/repo" && STUBS="$S" GOAT_DEPLOY_LOG_DIR="$T" PATH="$T/bin:$PATH" \
       ./ops/scripts/deploy-component.sh widget --goatnet test_site --verify-only ) > "$T/script.out" 2>&1; a=$?
   ( cd "$T/repo" && STUBS="$S" PATH="$T/bin:$PATH" "$BIN" -C "$T/repo" verify widget --env test_site ) > "$T/binary.out" 2>&1; b=$?
   sa=$([ "$a" = 0 ] && echo 0 || echo 1); sb=$([ "$b" = 0 ] && echo 0 || echo 1)
+  if [ "$name" = no_play ]; then
+    # The dry-run facts too: parity-verify.sh reduces both avenues' "no play" alike.
+    mkdir -p "$T/repo/ops/goatbuilder"; cp "$REPO/ops/goatbuilder/parity-verify.sh" "$T/repo/ops/goatbuilder/"
+    if ! ( cd "$T/repo" && STUBS="$S" PATH="$T/bin:$PATH" GOAT_MESH_PROBE=0 \
+          ./ops/goatbuilder/parity-verify.sh "$BIN" test_site ) > "$T/dry.out" 2>&1; then
+      fail=$((fail + 1)); echo "PARITY FAIL: no_play — dry-run facts differ"; sed 's/^/    /' "$T/dry.out" | tail -8
+    fi
+  fi
   if [ "$sa" != "$want" ] || [ "$sb" != "$want" ]; then
     fail=$((fail + 1))
     echo "PARITY FAIL: $name — want $([ "$want" = 0 ] && echo converged || echo refused); script exit $a, goatbuilder exit $b"
