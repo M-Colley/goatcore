@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in part: stage 2 with IPsec in the `simple-bn` role (#1244), measured against a live route-based gateway ([`simple-boundary-node.md`](../design/simple-boundary-node.md) §4), with `doctor --target simple-boundary --live` reading the tunnel (#1696) and a VM run at stages 1 and 2 (#1697); not built: the validated module on the boundary-host image (decision 8), and the hosted variant's address pool and per-interconnection authority (decision 10) |
 | Date | 2026-11-26 |
 | Deciders | operator |
 | Repo scope | goat core: `ops/ansible/roles/simple-bn/` (IPsec tasks, templates, filter), `terraform/modules/boundary-host/`, design [`simple-boundary-node.md`](../design/simple-boundary-node.md) §4, §7, §8a; the private overlay records each interconnection |

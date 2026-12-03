@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in part: the simple boundary node and the boundary monitor (`ops/simple-bn/`, #1053), TCP (#1068), the `simple-bn` role (#1071) and encryption stages 0 to 2; designed, not built: the pseudo boundary node (decision 4) and the canonical boundary node's adapter (decision 5) |
 | Date | 2026-11-19 |
 | Deciders | operator |
 | Repo scope | goat core: `ops/simple-bn/`, boundary-node design |

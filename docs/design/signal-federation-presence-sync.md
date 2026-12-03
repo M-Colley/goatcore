@@ -1,6 +1,8 @@
-# Signal federation: push-based presence sync (proposal, not built)
+# Signal federation: push-based presence sync (built in part, off by default)
 
-**Status:** designed-not-built. Proposed scalable evolution of the ADR 1081
+**Status:** built in part, off by default: full-snapshot push with broadcast fallback in
+`signal-server/internal/server/presence.go` behind `--presence-sync` ([ADR 1108](../adr/1108-signal-federation-presence-sync-push.md));
+no playbook or compose file in this repository turns it on; delta sync is not built. Proposed scalable evolution of the ADR 1081
 storm-resilience work (tactical version: F-259 / negcache). Needs an ADR before
 build — the partition semantics (§4) are the load-bearing part.
 
@@ -87,7 +89,7 @@ link is down and Y actually moved, offers route into a hole. Rules:
 - New stateful component → weigh against the complexity budget (ADR 1016) in the
   ADR. A two-node goatnet is the proving ground; N-node full-mesh gossip is the
   general case.
-- **Not built.** This doc captures the direction; the ADR captures the decision.
+- **Built in part, off by default** (`signal-server --presence-sync`, full snapshots, ADR 1108). This doc captures the direction; the ADR captures the decision.
 
 ## Related
 
