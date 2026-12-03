@@ -199,5 +199,32 @@ class ThenNetworkTap(unittest.TestCase):
                 self.assertEqual(p.returncode, rc, text)
 
 
+    def test_the_doctor_step_runs_as_step_wraps_it(self):
+        # step runs its command inside single quotes on the laptop (bash -lc '...'), so a
+        # single quote in it ends the quoting; the doctor step runs whole against a doctor
+        # that prints the rows the step reads.
+        line = next(l for l in self.leg().splitlines() if "step tp-doctor-target" in l)
+        arg = re.search(r'step tp-doctor-target "(.*?)" \|\| STOPPED', line).group(1)
+        self.assertNotIn("'", arg)
+        wrap = self.src[self.src.index("step() {"):self.src.index("\n}\n", self.src.index("step() {"))]
+        self.assertIn("on_laptop \"bash -lc 'cd ~/goatcore && timeout ${FOUNDER_STEP_TIMEOUT:-3600} $2'\"", wrap)
+        rows = ("ok    tap zagros-network-tap-1: listen from a bypass-relay, fail-open: ...\n"
+                "PASS  tap zagros-network-tap-1 listen  tap0, tap1 in no bridge, and every frame they would send is dropped\n"
+                "PASS  tap zagros-network-tap-1 watchdog  a hardware watchdog restarts a hung machine\n"
+                "FAIL  tap zagros-network-tap-1 root  the root is not encrypted, and the type requires it\n")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "goatcore").mkdir()
+            Path(d, "bin").mkdir()
+            gb = Path(d, "bin/goatbuilder")
+            gb.write_text("#!/bin/sh\nprintf '%s' " + repr(rows).replace("\\n", "\n") + "\n")
+            gb.chmod(0o755)
+            script = (f'NET=zagros; TP=zagros-network-tap-1; FOUNDER_STEP_TIMEOUT=60\n'
+                      f'on_laptop() {{ HOME={d} PATH={d}/bin:/usr/bin:/bin bash -c "$*"; }}\n'
+                      f'run() {{ on_laptop "bash -lc \'cd ~/goatcore && timeout $FOUNDER_STEP_TIMEOUT $2\'"; }}\n'
+                      f'run tp-doctor-target "{arg}"\n')
+            p = sh(script.replace("/tmp/tp-doctor.txt", f"{d}/tp-doctor.txt"))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
