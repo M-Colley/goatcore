@@ -335,13 +335,26 @@ def gap_text(gap):
     return f"{GAP_PREFIX}{gap['why']} ({gap_closes(gap)})"
 
 
-def gap_at(spec, decls, joiner):
+def island_classes_open(v):
+    """The write classes the goatnet opens at every site (`island_write_classes`,
+    design island-mode-multi-writer.md §9.2), as the site's merged vars carry the
+    list; empty when none is open or the value is not a list."""
+    c = v.get("island_write_classes")
+    return [x for x in c if str(x).strip()] if isinstance(c, list) else []
+
+
+def gap_at(spec, decls, joiner, v=None):
     """The catalog's gap for this row at this site, or None: a joining site whose
-    own flag does not turn the service on."""
+    own flag does not turn the service on. A gap that names `opens:
+    island_write_classes` (an admin surface) also closes when the goatnet opens a
+    write class: the admin-write guard then installs the surface at every site
+    that declares its name, and join-node builds it."""
     g = spec.get("gap")
     if not g or not joiner:
         return None
     if any(d["kind"] == "var" and d["says"] is True for d in decls):
+        return None
+    if g.get("opens") == "island_write_classes" and island_classes_open(v or {}):
         return None
     if g.get("decision") and not g.get("row"):
         return {"row": "", "why": str(g["why"]), "decision": str(g["decision"])}
@@ -406,7 +419,7 @@ def model(site, root=REPO):
     claimed_surfaces = set()
     for name, spec in (cat.get("services") or {}).items():
         present, contradiction, decls = presence(root, name, spec.get("present") or {}, v, group, pins)
-        gap = None if contradiction else gap_at(spec, decls, truthy(v.get("goatnet_founder", True)) is False)
+        gap = None if contradiction else gap_at(spec, decls, truthy(v.get("goatnet_founder", True)) is False, v)
         if gap:
             present = True
         cls = spec.get("class", "mgmt")
@@ -1165,6 +1178,8 @@ def check(root=REPO):
         g = spec.get("gap")
         if g is not None and not (isinstance(g, dict) and (g.get("row") or g.get("decision")) and g.get("why")):
             errs.append(f"catalog: {name}'s gap needs a row (the gate row that closes it) or a decision (the ADR it waits on), and a why")
+        if isinstance(g, dict) and g.get("opens") not in (None, "island_write_classes"):
+            errs.append(f"catalog: {name}'s gap opens with `{g.get('opens')}`; the one switch a gap can open with is `island_write_classes`")
         if p.get("pin") and p["pin"] not in comps:
             errs.append(f"catalog: {name} names pin `{p['pin']}`, which is not a component in ops/pins/fleet-pins.yaml")
         if spec.get("class", "mgmt") not in ("mgmt", "obs"):

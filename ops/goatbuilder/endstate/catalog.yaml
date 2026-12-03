@@ -210,6 +210,9 @@ services:
     gap:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
+      # Closes when the goatnet opens a write class (island_write_classes,
+      # design island-mode-multi-writer.md §9.2): join-node then builds it.
+      opens: island_write_classes
     containers: [goat-zenoh-portal]
     ledger: goat-zenoh-portal
     surfaces: [zenoh-portal]
@@ -229,6 +232,9 @@ services:
     gap:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
+      # Closes when the goatnet opens a write class (island_write_classes,
+      # design island-mode-multi-writer.md §9.2): join-node then builds it.
+      opens: island_write_classes
     containers: [goat-id-console, goat-id-console-spiffe-helper, oauth2-proxy-id-console]
     ledger: id-admin-console
     surfaces: [id-admin-console, onboarding-guide, onboard-api]
@@ -253,6 +259,9 @@ services:
     gap:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
+      # Closes when the goatnet opens a write class (island_write_classes,
+      # design island-mode-multi-writer.md §9.2): join-node then builds it.
+      opens: island_write_classes
     containers: [onboard-runner, onboard-runner-spiffe-helper]
     ledger: onboard-runner
     spiffe: [/onboard-runner]

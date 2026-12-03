@@ -1,0 +1,16 @@
+code: GB-479
+tool: goatbuilder
+title: a joining site's admin surfaces are declared, and the admin-write guard would not install them on this node
+what: "join-node builds the portal, the id console and the onboard-runner at a joining site's core node when the end-state model marks them present there with no gap, which it does once the goatnet opens a write class (island_write_classes; docs/design/island-mode-multi-writer.md section 9.2; gate rows I3 and I4). Their plays install a surface away from the admin writer only when a class is open, the node declares its site name (goatnet_site) and the goatnet names its hub (goatnet_hub_site); without one of them the play would skip or refuse the node and the surface would not be built. The plan was refused before any phase ran. The message names what the node lacks."
+causes:
+  - "the site's own switch turns an admin surface on while the goatnet opens no write class"
+  - "the node's host_vars do not declare goatnet_site, the Spock node name of its site"
+  - "the goatnet's group_vars do not declare goatnet_hub_site"
+fixes:
+  - "declare goatnet_site for the node in host_vars/<node>.yml, and goatnet_hub_site and island_write_classes once in the goatnet's group_vars"
+  - "or declare the surface absent at the site (its switch false in group_vars/<site>_hosts/, or a deviation in ops/pins/fleet-pins.yaml), with its reason"
+  - "goatbuilder endstate <env> shows what the model marks present at each site"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+  - "^GB-479: "
