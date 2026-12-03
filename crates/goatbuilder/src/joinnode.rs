@@ -2179,7 +2179,33 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
                 }
             }
         } else {
-            ev.push(p(13, "A", &e.tagged(&converged.name, &v13), v13.command(&e.plays, &r, &pre, &inv_after, &format!(" -l {node}"))));
+            // A play phase 5 of this run already ran on this node, with the
+            // same values (the obs baseline leg repeats the site cache client,
+            // the disk encryption and the baseline), is not run again: nothing
+            // between phase 5 and here reboots the node or changes its values.
+            // A run that starts after phase 5 runs every play, as before.
+            let label = e.tagged(&converged.name, &v13);
+            let in_phase5 = |pl: &targets::Play| {
+                o.from <= 5 && !pl.is_from_source() && {
+                    let tail = format!(" {} {} -l {node}", pl.play, v13.render(&pl.args));
+                    ev.iter().any(|x| x.n == 5 && x.kind == "A" && x.cmd.ends_with(&tail))
+                }
+            };
+            let (done, rest): (Vec<&targets::Play>, Vec<&targets::Play>) = e.plays.iter().partition(|pl| in_phase5(pl));
+            let mut seen: Vec<&str> = Vec::new();
+            for pl in &done {
+                if !seen.contains(&pl.play.as_str()) {
+                    seen.push(&pl.play);
+                }
+            }
+            if done.is_empty() {
+                ev.push(p(13, "A", &label, v13.command(&e.plays, &r, &pre, &inv_after, &format!(" -l {node}"))));
+            } else if rest.is_empty() {
+                ev.push(p(13, "SKIP", &label, format!("echo {}", sh_quote(&format!(">> phase 5 of this run already ran {} on {node}", seen.join(", "))))));
+            } else {
+                let rest: Vec<targets::Play> = rest.into_iter().cloned().collect();
+                ev.push(p(13, "A", &format!("{label} — without {}, which phase 5 of this run already ran on the node", seen.join(", ")), v13.command(&rest, &r, &pre, &inv_after, &format!(" -l {node}"))));
+            }
         }
     }
     // A declared sensor whose kid has no pin is refused, never skipped: the node
@@ -3117,8 +3143,10 @@ mod tests {
             assert!(admin_roster_refusal(t.path(), &ph, 0, 99, &blank).is_some(), "{class}: blank lines are no key");
             let key = |n: &str| (n == "PLATFORM_ADMIN_SSH_PUBKEYS").then(|| "ssh-ed25519 AAAAC3Nza admin@example.org\n".to_string());
             assert!(admin_roster_refusal(t.path(), &ph, 0, 99, &key).is_none(), "{class}");
-            // An obs node converges with the baseline again in phase 13 (ops/goatbuilder/targets/obs.yaml).
-            let from6 = admin_roster_refusal(t.path(), &ph, 6, 99, &none).map(|e| e.to_string());
+            // An obs node converges with the baseline again in phase 13 (ops/goatbuilder/targets/obs.yaml)
+            // when the run starts after phase 5: its own plan, as a --from 6 run makes.
+            let ph6 = plan(t.path(), &Options { from: 6, ..opts("zagros-b", class, "zagros") }).unwrap();
+            let from6 = admin_roster_refusal(t.path(), &ph6, 6, 99, &none).map(|e| e.to_string());
             match class {
                 "obs" => assert!(from6.as_deref().is_some_and(|t| t.starts_with("phase 13 (")), "{from6:?}"),
                 _ => assert!(from6.is_none(), "{class}: the baseline is outside --from 6: {from6:?}"),
@@ -3410,6 +3438,41 @@ mod tests {
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("a founder site's obs node enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]") && !p10.cmd.contains("mesh_enroll_groups_from_peer"), "{}", p10.cmd);
+    }
+
+    /// An obs node's phase 13 baseline leg runs only what phase 5 of the same
+    /// run did not: phase 5 has already run the site cache client, the disk
+    /// encryption, the baseline and the encryption again on this node, with
+    /// the same values, and nothing between them reboots it. The rest (the
+    /// tang server) still runs; a run that starts after phase 5 runs the whole
+    /// leg, as before.
+    #[test]
+    fn an_obs_nodes_baseline_leg_runs_only_what_phase_5_did_not() {
+        let t = joiner_checkout();
+        let acl = t.path().join("ops/ansible");
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
+        std::fs::write(acl.join("netbird_acl_matrix.yml"), "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {name: in, sources: [PLATFORM-ADMIN], destinations: [INFRA], protocol: all, action: accept, bidirectional: false}\n").unwrap();
+        std::fs::write(acl.join("utility-host-bootstrap.yml"), "---\n").unwrap();
+        fn leg(ph: &[Phase]) -> &Phase {
+            ph.iter().find(|p| p.n == 13 && p.label.contains("baseline + LUKS")).expect("the obs baseline leg")
+        }
+        let plays = |cmd: &str| -> Vec<String> { cmd.split_whitespace().filter(|w| w.ends_with(".yml")).map(String::from).collect() };
+        let o = opts("zagros", "obs", "zagros");
+        let ph = plan(t.path(), &o).unwrap();
+        let ran5: Vec<String> = ph.iter().filter(|p| p.n == 5 && p.kind == "A").flat_map(|p| plays(&p.cmd)).collect();
+        assert!(ran5.iter().any(|p| p == "mgmt-host-baseline.yml"), "{ran5:?}");
+        let from6 = plan(t.path(), &Options { from: 6, ..o }).unwrap();
+        let full = leg(&from6);
+        let whole = plays(&full.cmd);
+        assert!(whole.iter().any(|p| p == "mgmt-host-baseline.yml") && whole.iter().any(|p| p == "tang-server.yml"), "from 6, the whole leg: {}", full.cmd);
+        let once = leg(&ph);
+        let left = plays(&once.cmd);
+        assert!(left.iter().any(|p| p == "tang-server.yml"), "what phase 5 did not run still runs: {}", once.cmd);
+        for p in &ran5 {
+            assert!(!left.contains(p), "{p} ran in phase 5 of this run and runs again: {}", once.cmd);
+        }
+        assert_eq!(left.len() + whole.iter().filter(|p| ran5.contains(p)).count(), whole.len(), "only phase 5's plays are dropped: {} / {}", once.cmd, full.cmd);
+        assert!(once.label.contains("phase 5"), "the row says why: {}", once.label);
     }
 
     /// A federation-boundary node is placed in PEERING-EDGE by the membership
