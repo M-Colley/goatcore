@@ -640,19 +640,31 @@ fn runs_by_hand(repo: &Path, edge_group: &str) -> bool {
     hand_run_reason(repo, edge_group).is_some()
 }
 
+/// The edge-group settings an operator declares before the first allocate,
+/// for the peering to come: goat-zenoh-edge's certificate install, and phase
+/// 8's opt-in to the age-encrypted CA key. A hand file that sets only these
+/// is not evidence that the peering runs.
+const FOR_A_PEERING_TO_COME: &[&str] = &[
+    "goat_zenoh_edge_install_certs",
+    "goat_federation_ca_key_from_age",
+];
+
 /// Why a peering counts as running from hand-written configuration (its edge
 /// group's hand group_vars, else the hand inventory naming the group), or
 /// `None` when it does not.
 pub(super) fn hand_run_reason(repo: &Path, edge_group: &str) -> Option<String> {
-    // A file that only turns on goat-zenoh-edge's certificate install is a
-    // setting for the peering to come, not evidence that it runs.
+    // A file whose every key is in FOR_A_PEERING_TO_COME is a setting for the
+    // peering to come, not evidence that it runs.
     let evidence: Vec<String> = hand_group_files(repo, edge_group)
         .iter()
         .filter(|f| {
             let keys = std::fs::read_to_string(f)
                 .map(|t| yaml_keys(&t))
                 .unwrap_or_default();
-            keys.is_empty() || keys.iter().any(|k| k != "goat_zenoh_edge_install_certs")
+            keys.is_empty()
+                || keys
+                    .iter()
+                    .any(|k| !FOR_A_PEERING_TO_COME.contains(&k.as_str()))
         })
         .map(|f| f.strip_prefix(repo).unwrap_or(f).display().to_string())
         .collect();
@@ -1984,6 +1996,55 @@ mod tests {
         )
         .unwrap();
         assert!(!installs_certs(d.path(), "xab_edge"));
+    }
+
+    /// An edge group whose only hand files set things for the peering to come
+    /// (the CA-key opt-in, the edge role's certificate install) is not a
+    /// running peering: allocate records it. Any other key still is (GB-230).
+    #[test]
+    fn settings_for_a_peering_to_come_are_not_a_running_peering() {
+        let d = repo_with(json!([p("xab", false)]));
+        role_defaults(d.path());
+        let g = d.path().join("ops/ansible/group_vars/xab_edge");
+        std::fs::create_dir_all(&g).unwrap();
+        let c = config::load(&d.path().join("ops/goatbuilder/goatbuilder.yaml")).unwrap();
+        let vs = alloc::allocate_all(&c, &AllocContext::default()).unwrap();
+        for body in [
+            "goat_federation_ca_key_from_age: true\n",
+            "goat_federation_ca_key_from_age: true\ngoat_zenoh_edge_install_certs: true\n",
+            "goat_federation_ca_key_from_age: \"{{ fed_ca_from_age }}\"\n",
+        ] {
+            std::fs::write(g.join("zz-federation.yml"), body).unwrap();
+            assert_eq!(hand_run_reason(d.path(), "xab_edge"), None, "{body}");
+            assert!(
+                adoption_check(d.path(), &c, &vs, &AllocContext::default(), &[]).is_ok(),
+                "{body}"
+            );
+        }
+        // A second file whose keys are all on the list changes nothing.
+        std::fs::write(g.join("certs.yml"), "goat_zenoh_edge_install_certs: true\n").unwrap();
+        assert_eq!(hand_run_reason(d.path(), "xab_edge"), None);
+        assert!(adoption_check(d.path(), &c, &vs, &AllocContext::default(), &[]).is_ok());
+        let refused = |why: &str| {
+            let e = adoption_check(d.path(), &c, &vs, &AllocContext::default(), &[]).unwrap_err();
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+                "GB-230",
+                "{why}"
+            );
+        };
+        // Any other key, in the opt-in's file or a second one, is evidence.
+        std::fs::write(g.join("deployment.yml"), "goat_zenoh_edge_image: x\n").unwrap();
+        assert!(hand_run_reason(d.path(), "xab_edge")
+            .is_some_and(|r| r.contains("deployment.yml") && !r.contains("zz-federation.yml")));
+        refused("a second file with another key");
+        std::fs::remove_file(g.join("deployment.yml")).unwrap();
+        std::fs::write(
+            g.join("zz-federation.yml"),
+            "goat_federation_ca_key_from_age: true\ngoat_zenoh_edge_image: x\n",
+        )
+        .unwrap();
+        refused("the opt-in beside another key");
     }
 
     /// A repository with one peering still hand-written (xac) and one to adopt
