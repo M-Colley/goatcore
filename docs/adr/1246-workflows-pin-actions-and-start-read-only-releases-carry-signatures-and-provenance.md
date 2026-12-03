@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — built in part. Decisions 3, 4 and 6 are built on `main`. Decision 1 is built on `main`. Decision 2 is built on `main` except in `ory-consent-image.yml`. Decision 5 is built for the `wg-cp0` and grant-crypto SDK release workflows (#904) and the `goat-pod-api` release workflow (#1118); the `goat` and `goatbuilder` releases (`.github/workflows/_release-binary.yml`) sign `SHA256SUMS` only. |
+| Status | Accepted — built in part. Decisions 3, 4 and 6 are built on `main`. Decisions 1 and 2 are built on `main`. Decision 5 is built for the `wg-cp0` and grant-crypto SDK release workflows (#904) and the `goat-pod-api` release workflow (#1118); the `goat` and `goatbuilder` releases (`.github/workflows/_release-binary.yml`) sign `SHA256SUMS` only. |
 | Date | 2026-11-15 |
 | Repo scope | goat core (`.github/workflows/`, `.github/dependabot.yml`, every `osv-scanner.toml`, `.github/release-notes/`) |
 | Supersedes | — |

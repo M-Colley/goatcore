@@ -64,7 +64,7 @@ Status of the rules on `main`:
 | Rule | Status |
 |---|---|
 | W1 | Built in every external action reference, and `.github/dependabot.yml` keeps the pins current through its `github-actions` entry. See [`.github/ACTION-PINS.md`](../../.github/ACTION-PINS.md). |
-| W2, W3 | Built in every workflow except `ory-consent-image.yml`. |
+| W2, W3 | Built in every workflow. Write scopes stay on the jobs that need them. |
 | W4 | Built in the three `pull_request_target` workflows that check out code: `leak-gate.yml`, `agent-references.yml` and `contributor-trust.yml`. `stable-guard.yml` runs no checkout under `pull_request_target`. |
 
 No check refuses a workflow that breaks W1 to W4. Before you push a workflow change, run Scorecard on your checkout:
