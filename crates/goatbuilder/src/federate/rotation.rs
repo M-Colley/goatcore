@@ -710,6 +710,10 @@ pub fn rotate(
     }
     match key {
         "ipsec-leaf" | "ipsec-ca" => {
+            // Two drivers: refused before the rotation's record is written.
+            if super::declares_two_drivers(repo, o) {
+                return Err(super::rotation_not_built(o.with));
+            }
             let work = super::work_dir(o);
             let i = ipsec_rotation(
                 Path::new(&work),

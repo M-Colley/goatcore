@@ -33,6 +33,20 @@
   hosts: peering_edges
   gather_facts: true
   become: true
+  pre_tasks:
+    # Two drivers: phase 11's result is one file on the driver, so the play runs on
+    # exactly one host, refused here before the role changes any host.
+    - name: The edge driver's transport result names one host
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+        fail_msg: >-
+          peering_transport_result is one file on the driver, and this play runs on
+          {{ ansible_play_hosts_all | length }} hosts ({{ ansible_play_hosts_all | join(', ') }}):
+          a two-driver peering's phase 11 runs on exactly one host, its edge. Limit the
+          edge group to that host.
+      run_once: true
+      when: (peering_transport_result | default('')) | length > 0
   roles:
     - role: goat-peering-edge
   post_tasks:
@@ -68,3 +82,8 @@
         name: goat-host-firewall
         tasks_from: off.yml
       when: not (goat_host_firewall_baseline | default(false) | bool)
+    # Two drivers (drivers: two): the edge driver's phase 11 hands the controller what
+    # the edge holds; docs/design/federation-two-drivers.md.
+    - name: The edge driver's transport result for the controller
+      ansible.builtin.include_tasks: tasks/peering-edge-transport-result.yml
+      when: (peering_transport_result | default('')) | length > 0

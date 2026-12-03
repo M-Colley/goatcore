@@ -695,6 +695,23 @@ pub fn federate(repo: &Path, o: &Options) -> Result<Report> {
 
 /// The configuration file a run reads: `--mock <dir>`'s flat
 /// `<dir>/goatbuilder.yaml`, else the repository's own.
+/// The refusal of a rotation of a two-driver peering's key (GB-267).
+pub(super) fn rotation_not_built(with: &str) -> anyhow::Error {
+    goat_errors::coded(handoff::NOT_BUILT, format!("rotating a key of a two-driver peering (drivers: two) is not built: its run reaches the edge after phase 11, where a leaf the edge made needs a new request from the edge driver, or it carries the rotation into phase 11's play on the edge, which the hand-off's command does not (docs/design/federation-two-drivers.md). Refused before this run acted: nothing ran and no rotation was recorded. Run the rotation with one driver for now: remove drivers: two from {with}'s peerings: entry, from a machine that reaches both the edge host and the core host")).into()
+}
+
+/// Whether `o.with`'s declared peering has two drivers, read from the config
+/// the run reads; false when the config or the peering cannot be read (the run
+/// refuses those itself).
+pub(super) fn declares_two_drivers(repo: &Path, o: &Options) -> bool {
+    config::load(&config_path(repo, o)).is_ok_and(|cfg| {
+        cfg.peerings
+            .iter()
+            .find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
+            .is_some_and(|p| handoff::two(p.drivers.as_deref()))
+    })
+}
+
 fn config_path(repo: &Path, o: &Options) -> std::path::PathBuf {
     match o.mock {
         Some(m) => m.join("goatbuilder.yaml"),
@@ -779,16 +796,17 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // refused here, before a deploy's lock, live recheck or admission acts.
     refuse_two_drivers(&cfg, o, |n| s.runs(n, o.from, o.to))?;
     // A rotation of a two-driver peering: its runs reach the edge after phase
-    // 11 (the leaves, made on the edge, need new requests from it), which is
-    // not built. Refused before it acts, as before phase 11's hand-off was.
-    if s.rotate_leaves || s.rotate_carrier.is_some() || s.rotate_transport.is_some() {
+    // 11 (the leaves, made on the edge, need new requests from it), or carry
+    // the rotation into phase 11's play on the edge (ipsec-leaf, ipsec-ca),
+    // which the hand-off's command does not: not built. Refused before it acts.
+    if s.rotate_leaves || s.rotate_carrier.is_some() || s.rotate_transport.is_some() || s.rotate_ipsec.is_some() {
         let two = cfg
             .peerings
             .iter()
             .find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
             .is_some_and(|p| handoff::two(p.drivers.as_deref()));
         if two {
-            return Err(goat_errors::coded(handoff::NOT_BUILT, format!("rotating a key of a two-driver peering (drivers: two) is not built: its run reaches the edge after phase 11, and a leaf the edge made needs a new request from the edge driver (docs/design/federation-two-drivers.md). Refused before this run acted: nothing ran. Run the rotation with one driver for now: remove drivers: two from {}'s peerings: entry, from a machine that reaches both the edge host and the core host", o.with)).into());
+            return Err(rotation_not_built(o.with));
         }
     }
     // THE PROFILE DIRECTORY, resolved once for this run, so preflight and every
@@ -1260,8 +1278,8 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 exit = EXIT_REFUSED;
                 break;
             }
-            // Phase 11 carries what its play reads from <work>, and is built
-            // for the wireguard play only. Phase 13 carries what the SPIRE
+            // Phase 11 carries what its transport play reads from <work>, and is
+            // built for each transport's one play. Phase 13 carries what the SPIRE
             // play's edge half reads, and is built for that one play.
             let mut carry = Vec::new();
             if ph.n == 13 {

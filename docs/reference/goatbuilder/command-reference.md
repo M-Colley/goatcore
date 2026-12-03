@@ -682,6 +682,7 @@ A two-driver peering's import of an edge result, as a hand-off object names it: 
 | `--sha256 <SHA256>` | The confirm code the edge driver printed (the result's sha256, or its first digits) |  |
 | `--work <WORK>` | The working directory (default `$FED_WORK`, else /var/lib/goat-federation/<peering>) |  |
 | `--edge-group <EDGE_GROUP>` | Phase 3: the edge's inventory group whose host the edge half must have been measured on (default <peering>_edge) |  |
+| `--ipsec-ca <IPSEC_CA>` | Phase 11 over ipsec-fips: our per-peering IPsec CA certificate (PEM), to check it issued the leaf the edge's result carries. Without it the import says the leaf's chain was not checked |  |
 
 ## `goatbuilder pins`
 

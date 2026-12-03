@@ -39,8 +39,11 @@
 //! which writes what the interface holds; `import` checks it holds exactly
 //! one peer, the key the partner's package offers, and journals phase 11
 //! passed, bound to the result's sha256; the controller goes on with
-//! `--from 12`. A phase 11 over IPsec (`peering-edge.yml`) is refused as not
-//! built (GB-267).
+//! `--from 12`. Over ipsec-fips the stop carries the agreement alone
+//! (`peering-edge.yml` reads the checkout), the edge driver runs
+//! `peering-edge.yml` with `peering_transport_result`, and `import` checks
+//! the result against the agreement's identities and link and the edge
+//! group's declared interface ([`phase_11_ipsec_result`]).
 //!
 //! Built for phase 1: `import` ([`import`]) checks the edge result against
 //! the confirm code the edge driver printed, places it under
@@ -326,12 +329,23 @@ pub fn edge_run(
         }
         pairs.push((file.to_string(), want));
     }
-    // Phase 11's and 13's plays load every file in the folder of their edge
-    // group's rendered values (fed_edge_group is this run's edge group), so that
-    // folder holds exactly what was carried, both ways: every carried file there
-    // is in it, it holds nothing else (no other file, folder, link or dot-file),
-    // and no carried group_vars file is for another group.
-    if matches!(from, 11 | 13) {
+    // Phase 11 over ipsec-fips: peering-edge.yml reads nothing from <work>, and
+    // the edge driver's plan reads the carried agreement to choose it, so the
+    // agreement is the whole carried set.
+    let ipsec = from == 11
+        && pairs.iter().any(|(f, _)| f == "agreement.json")
+        && std::fs::read(work.join("agreement.json")).ok().and_then(|b| agreement_transport(&b)).as_deref() == Some(IPSEC);
+    if ipsec {
+        if let Some((f, _)) = pairs.iter().find(|(f, _)| f != "agreement.json") {
+            return Err(not_the_controllers(format!("--expect {f}: phase 11 over ipsec-fips (peering-edge.yml) reads nothing from <work>, and its hand-off carries agreement.json alone: run the hand-off's command as printed")));
+        }
+    }
+    // Phase 11's wireguard play and phase 13's play load every file in the folder
+    // of their edge group's rendered values (fed_edge_group is this run's edge
+    // group), so that folder holds exactly what was carried, both ways: every
+    // carried file there is in it, it holds nothing else (no other file, folder,
+    // link or dot-file), and no carried group_vars file is for another group.
+    if (from == 11 && !ipsec) || from == 13 {
         let folder = phase_11_folder(edge_group);
         let carried: std::collections::BTreeSet<&str> = pairs.iter().map(|(f, _)| f.as_str()).collect();
         if let Some((f, _)) = pairs.iter().find(|(f, _)| f.starts_with("applied/ops/ansible/group_vars/") && Path::new(f).parent() != Some(Path::new(&folder))) {
@@ -454,6 +468,11 @@ pub struct ImportArgs {
     /// been measured on (default <peering>_edge).
     #[arg(long, value_name = "GROUP")]
     pub edge_group: Option<String>,
+    /// Phase 11 over ipsec-fips: our per-peering IPsec CA certificate (PEM), to
+    /// check it issued the leaf the edge's result carries. Without it the import
+    /// says the leaf's chain was not checked
+    #[arg(long, value_name = "FILE")]
+    pub ipsec_ca: Option<std::path::PathBuf>,
 }
 
 /// The edge result cannot be imported (gate row B10).
@@ -612,30 +631,16 @@ fn unwritten_json(path: &Path, err: serde_json::Error) -> anyhow::Error {
 
 /// What phase 11's import holds a result to, read on the controller: its
 /// checkout's commit (the hand-off's), the digest of what the hand-off
-/// carries now, and the two link addresses the rendered transport names.
+/// carries now, our and the partner's link addresses, and the interface the
+/// edge group declares; for ipsec-fips also the two peering identities the
+/// agreement names, ours and the partner's (`ipsec`).
 pub struct Phase11Expect {
     pub commit: String,
     pub carried: String,
     pub local: String,
     pub remote: String,
     pub interface: String,
-}
-
-/// The WireGuard interface the edge group declares: `peering_wg_interface` in
-/// its group_vars in the checkout (the edge ran at the stop's commit), else
-/// the goat-peering-wg role's default. A value set twice differently, a
-/// templated value, or none at all is refused.
-pub(crate) fn declared_interface(repo: &Path, edge_group: &str) -> Result<String, String> {
-    let ansible = repo.join("ops/ansible");
-    let value = match declared(repo, edge_group, "peering_wg_interface")? {
-        Some(i) => i,
-        None => yaml_value(&ansible.join("roles/goat-peering-wg/defaults/main.yml"), "peering_wg_interface")?
-            .ok_or("the edge group declares no peering_wg_interface and the role has no default")?,
-    };
-    if value.contains("{{") {
-        return Err(format!("the edge group's peering_wg_interface is the template {value}, which the import cannot resolve"));
-    }
-    Ok(value)
+    pub ipsec: Option<(String, String)>,
 }
 
 /// `key` in the YAML mapping at `p`, as text (a string, number or boolean), or none
@@ -673,6 +678,79 @@ fn declared(repo: &Path, edge_group: &str, key: &str) -> Result<Option<String>, 
     Ok(found.map(|(_, i)| i))
 }
 
+/// The value of `key` the edge group declares ([`declared`]), else `role`'s
+/// default; none when neither sets it.
+fn declared_or_default(repo: &Path, edge_group: &str, key: &str, role: &str) -> Result<Option<String>, String> {
+    match declared(repo, edge_group, key)? {
+        Some(v) => Ok(Some(v)),
+        None => yaml_value(&repo.join(format!("ops/ansible/roles/{role}/defaults/main.yml")), key),
+    }
+}
+
+/// The WireGuard interface the edge group declares: `peering_wg_interface`,
+/// else the goat-peering-wg role's default. A templated value, or none at
+/// all, is refused.
+pub(crate) fn declared_interface(repo: &Path, edge_group: &str) -> Result<String, String> {
+    let value = declared_or_default(repo, edge_group, "peering_wg_interface", "goat-peering-wg")?
+        .ok_or("the edge group declares no peering_wg_interface and the role has no default")?;
+    if value.contains("{{") {
+        return Err(format!("the edge group's peering_wg_interface is the template {value}, which the import cannot resolve"));
+    }
+    Ok(value)
+}
+
+/// The IPsec link interface the edge group declares: `peering_edge_link_ifname`,
+/// else the goat-peering-edge role's default, `ipsec-<peering_edge_name>`,
+/// with the declared `peering_edge_name`. Any other templated value, or a
+/// name the role would refuse, is refused.
+fn declared_ipsec_interface(repo: &Path, edge_group: &str) -> Result<String, String> {
+    const DEFAULT: &str = "ipsec-{{ peering_edge_name }}";
+    let value = declared_or_default(repo, edge_group, "peering_edge_link_ifname", "goat-peering-edge")?
+        .ok_or("the edge group declares no peering_edge_link_ifname and the role has no default")?;
+    if value.trim() == DEFAULT {
+        let name = declared_or_default(repo, edge_group, "peering_edge_name", "goat-peering-edge")?.unwrap_or_default();
+        if name.is_empty() || name.len() > 11 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+            return Err(format!("the edge group's peering_edge_name is {name:?}, which is not a peering name (a-z, 0-9 and -, at most 11)"));
+        }
+        return Ok(format!("ipsec-{name}"));
+    }
+    if value.contains("{{") {
+        return Err(format!("the edge group's peering_edge_link_ifname is the template {value}, which the import cannot resolve"));
+    }
+    Ok(value)
+}
+
+/// The two peering identities and link addresses an ipsec-fips agreement
+/// names for us, the party that is not the partner whose package is at
+/// `partner`: (our identity, theirs, our link address, theirs). The
+/// agreement names exactly two parties, one of them the partner, each with
+/// its `peering_cn`.
+fn ipsec_identities(agreement: &[u8], partner: &Path) -> Result<(String, String, String, String), String> {
+    let ag: serde_json::Value = serde_json::from_slice(agreement).map_err(|e| format!("the agreement is not JSON ({e})"))?;
+    let text = std::fs::read(partner).map_err(|e| format!("the partner's package {} cannot be read ({e})", partner.display()))?;
+    let pkg: serde_json::Value = serde_json::from_slice(&text).map_err(|e| format!("the partner's package {} is not JSON ({e})", partner.display()))?;
+    let them = pkg["sovereign_id"].as_str().ok_or_else(|| format!("the partner's package {} names no sovereign_id", partner.display()))?;
+    let parties = ag["parties"].as_array().cloned().unwrap_or_default();
+    if parties.len() != 2 {
+        return Err(format!("the agreement names {} parties, and a peering has two", parties.len()));
+    }
+    let Some(theirs) = parties.iter().position(|p| p["sovereign_id"] == them) else {
+        return Err(format!("the agreement does not name {them}, the partner whose package is at {}", partner.display()));
+    };
+    let ours = 1 - theirs;
+    let cn = |i: usize| {
+        parties[i]["peering_cn"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(String::from)
+            .ok_or_else(|| format!("the agreement names no peering_cn for {}", parties[i]["sovereign_id"]))
+    };
+    let subnet = ag["transport"]["link_subnet"].as_str().unwrap_or_default();
+    let (first, second, _) = goat_federation::render::link_addresses(subnet).ok_or_else(|| format!("the agreement's link subnet {subnet:?} is not one link"))?;
+    let (local, remote) = if ours == 0 { (first, second) } else { (second, first) };
+    Ok((cn(ours)?, cn(theirs)?, local, remote))
+}
+
 fn phase_11_expect(state: &super::state::State, work: &Path, repo: &Path, edge_group: &str) -> Result<Phase11Expect, String> {
     let rec = state.phases.get(&11).ok_or("no phase 11 is journaled here")?;
     if rec.handoff_commit.is_empty() || rec.handoff_carried.is_empty() {
@@ -683,6 +761,12 @@ fn phase_11_expect(state: &super::state::State, work: &Path, repo: &Path, edge_g
     if carried_digest(&pairs) != rec.handoff_carried {
         return Err("what phase 9 rendered for the edge group, the agreement or the partner's package changed here since phase 11's stop: run --from 11 again for a new hand-off".into());
     }
+    let agreement = std::fs::read(work.join("agreement.json")).map_err(|e| format!("the agreement cannot be read here ({e})"))?;
+    if agreement_transport(&agreement).as_deref() == Some(IPSEC) {
+        let (local_id, remote_id, local, remote) = ipsec_identities(&agreement, &counterparty(work))?;
+        let interface = declared_ipsec_interface(repo, edge_group)?;
+        return Ok(Phase11Expect { commit: rec.handoff_commit.clone(), carried: rec.handoff_carried.clone(), local, remote, interface, ipsec: Some((local_id, remote_id)) });
+    }
     let folder = phase_11_folder(edge_group);
     let files: Vec<(String, String)> = carry
         .iter()
@@ -691,7 +775,7 @@ fn phase_11_expect(state: &super::state::State, work: &Path, repo: &Path, edge_g
         .collect();
     let (local, remote) = rendered_link(&files)?;
     let interface = declared_interface(repo, edge_group)?;
-    Ok(Phase11Expect { commit: rec.handoff_commit.clone(), carried: rec.handoff_carried.clone(), local, remote, interface })
+    Ok(Phase11Expect { commit: rec.handoff_commit.clone(), carried: rec.handoff_carried.clone(), local, remote, interface, ipsec: None })
 }
 
 /// The two link addresses phase 9 rendered (`goat_peering_local_link_ip`,
@@ -727,12 +811,26 @@ pub fn rendered_link(files: &[(String, String)]) -> Result<(String, String), Str
     }
 }
 
-/// Every file phase 11 reads from the controller's `<work>`: each file phase
-/// 9 rendered for the edge group (the play's pre-task reads the whole
-/// folder, tasks/peering-applied-vars.yml), the agreement (the edge driver's
-/// plan reads its transport to choose phase 11's play), and the partner's
-/// package (`fed_counterparty`), carried as `theirs.canonical.json`, the
-/// path the edge driver's play is given. Missing any is GB-344, and no object.
+/// The transport the agreement `bytes` chose (`transport.kind`), if it reads.
+pub fn agreement_transport(bytes: &[u8]) -> Option<String> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v["transport"]["kind"].as_str().map(String::from))
+}
+
+/// The IPsec transport (`peering-edge.yml`).
+pub const IPSEC: &str = "ipsec-fips";
+
+/// Every file phase 11 reads from the controller's `<work>`. Always the
+/// agreement: the edge driver's plan reads its transport to choose phase
+/// 11's play. For wireguard (`peering-wg.yml`), also each file phase 9
+/// rendered for the edge group (the play's pre-task reads the whole folder,
+/// tasks/peering-applied-vars.yml) and the partner's package
+/// (`fed_counterparty`), carried as `theirs.canonical.json`, the path the
+/// edge driver's play is given. For ipsec-fips (`peering-edge.yml`), the
+/// agreement alone: that play reads its values from the checkout, at the
+/// stop's commit, and nothing from `<work>`. Missing any is GB-344, and no
+/// object.
 pub fn phase_11_carry(work: &Path, edge_group: &str, partner: &Path) -> Result<Vec<Carry>, Check> {
     let refuse = |why: String| Check {
         name: "handoff".into(),
@@ -740,8 +838,14 @@ pub fn phase_11_carry(work: &Path, edge_group: &str, partner: &Path) -> Result<V
         detail: format!("{NOTHING_TO_CARRY}: phase 11's play on the edge driver reads {why}, so no hand-off is given; nothing of phase 11 ran"),
         fix: Some("run phase 9 (apply) again on this machine, or put the partner's package back, then run the same command again".into()),
     };
+    let agreement = std::fs::read(work.join("agreement.json"));
+    if let Ok(bytes) = &agreement {
+        if agreement_transport(bytes).as_deref() == Some(IPSEC) {
+            return Ok(vec![Carry { file: "agreement.json".into(), r#in: "work", sha256: hex_sha256(bytes) }]);
+        }
+    }
     let mut out = applied_carry(work, edge_group, refuse)?;
-    let bytes = std::fs::read(work.join("agreement.json")).map_err(|e| refuse(format!("the agreement, to choose phase 11's play, and {} cannot be read ({e})", work.join("agreement.json").display())))?;
+    let bytes = agreement.map_err(|e| refuse(format!("the agreement, to choose phase 11's play, and {} cannot be read ({e})", work.join("agreement.json").display())))?;
     out.push(Carry { file: "agreement.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
     let bytes = std::fs::read(partner).map_err(|e| refuse(format!("the partner's package, and {} cannot be read ({e})", partner.display())))?;
     out.push(Carry { file: "theirs.canonical.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
@@ -1211,46 +1315,50 @@ pub fn phase_13_edge_result(doc: &serde_json::Value, with: &str) -> Result<Optio
     Ok(Some(listen))
 }
 
-/// Phase 11's command on the edge driver: its one `peering-wg.yml` run, with
-/// the result the play writes on the driver, the peering it names, and the
-/// partner's package as carried under the edge driver's `<work>`. None when
-/// phase 11 is not that play: IPsec (`peering-edge.yml`), the refusal of a
-/// transport no play stands up, or a command changed around it.
+/// Phase 11's command on the edge driver: its one transport play run, with
+/// the result the play writes on the driver and the peering it names; for
+/// `peering-wg.yml` also the partner's package as carried under the edge
+/// driver's `<work>` (`peering-edge.yml`, ipsec-fips, reads no package). None
+/// when phase 11 is not one of those plays: the refusal of a transport no
+/// play stands up, or a command changed around it.
 pub fn phase_11_half(cmd: &str, with: &str, edge: Option<(&Path, &Path)>) -> Option<String> {
-    const PLAY: &str = " peering-wg.yml";
-    if !cmd.ends_with(PLAY) || cmd.contains(") && (") {
+    const WG: &str = " peering-wg.yml";
+    const IPSEC_PLAY: &str = " peering-edge.yml";
+    let play = [WG, IPSEC_PLAY].into_iter().find(|p| cmd.ends_with(p))?;
+    if cmd.contains(") && (") {
         return None;
     }
     let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     // One JSON -e: Ansible reads it as data, so a path with a space or a
     // template expression is passed as it is.
     let vars = match edge {
-        Some((result, partner)) => format!(
-            " -e {}",
-            sq(&serde_json::json!({
+        Some((result, partner)) => {
+            let mut v = serde_json::json!({
                 "peering_transport_result": result.display().to_string(),
                 "peering_transport_peering": with,
-                "fed_counterparty": partner.display().to_string(),
-            })
-            .to_string())
-        ),
+            });
+            if play == WG {
+                v["fed_counterparty"] = serde_json::Value::String(partner.display().to_string());
+            }
+            format!(" -e {}", sq(&v.to_string()))
+        }
         None => String::new(),
     };
-    Some(format!("{}{vars}{PLAY}", &cmd[..cmd.len() - PLAY.len()]))
+    Some(format!("{}{vars}{play}", &cmd[..cmd.len() - play.len()]))
 }
 
-/// The refusal of a two-driver phase 11 that is not the WireGuard play.
+/// The refusal of a two-driver phase 11 that is not one transport play.
 pub fn phase_11_not_built(cmd: &str) -> Check {
     let play = cmd.split_whitespace().last().unwrap_or("");
     let runs = if play.ends_with(".yml") {
-        format!("this agreement's phase 11 runs {play} (ipsec-fips runs peering-edge.yml), and its hand-off is not built")
+        format!("this run's phase 11 is {play} with other steps around it, and its hand-off is not built")
     } else {
         "this machine's plan has no play for the agreement's transport (on the edge driver, the agreement is carried as <work>/agreement.json; the plan reads its transport there)".to_string()
     };
     Check {
         name: "handoff".into(),
         ok: false,
-        detail: format!("{NOT_BUILT}: phase 11 of a two-driver peering (drivers: two) is built for the wireguard transport (peering-wg.yml); {runs} (docs/design/federation-two-drivers.md). Nothing of phase 11 ran; the phases of this run before it did (the rows above)"),
+        detail: format!("{NOT_BUILT}: phase 11 of a two-driver peering (drivers: two) is built for its one transport play as the plan writes it, peering-wg.yml for wireguard and peering-edge.yml for ipsec-fips; {runs} (docs/design/federation-two-drivers.md). Nothing of phase 11 ran; the phases of this run before it did (the rows above)"),
         fix: Some(ONE_DRIVER.into()),
     }
 }
@@ -1269,7 +1377,7 @@ fn phase_11_edge_result(doc: &serde_json::Value, with: &str, partner_key: &str, 
         return Err(format!("it holds the {} side's interface, not the edge's", doc["side"]));
     }
     if doc["transport"] != "wireguard" {
-        return Err(format!("it is a {} transport's result, and phase 11's hand-off is built for wireguard", doc["transport"]));
+        return Err(format!("it is a {} transport's result, and the agreement chose wireguard", doc["transport"]));
     }
     let iface = doc["interface"].as_str().unwrap_or_default();
     if iface.is_empty() || iface.len() > 15 || !iface.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
@@ -1304,6 +1412,122 @@ fn phase_11_edge_result(doc: &serde_json::Value, with: &str, partner_key: &str, 
         return Err(format!("it was made from a carried set with digest {}, and what this hand-off carries now has {}: what phase 9 rendered or the partner's package changed since the stop, or it is another hand-off's result", doc["carried"], want.carried));
     }
     Ok(())
+}
+
+/// What an ipsec-fips phase 11 result gave that the import reports: the
+/// partner CA's sha256, which the controller has nothing to hold to (the
+/// partner gave it for this peering, outside their package), and our leaf
+/// certificate (DER), checked against the sha256 the edge read and our
+/// peering identity.
+struct IpsecResult {
+    partner_ca: String,
+    leaf_sha256: String,
+    leaf: Vec<u8>,
+}
+
+/// The one certificate a PEM text holds, as DER: refused when it holds no
+/// PEM block, a block that is not a certificate, or more than one block.
+fn one_certificate(pem: &[u8]) -> Result<Vec<u8>, String> {
+    let blocks = x509_parser::pem::Pem::iter_from_buffer(pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("it is not PEM ({e})"))?;
+    match blocks.as_slice() {
+        [b] if b.label == "CERTIFICATE" => Ok(b.contents.clone()),
+        [b] => Err(format!("it holds a {} block, not a CERTIFICATE", b.label)),
+        [] => Err("it holds no PEM block".into()),
+        _ => Err(format!("it holds {} PEM blocks, not one certificate", blocks.len())),
+    }
+}
+
+/// Whether our IPsec CA (`ca`, a PEM file) issued our leaf (DER): the CA is
+/// a CA, the leaf's issuer is its subject, and its key signed the leaf. Gives
+/// the CA's sha256 (of its DER).
+fn issued_by_our_ipsec_ca(leaf: &[u8], ca: &Path) -> Result<String, String> {
+    use x509_parser::prelude::*;
+    let text = std::fs::read(ca).map_err(|e| format!("--ipsec-ca {} cannot be read ({e})", ca.display()))?;
+    let der = one_certificate(&text).map_err(|why| format!("--ipsec-ca {}: {why}", ca.display()))?;
+    let (_, authority) = X509Certificate::from_der(&der).map_err(|e| format!("--ipsec-ca {}: its certificate does not parse ({e})", ca.display()))?;
+    let (_, cert) = X509Certificate::from_der(leaf).map_err(|e| format!("our leaf certificate does not parse ({e})"))?;
+    if !matches!(authority.basic_constraints(), Ok(Some(bc)) if bc.value.ca) {
+        return Err(format!("--ipsec-ca {} ({}) is not a CA certificate", ca.display(), authority.subject()));
+    }
+    if cert.issuer().as_raw() != authority.subject().as_raw() || cert.verify_signature(Some(authority.public_key())).is_err() {
+        return Err(format!("our leaf (issuer {}) was not issued by our IPsec CA in --ipsec-ca {} ({})", cert.issuer(), ca.display(), authority.subject()));
+    }
+    Ok(hex_sha256(&der))
+}
+
+/// Whether `doc` is phase 11's ipsec-fips edge result for `with`: the link
+/// interface the edge group declares holding our link address with its
+/// service active, the two peering identities the agreement names (`ids`:
+/// ours, the partner's), and our leaf issued to ours: the certificate it
+/// carries is the one whose sha256 the edge read, and its subject is ours.
+fn phase_11_ipsec_result(doc: &serde_json::Value, with: &str, want: &Phase11Expect, ids: &(String, String)) -> Result<IpsecResult, String> {
+    if doc["schema"] != PHASE_11_SCHEMA {
+        return Err(format!("it is not a phase 11 result (schema {}, not {PHASE_11_SCHEMA})", doc["schema"]));
+    }
+    if doc["peering"] != with {
+        return Err(format!("it is peering {}'s result, not {with}'s", doc["peering"]));
+    }
+    if doc["side"] != "edge" {
+        return Err(format!("it holds the {} side's link, not the edge's", doc["side"]));
+    }
+    if doc["transport"] != IPSEC {
+        return Err(format!("it is a {} transport's result, and the agreement chose {IPSEC}", doc["transport"]));
+    }
+    let iface = doc["interface"].as_str().unwrap_or_default();
+    if iface.is_empty() || iface.len() > 15 || !iface.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return Err(format!("its interface {} is not an interface name", doc["interface"]));
+    }
+    if iface != want.interface {
+        return Err(format!("it holds interface {iface}, and the edge group declares {} (peering_edge_link_ifname)", want.interface));
+    }
+    if doc["link_service"]["active"] != true {
+        return Err(format!("the link's service {} is not active", doc["link_service"]["unit"]));
+    }
+    let (ours, theirs) = ids;
+    if doc["local_id"].as_str() != Some(ours.as_str()) {
+        return Err(format!("our peering identity on the edge is {}, and the agreement names {ours}", doc["local_id"]));
+    }
+    if doc["remote_id"].as_str() != Some(theirs.as_str()) {
+        return Err(format!("the partner's peering identity on the edge is {}, and the agreement names {theirs}", doc["remote_id"]));
+    }
+    if doc["leaf"]["subject_cn"].as_str() != Some(ours.as_str()) {
+        return Err(format!("our leaf on the edge is issued to {}, not to our peering identity {ours}", doc["leaf"]["subject_cn"]));
+    }
+    let hex64 = |v: &serde_json::Value| v.as_str().filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))).map(String::from);
+    let Some(leaf_sha256) = hex64(&doc["leaf"]["sha256"]) else {
+        return Err(format!("our leaf's sha256 {} is not 64 lower-case hex digits", doc["leaf"]["sha256"]));
+    };
+    let Some(pem) = doc["leaf"]["pem"].as_str() else {
+        return Err("it carries no certificate for our leaf (leaf.pem): it was written by a peering-edge.yml older than this goatbuilder".into());
+    };
+    let leaf = one_certificate(pem.as_bytes()).map_err(|why| format!("our leaf certificate (leaf.pem): {why}"))?;
+    if hex_sha256(&leaf) != leaf_sha256 {
+        return Err(format!("the leaf certificate it carries has sha256 {}, and the edge read {leaf_sha256} from our leaf", hex_sha256(&leaf)));
+    }
+    {
+        use x509_parser::prelude::*;
+        let (_, cert) = X509Certificate::from_der(&leaf).map_err(|e| format!("our leaf certificate does not parse ({e})"))?;
+        let cns: Vec<&str> = cert.subject().iter_common_name().filter_map(|a| a.as_str().ok()).collect();
+        if cns != [ours.as_str()] {
+            return Err(format!("the leaf certificate it carries is issued to {}, not to our peering identity {ours}", cert.subject()));
+        }
+    }
+    let Some(partner_ca) = hex64(&doc["partner_ca"]["sha256"]) else {
+        return Err(format!("the partner CA's sha256 {} is not 64 lower-case hex digits", doc["partner_ca"]["sha256"]));
+    };
+    let addrs = doc["addresses"].as_array().cloned().unwrap_or_default();
+    if !addrs.iter().any(|a| a.as_str().is_some_and(|a| a.split('/').next() == Some(want.local.as_str()))) {
+        return Err(format!("{iface} holds the addresses {}, and the agreement gives our side {}", doc["addresses"], want.local));
+    }
+    if doc["commit"].as_str() != Some(want.commit.as_str()) {
+        return Err(format!("it was made at commit {}, and this controller's checkout is at {}: it is not this hand-off's result", doc["commit"], want.commit));
+    }
+    if doc["carried"].as_str() != Some(want.carried.as_str()) {
+        return Err(format!("it was made from a carried set with digest {}, and what this hand-off carries now has {}: the agreement changed since the stop, or it is another hand-off's result", doc["carried"], want.carried));
+    }
+    Ok(IpsecResult { partner_ca, leaf_sha256, leaf })
 }
 
 /// The WireGuard key the partner's package offers (`transport_offer.public_key`).
@@ -1957,6 +2181,9 @@ fn place(
     if !waiting {
         return Err(unimportable(format!("import: peering {} is not waiting on the edge driver at phase {}: run goatbuilder federate {} --from {} to reach its hand-off first", a.with, a.phase, a.with, a.phase)));
     }
+    if a.ipsec_ca.is_some() && a.phase != 11 {
+        return Err(unimportable(format!("import: --ipsec-ca is for phase 11 over ipsec-fips, and this is phase {}'s result: run the import without it", a.phase)));
+    }
     // Under the peering's lock, before anything is placed: phase 11 under a
     // deploy holds that plan to phase 10's baseline (GB-188 refuses).
     let mut checked = checked;
@@ -1964,9 +2191,31 @@ fn place(
         let doc: serde_json::Value = serde_json::from_slice(bytes)
             .map_err(|e| unimportable(format!("import: {} is not JSON ({e})", a.result.display())))?;
         let edge_group = a.edge_group.clone().unwrap_or_else(|| format!("{}_edge", a.with));
-        phase_11_expect(&state, work, repo, &edge_group)
-            .and_then(|want| partner_transport_key(&counterparty(work)).and_then(|k| phase_11_edge_result(&doc, &a.with, &k, &want)))
+        let ipsec = phase_11_expect(&state, work, repo, &edge_group)
+            .and_then(|want| match &want.ipsec {
+                Some(ids) => phase_11_ipsec_result(&doc, &a.with, &want, ids).map(Some),
+                None => partner_transport_key(&counterparty(work)).and_then(|k| phase_11_edge_result(&doc, &a.with, &k, &want)).map(|()| None),
+            })
             .map_err(|why| unimportable(format!("import: {} is not phase 11's edge result for {}: {why}", a.result.display(), a.with)))?;
+        if ipsec.is_none() && a.ipsec_ca.is_some() {
+            return Err(unimportable(format!("import: --ipsec-ca is for phase 11 over ipsec-fips, and peering {}'s agreement chose wireguard: run the import without it", a.with)));
+        }
+        if let Some(r) = ipsec {
+            checked.push(Check { name: "our-leaf".into(), ok: true, detail: format!("the leaf certificate the result carries is the one the edge holds (sha256 {}), issued to our peering identity", r.leaf_sha256), fix: None });
+            match &a.ipsec_ca {
+                Some(ca) => {
+                    let ca_sha = issued_by_our_ipsec_ca(&r.leaf, ca)
+                        .map_err(|why| unimportable(format!("import: {} is not phase 11's edge result for {}: {why}", a.result.display(), a.with)))?;
+                    checked.push(Check { name: "our-ipsec-ca".into(), ok: true, detail: format!("our leaf was issued by our IPsec CA in {} (sha256 {ca_sha})", ca.display()), fix: None });
+                }
+                None => checked.push(Check { name: "our-ipsec-ca".into(), ok: true, detail: "not checked: our leaf's chain to our IPsec CA: pass --ipsec-ca <file> with our per-peering IPsec CA certificate to check it".into(), fix: None }),
+            }
+            let fp = r.partner_ca;
+            // Nothing here holds the partner's per-peering IPsec CA (it comes from the
+            // partner outside their package), so the row says it was not checked,
+            // which `-o json` reads as skipped, never as passed.
+            checked.push(Check { name: "partner-ca".into(), ok: true, detail: format!("not checked: the partner CA this edge trusts for the peering was NOT compared with anything here: its sha256 is {fp}; read it against the fingerprint the partner gave for it, which is not in their package"), fix: None });
+        }
         if let Some(row) = phase_11_plan_holds(&state, work, repo, &a.with)? {
             checked.push(row);
         }
