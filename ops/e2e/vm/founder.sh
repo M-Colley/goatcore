@@ -575,6 +575,15 @@ for row in rep.rows:
     print(*row)
 PY
 }
+# lab_disk_unencrypted <group>: the machine's disk, as the goatlite declares its own: no
+# LUKS volume (the lab's cloud image is not encrypted). join-node refuses a machine of a
+# family that encrypts with LUKS at phase 5 unless it declares its entries or its group
+# this exclusion (GB-481). A file of its own in the group's directory; a second run
+# changes nothing.
+lab_disk_unencrypted() {
+  on_laptop "cd ~/goatcore/ops/ansible && mkdir -p group_vars/$1 && printf '%s\n' '# The lab machine'\''s disk: the cloud image is not encrypted (GB-481).' 'luks_volumes_mgmt_host: []' > group_vars/$1/zz-vm-disk.yml" || return 1
+  DECLS+=("group_vars/$1/zz-vm-disk.yml: luks_volumes_mgmt_host: [], the lab machine's disk, as the goatlite declares its own: no LUKS volume (the lab's cloud image is not encrypted; GB-481)")
+}
 # class_acl <SUFFIX> <what the class is>: a class the goatlite's ACL does not carry, added
 # as a person adds one: the group in the goatlite's taxonomy block, and in its rule
 # intents PLATFORM-ADMIN reaching it on tcp 22, one way, which join-node requires before
@@ -1017,6 +1026,7 @@ EOF
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$BGG]\n$BG ansible_host=$BG_ADDR ansible_user=ubuntu\n' > inventory/$NET-breakglass-nodes.ini && sed -i 's/^has_breakglass_node: false\$/has_breakglass_node: true/' group_vars/${NET}_hosts/vars.yml && grep -qx 'has_breakglass_node: true' group_vars/${NET}_hosts/vars.yml && mkdir -p group_vars/$BGG && printf 'site_id: $NET\nplatform_family: small-computer\nbreakglass_oob_interface: oob0\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$BGG/vars.yml" || STOPPED="declaring the break-glass machine"
     DECLS+=("the break-glass machine $BG: the breakglass class at $NET in goatbuilder.yaml, has_breakglass_node: true for $NET in its vars.yml, where the goatlite declares false and where the acceptance values are read, its line in inventory/$NET-breakglass-nodes.ini under [$BGG], and group_vars/$BGG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION, which the host baseline installs only where the machine's group declares it), its out-of-band interface oob0 (QEMU's user network on 198.51.100.0/24 standing in for a bearer with its own way out) and the small-computer family")
     STAND_INS+=("the break-glass machine's out-of-band bearer: QEMU's user network on its second interface, DHCP at route metric 2000; no separate overlay VPN rides it (ADR 1114 section 4's interim bad-day path is not installed in the lab)")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$BGG" || STOPPED="declaring $BGG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "bg-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $BG --class breakglass --address $BG_ADDR --from $n --to $n" || { STOPPED="join-node --class breakglass phase $n"; break; }
     done
@@ -1041,6 +1051,7 @@ EOF
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=ubuntu\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_image: \"$GS_IMAGE\"\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
     DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION), the host-class family and the connector's values")
     STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, which has no public build (ADR 1280 decision 5), so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$NJG" || STOPPED="declaring $NJG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 13 ]; then
         on_laptop "ssh -o BatchMode=yes ubuntu@$NJ_ADDR 'sudo sh -eu'" <<'SPIFFE' || { STOPPED="the SPIFFE stand-in on $NJ"; break; }
@@ -1082,6 +1093,7 @@ simple_bn:
 EOF
     DECLS+=("the simple boundary $SB: the simple-boundary class at $NET in goatbuilder.yaml, its line under [$SBG] in inventory/mgmt-hosts.ini, and group_vars/$SBG with its site (site_id), the NetBird client the run pins ($NB_VERSION), the host-class family and its simple_bn: two notional feeds at encryption stage 0, the profiles file it names (ops/goatbuilder/overlay/simple-bn/profiles.json) and the receiver's address in ${UPN}_SBN_RECEIVER, as the secrets store would export it")
     STAND_INS+=("the simple boundary's partner receiver: a UDP listener on the machine itself at 127.0.0.1:47001 that counts the ASTERIX blocks it gets by category and source port, started before join-node phase 13")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$SBG" || STOPPED="declaring $SBG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 13 ]; then
         on_laptop "ssh -o BatchMode=yes ubuntu@$SB_ADDR 'sudo sh -eu'" <<'RECV' || { STOPPED="the partner receiver stand-in on $SB"; break; }
@@ -1166,6 +1178,7 @@ for row in rep.rows:
 PY
     [ -n "$STOPPED" ] || step vg-pins "goatbuilder -v --offline pins --yes && python3 ~/vg-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^vendor_bridge_picogrid_ecn_release: ops/ansible/group_vars/$VGG/pins.yml" || STOPPED="the pins and the signed intent with $VGG"
     DECLS+=("vendor-bridge-picogrid-ecn listed under the goatnet's opt_in in lite-pins.yaml, the vendor gateway's group $VGG a member of the goatnet $NET there, its pins.yml (vendor_bridge_picogrid_ecn_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$VGG" || STOPPED="declaring $VGG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "vg-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $VG --class vendor-gateway --address $VG_ADDR --from $n --to $n" || { STOPPED="join-node --class vendor-gateway phase $n"; break; }
     done
@@ -1348,6 +1361,7 @@ PY
     [ -n "$STOPPED" ] || sign_intent_script gp-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step gp-pins "goatbuilder -v --offline pins --yes && python3 ~/gp-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^goat_processors_runner_release: ops/ansible/group_vars/$GPG/pins.yml" || STOPPED="the pins and the signed intent with $GPG"
     DECLS+=("the goat-processors machine's group $GPG a member of the goatnet $NET in lite-pins.yaml, its pins.yml (goat_processors_runner_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$GPG" || STOPPED="declaring $GPG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "gp-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $JSITE --node $GP --class goat-processors --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class goat-processors phase $n"; break; }
     done
@@ -1378,6 +1392,7 @@ PY
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && printf '\n[$FBG]\n$FB ansible_host=$FB_ADDR ansible_user=ubuntu\n' >> ops/ansible/inventory/mgmt-hosts.ini && mkdir -p ops/ansible/group_vars/$FBG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > ops/ansible/group_vars/$FBG/vars.yml && mkdir -p $MEMB && printf 'version: 1\nscope: $NET\nconverge: enforce\n' > $MEMB/_scope.yaml && printf 'version: 1\nscope: $NET\ngenerated_from: \"\"\nidentity_hashes: {}\npeople: {}\n' > $MEMB/_baseline.generated.yaml && printf 'version: 1\nentries:\n  - peer: $FB\n    exact: [$UPN-PEERING-EDGE]\n    owner: admin@example.org\n    reason: the federation boundary of $NET, placed in PEERING-EDGE alone (ADR 1219)\n' > $MEMB/substrate.yaml" || STOPPED="declaring the federation boundary"
     DECLS+=("the federation boundary $FB: the federation-boundary class at $NET in goatbuilder.yaml, its line under [$FBG] in inventory/mgmt-hosts.ini, group_vars/$FBG with its site (site_id), the NetBird client the run pins ($NB_VERSION) and the host-class family, and the site's membership declaration $MEMB (converge: enforce; no person baseline; one entry: $FB exact [$UPN-PEERING-EDGE])")
     STAND_INS+=("the membership declaration's converger, which a governed goatnet runs on its management host on a timer (warrant-membership.yml): the laptop runs the same goat warrant apply --mode enforce --max-changes 1 every 15 s while join-node phase 10 runs, in a goat context $NET that names the goatnet's root as its CA (ca-roots.pem), and the stored token under the declared posture; its log is fb-converger.log")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$FBG" || STOPPED="declaring $FBG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 10 ]; then
         on_laptop "cd ~/goatcore && mkdir -p ~/.goat/contexts/$NET && cp ops/enrollment/ca/$NET/root-cert.pem ~/.goat/contexts/$NET/ca-roots.pem && rm -f /tmp/fb-converger.stop && : > /tmp/fb-converger.log && (nohup sh -c 'export PATH=\$HOME/.local/bin:\$PATH; while [ ! -e /tmp/fb-converger.stop ]; do python3 ops/secrets/posture.py exec -- env GOAT_CONTEXT=$NET goat warrant apply --membership --scope $NET --file $MEMB --acl-declaration ops/ansible --mode enforce --max-changes 1 --mgmt-url https://netbird.$zone --state-dir /tmp/fb-warrant-state >> /tmp/fb-converger.log 2>&1; echo \"-- \$(date -u +%H:%M:%SZ) exit \$?\" >> /tmp/fb-converger.log; sleep 15; done' > /dev/null 2>&1 &)" || { STOPPED="starting the membership converger"; break; }
@@ -1422,6 +1437,7 @@ EOF
     [ -n "$STOPPED" ] || sign_intent_script tp-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step tp-pins "goatbuilder -v --offline pins --yes && python3 ~/tp-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^goatrope_release: ops/ansible/group_vars/$TPG/pins.yml" || STOPPED="the pins and the signed intent with $TPG"
     DECLS+=("goatrope, the public pins' opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the tap's group $TPG a member of $NET, its pins.yml (goatrope_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$TPG" || STOPPED="declaring $TPG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "tp-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $TP --class network-tap --address $TP_ADDR --from $n --to $n" || { STOPPED="join-node --class network-tap phase $n"; break; }
     done
@@ -1466,6 +1482,7 @@ EOF
     [ -n "$STOPPED" ] || sign_intent_script bt-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step bt-pins "goatbuilder -v --offline pins --yes && python3 ~/bt-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^first_bite_release: ops/ansible/group_vars/$BTG/pins.yml" || STOPPED="the pins and the signed intent with $BTG"
     DECLS+=("first-bite, the public pins' opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the machine's group $BTG a member of $NET, its pins.yml (first_bite_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$BTG" || STOPPED="declaring $BTG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "bt-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $BT --class first-bite --address $BT_ADDR --from $n --to $n" || { STOPPED="join-node --class first-bite phase $n"; break; }
     done
@@ -1539,6 +1556,7 @@ EOF
     for c in unreachable missing unpinned wrong-signer; do
       [ -n "$STOPPED" ] || step "overlay-refused-$c" "bash /tmp/laptop-overlay.sh refused $c $OV" || STOPPED="the overlay's source refused when $c"
     done
+    [ -n "$STOPPED" ] || lab_disk_unencrypted "$OVG" || STOPPED="declaring $OVG's disk as the lab's, not encrypted"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "overlay-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $JSITE --node $OVL --class example-overlay --address $OBS_ADDR --from $n --to $n" || { STOPPED="join-node --class example-overlay phase $n"; break; }
     done
