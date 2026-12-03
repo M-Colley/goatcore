@@ -254,3 +254,12 @@ spock_mesh_hub_authority_sql:
 # directory and sets the become false.
 spock_mesh_metrics_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 spock_mesh_metrics_become: true
+
+# Where the NetBird role reinstatement step goes (tasks/per-database.yml): the
+# helper in a root-owned libexec directory, its site configuration in
+# /etc/goat, which the helper reads by default. Written with its own become
+# (spock_mesh_reinstatement_become); a fixture that runs without root points
+# both into its run directory and sets the become false.
+spock_mesh_reinstatement_libexec_dir: /usr/local/libexec
+spock_mesh_reinstatement_etc_dir: /etc/goat
+spock_mesh_reinstatement_become: true

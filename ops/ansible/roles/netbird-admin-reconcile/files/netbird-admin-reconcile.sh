@@ -93,7 +93,7 @@ identities_json=$(curl -sS -m 15 "${KRATOS_ADMIN}/admin/identities?per_page=500"
 # promotes nobody rather than guessing.
 entitled_rows=$(
   ROLE_MAP="$ROLE_MAP" python3 -c '
-import json, os, sys
+import json, os, re, sys
 
 RANK = {"user": 1, "auditor": 2, "admin": 3}
 role_map = []
@@ -113,6 +113,11 @@ except Exception:
     sys.exit(0)
 for i in identities:
     if i.get("state") != "active":
+        continue
+    # The id is written into SQL by the shell below, so only a plain id
+    # (Kratos ids are UUIDs) goes on.
+    if not re.fullmatch(r"[A-Za-z0-9._:@-]{1,256}", str(i.get("id", ""))):
+        print("skipped identity id that is not a plain id: %r" % (i.get("id"),), file=sys.stderr)
         continue
     traits = i.get("traits") or {}
     meta = i.get("metadata_public") or {}
@@ -178,6 +183,12 @@ fi
 # --- 2. promote the ones whose netbird user row exists and sits lower -------
 promoted=0
 pending=0
+held=0
+# Rule X6: with the revocation guard installed, a user whose role a cap holds
+# below the entitled role is left unwritten. A write would be lowered anyway,
+# and it would replicate on every tick.
+has_caps=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
+  "SELECT to_regprocedure('public.goat_netbird_role_ceiling(text)') IS NOT NULL;" 2>/dev/null | tr -d '[:space:]')
 for row in "${want[@]}"; do
   sub="${row%%$'\t'*}"
   rest="${row#*$'\t'}"
@@ -200,8 +211,16 @@ for row in "${want[@]}"; do
       log "owner ${email:-$sub} left as owner (never demoted)"
       ;;
     user|auditor)
+      capped=""
+      if [ "$has_caps" = t ]; then
+        capped=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
+          "SELECT NOT goat_netbird_role_le('${target}', c) FROM (SELECT goat_netbird_role_ceiling('${sub}') c) x WHERE c IS NOT NULL;" 2>/dev/null | tr -d '[:space:]')
+      fi
       if [ "$(rank "$current")" -ge "$(rank "$target")" ]; then
         : # already at or above the entitled role
+      elif [ "$capped" = t ]; then
+        held=$((held + 1))
+        log "HELD ${email:-$sub} at ${current} by a revocation cap (entitled to ${target}); only an explicit reinstatement re-grants: goat-reinstate-netbird-role --user ${sub} --actor <you> --reason <why> on a NetBird site host"
       else
         # The WHERE re-states the ladder so a row that changed under us (to
         # owner, say) is never overwritten.
@@ -210,10 +229,21 @@ for row in "${want[@]}"; do
         else
           from_clause="role = 'user'"
         fi
-        if docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -q -c \
-          "UPDATE users SET role = '${target}' WHERE id = '${sub}' AND ${from_clause} AND NOT COALESCE(is_service_user, false);" >/dev/null 2>&1; then
-          promoted=$((promoted + 1))
-          log "PROMOTED ${email:-$sub} ${current} -> ${target}"
+        # RETURNING gives the role actually written: the revocation guard
+        # (rule X6) lowers a role a demotion capped, and the UPDATE still
+        # succeeds, so success alone is not a promotion.
+        if written=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAq -c \
+          "UPDATE users SET role = '${target}' WHERE id = '${sub}' AND ${from_clause} AND NOT COALESCE(is_service_user, false) RETURNING role;" 2>/dev/null); then
+          written=$(printf '%s' "$written" | tr -d '[:space:]')
+          if [ "$written" = "$target" ]; then
+            promoted=$((promoted + 1))
+            log "PROMOTED ${email:-$sub} ${current} -> ${target}"
+          elif [ -z "$written" ]; then
+            log "row for ${email:-$sub} changed under this tick — will retry next tick"
+          else
+            held=$((held + 1))
+            log "HELD ${email:-$sub} at ${written} by a revocation cap (entitled to ${target}); only an explicit reinstatement re-grants: goat-reinstate-netbird-role --user ${sub} --actor <you> --reason <why> on a NetBird site host"
+          fi
         else
           log "ERROR promoting ${email:-$sub} ${current} -> ${target} — will retry next tick"
         fi
@@ -228,7 +258,7 @@ for row in "${want[@]}"; do
   esac
 done
 
-log "reconcile complete: ${promoted} promoted, ${pending} awaiting first login, ${n_admin} entitled to admin, ${n_auditor} entitled to auditor, ${stray} stray"
+log "reconcile complete: ${promoted} promoted, ${held} held by a revocation cap, ${pending} awaiting first login, ${n_admin} entitled to admin, ${n_auditor} entitled to auditor, ${stray} stray"
 
 # --- 3. publish the pending count so "awaiting first login" is not log-only --
 #
@@ -255,6 +285,9 @@ if [ -d "$TEXTFILE_DIR" ]; then
     echo "# HELP netbird_admin_reconcile_promoted_last_run Rows promoted up the user->auditor->admin ladder on the most recent tick."
     echo "# TYPE netbird_admin_reconcile_promoted_last_run gauge"
     echo "netbird_admin_reconcile_promoted_last_run ${promoted}"
+    echo "# HELP netbird_admin_reconcile_held_by_revocation Entitled people a revocation cap holds below their role on the most recent tick. Only an explicit reinstatement (goat-reinstate-netbird-role) clears this."
+    echo "# TYPE netbird_admin_reconcile_held_by_revocation gauge"
+    echo "netbird_admin_reconcile_held_by_revocation ${held}"
     echo "# HELP netbird_admin_reconcile_stray_admins Human netbird admins whose active Kratos identity does not map to admin. This timer never demotes; netbird-role-realign.yml or goat admin platform-admin revoke does."
     echo "# TYPE netbird_admin_reconcile_stray_admins gauge"
     echo "netbird_admin_reconcile_stray_admins ${stray}"

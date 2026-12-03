@@ -1323,9 +1323,10 @@ fn nb_role_action(user: Option<&NbUser>, dir: Direction) -> NbRoleAction {
             Direction::Revoke { .. } => NbRoleAction::Owner,
         };
     }
+    // A revoke never lifts a block: a blocked user stays blocked.
     let (role, blocked) = match dir {
         Direction::Grant => ("admin", false),
-        Direction::Revoke { full } => ("user", full),
+        Direction::Revoke { full } => ("user", full || u.is_blocked),
     };
     if u.role == role && u.is_blocked == blocked {
         NbRoleAction::None
@@ -1820,12 +1821,54 @@ async fn step_nb_role(
             let Some(u) = s.nb_user.as_ref().ok().and_then(|u| u.as_ref()) else {
                 return failed("netbird-role", "user vanished between read and write");
             };
-            let r = env.nb.update_user(&u.id, role, &u.auto_groups, *blocked).await;
-            audit(ctx, actor, dir, "netbird-role", &t.email, &env.name, if r.is_ok() { "ok" } else { "failed" }).await;
-            match r {
-                Ok(()) => done("netbird-role", format!("{} -> {role}{}", u.role, if *blocked { ", blocked" } else { "" })),
-                Err(e) => failed("netbird-role", format!("PUT /api/users: {e}")),
+            if let Err(e) = env.nb.update_user(&u.id, role, &u.auto_groups, *blocked).await {
+                audit(ctx, actor, dir, "netbird-role", &t.email, &env.name, "failed").await;
+                return failed("netbird-role", format!("PUT /api/users: {e}"));
             }
+            // A revocation (ADR 1193, rule X6) holds a user's role down, or keeps the
+            // user blocked, as NetBird writes the row, and the PUT still answers 200,
+            // so the row is read back rather than assumed.
+            let after = env.nb.list_users().await.map(|us| us.into_iter().find(|x| x.id == u.id));
+            let (outcome, result) = match after {
+                Ok(Some(a)) if a.role == *role && a.is_blocked == *blocked => (
+                    "ok",
+                    done("netbird-role", format!("{} -> {role}{}", u.role, if *blocked { ", blocked" } else { "" })),
+                ),
+                Ok(Some(a)) if matches!(dir, Direction::Revoke { .. }) => (
+                    "failed",
+                    failed(
+                        "netbird-role",
+                        format!(
+                            "NetBird reads role {}{} after the revoke wrote {role}{}",
+                            a.role,
+                            if a.is_blocked { ", blocked" } else { "" },
+                            if *blocked { ", blocked" } else { "" }
+                        ),
+                    ),
+                ),
+                Ok(Some(a)) => {
+                    let unblock = if a.is_blocked && !*blocked { " --unblock" } else { "" };
+                    (
+                        "held",
+                        failed(
+                            "netbird-role",
+                            format!(
+                                "NetBird kept role {}{} where {role}{} was written: a revocation holds this user. \
+                                 On a NetBird site host run `goat-reinstate-netbird-role --user {}{unblock} \
+                                 --actor <you> --reason <why>`, then re-run",
+                                a.role,
+                                if a.is_blocked { ", blocked" } else { "" },
+                                if *blocked { ", blocked" } else { "" },
+                                u.id
+                            ),
+                        ),
+                    )
+                }
+                Ok(None) => ("failed", failed("netbird-role", "the NetBird user was not found when its role was read back")),
+                Err(e) => ("failed", failed("netbird-role", format!("could not read the role back after the write: {e}"))),
+            };
+            audit(ctx, actor, dir, "netbird-role", &t.email, &env.name, outcome).await;
+            result
         }
     }
 }
@@ -3529,7 +3572,141 @@ mod tests {
             ),
             NbRoleAction::None
         );
+        // A revoke never lifts a block.
+        assert_eq!(
+            nb_role_action(
+                Some(&user("admin", true)),
+                Direction::Revoke { full: false }
+            ),
+            NbRoleAction::Set {
+                role: "user",
+                blocked: true
+            }
+        );
+        assert_eq!(
+            nb_role_action(Some(&user("user", true)), Direction::Revoke { full: false }),
+            NbRoleAction::None
+        );
         assert_eq!(nb_role_action(None, Direction::Grant), NbRoleAction::NoUser);
+    }
+
+    // A revocation cap (rule X6) lowers a role as NetBird writes it, and the PUT
+    // still answers 200, so the step reads the role back and fails when it was
+    // held down, naming the reinstatement step.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn netbird_role_is_read_back_after_the_write() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (kept, kept_blocked, outcome, needle) in [
+            ("admin", false, "done", ""),
+            ("user", false, "failed", "--user u --actor"),
+            ("admin", true, "failed", "--user u --unblock"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("PUT"))
+                .and(path("/api/users/u"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"id": "u", "role": "admin"})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/api/users"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!([{"id": "u", "role": kept, "is_blocked": kept_blocked}])),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = super::super::Ctx {
+                profile: crate::profile::Profile::resolve(
+                    Some(dir.path().to_str().unwrap()),
+                    Some("fixture"),
+                )
+                .unwrap(),
+                output: crate::output::OutputContext::from_env(crate::output::ColorChoice::Never),
+                narrate: false,
+                narrate_json: false,
+                uuid: false,
+            };
+            let env = Env {
+                name: "fixture".into(),
+                portal: PortalClient::new(server.uri(), "synthetic".into()),
+                nb: NetbirdClient::new(server.uri(), "synthetic".into()),
+                site_prefix: "FIXTURE".into(),
+                repo_root: None,
+                console_base: server.uri(),
+                mesh_governed: false,
+            };
+            let target = Target {
+                email: "person@example.test".into(),
+                env: "fixture".into(),
+                handle: None,
+                org_prefix: None,
+                peers: vec![],
+                no_1password: true,
+                json: true,
+            };
+            let snapshot = Snapshot {
+                ory: Ok(OryState::default()),
+                ory_status: OryStatus::default(),
+                handles: vec![],
+                github: None,
+                nb_user: Ok(Some(user("user", false))),
+                peers: vec![],
+                groups: vec![],
+                setup_key_status: AccessStatus::default(),
+                fabric_status: AccessStatus::default(),
+                sponsorship_status: AccessStatus::default(),
+                ssh_status: AccessStatus::default(),
+                ssh_rows: vec![],
+                ssh_keys: vec![],
+                ssh_grant_keys: vec![],
+                github_login_source: "none",
+                github_keys_read_ok: false,
+                github_key_count: 0,
+                console_rows_any_status: 0,
+                pubkey_files: 0,
+                github_note: None,
+                op_keys: vec![],
+                onepassword: OnePassword::NotAUser,
+                site_admins_listed: Some(false),
+                read_errors: vec![],
+                mesh_read_errors: vec![],
+            };
+            let plan = Plan::build(&snapshot, Direction::Grant, &env);
+            assert_eq!(
+                plan.nb_role,
+                NbRoleAction::Set {
+                    role: "admin",
+                    blocked: false
+                }
+            );
+            let result = step_nb_role(
+                &ctx,
+                "fixture",
+                &target,
+                &env,
+                Direction::Grant,
+                &snapshot,
+                &plan,
+            )
+            .await;
+            assert_eq!(result.outcome, outcome, "{}", result.detail);
+            if outcome == "failed" {
+                assert!(
+                    result.detail.contains("goat-reinstate-netbird-role") && result.detail.contains(needle),
+                    "{}",
+                    result.detail
+                );
+            }
+        }
     }
 
     #[test]

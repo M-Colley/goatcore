@@ -254,6 +254,14 @@ wire netbird netbird_mgmt "$REPO/ops/postgres/spock/revocation-guard/netbird.sql
 wire kratos  ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/kratos.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/kratos.sql"
 wire hydra   ory_narrow
+# Staged revocation kinds go live at a site while every peer's guard accepts
+# them, as spock-mesh-peering reconciles them after installing the guard.
+for s in a b; do
+  peer=b; [[ "$s" == b ]] && peer=a
+  live=$(q "$s" netbird "SELECT goat_revocation_kinds_reconcile(jsonb_build_array('$(q "$peer" netbird "SELECT goat_revocation_kinds_report();")'::jsonb));")
+  [[ "$live" == "{netbird.user.role,netbird.user.role.admin,netbird.user.role.auditor,netbird.user.role.network_admin}" ]] \
+    || { echo "::error::site $s: staged revocation kinds not live: $live"; exit 1; }
+done
 admin_stores_wire
 ts_wait_replicating "${DBS[@]}"
 echo "  replicating: ${DBS[*]}"

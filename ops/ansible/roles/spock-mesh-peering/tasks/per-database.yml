@@ -168,6 +168,12 @@
       - "ON_ERROR_STOP=1"
       - -q
     stdin: "{{ lookup('ansible.builtin.file', spock_mesh_revocation_guard_sql[spock_db.name]) }}"
+  register: spock_mesh_revocation_guard_install
+  # The install locks the ledger and tables, and may lose a lock wait or a
+  # deadlock to a running NetBird or Spock apply transaction: retried.
+  retries: 3
+  delay: 5
+  until: spock_mesh_revocation_guard_install.rc == 0
   changed_when: true
   when:
     - spock_mesh_revocation_guard | bool
@@ -492,3 +498,99 @@
   when:
     - spock_mesh_revocation_guard | bool
     - spock_db.name in spock_mesh_revocation_guard_sql
+
+# A revocation kind added after the guard's first release is staged: this site
+# records it only while every peer's guard accepts it, since a peer with an
+# older guard refuses the row and Spock discards it for good. Re-checked on
+# every run; the role fails when a peer records a kind this guard does not
+# accept, and when a peer cannot be read. A peer whose guard has no
+# goat_revocation_kinds_report() (older, or its role caps removed) accepts no
+# staged kind and records none. Each report is named by the peer's inventory
+# host, which a refusal names.
+- name: "spock-mesh | [{{ spock_db.name }}] read the revocation kinds each peer's guard accepts and records"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres,
+           "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}",
+           psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT goat_revocation_kinds_report();"]
+  register: spock_mesh_peer_revocation_kinds
+  changed_when: false
+  failed_when: >-
+    spock_mesh_peer_revocation_kinds.rc != 0 and
+    'goat_revocation_kinds_report() does not exist' not in spock_mesh_peer_revocation_kinds.stderr
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] {{ item.inventory_hostname }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] check each peer's report holds only kind names"
+  ansible.builtin.assert:
+    that: item.rc != 0 or (item.stdout | trim) is match('^[][{}":, A-Za-z0-9_.-]+$')
+    fail_msg: "{{ item.item.inventory_hostname }}: goat_revocation_kinds_report() returned an unexpected value"
+    quiet: true
+  loop: "{{ spock_mesh_peer_revocation_kinds.results | default([]) }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] {{ item.item.inventory_hostname }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] reconcile the staged revocation kinds live at this site"
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, postgres, "{{ spock_mesh_postgres_container }}",
+           psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -v, ON_ERROR_STOP=1, -tAXq]
+    stdin: >-
+      SELECT array_to_string(ARRAY(SELECT kind FROM goat_revocation_kinds_live ORDER BY kind), ',');
+      SELECT array_to_string(goat_revocation_kinds_reconcile('[{% for r in spock_mesh_peer_revocation_kinds.results %}{{
+      ((r.stdout | trim | from_json) if r.rc == 0 else {'accepts': [], 'live': []}) | combine({'site': r.item.inventory_hostname}) | to_json
+      }}{{ '' if loop.last else ',' }}{% endfor %}]'::jsonb), ',');
+  register: spock_mesh_live_revocation_kinds
+  changed_when: (spock_mesh_live_revocation_kinds.stdout_lines + ['', ''])[0] != (spock_mesh_live_revocation_kinds.stdout_lines + ['', ''])[1]
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+# A NetBird role cap (rule X6) is lifted only by an explicit reinstatement, on
+# the privileged management-host door, as for Kratos identities
+# (ory-narrow-repset). The grant paths read the role back and name this step.
+# Existence only: another role on the same host may own /etc/goat's mode.
+- name: "spock-mesh | [{{ spock_db.name }}] create privileged reinstatement directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+  loop:
+    - "{{ spock_mesh_reinstatement_libexec_dir }}"
+    - "{{ spock_mesh_reinstatement_etc_dir }}"
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'
+
+- name: "spock-mesh | [{{ spock_db.name }}] install explicit NetBird role reinstatement helper"
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../postgres/spock/revocation-guard/reinstate_netbird_role.py"
+    dest: "{{ spock_mesh_reinstatement_libexec_dir }}/goat-reinstate-netbird-role"
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    mode: '0700'
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'
+
+- name: "spock-mesh | [{{ spock_db.name }}] configure NetBird role reinstatement for this site's PostgreSQL"
+  ansible.builtin.copy:
+    content: "{{ {'postgres_container': spock_mesh_postgres_container, 'database': spock_db.name} | to_json }}"
+    dest: "{{ spock_mesh_reinstatement_etc_dir }}/reinstatement-netbird.json"
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    mode: '0600'
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'

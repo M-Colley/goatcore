@@ -187,12 +187,16 @@ utf8_joiner_hosts
 utf8_gone_hosts
 EOF
 rm -rf "$WORK/group_vars"; cp -r "$HERE/group_vars" "$WORK/group_vars"
-# The mesh roles' expected-subscriptions textfiles go into the run directory:
-# the fixture runs without root, and node-exporter's directory is root's.
+# The mesh roles' expected-subscriptions textfiles, and the NetBird role
+# reinstatement step, go into the run directory: the fixture runs without
+# root, and node-exporter's, libexec and /etc/goat are root's.
 mkdir -p "$WORK/textfile"
 cat >> "$WORK/group_vars/all.yml" <<EOF
 spock_mesh_metrics_dir: $WORK/textfile
 spock_mesh_metrics_become: false
+spock_mesh_reinstatement_libexec_dir: $WORK/libexec
+spock_mesh_reinstatement_etc_dir: $WORK/etc-goat
+spock_mesh_reinstatement_become: false
 ory_spock_metrics_dir: $WORK/textfile
 ory_spock_metrics_become: false
 EOF

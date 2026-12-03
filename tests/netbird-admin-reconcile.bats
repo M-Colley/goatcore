@@ -72,6 +72,22 @@ JSON
   [ "$(role_of id-plain)" = admin ]     # admin-managed metadata promotes
 }
 
+@test "an identity id that is not a plain id never reaches SQL" {
+  cat > "$WORK/identities.json" <<'JSON'
+[
+  {"id": "id-plain' OR '1'='1", "state": "active", "traits": {"email": "odd@example.test"}, "metadata_public": {"groups": ["NETBIRD-ADMIN"]}},
+  {"id": "id-plain", "state": "active", "traits": {"email": "plain@example.test"}, "metadata_public": {"groups": ["NETBIRD-ADMIN"]}}
+]
+JSON
+  export FIXTURE_IDENTITIES="$WORK/identities.json"
+  export NETBIRD_MGMT_ROLE_MAP="NETBIRD-ADMIN=admin"
+  run "${HOST_BASH_UNDER_TEST:-bash}" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped identity id that is not a plain id"* ]]
+  [ "$(role_of id-plain)" = admin ]
+  [ "$(grep -c . "$WORK/updates.txt")" = 1 ]
+}
+
 @test "GHSA-9v3v: a not-yet-backfilled identity's self-editable traits.groups never grants a role" {
   cat > "$WORK/identities.json" <<'JSON'
 [
@@ -95,6 +111,21 @@ JSON
   [ "$(role_of svc-warrant)" = admin ]
   ! grep -q '^id-owner \|^svc-warrant ' "$WORK/updates.txt"
   [[ "$output" != *"STRAY netbird admin"*"svc-warrant"* ]]
+}
+
+@test "a revocation cap holds the role: logged HELD with the reinstate step, never PROMOTED" {
+  export NETBIRD_MGMT_ROLE_MAP="NETBIRD-ADMIN=admin,PLATFORM-ADMIN=auditor,IAM-ADMIN=auditor"
+  printf 'id-nbadmin user\n' > "$WORK/caps.txt"
+  export NB_CAPS="$WORK/caps.txt"
+  run "${HOST_BASH_UNDER_TEST:-bash}" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(role_of id-nbadmin)" = user ]
+  [[ "$output" == *"HELD writer@example.test at user by a revocation cap (entitled to admin)"*"goat-reinstate-netbird-role --user id-nbadmin"* ]]
+  [[ "$output" != *"PROMOTED writer@example.test"* ]]
+  [ "$(metric netbird_admin_reconcile_promoted_last_run)" = 3 ]
+  [ "$(metric netbird_admin_reconcile_held_by_revocation)" = 1 ]
+  # A held row is not written: each write would replicate on every tick.
+  ! grep -q '^id-nbadmin ' "$WORK/updates.txt"
 }
 
 @test "metrics: entitled, auditors, pending, promoted" {

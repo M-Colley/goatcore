@@ -21,6 +21,14 @@
 # spock_ace_lww_lost_rows. It is a count of the log as it stands, so an alert
 # fires on an increase; nothing is kept between runs.
 #
+# For every peer whose netbird database is watched it also reports that
+# peer's NetBird role report (rule X6, goat_netbird_role_report()): users a
+# write holds above a standing role cap, spock_netbird_role_held_above_cap,
+# and accounts without exactly one owner, spock_netbird_accounts_owner_count_wrong.
+# A transfer of ownership that crosses the new owner's demotion at another
+# site leaves an account with no owner, repaired only by a person
+# (goat-reinstate-netbird-role --set-owner).
+#
 # Inputs (from /etc/spock-drift-watch.env, or $SPOCK_DRIFT_ENV_FILE):
 #   SPOCK_DRIFT_SITE        — site label
 #   SPOCK_DRIFT_TEXTFILE    — path to the .prom output file
@@ -83,6 +91,14 @@ emit "# HELP spock_ceiling_refused_rows Platform-admin grants this peer's guard 
 emit "# TYPE spock_ceiling_refused_rows gauge"
 emit "# HELP spock_ceiling_refused_last_commit_seconds Unix epoch of the newest refused grant's commit at the site that sent it, 0 when none is known."
 emit "# TYPE spock_ceiling_refused_last_commit_seconds gauge"
+emit "# HELP spock_netbird_role_caps_installed 1 when this peer's netbird database has the role caps' report (goat_netbird_role_report), 0 when it does not."
+emit "# TYPE spock_netbird_role_caps_installed gauge"
+emit "# HELP spock_netbird_role_report_readable 1 when drift-watch's user can run this peer's goat_netbird_role_report(), 0 when it cannot and no count is made."
+emit "# TYPE spock_netbird_role_report_readable gauge"
+emit "# HELP spock_netbird_role_held_above_cap NetBird users this peer holds above a standing role cap."
+emit "# TYPE spock_netbird_role_held_above_cap gauge"
+emit "# HELP spock_netbird_accounts_owner_count_wrong NetBird accounts at this peer without exactly one owner."
+emit "# TYPE spock_netbird_accounts_owner_count_wrong gauge"
 emit "# HELP spock_ace_lww_lost_rows Rows of a watched table this peer's spock.resolutions shows last-write-wins replaced with different content (insert_exists, update_update). Alert on an increase."
 emit "# TYPE spock_ace_lww_lost_rows gauge"
 emit "# HELP spock_ace_lww_lost_readable 1 when drift-watch's user can read this peer's spock.resolutions (or the database has none), 0 when it cannot and no loss count is made."
@@ -156,6 +172,17 @@ CEILING_ACCESS_SQL="SELECT CASE
 CEILING_STAMP_SQL="SELECT public.goat_ceiling_refused_stamp();"
 CEILING_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
                FROM public.goat_ceiling_refused;"
+# The NetBird role caps' report (rule X6), in one peer's netbird database:
+# "<users held above a cap>|<accounts without exactly one owner>".
+NBROLE_DB=netbird
+NBROLE_ACCESS_SQL="SELECT CASE
+  WHEN to_regprocedure('public.goat_netbird_role_report()') IS NULL THEN 'absent'
+  WHEN NOT has_function_privilege('public.goat_netbird_role_report()', 'EXECUTE')
+    OR NOT has_table_privilege('public.users', 'SELECT')
+    OR NOT has_table_privilege('public.goat_revocations', 'SELECT') THEN 'denied'
+  ELSE 'readable' END;"
+NBROLE_SQL="SELECT count(*) FILTER (WHERE user_id IS NOT NULL) || '|' || count(*) FILTER (WHERE user_id IS NULL)
+              FROM public.goat_netbird_role_report();"
 # Rows last-write-wins replaced with different content, per table, from one
 # peer's spock.resolutions in one database: "<table>|<count>" lines. A
 # resolution whose two versions are equal (both sites wrote the same row) is
@@ -264,6 +291,39 @@ if jq -e --arg db "$CEILING_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" 
     emit "spock_ceiling_refused_readable{${labels}} 1"
     emit "spock_ceiling_refused_rows{${labels}} ${out%%|*}"
     emit "spock_ceiling_refused_last_commit_seconds{${labels}} ${out##*|}"
+  done
+fi
+# Per peer: the NetBird role report, when its netbird database is watched.
+if jq -e --arg db "$NBROLE_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" >/dev/null; then
+  for peer_json in "${PEERS_LIST[@]}"; do
+    peer_name=$(jq -r '.name' <<<"$peer_json")
+    labels="site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${NBROLE_DB}\""
+    access=$(peer_sql "$peer_json" "$NBROLE_DB" "$NBROLE_ACCESS_SQL")
+    if [[ "$access" == "ERR" ]]; then
+      emit "spock_netbird_role_report_readable{${labels}} 0"
+      fail=$((fail + 1))
+      continue
+    fi
+    if [[ "$access" == "absent" ]]; then
+      emit "spock_netbird_role_caps_installed{${labels}} 0"
+      continue
+    fi
+    emit "spock_netbird_role_caps_installed{${labels}} 1"
+    if [[ "$access" == "denied" ]]; then
+      echo "spock-drift-watch: ${peer_name}/${NBROLE_DB}: this user cannot run goat_netbird_role_report(); no count" >&2
+      emit "spock_netbird_role_report_readable{${labels}} 0"
+      continue
+    fi
+    out=$(peer_sql "$peer_json" "$NBROLE_DB" "$NBROLE_SQL")
+    if [[ "$out" == "ERR" ]]; then
+      # The access check passed but the report failed: no count, so say so.
+      emit "spock_netbird_role_report_readable{${labels}} 0"
+      fail=$((fail + 1))
+      continue
+    fi
+    emit "spock_netbird_role_report_readable{${labels}} 1"
+    emit "spock_netbird_role_held_above_cap{${labels}} ${out%%|*}"
+    emit "spock_netbird_accounts_owner_count_wrong{${labels}} ${out##*|}"
   done
 fi
 # Per peer: what last-write-wins replaced on apply, for every watched table.

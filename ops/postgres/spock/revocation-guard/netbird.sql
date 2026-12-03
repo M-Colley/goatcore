@@ -26,6 +26,32 @@
 -- reinstating site had not yet received is not cancelled by it.
 -- An unblock through the NetBird API alone leaves the user blocked.
 --
+-- A role demotion (inventory rule X6, an extension of ADR 1193): a local
+-- change of a user's role to one that holds fewer of NetBird's permissions
+-- is a revocation that caps the user at the new role, of kind
+-- netbird.user.role (capped at user) or netbird.user.role.<role> (auditor,
+-- network_admin, admin). Every later write that carries a role above a
+-- standing cap, a replicated row or a local whole-row save of the role it
+-- read (a login, a stale dashboard page), is written with the greatest role
+-- under every cap. The owner role is ordered like any other: an owner who
+-- hands ownership on is capped at the role they keep, so a stale save at
+-- another site cannot make them owner again. A role NetBird does not define
+-- is ordered under owner only, so a cap holds it down. Undoing a cap is
+-- deliberate, as for a block: goat_reinstate_netbird_role(user, actor)
+-- cancels every cap this site holds for the user, after which a grant
+-- works. A site whose users table has no role column installs without the
+-- triggers, and applies no cap.
+--
+-- Rollout: a kind added after the first release of this file is staged. A
+-- site records a staged kind only while it is live there:
+-- goat_revocation_kinds_reconcile, run by the installer with what every peer
+-- reports, makes a staged kind live when every peer's copy of this file
+-- accepts it, takes it out of live when one does not, and refuses outright
+-- when a peer has a kind live that this copy does not accept. A peer with an
+-- older copy would discard the row for good (its kind check refuses it, and
+-- Spock discards the change). Rolling this file back to a copy without the
+-- role kinds: run revocation-guard/netbird-role-caps-remove.sql first.
+--
 -- Idempotent: safe to re-run. Requires the NetBird tables to exist (NetBird
 -- creates them on first start), so it runs after the management service has
 -- started once, alongside the Spock repset wiring.
@@ -34,6 +60,14 @@
 -- rather than leave a gap between dropping and recreating its triggers.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+-- The ledger first: a Spock apply inserts a ledger row before it updates the
+-- tables, so taking the ledger after them could deadlock with it.
+DO $$
+BEGIN
+  IF to_regclass('public.goat_revocations') IS NOT NULL THEN
+    LOCK TABLE public.goat_revocations IN ACCESS EXCLUSIVE MODE;
+  END IF;
+END $$;
 LOCK TABLE public.setup_keys, public.users, public.peers IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TABLE IF NOT EXISTS public.goat_revocations (
@@ -51,6 +85,85 @@ CREATE TABLE IF NOT EXISTS public.goat_revocations (
     cancels     uuid[]
 );
 CREATE INDEX IF NOT EXISTS goat_revocations_subject ON public.goat_revocations (kind, subject_id, at DESC, id DESC);
+
+-- The kinds this site accepts. The check is replaced in place, so a ledger
+-- installed by an earlier copy of this file accepts the kinds added since
+-- (expand only: every kind listed before is listed still).
+CREATE OR REPLACE FUNCTION goat_revocation_kinds() RETURNS text[]
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT ARRAY['netbird.setup_key',                -- setup_keys.revoked set
+               'netbird.setup_key.deleted',        -- setup_keys row deleted
+               'netbird.user',                     -- users.blocked set
+               'netbird.peer.deleted',             -- peers row deleted
+               'netbird.user.role',                -- users.role capped at user
+               'netbird.user.role.auditor',        -- users.role capped at auditor
+               'netbird.user.role.network_admin',  -- users.role capped at network_admin
+               'netbird.user.role.admin']          -- users.role capped at admin
+$$;
+ALTER TABLE public.goat_revocations DROP CONSTRAINT IF EXISTS goat_revocations_kind_check;
+ALTER TABLE public.goat_revocations ADD CONSTRAINT goat_revocations_kind_check
+  CHECK (kind = ANY (goat_revocation_kinds()));
+
+-- Staged kinds: recorded at this site only once marked live here. Local to
+-- the site, never in a replication set.
+CREATE OR REPLACE FUNCTION goat_netbird_role_kinds() RETURNS text[]
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT ARRAY['netbird.user.role', 'netbird.user.role.auditor', 'netbird.user.role.network_admin',
+               'netbird.user.role.admin']
+$$;
+CREATE OR REPLACE FUNCTION goat_revocation_staged_kinds() RETURNS text[]
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT goat_netbird_role_kinds()
+$$;
+CREATE TABLE IF NOT EXISTS public.goat_revocation_kinds_live (
+    kind  text        PRIMARY KEY,
+    at    timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor text        NOT NULL DEFAULT current_user
+);
+CREATE OR REPLACE FUNCTION goat_revocation_kind_live(p_kind text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT NOT (p_kind = ANY (goat_revocation_staged_kinds()))
+      OR EXISTS (SELECT 1 FROM public.goat_revocation_kinds_live WHERE kind = p_kind)
+$$;
+-- peers: a JSON array with one object per peer, {"site": its name,
+-- "accepts": its goat_revocation_kinds(), "live": its live staged kinds}
+-- ([] each for a peer whose copy predates them, or has had the role caps
+-- removed). Refuses when a peer has a kind live that this
+-- copy does not accept. Otherwise each staged kind is live here exactly when
+-- every peer accepts it. Returns the staged kinds live here.
+CREATE OR REPLACE FUNCTION goat_revocation_kinds_reconcile(peers jsonb) RETURNS text[]
+LANGUAGE plpgsql AS $$
+DECLARE k text; peer text;
+BEGIN
+  IF jsonb_typeof(peers) IS DISTINCT FROM 'array' OR EXISTS (
+       SELECT 1 FROM jsonb_array_elements(peers) e
+        WHERE jsonb_typeof(e) IS DISTINCT FROM 'object'
+           OR jsonb_typeof(e->'accepts') IS DISTINCT FROM 'array'
+           OR jsonb_typeof(e->'live') IS DISTINCT FROM 'array') THEN
+    RAISE EXCEPTION 'peers must be a JSON array of {"accepts": [...], "live": [...]}';
+  END IF;
+  SELECT l, coalesce(e->>'site', 'a peer') INTO k, peer FROM jsonb_array_elements(peers) e, jsonb_array_elements_text(e->'live') l
+   WHERE NOT (l = ANY (goat_revocation_kinds())) LIMIT 1;
+  IF k IS NOT NULL THEN
+    RAISE EXCEPTION '% records revocation kind %, which this guard does not accept: install the newer guard here', peer, k;
+  END IF;
+  FOREACH k IN ARRAY goat_revocation_staged_kinds() LOOP
+    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(peers) e WHERE NOT (e->'accepts' ? k)) THEN
+      INSERT INTO public.goat_revocation_kinds_live (kind) VALUES (k) ON CONFLICT (kind) DO NOTHING;
+    ELSE
+      DELETE FROM public.goat_revocation_kinds_live WHERE kind = k;
+    END IF;
+  END LOOP;
+  RETURN ARRAY(SELECT kind FROM public.goat_revocation_kinds_live ORDER BY kind);
+END $$;
+-- What the installer reads from a peer for goat_revocation_kinds_reconcile.
+CREATE OR REPLACE FUNCTION goat_revocation_kinds_report() RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object('site', nullif(current_setting('cluster_name', true), ''),
+                            'accepts', to_jsonb(goat_revocation_kinds()),
+                            'live', coalesce((SELECT jsonb_agg(kind ORDER BY kind) FROM public.goat_revocation_kinds_live), '[]'::jsonb))
+$$;
+DROP FUNCTION IF EXISTS goat_revocation_kind_enable(jsonb);
 
 -- A reinstate row names the revoke events it cancels. Kept on the reinstate
 -- row itself, not in a side table: one insert carries the whole decision, so
@@ -121,6 +234,128 @@ LANGUAGE sql IMMUTABLE AS $$
   SELECT md5('goat-revocation-baseline:' || p_kind || ':' || p_subject)::uuid
 $$;
 
+-- NetBird's roles ordered by the permissions each holds
+-- (management/server/permissions/roles): owner holds all; admin all but
+-- account changes, so every other defined role's; auditor reads everything;
+-- network_admin manages networks, groups and DNS; user and billing_admin
+-- hold none. A role NetBird does not define is under owner only. a <= b when
+-- b holds every permission a holds.
+CREATE OR REPLACE FUNCTION goat_netbird_role_le(a text, b text) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT a = b OR a IN ('user', 'billing_admin') OR b = 'owner'
+      OR (b = 'admin' AND a IN ('auditor', 'network_admin'))
+$$;
+-- The greatest role at or under both.
+CREATE OR REPLACE FUNCTION goat_netbird_role_meet(a text, b text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN goat_netbird_role_le(a, b) THEN a WHEN goat_netbird_role_le(b, a) THEN b ELSE 'user' END
+$$;
+-- The role a role kind caps at, and the kind that caps at a role.
+CREATE OR REPLACE FUNCTION goat_netbird_role_cap(p_kind text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE p_kind WHEN 'netbird.user.role.auditor' THEN 'auditor'
+                     WHEN 'netbird.user.role.network_admin' THEN 'network_admin'
+                     WHEN 'netbird.user.role.admin' THEN 'admin'
+                     ELSE 'user' END
+$$;
+CREATE OR REPLACE FUNCTION goat_netbird_role_kind(p_role text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE p_role WHEN 'auditor' THEN 'netbird.user.role.auditor'
+                     WHEN 'network_admin' THEN 'netbird.user.role.network_admin'
+                     WHEN 'admin' THEN 'netbird.user.role.admin'
+                     ELSE 'netbird.user.role' END
+$$;
+
+-- The explicit re-grant: cancels every role cap this site holds for the
+-- user. Returns the number of kinds reinstated.
+CREATE OR REPLACE FUNCTION goat_reinstate_netbird_role(p_user text, p_actor text) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE k text; n integer := 0;
+BEGIN
+  FOREACH k IN ARRAY goat_netbird_role_kinds() LOOP
+    IF goat_revoked(k, p_user) THEN
+      PERFORM goat_reinstate(k, p_user, p_actor);
+      n := n + 1;
+    END IF;
+  END LOOP;
+  RETURN n;
+END $$;
+
+-- The greatest role every standing cap on the user allows, or NULL when no
+-- cap stands. netbird-admin-reconcile reads it to leave a held row unwritten.
+CREATE OR REPLACE FUNCTION goat_netbird_role_ceiling(p_user text) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE k text; c text;
+BEGIN
+  FOREACH k IN ARRAY goat_netbird_role_kinds() LOOP
+    IF goat_revoked(k, p_user) THEN
+      c := CASE WHEN c IS NULL THEN goat_netbird_role_cap(k) ELSE goat_netbird_role_meet(c, goat_netbird_role_cap(k)) END;
+    END IF;
+  END LOOP;
+  RETURN c;
+END $$;
+
+-- Role caps act where users has the role and account_id columns NetBird
+-- gives it.
+CREATE OR REPLACE FUNCTION goat_netbird_users_have_roles() RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT count(*) = 2 FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attname IN ('role', 'account_id') AND NOT attisdropped
+$$;
+-- A cap lowers an owner like any other role, so a demotion always holds. A
+-- transfer of ownership to a user at one site that crosses that user's
+-- demotion at another leaves the account with no owner at every site.
+-- goat_netbird_role_report() lists every account without exactly one owner
+-- (spock-drift-watch publishes it per peer, with an alert) and every user
+-- held above a standing cap. NetBird refuses a transfer while an account has
+-- no owner, so the repair is goat_netbird_set_owner, run at one site by the
+-- privileged step goat-reinstate-netbird-role --set-owner: a person's
+-- decision, since it cancels the user's caps.
+CREATE OR REPLACE FUNCTION goat_netbird_set_owner(p_user text, p_actor text) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE u jsonb; acct text; n integer;
+BEGIN
+  IF NOT goat_netbird_users_have_roles() THEN
+    RAISE EXCEPTION 'users has no role and account_id columns here';
+  END IF;
+  SELECT to_jsonb(x) INTO u FROM public.users x WHERE x.id = p_user FOR UPDATE;
+  acct := u->>'account_id';
+  IF acct IS NULL THEN
+    RAISE EXCEPTION 'no NetBird user % here', p_user;
+  END IF;
+  -- NetBird never makes a service user owner, and a blocked owner cannot act.
+  IF coalesce((u->>'is_service_user')::boolean, false) THEN
+    RAISE EXCEPTION 'NetBird user % is a service user and cannot own the account', p_user;
+  END IF;
+  IF coalesce((u->>'blocked')::boolean, false) OR goat_revoked('netbird.user', p_user) THEN
+    RAISE EXCEPTION 'NetBird user % is blocked; an owner must be able to act', p_user;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('goat_netbird_set_owner'), hashtext(acct));
+  IF EXISTS (SELECT 1 FROM public.users o WHERE o.account_id = acct AND o.role = 'owner') THEN
+    RAISE EXCEPTION 'account % has an owner; NetBird moves ownership by a transfer', acct;
+  END IF;
+  n := goat_reinstate_netbird_role(p_user, p_actor);
+  EXECUTE 'UPDATE public.users SET role = ''owner'' WHERE id = $1' USING p_user;
+  RETURN n;
+END $$;
+
+CREATE OR REPLACE FUNCTION goat_netbird_role_report() RETURNS TABLE (account_id text, user_id text, finding text)
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF NOT goat_netbird_users_have_roles() THEN RETURN; END IF;
+  RETURN QUERY EXECUTE $q$
+    SELECT u.account_id, u.id, 'held above its role cap (' || u.role || ')'
+      FROM public.users u
+     WHERE EXISTS (SELECT 1 FROM unnest(goat_netbird_role_kinds()) k
+                    WHERE goat_revoked(k, u.id) AND NOT goat_netbird_role_le(u.role, goat_netbird_role_cap(k)))
+    UNION ALL
+    SELECT a.account_id, NULL, a.owners || ' owners'
+      FROM (SELECT u.account_id, count(*) FILTER (WHERE u.role = 'owner') AS owners
+              FROM public.users u GROUP BY u.account_id) a
+     WHERE a.owners <> 1
+     ORDER BY 1, 2$q$;
+END $$;
+
 -- Apply one revocation to this site's copy. Returns rows changed.
 CREATE OR REPLACE FUNCTION goat_revocation_apply(p_kind text, p_subject text) RETURNS integer
 LANGUAGE plpgsql AS $$
@@ -143,6 +378,20 @@ BEGIN
     WHEN 'netbird.peer.deleted' THEN
       DELETE FROM public.peers WHERE id = p_subject;
       GET DIAGNOSTICS n = ROW_COUNT;
+    WHEN 'netbird.user.role', 'netbird.user.role.auditor', 'netbird.user.role.network_admin',
+         'netbird.user.role.admin' THEN
+      IF goat_netbird_users_have_roles() THEN
+        -- Correcting the row to the cap is not a new decision: capture skips it.
+        PERFORM set_config('goat.revocation_applying', 'on', true);
+        EXECUTE 'UPDATE public.users u SET role = goat_netbird_role_meet(u.role, $2)
+                  WHERE u.id = $1 AND NOT goat_netbird_role_le(u.role, $2)'
+          USING p_subject, goat_netbird_role_cap(p_kind);
+        GET DIAGNOSTICS n = ROW_COUNT;
+        PERFORM set_config('goat.revocation_applying', 'off', true);
+      END IF;
+    ELSE
+      -- A kind this copy accepts but does not act on.
+      n := 0;
   END CASE;
   RETURN n;
 END $$;
@@ -249,6 +498,77 @@ DROP TRIGGER IF EXISTS goat_guard ON public.peers;
 CREATE TRIGGER goat_guard BEFORE INSERT OR UPDATE ON public.peers
   FOR EACH ROW EXECUTE FUNCTION goat_guard_peers();
 ALTER TABLE public.peers ENABLE ALWAYS TRIGGER goat_guard;
+
+-- Role caps, where users has a role and an account_id column. Two triggers on
+-- users, and no trigger re-grants: only goat_reinstate_netbird_role does.
+--   goat_guard_role    BEFORE, ALWAYS: a user's row is written with the
+--                      greatest role under every standing cap, an owner's
+--                      included. A local update making a capped
+--                      user owner is refused: NetBird saves a transfer in
+--                      one transaction, so it fails whole (a login's
+--                      whole-row save racing that transfer fails too). A
+--                      role change it lowers is noted, with the role asked
+--                      for, for capture.
+--   goat_capture_role  AFTER, origin-only: a local change of the role to one
+--                      not holding every permission of the old role appends
+--                      a revoke capping the user at the role the writer
+--                      asked for, once that kind is live here. Not for the
+--                      re-apply's correction.
+DO $$
+BEGIN
+  IF NOT goat_netbird_users_have_roles() THEN
+    RETURN;
+  END IF;
+  CREATE OR REPLACE FUNCTION goat_guard_users_role() RETURNS trigger
+  LANGUAGE plpgsql AS $f$
+  DECLARE k text; asked text := NEW.role; capped text := NEW.role;
+  BEGIN
+    FOREACH k IN ARRAY goat_netbird_role_kinds() LOOP
+      IF goat_revoked(k, NEW.id) THEN
+        capped := goat_netbird_role_meet(capped, goat_netbird_role_cap(k));
+      END IF;
+    END LOOP;
+    IF capped IS NOT DISTINCT FROM asked THEN RETURN NEW; END IF;
+    IF TG_OP = 'UPDATE' AND asked = 'owner' AND OLD.role IS DISTINCT FROM 'owner'
+       AND current_setting('session_replication_role') <> 'replica' THEN
+      RAISE EXCEPTION 'NetBird user % holds a revocation cap on its role; reinstate it (goat-reinstate-netbird-role, or goat_netbird_set_owner for an account with no owner) before making it owner', NEW.id;
+    END IF;
+    NEW.role := capped;
+    IF TG_OP = 'UPDATE' AND asked IS DISTINCT FROM OLD.role
+       AND current_setting('session_replication_role') <> 'replica' THEN
+      PERFORM set_config('goat.role_asked',
+                         (coalesce(nullif(current_setting('goat.role_asked', true), ''), '{}')::jsonb
+                          || jsonb_build_object(NEW.id, asked))::text, true);
+    END IF;
+    RETURN NEW;
+  END $f$;
+  DROP TRIGGER IF EXISTS goat_guard_role ON public.users;
+  CREATE TRIGGER goat_guard_role BEFORE INSERT OR UPDATE ON public.users
+    FOR EACH ROW EXECUTE FUNCTION goat_guard_users_role();
+  ALTER TABLE public.users ENABLE ALWAYS TRIGGER goat_guard_role;
+
+  CREATE OR REPLACE FUNCTION goat_capture_users_role() RETURNS trigger
+  LANGUAGE plpgsql AS $f$
+  DECLARE noted jsonb := coalesce(nullif(current_setting('goat.role_asked', true), ''), '{}')::jsonb;
+          decided text := coalesce(noted->>NEW.id, NEW.role);
+          k text := goat_netbird_role_kind(decided);
+  BEGIN
+    IF noted ? NEW.id THEN
+      PERFORM set_config('goat.role_asked', (noted - NEW.id)::text, true);
+    END IF;
+    IF current_setting('goat.revocation_applying', true) IS DISTINCT FROM 'on'
+       AND NOT goat_netbird_role_le(OLD.role, decided)
+       AND goat_revocation_kind_live(k) AND NOT goat_revoked(k, NEW.id) THEN
+      PERFORM goat_revoke(k, NEW.id, 'netbird');
+    END IF;
+    RETURN NULL;
+  END $f$;
+  DROP TRIGGER IF EXISTS goat_capture_role ON public.users;
+  CREATE TRIGGER goat_capture_role AFTER UPDATE OF role ON public.users
+    FOR EACH ROW EXECUTE FUNCTION goat_capture_users_role();
+END $$;
+-- An earlier copy of this file exempted an account's only owner from caps.
+DROP FUNCTION IF EXISTS goat_netbird_sole_owner(text, text, text);
 
 -- Existing revoked rows predate capture triggers. Each baseline event's id is
 -- goat_revocation_baseline_id(kind, subject), so the same historical fact

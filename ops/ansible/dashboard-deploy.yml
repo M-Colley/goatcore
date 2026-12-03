@@ -288,16 +288,26 @@
           - -d
           - netbird
           - -c
+          # The revocation guard (rule X6) lowers a write to a capped user and
+          # the UPDATE still succeeds, so the role written is read back: a held
+          # promotion fails the task instead of reporting a change.
           - >-
+            DO $$ DECLARE written text; BEGIN
             UPDATE users SET role = 'admin'
             WHERE id = (
               SELECT id FROM users
               WHERE NOT COALESCE(is_service_user, false)
               ORDER BY created_at ASC LIMIT 1
             )
-            AND role = 'user';
+            AND role = 'user'
+            RETURNING role INTO written;
+            IF written IS DISTINCT FROM 'admin' AND written IS NOT NULL THEN
+              RAISE EXCEPTION 'first-admin: the earliest NetBird user is held at % by a revocation cap; reinstate it with goat-reinstate-netbird-role on a NetBird site host', written;
+            END IF;
+            IF written = 'admin' THEN RAISE NOTICE 'first-admin: promoted'; END IF;
+            END $$;
       register: first_admin_promote
-      changed_when: "'UPDATE 1' in first_admin_promote.stdout"
+      changed_when: "'first-admin: promoted' in first_admin_promote.stderr"
       when:
         - site_admins | default([]) | length > 0
         - netbird_user_count is defined

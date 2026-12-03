@@ -3,7 +3,10 @@
 
 State lives in $NB_USERS, one row per line: `<id> <role> <is_service 0|1>`.
 Every UPDATE that changes a row is appended to $NB_UPDATES as `<id> <old> <new>`.
-Understands exactly the three statements netbird-admin-reconcile.sh issues.
+Understands exactly the statements netbird-admin-reconcile.sh issues.
+$NB_CAPS, when set, stands in for the revocation guard's role caps (rule X6):
+one line `<id> <role>`; an UPDATE writes no role above the cap, and
+`RETURNING role` prints the role written.
 """
 import os, re, sys
 
@@ -19,6 +22,22 @@ if m:
             print(rid)
     sys.exit(0)
 
+rank = {"user": 0, "auditor": 1, "admin": 2}
+caps = {}
+if os.environ.get("NB_CAPS"):
+    with open(os.environ["NB_CAPS"]) as caps_file:
+        caps = dict(l.split() for l in caps_file if l.strip())
+
+if "to_regprocedure('public.goat_netbird_role_ceiling(text)')" in sql:
+    print("t" if os.environ.get("NB_CAPS") else "f")
+    sys.exit(0)
+
+m = re.search(r"SELECT NOT goat_netbird_role_le\('(\w+)', c\) FROM \(SELECT goat_netbird_role_ceiling\('([^']+)'\) c\)", sql)
+if m:
+    if m.group(2) in caps:
+        print("t" if rank[m.group(1)] > rank[caps[m.group(2)]] else "f")
+    sys.exit(0)
+
 m = re.search(r"SELECT role FROM users WHERE id = '([^']+)'", sql)
 if m:
     for rid, role, svc in rows:
@@ -30,12 +49,16 @@ m = re.search(r"UPDATE users SET role = '(\w+)' WHERE id = '([^']+)' AND role (?
 if m:
     new, rid = m.group(1), m.group(2)
     allowed = {m.group(3)} if m.group(3) else {x.strip(" '") for x in m.group(4).split(",")}
+    if rid in caps and rank[new] > rank[caps[rid]]:
+        new = caps[rid]
     out = []
     for r in rows:
         if r[0] == rid and r[1] in allowed and r[2] == "0":
             with open(os.environ["NB_UPDATES"], "a") as f:
                 f.write(f"{rid} {r[1]} {new}\n")
             r = [rid, new, r[2]]
+            if "RETURNING role" in sql:
+                print(new)
         out.append(r)
     with open(path, "w") as f:
         f.writelines(" ".join(r) + "\n" for r in out)
