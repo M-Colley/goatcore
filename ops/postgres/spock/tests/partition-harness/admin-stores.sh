@@ -182,6 +182,16 @@ reg_claim() { # reg_claim <site> <system handle>  -> the claimed slot's anchor, 
   echo "${out:-refused: slot pool exhausted}"
 }
 
+reg_render() { # reg_render <site> <dir>   the portal's renderACL at that site, into <dir>/config.json5
+  # The router config starts as portal-schema/router-base.json5; acl.Render adds
+  # each approved org of that site's registry that the config does not hold yet.
+  mkdir -p "$2/rocksdb"
+  [[ -f "$2/config.json5" ]] || cp "$HERE/portal-schema/router-base.json5" "$2/config.json5"
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+    -v "$2:/router" --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+    render "host=$PFX-$1 user=postgres password=$PW dbname=portal_registry sslmode=disable" /router/config.json5 /router/rocksdb
+}
+
 con() { # con <site> <METHOD> <path> [json]   the console's machine API, with the runner's token
   local port="CONSOLE_PORT_$1"
   curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \

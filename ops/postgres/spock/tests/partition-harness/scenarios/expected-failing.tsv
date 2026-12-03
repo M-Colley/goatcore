@@ -30,3 +30,4 @@ portal-x3-quota-both-sides	inventory rule X3 not built for the portal: the machi
 portal-x3-remove-last-admins-both-sides	inventory rule X3 not built for the portal: the last govern admin is not a query in a value_collisions view
 portal-x5-revoke-at-a-mint-at-b	inventory rule X5 not built: no ledger kind netbird.subject
 portal-x9-runtime-write-vs-rekey	inventory rule X9 not built for the portal: no portal_local table for runtime writes
+portal-c5-acl-render-after-heal	inventory P42 not built for a cut: the portal renders the router config only on an org approval at that site, not after heal
