@@ -37,6 +37,9 @@
       ansible.builtin.include_role:
         name: goat-peering-wg
         tasks_from: prepare
+        # The edge half's result below reads peering_wg_interface, which a deployment may
+        # leave to the role's default: public makes the role's defaults the play's.
+        public: true
       when:
         - peering_wg_enabled | default(false) | bool
         - (peering_prepare_half | default('both')) != 'core'
