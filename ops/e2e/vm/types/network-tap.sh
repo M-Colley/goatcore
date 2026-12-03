@@ -84,7 +84,8 @@ tap:
   ports: [tap0, tap1]
   management: mgmt0
 $TAP_RECORD
-  ports: [tap0]"
+  ports: [tap0]
+tap_watchdog_module: i6300esb"
 TAP_LISTEN="platform_family: small-computer
 tap:
   mode: listen
@@ -93,6 +94,7 @@ tap:
   management: mgmt0
 $TAP_RECORD
   ports: [tap0, tap1]
+tap_watchdog_module: i6300esb
 first_bite_interface: tap0
 first_bite_dictionary: weather-station"
 HOST_VARS="$TAP_INLINE"
@@ -105,13 +107,14 @@ tap_declare() {
   echo "declared: $1"
 }
 
-# goatrope installs no package: the machine needs tcpdump and ethtool, and the watchdog
-# device's module, as goatrope's own deploy guide says.
-tap_packages() {
-  vm_ssh 'sudo sh -eux' <<'VM'
-DEBIAN_FRONTEND=noninteractive apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -yq "linux-modules-extra-$(uname -r)" tcpdump ethtool
-modprobe i6300esb
+# goatrope installs no package: the machine needs tcpdump and ethtool, and a watchdog
+# device, as goatrope's own deploy guide says. join-node phase 13 puts them there
+# (network-tap-machine.yml); the VM's watchdog is QEMU's i6300esb, declared in host_vars.
+tap_machine() {
+  vm_ssh 'sh -eu' <<'VM'
+dpkg-query -W -f '${Package} ${Status}\n' tcpdump ethtool
+printf 'loaded at boot: %s\n' "$(cat /etc/modules-load.d/goat-tap-watchdog.conf)"
+test -c /dev/watchdog0 && echo "watchdog device: /dev/watchdog0"
 VM
 }
 
@@ -232,8 +235,8 @@ $TAP_RECORD
   ports: [tap0]" > /dev/null
   step refused-management-on-a-port 2 "GB-380" "tap0" "!Phase 1 ·" -- "${JOIN[@]}" --dry-run
   step declared-inline 0 "declared: inline" -- tap_declare inline "$TAP_INLINE"
-  step packages 0 -- tap_packages
-  step phase-13-inline 0 "release verified: $GOATROPE_ARCHIVE" "TASK [goatrope | install the tap]" "failed=0" "!fatal:" -- join_13
+  step phase-13-inline 0 "network tap | tcpdump and ethtool, which goatrope runs and does not install]" "release verified: $GOATROPE_ARCHIVE" "TASK [goatrope | install the tap]" "failed=0" "!fatal:" -- join_13
+  step tap-machine-by-goatbuilder 0 "tcpdump install ok installed" "ethtool install ok installed" "loaded at boot: i6300esb" "watchdog device: /dev/watchdog0" -- tap_machine
   step goatrope-installed 0 "goatrope deploy task: changed:" -- tap_deploy_was
   step goatrope-check-inline 0 "matches the declaration" -- tap_check
   # A known feed across the link, each way, and in the recording on tap0, which sees both.

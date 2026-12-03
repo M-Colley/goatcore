@@ -60,6 +60,12 @@ fn checkout() -> tempfile::TempDir {
         scripts.join("inventory-hosts.py"),
     )
     .unwrap();
+    // The type's own play, as goatcore has it.
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/network-tap-machine.yml"),
+        t.path().join("ops/ansible/network-tap-machine.yml"),
+    )
+    .unwrap();
     t
 }
 
@@ -201,7 +207,7 @@ fn doctor_target_reads_each_taps_mode_and_names_the_encryption_it_cannot_see() {
     );
     assert!(
         row(&r, "plays")["ok"] == true,
-        "the type has no play to be missing: {out}"
+        "the type's one play is in the checkout: {out}"
     );
 }
 
@@ -426,4 +432,30 @@ fn a_goatrope_that_is_not_a_release_or_whose_pin_is_not_one_is_refused_before_an
     write(t.path(), "ops/pins/fleet-pins.yaml", &format!("goatnets:\n  zagros:\n    members: [{GROUP}]\ncomponents:\n  goatrope:\n    var: goatrope_release\n    fleet: \"a@sha256:1\"\n"));
     let (rc, out) = run(t.path(), &join("tap-1"));
     assert!(rc == 1 && out.contains("is not a release component") && !out.contains("=== Phase"), "{rc} {out}");
+}
+
+/// goatrope installs no package and needs tcpdump, ethtool and a hardware
+/// watchdog device: phase 13 runs the type's play for them on the one machine,
+/// before goatrope's install, and runs it where goatrope has no pin too.
+#[test]
+fn phase_13_puts_what_goatrope_needs_on_the_machine_before_goatrope() {
+    let t = checkout();
+    let machine = format!("network-tap-machine.yml -e target={GROUP} -l tap-1");
+    let (rc, out) = run(t.path(), &join("tap-1"));
+    assert_eq!(rc, 0, "{out}");
+    assert!(commands(&out).iter().any(|c| c.contains(&machine)), "with no pin: {out}");
+    let pin = release(t.path());
+    declare(t.path(), &format!("zagros_hosts, {GROUP}"), "", &pin, true);
+    let (rc, out) = run(t.path(), &join("tap-1"));
+    assert_eq!(rc, 0, "{out}");
+    let cmds = commands(&out);
+    let tools = cmds.iter().position(|c| c.contains(&machine)).unwrap_or_else(|| panic!("{cmds:?}"));
+    let install = cmds.iter().position(|c| c.contains("release-file-deploy.yml")).unwrap();
+    assert!(tools < install, "{cmds:?}");
+    let r = rows(&out);
+    let phases: Vec<&str> = r.iter().filter(|x| x["name"] == "phase").map(|x| x["detail"].as_str().unwrap()).collect();
+    assert!(
+        phases.iter().any(|p| p.starts_with("=== Phase 13") && p.contains("tcpdump, ethtool and the hardware watchdog device goatrope needs")),
+        "{phases:?}"
+    );
 }

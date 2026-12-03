@@ -23,6 +23,12 @@ mesh_groups: [TAP]
 # carries its pin; join-node does not install it.
 may_run: [first-bite]
 phases:
+  # goatrope installs no package and needs tcpdump, ethtool and a hardware watchdog
+  # device; a machine whose watchdog driver the kernel does not load by itself
+  # declares tap_watchdog_module in its host_vars.
+  - label: "network tap machine (section 3.8: tcpdump, ethtool and the hardware watchdog device goatrope needs)"
+    plays:
+      - {play: network-tap-machine.yml, args: "-e target={group}"}
   - label: "network tap (section 3.8: the ports, the bridge or the egress drop, the watchdog, the recording ring)"
     component: goatrope
     skip: "goatrope installs the tap at a pinned, signed release, and it has no pin here: nothing is installed, and this machine is not a working tap"

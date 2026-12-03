@@ -1,0 +1,115 @@
+---
+# What a network tap needs on the machine before goatrope installs the tap
+# (docs/design/goatbuilder-build-targets.md section 3.8); see defaults/main.yml.
+# The name check takes letters, digits, - and _ only, so no newline, space or path
+# passes, and no leading -, so no value is read as an option.
+- name: network tap | tap_watchdog_module, when declared, names one kernel module
+  ansible.builtin.assert:
+    that:
+      - tap_watchdog_module is string
+      - tap_watchdog_module | length >= 1
+      - tap_watchdog_module | length <= 64
+      - tap_watchdog_module | regex_replace('[A-Za-z0-9_-]', '') == ''
+      - not tap_watchdog_module.startswith('-')
+    fail_msg: >-
+      tap_watchdog_module in {{ inventory_hostname }}'s host_vars must be one kernel
+      module name (letters, digits, - and _, not starting with -), such as i6300esb; it is
+      {{ tap_watchdog_module | string | truncate(80) | to_json }}. Nothing was changed.
+    quiet: true
+  when: tap_watchdog_module is defined
+
+- name: network tap | tcpdump and ethtool, which goatrope runs and does not install
+  ansible.builtin.apt:
+    name: "{{ network_tap_machine_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: network tap | the declared watchdog module
+  when: tap_watchdog_module is defined
+  block:
+    - name: network tap | is the declared watchdog module on the machine
+      ansible.builtin.command:
+        argv: ["modinfo", "-n", "--", "{{ tap_watchdog_module }}"]
+      register: _tap_wd_modinfo
+      changed_when: false
+      failed_when: false
+
+    # Ubuntu's cloud images carry the virtual kernel meta, whose kernels leave most
+    # drivers in the extra modules. The running kernel's extras give the module now;
+    # the matching extras meta (linux-image-extra-virtual, or its -hwe- twin) brings
+    # them with every later kernel, so the module still loads after an upgrade's reboot.
+    - name: network tap | the installed kernel metas
+      ansible.builtin.package_facts:
+        manager: apt
+      when:
+        - _tap_wd_modinfo.rc != 0
+        - ansible_facts.distribution == 'Ubuntu'
+
+    - name: network tap | the kernel's extra modules, where Ubuntu keeps the declared one
+      ansible.builtin.apt:
+        name: "linux-modules-extra-{{ ansible_facts.kernel }}"
+        state: present
+      when:
+        - _tap_wd_modinfo.rc != 0
+        - ansible_facts.distribution == 'Ubuntu'
+
+    - name: network tap | the extra modules of every later kernel, after the virtual kernel meta
+      ansible.builtin.apt:
+        name: "linux-image-extra-virtual{{ item | regex_replace('^linux-image-virtual', '') }}"
+        state: present
+      loop: "{{ ansible_facts.packages | default({}) | list | select('match', '^linux-image-virtual(-hwe-[0-9.]+)?$') | list }}"
+      when:
+        - _tap_wd_modinfo.rc != 0
+        - ansible_facts.distribution == 'Ubuntu'
+
+    # The module's own name (an alias resolves to it) names its /sys/module entry; a
+    # driver built into the kernel needs no load.
+    - name: network tap | the declared watchdog module, as the kernel names it
+      ansible.builtin.command:
+        argv: ["modinfo", "-F", "name", "--", "{{ tap_watchdog_module }}"]
+      register: _tap_wd_name
+      changed_when: false
+      failed_when: false
+
+    - name: network tap | how the declared watchdog module is loaded
+      ansible.builtin.command:
+        argv: ["modinfo", "-n", "--", "{{ tap_watchdog_module }}"]
+      register: _tap_wd_file
+      changed_when: false
+      failed_when: false
+
+    - name: network tap | is the declared watchdog module loaded
+      ansible.builtin.stat:
+        path: "/sys/module/{{ (_tap_wd_name.stdout_lines | first | default(tap_watchdog_module)) | replace('-', '_') }}"
+      register: _tap_wd_loaded
+
+    - name: network tap | load the declared watchdog module now
+      ansible.builtin.command:
+        argv: ["modprobe", "--", "{{ tap_watchdog_module }}"]
+      when:
+        - not _tap_wd_loaded.stat.exists
+        - (_tap_wd_file.stdout_lines | first | default('')) != '(builtin)'
+      changed_when: true
+
+    - name: network tap | load the declared watchdog module at every boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/goat-tap-watchdog.conf
+        content: "{{ tap_watchdog_module }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+# goatrope's check needs the device; a tap with no goatrope pin installs no goatrope
+# (phase 13's declared skip), so its join does not wait for one.
+- name: network tap | the machine has a hardware watchdog device
+  ansible.builtin.wait_for:
+    path: /dev/watchdog0
+    timeout: 10
+    msg: >-
+      {{ inventory_hostname }} has no hardware watchdog device (/dev/watchdog0), and
+      goatrope's check fails without one.
+      {{ 'Its declared module ' ~ tap_watchdog_module ~ ' is loaded but made no device.'
+         if tap_watchdog_module is defined else
+         'Declare its watchdog driver in its host_vars, tap_watchdog_module: <module> (a QEMU VM has i6300esb), or enable the hardware watchdog in its firmware.' }}
+  when: goatrope_release | default('') | length > 0
