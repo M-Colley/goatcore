@@ -2,7 +2,8 @@
 # billie-kid-deploy.yml: one kid on a Billie node, from its pinned, signed
 # release (gate J17; docs/design/goatbuilder-build-targets.md section 3.4).
 #
-# The play of each release component `billie-kid-<kid>`, found by its name.
+# The play of each release component `billie-kid-<kid>`, which its pins row
+# names (deploy_playbook in ops/pins/fleet-pins.yaml).
 # join-node runs it in phase 13 of a machine of the type billie only where a
 # sensor the machine declares (billie_sensors) names the kid; `goatbuilder
 # deploy` runs it on a group, and a host whose sensors do not name the kid is

@@ -115,10 +115,10 @@ fn each_machine_runs_exactly_its_declared_kids_and_its_verification_passes() {
     assert!(!r.1 && r.2.contains("billie-kid-weather-station-bite.service is failed"), "{r:?}");
     let r = row(&rows, "billie verify b-3");
     assert!(!r.1 && r.2.contains("exit 2") && r.2.contains("health timer inactive"), "{r:?}");
-    // Each fix names a step that exists: phase 13 runs the platform's play,
-    // which ends with billie verify; it does not start a kid, the billie commands do.
+    // Each fix names the step that does it: phase 13 runs the kid's play, which
+    // activates the kid, and the platform's play, which ends with billie verify.
     let f = fix(&out, "billie kids b-3");
-    assert!(f.contains("billie kid activate <kid>") && !f.contains("phase 13 for the machine again") && !f.contains("billie-kid-deploy.yml"), "{f}");
+    assert!(f.contains("phase 13") && f.contains("billie-kid-deploy.yml") && f.contains("billie kid activate"), "{f}");
     let f = fix(&out, "billie verify b-3");
     assert!(f.contains("phase 13") && f.contains("billie-platform-deploy.yml") && f.contains("billie apply"), "{f}");
     // A machine that did not answer is unknown, never a pass.

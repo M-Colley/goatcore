@@ -150,7 +150,7 @@ pub(crate) fn rows(repo: &Path, inv: &[String], node: &str, declared: Result<BTr
         (_, Err(why)) => Check { name: kids.clone(), ok: false, detail: format!("not judged: the machine's sensors are not read: {why}"), fix: Some("correct billie_sensors in the machine's host_vars, as the sensors row says".into()) },
         (Err(why), _) => unknown(&kids, why),
         (Ok(f), Ok(d)) => match judge_kids(f, d) {
-            Ok((ok, detail)) => Check { name: kids.clone(), ok, detail, fix: (!ok).then(|| "start a declared sensor's kid on the machine with `billie kid install`, `billie kid configure` and `billie kid activate <kid>`: join-node phase 13 puts its bundle in place and does not run them (designed, not built); `billie kid status <kid>` and `billie kid logs <kid>` say why a kid stopped".into()) },
+            Ok((ok, detail)) => Check { name: kids.clone(), ok, detail, fix: (!ok).then(|| "run join-node phase 13 for the machine again: billie-kid-deploy.yml runs `billie kid install`, `billie kid configure` and `billie kid activate` for each declared sensor's kid; `billie kid status <kid>` and `billie kid logs <kid>` on the machine say why a kid stopped".into()) },
             Err(why) => unknown(&kids, &why),
         },
     };

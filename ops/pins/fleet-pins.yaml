@@ -550,6 +550,7 @@ components:
     opt_in: true
     owns_state: false
     rollback: pin-revert
+    deploy_playbook: billie-kid-deploy.yml  # every kid's play: billie kid install, configure, activate
     var: billie_kid_weather_station_bite_release
     artifact_type: release
     fleet: "USAREUR-AF/open-billie@v0.3.0@sha256:4fd47e3eceb575abea7c5cad2359bd56e56a630060d718ae0b04417fe703ac23"

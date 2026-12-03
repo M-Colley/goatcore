@@ -134,6 +134,18 @@ class Structure(unittest.TestCase):
         self.assertIn("ansible_distribution_version == '24.04'", first["ansible.builtin.assert"]["that"])
         self.assertIn("nothing was installed", first["ansible.builtin.assert"]["fail_msg"])
 
+    def test_each_kid_component_runs_the_kid_play(self):
+        """A kid's release component is found by no play of its own name, so
+        without its deploy_playbook goatbuilder runs release-file-deploy.yml,
+        which puts the bundle in place and starts nothing."""
+        components = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())["components"]
+        kids = {n: c for n, c in components.items() if n.startswith("billie-kid-")}
+        self.assertTrue(kids)
+        for name, c in kids.items():
+            self.assertEqual(c.get("deploy_playbook"), KID.name, name)
+        owed = yaml.safe_load((ROOT / "ops/goatbuilder/deploy-plays.yaml").read_text()).get("owed") or {}
+        self.assertNotIn(KID.name, owed)
+
 
 if __name__ == "__main__":
     unittest.main()

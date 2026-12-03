@@ -23,8 +23,7 @@ unreached:
 # names the gate row that routes it; the change that gives it a component, a
 # phase or a type takes it off this list. --strict passes on them; gate row J28
 # is done when this list is empty.
-owed:
-  billie-kid-deploy.yml: "J17: the play of each billie-kid-<kid> release component; its pins row names it (deploy_playbook) once the open-billie release rows are on main"
+owed: {}
 
 # The other public repositories with deploy plays, each read at a full commit
 # (--fetch DIR, or --sibling NAME=DIR). A play there is reached by a component of
