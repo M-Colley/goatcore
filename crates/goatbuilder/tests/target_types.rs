@@ -469,7 +469,7 @@ fn a_first_bite_node_joins_first_bite_alone() {
         "schema: goatbuilder-target/v1\ntype: acme\nfamilies: [rack]\nmesh_groups: [FIRST-BITE]\nphases:\n  - label: the acme appliance at {site}\n    plays:\n      - {play: acme-deploy.yml, args: \"-e target={group}\", from: overlay}\n",
     );
     let (_, out) = run(t.path(), &join("acme", "acme-1", &["--dry-run"]));
-    assert!(out.contains("GB-431") && out.contains("FIRST-BITE is one of goatcore") && out.contains("reserved tiers (INFRA, BREAKGLASS, NETWORK-JUMP, FUSION, SIMPLE-BOUNDARY, TAP, FIRST-BITE, PEERING-EDGE)") && !minted(&out), "{out}");
+    assert!(out.contains("GB-431") && out.contains("FIRST-BITE is one of goatcore") && out.contains("reserved tiers (INFRA, BREAKGLASS, NETWORK-JUMP, FUSION, SIMPLE-BOUNDARY, TAP, FIRST-BITE, VENDOR-GATEWAY, PEERING-EDGE)") && !minted(&out), "{out}");
 
     // The first-bite type declares FIRST-BITE and nothing else: not the substrate tier.
     let own = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets/first-bite.yaml")).unwrap();

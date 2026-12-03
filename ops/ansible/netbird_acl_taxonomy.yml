@@ -349,6 +349,14 @@ netbird_acl_taxonomy:
         \ reach, NEVER P2P. Unlike EDGE-SERVER it is NOT delegable: only the operator enrols a machine\
         \ that reads a whole link (join-node). The rules are each deployment's own intents; none is\
         \ declared here, so a site without them refuses the join (GB-431)."
+    - suffix: VENDOR-GATEWAY
+      description: "Node-class (ADR 1275 2f): a vendor gateway, which runs the vendor bridges (ADR 1255):\
+        \ each subscribes to named key expressions on the fabric and sends what it reads to a vendor's\
+        \ system outside NetBird. It initiates only as PEERING-EDGE does (FABRIC-CORE on tcp 7447 and\
+        \ INFRA on udp 5353, the mesh nameserver), and PLATFORM-ADMIN reaches it on tcp 22. No lateral\
+        \ reach, NEVER P2P. It is NOT delegable: a machine whose purpose is to send data out of the\
+        \ goatnet is operator-enrolled (join-node). The rules are each deployment's own intents; none is\
+        \ declared here, so a site without them refuses the join (GB-431)."
     - suffix: PEERING-EDGE
       description: "Node-class (ADR 1219): a federation edge router, a peer of its own goatnet's mesh,\
         \ held alone. It initiates only toward FABRIC-CORE on tcp 7447 and INFRA on udp 5353 (the mesh\
