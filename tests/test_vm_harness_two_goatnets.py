@@ -92,6 +92,18 @@ class FounderSettings(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("FOUNDER_BOX_WIRE is", p.stderr)
 
+    def test_the_two_ends_of_a_wire_have_different_macs(self):
+        text = FOUNDER.read_text()
+        line = next((l for l in text.splitlines() if "WIRE_MAC=" in l and "WIRE_HOST=" in l), None)
+        self.assertIsNotNone(line, "founder.sh derives the wire NIC's MAC from its address")
+        macs = [subprocess.run(["bash", "-c", line.split("   # ")[0] + '; printf %s "$WIRE_MAC"'],
+                               env=dict(os.environ, WIRE_ADDR=addr), capture_output=True, text=True).stdout
+                for addr in ("192.0.2.1/24", "192.0.2.2/24")]
+        self.assertEqual(macs, ["52:54:00:01:00:01", "52:54:00:01:00:02"])  # opsec-allow: synthetic QEMU MACs of the test VMs
+        # the NIC and the box's netplan match on that MAC
+        self.assertIn('netdev=wire,mac=$WIRE_MAC"', text)
+        self.assertIn('set-name: wire0\\n    addresses: [%s]\\n\' "$WIRE_MAC" "$WIRE_ADDR"', text)
+
     def test_unset_is_the_goatnet_it_always_was(self):
         text = FOUNDER.read_text()
         self.assertIn('NET="${FOUNDER_NET:-zagros}"', text)

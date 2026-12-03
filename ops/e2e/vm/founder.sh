@@ -118,7 +118,8 @@
 # (ops/e2e/vm/two-goatnets.sh). FOUNDER_BOX_WIRE="<local udp port>:<remote udp port>
 # <address>/<prefix>" gives the box one more interface, wire0, at that address and with
 # no route: a wire to another run's box whose FOUNDER_BOX_WIRE names the same two ports
-# the other way round. Unset, the box has its LAN alone.
+# the other way round. The wire NIC's MAC ends in the address's last byte, so the two
+# ends differ. Unset, the box has its LAN alone.
 #
 # Needs Linux, qemu, KVM (emulation is refused: it would show nothing in the time),
 # about 14 GB of memory. No root. Exit 0: every phase that ran passed; 1: one did
@@ -142,18 +143,20 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,125p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,126p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "founder: $*" >&2; exit 2; }
 NET="${FOUNDER_NET:-zagros}"
 printf '%s' "$NET" | grep -Eqx '[a-z][a-z0-9]{1,15}' || die "FOUNDER_NET is lowercase letters and digits, starting with a letter: $NET"
-WIRE_PORTS=""; WIRE_ADDR=""
+WIRE_PORTS=""; WIRE_ADDR=""; WIRE_MAC=""
 if [ -n "${FOUNDER_BOX_WIRE:-}" ]; then
   WIRE_PORTS="${FOUNDER_BOX_WIRE%% *}"; WIRE_ADDR="${FOUNDER_BOX_WIRE#* }"
   printf '%s' "$WIRE_PORTS" | grep -Eqx '[0-9]{4,5}:[0-9]{4,5}' && printf '%s' "$WIRE_ADDR" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' \
     || die "FOUNDER_BOX_WIRE is \"<local udp port>:<remote udp port> <address>/<prefix>\": $FOUNDER_BOX_WIRE"
+  # The two ends of a wire are two boxes: each NIC's MAC ends in its address's last byte.
+  WIRE_HOST="${WIRE_ADDR%/*}"; WIRE_MAC="$(printf '52:54:00:01:00:%02x' "${WIRE_HOST##*.}")"   # opsec-allow: QEMU's own prefix
 fi
 [ -n "$WORK" ] && [ -f "$WORK/laptop.qcow2" ] || die "--work holds laptop.qcow2 (ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR)"
 [ -n "$IMAGE" ] && [ -f "$IMAGE" ] || die "--image names the goatlite image (ops/vm-image/build.sh)"
@@ -296,7 +299,7 @@ boot() { # boot <name> <disk> <n> <memory> <cpus> <the way out, or nothing>
   local -a out=()
   [ -z "$6" ] || out=(-netdev "user,id=out,$6" -device "virtio-net-pci,netdev=out,mac=$(mac "$3" 1)")
   local -a wire=()
-  [ "$1" != box ] || [ -z "$WIRE_PORTS" ] || wire=(-netdev "dgram,id=wire,local.type=inet,local.host=127.0.0.1,local.port=${WIRE_PORTS%%:*},remote.type=inet,remote.host=127.0.0.1,remote.port=${WIRE_PORTS##*:}" -device "virtio-net-pci,netdev=wire,mac=$(mac "$3" 3)")
+  [ "$1" != box ] || [ -z "$WIRE_PORTS" ] || wire=(-netdev "dgram,id=wire,local.type=inet,local.host=127.0.0.1,local.port=${WIRE_PORTS%%:*},remote.type=inet,remote.host=127.0.0.1,remote.port=${WIRE_PORTS##*:}" -device "virtio-net-pci,netdev=wire,mac=$WIRE_MAC")
   qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m "$4" -smp "$5" -display none -serial "file:$RECORD/$1.console" \
     -drive "file=$2,if=virtio,format=qcow2" -drive "file=$R/$1-seed.iso,if=virtio,format=raw,readonly=on" \
     ${out[@]+"${out[@]}"} \
@@ -310,7 +313,7 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
 seed box ubuntu 2; seed node ubuntu "$NODE_N"
 if [ -n "$WIRE_PORTS" ]; then
-  printf '  wire:\n    match: {macaddress: "%s"}\n    set-name: wire0\n    addresses: [%s]\n' "$(mac 2 3)" "$WIRE_ADDR" >> "$R/seed-box/network-config"
+  printf '  wire:\n    match: {macaddress: "%s"}\n    set-name: wire0\n    addresses: [%s]\n' "$WIRE_MAC" "$WIRE_ADDR" >> "$R/seed-box/network-config"
   xorriso -as mkisofs -quiet -output "$R/box-seed.iso" -volid cidata -joliet -rock "$R/seed-box/user-data" "$R/seed-box/meta-data" "$R/seed-box/network-config" 2>/dev/null
 fi
 if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
