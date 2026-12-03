@@ -9,8 +9,6 @@ console-c4-invite-token-both-sides	scenario not written yet; the console stores 
 console-c4-operator-key-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c5-operator-key-dir-converges	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-x3-two-reissues-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
-console-x3-parent-cycle-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
-console-x9-installer-report-vs-revoke	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-x10-expiry-is-derived	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-x10-lease-reaper-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-x12-merge-refused-while-cut-off	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
