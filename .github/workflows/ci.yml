@@ -676,6 +676,8 @@ jobs:
         run: bash ops/ci/check-no-default-allow.sh --self-test
       - name: check-machine-names --self-test
         run: python3 ops/ci/check-machine-names.py --self-test
+      - name: check-table-header-alignment finds a misaligned header (tests)
+        run: python3 ops/ci/test_check_table_header_alignment.py
       - name: tree guards (each runs; every failure is named)
         run: |
           set +e  # the step shell is bash -e; run every guard and name each failure
