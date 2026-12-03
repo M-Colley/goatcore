@@ -139,7 +139,7 @@ fn run(dir: &Path, args: &[&str]) -> serde_json::Value {
         .env("GOAT_MESH_PROBE", "0")
         .output()
         .expect("run goatbuilder");
-    let clean = |b: &[u8]| String::from_utf8_lossy(b).replace(home.to_str().unwrap(), "<home>").replace(dir.to_str().unwrap(), "<repo>");
+    let clean = |b: &[u8]| String::from_utf8_lossy(b).replace(home.to_str().unwrap(), "<home>").replace(dir.to_str().unwrap(), "<repo>").replace(concat!("goatbuilder/v", env!("CARGO_PKG_VERSION")), "goatbuilder/v<version>");
     let out = clean(&o.stdout);
     if !o.status.success() {
         let text = format!("{out}{}", clean(&o.stderr));

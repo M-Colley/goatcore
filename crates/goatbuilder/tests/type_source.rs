@@ -64,6 +64,8 @@ impl World {
         put(&repo, "ops/ansible/inventory/mgmt-hosts.ini", &format!("[zagros_hosts]\nmgmt-zagros-01-a\n[{GROUP}]\nhost-a ansible_host=192.0.2.11\n"));
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         put(&repo, "ops/scripts/inventory-hosts.py", &std::fs::read_to_string(real.join("ops/scripts/inventory-hosts.py")).unwrap());
+        // The fresh-source check a real run starts before its first play: the checkout is current, at this trunk commit.
+        test_support::executable(&repo.join("ops/scripts/fresh-source.sh"), "#!/bin/sh\necho 0123456789abcdef0123456789abcdef01234567\n");
         test_support::executable(&repo.join("ops/scripts/with-aws"), "#!/bin/sh\nprintf '%s | roles=%s\\n' \"$*\" \"$ANSIBLE_ROLES_PATH\" >> \"$GB_STUB_DIR/calls\"\n");
         for d in ["home", "tmp", "stub"] {
             std::fs::create_dir_all(r.join(d)).unwrap();

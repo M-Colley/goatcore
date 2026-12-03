@@ -31,6 +31,12 @@ fn checkout() -> tempfile::TempDir {
     let scripts = t.path().join("ops/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"), scripts.join("inventory-hosts.py")).unwrap();
+    // The fresh-source check a real run starts before its first play: the checkout is current, at this trunk commit.
+    write(t.path(), "ops/scripts/fresh-source.sh", "#!/bin/sh\necho 0123456789abcdef0123456789abcdef01234567\n");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(scripts.join("fresh-source.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     t
 }
 

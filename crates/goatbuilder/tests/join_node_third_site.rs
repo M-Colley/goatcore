@@ -244,6 +244,11 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         &checkout.join("ops/scripts/ansible-preflight.sh"),
         "#!/bin/sh\nexit 0\n",
     );
+    // The fresh-source check a real run starts before its first play: the checkout is current, at this trunk commit.
+    executable(
+        &checkout.join("ops/scripts/fresh-source.sh"),
+        "#!/bin/sh\necho 0123456789abcdef0123456789abcdef01234567\n",
+    );
     // Phase 15's acceptance on the new node.
     executable(
         &checkout.join("ops/validation/generate-values.py"),

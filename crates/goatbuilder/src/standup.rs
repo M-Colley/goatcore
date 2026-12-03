@@ -1863,6 +1863,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
             checks.push(row("probe-ran", crate::secrets::store_cmd(repo).line()));
         }
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
+        checks.extend(crate::fresh::release_tag_probe(repo).map(|c| row("probe-ran", c.line())));
         checks.push(row("probe", crate::fresh::command(repo).line()));
     }
     let mut rs = RunState::from_operator();

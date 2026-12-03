@@ -76,7 +76,7 @@ fn plan(fixture: &str, env: &str, site: &str, profile: &str) -> Vec<serde_json::
     assert!(o.status.success(), "{fixture} {env}/{site} ({profile}): {out}{}", String::from_utf8_lossy(&o.stderr));
     // The run's home is the test's own (test_home::isolate above).
     let home = test_home::path().to_string_lossy().into_owned();
-    let mut text = out.replace(dir.path().to_str().unwrap(), "<repo>");
+    let mut text = out.replace(dir.path().to_str().unwrap(), "<repo>").replace(concat!("goatbuilder/v", env!("CARGO_PKG_VERSION")), "goatbuilder/v<version>");
     if !home.is_empty() {
         text = text.replace(&home, "<home>");
     }

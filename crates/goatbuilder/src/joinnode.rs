@@ -2560,6 +2560,19 @@ fn unacked_service(repo: &Path, o: &Options) -> Result<Option<anyhow::Error>> {
 }
 
 /// The plan and the run, once the environment, site and class are known.
+/// A phase's command line, as join-node starts it: with the trunk the run's
+/// fresh-source check pinned, so every play's preflight is judged against that
+/// one commit (a merge landing mid-run cannot stop it half way, and a checkout
+/// at this build's release tag is judged against the tag at every play).
+fn phase_bash(repo: &Path, cmd: &str, trunk: Option<&str>) -> Cmd {
+    let mut bash = Cmd::new("bash");
+    bash.args(["-euo", "pipefail", "-c", cmd]).current_dir(repo);
+    if let Some(t) = trunk {
+        bash.env(crate::fresh::TRUNK_ENV, t);
+    }
+    bash
+}
+
 fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if !VIAS.contains(&o.via) {
         return Err(goat_errors::coded("GB-242", format!("--via '{}' is not a transport; known: {} (mesh = this machine is on the goatnet's mesh; door = through its env door, docs/design/env-doors.md)", o.via, VIAS.join(", "))).into());
@@ -2657,6 +2670,25 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     // This machine's NetBird client, where it would make every ssh to the node
     // open a bare connection first: a warning, the run goes on.
     checks.extend(operator_ssh_warning(o.node, &o.address.into_iter().collect::<Vec<_>>()));
+    // Before any host, once: the fresh-source check (contract C3), when a phase
+    // in range plays. Its trunk is pinned on every phase, as standup pins it.
+    let mut trunk: Option<String> = None;
+    if phases.iter().any(|ph| ph.n >= o.from && ph.n <= o.to && ph.kind != "MANUAL" && ph.cmd.contains("ansible-preflight.sh")) {
+        if o.dry_run {
+            checks.extend(crate::fresh::release_tag_probe(repo).map(|c| row("probe-ran", c.line())));
+            checks.push(row("probe", crate::fresh::command(repo).line()));
+        } else {
+            let f = crate::fresh::check(repo)?;
+            let refused = f.refused();
+            if !f.trunk.is_empty() {
+                trunk = Some(f.trunk.clone());
+            }
+            checks.push(f.check);
+            if refused {
+                return Ok(Report::new("join-node", checks, EXIT_REFUSED));
+            }
+        }
+    }
     let mut exit = EXIT_OK;
     // Each executed step is a row in <state_dir>/join-node-<site>-<node>-timings.tsv,
     // with standup's columns, and the summary gets standup's timing line.
@@ -2713,8 +2745,7 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         crate::runner::phase(&ph.n.to_string(), &ph.label, "");
         let before: Vec<Option<Vec<u8>>> = ph.writes.iter().map(|f| std::fs::read(repo.join(f)).ok()).collect();
         let t0 = std::time::Instant::now();
-        let mut bash = Cmd::new("bash");
-        bash.args(["-euo", "pipefail", "-c", &ph.cmd]).current_dir(repo);
+        let mut bash = phase_bash(repo, &ph.cmd, trunk.as_deref());
         // A phase that calls goatbuilder calls this one, on PATH or not.
         if let (None, Ok(exe)) = (std::env::var_os("GOATBUILDER_BIN"), std::env::current_exe()) {
             bash.env("GOATBUILDER_BIN", exe);
@@ -5597,10 +5628,11 @@ mod tests {
         let t = joiner_checkout();
         let o = Options { via: "door", ..opts("zagros-b", "core", "zagros") };
         let r = execute(t.path(), &o).unwrap();
-        // After the banner, the local probes that read the run's inputs and the
-        // drawing of the run's graph, the door is the first step: before any
-        // phase reaches a host.
-        let first = r.checks.iter().position(|c| c.name != "banner" && c.name != "probe-ran" && c.name != "graph").unwrap();
+        // After the banner, the local probes that read the run's inputs, the
+        // drawing of the run's graph and the fresh-source check (it reads the
+        // checkout and the trunk remote, no host), the door is the first step:
+        // before any phase reaches a host.
+        let first = r.checks.iter().position(|c| c.name != "banner" && c.name != "probe-ran" && c.name != "graph" && c.name != "probe").unwrap();
         assert_eq!(r.checks[first].name, "door", "{:?}", r.checks.iter().map(|c| &c.name).collect::<Vec<_>>());
         assert!(r.checks[first].detail.contains("open the env door to zagros"), "{}", r.checks[first].detail);
         assert!(r.checks[first + 1].detail.ends_with("/ops/scripts/door-open.sh' zagros"), "{}", r.checks[first + 1].detail);
@@ -5643,6 +5675,24 @@ mod tests {
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         assert!(ph.iter().all(|p| p.kind != "SKIP" || p.n == 5), "only phase 5's disk-encryption line may skip");
         assert!(ph.iter().any(|p| p.cmd.contains("utility-host-bootstrap.yml -e target=zagros_obs_hosts")));
+    }
+
+    /// join-node is judged by the fresh-source check once, before its first
+    /// play, as standup is: a dry run names the check, and every phase runs
+    /// with the trunk it pinned, so a checkout at this build's release tag is
+    /// judged against the tag at every play too.
+    #[test]
+    fn join_node_runs_the_fresh_source_check_first_and_pins_its_trunk() {
+        let t = joiner_checkout();
+        let o = Options { address: Some("192.0.2.9"), ..opts("zagros-b", "core", "zagros") };
+        let r = execute(t.path(), &o).unwrap();
+        let probe = r.checks.iter().position(|c| c.name == "probe" && c.detail.contains("fresh-source.sh --repo"));
+        let first = r.checks.iter().position(|c| c.name == "phase");
+        assert!(probe.is_some() && probe < first, "{:?}", r.checks.iter().map(|c| format!("{} {}", c.name, c.detail)).collect::<Vec<_>>());
+        let c = phase_bash(t.path(), "true", Some("0123456789abcdef0123456789abcdef01234567"));
+        assert!(c.get_envs().any(|(k, v)| k == crate::fresh::TRUNK_ENV && v == Some(std::ffi::OsStr::new("0123456789abcdef0123456789abcdef01234567"))));
+        let c = phase_bash(t.path(), "true", None);
+        assert!(!c.get_envs().any(|(k, _)| k == crate::fresh::TRUNK_ENV));
     }
 
     /// Phase 2 probes key auth + NOPASSWD sudo first and seeds only when the

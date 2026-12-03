@@ -250,6 +250,11 @@
           "detail": "prep: stateful · rollback: none (undeclared — fail closed) · single"
         },
         {
+          "name": "probe-ran",
+          "ok": true,
+          "detail": "git for-each-ref --points-at HEAD refs/tags/goatbuilder/v<version>"
+        },
+        {
           "name": "probe",
           "ok": true,
           "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
@@ -395,6 +400,11 @@
           "name": "zagros/zagros_hosts/ladder",
           "ok": true,
           "detail": "ladder: goatnet zagros is not a live rung of the ladder; nothing to enforce"
+        },
+        {
+          "name": "probe-ran",
+          "ok": true,
+          "detail": "git for-each-ref --points-at HEAD refs/tags/goatbuilder/v<version>"
         },
         {
           "name": "probe-ran",

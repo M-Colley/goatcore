@@ -131,6 +131,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the node answers over SSH at --address (its SSH server is reached; the login is proven by phase 2, which seeds the key) — on the site LAN, not a USB bridge address ==="
@@ -701,6 +706,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -1290,6 +1300,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class breakglass: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -1875,6 +1890,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -2607,6 +2627,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -3533,6 +3558,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class obs: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -4145,6 +4175,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class breakglass: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -4755,6 +4790,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -5487,6 +5527,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -6363,6 +6408,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class obs: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -6973,6 +7023,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -7587,6 +7642,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class network-jump: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -8194,6 +8254,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "door",
       "ok": true,
       "detail": "=== Before phase 1: open the env door to zagros — every play below goes through it (mgmt-hosts.ini + doors-groupvars.ini, never the mesh inventory too) ==="
@@ -8774,6 +8839,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "door",
@@ -9373,6 +9443,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "door",
       "ok": true,
       "detail": "=== Before phase 1: open the env door to zagros — every play below goes through it (mgmt-hosts.ini + doors-groupvars.ini, never the mesh inventory too) ==="
@@ -9968,6 +10043,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "door",
@@ -10710,6 +10790,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "usb",
@@ -11650,6 +11735,11 @@
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] --class simple-boundary: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-431) ==="
@@ -12220,6 +12310,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -12942,6 +13037,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "phase",
@@ -13976,6 +14076,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
       "name": "usb",

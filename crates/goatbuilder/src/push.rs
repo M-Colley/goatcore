@@ -823,12 +823,14 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     // run runs it too: it reads the checkout and the trunk, never a host.
     let mut trunk = String::new();
     if o.verify_only && o.dry_run {
+        checks.extend(crate::fresh::release_tag_probe(repo).map(|c| ok("probe-ran", c.line())));
         checks.push(ok("probe", crate::fresh::command(repo).line()));
     }
     if !o.verify_only {
         resolve(repo, o.component, o.goatnet, o.only_group)?;
         crate::runner::phase("fresh-source", "the checkout is current with the trunk", "");
         if o.dry_run {
+            checks.extend(crate::fresh::release_tag_probe(repo).map(|c| ok("probe-ran", c.line())));
             checks.push(ok("probe-ran", crate::fresh::command(repo).line()));
         }
         // A dry run reports a check that could not be made as a refusal (a real

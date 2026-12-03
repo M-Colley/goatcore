@@ -434,7 +434,7 @@ fn the_real_host_documents_are_unchanged_by_the_converger_trait() {
     ] {
         let (code, doc, _) = run(repo, &args);
         // Paths and times differ per run; the document's shape and words do not.
-        let text = doc.to_string().replace(repo.to_str().unwrap(), "<repo>");
+        let text = doc.to_string().replace(repo.to_str().unwrap(), "<repo>").replace(concat!("goatbuilder/v", env!("CARGO_PKG_VERSION")), "goatbuilder/v<version>");
         let text = stamp.replace_all(&text, "<stamp>").into_owned();
         // openssl is found on PATH, in another directory on each system.
         let text = openssl.replace_all(&text, "\"openssl dgst").into_owned();

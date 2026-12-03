@@ -341,10 +341,20 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
         }
     }
     let branch = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+    // A detached HEAD exactly at this build's release tag is the release this
+    // goatbuilder is; the run's fresh-source check judges it against the tag on
+    // the trunk remote (C3).
+    let tag = crate::fresh::release_tag();
+    if branch.is_empty() && crate::fresh::at_release_tag(repo) {
+        if !crate::fresh::script_takes_release_tag(repo) {
+            return ok("checkout", format!("on the release tag {tag}, the release of this goatbuilder, but this checkout's ops/scripts/fresh-source.sh predates the release-tag option, so a run is judged against the trunk remote's main, not the tag (C3)"));
+        }
+        return ok("checkout", format!("on the release tag {tag}, the release of this goatbuilder: a run is judged against the tag, not origin/main (C3)"));
+    }
     if branch != "main" && branch != "master" {
         return refused(
             "checkout",
-            format!("{} is on '{}': releases run from a main checkout (rc.sh deploys from the invoking checkout; F-586)", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
+            format!("{} is on '{}': releases run from a main checkout, or from a checkout exactly at {tag}, the release of this goatbuilder (rc.sh deploys from the invoking checkout; F-586)", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
             "git checkout main && git pull --ff-only origin main",
         );
     }
@@ -3007,6 +3017,46 @@ mod tests {
         std::fs::write(t.join(crate::fresh::MARKER), "overlay_commit=abc\n").unwrap();
         let c = checkout_check(&t, false, false);
         assert!(!c.ok && c.detail.contains("no goatcore_ref= line"), "{c:?}");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A detached HEAD exactly at this build's release tag passes: that tree is
+    /// the release this goatbuilder is. Any other detached HEAD still refuses,
+    /// and the refusal names both checkouts a run may go from.
+    #[test]
+    fn a_detached_head_at_this_builds_release_tag_passes() {
+        let (t, _) = detached_checkout("reltag");
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
+        crate::test_support::copied_executable(&script, &t.join("ops/scripts/fresh-source.sh"));
+        let tag = crate::fresh::release_tag();
+        git_in(&t, &["tag", &tag]);
+        let c = checkout_check(&t, false, false);
+        assert!(c.ok && c.fix.is_none(), "{c:?}");
+        assert!(c.detail.contains(&tag) && c.detail.contains("a run is judged against the tag"), "{}", c.detail);
+
+        let (t2, _) = detached_checkout("othertag");
+        git_in(&t2, &["tag", "goatbuilder/v0.0.1"]);
+        let c = checkout_check(&t2, false, false);
+        assert!(!c.ok, "{c:?}");
+        assert!(c.detail.contains("F-586") && c.detail.contains(&tag), "{}", c.detail);
+        let _ = std::fs::remove_dir_all(&t);
+        let _ = std::fs::remove_dir_all(&t2);
+    }
+
+    /// At this build's release tag, but with a fresh-source.sh from before the
+    /// release-tag option (goatbuilder/v0.10.0 is one): the row passes, and
+    /// says a run is judged against main, and why, not against the tag.
+    #[test]
+    fn at_the_tag_with_a_script_from_before_the_option_doctor_says_a_run_is_judged_against_main() {
+        let (t, _) = detached_checkout("reltag-oldscript");
+        std::fs::create_dir_all(t.join("ops/scripts")).unwrap();
+        std::fs::write(t.join("ops/scripts/fresh-source.sh"), "#!/usr/bin/env bash\n# usage: fresh-source.sh [--repo DIR] [--remote NAME] [--offline] [--quiet]\n").unwrap();
+        let tag = crate::fresh::release_tag();
+        git_in(&t, &["tag", &tag]);
+        let c = checkout_check(&t, false, false);
+        assert!(c.ok && c.fix.is_none(), "{c:?}");
+        assert!(c.detail.contains(&tag) && c.detail.contains("predates the release-tag option"), "{}", c.detail);
+        assert!(!c.detail.contains("judged against the tag"), "{}", c.detail);
         let _ = std::fs::remove_dir_all(&t);
     }
 

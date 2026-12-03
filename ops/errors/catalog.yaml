@@ -1723,6 +1723,7 @@ entries:
     fixes:
       - "on main: git pull --ff-only <trunk remote> main"
       - "on a branch: git fetch <trunk remote> main && git rebase <trunk remote>/main"
+      - "or run from a checkout exactly at the release tag of this goatbuilder (goatbuilder/v<its version>): goatbuilder judges that checkout against the tag, not main"
     read: docs/design/goatbuilder-conformance.md
     matches:
       - "is behind .* in what a deploy reads"
@@ -1738,6 +1739,7 @@ entries:
     fixes:
       - "restore the connection to the trunk remote and re-run"
       - "on an islanded site: re-run with --offline"
+      - "a shallow clone of a release tag has no main: check out the release tag of this goatbuilder (goatbuilder/v<its version>), which goatbuilder judges against the tag"
     read: docs/design/goatbuilder-conformance.md
     matches:
       - "could not fetch .* so this checkout cannot be shown current"
