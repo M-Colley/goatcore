@@ -1371,6 +1371,48 @@ fn a_two_driver_phase_3_measured_here_is_refused() {
     assert!(!w.work.join("state.json").exists(), "a journal was written");
 }
 
+/// B10, phase 3 on an edge driver that holds no declaration: the contract
+/// carries nothing to the edge at phase 3, so the edge half is measured for
+/// the interface the edge group declares in the checkout at the stop's
+/// commit (`peering_wg_interface`, wg-fed1 here), and the controller still
+/// checks it against its declaration when it joins the half.
+#[test]
+fn the_edge_driver_measures_phase_3s_edge_half_with_no_declaration_of_its_own() {
+    let w = world();
+    let commit = two_drivers(&w);
+    let ssh = w.over_ssh();
+    let edge_work = w.root.path().join("edge-work");
+    let (out, _) = w.run_over_ssh(&ssh, &["hello-ally", "--from", "3", "--to", "3"]);
+    assert!(out.status.success(), "{}", says(&out));
+    ssh.reach_only(EDGE_ADDRESS);
+    ssh.clear();
+    let declaration = ssh.context.join("federation.toml");
+    let kept = ssh.context.join("federation.toml.controller");
+    std::fs::rename(&declaration, &kept).unwrap();
+    let (out, _) = w.run_over_ssh(
+        &ssh,
+        &[
+            "hello-ally",
+            "--side",
+            "edge",
+            "--from",
+            "3",
+            "--to",
+            "3",
+            "--expect-commit",
+            &commit,
+            "--work",
+            edge_work.to_str().unwrap(),
+        ],
+    );
+    std::fs::rename(&kept, &declaration).unwrap();
+    assert!(out.status.success(), "{}", says(&out));
+    let bytes = std::fs::read(edge_work.join("handoff/3/edge-half.json"))
+        .unwrap_or_else(|e| panic!("the edge driver wrote no edge half ({e}): {}", says(&out)));
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["interface"], "wg-fed1", "{doc}");
+}
+
 /// The plays' stand-in, before the checkout is committed: it logs every
 /// play with its arguments, and phase 2's edge run (peering-prepare.yml with
 /// `peering_prepare_result=<file>`) writes the edge result there, as the

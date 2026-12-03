@@ -1007,31 +1007,6 @@ fn read_edge_half_at(
     })
 }
 
-/// The federation interface init will ask the measurement for: the
-/// declaration's `[transport] interface` when the package offers a transport,
-/// as `run_init_measured` reads it. The edge half is measured for it.
-fn declared_interface(
-    site: &goat_federation::verbs::Site,
-    a: &goat_federation::verbs::InitArgs,
-) -> Result<Option<String>> {
-    if !a.with_transport {
-        return Ok(None);
-    }
-    let path = a
-        .declaration
-        .clone()
-        .unwrap_or_else(|| site.declaration_path());
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| goat_errors::coded("GB-144", format!("could not read the declaration {}: {e}", path.display())))?;
-    let doc: toml::Value = toml::from_str(&text)
-        .map_err(|e| goat_errors::coded("GB-144", format!("the declaration {} is not TOML: {e}", path.display())))?;
-    Ok(doc
-        .get("transport")
-        .and_then(|t| t.get("interface"))
-        .and_then(|i| i.as_str())
-        .map(String::from))
-}
-
 // ---------------------------------------------------------------------------
 // `goatbuilder federate init --over-ssh`, and the driver's phase 3
 // ---------------------------------------------------------------------------
@@ -1213,7 +1188,20 @@ pub fn run_init(
             let path = m.half_out.as_ref().expect("checked by peering()");
             let inv = peering_inventory(repo, &edge_group)?;
             let edge = target_in(&inv, &edge_group, m.edge_host.as_deref(), "--edge-host")?;
-            let interface = declared_interface(site, a)?;
+            // The edge driver holds no declaration (phase 3 carries nothing to
+            // it): the interface is the one the edge group declares in this
+            // checkout, as phase 2's import reads it. The core half checks it
+            // against the declaration when it joins the half.
+            let interface = if a.with_transport {
+                Some(crate::federate::handoff::declared_interface(repo, &edge_group).map_err(|why| {
+                    coded(
+                        "GB-114",
+                        format!("phase 3's edge half of peering {peering} cannot be measured, so no half can be used for peering {peering} (GB-114): the federation interface of {edge_group} is not known: {why}"),
+                    )
+                })?)
+            } else {
+                None
+            };
             let half = measure_edge(&edge, interface.as_deref())?;
             let digest = write_edge_half(path, peering, &edge, interface.as_deref(), &half)?;
             // Inside the one command (a two-driver peering's phase 3), the
@@ -1277,7 +1265,7 @@ pub fn run_init(
                     return Err(coded(
                         "GB-114",
                         format!(
-                            "the edge half {} cannot be used for peering {peering} (GB-114): it was measured for interface {:?}, and this package asks for {interface:?}. Measure the edge half again with the same declaration and init flags",
+                            "the edge half {} cannot be used for peering {peering} (GB-114): it was measured for interface {:?}, and this package asks for {interface:?}. The edge half is measured for the edge group's peering_wg_interface in the checkout; make it and the declaration's [transport] interface the same, and measure the edge half again with the same init flags",
                             path.display(),
                             imported.interface
                         ),
