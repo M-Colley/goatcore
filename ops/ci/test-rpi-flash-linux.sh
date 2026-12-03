@@ -165,8 +165,13 @@ else
     fail "01b-verify-image.sh refused the card 01-flash.sh just wrote"
     printf '%s\n' "$out" | sed 's/^/      /'
 fi
-# One byte of the root partition changed on the card: it must be seen.
-printf 'x' | $SUDO dd of="$DISK" bs=1 seek=$(( 133120 * 512 + 4096 )) conv=notrunc status=none
+# One byte of the root partition changed on the card: it must be seen. The
+# partition is random bytes, so a fixed byte is already there one run in 256
+# and changes nothing; write the byte's complement, which always differs.
+at=$(( 133120 * 512 + 4096 ))
+was="$($SUDO dd if="$DISK" bs=1 skip="$at" count=1 status=none | od -An -tu1 | tr -d ' \n')"
+# shellcheck disable=SC2059  # the format is the octal escape of one byte
+printf "$(printf '\\%03o' $(( was ^ 255 )))" | $SUDO dd of="$DISK" bs=1 seek="$at" conv=notrunc status=none
 rc=0; out="$(bash "$RPI/01b-verify-image.sh" "$DISK" "$WORK/pi.img.xz" 2>&1 </dev/null)" || rc=$?
 if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "root partition: sha256"; then
     pass "01b-verify-image.sh refuses a card whose root partition changed"
