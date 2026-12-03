@@ -671,7 +671,7 @@ RECOVER
 # background (leg_start) and are joined (leg_join) at the phase that needs
 # them; --obs-only runs all three in the foreground and exits. Every leg is
 # idempotent, so a re-run is always safe.
-OBS_LEG_BASELINE="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE"
+OBS_LEG_BASELINE="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} site-cache-client.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE"
 # utility-host-bootstrap pins the docker data-root on the NVMe itself (its
 # first play step, the same docker-engine role obs-host-bootstrap runs) BEFORE Forgejo,
 # so Forgejo's containers are born on the encrypted root and a later data-root
@@ -913,8 +913,18 @@ step 1 GATE "host preflight (measure the targets; changes nothing)" \
 # this chain installed those servers — they were set up by hand, and the hand
 # config carried the boot ordering cycle that can lock a goatnet for days.
 # Hosts declaring no Tang listener are skipped by the playbook itself.
+# All of it runs BEFORE mgmt-host-baseline.yml, which installs Docker: each host
+# is encrypted first, so Docker's data-root is created on the mounted encrypted
+# LV (luks-unlock refuses to mount over a directory that already holds files).
+# site-cache-client.yml goes first so apt reaches the site cache before the
+# Tang and LUKS roles install their packages. mgmt-host-luks.yml runs again
+# after the baseline, which reboots a host whose upgrade asks for it: that
+# locks a volume that does not unlock at boot (passphrase or FIDO2), and only
+# the LUKS play reopens and mounts it.
+# A goatlite has no obs host, so no site cache: it skips the cache step.
+if [ "$LITE" = 1 ]; then SITE_CACHE_STEP=""; else SITE_CACHE_STEP="$ANSIBLE_PRE ${INV[*]} site-cache-client.yml -e target=$GROUP && "; fi
 step 2 A "host baseline + LUKS (this site's nodes only)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && ${SITE_CACHE_STEP}$ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE"
 
 # The obs leg's host-level half starts NOW, in parallel with everything below:
 # baseline + LUKS on the obs host, then Forgejo. Neither needs the core host.

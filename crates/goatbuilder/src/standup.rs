@@ -606,7 +606,17 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     let pending = if o.from <= 2 { " --baseline-pending" } else { "" };
     ev.push(p(1, "GATE", "host preflight (measure the targets; changes nothing)".into(), format!(
         "hosts=$(python3 '{r}/ops/scripts/inventory-hosts.py' {g} {obs_grp});    enc=$(grep -qE '^luks_volumes_mgmt_host:[[:space:]]*\\[\\]' '{r}/ops/ansible/group_vars/{g}/vars.yml' 2>/dev/null && echo '--disk-encryption declared-off');    if [ -z \"$hosts\" ]; then echo '    no hosts in inventory for {g} yet — nothing to measure (normal before phase 1)';    else python3 '{r}/ops/scripts/standup-host-preflight.py' $hosts $enc{pending}         --inventory '{r}/ops/ansible/inventory/mgmt-hosts.ini'         --inventory '{r}/ops/ansible/inventory/mgmt-hosts-mesh.ini'; fi")));
-    ev.push(p(2, "A", "host baseline + LUKS (this site's nodes only)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} mgmt-host-baseline.yml -e target={g} -e site_id={site} && {pre} {inv} tang-server.yml -e target={g} && {pre} {inv} mgmt-host-luks.yml -e target={g} -e site_id={site}")));
+    // Each host is encrypted before the baseline installs Docker, so Docker's
+    // data-root is created on the mounted encrypted LV: apt reaches the site
+    // cache first (the baseline's own role, as a play of its own), then Tang
+    // (each LUKS volume binds to its siblings' Tang), LUKS, and the baseline;
+    // then LUKS again, because the baseline reboots a host whose upgrade asks
+    // for it, which locks a volume that does not unlock at boot (passphrase or
+    // FIDO2), and only the LUKS play reopens and mounts it.
+    // A goatlite has no obs host, so no site cache, and its first run may not
+    // grow (gate row G2): it skips the cache step.
+    let cache = if s.lite { String::new() } else { format!("{pre} {inv} site-cache-client.yml -e target={g} && ") };
+    ev.push(p(2, "A", "host baseline + LUKS (this site's nodes only)".into(), format!("cd '{r}/ops/ansible' && {cache}{pre} {inv} tang-server.yml -e target={g} && {pre} {inv} mgmt-host-luks.yml -e target={g} -e site_id={site} && {pre} {inv} mgmt-host-baseline.yml -e target={g} -e site_id={site} && {pre} {inv} mgmt-host-luks.yml -e target={g} -e site_id={site}")));
     // A run that stops before a leg's phase starts no leg: `--to 1` runs the
     // gates and changes no host. A leg is joined only by a run that reaches
     // the phase that needs it.
@@ -2668,6 +2678,27 @@ mod tests {
         let d = teardown_decl(&decls, "[signal federation] the joiner's tunnel to every alpha relay (site-rathole-client.yml, service rathole_client_service_name)").unwrap();
         assert_eq!(d.action, "refused");
         assert!(d.why.contains("founder-side federation state"), "{}", d.why);
+    }
+
+    /// Phase 2 encrypts each host before the baseline installs Docker, so
+    /// Docker's data-root is created on the mounted encrypted LV: apt reaches the
+    /// site cache first, then Tang, LUKS, and the baseline (#1823). The label,
+    /// which the teardown declarations key on, is unchanged.
+    #[test]
+    fn phase_2_encrypts_before_the_baseline_installs_docker() {
+        let o = Options { ack: "", env: "e", site: "zagros", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        for joiner in [true, false] {
+            let p2 = plan(&repo_root(), &test_site(joiner), &o, "RESUME").into_iter().find_map(|e| match e {
+                Event::Phase(p) if p.n == 2 && p.kind == "A" => Some(p),
+                _ => None,
+            }).expect("phase 2 applies");
+            assert_eq!(p2.label, "host baseline + LUKS (this site's nodes only)");
+            // LUKS runs again after the baseline: the baseline's reboot locks a
+            // volume that does not unlock at boot (passphrase, FIDO2), and only
+            // the LUKS play reopens and mounts it.
+            let plays: Vec<&str> = p2.cmd.split(" && ").filter_map(|s| s.split_whitespace().find(|w| w.ends_with(".yml"))).collect();
+            assert_eq!(plays, ["site-cache-client.yml", "tang-server.yml", "mgmt-host-luks.yml", "mgmt-host-baseline.yml", "mgmt-host-luks.yml"], "{}", p2.cmd);
+        }
     }
 
     #[test]

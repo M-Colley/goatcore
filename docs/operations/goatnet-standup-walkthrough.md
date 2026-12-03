@@ -112,7 +112,7 @@ reality.
 - `step 1 GATE` — **config preflight (fail-closed)**: `standup-config-preflight.py <group>`. Reads group_vars, contacts no host. Blocks the run on any missing file, any remaining `TBD_` sentinel, or any line naming a foreign goatnet without a reason.
 - `step 1 GATE` — **establish the env-door**: renders `doors.ini` from `doors.yaml` so the site is reachable off-profile.
 - `step 1 GATE` — **host preflight**: measures the targets, changes nothing.
-- `step 2 A` — **host baseline + LUKS** (this site's nodes only): `mgmt-host-baseline.yml` / `mgmt-host-luks.yml`.
+- `step 2 A` — **host baseline + LUKS** (this site's nodes only): `site-cache-client.yml`, `tang-server.yml`, `mgmt-host-luks.yml`, then `mgmt-host-baseline.yml`, then `mgmt-host-luks.yml` again. Each host is encrypted before the baseline installs Docker; the second LUKS run reopens and mounts a volume the baseline's reboot locked.
 
 **Done when:** the operator can log in over the mesh/door and the container data
 root is on the encrypted mount. → `operator-ssh-login-core-a`,

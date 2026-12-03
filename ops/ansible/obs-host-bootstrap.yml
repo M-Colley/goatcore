@@ -29,10 +29,12 @@
 #   1. Host racked, on the LAN, Phase -2 complete (no prior identity, keys,
 #      LUKS volume or mesh enrollment from an earlier life).
 #   2. ops/scripts/seed-ssh-key.sh against it.
-#   3. mgmt-host-baseline.yml -e target=<site>_obs_hosts  (apt, docker,
-#      hostname, F-182 non-local bind).
-#   4. mgmt-host-luks.yml     -e target=<site>_obs_hosts  (NVMe LUKS at
+#   3. site-cache-client.yml, tang-server.yml, then
+#      mgmt-host-luks.yml     -e target=<site>_obs_hosts  (NVMe LUKS at
 #      /opt/docker-data — the docker data-root MUST be on it, F-093).
+#   4. mgmt-host-baseline.yml -e target=<site>_obs_hosts  (apt, docker,
+#      hostname, F-182 non-local bind), then mgmt-host-luks.yml again to
+#      reopen what the baseline's reboot locked.
 #   5. The sentinels below filled (ansible_host, obs_scrape_targets).
 # Steps 1-4 are per-host and independent of the core pair, which is why the
 # driver runs them concurrently — that is where the standup hour is won.

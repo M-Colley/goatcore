@@ -1,0 +1,66 @@
+---
+# encrypted-lv-mount-point-check.yml — the role's first step when the host
+# declares luks_encrypted_lvs (main.yml), before it installs a package, binds a
+# keyslot, edits crypttab or creates an LV.
+#
+# A mount would hide what is under it. A node whose baseline ran before its
+# encryption has Docker's state in the mount point on the root filesystem;
+# mounting the encrypted LV over it would hide that state, and Docker would
+# start empty. Another device already mounted there (a second disk, an older
+# luks_volumes_mgmt_host volume) would be shadowed at the next boot by the LV
+# the carve adds to fstab for the same path. So the check refuses, naming the
+# path, when the mount point:
+#   - holds files and is not a mount,
+#   - is a symlink (the carve's directory step would act on its target),
+#   - is a mount of any device but the LV itself (compared by MAJ:MIN).
+# It passes a mount point that is absent, an empty directory, or the LV itself
+# mounted there (a re-run). The probe changes nothing, so it runs in --check too.
+- name: "luks-unlock | probe each encrypted LV's mount point: the LV mounted, absent, empty, or not safe to mount over"
+  ansible.builtin.shell:
+    cmd: >-
+      mp={{ item.mount_point | quote }};
+      lv=/dev/{{ item.vg | quote }}/{{ item.name | quote }};
+      if [ -L "$mp" ]; then echo symlink;
+      elif mountpoint -q "$mp"; then
+      have=$(findmnt -n -o MAJ:MIN "$mp" | tr -d ' ');
+      want=$(lsblk -n -d -o MAJ:MIN "$lv" 2>/dev/null | tr -d ' ');
+      if [ -n "$want" ] && [ "$have" = "$want" ]; then echo the-lv;
+      else echo "mounted-other $(findmnt -n -o SOURCE "$mp")"; fi;
+      elif [ ! -e "$mp" ]; then echo absent;
+      elif [ -d "$mp" ] && [ -z "$(ls -A "$mp")" ]; then echo empty;
+      else echo holds-files; fi
+    executable: /bin/bash
+  register: luks_mount_point
+  changed_when: false
+  check_mode: false
+  loop: "{{ luks_encrypted_lvs }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.mount_point }})"
+
+- name: "luks-unlock | REFUSE to mount an encrypted LV where the mount would hide something"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSED: {{ item.item.mount_point }}
+      {%- if item.stdout == 'holds-files' %} holds files and is not a mount{% endif %}
+      {%- if item.stdout == 'symlink' %} is a symlink{% endif %}
+      {%- if item.stdout.startswith('mounted-other') %} already has
+      {{ item.stdout.split(' ', 1)[1] | default('another device') }} mounted on it, not the LV
+      /dev/{{ item.item.vg }}/{{ item.item.name }}{% endif %},
+      so mounting the encrypted LV '{{ item.item.name }}' there would hide what is
+      there. The luks-unlock role stopped at its first step: it installed no
+      package, bound no keyslot, edited no crypttab line, created no LV and
+      mounted nothing. Plays before it in this run (the site cache, Tang) may
+      have run.
+      {%- if item.stdout == 'holds-files' %} On a node whose baseline ran before
+      its encryption, Docker's state is there: stop Docker, move the directory
+      aside, run again so the LV is carved and mounted, copy the contents onto
+      the mounted LV, then remove the moved copy.{% endif %}
+      {%- if item.stdout == 'symlink' %} Replace the symlink with an empty
+      directory, or declare the LV's real mount point.{% endif %}
+      {%- if item.stdout.startswith('mounted-other') %} Move that device's data
+      and unmount it (and remove its fstab line), or declare another mount
+      point for the LV.{% endif %}
+  loop: "{{ luks_mount_point.results }}"
+  loop_control:
+    label: "{{ item.item.name }} ({{ item.item.mount_point }})"
+  when: item.stdout in ['holds-files', 'symlink'] or item.stdout.startswith('mounted-other')

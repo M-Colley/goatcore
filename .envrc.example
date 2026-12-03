@@ -471,6 +471,9 @@ export X_PASS=""  # SECRET
 export ZAGROS_B_AUDIT_SUBSCRIBER_S3_ACCESS_KEY=""  # SECRET
 
 # crates/goatbuilder/src/joinnode.rs
+export ZAGROS_B_CORE_A_LUKS_PASS=""  # SECRET
+
+# crates/goatbuilder/src/joinnode.rs
 export ZAGROS_B_KRATOS_ADMIN_TOKEN=""  # SECRET
 
 # crates/goatbuilder/src/joinnode.rs

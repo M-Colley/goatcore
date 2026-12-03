@@ -20,6 +20,10 @@ cache (`VM_IMAGES`, default `~/.cache/goat-vm-images`).
   changed.
   Its `type_tree` function, where it has one, writes more of the synthetic
   goatnet's files into the clone before it is committed.
+- The cloud image's disk is not encrypted, so the synthetic goatnet declares the
+  machine's group excluded from LUKS (`luks_volumes_mgmt_host: []`, in
+  `group_vars/<group>/lab-disk.yml`), as a site with no encrypted volume does;
+  phase 5 skips its LUKS steps and says so.
 
 **What a pass is.** `result.json` lists every step and every phase that was not
 run, with the reason. One machine alone has no founder to enrol with, so in `run.sh` join-node's

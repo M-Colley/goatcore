@@ -492,6 +492,19 @@ impl Models {
         }
     }
 
+    /// Whether every model encrypts its root or a data volume with LUKS, so a
+    /// machine of the family declares LUKS entries (join-node GB-481). A model
+    /// whose disk the provider encrypts (unlock `cloud-kms`), one that encrypts
+    /// nothing or is not known, and a family only listed, do not.
+    pub(crate) fn every_model_uses_luks(&self) -> bool {
+        match self {
+            Models::Listed(_) => false,
+            Models::Described(entries) => {
+                !entries.is_empty() && entries.values().all(|m| matches!(m.encryption.scope.as_str(), "root" | "data") && !m.encryption.unlock.iter().any(|u| u == "cloud-kms"))
+            }
+        }
+    }
+
     /// What each model's preparation encrypts: `unknown` for a model that is
     /// only listed.
     pub(crate) fn scopes(&self) -> Vec<(String, String)> {
@@ -1130,6 +1143,12 @@ fn declared_family(repo: &Path, t: &TargetType, site: &str, node: &str) -> Resul
 /// when it is a plain value (not templated, not empty).
 pub(crate) fn value_of(repo: &Path, t: &TargetType, site: &str, node: &str, key: &str) -> Result<Option<String>> {
     Ok(declared_var(repo, t, site, node, key, false)?.map(|(v, _)| v.trim().to_string()).filter(|v| !v.is_empty()))
+}
+
+/// The text `key` is set to for the machine, templated or not, and where; `None`
+/// when it is unset, empty, or a YAML list or mapping.
+pub(crate) fn text_of(repo: &Path, t: &TargetType, site: &str, node: &str, key: &str) -> Result<Option<(String, String)>> {
+    Ok(declared_var(repo, t, site, node, key, true)?.map(|(v, at)| (v.trim().to_string(), at)).filter(|(v, _)| !v.is_empty()))
 }
 
 /// Whether a machine resolves `key` where Ansible reads it for that machine

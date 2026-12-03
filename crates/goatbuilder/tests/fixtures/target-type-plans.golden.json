@@ -63,6 +63,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -174,6 +179,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -610,6 +625,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -745,6 +765,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
     },
     {
@@ -850,7 +880,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x"
     },
     {
       "name": "phase",
@@ -1192,6 +1222,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -1313,6 +1348,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -1764,6 +1809,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -1895,6 +1945,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -2346,6 +2406,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -2602,6 +2667,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -3380,6 +3455,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -3515,6 +3595,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
     },
     {
@@ -3620,7 +3710,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_b_obs_hosts -e site_id=zagros-b -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_b_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_obs_hosts -e site_id=zagros-b -l node-x"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_b_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_b_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_obs_hosts -e site_id=zagros-b -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_b_obs_hosts -e site_id=zagros-b -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_obs_hosts -e site_id=zagros-b -l node-x"
     },
     {
       "name": "phase",
@@ -3987,6 +4077,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -4108,6 +4203,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -4584,6 +4689,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -4715,6 +4825,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -5191,6 +5311,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -5422,6 +5547,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -6150,6 +6285,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -6285,6 +6425,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
     },
     {
@@ -6390,7 +6540,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_c_obs_hosts -e site_id=zagros-c -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_c_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_c_obs_hosts -e site_id=zagros-c -l node-x"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_c_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_c_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_c_obs_hosts -e site_id=zagros-c -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_c_obs_hosts -e site_id=zagros-c -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_c_obs_hosts -e site_id=zagros-c -l node-x"
     },
     {
       "name": "phase",
@@ -6757,6 +6907,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -6878,6 +7033,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -7354,6 +7519,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -7485,6 +7655,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -7946,6 +8126,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -8067,6 +8252,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -8503,6 +8698,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -8648,6 +8848,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
     },
     {
@@ -8753,7 +8963,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini tang-server.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini site-cache-client.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini tang-server.yml -e target=zagros_obs_hosts -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros -l node-x"
     },
     {
       "name": "phase",
@@ -9095,6 +9305,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -9226,6 +9441,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -9677,6 +9902,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -9818,6 +10048,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -10269,6 +10509,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -10545,6 +10790,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh -F '<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh' operator@node-x 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -11327,6 +11582,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -11448,6 +11708,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -11884,6 +12154,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -12005,6 +12280,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -12471,6 +12756,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -12712,6 +13002,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -13490,6 +13790,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  5  host baseline, narrowed to the node - run detached if ..."
     },
     {
@@ -13751,6 +14056,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh -F '<home>/.goat/state/join-node-delta-node-x-usb.ssh' operator@node-x 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
     },
     {
       "name": "phase",
@@ -14798,7 +15113,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
     },
     {
       "name": "leg",
@@ -14808,7 +15123,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini utility-host-bootstrap.yml -e target=zagros_obs_hosts"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini utility-host-bootstrap.yml -e target=zagros_obs_hosts"
     },
     {
       "name": "note",
@@ -15849,7 +16164,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
     },
     {
       "name": "leg",
@@ -15859,7 +16174,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini utility-host-bootstrap.yml -e target=zagros_obs_hosts"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini utility-host-bootstrap.yml -e target=zagros_obs_hosts"
     },
     {
       "name": "note",
@@ -16695,7 +17010,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_obs_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_obs_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_obs_hosts -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -17341,7 +17656,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_hosts -e site_id=zagros && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_hosts -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -18302,7 +18617,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_b_hosts -e site_id=zagros-b && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_b_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_hosts -e site_id=zagros-b"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_b_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_b_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_hosts -e site_id=zagros-b && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_b_hosts -e site_id=zagros-b && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_b_hosts -e site_id=zagros-b"
     },
     {
       "name": "phase",
@@ -19338,7 +19653,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_d_hosts -e site_id=zagros-d && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_d_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_d_hosts -e site_id=zagros-d"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-cache-client.yml -e target=zagros_d_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini tang-server.yml -e target=zagros_d_hosts && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_d_hosts -e site_id=zagros-d && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-baseline.yml -e target=zagros_d_hosts -e site_id=zagros-d && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini mgmt-host-luks.yml -e target=zagros_d_hosts -e site_id=zagros-d"
     },
     {
       "name": "phase",

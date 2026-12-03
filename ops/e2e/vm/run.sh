@@ -138,6 +138,11 @@ inv = "[%s_hosts]\nmgmt-%s-01-a\n[%s]\n%s ansible_host=%s ansible_user=goatvm an
 put("ops/ansible/inventory/mgmt-hosts.ini", inv)
 put("ops/ansible/inventory/mgmt-hosts-mesh.ini", "[%s]\n%s ansible_host=%s\n" % (group, node, node))
 put("ops/ansible/group_vars/%s/key.yml" % group, "admin_authorized_keys:\n  - \"%s\"\n" % key)
+# The machine's disk as the lab has it: the cloud image is not encrypted, so the group
+# declares no LUKS volume (the exclusion; join-node refuses a machine of a family that
+# encrypts with LUKS and declares neither, GB-481). A file of its own: a type's
+# GROUP_VARS replace vars.yml.
+put("ops/ansible/group_vars/%s/lab-disk.yml" % group, "luks_volumes_mgmt_host: []\n")
 PY
 [ -z "$HOST_VARS" ] || { mkdir -p "$CLONE/ops/ansible/host_vars"; printf '%s\n' "$HOST_VARS" > "$CLONE/ops/ansible/host_vars/$NODE.yml"; }
 [ -z "$GROUP_VARS" ] || printf '%s\n' "$GROUP_VARS" > "$CLONE/ops/ansible/group_vars/$GROUP/vars.yml"

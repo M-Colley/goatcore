@@ -1279,7 +1279,14 @@ mod tests {
             .zip(full.iter())
             .filter(|(a, b)| {
                 let skipped_on_lite = a.0 == b.0 && a.0.starts_with(acceptance) && a.1.is_empty() && b.1.contains("/ops/validation/run-acceptance.py' --env pasture");
-                a != b && !skipped_on_lite
+                // And phase 2's site-cache play, which a goatlite's first run
+                // leaves out (its step budget) and the grown plan runs before
+                // Tang and LUKS. The baseline applies the same role, so on a
+                // host the goatlite already built it changes nothing.
+                let cache_on_grown = a.0 == b.0
+                    && a.0.starts_with("=== Phase 2 [A] host baseline + LUKS")
+                    && b.1.split(" && ").filter(|s| !s.contains(" site-cache-client.yml -e target=")).collect::<Vec<_>>().join(" && ") == a.1;
+                a != b && !skipped_on_lite && !cache_on_grown
             })
             .map(|(a, b)| format!("lite:  {} :: {}\ngrown: {} :: {}", a.0, a.1, b.0, b.1))
             .collect();

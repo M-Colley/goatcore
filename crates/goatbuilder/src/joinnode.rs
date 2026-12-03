@@ -1655,6 +1655,13 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         // (ADR 1232). GB-297 refuses an unsynchronized node or one over budget.
         p(3, "GATE", "the node's clock, read-only, before anything on it changes: synchronized to an outside reference and within the offset budget (JOIN_NODE_CLOCK_BUDGET_MS, default 250 ms of the router's 500 ms limit)", format!("python3 '{r}/ops/scripts/join-node-clock-check.py' {clock_to}")),
     ]);
+    // Gate rows I3 and C1: the node's disk encryption (#1823). A node that
+    // declares LUKS entries is encrypted in phase 5, before the baseline
+    // installs Docker, so Docker's data-root lands on the mounted encrypted LV.
+    // A node of a family every model of which encrypts with LUKS, declaring no
+    // entry and no exclusion, is refused at the run's first phase, before the
+    // node changes (GB-481, below).
+    let luks = node_luks(repo, &targets, target, site, node)?;
     // A joining site's core node (and a phone, which converges as one): its
     // secrets, before phase 4 changes the node. The values every site shares
     // are taken from the founder, the site's own are minted, and each shared
@@ -1712,6 +1719,23 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     } else {
         p(10, "GATE", &format!("enrol the node: refused for --class {} ({})", o.class, &refusal[..6]), format!("echo {} >&2; exit 1", sh_quote(&refusal)))
     };
+    // GB-481: at the run's first phase, so a run resumed after phase 3 is refused
+    // too, before phase 5's baseline puts Docker on unencrypted storage. A run
+    // that ends before phase 5 never reaches the encryption, and is not refused.
+    let refused_luks = match &luks {
+        NodeLuks::Missing(family) => Some(format!(
+            "GB-481: {node} is {family}, every model of which encrypts its disk with LUKS, and {node} declares no LUKS entry: none of luks_installer_partitions, luks_encrypted_lvs or luks_volumes_mgmt_host resolves for it, and its site declares no exclusion (luks_volumes_mgmt_host: []). Declare its entries in host_vars/{node}.yml: the installer's partition under luks_installer_partitions and the docker-data LV under luks_encrypted_lvs, each entry's fields as ops/ansible/roles/luks-unlock/defaults/main.yml documents them; or declare the exclusion. Nothing on the node was changed"
+        )),
+        NodeLuks::NotAList { key, at, value } => Some(format!(
+            "GB-481: {at} sets {key} to '{value}' for {node}, which is not a list and not a template, so the plan cannot tell whether {node} declares a LUKS entry. Declare {key} as a YAML list in host_vars/{node}.yml (each entry's fields as ops/ansible/roles/luks-unlock/defaults/main.yml documents them), or as a template the play resolves. Nothing on the node was changed"
+        )),
+        _ => None,
+    };
+    if let Some(why) = refused_luks {
+        if o.from <= 5 && o.to >= 5 {
+            ev.insert(0, p(o.from.max(1), "GATE", "the node's disk encryption is declared: a node of a family that encrypts with LUKS declares its entries, or its site the exclusion — refused before the node changes (GB-481)", format!("echo {} >&2; exit 1", sh_quote(&why))));
+        }
+    }
     // GB-460: a class with its own group resolves the site facts its enrolment reads.
     if !refused {
         if let Some(why) = class_site_facts(repo, target, o)? {
@@ -1745,6 +1769,28 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         record,
         p(11, "A", "WireGuard kernel modules again — changed=0 proves the kmod took, now that wt0 exists", format!("cd '{r}/ops/ansible' && {pre} {inv_before} wireguard-kmod.yml -e target={group} -l {node}")),
     ]);
+    let luks_row = match &luks {
+        NodeLuks::Entries => p(5, "A", "the node's disk encryption, narrowed to the node, before the baseline installs Docker: the installer partition's unlock bound, the docker-data LV carved and mounted (mgmt-host-luks.yml)", format!("cd '{r}/ops/ansible' && {pre} {inv_before} mgmt-host-luks.yml -e target={group} -e site_id={site} -l {node}")),
+        NodeLuks::Excluded(at) => p(5, "SKIP", "the node's disk encryption", format!("echo {}", sh_quote(&format!(">> {node} declares no LUKS entry: luks_volumes_mgmt_host: [] in {at} is the declared exclusion")))),
+        NodeLuks::None | NodeLuks::Missing(_) | NodeLuks::NotAList { .. } => p(5, "SKIP", "the node's disk encryption", format!("echo {}", sh_quote(&format!(">> {node} declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)")))),
+    };
+    let at = ev.iter().position(|e| e.cmd.contains(" mgmt-host-baseline.yml ")).expect("phase 5 runs the baseline");
+    // Before the LUKS role installs its packages, apt reaches the site cache:
+    // the baseline's own site-cache-client role, as a play of its own, so a
+    // site that reaches apt only through its cache does not fail there. A node
+    // with no LUKS step leaves this to the baseline, as before.
+    if matches!(luks, NodeLuks::Entries) {
+        // LUKS runs again right after the baseline: the baseline reboots a node
+        // whose upgrade asks for it, which locks a volume that does not unlock
+        // at boot (passphrase or FIDO2, `noauto` in crypttab), and only the LUKS
+        // play reopens and mounts it. On a volume still open it changes nothing.
+        let again = p(5, "A", "the node's disk encryption again, after the baseline: reopens and mounts what the baseline's reboot locked (mgmt-host-luks.yml)", luks_row.cmd.clone());
+        ev.insert(at + 1, again);
+        ev.insert(at, p(5, "A", "apt points at the site cache before any package is installed (site-cache-client.yml: the baseline's own role; nothing changes where the site declares no cache)", format!("cd '{r}/ops/ansible' && {pre} {inv_before} site-cache-client.yml -e target={group} -l {node}")));
+        ev.insert(at + 1, luks_row);
+    } else {
+        ev.insert(at, luks_row);
+    }
     if reach_declared {
         ev.last_mut().expect("phase 11").cmd = format!("cd '{r}/ops/ansible' && {pre} {inv_after} wireguard-kmod.yml -e target={group} -l {node}");
         let typed_file = target.inventory(site).unwrap_or_default();
@@ -1988,6 +2034,55 @@ fn obs_site_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result<(
         ),
     )
     .into())
+}
+
+/// What the node declares about its disk encryption, for phase 5 and GB-481.
+#[derive(Debug, PartialEq)]
+enum NodeLuks {
+    /// It declares at least one LUKS entry: phase 5 runs mgmt-host-luks.yml.
+    Entries,
+    /// It declares none, and `luks_volumes_mgmt_host: []` (where) excludes it.
+    Excluded(String),
+    /// It declares none, and its family does not require any.
+    None,
+    /// It declares none, and every model of its family (named) encrypts with LUKS.
+    Missing(String),
+    /// A LUKS list is set to text that is neither a list nor a template (an
+    /// inventory line `luks_encrypted_lvs=[]`): refused, GB-481.
+    NotAList { key: &'static str, at: String, value: String },
+}
+
+const LUKS_LISTS: [&str; 3] = ["luks_installer_partitions", "luks_encrypted_lvs", "luks_volumes_mgmt_host"];
+
+fn node_luks(repo: &Path, targets: &Targets, t: &TargetType, site: &str, node: &str) -> Result<NodeLuks> {
+    let mut entries = 0;
+    for key in LUKS_LISTS {
+        match targets::list_entries(repo, t, site, node, key)? {
+            Some((n, _)) => entries += n,
+            // Not a list as written. A template (`"{{ site_lvs }}"`) is
+            // declared: Ansible resolves it and the LUKS play reads it. Any
+            // other text cannot be read as entries, and is refused.
+            None => match targets::text_of(repo, t, site, node, key)? {
+                Some((v, _)) if v.contains("{{") => return Ok(NodeLuks::Entries),
+                Some((value, at)) => return Ok(NodeLuks::NotAList { key, at, value }),
+                None => {}
+            },
+        }
+    }
+    if entries > 0 {
+        return Ok(NodeLuks::Entries);
+    }
+    if let Some((0, at)) = targets::list_entries(repo, t, site, node, "luks_volumes_mgmt_host")? {
+        return Ok(NodeLuks::Excluded(at));
+    }
+    // A node that names no family is not judged, as `doctor --target` does not.
+    let Some((family, _)) = targets.declared_family(repo, t, site, node)? else {
+        return Ok(NodeLuks::None);
+    };
+    Ok(match targets.models(&family) {
+        Some(m) if m.every_model_uses_luks() => NodeLuks::Missing(family),
+        _ => NodeLuks::None,
+    })
 }
 
 pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
@@ -3822,6 +3917,123 @@ mod tests {
         t
     }
 
+    fn host_vars(t: &tempfile::TempDir, body: &str) {
+        let hv = t.path().join("ops/ansible/host_vars");
+        std::fs::create_dir_all(&hv).unwrap();
+        std::fs::write(hv.join("node-x.yml"), body).unwrap();
+    }
+
+    const LUKS_NODE: &str = "luks_installer_partitions:\n  - {name: root, device: /dev/nvme0n1p3, expected_vg: ubuntu-vg, unlock_class: tpm2, passphrase: \"{{ lookup('env', 'ZAGROS_B_CORE_A_LUKS_PASS') }}\"}\nluks_encrypted_lvs:\n  - {name: docker-data, vg: ubuntu-vg, mount_point: /opt/docker-data}\n";
+
+    /// Gate rows I3 and C1: a node that declares LUKS entries is encrypted in
+    /// phase 5, before the baseline installs Docker, so Docker's data-root is
+    /// on the mounted encrypted LV (#1823). The step is mgmt-host-luks.yml
+    /// narrowed to the node.
+    #[test]
+    fn a_node_with_luks_entries_is_encrypted_before_the_baseline() {
+        let t = joiner_checkout();
+        host_vars(&t, LUKS_NODE);
+        for class in ["core", "obs"] {
+            let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            let luks = ph.iter().position(|p| p.cmd.contains(" mgmt-host-luks.yml ")).unwrap_or_else(|| panic!("{class}: no LUKS step"));
+            let base = ph.iter().position(|p| p.cmd.contains(" mgmt-host-baseline.yml ")).unwrap();
+            assert_eq!((ph[luks].n, ph[luks].kind), (5, "A"), "{class}");
+            assert!(luks < base && ph[base].n == 5, "{class}: LUKS before the baseline");
+            let group = if class == "core" { "zagros_b_hosts" } else { "zagros_b_obs_hosts" };
+            // apt reaches the site cache before the LUKS role installs its
+            // packages: the baseline's own site-cache-client role, as a play of
+            // its own, is phase 5's first step.
+            let cache = ph.iter().position(|p| p.cmd.contains(" site-cache-client.yml ")).unwrap_or_else(|| panic!("{class}: no site-cache step"));
+            assert_eq!((ph[cache].n, ph[cache].kind, cache + 1), (5, "A", luks), "{class}: the cache step, then LUKS");
+            assert!(ph[cache].cmd.contains(&format!("site-cache-client.yml -e target={group} -l node-x")), "{class}: {}", ph[cache].cmd);
+            assert!(ph[luks].cmd.contains(&format!("mgmt-host-luks.yml -e target={group} -e site_id=zagros-b -l node-x")), "{class}: {}", ph[luks].cmd);
+            // And again right after the baseline, whose reboot locks a volume
+            // that does not unlock at boot; only the LUKS play reopens it.
+            assert_eq!((ph[base + 1].n, ph[base + 1].kind), (5, "A"), "{class}");
+            assert_eq!(ph[base + 1].cmd, ph[luks].cmd, "{class}: LUKS again after the baseline");
+        }
+    }
+
+    /// A LUKS list set to text that is not a template (an inventory line
+    /// `luks_encrypted_lvs=[]`) is not a list the plan can read: refused at the
+    /// run's first phase (GB-481), not counted as declared.
+    #[test]
+    fn a_luks_list_set_to_plain_text_is_refused() {
+        let t = joiner_checkout();
+        let inv = t.path().join("ops/ansible/inventory");
+        std::fs::create_dir_all(&inv).unwrap();
+        std::fs::write(inv.join("mgmt-hosts.ini"), "[zagros_b_hosts]\nnode-x luks_encrypted_lvs=[]\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let gate = ph.iter().find(|p| p.cmd.contains("GB-481")).expect("refused");
+        assert_eq!((gate.n, gate.kind), (1, "GATE"));
+        assert!(gate.cmd.contains("luks_encrypted_lvs") && gate.cmd.contains("not a list"), "{}", gate.cmd);
+        assert!(!ph.iter().any(|p| p.cmd.contains(" mgmt-host-luks.yml ")), "no LUKS step from it");
+    }
+
+    /// A node that declares no LUKS entry gets a SKIP row in phase 5 saying so,
+    /// and one whose site declares `luks_volumes_mgmt_host: []` says that is the
+    /// declared exclusion.
+    #[test]
+    fn a_node_without_luks_entries_skips_the_step_and_says_why() {
+        let t = joiner_checkout();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let skip = ph.iter().find(|p| p.n == 5 && p.kind == "SKIP").expect("a SKIP row in phase 5");
+        assert!(skip.cmd.contains("node-x declares no LUKS entry"), "{}", skip.cmd);
+        assert!(!ph.iter().any(|p| p.cmd.contains(" mgmt-host-luks.yml ")));
+        assert!(!ph.iter().any(|p| p.cmd.contains(" site-cache-client.yml ")), "the baseline's own role points apt at the cache, as before");
+        std::fs::write(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), format!("{}luks_volumes_mgmt_host: []\n", std::fs::read_to_string(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml")).unwrap())).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let skip = ph.iter().find(|p| p.n == 5 && p.kind == "SKIP").expect("a SKIP row in phase 5");
+        assert!(skip.cmd.contains("the declared exclusion"), "{}", skip.cmd);
+    }
+
+    /// GB-481: a node of a family every model of which prepares an encrypted
+    /// disk with LUKS, and which declares no LUKS entry and no exclusion, is
+    /// refused at the run's first phase, before the node changes. A cloud machine (its root
+    /// encrypted by the provider) and a node with entries are not.
+    #[test]
+    fn a_node_of_an_encrypting_family_with_no_luks_entry_is_refused_gb481() {
+        let t = joiner_checkout();
+        host_vars(&t, "platform_family: host-class\n");
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let gate = ph.iter().find(|p| p.cmd.contains("GB-481")).expect("a GB-481 refusal");
+        assert_eq!((gate.n, gate.kind), (1, "GATE"), "at the run's first phase");
+        assert!(gate.cmd.contains("GB-481: node-x is host-class") && gate.cmd.contains("luks_installer_partitions") && gate.cmd.contains("exit 1"), "{}", gate.cmd);
+        assert!(ph.iter().position(|p| p.cmd.contains("GB-481")).unwrap() < ph.iter().position(|p| p.n == 4).unwrap());
+        host_vars(&t, "platform_family: cloud\n");
+        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "a cloud machine");
+        host_vars(&t, &format!("platform_family: host-class\n{LUKS_NODE}"));
+        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "declares its entries");
+        host_vars(&t, "platform_family: host-class\nluks_volumes_mgmt_host: []\n");
+        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "the declared exclusion");
+        // A run resumed after phase 3 is refused at its first phase, before the
+        // baseline puts Docker on unencrypted storage, as GB-460 and the others are.
+        host_vars(&t, "platform_family: host-class\n");
+        for from in [4, 5] {
+            let ph = plan(t.path(), &Options { from, ..opts("zagros-b", "core", "zagros") }).unwrap();
+            assert!(ph[0].cmd.contains("GB-481") && ph[0].n == from && ph[0].kind == "GATE", "--from {from}: {} {}", ph[0].n, ph[0].cmd);
+        }
+        // A run that ends before phase 5 never reaches the encryption, and is not refused.
+        let ph = plan(t.path(), &Options { from: 1, to: 2, ..opts("zagros-b", "core", "zagros") }).unwrap();
+        assert!(!ph.iter().any(|p| p.cmd.contains("GB-481")), "--to 2");
+        // The refusal names the keys and where they are documented.
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let gate = ph.iter().find(|p| p.cmd.contains("GB-481")).unwrap();
+        assert!(gate.cmd.contains("roles/luks-unlock/defaults/main.yml"), "{}", gate.cmd);
+    }
+
+    /// A LUKS list given as a template (`luks_encrypted_lvs: "{{ site_lvs }}"`)
+    /// is declared: Ansible resolves it, so phase 5 runs the LUKS step and
+    /// GB-481 does not refuse the node.
+    #[test]
+    fn a_templated_luks_list_counts_as_declared() {
+        let t = joiner_checkout();
+        host_vars(&t, "platform_family: host-class\nluks_encrypted_lvs: \"{{ site_lvs }}\"\n");
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(ph.iter().any(|p| p.n == 5 && p.cmd.contains(" mgmt-host-luks.yml ")), "the LUKS step runs");
+        assert!(!ph.iter().any(|p| p.cmd.contains("GB-481")));
+    }
+
     /// Gate row I3, a joining site's secrets: phase 3 of a joiner's core node
     /// runs join-site-secrets.py with the site and its founder, after the
     /// read-only checks and before phase 4 changes the node. An obs node and a
@@ -5222,7 +5434,7 @@ mod tests {
         let t = joiner_checkout();
         let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(ph.iter().all(|p| !p.cmd.contains("ansible-preflight.sh") || !p.cmd.contains("utility-host-bootstrap.yml")), "a joiner never runs the utility play");
-        let skip = ph.iter().find(|p| p.kind == "SKIP").expect("a SKIP line for the utility leg");
+        let skip = ph.iter().find(|p| p.kind == "SKIP" && p.n != 5).expect("a SKIP line for the utility leg");
         assert!(skip.label.contains("state of record stays with the founder zagros"), "{}", skip.label);
         assert!(ph.iter().any(|p| p.cmd.contains("obs-host-bootstrap.yml -e target=zagros_b_obs_hosts")));
 
@@ -5231,7 +5443,7 @@ mod tests {
         std::fs::write(gv.join("vars.yml"), "goatnet_founder: true\n").unwrap();
         std::fs::write(t.path().join("ops/ansible/utility-host-bootstrap.yml"), "---\n").unwrap();
         let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
-        assert!(ph.iter().all(|p| p.kind != "SKIP"));
+        assert!(ph.iter().all(|p| p.kind != "SKIP" || p.n == 5), "only phase 5's disk-encryption line may skip");
         assert!(ph.iter().any(|p| p.cmd.contains("utility-host-bootstrap.yml -e target=zagros_obs_hosts")));
     }
 

@@ -46,8 +46,11 @@ const MAX_COMMAND_ROWS: usize = 33;
 /// appended inside an existing step raises it. 65 since the six founder-limited
 /// plays check their limit first (GB-355): one `&&` each, no new step or prompt.
 /// 66 since the NetBird account baseline is limited to the founder too, with
-/// the same check: one `&&`, no new step or prompt.
-const MAX_COMMAND_SEPARATORS: usize = 66;
+/// the same check: one `&&`, no new step or prompt. 67 since phase 2 runs
+/// mgmt-host-luks.yml again after the baseline, whose reboot locks the
+/// goatlite's passphrase-unlocked docker-data volume: one `&&`, no new step or
+/// prompt.
+const MAX_COMMAND_SEPARATORS: usize = 67;
 const MAX_TUTORIAL_SECTIONS: usize = 7;
 const MAX_TUTORIAL_HEADINGS: usize = 18;
 const MAX_TUTORIAL_BLOCKS: usize = 36;

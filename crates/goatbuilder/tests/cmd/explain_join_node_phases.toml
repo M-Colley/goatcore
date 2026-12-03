@@ -8,7 +8,7 @@ join-node: 15 phases. goatbuilder explain join-node <phase> answers for one, by 
   2  seed-key           T + GATE             seed the SSH key
   3  repo-work          GATE + T             repo work first: group, inventory, pins, exclusions; then the node's clock; a joiner's secrets
   4  quiet-apt          T                    quiet apt on the node
-  5  baseline           A                    host baseline, narrowed to the node
+  5  baseline           A + SKIP             disk encryption, then the host baseline, narrowed to the node
   6  wireguard-first    A                    WireGuard kernel modules, first pass
   7  ca                 GATE                 the CA this site trusts is its own
   8  enrol-url          GATE                 the site declares where its nodes enrol

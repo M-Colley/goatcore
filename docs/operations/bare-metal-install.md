@@ -99,9 +99,13 @@ reachable, so a miss fails there rather than mid-play.
 
 You want: the hostname you set, `nvme0n1p3` as `crypto_LUKS` over an `ubuntu-vg`
 with free space, `/dev/tpm0` present, and key-auth working. That is the exact
-state `seed-ssh-key.sh` → `mgmt-host-baseline.yml` → `mgmt-host-luks.yml` (which
-enrolls TPM2 and carves the `docker-data` LV) → `goat-standup.sh <site>` take over
-from. **Do not** enable TPM2 auto-unlock by hand here — the LUKS node class does
+state `seed-ssh-key.sh` → `site-cache-client.yml` → `tang-server.yml` →
+`mgmt-host-luks.yml` (which enrolls TPM2 and carves the `docker-data` LV) →
+`mgmt-host-baseline.yml` (which installs Docker onto the mounted LV) →
+`mgmt-host-luks.yml` again (which reopens what the baseline's reboot locked) →
+`goat-standup.sh <site>` take over from; the standup's phase 2 runs the same
+order. The LUKS role refuses to mount the LV over a `/opt/docker-data` that
+already holds files, so the baseline must not run first. **Do not** enable TPM2 auto-unlock by hand here — the LUKS node class does
 it idempotently and records it.
 
 ## 5. Standards for every node: it will move

@@ -2502,7 +2502,14 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     // the steps a type keeps for a founder (obs's utility leg), so their plays are
     // never asked of it.
     let joiner = crate::joinnode::site_is_joiner(repo, site);
-    let plays: Vec<&crate::targets::Play> = converged.phases.iter().filter(|e| e.applies(joiner)).flat_map(|e| &e.plays).collect();
+    // Each play once: a step may run one play twice (obs's baseline leg runs
+    // mgmt-host-luks.yml before and after the baseline).
+    let mut plays: Vec<&crate::targets::Play> = Vec::new();
+    for p in converged.phases.iter().filter(|e| e.applies(joiner)).flat_map(|e| &e.plays) {
+        if !plays.iter().any(|q| q.play == p.play && q.from == p.from) {
+            plays.push(p);
+        }
+    }
     let whose = if joiner { format!(" ({site} joins a goatnet: the plays a joining site runs)") } else { String::new() };
     checks.push(match crate::targets::missing_play_refusal(repo, &t.name, plays.iter().copied(), "") {
         Some(e) => refused("plays", format!("{e:#}"), "run from a tree that has the play, as the message says"),

@@ -23,8 +23,13 @@ phases:
   - label: "observability host: baseline + LUKS (own nodes only)"
     leg: baseline
     plays:
-      - {play: mgmt-host-baseline.yml, args: "-e target={group} -e site_id={site}"}
+      # Encrypted before the baseline installs Docker; apt reaches the site cache
+      # first. LUKS runs again after the baseline, whose reboot locks a volume
+      # that does not unlock at boot; only the LUKS play reopens it.
+      - {play: site-cache-client.yml, args: "-e target={group}"}
       - {play: tang-server.yml, args: "-e target={group}"}
+      - {play: mgmt-host-luks.yml, args: "-e target={group} -e site_id={site}"}
+      - {play: mgmt-host-baseline.yml, args: "-e target={group} -e site_id={site}"}
       - {play: mgmt-host-luks.yml, args: "-e target={group} -e site_id={site}"}
   # The pub/sub state of record has one primary per goatnet, at the founder; a
   # joiner's obs host does not start a second one.

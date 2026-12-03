@@ -4,8 +4,8 @@
 #
 # Used by mgmt-host-baseline.yml so any new mgmt-host site (vega on-prem,
 # region B hardware, future Karbon 801s) gets Docker as part of the
-# baseline turnkey chain — before mgmt-host-luks.yml and the per-site
-# bootstrap playbook run.
+# baseline turnkey chain — after mgmt-host-luks.yml has mounted the encrypted
+# docker-data LV, and before the per-site bootstrap playbook runs.
 #
 # Convention: Docker is the canonical container orchestrator today per
 # ADR 0207. Podman + Quadlet is the active successor track (Phase 2D

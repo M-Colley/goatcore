@@ -1,4 +1,10 @@
 ---
+# First, before anything on the host changes: an encrypted LV's mount point
+# must be safe to mount over (encrypted-lv-mount-point-check.yml).
+- name: Check each encrypted LV's mount point before anything changes
+  ansible.builtin.include_tasks: encrypted-lv-mount-point-check.yml
+  when: (luks_encrypted_lvs | default([])) | length > 0
+
 - name: Install base cryptsetup tooling
   ansible.builtin.apt:
     name: "{{ luks_packages_base }}"

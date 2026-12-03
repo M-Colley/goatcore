@@ -544,11 +544,14 @@ phases:
   kind: A
   title: host baseline + LUKS
   what: >-
-    Brings the site's own nodes to the host baseline (docker and containerd data roots,
-    sysctls,
-    the clock presync unit),
+    Points apt at the site cache,
     installs the tang server,
-    and sets up LUKS for the declared volumes.
+    and sets up LUKS for the declared volumes,
+    then brings the site's own nodes to the host baseline (docker and containerd data roots,
+    sysctls,
+    the clock presync unit):
+    each host is encrypted before the baseline installs Docker,
+    and LUKS runs again after the baseline to reopen what its reboot locked.
     On an obs-only run it does the same for the obs host,
     then its utility half (Forgejo).
   why: >-
@@ -564,9 +567,10 @@ phases:
     the tang server.
   verify: '`DockerRootDir` is the encrypted mount; on hardware `findmnt /opt/docker-data` shows the LUKS mapper'
   runs: >-
-    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/site-cache-client.yml,
     ops/ansible/tang-server.yml,
     ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/mgmt-host-baseline.yml,
     ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
     goatcore has none)
   by_hand: >-
@@ -1145,16 +1149,17 @@ phases:
   what: >-
     On a site with an obs host,
     starts with phase 2 in the background:
-    the obs host's baseline and LUKS,
+    the obs host's site cache, Tang and LUKS, then its baseline, then LUKS again,
     then its utility half (the docker data root on the NVMe,
     then Forgejo).
   why: Nothing in the obs host's host half depends on the core, so it runs alongside phases 2 to 6.
   changes: 'The obs host: packages, LUKS, the docker data root, Forgejo.'
   verify: its log `<state>/standup-<site>-obs-host.log` ends with `Forgejo GREEN`
   runs: >-
-    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/site-cache-client.yml,
     ops/ansible/tang-server.yml,
     ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/mgmt-host-baseline.yml,
     ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
     goatcore has none)
   by_hand: >-
@@ -1413,25 +1418,45 @@ phases:
 - verb: join-node
   phase: 5
   id: baseline
-  kind: A
-  title: host baseline, narrowed to the node
+  kind: A + SKIP
+  title: disk encryption, then the host baseline, narrowed to the node
   what: >-
-    Runs the host baseline on the node only:
+    First, for a node that declares LUKS entries:
+    site-cache-client.yml points apt at the site cache (the baseline's own role),
+    then mgmt-host-luks.yml binds the unlock of the installer's partition
+    and carves and mounts the docker-data LV.
+    A node that declares none gets a SKIP line saying so.
+    Then the host baseline on the node only:
     packages and apt upgrade,
     the docker and containerd data roots,
     sysctls,
     and reboot waves.
-  why: Every service phase 13 deploys runs on this baseline.
-  changes: 'The node: packages, sysctls, systemd units, its data roots; it may reboot.'
-  verify: the play ends `failed=0`
-  runs: ops/scripts/ansible-preflight.sh, ops/ansible/mgmt-host-baseline.yml
+    Then, for a node with LUKS entries, mgmt-host-luks.yml again:
+    it reopens and mounts a volume the baseline's reboot locked.
+  why: >-
+    Every service phase 13 deploys runs on this baseline,
+    and Docker's data-root must be on the encrypted LV before Docker is installed.
+  changes: >-
+    The node:
+    its LUKS keyslots and the docker-data LV,
+    packages,
+    sysctls,
+    systemd units,
+    its data roots;
+    it may reboot.
+  verify: every play ends `failed=0`, and /opt/docker-data is a mount where the node declares the LV
+  runs: >-
+    ops/scripts/ansible-preflight.sh, ops/ansible/site-cache-client.yml, ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/mgmt-host-baseline.yml
   by_hand: >-
     goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 5 --to 5
     --dry-run prints this phase's commands exactly as the run starts them;
     run each one from the repository root with bash -euo pipefail -c '<command>'
   read: docs/tutorials/02-first-federated-node.md#run-it-on-your-hardware
-  failed_because: the session dropped during a reboot wave, or a package step failed
-  then: run it detached if the session may drop, then resume with --from 5
+  failed_because: >-
+    a LUKS entry's passphrase is unset, the docker-data mount point holds files and is not a mount,
+    the session dropped during a reboot wave, or a package step failed
+  then: set what the refusal names, or run it detached if the session may drop, then resume with --from 5
 - verb: join-node
   phase: 6
   id: wireguard-first
@@ -1761,9 +1786,10 @@ phases:
     ops/scripts/require-secret.sh,
     ops/ansible/goat-coredns.yml,
     ops/ansible/obs.yml,
-    ops/ansible/mgmt-host-baseline.yml,
+    ops/ansible/site-cache-client.yml,
     ops/ansible/tang-server.yml,
     ops/ansible/mgmt-host-luks.yml,
+    ops/ansible/mgmt-host-baseline.yml,
     ops/ansible/utility-host-bootstrap.yml (an assembled tree's play;
     goatcore has none),
     ops/ansible/obs-host-bootstrap.yml,
