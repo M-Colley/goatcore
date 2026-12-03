@@ -32,3 +32,4 @@ portal-c5-acl-render-after-heal	inventory P42 not built for a cut: the portal re
 console-x3-parent-cycle-both-sides	inventory rule X3 not built for the console: org_parent_edges.id is a per-site identity, not a text id, and a parent cycle is not a query in a value_collisions view
 console-x9-installer-report-vs-revoke	inventory rule X9 not built for the console: no console_local.ssh_key_installs table for installer reports
 console-c3-invite-revoke-vs-consume	inventory class 3 not built for the console: no goat_revocations ledger kind console.invite
+console-c3-offboard-runs-at-both-sites	inventory C11 not built: no console_local.offboard_claims table for the offboard claim, and the native revoke sets the Kratos identity inactive through PATCH /state, not the kratos.identity ledger
