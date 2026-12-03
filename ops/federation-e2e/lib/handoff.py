@@ -80,7 +80,8 @@ def argv(v, what, allow_null=False):
 
 
 def code_of(sha256):
-    h = sha256.lower()
+    # goatbuilder writes sha256:<hex>, as in its journal and carry entries; bare hex is read too.
+    h = sha256.lower().removeprefix("sha256:")
     if not re.fullmatch(r"[0-9a-f]{64}", h):
         die(f"result_sha256 is not a sha256: {sha256!r}")
     d = h[:32]
@@ -130,7 +131,7 @@ def cmd_wayback(path):
         die("the way-back object names no result_path")
     if not isinstance(code, str) or norm_code(code) != norm_code(code_of(str(sha))):
         die(f"confirm_code {code!r} is not the first 32 hex digits of result_sha256 {sha!r}")
-    print(json.dumps({"result_path": rp, "result_sha256": sha.lower(), "confirm_code": code,
+    print(json.dumps({"result_path": rp, "result_sha256": sha.lower().removeprefix("sha256:"), "confirm_code": code,
                       "import": argv(h.get("import"), "import"), "then": argv(h.get("then"), "then")}))
 
 

@@ -264,6 +264,15 @@ def handoff_checks():
         write_text(os.path.join(d, "bad.json"), json.dumps(way))
         r = run("wayback", os.path.join(d, "bad.json"))
         check(r.returncode == 2, "handoff wayback refuses a confirm code that is not the result's")
+        # goatbuilder writes result_sha256 as sha256:<hex>, as in its journal and carry entries.
+        way["handoff"]["confirm_code"], way["handoff"]["result_sha256"] = code, "sha256:" + sha
+        write_text(os.path.join(d, "way2.json"), json.dumps(way))
+        r = run("wayback", os.path.join(d, "way2.json"))
+        check(r.returncode == 0 and json.loads(r.stdout)["confirm_code"] == code, f"handoff wayback refuses goatbuilder's sha256:<hex>: {r.stderr.strip()}")
+        way["handoff"]["confirm_code"] = "0000 " * 8
+        write_text(os.path.join(d, "bad2.json"), json.dumps(way))
+        r = run("wayback", os.path.join(d, "bad2.json"))
+        check(r.returncode == 2, "handoff wayback refuses a confirm code that is not a sha256:<hex> result's")
         r = run("fill", json.dumps(stop["handoff"]["import"]), "--result", "/tmp/r.json", "--code", code)
         check(r.returncode == 0 and json.loads(r.stdout)[5:] == ["/tmp/r.json", "--sha256", code], f"handoff fill replaces whole-element tokens: {r.stderr.strip()}")
         r = run("fill", json.dumps(["x", "--file={result}"]), "--result", "/tmp/r.json")
@@ -1208,6 +1217,37 @@ def twodriver_end_state_checks():
     # docker cp writes or reads there is not the one a process in the host sees.
     for ln in u1.splitlines():
         check(not ("docker cp" in ln and re.search(r'-(ops|edrv|edge|core)[^ ]*:/tmp/', ln)), f"twodrivers.sh: docker cp to or from /tmp in a host: {ln.strip()}")
+    # The edge driver reaches its edge host at the address the inventory names (edge_ip), the
+    # one goatbuilder's probe and plays use, through its own network; the check proves that one.
+    m = re.search(r"^td_edge_driver\(\) \{.*?^\}$", u1, re.S | re.M)
+    check(m is not None and 'ip route add "$(edge_ip "$s")/32" via "$(edrv_edge_ip "$s")"' in m.group(0),
+          "twodrivers.sh: the edge driver has no route to the edge host's inventory address")
+    reach = [ln for ln in u1.splitlines() if '"td-$s-edge-driver-reaches-the-edge"' in ln]
+    check(len(reach) == 1 and 'goat@$(edge_ip "$s")' in reach[0],
+          "twodrivers.sh: the edge driver's reach check does not use the inventory's address")
+    # The controller runs every goatbuilder command, the import and the run after it included,
+    # in the environment drive gives the one-driver avenue (the CA, the signing key, the core,
+    # the context, the directory): the same variable names, read from both functions.
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    dm = re.search(r"^drive\(\) \{.*?^\}$", eng, re.S | re.M)
+    tm = re.search(r"^td_ctl_exec\(\) \{.*?^\}$", u1, re.S | re.M)
+    # (drive's lines for the script avenue only are not the controller's: this unit drives goatbuilder)
+    names = lambda body: set(re.findall(r"-e \"?([A-Z_][A-Z0-9_]*)[=\"]",
+                                        "\n".join(x for x in body.splitlines() if '= script ]' not in x)))
+    check(dm is not None and tm is not None and names(dm.group(0)) == names(tm.group(0)),
+          f"twodrivers.sh: td_ctl_exec's environment is not drive's: {sorted(names(dm.group(0)) ^ names(tm.group(0))) if dm and tm else 'no td_ctl_exec'}")
+    for step in ("imported", "then"):
+        ln = [x for x in u1.splitlines() if f'"td-$s-handoff-$i-{step}"' in x]
+        nxt = u1.splitlines()[u1.splitlines().index(ln[0]) + 1] if ln else ""
+        check("td_ctl_exec" in nxt, f"twodrivers.sh: the controller's {step} step does not run in td_ctl_exec")
+    # The controller holds the operator's goat context (profile, CA roots, declaration) and its
+    # working directory, which prepare_edge places on the workspace, as peer_agree does for the
+    # one-driver units; the side that listens first is A.
+    um = re.search(r"^unit_main\(\) \{.*?^\}$", u1, re.S | re.M)
+    body = um.group(0) if um else ""
+    pa, pb = body.find('prepare_edge "$A" "$B" true'), body.find('prepare_edge "$B" "$A" false')
+    dl = body.find("td_declare_two")
+    check(pa >= 0 and pb >= 0 and dl > max(pa, pb), "twodrivers.sh: the controllers get no goat context (prepare_edge) before the run")
     # The unit records the end state from these judges, and no step is a fixed failure.
     u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
     for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):

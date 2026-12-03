@@ -40,13 +40,16 @@ td_edge_driver() { # $1 sovereign
     -v "$(goat_of "$s"):/usr/local/bin/goat:ro" -v "$GB:/usr/local/bin/goatbuilder:ro" \
     -e container=docker "$HOST_IMAGE" >/dev/null
   wait_ready "$HP-$s-edrv"
+  # The inventory names the edge host by its address on the sovereign's network, as goatbuilder's
+  # probe and plays use it; the edge driver reaches that address through its own network only.
+  docker exec "$HP-$s-edrv" ip route add "$(edge_ip "$s")/32" via "$(edrv_edge_ip "$s")"
   # The controller has no route to the edge host.
   docker exec "$HP-$s-ops" ip route add blackhole "$(edge_ip "$s")/32"
 }
 
 td_topology_checks() { # $1 sovereign
   local s="$1" ssh="ssh -o BatchMode=yes -o ConnectTimeout=5 -i /etc/fed-e2e/id_ed25519"
-  rec "td-$s-edge-driver-reaches-the-edge" --expect-in "$HP-$s-edge" -- docker exec "$HP-$s-edrv" $ssh "goat@$(edrv_edge_ip "$s")" hostname
+  rec "td-$s-edge-driver-reaches-the-edge" --expect-in "$HP-$s-edge" -- docker exec "$HP-$s-edrv" $ssh "goat@$(edge_ip "$s")" hostname
   rec "td-$s-edge-driver-cannot-reach-the-core" --expect-exit 1 -- docker exec "$HP-$s-edrv" bash -c "exec 3<>/dev/tcp/$(core_ip "$s")/22"
   rec "td-$s-controller-cannot-reach-the-edge" --expect-exit 1 -- docker exec "$HP-$s-ops" bash -c "timeout 5 bash -c 'exec 3<>/dev/tcp/$(edge_ip "$s")/22'"
   rec "td-$s-controller-reaches-the-core" --expect-in "$HP-$s-core" -- docker exec "$HP-$s-ops" ssh -o BatchMode=yes -o ConnectTimeout=5 "goat@$(core_ip "$s")" hostname
@@ -69,6 +72,11 @@ unit_main() {
   done
   say "two drivers per sovereign: the topology the contract asks for, enforced by the network"
   for s in "$A" "$B"; do td_topology_checks "$s"; done
+
+  # Each controller holds its operator's goat context (profile, CA roots, the declaration) and
+  # its working directory, as peer_agree gives the one-driver units; A listens first.
+  prepare_edge "$A" "$B" true
+  prepare_edge "$B" "$A" false
 
   # The operator's declaration that this peering is run from two drivers: `drivers: two` on
   # its peerings: entry, in the controller's checkout, committed (a hand-off needs a clean tree).
@@ -109,10 +117,28 @@ PY
 }
 
 # The controller's goatbuilder, as an operator runs it there; $1 us, $2 them, then arguments.
+# The controller is the operator's machine of record: each command there runs in the environment
+# drive gives the one-driver avenue (lib/engine.sh), the same variables; the harness checks they match.
+td_ctl_exec() { # $1 us, $2 them, then the argv to run on the controller
+  local s="$1" them="$2"; shift 2
+  local env=(
+    -e "GOAT_CONTEXT=$(ctx_of "$s" "$them")"
+    -e "FED_WORK=/var/lib/goat-federation/$them"
+    -e "FED_SIGNING_KEY=/etc/fed-e2e/signing.key"
+    -e "FED_CA_CERT=/etc/fed-e2e/ca.pem" -e "FED_CA_KEY=/etc/fed-e2e/ca-key.pem"
+    -e "FED_CORE_CN=core-$s" -e "FED_CORE_SAN=$(core_ip "$s")"
+    -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"
+    -e "FED_CORE_CONFIG_PATH=$(core_config "$s")"
+    -e GOAT_AWS_MODE=none -e GOAT_BIN=/usr/local/bin/goat -e HOME=/root -e GOAT_ANSIBLE_TRUNK_REMOTE=origin
+    -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
+    -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem
+  )
+  if nodir "$s" "$them"; then env+=(-e FED_NO_DIRECTORY=1); else env+=(-e "FED_DIRECTORY_URL=https://$DIRECTORY_IP:8443"); fi
+  docker exec "${env[@]}" -w /opt/goat "$HP-$s-ops" "$@"
+}
 td_ctl() {
   local s="$1" them="$2"; shift 2
-  docker exec -e "FED_WORK=/var/lib/goat-federation/$them" -e HOME=/root -e GOAT_AWS_MODE=none -w /opt/goat \
-    "$HP-$s-ops" goatbuilder -C /opt/goat --yes "$@"
+  td_ctl_exec "$s" "$them" goatbuilder -C /opt/goat --yes "$@"
 }
 # The edge driver's, the same way.
 td_edge() {
@@ -194,10 +220,10 @@ td_follow() { # $1 us, $2 them
     il="$(python3 "$TD_HANDOFF" run-line "$imp")" && tl="$(python3 "$TD_HANDOFF" run-line "$thn")" \
       || { rec "td-$s-handoff-$i-import-then-read" -- false; return 0; }
     rec "td-$s-handoff-$i-imported" -- bash -c \
-      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -w /opt/goat $HP-$s-ops $il"
+      "td_ctl_exec '$s' '$them' $il"
     out="$RECORD/td-$s-ctl-$i.json"
     rec "td-$s-handoff-$i-then" -- bash -c \
-      "docker exec -e FED_WORK=/var/lib/goat-federation/$them -e HOME=/root -e GOAT_AWS_MODE=none -w /opt/goat $HP-$s-ops $tl -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
+      "td_ctl_exec '$s' '$them' $tl -o json > '$out'; rc=\$?; tail -c 2000 '$out'; exit \$rc"
   done
   rec "td-$s-hand-offs-ended" -- bash -c "echo 'more than 20 hand-offs on $s'; exit 1"
 }
@@ -221,4 +247,4 @@ td_end_state() {
   [ -e "$RECORD/td-kill-tried" ] || rec "td-edge-half-killed-and-resumed" -- bash -c \
     "echo 'phase ${TD_KILL_PHASE:-11}: $A never handed its edge half off, so nothing was killed'; exit 1"
 }
-export -f td_ctl td_edge td_sync_checkout
+export -f td_ctl_exec td_ctl td_edge td_sync_checkout
