@@ -1,0 +1,243 @@
+---
+# vendor-bridge-deploy.yml: one vendor bridge on a vendor gateway, a release component
+# (fleet-pins artifact_type: release, release.bundle: sigstore; gate J19; ADR 1255;
+# docs/design/goatbuilder-build-targets.md section 3.9).
+#
+# goatbuilder verifies the release on the operator's machine before any host: the
+# pin's SHA256SUMS digest, its Sigstore bundle for vendor-bridges' bridge-release.yml
+# at the pin's tag, and the archive's listed SHA-256. Then, on each host of the target
+# group, by the bridge's own install contract (packaging/INSTALL.md in vendor-bridges):
+#   1 the release-file role puts the verified archive in place and records the pin; it
+#     is held to its SHA-256 on the host once more
+#   2 the archive is unpacked as root, into a directory named for that SHA-256 that
+#     only root can write, every member judged first (files/xf-pipe-unpack.py)
+#   3 its install.sh puts the bridge at /opt/vendor-bridges/<bridge>/<version>/, points
+#     `current` at it (the version before stays as `previous`), creates the system user
+#     vendor-bridges and installs and enables vendor-bridges-<bridge>.service
+#   4 the goatnet's configuration: /etc/vendor-bridges/<bridge>.yml, fabric.json5 and
+#     <bridge>.env, root's and read by the vendor-bridges group
+#   5 start, or restart on a new version or configuration; the service is active, and
+#     stays up
+#
+# What a goatnet supplies, in its group_vars (no default; GB-469 names it), per bridge:
+#   vendor_bridges:
+#     <bridge>:                 the bridge the archive carries (its BRIDGE file)
+#       gateway: {...}          the gateway configuration (<bridge>.yml): its
+#                               destinations and `mappings:`, as a mapping
+#       fabric: "..."           the Zenoh client configuration (fabric.json5), JSON5 text
+#       keys: [<key expr>, ...] the fabric key expressions it subscribes to
+#       env: {NAME: value}      optional: variables the vendor's SDK reads (no LD_ name)
+#   A credential belongs in `fabric` or `env`, both written 0640 and read only by the
+#   service's group; never in `keys`, which is the service's command line.
+#
+# Rollback (release_file_rollback=true): the role switches back to the archive before,
+# whose install.sh points `current` back at that version (INSTALL.md). goatbuilder
+# deploy and ops/scripts/deploy-component.sh run it; never by hand with files nothing
+# verified.
+- name: vendor bridge | from its release
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  become: true
+  vars:
+    # A play's vars outrank group_vars: what root unpacks and runs is root's alone.
+    release_file_root: /opt/goat/releases
+    release_file_owner: root
+    release_file_group: root
+    release_file_mode: "0644"
+    _vb_home: "{{ release_file_root }}/{{ release_file_component }}"
+    _vb_unpacked: /opt/goat/vendor-bridges-unpacked
+    _vb_etc: /etc/vendor-bridges
+  tasks:
+    - name: vendor bridge | the release names one bridge
+      ansible.builtin.set_fact:
+        _vb_bridge: "{{ release_file_component | mandatory | regex_replace('^vendor-bridge-', '') }}"
+
+    - name: vendor bridge | the goatnet supplies the bridge's configuration
+      vars:
+        _vb_c: "{{ (vendor_bridges | default({}))[_vb_bridge] | default(none) if (vendor_bridges | default({})) is mapping else none }}"
+      ansible.builtin.assert:
+        that:
+          - release_file_component is match('^vendor-bridge-[a-z0-9]+(-[a-z0-9]+)*$')
+          - _vb_c is mapping
+          - _vb_c.gateway | default(none) is mapping and _vb_c.gateway | length > 0
+          - _vb_c.fabric | default(none) is string and _vb_c.fabric | length > 0
+          - _vb_c['keys'] | default(none) is sequence and _vb_c['keys'] is not string and _vb_c['keys'] | length > 0
+          - _vb_c['keys'] | reject('string') | list | length == 0
+          - _vb_c['keys'] | reject('match', '^[A-Za-z0-9_/*$@.:=-]+$') | list | length == 0
+          - _vb_c.env | default({}) is mapping
+          - _vb_c.env | default({}) | dict2items | rejectattr('key', 'match', '^[A-Z_][A-Z0-9_]*$') | list | length == 0
+          - _vb_c.env | default({}) | dict2items | map(attribute='key') | select('equalto', 'VENDOR_BRIDGES_KEYS') | list | length == 0
+          - _vb_c.env | default({}) | dict2items | map(attribute='key') | select('match', '^LD_') | list | length == 0
+          - _vb_c.env | default({}) | dict2items | map(attribute='value') | map('string') | select('search', '[\\x00-\\x1f"\\\\]') | list | length == 0
+        fail_msg: >-
+          GB-469 the vendor bridge {{ _vb_bridge }}'s configuration is not supplied: set
+          vendor_bridges.{{ _vb_bridge }} in the group_vars of {{ target }}, with gateway
+          (its destinations and mappings, as a mapping), fabric (the Zenoh client
+          configuration, JSON5 text) and keys (the key expressions it subscribes to:
+          letters, digits and _/*$@.:=- only), and env, when set, a mapping of upper-case
+          names to values with no control character, quote or backslash, other than
+          VENDOR_BRIDGES_KEYS or a name starting LD_ (the dynamic loader's). Nothing was
+          installed.
+        quiet: true
+
+    - name: vendor bridge | 1 the verified archive is in place (release-file)
+      ansible.builtin.include_role:
+        name: release-file
+
+    - name: vendor bridge | 1 where the releases are, every link resolved
+      ansible.builtin.command:
+        argv: [realpath, -e, "{{ _vb_home }}"]
+      register: _vb_real
+      changed_when: false
+
+    - name: vendor bridge | 1 the archive current names
+      ansible.builtin.stat:
+        path: "{{ _vb_home }}/current"
+        follow: false
+      register: _vb_link
+
+    - name: vendor bridge | 1 that archive, read again, and its directories
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        checksum_algorithm: sha256
+        get_checksum: "{{ item == (_vb_link.stat.lnk_source | default('')) }}"
+      loop:
+        - "{{ _vb_link.stat.lnk_source | default(_vb_home ~ '/current') }}"
+        - "{{ _vb_link.stat.lnk_source | default(_vb_home ~ '/current') | dirname }}"
+        - "{{ _vb_real.stdout }}"
+        - "{{ _vb_real.stdout | dirname }}"
+      register: _vb_stats
+
+    - name: vendor bridge | 1 it is the verified archive of this bridge
+      vars:
+        _vb_file: "{{ _vb_stats.results[0].stat }}"
+        _vb_src: "{{ _vb_link.stat.lnk_source | default('') }}"
+      ansible.builtin.assert:
+        that:
+          - _vb_link.stat.islnk | default(false)
+          - _vb_file.exists and _vb_file.isreg
+          - _vb_src is match('^' ~ (_vb_real.stdout | regex_escape) ~ '/[0-9a-f]{64}/vendor-bridges-' ~ (_vb_bridge | regex_escape) ~ '_[0-9A-Za-z.+~-]+_linux_(amd64|arm64)[.]tar[.]gz$')
+          - _vb_file.checksum == (_vb_src | dirname | basename)
+          - (release_file_rollback | default(false) | bool) or _vb_src == (_vb_real.stdout ~ '/' ~ _rf_sha256 ~ '/' ~ _rf_name)
+          - _vb_stats.results | map(attribute='stat') | rejectattr('exists') | list | length == 0
+          - _vb_stats.results | map(attribute='stat.pw_name') | unique | list == [release_file_owner]
+          - _vb_stats.results | map(attribute='stat.wgrp') | select | list | length == 0
+          - _vb_stats.results | map(attribute='stat.woth') | select | list | length == 0
+        fail_msg: "{{ _vb_home }}/current is not a verified archive of the vendor bridge {{ _vb_bridge }}, or someone other than {{ release_file_owner }} can change it ({{ _vb_src or 'missing' }}): nothing installed"
+        quiet: true
+
+    - name: vendor bridge | 2 the archive and where it is unpacked
+      ansible.builtin.set_fact:
+        _vb_archive: "{{ _vb_link.stat.lnk_source }}"
+        _vb_sha: "{{ _vb_link.stat.lnk_source | dirname | basename }}"
+        _vb_top: "{{ _vb_link.stat.lnk_source | basename | regex_replace('[.]tar[.]gz$', '') }}"
+
+    # Every member judged first; the tree is root's, writable by root alone, as the
+    # bridge's install.sh requires of what it copies.
+    - name: vendor bridge | 2 unpack it, or hold what is there to it
+      ansible.builtin.script:
+        cmd: "xf-pipe-unpack.py {{ _vb_archive | quote }} {{ _vb_top | quote }} {{ (_vb_unpacked ~ '/' ~ _vb_sha) | quote }} root bin/open-entity-gateway"
+        executable: python3
+      register: _vb_unpack
+      changed_when: (_vb_unpack.stdout | from_json).changed
+
+    - name: vendor bridge | 2 the archive is this bridge's
+      ansible.builtin.slurp:
+        src: "{{ _vb_unpacked }}/{{ _vb_sha }}/{{ _vb_top }}/BRIDGE"
+      register: _vb_named
+
+    - name: vendor bridge | 2 the archive is this bridge's
+      ansible.builtin.assert:
+        that: (_vb_named.content | b64decode | trim) == _vb_bridge
+        fail_msg: "the archive names the bridge {{ _vb_named.content | b64decode | trim }}, and the release component is {{ release_file_component }}: nothing installed"
+        quiet: true
+
+    - name: vendor bridge | 3 the version current names before
+      ansible.builtin.stat:
+        path: "/opt/vendor-bridges/{{ _vb_bridge }}/current"
+        follow: false
+      register: _vb_was
+
+    # It installs a version once, refuses an installed version with other contents,
+    # and changes nothing when this version is already current.
+    - name: vendor bridge | 3 install it (its install.sh)
+      ansible.builtin.command:
+        argv: ["{{ _vb_unpacked }}/{{ _vb_sha }}/{{ _vb_top }}/install.sh"]
+      register: _vb_install
+      changed_when: false
+
+    - name: vendor bridge | 3 the version installed
+      ansible.builtin.slurp:
+        src: "{{ _vb_unpacked }}/{{ _vb_sha }}/{{ _vb_top }}/VERSION"
+      register: _vb_version
+
+    - name: vendor bridge | 3 current names it
+      ansible.builtin.stat:
+        path: "/opt/vendor-bridges/{{ _vb_bridge }}/current"
+        follow: false
+      register: _vb_current
+      failed_when: not (_vb_current.stat.islnk | default(false)) or _vb_current.stat.lnk_source | basename != (_vb_version.content | b64decode | trim)
+
+    - name: vendor bridge | 4 its configuration
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ _vb_etc }}/{{ item.file }}"
+        owner: root
+        group: vendor-bridges
+        mode: "0640"
+      loop:
+        - {file: "{{ _vb_bridge }}.yml", content: "{{ vendor_bridges[_vb_bridge].gateway | to_nice_yaml(indent=2) }}"}
+        - {file: fabric.json5, content: "{{ vendor_bridges[_vb_bridge].fabric }}"}
+        - file: "{{ _vb_bridge }}.env"
+          content: |
+            VENDOR_BRIDGES_KEYS="{% for k in vendor_bridges[_vb_bridge]['keys'] %}--key {{ k }}{{ ' ' if not loop.last else '' }}{% endfor %}"
+            {% for k, v in (vendor_bridges[_vb_bridge].env | default({})).items() %}
+            {{ k }}="{{ v }}"
+            {% endfor %}
+      loop_control:
+        label: "{{ item.file }}"
+      no_log: true
+      register: _vb_config
+
+    - name: vendor bridge | 4 the gateway configuration checks
+      ansible.builtin.command:
+        argv: ["/opt/vendor-bridges/{{ _vb_bridge }}/current/bin/open-entity-gateway", check, --config, "{{ _vb_etc }}/{{ _vb_bridge }}.yml"]
+      become_user: vendor-bridges
+      changed_when: false
+
+    - name: vendor bridge | 5 is it running already
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "vendor-bridges-{{ _vb_bridge }}.service"]
+      register: _vb_before
+      changed_when: false
+      failed_when: false
+
+    - name: vendor bridge | 5 start
+      ansible.builtin.systemd_service:
+        name: "vendor-bridges-{{ _vb_bridge }}.service"
+        enabled: true
+        state: started
+
+    - name: vendor bridge | 5 restart on a new version or configuration
+      ansible.builtin.systemd_service:
+        name: "vendor-bridges-{{ _vb_bridge }}.service"
+        state: restarted
+      when:
+        - (_vb_before.stdout | trim) == 'active'
+        - (_vb_was.stat.lnk_source | default('')) != _vb_current.stat.lnk_source or _vb_config.changed
+
+    - name: vendor bridge | 5 it stays up
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: vendor bridge | 5 the service is active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "vendor-bridges-{{ _vb_bridge }}.service"]
+      register: _vb_active
+      changed_when: false
+      failed_when: (_vb_active.stdout | trim) != 'active'
+
+    - name: vendor bridge | what runs
+      ansible.builtin.debug:
+        msg: "vendor-bridges-{{ _vb_bridge }}.service runs {{ _vb_bridge }} {{ _vb_version.content | b64decode | trim }} from {{ release_file_ref | default('its release') }}"

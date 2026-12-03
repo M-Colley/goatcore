@@ -1,0 +1,16 @@
+code: GB-469
+tool: goatbuilder
+title: a vendor bridge's configuration is not supplied
+what: "ops/ansible/vendor-bridge-deploy.yml installs one vendor bridge on a vendor gateway (a release component, gate J19; ADR 1255) by the bridge's own install.sh, and what it bridges is the goatnet's: goatcore holds no default. The vendor gateway's group sets vendor_bridges.<bridge> with gateway (its destinations and mappings, as a mapping), fabric (the Zenoh client configuration, JSON5 text) and keys (the fabric key expressions it subscribes to), and may set env (variables the vendor's SDK reads). The play refuses before the release file is put in place, so nothing is installed."
+causes:
+  - "the group's group_vars do not set vendor_bridges, or set no entry for this bridge"
+  - "gateway is missing or empty, fabric is missing or empty, or keys is missing, empty or not a list"
+  - "a key expression holds a character other than letters, digits and _/*$@.:=-"
+  - "env is not a mapping, names a variable that is not upper case, names VENDOR_BRIDGES_KEYS or a variable starting LD_ (the dynamic loader reads those), or holds a control character, quote or backslash"
+fixes:
+  - "write vendor_bridges.<bridge> in ops/ansible/group_vars/<group>/, as the play's header shows"
+  - "packaging/INSTALL.md in the vendor-bridges repository, and the archive's share/gateway.example.yml, show the gateway configuration"
+read: docs/design/goatbuilder-build-targets.md
+matches:
+  - "GB-469 the vendor bridge"
+exit: 2

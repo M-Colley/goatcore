@@ -318,3 +318,23 @@ leg labels, and it runs every leg at a founder and a joiner alike, as it did
 before the type files: a leg entry's `label` and `when` are read by `join-node`
 only. Moving them onto the file changes standup's plans, so it is its own
 change.
+
+## A vendor gateway
+
+`vendor-gateway.yaml` names the release component `vendor-bridge-picogrid-ecn`, one
+vendor bridge (ADR 1255). Where the pins have a release pin of it for the machine's
+group, phase 13 runs `ops/ansible/vendor-bridge-deploy.yml`: the verified archive,
+unpacked as root with every member judged, then the archive's own `install.sh`, then
+the bridge's configuration and its service checked. The configuration is the
+goatnet's, in the group's group_vars, with no default (GB-469):
+
+```yaml
+vendor_bridges:
+  picogrid-ecn:
+    gateway: {destinations: [...], mappings: /opt/vendor-bridges/picogrid-ecn/current/share/mappings}
+    fabric: "{mode: 'client', connect: {endpoints: ['tcp/192.0.2.10:7447']}}"
+    keys: [zagros/site-a/tracks/**]
+```
+
+The type declares no NetBird group: no row of ADR 1275 names one for it, so
+`join-node` refuses its enrolment (GB-430).

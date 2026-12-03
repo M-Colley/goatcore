@@ -559,6 +559,24 @@ components:
       bundle: sigstore
       files: {amd64: billie-kid-weather-station-bite_0.1.0_amd64.tar.gz, arm64: billie-kid-weather-station-bite_0.1.0_arm64.tar.gz}
       signer: https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml
+  # The vendor bridges' picogrid-ecn bridge (gate J19; ADR 1255), on a vendor gateway: one
+  # archive per architecture, carrying the bridge, its gateway and every dependency, listed
+  # in one SHA256SUMS keyless-signed by vendor-bridges' bridge-release.yml at the tag.
+  # Opt-in: only a goatnet whose row lists it under `opt_in:` runs it, and that goatnet sets
+  # vendor_bridges.picogrid-ecn (ops/ansible/vendor-bridge-deploy.yml).
+  vendor-bridge-picogrid-ecn:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: vendor_bridge_picogrid_ecn_release
+    artifact_type: release
+    deploy_playbook: vendor-bridge-deploy.yml
+    fleet: "USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:68e7850889f4e0d9e5f330f5d01ce5b76b3b405053248bd75b173d439992c3ec"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: vendor-bridges-picogrid-ecn_0.1.0_linux_amd64.tar.gz, arm64: vendor-bridges-picogrid-ecn_0.1.0_linux_arm64.tar.gz}
+      signer: https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/bridge-release.yml
   # The mesh front of a cloud compliance dashboard (compliance-proxy-deploy.yml).
   # Its play turns the proxy on for every host it runs on and needs the cloud
   # function it fronts to exist first, so it runs only on a goatnet that lists

@@ -591,6 +591,44 @@ mod tests {
         assert_eq!(verify_component(b"other\n", BILLIE, Format::Sigstore, &BILLIE_C, &root).unwrap_err().check, "signature");
     }
 
+    // The vendor bridges' picogrid-ecn 0.1.0 (gate J19), signed by vendor-bridges'
+    // bridge-release.yml at its tag, as the public table pins it.
+    const BRIDGE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/picogrid-ecn-v0.1.0/SHA256SUMS");
+    const BRIDGE: &str = include_str!("../../tests/fixtures/signature/picogrid-ecn-v0.1.0/SHA256SUMS.sigstore.json");
+    const BRIDGE_C: Component = Component {
+        repo: "USAREUR-AF/vendor-bridges",
+        tag: "picogrid-ecn-v0.1.0",
+        signer: "https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/bridge-release.yml",
+    };
+
+    #[test]
+    fn item_9_vendor_bridge_published_bundle_is_accepted_at_the_public_tables_pin() {
+        let root = TrustRoot::parse(super::super::EMBEDDED_ROOT, "embedded").unwrap();
+        let v = verify_component(BRIDGE_SUMS, BRIDGE, Format::Sigstore, &BRIDGE_C, &root).unwrap();
+        assert_eq!(v.identity, format!("{}@refs/tags/picogrid-ecn-v0.1.0", BRIDGE_C.signer));
+        // The fixture is the file the public table pins, and each archive is a line of it.
+        let pins: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../../ops/pins/fleet-pins.yaml")).unwrap();
+        let row = &pins["components"]["vendor-bridge-picogrid-ecn"];
+        assert_eq!(
+            row["fleet"].as_str().unwrap(),
+            format!("USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:{}", hex(&Sha256::digest(BRIDGE_SUMS)))
+        );
+        assert_eq!(row["release"]["bundle"].as_str(), Some("sigstore"));
+        assert_eq!(row["release"]["signer"].as_str(), Some(BRIDGE_C.signer));
+        assert_eq!(row["opt_in"].as_bool(), Some(true), "no goatnet runs it unless it opts in");
+        let sums = String::from_utf8_lossy(BRIDGE_SUMS);
+        for arch in ["amd64", "arm64"] {
+            let file = row["release"]["files"][arch].as_str().unwrap();
+            assert!(sums.lines().any(|l| l.split_whitespace().nth(1) == Some(file)), "{arch}: {file} is not a line of the signed SHA256SUMS");
+        }
+        // Another bridge's tag, another workflow of the repository, or other bytes are refused.
+        assert_eq!(verify_component(BRIDGE_SUMS, BRIDGE, Format::Sigstore, &Component { tag: "picogrid-ecn-v0.0.9", ..BRIDGE_C }, &root).unwrap_err().check, "identity");
+        let other = Component { signer: "https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/ci.yml", ..BRIDGE_C };
+        assert_eq!(verify_component(BRIDGE_SUMS, BRIDGE, Format::Sigstore, &other, &root).unwrap_err().check, "identity");
+        assert_eq!(verify_component(b"other\n", BRIDGE, Format::Sigstore, &BRIDGE_C, &root).unwrap_err().check, "signature");
+    }
+
     #[test]
     fn item_9_a_bundle_for_another_file_tag_or_signer_is_refused() {
         assert_eq!(real(b"other\n", REAL, "runner-v0.8.0").unwrap_err().check, "signature");

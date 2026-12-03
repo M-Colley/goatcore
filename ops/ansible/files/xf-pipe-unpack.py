@@ -1,6 +1,10 @@
 """Unpack a verified goat-xf-pipe-zenoh archive, and hold what is on disk to it.
 
-usage: xf-pipe-unpack.py <archive> <top> <dest> <group>
+usage: xf-pipe-unpack.py <archive> <top> <dest> <group> [<program>]
+
+<program> is the path under <top> of the program the archive must carry, a file of
+mode 0700 as unpacked: goat-xf-pipe-zenoh unless named. ops/ansible/vendor-bridge-deploy.yml
+names bin/open-entity-gateway, and unpacks a vendor bridge's archive the same way.
 
 Run as root by ops/ansible/goat-xf-pipe-deploy.yml on the host, after the play has
 held <archive> to the SHA-256 its directory is named for. <dest> is
@@ -155,14 +159,14 @@ def unpack(archive, top, into, gid):
             os.chmod(p, mode)
 
 
-def main(archive, top, dest, group):
+def main(archive, top, dest, group, program="goat-xf-pipe-zenoh"):
     try:
         gid = grp.getgrnam(group).gr_gid
     except KeyError:
         no("there is no group %s" % group)
     want = members(archive, top)
-    if "goat-xf-pipe-zenoh" not in want or want["goat-xf-pipe-zenoh"][:2] != ("f", 0o700):
-        no("the archive has no program goat-xf-pipe-zenoh in %s" % top)
+    if program not in want or want[program][:2] != ("f", 0o700):
+        no("the archive has no program %s in %s" % (program, top))
     parent = os.path.dirname(dest)
     os.makedirs(parent, mode=0o755, exist_ok=True)
     held(parent)
@@ -197,4 +201,4 @@ def main(archive, top, dest, group):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])
