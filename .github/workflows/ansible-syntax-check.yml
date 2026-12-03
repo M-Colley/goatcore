@@ -166,6 +166,8 @@ jobs:
         run: bash ops/ansible/roles/spock-mesh-peering/tests/test-expected-metrics.sh
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
+      - name: Portal store records the hub in the registry database (throwaway Postgres container)
+        run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/hub-record/run.sh
 
   # psql run as postgres in a database a login owns, or one named by a variable,
   # starts its session with search_path=pg_catalog,pg_temp. Its own job: the

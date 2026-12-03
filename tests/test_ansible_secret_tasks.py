@@ -72,6 +72,9 @@ if [ "$interactive" = 1 ]; then
 fi
 all="$* $input"
 case "$all" in
+  # The store role's hub record (tasks/hub-record.yml); its stdin also holds
+  # pg_get_userbyid and pg_roles, so it is answered first.
+  *'not_installer_owned='*) printf 'state=absent\nstate=site_a|\nnot_installer_owned=0\n' ;;
   *'token generate'*) echo 'Token: Ud4Ye-joinTokSynthetic' ;;
   *pg_is_in_recovery*) echo f ;;
   *"grep -q 'host all admit_audit'"*|*'grep -q host all admit_audit'*) exit 1 ;;
@@ -215,7 +218,9 @@ CASES = [
     ('portal registry database', 'roles/goat-zenoh-portal-store/tasks/postgres-db.yml', None,
      {'portal_db_container': 'postgres-a', 'portal_db_user': 'goat_portal',
       'portal_db_name': 'goat_portal', 'portal_db_host': 'postgres-a',
-      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt'},
+      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
+      # A role default; the case includes the task file without the role.
+      'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
      ['postgres_superuser_password', 'portal_db_password']),
     ('id console databases', 'roles/id-admin-console-store/tasks/postgres-db.yml', None,
      {'id_admin_console_db_container': 'postgres-a', 'id_admin_console_db_user': 'id_console',

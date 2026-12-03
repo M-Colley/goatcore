@@ -1,0 +1,17 @@
+---
+# goatnet-hub.example.yml — which site of the goatnet is its hub, as every site's own
+# configuration names it (ADR 1205 D8).
+#
+# COPY both settings into the group_vars every site of the goatnet reads. Every site
+# names the same hub; a site that joins copies them from the site it joins. The
+# goat-zenoh-portal-store role records them in the portal registry database
+# (tasks/hub-record.yml), and the portal reads the hub only from that record. Design:
+# docs/design/island-mode-multi-writer.md §5.2.
+
+# The hub's Spock node name, as spock-mesh-peering names that site's node.
+goatnet_hub_site: zagros_a
+
+# 128 bits of random hex (`openssl rand -hex 16`), made new at every hub move. The
+# portal's custody re-stamps carry it; while it is unset a re-stamp at a portal with a
+# site is refused. Not a secret: it travels in replicated rows.
+# goatnet_hub_epoch: <the output of openssl rand -hex 16>

@@ -192,8 +192,8 @@ func cmdServe(args []string) error {
 			}
 		}
 	}
-	// The registry's hub checks read the server setting goat.hub_site, so
-	// GOAT_HUB_SITE must name the same hub; then the slot ranges, which only
+	// The registry's hub checks read the hub the installer recorded in the
+	// database, so GOAT_HUB_SITE must name the same hub; then the slot ranges, which only
 	// the hub writes and every other site must match (design island-mode-multi-writer.md §5.2).
 	if err := reg.RequireHub(context.Background(), site.Hub); err != nil {
 		return err

@@ -5,9 +5,9 @@ package registry_test
 // portal at any other site writes none and refuses to start unless its own
 // declared list is the one the hub wrote; the hub refuses a range that
 // overlaps one it holds, and a restart that leaves a held range out. The hub
-// is the server setting goat.hub_site, which the portal's GOAT_HUB_SITE must
-// match. One database stands for both sites here, its site switched with
-// SetSite, as the other multi-writer tests do.
+// is the one the installer records (installer/hub.sql), which the portal's
+// GOAT_HUB_SITE must match. One database stands for both sites here, its site
+// switched with SetSite, as the other multi-writer tests do.
 
 import (
 	"database/sql"
@@ -22,39 +22,19 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
-// openWithHub opens a fresh registry whose database names hub as
-// goat.hub_site ("" leaves it unset), and returns its DSN too.
+// openWithHub opens a fresh registry whose installer records hub ("" leaves
+// no hub recorded), and returns its DSN too.
 func openWithHub(t *testing.T, hub string) (*registry.Registry, string) {
 	t.Helper()
 	return openWithHubEpoch(t, hub, "")
 }
 
-// openWithHubEpoch is openWithHub that also writes goat.hub_epoch ("" leaves
-// it unset).
+// openWithHubEpoch is openWithHub that also records the hub epoch ("" leaves
+// none).
 func openWithHubEpoch(t *testing.T, hub, epoch string) (*registry.Registry, string) {
 	t.Helper()
 	dsn := registrytest.DSN(t)
-	if hub != "" {
-		db, err := sql.Open("pgx", dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var name string
-		if err := db.QueryRowContext(t.Context(), `SELECT current_database()`).Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.ExecContext(t.Context(),
-			`ALTER DATABASE "`+strings.ReplaceAll(name, `"`, `""`)+`" SET goat.hub_site = '`+hub+`'`); err != nil {
-			t.Fatal(err)
-		}
-		if epoch != "" {
-			if _, err := db.ExecContext(t.Context(),
-				`ALTER DATABASE "`+strings.ReplaceAll(name, `"`, `""`)+`" SET goat.hub_epoch = '`+epoch+`'`); err != nil {
-				t.Fatal(err)
-			}
-		}
-		_ = db.Close()
-	}
+	registrytest.InstallHub(t, dsn, hub, epoch, "")
 	r, err := registry.Open(dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -76,11 +56,11 @@ func TestRequireHubMatchesTheDatabase(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
 	if err := r.RequireHub(ctx, "site_a"); err != nil {
-		t.Fatalf("GOAT_HUB_SITE equal to goat.hub_site: %v", err)
+		t.Fatalf("GOAT_HUB_SITE equal to the recorded hub: %v", err)
 	}
 	err := r.RequireHub(ctx, "site_c")
 	if !errors.Is(err, registry.ErrHubMismatch) {
-		t.Fatalf("GOAT_HUB_SITE site_c against goat.hub_site site_a: %v, want ErrHubMismatch", err)
+		t.Fatalf("GOAT_HUB_SITE site_c against recorded hub site_a: %v, want ErrHubMismatch", err)
 	}
 	if !strings.Contains(err.Error(), "site_a") || !strings.Contains(err.Error(), "site_c") {
 		t.Fatalf("the error names neither hub: %v", err)
@@ -90,10 +70,10 @@ func TestRequireHubMatchesTheDatabase(t *testing.T) {
 	}
 }
 
-func TestRequireHubRefusesAnUnsetSetting(t *testing.T) {
+func TestRequireHubRefusesNoRecordedHub(t *testing.T) {
 	r, _ := openWithHub(t, "")
 	if err := r.RequireHub(t.Context(), "site_a"); !errors.Is(err, registry.ErrHubUnset) {
-		t.Fatalf("goat.hub_site unset: %v, want ErrHubUnset", err)
+		t.Fatalf("no hub recorded: %v, want ErrHubUnset", err)
 	}
 }
 

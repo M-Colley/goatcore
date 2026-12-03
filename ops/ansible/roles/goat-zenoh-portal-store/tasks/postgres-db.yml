@@ -201,6 +201,10 @@
       register: gzps_pg_spock
       changed_when: false
       failed_when: gzps_pg_spock.rc != 0 or (gzps_pg_spock.stdout | trim) != '0'
+
+    # This site's own record of the goatnet's hub (tasks/hub-record.yml).
+    - name: goat-zenoh-portal-store | postgres — record the hub in the registry database
+      ansible.builtin.include_tasks: hub-record.yml
   always:
     - name: goat-zenoh-portal-store | postgres — remove the postgres env file
       ansible.builtin.file:

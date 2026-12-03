@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stand-in docker for tests/hub-record/run.sh: "docker exec [-i] [--env-file F] [-e VAR=VALUE]
+# <container> psql ..." runs psql in the test's own Postgres container
+# (HUB_RECORD_PG); anything else fails.
+set -u
+[[ "${1:-}" == exec ]] || { echo "stand-in docker: only exec" >&2; exit 2; }
+shift
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -i) args+=(-i); shift ;;
+    --env-file) shift 2 ;;
+    -e) args+=(-e "$2"); shift 2 ;;
+    *) break ;;
+  esac
+done
+shift # the container the role names
+exec "$HUB_RECORD_DOCKER" exec "${args[@]}" "$HUB_RECORD_PG" "$@"

@@ -272,19 +272,20 @@ func (r *Registry) EnsureSlotRanges(ctx context.Context, ranges []SlotRange) err
 	return nil
 }
 
-// ErrHubUnset is a portal with a site and a hub whose database server names
-// no hub: goat.hub_site is unset.
-var ErrHubUnset = errors.New("the database server names no hub (goat.hub_site is unset)")
+// ErrHubUnset is a portal with a site and a hub whose database names no hub:
+// the installer has recorded none (installer/hub.sql).
+var ErrHubUnset = errors.New("the database names no hub (the installer has recorded none)")
 
 // ErrHubMismatch is a portal whose GOAT_HUB_SITE is not the hub its database
-// server names (goat.hub_site).
+// names (the installer's record).
 var ErrHubMismatch = errors.New("GOAT_HUB_SITE is not the hub the database names")
 
 // ErrSlotRangesOverlap is a range the hub was asked to write that overlaps
 // one the registry holds.
 var ErrSlotRangesOverlap = errors.New("slot range overlaps one the registry holds")
 
-// HubSite returns the hub the database server names (goat.hub_site), or "".
+// HubSite returns the hub the database names (the installer's record,
+// installer/hub.sql), or "".
 func (r *Registry) HubSite(ctx context.Context) (string, error) {
 	var s string
 	err := r.reader().GetContext(ctx, &s, `SELECT coalesce(portal_hub_site(), '')`)
@@ -292,8 +293,8 @@ func (r *Registry) HubSite(ctx context.Context) (string, error) {
 }
 
 // RequireHub checks, at start, that the hub this portal was given
-// (GOAT_HUB_SITE) is the hub its database server names. The registry's own
-// checks (slot_ranges written at the hub only) read the server setting, and
+// (GOAT_HUB_SITE) is the hub its database names. The registry's own checks
+// (slot_ranges written at the hub only) read the installer's record, and
 // the owner checks read GOAT_HUB_SITE, so the two must agree. An empty hub is
 // a single-site portal and needs no setting.
 func (r *Registry) RequireHub(ctx context.Context, hub string) error {
@@ -303,13 +304,13 @@ func (r *Registry) RequireHub(ctx context.Context, hub string) error {
 	}
 	db, err := r.HubSite(ctx)
 	if err != nil {
-		return fmt.Errorf("read goat.hub_site: %w", err)
+		return fmt.Errorf("read the hub: %w", err)
 	}
 	if db == "" {
-		return fmt.Errorf("%w: GOAT_HUB_SITE is %s; write goat.hub_site on this Postgres server (goatnet_hub_site, written by ory-narrow-repset)", ErrHubUnset, hub)
+		return fmt.Errorf("%w: GOAT_HUB_SITE is %s; run the goat-zenoh-portal-store role with goatnet_hub_site set, which records the hub in this database", ErrHubUnset, hub)
 	}
 	if db != hub {
-		return fmt.Errorf("%w: GOAT_HUB_SITE is %s and goat.hub_site is %s; set one goatnet_hub_site for the goatnet", ErrHubMismatch, hub, db)
+		return fmt.Errorf("%w: GOAT_HUB_SITE is %s and the database records hub %s; set one goatnet_hub_site for the goatnet and run the goat-zenoh-portal-store role", ErrHubMismatch, hub, db)
 	}
 	return nil
 }

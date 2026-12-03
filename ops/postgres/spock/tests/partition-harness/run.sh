@@ -293,10 +293,9 @@ ts_wait_replicating "${DBS[@]}"
 echo "  replicating: ${DBS[*]}"
 # Each site's own configuration names the hub (ADR 1205 D8), never a
 # replicated row: the table goat_hub_site, which the Kratos guards read, and
-# the server setting goat.hub_site, which the portal registry reads, both
-# written as ory-narrow-repset writes them from goatnet_hub_site. Set after
-# the subscriptions, so the scenarios also show that running apply workers
-# read them (the setting after a reload).
+# the server setting goat.hub_site, both written as ory-narrow-repset writes
+# them from goatnet_hub_site. Set after the subscriptions, so the scenarios
+# also show that running apply workers read them (the setting after a reload).
 # The hub epoch (goatnet_hub_epoch, 128 bits of random hex, new at every hub
 # move) the same way: the portal registry's re-stamps of a slot's enrolment
 # record carry it (schema version 10). One value per run, at both sites.
@@ -310,6 +309,18 @@ for s in a b; do
     || { echo "::error::$PFX-$s does not read goat_hub_site"; exit 1; }
 done
 echo "  goat_hub_site = site_a at both sites"
+# The portal registry reads the hub only from the record the installer keeps
+# in its database (ops/goat-zenoh-portal/installer/hub.sql), written here as
+# the goat-zenoh-portal-store role writes it (tasks/hub-record.yml).
+for s in a b; do
+  { cat "$HERE/../../../../goat-zenoh-portal/installer/hub.sql"
+    printf '%s\n' "BEGIN;" "DELETE FROM goat_installer.hub;" \
+      "INSERT INTO goat_installer.hub (site, epoch) VALUES ('site_a', '$HUB_EPOCH');" "COMMIT;"
+  } | docker exec -i "$PFX-$s" psql -U postgres -d portal_registry -v ON_ERROR_STOP=1 -q >/dev/null
+  [[ "$(q "$s" portal_registry "SELECT portal_hub_site();")" == site_a ]] \
+    || { echo "::error::$PFX-$s: the portal registry does not read the recorded hub"; exit 1; }
+done
+echo "  portal registry: hub site_a recorded at both sites"
 
 # Every site's slots have confirmed the other's current WAL, twice: once for
 # the writes, once for what the guard's re-apply triggers wrote on arrival.

@@ -160,8 +160,9 @@ func migrationCtx() (context.Context, context.CancelFunc) {
 // Migrations is the registry's versioned schema. Version 1 is the SQLite
 // schema with the tables and columns unchanged (ADR 1165 step A). Versions 2
 // to 4 add the slot leaves and carriage tables, at one site. Version 5 on is
-// the multi-writer schema (migrations/), ADR 1165 step B; version 6 reads the
-// hub from the server setting goat.hub_site and writes slot ranges only there.
+// the multi-writer schema (migrations/), ADR 1165 step B; version 6 writes
+// slot ranges only at the hub, and version 11 reads the hub only from the
+// installer's record (installer/hub.sql).
 var Migrations = loadMigrations()
 
 // firstFileMigration is the first version read from migrations/.

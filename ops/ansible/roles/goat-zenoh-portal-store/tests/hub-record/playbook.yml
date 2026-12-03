@@ -1,0 +1,16 @@
+---
+# Runs tasks/hub-record.yml on localhost; the stand-in docker in bin/ sends its
+# psql to the test's Postgres container (run.sh).
+- name: goat-zenoh-portal-store | hub record
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    portal_db_container: postgres-a
+    portal_db_name: portal_registry
+    portal_db_user: portal
+    portal_pg_env: {path: /dev/null}
+    portal_hub_installer_sql: "{{ playbook_dir }}/../../../../../goat-zenoh-portal/installer/hub.sql"
+  tasks:
+    - name: The hub record
+      ansible.builtin.include_tasks: ../../tasks/hub-record.yml
