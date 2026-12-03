@@ -25,6 +25,8 @@ on:
       - 'ops/ansible/octo-pod-deploy.yml'
       - 'ops/ansible/first-bite-deploy.yml'
       - 'ops/ansible/goat-processors-runner-deploy.yml'
+      - 'ops/ansible/vendor-bridge-deploy.yml'
+      - 'ops/ansible/files/xf-pipe-unpack.py'
       - 'ops/ansible/roles/release-file/**'
       - 'ops/scripts/tap-endstate.py'
       - 'crates/goatbuilder/src/joinnode.rs'
@@ -54,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
