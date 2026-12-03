@@ -68,5 +68,9 @@ phases:
     when: joiner
   - builtin: single-host-obs
     when: joiner
+  # A site that sets netbird_dashboard_read_only: the read-only NetBird
+  # dashboard, its client written at the goatnet's hub (gate rows I3, I1).
+  - builtin: read-only-dashboard
+    when: joiner
   - builtin: founder-bootstrap
     when: founder

@@ -84,7 +84,7 @@ class DashboardClientAtHub(unittest.TestCase):
         Hydra.clients = {}
 
     def run_play(self, hub=None, joining=None, all_vars=None, target="zagros_hosts",
-                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None):
+                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None, extra=()):
         hub_vars = {"site_id": "zagros", "site_dns_zone": "zagros.example.org",
                     "auth_audience": "zagros-mgmt"}
         hub_vars.update(hub or {})
@@ -111,7 +111,7 @@ class DashboardClientAtHub(unittest.TestCase):
             # hydra_admin_host_port, set here to the stand-in's port.
             p = subprocess.run(["ansible-playbook", "-i", str(yml), str(PLAY),
                                 "-e", f"target={target}", "-e", f"joining_site_group={joining_group}",
-                                "-e", f"hydra_admin_host_port={self.server.server_address[1]}"],
+                                "-e", f"hydra_admin_host_port={self.server.server_address[1]}", *extra],
                                capture_output=True, text=True, env=env, cwd=PLAY.parent)
         return p.returncode, p.stdout + p.stderr
 
@@ -230,6 +230,39 @@ class DashboardClientAtHub(unittest.TestCase):
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn("is declared by another site", out)
                 self.assertEqual(writes(), [], out)
+
+    def test_check_only_runs_the_checks_and_makes_no_call_to_hydra(self):
+        rc, out = self.run_play(extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Check only", out)
+        self.assertIn("no client was written", out)
+        self.assertNotIn("Write the client", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_check_only_refuses_another_sites_audience_with_no_call_to_hydra(self):
+        rc, out = self.run_play(joining={"auth_audience": "zagros-mgmt"},
+                                extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("is declared by another site", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_check_only_fails_when_the_hub_does_not_answer(self):
+        # A port nothing listens on: ssh is refused at once.
+        unreachable = {"ansible_connection": "ssh", "ansible_host": "127.0.0.1", "ansible_port": 1,
+                       "ansible_ssh_common_args": "-o ConnectTimeout=3 -o BatchMode=yes"}
+        rc, out = self.run_play(hub_hosts={"hub-1": unreachable},
+                                extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("UNREACHABLE", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_a_check_only_switch_in_the_inventory_is_overridden_by_the_write_run(self):
+        # join-node's phase 13 passes the switch false, so a group_vars value
+        # cannot turn the write into a check.
+        rc, out = self.run_play(all_vars={"dashboard_oidc_client_check_only": True},
+                                extra=("-e", "dashboard_oidc_client_check_only=false"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([w[1] for w in writes()], ["/admin/clients"], out)
 
     def test_a_site_id_or_zone_that_is_not_a_dns_name_is_refused(self):
         for joining in ({"site_id": "zagros-b/x"}, {"site_id": "Zagros_B"}, {"site_id": "a@b"},

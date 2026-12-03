@@ -80,6 +80,39 @@ class AbsentReason(unittest.TestCase):
         other = {"gap": {"row": "I3", "why": "w"}}
         self.assertEqual(ENDSTATE.gap_at(other, [], True, {"island_write_classes": [1]}), {"row": "I3", "why": "w"})
 
+    def test_a_read_only_dashboard_closes_the_dashboard_gap_at_a_joiner(self):
+        # A joining site that runs the read-only dashboard
+        # (netbird_dashboard_read_only; mesh-change-control.md §2) builds the
+        # dashboard alone: no admin dashboard and no oauth2-proxy, its own
+        # client netbird-dashboard-<site_id> written at the hub.
+        s = model(JOINER + "site_id: zagros-b\nnetbird_dashboard_read_only: true\n")["services"]["netbird-dashboard"]
+        self.assertIsNone(s["gap"])
+        self.assertIs(s["present"], True)
+        self.assertEqual(s["containers"], ["dashboard"])
+        self.assertEqual([sf["id"] for sf in s["surfaces"]], ["dashboard"])
+        self.assertEqual(s["oidc_clients"], ["netbird-dashboard-zagros-b"])
+
+    def test_a_joiner_without_the_read_only_flag_keeps_the_dashboard_gap(self):
+        for flag in ("", "netbird_dashboard_read_only: false\n"):
+            with self.subTest(flag=flag):
+                s = model(JOINER + flag)["services"]["netbird-dashboard"]
+                self.assertEqual(s["gap"], ADMIN_GAP)
+                self.assertIn("dashboard-admin", s["containers"])
+
+    def test_the_read_only_flag_is_no_presence_vote_at_a_founder(self):
+        s = model("netbird_dashboard_read_only: false\n")["services"]["netbird-dashboard"]
+        self.assertIs(s["present"], True)
+        self.assertIsNone(s["gap"])
+        self.assertIn("dashboard-admin", s["containers"])
+
+    def test_a_gap_closes_with_its_site_switch_only_when_it_is_true(self):
+        spec = {"gap": {"row": "I1, I4", "why": "w", "closes_with": "x_read_only", "containers": ["c"]}}
+        self.assertIsNone(ENDSTATE.gap_at(spec, [], True, {"x_read_only": True}))
+        self.assertIsNone(ENDSTATE.gap_at(spec, [], True, {"x_read_only": "true"}))
+        for v in ({}, {"x_read_only": False}, {"x_read_only": "no"}):
+            with self.subTest(v=v):
+                self.assertEqual(ENDSTATE.gap_at(spec, [], True, v), {"row": "I1, I4", "why": "w"})
+
     def test_the_grade_reads_a_gap_as_a_gap_never_na(self):
         g = ENDSTATE.grade(model(JOINER), {"hosts": {}}, None)
         row = next(r for r in g["services"] if r["service"] == "id-admin-console")

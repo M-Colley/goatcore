@@ -35,6 +35,12 @@
 #                                        # group I) or that decision, never as absent. The site's own flag
 #                                        # turning it on closes the gap; a pin, which only
 #                                        # names a version, does not
+#         closes_with: <group_vars key>  # a site switch that closes the gap when true,
+#                                        # without voting on presence (a founder's
+#                                        # value is never read); the site then runs
+#         containers: [...]              # these containers, surfaces and OIDC
+#         surfaces: [...]                # clients in place of the row's own
+#         oidc_clients: [...]
 #       containers: [<name or glob>]     # every one must be running; {site} and
 #                                        # {zenoh_stack} expand from group_vars.
 #                                        # Empty (and no oneshot): the service has no
@@ -109,13 +115,19 @@ services:
     ledger: signal-federation-transport
     guard: [ops/ansible/signal-federation-transport.yml, ops/ansible/mgmt-host.yml]
   # The NetBird dashboard is an admin surface: declared at every site; a joining
-  # site does not run it yet (gate rows I1, I4).
+  # site does not run it yet (gate rows I1, I4), unless it runs the read-only
+  # dashboard (netbird_dashboard_read_only; docs/design/mesh-change-control.md
+  # §2): the dashboard container alone, with its own client, written at the hub.
   netbird-dashboard:
     class: mgmt
     present: {every_site: true}
     gap:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
+      closes_with: netbird_dashboard_read_only
+      containers: [dashboard]
+      surfaces: [dashboard]
+      oidc_clients: ["netbird-dashboard-{site}"]
     containers: [dashboard, dashboard-admin, oauth2-proxy-dashboard, oauth2-proxy-dashboard-admin]
     ledger: netbird-dashboard
     surfaces: [dashboard, admin-dashboard]

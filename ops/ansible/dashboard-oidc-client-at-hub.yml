@@ -42,6 +42,11 @@
 # derived as spock-mesh-peering derives it, must equal goatnet_hub_site), when
 # the joining site is the hub's own site, and when Hydra holds a client of
 # that id another site owns.
+#
+# With -e dashboard_oidc_client_check_only=true the play runs those checks,
+# except the last (which reads Hydra), checks that the hub answers, and ends
+# before any call to Hydra: join-node runs it so in phase 3, before the node
+# changes.
 
 - name: Check the hub and the joining site before any write
   hosts: localhost
@@ -203,6 +208,24 @@
           {{ joining_site_group }} is the hub's own site: its dashboard client is
           written by dashboard-deploy.yml at its own Hydra.
         quiet: true
+
+    # Check only (-e dashboard_oidc_client_check_only=true, set by join-node's
+    # phase 3 alone; its phase 13 passes false): the hub answers, and the play
+    # ends here, after the checks above and before any call to Hydra.
+    - name: Check only — the hub answers
+      ansible.builtin.ping:
+      when: dashboard_oidc_client_check_only | default(false) | bool
+
+    - name: Check only — say that nothing was written
+      ansible.builtin.debug:
+        msg: >-
+          Check only: the checks passed and no client was written for
+          {{ joining_site_group }} (dashboard_oidc_client_check_only is true).
+      when: dashboard_oidc_client_check_only | default(false) | bool
+
+    - name: Check only — end before any call to Hydra
+      ansible.builtin.meta: end_play
+      when: dashboard_oidc_client_check_only | default(false) | bool
 
     - name: Wait for the Hydra admin API
       ansible.builtin.uri:

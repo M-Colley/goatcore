@@ -38,7 +38,7 @@ struct ShippedFamilies;
 /// The built-in steps a type file may name (joinnode.rs runs them). Each one
 /// but the last works on the site's core node, so only a type whose group is
 /// the site's core group may name it.
-pub(crate) const BUILTINS: [&str; 10] = ["seed-and-replicate", "signal-federation", "site-leaves", "site-spire", "front-door", "health-publishers", "mesh-dns", "single-host-obs", "founder-bootstrap", "utility-play-present"];
+pub(crate) const BUILTINS: [&str; 11] = ["seed-and-replicate", "signal-federation", "site-leaves", "site-spire", "front-door", "health-publishers", "mesh-dns", "single-host-obs", "read-only-dashboard", "founder-bootstrap", "utility-play-present"];
 
 const CORE_GROUP: &str = "{site_us}_hosts";
 

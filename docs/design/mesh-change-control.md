@@ -125,7 +125,9 @@ use is what that session does.
   The client is written at the hub (`dashboard-oidc-client-at-hub.yml`, as
   `netbird-dashboard-<site_id>`): the role and `dashboard-deploy.yml` refuse
   `netbird_dashboard_read_only` without `netbird_dashboard_oidc_client_at_hub`.
-  **Built**.
+  **Built**. `goatbuilder join-node` runs both plays in phase 13 at a joining
+  site that sets the flag, the hub play first (GB-476 before any phase when it
+  cannot); built on the fixture, not measured on a joined site.
 
   The role refuses the flag together with `netbird_dashboard_split_enabled`.
   The dashboard's audience (`netbird_dashboard_oidc_audience`, default the
@@ -136,8 +138,11 @@ use is what that session does.
   `test_read_only_every_route.py` (both templates rendered and requests routed
   through them as Traefik picks a router; the dashboard's env against the read
   route's name; the deploy gate against a stand-in store) and
-  `roles/netbird-dashboard/tests/test-structure.py`. The client at the hub and
-  the join-node step are **not built**; **not measured** on a joined site.
+  `roles/netbird-dashboard/tests/test-structure.py`. The client at the hub is
+  **built** (`ops/ansible/tests/dashboard-client-at-hub/`), and the join-node
+  step is **built** on the fixture
+  (`a_read_only_joiner_takes_its_dashboard_client_from_the_hub`); both are
+  **not measured** on a joined site.
 - All three names (`admin-dashboard`, `mgmt-read`, and `mgmt-admin` where
   membership is governed) are mesh-only: an `isitup_services` row each (the mesh
   zone is generated from those rows), a SAN on the site-CA dashboard
