@@ -109,39 +109,42 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
         ));
     }
 
-    // The play and how it is targeted.
-    let play = r
-        .play
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let declared_play = yaml_line(&pins, &[Key("components"), Key(c), Key("deploy_playbook")]);
-    v.push(Input::new(
-        "play",
-        play.clone(),
-        match declared_play {
-            Some(n) => Source::file(PINS, Some(n), format!("components.{c}.deploy_playbook")),
-            None => Source::derived(
-                format!("the component '{c}' and its ledger '{}'", r.ledger),
-                "<ledger>-deploy.yml, else <component>-deploy.yml, the first in ops/ansible",
+    // The play and how it is targeted; a read of a component with no deploy
+    // play has neither (push::resolve_to_read).
+    if p.no_play.is_none() {
+        let play = r
+            .play
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let declared_play = yaml_line(&pins, &[Key("components"), Key(c), Key("deploy_playbook")]);
+        v.push(Input::new(
+            "play",
+            play.clone(),
+            match declared_play {
+                Some(n) => Source::file(PINS, Some(n), format!("components.{c}.deploy_playbook")),
+                None => Source::derived(
+                    format!("the component '{c}' and its ledger '{}'", r.ledger),
+                    "<ledger>-deploy.yml, else <component>-deploy.yml, the first in ops/ansible",
+                ),
+            },
+        ));
+        let hosts_play = rel(repo, &r.hosts_play);
+        let hosts_text = std::fs::read_to_string(&r.hosts_play).unwrap_or_default();
+        let hosts_line = hosts_text
+            .lines()
+            .position(|l| l.trim_start().starts_with("hosts:"))
+            .map(|i| i + 1);
+        v.push(Input::new(
+            "target_flag",
+            r.target_flag.trim().to_string(),
+            Source::derived(
+                Source::file(hosts_play, hosts_line, "hosts").render(),
+                "a templated hosts: is targeted by -e <var>=<group>, a literal one by -l <group>",
             ),
-        },
-    ));
-    let hosts_play = rel(repo, &r.hosts_play);
-    let hosts_text = std::fs::read_to_string(&r.hosts_play).unwrap_or_default();
-    let hosts_line = hosts_text
-        .lines()
-        .position(|l| l.trim_start().starts_with("hosts:"))
-        .map(|i| i + 1);
-    v.push(Input::new(
-        "target_flag",
-        r.target_flag.trim().to_string(),
-        Source::derived(
-            Source::file(hosts_play, hosts_line, "hosts").render(),
-            "a templated hosts: is targeted by -e <var>=<group>, a literal one by -l <group>",
-        ),
-    ));
+        ));
+    }
     if !r.write_role.is_empty() {
         v.push(Input::new(
             "single_homed_role",

@@ -191,6 +191,8 @@ A team points `goatbuilder` at their own config — their components, their envi
 
 Read-only verbs never mutate and are safe to run anywhere, including against a pull-converged environment the operator does not drive. Declarative verbs enforce C1–C10 before acting; `plan` shows exactly what one would do without doing it.
 
+`verify` (and `deploy --verify-only`) reads a component's ledgers on the member groups the pins name for it, as `status` does, and runs no play. A component with no deploy play (no `deploy_playbook:`, `<ledger>-deploy.yml` or `<component>-deploy.yml`) is therefore read too: its report's `<env>/playbook` row reads `none: …` with the reason, and no secret is asked for. `deploy` of it is still refused with GB-005. **Built** (`push::resolve_to_read` in `crates/goatbuilder/src/push.rs`, tested on a fixture); not measured on hosts.
+
 ### `status` on real hosts (gate row C3)
 
 `status` answers, for each machine and component, one of three words (C7): **converged** (the machine's newest ledger row names the declared digest and records a finished deploy), **pending** (the machine was read and is not there: another ref, no record, a row the play left at `action: pending`, a rollback row, a shared ledger whose newest row is another image's, a served payload off the declaration) or **unknown** (the machine was not read: unreachable, its read FAILED, or named by the inventory and silent). Exit 3 while any machine is pending or unknown. In `-o json` each graded row is also an entry of `machines`, with its state and a reason from a closed set (goatbuilder-output.md, rule 2), so a program reads the state rather than the words.
