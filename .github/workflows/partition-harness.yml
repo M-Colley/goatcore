@@ -151,3 +151,4 @@ jobs:
           kratos-x11-session-revoke-reaches-b
           cross-x5-revoke-at-a-mint-at-b
           cross-c3-offboard-at-a-reissue-at-b
+          cross-c3-hold-at-a-release-at-b
