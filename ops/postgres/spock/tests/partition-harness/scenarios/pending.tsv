@@ -1,11 +1,9 @@
 # Inventory §10 scenarios registered but not run yet: <name>TAB<why>.
 # A name moves out of this file when its scenario file lands in this directory.
-console-c2-invite-edit-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c2-operator-key-approve-owner-only	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c3-operator-key-revoke-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c4-operator-key-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 console-c5-operator-key-dir-converges	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
-console-x3-two-reissues-both-sides	scenario not written yet; the console stores are on Postgres and in the harness, with an onboard-runner at each site (admin-stores.sh)
 netbird-x15-enrol-both-sides-serial	hub network_serial repair after heal and the usage-limit check in value_collisions not built (inventory X15); needs a NetBird client to observe the network map
 kratos-c2-trait-edit-owner-only	the console's refusal of a non-owner edit (ADR 1205 D6, program step 4) not built; it builds on the console's Postgres stores (ADR 1165 step A, built)
 kratos-c2-reset-2fa-owner-only	the console's refusal of a non-owner reset (ADR 1205 D6, program step 4) not built; it builds on the console's Postgres stores (ADR 1165 step A, built)

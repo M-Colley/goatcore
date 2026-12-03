@@ -451,7 +451,7 @@ issued to two subjects.
 | `console-c4-operator-key-both-sides` | C26 | One queue entry |
 | `console-c4-org-slug-both-sides` | C31, C34 | One queue entry, resolved by org merge after heal |
 | `console-c5-operator-key-dir-converges` | C29 | Key directory equal at both sites |
-| `console-x3-two-reissues-both-sides` | C16 | Duplicate pending action in the queue |
+| `console-x3-two-reissues-both-sides` | C16 | The reissue at the non-owner site is refused; one pending action at both sites |
 | `console-x3-parent-cycle-both-sides` | C33 | Cycle in the queue |
 | `console-x9-installer-report-vs-revoke` | C24, C25 | SSH key revoked at both sites |
 | `console-x10-expiry-is-derived` | C15, C22 | No write at the non-owner site |

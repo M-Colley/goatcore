@@ -145,8 +145,8 @@ op() { # op <site> <METHOD> <path> [curl args ...]   an operator page, through t
   # shellcheck disable=SC2046  # op_headers is a list of words
   docker exec "$PFX-operator-proxy" curl -sS -X "$m" $(op_headers) "$@" "http://$PFX-console-$s:8080$p"
 }
-op_csrf() { # op_csrf <site>  -> the console's form token, read from an operator page
-  op "$1" GET /onboarding | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1
+op_csrf() { # op_csrf <site>  -> the console's form token, read from the invite page's form
+  op "$1" GET /onboarding/invite | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1
 }
 reg() { q "$1" portal_registry "$2"; }
 cdb() { q "$1" id_console_onboard "$2"; }
@@ -380,6 +380,8 @@ admin_stores_apply_revokes() { # admin_stores_apply_revokes <site> <revokes.tsv>
 }
 
 admin_stores_apply_mints() { # admin_stores_apply_mints <site> <mints.tsv>   each mint's NetBird key and Kratos identity
+  # The identity carries metadata_public.groups, empty, as the real mint always writes it
+  # (crates/goat-cli/src/cmd/admin.rs): with no groups list the console ranks a person at the platform tier.
   local s="$1" handle email key code
   [[ -f "$2" ]] || return 0
   while IFS=$'\t' read -r handle email key; do
@@ -391,7 +393,7 @@ admin_stores_apply_mints() { # admin_stores_apply_mints <site> <mints.tsv>   eac
     code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${!port}/admin/identities" \
       -H 'Content-Type: application/json' \
       -d "$(jq -cn --arg e "$email" --arg n "$handle" --arg o "site_$s" \
-            '{schema_id: "default", traits: {email: $e, name: $n}, metadata_admin: {owner_site: $o}}')")"
+            '{schema_id: "default", traits: {email: $e, name: $n}, metadata_public: {groups: []}, metadata_admin: {owner_site: $o}}')")"
     case "$code" in
       201|409) ;;  # 409: the identity is already at this site, as the native mint's Ory leg allows
       *) echo "admin_stores_apply_mints: Kratos at site $s answered $code for $email" >&2; return 1 ;;
