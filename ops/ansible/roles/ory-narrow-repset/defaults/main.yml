@@ -151,11 +151,16 @@ ory_spock_revocation_guard_sql:
 # platform admin. A PLATFORM-ADMIN grant in identities.metadata_public that a
 # site other than the hub made is refused at that site, and applied without the
 # group everywhere else and logged in goat_ceiling_refused. The guard reads the
-# hub's name from the server setting goat.hub_site, which this role writes with
-# ALTER SYSTEM from goatnet_hub_site (the hub's Spock node name, ADR 1205 D8),
-# never from a replicated row. With goatnet_hub_site unset the role removes the
-# setting, and the guard refuses every platform-admin grant at this site until
+# hub's name from the table goat_hub_site (in no repset, writable only by the
+# installer), which this role writes from goatnet_hub_site (the hub's Spock
+# node name, ADR 1205 D8), never from a replicated row. With goatnet_hub_site
+# unset the role empties it, and the guard refuses every platform-admin grant at this site until
 # the hub is named. Installed after the revocation guard.
+# The same file holds the owner rule (ADR 1205 D6): at a site that does not
+# own an identity (metadata_admin.owner_site; none recorded = the hub), its
+# own writes that change traits, metadata_admin or metadata_public (other than
+# removing a group), or that remove a credential type, are refused naming the
+# owner; a new identity is stamped with the creating site (D5).
 ory_spock_platform_admin_ceiling: true
 ory_spock_platform_admin_ceiling_sql: "{{ role_path }}/../../../postgres/spock/hub-authority/kratos.sql"
 

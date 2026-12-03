@@ -188,3 +188,5 @@ jobs:
           cross-x5-revoke-at-a-mint-at-b
           cross-c3-offboard-at-a-reissue-at-b
           cross-c3-hold-at-a-release-at-b
+          kratos-c2-trait-edit-owner-only
+          kratos-c2-reset-2fa-owner-only

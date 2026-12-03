@@ -4,7 +4,8 @@
 # PLATFORM-ADMIN, the admin-managed groups (ADR 1182).
 #
 # Cut off: B's own admin API refuses to grant PLATFORM-ADMIN to X, because
-# B is not the hub. B then writes grants with its guard disabled, as a site
+# B is not the hub. B then writes grants with its guards disabled (the ceiling,
+# and the owner check, since A owns X), as a site
 # broken into could: an UPDATE giving X PLATFORM-ADMIN, and a new identity W
 # created with it. The hub grants Y. After heal, A has applied both of B's
 # rows without PLATFORM-ADMIN, the other groups kept, and logged each in
@@ -34,12 +35,18 @@ guard_off() { # guard_off <site>
              IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'goat_platform_admin_ceiling') THEN
                ALTER TABLE identities DISABLE TRIGGER goat_platform_admin_ceiling;
              END IF;
+             IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'goat_owner_only') THEN
+               ALTER TABLE identities DISABLE TRIGGER goat_owner_only;
+             END IF;
            END \$\$;" >/dev/null
 }
 guard_on() { # guard_on <site>
   kr "$1" "DO \$\$ BEGIN
              IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'goat_platform_admin_ceiling') THEN
                ALTER TABLE identities ENABLE ALWAYS TRIGGER goat_platform_admin_ceiling;
+             END IF;
+             IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'goat_owner_only') THEN
+               ALTER TABLE identities ENABLE TRIGGER goat_owner_only;
              END IF;
            END \$\$;" >/dev/null
 }

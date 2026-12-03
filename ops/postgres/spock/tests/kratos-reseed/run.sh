@@ -7,7 +7,8 @@
 #
 # A and B replicate identities both ways in two databases, as
 # spock-mesh-peering wires them, and every site installs the guard in both.
-# goat.hub_site is site_a on both sites. In kratos the Spock nodes are site_a
+# The hub is site_a on both sites: in goat_hub_site, which the guard reads, in
+# each database. In kratos the Spock nodes are site_a
 # and site_b, so A, the founder, is the hub. In other the nodes are other_a and
 # other_b, so the founder is not the hub there. The replication role is a
 # superuser on both sites: a copied table carrying the guard's ENABLE ALWAYS
@@ -140,11 +141,6 @@ node_of() { # node_of <site> <db>
 }
 for s in $SITES; do
   q "$s" postgres "CREATE ROLE replicator WITH SUPERUSER REPLICATION LOGIN PASSWORD '$PW';"
-  # The SET makes goat.hub_site a known name in the session, which ALTER
-  # SYSTEM needs (as the ory-narrow-repset role writes it).
-  docker exec "$PFX-$s" psql -U postgres -v ON_ERROR_STOP=1 -q \
-    -c "SET goat.hub_site = '';" -c "ALTER SYSTEM SET goat.hub_site = 'site_a';"
-  q "$s" postgres "SELECT pg_reload_conf();" >/dev/null
   docker exec --user root "$PFX-$s" bash -c \
     "echo 'host all replicator 0.0.0.0/0 scram-sha-256' >> /etc/postgresql/pg_hba.conf"
   q "$s" postgres "SELECT pg_reload_conf();" >/dev/null
@@ -155,6 +151,7 @@ for s in $SITES; do
                  CREATE TABLE load (id bigserial PRIMARY KEY, pad text NOT NULL);"
     docker exec -i "$PFX-$s" psql -U postgres -d "$d" -v ON_ERROR_STOP=1 -q \
       -c "SET client_min_messages = warning;" -f - < "$GUARD"
+    q "$s" "$d" "DELETE FROM goat_hub_site; INSERT INTO goat_hub_site (name) VALUES ('site_a');"
     q "$s" "$d" "SELECT spock.node_create('$(node_of "$s" "$d")', 'host=$PFX-$s dbname=$d user=replicator password=$PW');" >/dev/null
     q "$s" "$d" "SELECT spock.repset_add_table('default', 'identities');" >/dev/null
   done

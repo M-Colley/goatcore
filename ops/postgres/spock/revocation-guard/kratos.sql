@@ -584,11 +584,16 @@ END $$;
 -- inserts once its own colliding identity is gone. Run at the owner site by
 -- spock-hub-directives for an identity_resave directive. Replica role keeps
 -- the capture trigger from reading the delete as a revocation; logical
--- decoding still carries every row.
+-- decoding still carries every row. Refused at any site but the identity's
+-- owner (goat_owner_assert, hub-authority/kratos.sql, ADR 1205 D6) once that
+-- file is installed.
 CREATE OR REPLACE FUNCTION goat_identity_resave(p_identity uuid) RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE n integer;
 BEGIN
+  IF to_regprocedure('public.goat_owner_assert(uuid,text)') IS NOT NULL THEN
+    PERFORM public.goat_owner_assert(p_identity, 'a resave');
+  END IF;
   SET LOCAL session_replication_role = replica;
   CREATE TEMP TABLE r_i  ON COMMIT DROP AS SELECT * FROM public.identities WHERE id = p_identity;
   GET DIAGNOSTICS n = ROW_COUNT;

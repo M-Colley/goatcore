@@ -15,7 +15,7 @@ name) in the goatnet's group_vars. It acts on other sites only by inserting rows
 | `identity_edit <id>` (`body.patch`) | Kratos `PATCH`, only if this site owns the identity |
 | `identity_delete <id>` | Kratos `DELETE`, only if this site owns the identity |
 | `identity_resave <id>` | Re-issues the identity's Kratos rows with the same ids (`goat_identity_resave`), only if this site owns it |
-| `transfer_owner <id>` (`body.site`) | Sets `metadata_admin.owner_site`, only if this site owns it now |
+| `transfer_owner <id>` (`body.site`) | Sets `metadata_admin.owner_site` through `goat_transfer_owner` in the Kratos database (the store refuses any other move of it), only if this site owns it now |
 
 A directive whose commit came from a node other than the hub is recorded `refused_origin`
 and counted in `goat_hub_directives_refused_total`. One whose origin cannot be read yet is

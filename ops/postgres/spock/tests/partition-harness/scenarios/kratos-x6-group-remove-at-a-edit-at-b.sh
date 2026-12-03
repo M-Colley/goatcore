@@ -13,10 +13,12 @@
 #   B, cut off, a second later: the owner edits a trait through its Kratos
 #     (`PATCH /admin/identities/{id}`), which saves the whole identity row,
 #     metadata_public as B holds it included.
-#   A, the hub, after heal: B's Kratos saves the identity with the group put
-#     back (a console page loaded before the removal), which both sites hold
-#     without it; then the hub reinstates the group
-#     (goat_reinstate_identity_group) and grants it again.
+#   After heal: B's Kratos saves the identity with the group put back (a
+#     console page loaded before the removal), which both sites hold without
+#     it; then the hub (A) reinstates the group
+#     (goat_reinstate_identity_group) and grants it again by an identity_edit
+#     directive, which B, the owner, carries out (ADR 1205 D6: the hub does
+#     not edit an identity another site owns).
 # Pass beyond the common conditions: HARNESS-X6-OLD absent at both sites after
 # heal and after the stale save, one removal in each ledger, the other group
 # kept, B's edit kept; after the reinstatement the group is back at both.
@@ -52,10 +54,13 @@ after_heal() {
   for s in a b; do
     expect_eq "$s: a stale save does not put the group back" "$(old_absent "$s")" absent
   done
-  kr a "SELECT goat_reinstate_identity_group('$id', 'HARNESS-X6-OLD', 'hub-operator');
-        UPDATE identities SET metadata_public = jsonb_set(metadata_public, '{groups}', (metadata_public->'groups') || '[\"HARNESS-X6-OLD\"]'),
-                              updated_at = now()
-         WHERE id = '$id';" >/dev/null
+  kr a "SELECT goat_reinstate_identity_group('$id', 'HARNESS-X6-OLD', 'hub-operator');" >/dev/null
+  sync_all
+  directive a identity_edit "$id" \
+    '{"patch":[{"op":"add","path":"/metadata_public/groups/-","value":"HARNESS-X6-OLD"}]}' > "$SCRATCH/grant"
+  sync_all
+  apply_directives b
+  sync_all
 }
 
 check() {
@@ -67,4 +72,5 @@ check() {
     expect_eq "$s: B's edit kept"                "$(kname "$s" "$id")" "K6 edited at B"
     expect_eq "$s: one reinstatement in the ledger" "$(ledger "$s" reinstate)" 1
   done
+  expect_eq "b: the hub's grant carried out by the owner" "$(verdict b "$(cat "$SCRATCH/grant")")" "applied site_a"
 }
