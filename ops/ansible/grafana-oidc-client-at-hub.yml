@@ -1,0 +1,184 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# grafana-oidc-client-at-hub.yml: write a joining site's Grafana OAuth2
+# client at the goatnet's hub.
+#
+# A Hydra client is a class 5 write that only the hub makes
+# (docs/design/island-mode-write-inventory.md, K15): the client is declared
+# once, at the hub, and replicates to every site's Hydra. A joining site that
+# runs Grafana on its core node (obs.yml, a site with no obs host of its own)
+# therefore gets its client here, at the hub, under its own id,
+# `grafana-<site_id>`, with its own redirect URI and its own secret. One id
+# shared by several sites would let each site's write replace the others'
+# redirect URI and secret.
+#
+# `goatbuilder join-node` runs this play in phase 13, before obs.yml runs on
+# the joining site's node with obs_grafana_oidc_client_at_hub=true and
+# obs_grafana_oidc_client_id=grafana-<site_id>.
+#
+#   cd ops/ansible
+#   ansible-playbook -i <inventory> grafana-oidc-client-at-hub.yml \
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts
+#
+# The client is written at the hub's admin writer, the one host of the hub's
+# group that runs Hydra and whose writes Spock replicates: the host whose
+# router_role is admin_write_role (A unless moved), or the group's only host
+# when none declares a router_role (ADR 1084 §D3, tasks/assert-admin-write-host.yml).
+# Never the group's first host by position: a standby listed first would take
+# the client into a Hydra no other site reads.
+#
+# The play refuses, before any write, when the inventory holds no host of
+# either group, when the hub's group has no single admin writer, when the joining site's group declares no site_id or
+# site_dns_zone, when the goatnet names no hub (goatnet_hub_site), and when
+# the target is not the hub: its Spock node name, derived as
+# spock-mesh-peering derives it, must equal goatnet_hub_site.
+#
+# The secret is read from the environment under the joining site's name,
+# <SITE>_GRAFANA_OIDC_CLIENT_SECRET (the joining site's site_id upper-cased,
+# '-' as '_'), the name obs.yml reads at that site.
+
+- name: Check the hub and the joining site before any write
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Both groups have a host in the inventory
+      ansible.builtin.assert:
+        that:
+          - target is defined and (groups[target] | default([]) | length) > 0
+          - joining_site_group is defined and (groups[joining_site_group] | default([]) | length) > 0
+        fail_msg: >-
+          Pass -e target=<the hub's group> and -e joining_site_group=<the joining
+          site's group>, each a group with a host in this inventory. target is
+          {{ target | default('unset') }}, joining_site_group is
+          {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    - name: Find the hub's admin writer
+      ansible.builtin.set_fact:
+        _hub_writers: >-
+          {%- set declared = groups[target] | select('in', hostvars) | map('extract', hostvars) | selectattr('router_role', 'defined') | list -%}
+          {%- if declared | length == 0 -%}
+          {{ groups[target] if (groups[target] | length) == 1 else [] }}
+          {%- else -%}
+          {%- set w = [] -%}
+          {%- for h in groups[target] -%}
+          {%- if (hostvars[h].router_role | default('') | string) == (hostvars[h].admin_write_role | default('A') | string) -%}{%- set _ = w.append(h) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ w }}
+          {%- endif -%}
+
+    - name: The hub's group has one admin writer
+      ansible.builtin.assert:
+        that:
+          - _hub_writers | length == 1
+        fail_msg: >-
+          {{ target }} has no single admin writer to write the client at: the host
+          whose router_role is its admin_write_role (A unless moved), or the
+          group's only host when none declares a router_role (ADR 1084 §D3).
+          {{ _hub_writers | length }} of {{ groups[target] | join(', ') }} qualify.
+          Declare router_role for each host of the hub's group in the inventory.
+        quiet: true
+
+    - name: Name the hub's admin writer for the write below
+      ansible.builtin.add_host:
+        name: "{{ _hub_writers[0] }}"
+        groups: grafana_oidc_client_hub_writer
+      changed_when: false
+
+- name: Write the joining site's Grafana OAuth2 client at the hub's Hydra
+  hosts: grafana_oidc_client_hub_writer
+  gather_facts: false
+  become: false
+
+  vars:
+    admin_write_surface: "a joining site's Grafana OAuth2 client (Hydra, class 5)"
+    _joining: "{{ hostvars[groups[joining_site_group][0]] }}"
+    _joining_site: "{{ _joining.site_id | default('') }}"
+    _joining_env: "{{ _joining_site | upper | replace('-', '_') }}"
+    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+
+    grafana_oidc_hydra_admin: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"
+    grafana_oidc_hydra_public: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}"
+    grafana_oidc_client_id: "grafana-{{ _joining_site }}"
+    grafana_oidc_client_name: "Grafana ({{ _joining_site }})"
+    grafana_oidc_issuer_url: "https://oauth2.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}"
+    grafana_oidc_redirect_uri: "https://grafana.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}/login/generic_oauth"
+    operator_idp_grafana_client_secret: "{{ lookup('env', _joining_env ~ '_GRAFANA_OIDC_CLIENT_SECRET') }}"
+
+  pre_tasks:
+    # A hard failure, never the guard's skip: a skipped host would end this
+    # play with no client written, and obs.yml would then start a Grafana
+    # whose sign-in fails.
+    - name: This host is the hub's admin writer
+      ansible.builtin.assert:
+        that:
+          - >-
+            (router_role is defined and (router_role | string) == (admin_write_role | default('A') | string))
+            or (router_role is not defined and (groups[target] | length) == 1)
+        fail_msg: >-
+          {{ inventory_hostname }} is not the admin writer of {{ target }}
+          (router_role {{ router_role | default('undeclared') }}, admin_write_role
+          {{ admin_write_role | default('A') }}): a Hydra client is written only there.
+        quiet: true
+
+    - name: "Guard — admin writes are single-homed (ADR 1084 §D3)"
+      ansible.builtin.include_tasks: tasks/assert-admin-write-host.yml
+
+    - name: The joining site declares its name and zone
+      ansible.builtin.assert:
+        that:
+          - (_joining_site | length) > 0
+          - (_joining.site_dns_zone | default('') | length) > 0
+        fail_msg: >-
+          {{ joining_site_group }} declares no site_id or site_dns_zone in its
+          group_vars; the client's id and redirect URI are built from them.
+        quiet: true
+
+    - name: This is the goatnet's hub
+      ansible.builtin.assert:
+        that:
+          - (goatnet_hub_site | default('') | length) > 0
+          - _this_node == goatnet_hub_site
+        fail_msg: >-
+          A Hydra client is written only at the goatnet's hub (ADR 1205; write
+          inventory K15). {{ target }} is Spock node {{ _this_node }}, and the
+          goatnet's hub (goatnet_hub_site) is
+          {{ goatnet_hub_site | default('undeclared') }}.
+        quiet: true
+
+    - name: The joining site is not the hub
+      ansible.builtin.assert:
+        that:
+          - _joining_site | replace('-', '_') != site_id | default('') | replace('-', '_')
+        fail_msg: >-
+          {{ joining_site_group }} is the hub's own site: its Grafana client is
+          written by obs.yml at its own Hydra.
+        quiet: true
+
+    - name: The client secret is present, resolved and long enough
+      ansible.builtin.assert:
+        that:
+          - operator_idp_grafana_client_secret is string
+          - (operator_idp_grafana_client_secret | length) >= 32
+          # The references require-secret.sh refuses: op://, bao://, bw:// and
+          # the goatnet's own prefix.
+          - operator_idp_grafana_client_secret is not match('^(' ~ (['op://', 'bao://', 'bw://', lookup('env', 'GOAT_SECRET_REF_PREFIX')] | reject('equalto', '') | map('regex_escape') | join('|')) ~ ')')
+        fail_msg: >-
+          {{ _joining_env }}_GRAFANA_OIDC_CLIENT_SECRET needs a resolved value of
+          at least 32 characters. Mint it with ops/scripts/newsite-secrets.sh
+          {{ _joining_site }} and run through the declared secrets posture.
+        quiet: true
+
+    - name: Wait for the Hydra admin API
+      ansible.builtin.uri:
+        url: "{{ grafana_oidc_hydra_admin }}/health/ready"
+        status_code: 200
+      register: _hydra_ready
+      until: _hydra_ready is succeeded
+      retries: 5
+      delay: 2
+
+  roles:
+    - role: grafana-oidc-client

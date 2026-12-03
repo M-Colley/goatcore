@@ -692,26 +692,84 @@ fn mesh_dns(ev: &mut Vec<Phase>, repo: &Path, gv: &Path, site: &str, founder: &s
 
 /// A single-host joining site's observability stack (gate row I3). A site
 /// with no obs host of its own (no `has_obs_host: true`) runs Prometheus,
-/// Alertmanager and the obs exporters on its core node, from `obs.yml`, the
-/// play for such a site. Grafana is left off (`grafana_enabled=false`): its
-/// OAuth2 client is written to the site's Hydra, a write to the identity store
-/// at a second site, which gate rows I1 and I4 hold back. The play takes the
-/// site as one of its own only when `obs_colocated_site_zones` in the site's
-/// group_vars maps it to its zone; without that, the step is skipped and says
-/// what to declare.
-#[allow(clippy::too_many_arguments)]
-fn single_host_obs(ev: &mut Vec<Phase>, repo: &Path, gv: &Path, site: &str, site_group: &str, node: &str, upper: &str, pre: &str, inv: &str) {
+/// Alertmanager, the obs exporters and Grafana on its core node, from
+/// `obs.yml`, the play for such a site. The play takes the site as one of its
+/// own only when `obs_colocated_site_zones` in the site's group_vars maps it to
+/// its zone; without that, the step is skipped and says what to declare.
+///
+/// Grafana's OAuth2 client is a Hydra client, a write only the goatnet's hub
+/// makes, which replicates to every site (write inventory K15). So the client,
+/// under the site's own id `grafana-<site_id>`, is written first at the hub's
+/// Hydra (`grafana-oidc-client-at-hub.yml`, on the group whose Spock node name
+/// is `goatnet_hub_site`), and `obs.yml` then runs with Grafana on and writes
+/// no client of its own. Grafana's two credentials are required in phase 3
+/// (GB-472). When the site turns Grafana off (`grafana_enabled: false`) it is
+/// not built; when the goatnet names no hub, or no group of the inventory is
+/// the hub, Grafana is left off and the run names it as not built.
+fn single_host_obs(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
+    let Converge { repo, r, gv, site_group, upper, pre, inv, .. } = *cx;
+    let (site, node) = (cx.o.site, cx.o.node);
     if gv_matches(gv, "has_obs_host", "true") {
-        return;
+        return Ok(());
     }
-    let r = repo.display().to_string();
     let p = |kind: &'static str, label: String, cmd: String| Phase { n: 13, kind, label, cmd, writes: Vec::new() };
     if !gv_matches(gv, "obs_colocated_site_zones", "") {
         let why = format!("[obs, single-host] not deployed: {site} has no obs host of its own, and group_vars/{site_group}/vars.yml declares no obs_colocated_site_zones (its site_id mapped to its DNS zone), which obs.yml needs; declare it and resume with --from 13");
         ev.push(p("SKIP", why.clone(), format!("echo {}", sh_quote(&format!(">> {why}")))));
-        return;
+        return Ok(());
     }
-    ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: {site} has no obs host of its own. Grafana is left off: its OAuth2 client would be written to the site's Hydra, an identity-store write at a second site (gate rows I1, I4). Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("cd '{r}/ops/ansible' && {pre} {inv} obs.yml -e target={site_group} -l {node} -e grafana_enabled=false -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{upper}_PG_PASS\") }}}}'")));
+    let obs = format!("cd '{r}/ops/ansible' && {pre} {inv} obs.yml -e target={site_group} -l {node}");
+    let pg = format!("-e 'postgres_superuser_password={{{{ lookup(\"env\", \"{upper}_PG_PASS\") }}}}'");
+    if gv_matches(gv, "grafana_enabled", "false") {
+        ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: {site} has no obs host of its own, and turns Grafana off (grafana_enabled: false). Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e grafana_enabled=false {pg}")));
+        return Ok(());
+    }
+    let hub = match targets::load(repo)?.get(cx.o.class) {
+        Some(t) => targets::value_of(repo, t, site, node, "goatnet_hub_site")?,
+        None => None,
+    };
+    let Some((hub, hub_group)) = hub.and_then(|h| hub_group(repo, &h).map(|g| (h, g))) else {
+        ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: {site} has no obs host of its own. Grafana is left off: its OAuth2 client is written at the goatnet's hub, and the goatnet names no hub (goatnet_hub_site) that a group of the inventory is. Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e grafana_enabled=false {pg}")));
+        return Ok(());
+    };
+    let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+    let what = format!("read by grafana at {site} (gate row I3)");
+    // The lengths obs.yml and grafana-oidc-client-at-hub.yml require, checked
+    // here so a short one stops the run before phase 4 changes the node.
+    for (i, (env, min)) in [(format!("{upper}_GRAFANA_ADMIN_PASS"), 16), (format!("{upper}_GRAFANA_OIDC_CLIENT_SECRET"), 32)].iter().enumerate() {
+        let cmd = format!("'{r}/ops/scripts/with-secrets' '{r}/ops/scripts/require-secret.sh' GB-472 {} {} {min}", sh_word(env), sh_quote(&what));
+        ev.insert(at + i, Phase { n: 3, kind: "GATE", label: format!("[obs, single-host] {env} resolves under the secrets posture, at least {min} characters, before the node changes: {what}"), cmd, writes: Vec::new() });
+    }
+    if hub_group == site_group {
+        // The hub's own client keeps the id standup gives it, so a node joined
+        // at the hub leaves Grafana on the client it already has.
+        ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager, the obs exporters and Grafana on the core node (obs.yml), limited to the node: {site} has no obs host of its own, and is the goatnet's hub ({hub}), so the play writes Grafana's OAuth2 client at the site's own Hydra, under the id standup gives it (grafana). Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} {pg}")));
+        return Ok(());
+    }
+    let id = "-e 'obs_grafana_oidc_client_id=grafana-{{ site_id }}'";
+    ev.push(p("A", format!("[obs, single-host] {site}'s Grafana OAuth2 client, grafana-<site_id>, written at the goatnet's hub ({hub}, {hub_group}'s Hydra; grafana-oidc-client-at-hub.yml): a Hydra client is a write only the hub makes, and it replicates to {site}'s Hydra"), format!("cd '{r}/ops/ansible' && {pre} {inv} grafana-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group}")));
+    ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager, the obs exporters and Grafana on the core node (obs.yml), limited to the node: {site} has no obs host of its own. Grafana logs in with the client the hub holds; the play writes none. Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e obs_grafana_oidc_client_at_hub=true {id} {pg}")));
+    Ok(())
+}
+
+/// The inventory group of the goatnet's hub: the site group
+/// (`<site_id>_hosts`) whose site's Spock node name, derived as
+/// spock-mesh-peering derives it (`site_id` with `-` as `_`, and `_a` for an
+/// `intra_site_pair` site), is `hub`. None when no group is.
+fn hub_group(repo: &Path, hub: &str) -> Option<String> {
+    let mut found: Vec<String> = std::fs::read_dir(repo.join("ops/ansible/group_vars"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let group = e.file_name().to_string_lossy().into_owned();
+            let vars = e.path().join("vars.yml");
+            let id = gv_first(&vars, "site_id").replace('-', "_");
+            let name = format!("{id}{}", if gv_matches(&vars, "intra_site_pair", "true") { "_a" } else { "" });
+            (!id.is_empty() && group == format!("{id}_hosts") && name == hub).then_some(group)
+        })
+        .collect();
+    found.sort();
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 /// What phase 13's built-in steps work with: the steps of a type file whose
@@ -738,7 +796,7 @@ fn p13(kind: &'static str, label: &str, cmd: String) -> Phase {
 impl Converge<'_> {
     /// The steps a type file names `name`, in their order.
     fn builtin(&self, name: &str, ev: &mut Vec<Phase>) -> Result<()> {
-        let Converge { repo, gv, site_group, founder_site, upper, pre, inv, .. } = *self;
+        let Converge { repo, gv, founder_site, pre, inv, .. } = *self;
         let (site, node) = (self.o.site, self.o.node);
         match name {
             "seed-and-replicate" => self.seed_and_replicate(ev)?,
@@ -751,7 +809,7 @@ impl Converge<'_> {
             // The site's own mesh DNS replica (ADR 1235).
             "mesh-dns" => mesh_dns(ev, repo, gv, site, founder_site, node, pre, inv)?,
             // A single-host site's observability stack (gate row I3).
-            "single-host-obs" => single_host_obs(ev, repo, gv, site, site_group, node, upper, pre, inv),
+            "single-host-obs" => single_host_obs(self, ev)?,
             "founder-bootstrap" => self.founder_bootstrap(ev),
             // An obs node of a founder site runs the utility play, which is
             // not in a public clone: refused when the plan is made.
@@ -1918,7 +1976,8 @@ const BUILDERS: [(&str, &[&str]); 13] = [
     ("zenoh-deploy.yml", &["zenoh-router"]),
     ("goat-coredns.yml", &["mesh-coredns"]),
     ("obs-host-bootstrap.yml", &["prometheus", "alertmanager", "grafana", "obs-exporters"]),
-    // A single-host joiner's core node, run with grafana_enabled=false.
+    // A single-host joiner's core node; Grafana too, unless the step turns it
+    // off (built_by).
     ("obs.yml", &["prometheus", "alertmanager", "obs-exporters"]),
 ];
 
@@ -1943,6 +2002,9 @@ fn built_by(repo: &Path, site: &str, phases: &[Phase]) -> std::collections::BTre
             }
             built.extend(BUILDERS.iter().filter(|(p, _)| *p == play).flat_map(|(_, s)| s.iter().copied()));
             built.extend(PUBLISHERS.iter().filter(|(_, p)| *p == play).map(|(s, _)| *s));
+            if play == "obs.yml" && !ph.cmd.contains("grafana_enabled=false") {
+                built.insert("grafana");
+            }
         }
     }
     built
@@ -4123,13 +4185,12 @@ mod tests {
     }
 
     /// Gate row I3, a single-host joiner's obs stack: with no `has_obs_host:
-    /// true`, the core run's last phase-13 step runs `obs.yml` on the node with
-    /// Grafana off, once `obs_colocated_site_zones` is declared. Prometheus,
-    /// Alertmanager and the exporters then count as built; Grafana, whose
-    /// OAuth2 client is an identity-store write at a second site, is named
-    /// with gate row I3. Without the declaration the step is a SKIP that names
-    /// it, and the four are named. A site with its own obs host gets no such
-    /// step.
+    /// true`, the core run's last phase-13 step runs `obs.yml` on the node,
+    /// once `obs_colocated_site_zones` is declared. With no hub the goatnet
+    /// names, Grafana is off: Prometheus, Alertmanager and the exporters count
+    /// as built, and Grafana is named with gate row I3. Without the declaration
+    /// the step is a SKIP that names it, and the four are named. A site with
+    /// its own obs host gets no such step.
     #[test]
     fn a_single_host_joiner_runs_its_obs_stack_with_grafana_off() {
         let t = joiner_checkout();
@@ -4169,6 +4230,96 @@ mod tests {
         std::fs::write(&gv, format!("{text}has_obs_host: true\nobs_colocated_site_zones:\n  zagros-b: zagros.example.org\n")).unwrap();
         let ph = plan(t.path(), &o).unwrap();
         assert!(!ph.iter().any(|p| p.label.starts_with("[obs, single-host]")), "a site with an obs host gets no single-host obs step");
+    }
+
+    /// Gate row I3, Grafana at a single-host joiner: its OAuth2 client is a
+    /// Hydra client, which only the goatnet's hub writes (write inventory
+    /// K15). Once the goatnet names its hub and a group of the inventory is
+    /// that hub, the core run writes the site's client, `grafana-<site_id>`,
+    /// at the hub's Hydra, then runs `obs.yml` with Grafana on and no client
+    /// write of its own; Grafana counts as built, and its two credentials are
+    /// required in phase 3 (GB-472). A hub no group is leaves Grafana off and
+    /// named; a site that is the hub writes the client at its own Hydra; a
+    /// site that turns Grafana off gets no client and names nothing.
+    #[test]
+    fn a_single_host_joiners_grafana_takes_its_client_from_the_hub() {
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        let gv = gvd.join("zagros_b_hosts/vars.yml");
+        let text = format!("{}obs_colocated_site_zones:\n  zagros-b: zagros.example.org\nsite_id: zagros-b\n", std::fs::read_to_string(&gv).unwrap());
+        std::fs::create_dir_all(gvd.join("zagros_hosts")).unwrap();
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\nsite_dns_zone: zagros.example.org\n").unwrap();
+        fake_model(
+            t.path(),
+            r#"{
+                "prometheus": {"present": true, "class": "obs", "hosts": ["node-x"]},
+                "alertmanager": {"present": true, "class": "obs", "hosts": ["node-x"]},
+                "grafana": {"present": true, "class": "obs", "hosts": ["node-x"]},
+                "obs-exporters": {"present": true, "class": "obs", "hosts": ["node-x"]}
+            }"#,
+        );
+        let o = opts("zagros-b", "core", "zagros");
+        let i3 = |svc: &str| format!("{svc} \u{2014} declared at node-x, and no join-node step builds it yet (gate row I3)");
+        fn obs_steps(ph: &[Phase]) -> Vec<&Phase> {
+            ph.iter().filter(|p| p.n == 13 && p.label.starts_with("[obs, single-host]")).collect()
+        }
+
+        // The hub is zagros: the client at its Hydra, then obs.yml with Grafana on.
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\n")).unwrap();
+        let ph = plan(t.path(), &o).unwrap();
+        let steps = obs_steps(&ph);
+        assert_eq!(steps.len(), 2, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert!(steps[0].cmd.ends_with("grafana-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts"), "{}", steps[0].cmd);
+        assert!(steps[0].label.contains("hub (zagros"), "{}", steps[0].label);
+        assert!(steps[1].cmd.contains("obs.yml -e target=zagros_b_hosts -l node-x -e obs_grafana_oidc_client_at_hub=true -e 'obs_grafana_oidc_client_id=grafana-{{ site_id }}'"), "{}", steps[1].cmd);
+        assert!(!steps[1].cmd.contains("grafana_enabled=false"), "{}", steps[1].cmd);
+        assert_eq!(ph.iter().rfind(|p| p.n == 13).unwrap().cmd, steps[1].cmd, "obs.yml is phase 13's last step");
+        // Each with the length obs.yml and the hub play require, so a short
+        // one stops the run in phase 3, before the node changes.
+        for (env, min) in [("ZAGROS_B_GRAFANA_ADMIN_PASS", 16), ("ZAGROS_B_GRAFANA_OIDC_CLIENT_SECRET", 32)] {
+            let g = ph.iter().find(|p| p.kind == "GATE" && p.label.contains(env)).unwrap_or_else(|| panic!("no gate for {env}"));
+            assert_eq!(g.n, 3, "{}", g.label);
+            assert!(g.cmd.contains(&format!("require-secret.sh' GB-472 {env} ")), "{}", g.cmd);
+            assert!(g.cmd.ends_with(&format!("' {min}")), "{}", g.cmd);
+            assert!(g.label.contains(&format!("at least {min} characters")), "{}", g.label);
+        }
+        assert!(not_run_rows(t.path(), &o).iter().all(|d| !d.starts_with("grafana ")), "{:#?}", not_run_rows(t.path(), &o));
+
+        // A hub no group of the inventory is: Grafana off and named, no client, no gate.
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: elsewhere\n")).unwrap();
+        let ph = plan(t.path(), &o).unwrap();
+        let steps = obs_steps(&ph);
+        assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert!(steps[0].cmd.contains(" obs.yml ") && steps[0].cmd.contains("-e grafana_enabled=false"), "{}", steps[0].cmd);
+        assert!(steps[0].label.contains("names no hub (goatnet_hub_site)"), "{}", steps[0].label);
+        assert!(!ph.iter().any(|p| p.label.contains("GRAFANA_OIDC_CLIENT_SECRET")));
+        assert_eq!(not_run_rows(t.path(), &o), vec![i3("grafana")]);
+
+        // An intra-site pair hub is named <site>_a; a plain site of that id is not it.
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\nintra_site_pair: true\n").unwrap();
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros_a\n")).unwrap();
+        assert!(obs_steps(&plan(t.path(), &o).unwrap())[0].cmd.contains("target=zagros_hosts"));
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\n")).unwrap();
+        assert_eq!(obs_steps(&plan(t.path(), &o).unwrap()).len(), 1, "zagros is not the pair's node name");
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+
+        // The joining site is the hub: obs.yml writes its own client, at its own
+        // Hydra, under the id standup gives the hub's Grafana (`grafana`), so a
+        // node joined there does not move Grafana to a second client.
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros_b\n")).unwrap();
+        let ph = plan(t.path(), &o).unwrap();
+        let steps = obs_steps(&ph);
+        assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert!(!steps[0].cmd.contains("obs_grafana_oidc_client_at_hub") && !steps[0].cmd.contains("grafana_enabled=false") && !steps[0].cmd.contains("obs_grafana_oidc_client_id"), "{}", steps[0].cmd);
+        assert!(steps[0].label.contains("under the id standup gives it (grafana)"), "{}", steps[0].label);
+
+        // Grafana turned off at the site: no client, no gate.
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\ngrafana_enabled: false\n")).unwrap();
+        let ph = plan(t.path(), &o).unwrap();
+        let steps = obs_steps(&ph);
+        assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert!(steps[0].cmd.contains("-e grafana_enabled=false") && !ph.iter().any(|p| p.cmd.contains("grafana-oidc-client-at-hub.yml")), "{}", steps[0].cmd);
+        assert!(!ph.iter().any(|p| p.label.contains("GRAFANA_OIDC_CLIENT_SECRET")));
     }
 
     /// A model that does not place the node on any host (an inventory that does

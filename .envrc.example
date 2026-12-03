@@ -212,7 +212,7 @@ export GOAT_SECRETS_SESSION=""  # SECRET
 # ops/scripts/newsite-secret-store.py
 export GOAT_SECRET_INIT=""  # SECRET
 
-# ops/ansible/roles/goat-zenoh-portal/tasks/main.yml, ops/ansible/site-oidc-clients.yml …
+# ops/ansible/grafana-oidc-client-at-hub.yml, ops/ansible/roles/goat-zenoh-portal/tasks/main.yml …
 export GOAT_SECRET_REF_PREFIX=""  # SECRET
 
 # ops/scripts/with-secrets
@@ -1832,6 +1832,9 @@ export GRAFANA_MEMORY=""
 
 # ops/compose/goat-obs/docker-compose.yml
 export GRAFANA_MEMORY_RESERVATION=""
+
+# ops/compose/goat-obs/docker-compose.yml
+export GRAFANA_OIDC_CLIENT_ID=""
 
 # ops/compose/goat-obs/docker-compose.yml
 export GRAFANA_SERVER_DOMAIN=""

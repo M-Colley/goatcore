@@ -72,25 +72,93 @@
   when: grafana_client_get.status == 404
   no_log: true
 
+# Hydra's GET never returns client_secret, and no copy or hash of the secret
+# is kept anywhere else: client metadata replicates to every site and any
+# admin-API reader sees it. So the secret is checked by signing in as the
+# client at Hydra's token endpoint, with the method the client declares and a
+# code Hydra never issued. Hydra authenticates the client before it looks at
+# the code: a wrong secret is 401 invalid_client, the right one a 400 about
+# the grant. Any other answer stops the run before a write. No answer, or a
+# 5xx, is asked again first: Hydra's public listener can come up after its
+# admin one.
+- name: Check the Grafana client's secret at Hydra's token endpoint
+  vars:
+    _method: "{{ grafana_client_get.json.token_endpoint_auth_method | default('client_secret_basic') }}"
+    _basic: "{{ _method == 'client_secret_basic' }}"
+    _form:
+      grant_type: authorization_code
+      code: goat-secret-check
+      redirect_uri: "{{ grafana_oidc_redirect_uri }}"
+      client_id: "{{ grafana_oidc_client_id }}"
+  ansible.builtin.uri:
+    url: "{{ grafana_oidc_hydra_public }}/oauth2/token"
+    method: POST
+    body_format: form-urlencoded
+    body: "{{ _form if _basic else (_form | combine({'client_secret': operator_idp_grafana_client_secret})) }}"
+    # RFC 6749 §2.3.1: the id and secret are form-encoded inside Basic auth.
+    url_username: "{{ (grafana_oidc_client_id | urlencode) if _basic else omit }}"
+    url_password: "{{ (operator_idp_grafana_client_secret | urlencode) if _basic else omit }}"
+    force_basic_auth: "{{ _basic }}"
+    return_content: true
+  # Every answer is read by the tasks below, which name it; a failure here
+  # would be censored by no_log.
+  failed_when: false
+  register: grafana_client_secret_check
+  until: (grafana_client_secret_check.status | default(-1) | int) not in [-1, 500, 502, 503, 504]
+  retries: 5
+  delay: 2
+  when:
+    - grafana_client_get.status == 200
+    - _method in ['client_secret_post', 'client_secret_basic']
+  no_log: true
+
 - name: Detect drift on existing Grafana OAuth2 client
-  # PUT is idempotent; only fire when the existing client diverges from
-  # the desired config (avoids unnecessary management-restart-style
-  # side effects on the Grafana side, though Grafana re-reads OIDC
-  # config every login flow so this is informational only).
-  #
-  # `default()` guards on every field — Hydra v2.3.0's GET response
-  # omits `client_secret` for some auth methods (verified against nova-a
-  # site Hydra: client returns no client_secret key for the
-  # grafana client). Missing field falls through to '' / [] / false,
-  # which mismatches the desired config → drift → PUT → rotation works.
+  # Compares only what Hydra's GET returns; the secret is compared above. A
+  # client an earlier version of this role wrote carries a hash of its secret
+  # in metadata.goat_secret_sha256: that is drift, and the PUT, which sends no
+  # metadata, removes it.
+  vars:
+    _cur: "{{ grafana_client_get.json | default({}) }}"
+    _want: "{{ grafana_client_config }}"
+    _check: "{{ grafana_client_secret_check }}"
+    _error: "{{ (_check.json | default({}, true)).error | default('') }}"
   ansible.builtin.set_fact:
     grafana_client_drift: >-
-      {{ (grafana_client_get.json.client_secret | default('') != operator_idp_grafana_client_secret)
-         or ((grafana_client_get.json.redirect_uris | default([]) | sort) != ([grafana_oidc_redirect_uri] | sort))
-         or (grafana_client_get.json.skip_consent | default(false) != true)
-         or (grafana_client_get.json.access_token_strategy | default('opaque') != 'jwt') }}
+      {{ (_cur.client_name | default('')) != _want.client_name
+         or ((_cur.redirect_uris | default([]) | sort) != (_want.redirect_uris | sort))
+         or ((_cur.grant_types | default([]) | sort) != (_want.grant_types | sort))
+         or ((_cur.response_types | default([]) | sort) != (_want.response_types | sort))
+         or ((_cur.audience | default([]) | sort) != (_want.audience | sort))
+         or (_cur.scope | default('')) != _want.scope
+         or (_cur.token_endpoint_auth_method | default('')) != _want.token_endpoint_auth_method
+         or (_cur.skip_consent | default(false)) != true
+         or (_cur.access_token_strategy | default('opaque')) != 'jwt'
+         or ((_cur.metadata | default({}, true)).goat_secret_sha256 is defined) }}
+    # held: Hydra took this run's secret; re-minted: it refused it;
+    # unchecked: the client signs in by a method the check cannot use, and
+    # the field drift above rewrites it; unknown: any other answer.
+    grafana_client_secret_state: >-
+      {{ 'unchecked' if (_check.skipped | default(false))
+         else ('re-minted' if (_check.status == 401 and _error == 'invalid_client')
+         else ('held' if (_check.status == 400 and _error in ['invalid_grant', 'unauthorized_client'])
+         else 'unknown')) }}
+    grafana_client_secret_check_answer: "{{ _check.status | default('none') }} {{ _error }}"
   when: grafana_client_get.status == 200
   no_log: true
+
+- name: Stop when Hydra's token endpoint gave no answer about the secret
+  ansible.builtin.assert:
+    that:
+      - grafana_client_secret_state != 'unknown'
+    fail_msg: >-
+      Hydra's token endpoint at {{ grafana_oidc_hydra_public }} answered
+      {{ grafana_client_secret_check_answer }} when the run checked the secret
+      of {{ grafana_oidc_client_id }}, not 401 invalid_client (a different
+      secret) or 400 invalid_grant (the same one). Nothing was written. Check
+      that grafana_oidc_hydra_public is the Hydra whose admin API is
+      {{ grafana_oidc_hydra_admin }}.
+    quiet: true
+  when: grafana_client_get.status == 200
 
 - name: Update Grafana OAuth2 client (PUT on drift)
   ansible.builtin.uri:
@@ -101,7 +169,7 @@
     status_code: 200
   when:
     - grafana_client_get.status == 200
-    - grafana_client_drift | default(false) | bool
+    - (grafana_client_drift | default(false) | bool) or (grafana_client_secret_state | default('held')) != 'held'
   no_log: true
 
 - name: Surface Grafana OIDC client status
@@ -113,7 +181,9 @@
         redirect:     {{ grafana_oidc_redirect_uri }}
         scopes:       {{ grafana_oidc_scopes | join(', ') }}
         action:       {{ 'created' if grafana_client_get.status == 404
-                         else ('updated (drift)' if (grafana_client_drift | default(false))
-                               else 'no change') }}
+                         else ((['updated (drift)'] if (grafana_client_drift | default(false) | bool) else [])
+                               + (['secret re-minted: the client now holds a new secret, replicated to every site that reads this Hydra'] if grafana_client_secret_state | default('held') == 're-minted' else [])
+                               + (['secret written: the client signed in by a method the secret check cannot use'] if grafana_client_secret_state | default('held') == 'unchecked' else []))
+                              | join('; ') or 'no change' }}
       Configure Grafana to consume this client via env vars in
       group_vars/<site>_obs_hosts/vars.yml (GF_AUTH_GENERIC_OAUTH_*).

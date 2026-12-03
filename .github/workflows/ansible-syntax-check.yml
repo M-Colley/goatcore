@@ -146,3 +146,37 @@ jobs:
         run: bash ops/ansible/roles/spock-mesh-peering/tests/test-expected-metrics.sh
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
+
+  # Its own job: the stand-in Hydra runs take minutes, and per-role-syntax-check
+  # is near its limit.
+  grafana-client-at-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install ansible collections used by roles
+        # Roles import modules from ansible.posix (sysctl, authorized_key,
+        # etc.), community.general (timezone, htpasswd, etc.), and
+        # community.docker (docker_image, docker_compose_v2 — panoscope,
+        # goat-zenoh-portal, airdefenders, isitup, …). Without these,
+        # ansible-playbook --syntax-check warns "No module named
+        # 'ansible_collections.<ns>.<col>'" and the syntax-check.sh
+        # scripts exit non-zero. Pin major versions to keep the gate
+        # stable; bump explicitly when a role takes a new module.
+        run: |
+          ansible-galaxy collection install \
+            'ansible.posix:>=1.5,<3.0' \
+            'community.general:>=8.0,<11.0' \
+            'community.docker:>=3.4,<5.0'
+          ansible-galaxy collection list | grep -E 'ansible\.posix|community\.general|community\.docker'
+
+      - name: A joining site's Grafana client is written only at the hub (localhost only)
+        run: python3 ops/ansible/tests/grafana-client-at-hub/test_grafana_client_at_hub.py

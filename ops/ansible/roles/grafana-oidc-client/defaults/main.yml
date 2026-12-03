@@ -55,3 +55,9 @@ grafana_oidc_role_jmespath: >-
 # Hydra admin endpoint for client provisioning. Loopback on Orin-C
 # (same host this role runs against).
 grafana_oidc_hydra_admin: "http://127.0.0.1:{{ operator_idp_hydra_admin_host_port | default(4447) }}"
+
+# The same Hydra's public endpoint. A rerun checks the client's secret by
+# signing in at its token endpoint, since Hydra never returns a secret. A
+# caller that points grafana_oidc_hydra_admin at another Hydra points this at
+# that Hydra's public port.
+grafana_oidc_hydra_public: "http://127.0.0.1:{{ operator_idp_hydra_public_host_port | default(4446) }}"

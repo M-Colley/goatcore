@@ -2941,7 +2941,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 13 [A] [obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: zagros-b has no obs host of its own. Grafana is left off: its OAuth2 client would be written to the site's Hydra, an identity-store write at a second site (gate rows I1, I4). Needs ZAGROS_B_POSTGRES_EXPORTER_PASS ==="
+      "detail": "=== Phase 13 [A] [obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: zagros-b has no obs host of its own. Grafana is left off: its OAuth2 client is written at the goatnet's hub, and the goatnet names no hub (goatnet_hub_site) that a group of the inventory is. Needs ZAGROS_B_POSTGRES_EXPORTER_PASS ==="
     },
     {
       "name": "cmd",
@@ -10802,7 +10802,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 13 [A] [obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: zagros-b has no obs host of its own. Grafana is left off: its OAuth2 client would be written to the site's Hydra, an identity-store write at a second site (gate rows I1, I4). Needs ZAGROS_B_POSTGRES_EXPORTER_PASS ==="
+      "detail": "=== Phase 13 [A] [obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: zagros-b has no obs host of its own. Grafana is left off: its OAuth2 client is written at the goatnet's hub, and the goatnet names no hub (goatnet_hub_site) that a group of the inventory is. Needs ZAGROS_B_POSTGRES_EXPORTER_PASS ==="
     },
     {
       "name": "cmd",
