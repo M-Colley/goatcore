@@ -78,14 +78,16 @@ LANGUAGE sql STABLE AS $$
             AND r.id = ANY (c.cancels)))
 $$;
 
--- When the guard or the apply path forces a row inactive, it stamps
--- state_changed_at from the ledger, not from this site's clock: the ledger
--- rows are the same at every site, so the forced row is too. The latest
--- uncancelled revoke event; Kratos stores the column as UTC without zone.
+-- A revoked identity's state_changed_at is taken from the ledger, not from a
+-- site's clock: the guard and the apply path set it on every write, so an
+-- identity deactivated at two sites, each stamping its own clock, ends with
+-- the same row at both. The latest uncancelled revoke event; Kratos stores
+-- the column as UTC without zone. NULL when only a backfilled event (at
+-- -infinity) stands: that row keeps its own stamp.
 CREATE OR REPLACE FUNCTION goat_revoked_at(p_kind text, p_subject text) RETURNS timestamp
 LANGUAGE sql STABLE AS $$
   SELECT max(r.at) AT TIME ZONE 'UTC' FROM public.goat_revocations r
-   WHERE r.kind = p_kind AND r.subject_id = p_subject AND r.action = 'revoke'
+   WHERE r.kind = p_kind AND r.subject_id = p_subject AND r.action = 'revoke' AND isfinite(r.at)
      AND NOT EXISTS (
        SELECT 1 FROM public.goat_revocations c
         WHERE c.kind = p_kind AND c.subject_id = p_subject AND c.action = 'reinstate'
@@ -125,8 +127,11 @@ BEGIN
   IF NOT goat_revoked(p_kind, p_subject) THEN RETURN 0; END IF;
   CASE p_kind
     WHEN 'kratos.identity' THEN
-      UPDATE public.identities SET state = 'inactive', state_changed_at = goat_revoked_at(p_kind, p_subject)
-       WHERE id = p_subject::uuid AND state <> 'inactive';
+      UPDATE public.identities
+         SET state = 'inactive', state_changed_at = coalesce(goat_revoked_at(p_kind, p_subject), state_changed_at)
+       WHERE id = p_subject::uuid
+         AND (state <> 'inactive'
+              OR state_changed_at IS DISTINCT FROM coalesce(goat_revoked_at(p_kind, p_subject), state_changed_at));
       GET DIAGNOSTICS n = ROW_COUNT;
     WHEN 'kratos.identity.deleted' THEN
       -- The child rows too: Spock applies with foreign-key triggers off, so a
@@ -211,9 +216,9 @@ CREATE OR REPLACE FUNCTION goat_guard_identities() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF goat_revoked('kratos.identity.deleted', NEW.id::text) THEN RETURN NULL; END IF;
-  IF goat_revoked('kratos.identity', NEW.id::text) AND NEW.state <> 'inactive' THEN
+  IF goat_revoked('kratos.identity', NEW.id::text) THEN
     NEW.state := 'inactive';
-    NEW.state_changed_at := goat_revoked_at('kratos.identity', NEW.id::text);
+    NEW.state_changed_at := coalesce(goat_revoked_at('kratos.identity', NEW.id::text), NEW.state_changed_at);
   END IF;
   RETURN NEW;
 END $$;

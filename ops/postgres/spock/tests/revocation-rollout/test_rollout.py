@@ -245,6 +245,26 @@ def main():
             assert snapshot(local)==union,"replica mode rewrote append-only history"
         print("PASS two-site snapshots preserve event identity, union, idempotence and atomic collision refusal",flush=True)
 
+        # An identity revoked at two sites: each deactivation stamps its own
+        # clock, so the stamp is taken from the ledger, the latest revoke
+        # event, at every site and on every write; a backfilled event (at
+        # -infinity) never becomes a stamp.
+        stamped = "00000000-0000-4000-8000-000000000003"
+        stamp = lambda: sql("fixture_kr", f"SELECT state_changed_at = goat_revoked_at('kratos.identity','{stamped}') "
+                                          f"FROM identities WHERE id='{stamped}';")
+        sql("fixture_kr", f"INSERT INTO identities VALUES ('{stamped}','active',now());")
+        sql("fixture_kr", f"UPDATE identities SET state='inactive', state_changed_at='2001-01-01 00:00:00+00' WHERE id='{stamped}';")
+        assert stamp() == "t", "a local deactivation kept this site's own stamp"
+        sql("fixture_kr", f"""SET session_replication_role=replica;
+            INSERT INTO goat_revocations(kind,subject_id,action,actor,site,at)
+            VALUES ('kratos.identity','{stamped}','revoke','kratos','site-b',now() + interval '1 second');""")
+        assert stamp() == "t", "a revoke arriving from another site did not move the stamp to the latest event"
+        sql("fixture_kr", f"SET session_replication_role=replica; UPDATE identities SET state_changed_at='2002-01-01 00:00:00+00' WHERE id='{stamped}';")
+        assert stamp() == "t", "a replicated row carried another site's stamp past the guard"
+        sql("fixture_kr", "SELECT goat_revocation_sweep();")
+        check("fixture_kr", f"isfinite(state_changed_at) FROM identities WHERE id='{IDENTITY}'", "a backfilled revoke became a stamp")
+        print("PASS a revoked identity's state_changed_at is the latest revoke event at every site", flush=True)
+
         # Exercise the installed privileged helper, not a copied SQL snippet.
         if cluster:
             print("SKIP privileged helper: it runs psql through docker exec", flush=True)
