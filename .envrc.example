@@ -1692,7 +1692,7 @@ export GOAT_RC_ROLE_CHECK=""
 # ops/goatbuilder/endstate/endstate.py, ops/scripts/ansible-preflight.sh
 export GOAT_REFERENCES_ONLY=""
 
-# ops/scripts/with-secrets
+# ops/scripts/join-site-secrets.py, ops/scripts/newsite-secret-store.py …
 export GOAT_REFS_DIR=""
 
 # ops/scripts/goat-image-import.sh

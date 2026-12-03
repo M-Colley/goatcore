@@ -336,6 +336,11 @@ def main():
     refs_dir = root / ".envrc.local.d"
     if store == "openbao":
         refs_dir = refs_dir / "openbao"       # the green reference tree (ADR 1203)
+    # GOAT_REFS_DIR names the reference directory in place of the checkout's
+    # .envrc.local.d, as with-secrets reads it, for every store.
+    loader_dir = root / ".envrc.local.d"
+    if os.environ.get("GOAT_REFS_DIR"):
+        refs_dir = loader_dir = Path(os.environ["GOAT_REFS_DIR"])
     target = args.file or refs_dir / "30-site-services.refs"
     if target.suffix != ".refs":
         raise Failure("--file must name a .refs file; plaintext output is no longer supported")
@@ -360,6 +365,8 @@ def main():
         paths = [root / ".envrc.local"]
         paths += list((root / ".envrc.local.d").glob("*.envrc"))
         paths += list((root / ".envrc.local.d").glob("*.refs"))
+        if loader_dir != root / ".envrc.local.d":
+            paths += list(loader_dir.glob("*.refs"))
         for path in paths:
             if path != target:
                 present |= assignments(path, prefix if path.suffix == ".refs" else None)

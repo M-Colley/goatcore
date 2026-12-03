@@ -96,6 +96,25 @@ os.execvpe(sys.argv[1], sys.argv[1:], env)
             self.assertNotIn(v, r.stdout + r.stderr)
         self.assertEqual(oct(self.target.stat().st_mode & 0o777), "0o600")
 
+    def test_the_references_are_read_and_written_where_goat_refs_dir_names(self):
+        # with-secrets reads $GOAT_REFS_DIR/*.refs in place of the checkout's
+        # .envrc.local.d; phase 3 reads and writes the same directory, so a run
+        # that resolves under with-secrets is not refused here (GB-352).
+        outside = self.c.root.parent / (self.c.root.name + "-refs")
+        outside.mkdir(mode=0o700)
+        self.addCleanup(shutil.rmtree, outside)
+        moved = outside / "30-site-services.refs"
+        moved.write_text(self.target.read_text())
+        self.target.unlink()
+        r = self.c.run("zagros-b", "--founder", "zagros-a", extra={"GOAT_REFS_DIR": str(outside)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.target = moved
+        refs = self.refs()
+        for x in SHARED:
+            self.assertEqual(refs[f"ZAGROS_B_{x}"], f"test://zagros-a/ZAGROS_A_{x}", x)
+        self.assertEqual(refs["ZAGROS_B_PG_PASS"], "test://zagros-b/ZAGROS_B_PG_PASS")
+        self.assertEqual(sorted(self.c.refs.iterdir()), [], "nothing written to the checkout's own directory")
+
     def test_a_second_run_changes_nothing(self):
         self.assertEqual(self.c.run("zagros-b", "--founder", "zagros-a").returncode, 0)
         before = self.target.read_text()

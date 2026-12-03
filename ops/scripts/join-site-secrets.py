@@ -84,6 +84,10 @@ def unresolved(value, prefix):
 
 
 def refs_dir(store):
+    # GOAT_REFS_DIR names the reference directory in place of the checkout's
+    # .envrc.local.d, as with-secrets reads it, for every store.
+    if os.environ.get("GOAT_REFS_DIR"):
+        return Path(os.environ["GOAT_REFS_DIR"])
     common = subprocess.check_output(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute",
                                       "--git-common-dir"], text=True).strip()
     d = Path(common).parent / ".envrc.local.d"
