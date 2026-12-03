@@ -13,8 +13,13 @@
 #   B, cut off, a second later: the owner edits a trait through its Kratos
 #     (`PATCH /admin/identities/{id}`), which saves the whole identity row,
 #     metadata_public as B holds it included.
+#   A, the hub, after heal: B's Kratos saves the identity with the group put
+#     back (a console page loaded before the removal), which both sites hold
+#     without it; then the hub reinstates the group
+#     (goat_reinstate_identity_group) and grants it again.
 # Pass beyond the common conditions: HARNESS-X6-OLD absent at both sites after
-# heal, the other group kept, B's edit kept.
+# heal and after the stale save, one removal in each ledger, the other group
+# kept, B's edit kept; after the reinstatement the group is back at both.
 
 EMAIL="k6-$RUN@harness.test"
 EXPECT="
@@ -31,12 +36,35 @@ write_a() {
 }
 write_b() { sleep 1; kapi b PATCH "/admin/identities/$(cat "$SCRATCH/id")" '[{"op":"replace","path":"/traits/name","value":"K6 edited at B"}]' >/dev/null; }
 
+ledger() { kr "$1" "SELECT count(*) FROM goat_revocations WHERE kind='kratos.identity.group' AND action='$2'
+                     AND subject_id='$(cat "$SCRATCH/id")/HARNESS-X6-OLD';"; }
+old_absent() { jq -r 'index("HARNESS-X6-OLD") // "absent"' <<<"$(groups_of "$1")"; }
+
+after_heal() {
+  local id; id=$(cat "$SCRATCH/id")
+  for s in a b; do
+    expect_eq "$s: removed group stays removed" "$(old_absent "$s")" absent
+    expect_eq "$s: removal events in the ledger" "$(ledger "$s" revoke)" 1
+  done
+  kapi b PATCH "/admin/identities/$id" \
+    '[{"op":"replace","path":"/metadata_public","value":{"groups":["HARNESS-X6-OLD","HARNESS-X6-KEEP"]}}]' >/dev/null
+  sync_all
+  for s in a b; do
+    expect_eq "$s: a stale save does not put the group back" "$(old_absent "$s")" absent
+  done
+  kr a "SELECT goat_reinstate_identity_group('$id', 'HARNESS-X6-OLD', 'hub-operator');
+        UPDATE identities SET metadata_public = jsonb_set(metadata_public, '{groups}', (metadata_public->'groups') || '[\"HARNESS-X6-OLD\"]'),
+                              updated_at = now()
+         WHERE id = '$id';" >/dev/null
+}
+
 check() {
   local id g; id=$(cat "$SCRATCH/id")
   for s in a b; do
     g=$(groups_of "$s")
-    expect_eq "$s: removed group stays removed" "$(jq -r 'index("HARNESS-X6-OLD") // "absent"' <<<"$g")" absent
-    expect_eq "$s: other group kept"            "$(jq -r 'index("HARNESS-X6-KEEP") != null' <<<"$g")" true
-    expect_eq "$s: B's edit kept"               "$(kname "$s" "$id")" "K6 edited at B"
+    expect_eq "$s: the reinstated group is back" "$(jq -r 'index("HARNESS-X6-OLD") != null' <<<"$g")" true
+    expect_eq "$s: other group kept"             "$(jq -r 'index("HARNESS-X6-KEEP") != null' <<<"$g")" true
+    expect_eq "$s: B's edit kept"                "$(kname "$s" "$id")" "K6 edited at B"
+    expect_eq "$s: one reinstatement in the ledger" "$(ledger "$s" reinstate)" 1
   done
 }

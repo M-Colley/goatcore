@@ -26,6 +26,16 @@ type groupChangeError struct {
 
 func (e *groupChangeError) Error() string { return e.msg }
 
+// landedUnreadError: Kratos accepted the group change and reading it back
+// failed. It unwraps to its *groupChangeError (status 502); the machine API
+// answers it with the code landed_unread, so a client reports the change as
+// landed with its read-back failed, never as refused or held.
+type landedUnreadError struct{ *groupChangeError }
+
+func (e *landedUnreadError) Unwrap() error { return e.groupChangeError }
+
+const codeLandedUnread = "landed_unread"
+
 // errStepUpHandled signals that the step-up gate already wrote the response (a
 // redirect into the re-authentication flow). Callers must return immediately
 // and render nothing — it is not an error to surface to the operator.
@@ -177,7 +187,17 @@ func (s *Server) applyGroupChange(w http.ResponseWriter, r *http.Request, idpKey
 	}
 
 	after, err := cli.PatchGroups(ctx, id, newGroups)
-	if err != nil {
+	// Kratos accepted the patch, but the stored groups lack one (held by a
+	// recorded removal, rule X6) or could not be read back. The change landed,
+	// so it is finished (sessions, audit, operator keys, email) and the
+	// request then fails: 409 naming the reinstatement step, or 502.
+	var held *kratos.GroupsHeldError
+	var unverified *kratos.GroupsUnverifiedError
+	landed := after != nil && (errors.As(err, &held) || errors.As(err, &unverified))
+	if held != nil {
+		newGroups = after.Groups()
+	}
+	if err != nil && !landed {
 		s.emitAudit(r, actor, "patch_groups", before, idpKey, beforeGroups, newAfter(), stepUpVerified, "error", err.Error())
 		return nil, &groupChangeError{http.StatusBadGateway, "Kratos patch failed: " + err.Error()}
 	}
@@ -201,13 +221,40 @@ func (s *Server) applyGroupChange(w http.ResponseWriter, r *http.Request, idpKey
 		}
 	}
 
+	result, reason := "ok", ""
+	switch {
+	case held != nil:
+		result, reason = "refused", held.Error()
+	case unverified != nil:
+		result, reason = "error", unverified.Error()
+	}
 	s.emitAudit(r, actor, "patch_groups", before, idpKey, beforeGroups,
-		map[string]interface{}{"groups": newGroups, "revoked_sessions": opts.revokeSessions}, stepUpVerified, "ok", "")
+		map[string]interface{}{"groups": newGroups, "revoked_sessions": opts.revokeSessions, "verified": unverified == nil},
+		stepUpVerified, result, reason)
 
 	// Role-change email (best-effort): the person whose access changed gets an
 	// upgrade-framed, complete reference for their new role — never a
 	// new-provisioning welcome, never silence. No-op on an effective no-change.
-	s.sendAccessChangeEmail(r, idpKey, before, newGroups)
+	// Not when the read-back failed: the stored groups are unknown, and the
+	// email would state the requested ones as the person's access.
+	if unverified == nil {
+		s.sendAccessChangeEmail(r, idpKey, before, newGroups)
+	}
 
+	if landed {
+		// The callers run afterGroupChange only on success; the part of the
+		// change that landed needs it too (operator keys, the identity cache).
+		status, msg := http.StatusConflict, err.Error()
+		if unverified != nil {
+			status = http.StatusBadGateway
+		}
+		if kerr := s.afterGroupChange(r, actor, idpKey, id); kerr != nil {
+			msg += "; the identity's operator keys could not all be checked or revoked: " + kerr.Error()
+		}
+		if unverified != nil {
+			return nil, &landedUnreadError{&groupChangeError{status, msg}}
+		}
+		return nil, &groupChangeError{status, msg}
+	}
 	return after, nil
 }

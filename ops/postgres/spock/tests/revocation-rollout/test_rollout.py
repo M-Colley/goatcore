@@ -89,7 +89,7 @@ def main():
             start_container()
 
         for database in ("fixture_nb", "fixture_kr", "fixture_bad", "fixture_nb_peer", "fixture_kr_peer", "kratos",
-                         "fixture_nb_role"):
+                         "fixture_nb_role", "fixture_kr_group"):
             sql("postgres", "CREATE DATABASE " + database + ";")
         sql("fixture_nb", """
             CREATE TABLE setup_keys(id text PRIMARY KEY, revoked boolean NOT NULL DEFAULT false);
@@ -389,6 +389,32 @@ def main():
         sql("fixture_nb_role", "INSERT INTO goat_revocations(kind,subject_id,action,actor) VALUES ('netbird.user.rolex','admin-user','revoke','bad');", fail=True)
         sql("fixture_nb", guards["netbird"])
         sql("fixture_nb", "SELECT goat_revoke('netbird.user.role','no-role-column','fixture');")
+        # Rollback without the remove script: an older copy of netbird.sql
+        # replaces goat_revocation_apply with one that has no role branch and
+        # leaves the role triggers. The role kinds then read as not live and
+        # not accepted: a local demotion saves and records nothing.
+        sql("fixture_nb_role", "INSERT INTO users(id, role) VALUES ('rollback-user','admin');")
+        sql("fixture_nb_role", """CREATE OR REPLACE FUNCTION goat_revocation_apply(p_kind text, p_subject text) RETURNS integer
+                                  LANGUAGE plpgsql AS $$
+                                  BEGIN
+                                    CASE p_kind
+                                      WHEN 'netbird.setup_key' THEN RETURN 0;
+                                      WHEN 'netbird.user' THEN RETURN 0;
+                                    END CASE;
+                                  END $$;""")
+        check("fixture_nb_role", "NOT goat_revocation_kind_live('netbird.user.role')", "a role kind stays live under an apply without it")
+        check("fixture_nb_role", "NOT (goat_revocation_kinds_report()->'accepts' ? 'netbird.user.role') "
+                                 "AND goat_revocation_kinds_report()->'live' = '[]'::jsonb",
+              "the report still offers the role kinds to peers")
+        sql("fixture_nb_role", "UPDATE users SET role='user' WHERE id='rollback-user';")
+        assert role("rollback-user") == "user" and events("rollback-user", "revoke") == "0", \
+            "a demotion was recorded, or refused, under an apply without the role kinds"
+        assert sql("fixture_nb_role", "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));") == "{}", \
+            "reconcile made a role kind live under an apply without it"
+        sql("fixture_nb_role", guards["netbird"])
+        sql("fixture_nb_role", "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check("fixture_nb_role", "goat_revocation_kind_live('netbird.user.role')", "reinstalling the guard did not bring the role kinds back")
+        print("PASS an older apply installed over the guard turns the role kinds off: demotions save, nothing is offered", flush=True)
         sql("fixture_nb_role", (GUARDS / "netbird-role-caps-remove.sql").read_text())
         sql("fixture_nb_role", "SELECT goat_revocation_kinds_report();", fail=True)
         sql("fixture_nb_role", "UPDATE users SET role='user' WHERE id='admin-user-2';")
@@ -455,6 +481,127 @@ def main():
         check("fixture_kr", f"isfinite(state_changed_at) FROM identities WHERE id='{IDENTITY}'", "a backfilled revoke became a stamp")
         print("PASS a revoked identity's state_changed_at is the latest revoke event at every site", flush=True)
 
+        # Group removals (kratos.identity.group): an identity row carries its
+        # admin-managed groups in metadata_public.groups.
+        G = "fixture_kr_group"
+        groups_of = lambda i: sql(G, f"SELECT metadata_public->'groups' FROM identities WHERE id='{i}';")
+        group_events = lambda i, g, action: sql(G, "SELECT count(*) FROM goat_revocations WHERE kind='kratos.identity.group' "
+                                                f"AND subject_id='{i}/{g}' AND action='{action}';")
+        sql(G, f"""
+            CREATE TABLE identities(id uuid PRIMARY KEY,state text NOT NULL,state_changed_at timestamptz,metadata_public jsonb);
+            CREATE TABLE sessions(id text PRIMARY KEY,identity_id uuid);
+            INSERT INTO identities VALUES
+              ('{IDENTITY}','active',now(),'{{"groups":["ops","eng","team/a",7],"note":"kept"}}'),
+              ('{ACTIVE}','active',now(),'{{"groups":["ops"]}}');
+            INSERT INTO sessions VALUES ('group-session','{IDENTITY}');
+        """)
+        sql(G, guards["kratos"])
+        sql(G, f"""UPDATE identities SET metadata_public='{{"groups":["ops"]}}' WHERE id='{ACTIVE}';""")
+        sql(G, f"""UPDATE identities SET metadata_public='{{"groups":[]}}' WHERE id='{ACTIVE}';""")
+        assert group_events(ACTIVE, "ops", "revoke") == "0", "a staged group kind was recorded before it was live"
+        sql(G, f"""UPDATE identities SET metadata_public='{{"groups":["ops"]}}' WHERE id='{ACTIVE}';""")
+        assert groups_of(ACTIVE) == '["ops"]', "a group was stripped while its kind was staged"
+        print("PASS a staged group kind records and strips nothing until it is live", flush=True)
+
+        sql(G, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(G, "goat_revocation_kind_live('kratos.identity.group')", "the group kind did not go live")
+        sql(G, f"""UPDATE identities SET metadata_public=jsonb_set(metadata_public,'{{groups}}','["eng",7]') WHERE id='{IDENTITY}';""")
+        assert group_events(IDENTITY, "ops", "revoke") == "1", "removing ops was not captured"
+        assert group_events(IDENTITY, "team/a", "revoke") == "1", "removing a group whose name holds '/' was not captured"
+        assert group_events(IDENTITY, "eng", "revoke") == "0", "a kept group was captured"
+        check(G, f"goat_revoked('kratos.identity.group', goat_group_subject('{IDENTITY}','team/a'))",
+              "the subject of a group whose name holds '/' does not round-trip")
+        check(G, f"goat_group_subject_group(goat_group_subject('{IDENTITY}','team/a'))='team/a' "
+                 f"AND goat_group_subject_identity(goat_group_subject('{IDENTITY}','team/a'))='{IDENTITY}'",
+              "a group subject does not split back into identity and group")
+        check(G, "count(*)=1 FROM sessions WHERE id='group-session'", "a group removal ended the person's sessions")
+        print("PASS removing a group records one revoke per group, '/' in a name included; sessions stay", flush=True)
+
+        stale = '{"groups":["ops","eng","team/a",7,"new"],"note":"kept"}'
+        sql(G, f"SET session_replication_role=replica; UPDATE identities SET metadata_public='{stale}' WHERE id='{IDENTITY}';")
+        assert groups_of(IDENTITY) == '["eng", 7, "new"]', "a replicated stale row re-added a removed group: " + groups_of(IDENTITY)
+        sql(G, f"UPDATE identities SET metadata_public='{stale}' WHERE id='{IDENTITY}';")
+        assert groups_of(IDENTITY) == '["eng", 7, "new"]', "a local whole-row save re-added a removed group"
+        check(G, f"metadata_public->>'note'='kept' FROM identities WHERE id='{IDENTITY}'", "the guard changed other metadata")
+        assert group_events(IDENTITY, "ops", "revoke") == "1", "a stripped write captured the removal again"
+        sql(G, f"""SET session_replication_role=replica;
+                   INSERT INTO identities VALUES ('00000000-0000-4000-8000-000000000003','active',now(),'{{"groups":["ops"]}}');""")
+        print("PASS a replicated or local write cannot re-add a removed group; other groups and metadata kept", flush=True)
+
+        # A removal made at another site lands as a ledger row; its re-apply
+        # takes the group off here without recording a second removal.
+        event = json.dumps([{"id": str(uuid.uuid4()), "kind": "kratos.identity.group", "subject_id": IDENTITY + "/eng",
+                             "action": "revoke", "at": "2026-01-01T00:00:00Z", "actor": "peer-operator", "site": "peer",
+                             "cancels": None}])
+        assert sql(G, f"SELECT goat_revocations_merge('{event}'::jsonb);") == "1"
+        assert groups_of(IDENTITY) == '[7, "new"]', "a replicated removal was not applied: " + groups_of(IDENTITY)
+        assert group_events(IDENTITY, "eng", "revoke") == "1", "the re-apply recorded its own correction"
+        print("PASS a removal from another site is applied on arrival and records nothing new", flush=True)
+
+        sql(G, f"SELECT goat_reinstate_identity_group('{IDENTITY}','ops','');", fail=True)
+        sql(G, f"SELECT goat_reinstate_identity_group('{IDENTITY}','','fixture-operator');", fail=True)
+        sql(G, "SELECT goat_reinstate_identity_group('00000000-0000-4000-8000-0000000000ff','ops','fixture-operator');", fail=True)
+        assert groups_of(IDENTITY) == '[7, "new"]', "a reinstatement wrote a group"
+        assert sql(G, f"SELECT goat_reinstate_identity_group('{IDENTITY}','ops','fixture-operator');") == "t"
+        assert groups_of(IDENTITY) == '[7, "new"]', "a reinstatement wrote a group"
+        sql(G, f"""UPDATE identities SET metadata_public=jsonb_set(metadata_public,'{{groups}}','["ops","team/a",7,"new"]')
+                   WHERE id='{IDENTITY}';""")
+        assert groups_of(IDENTITY) == '["ops", 7, "new"]', "a reinstated group was stripped, or another one let back"
+        # A removal the reinstating site never saw still stands when it lands.
+        late = json.dumps([{"id": str(uuid.uuid4()), "kind": "kratos.identity.group", "subject_id": IDENTITY + "/ops",
+                            "action": "revoke", "at": "2000-01-01T00:00:00Z", "actor": "peer-operator", "site": "peer",
+                            "cancels": None}])
+        sql(G, f"SELECT goat_revocations_merge('{late}'::jsonb);")
+        assert groups_of(IDENTITY) == '[7, "new"]', "a removal the reinstating site never saw was lost"
+        print("PASS only goat_reinstate_identity_group gives a group back; an unseen removal still wins", flush=True)
+
+        # A whole-row save built from a read taken before a replicated grant
+        # landed drops that group, and is recorded as its removal: the hub's
+        # next grant of it is then held, and names the reinstatement.
+        sql(G, f"""SET session_replication_role=replica;
+                   UPDATE identities SET metadata_public=jsonb_set(metadata_public,'{{groups}}','[7,"new","late"]') WHERE id='{IDENTITY}';""")
+        sql(G, f"""UPDATE identities SET metadata_public=jsonb_set(metadata_public,'{{groups}}','[7,"new"]') WHERE id='{IDENTITY}';""")
+        assert group_events(IDENTITY, "late", "revoke") == "1", "a stale save after a replicated grant was not recorded"
+        print("PASS a local save built from a read before a replicated grant records that group's removal", flush=True)
+
+        # Rollback without the remove script: an older copy of kratos.sql
+        # replaces goat_revocation_apply with one that has no group branch
+        # and leaves the group triggers. The kind then reads as not live and
+        # not accepted: a local removal saves and records nothing.
+        sql(G, """CREATE OR REPLACE FUNCTION goat_revocation_apply(p_kind text, p_subject text) RETURNS integer
+                  LANGUAGE plpgsql AS $$
+                  BEGIN
+                    CASE p_kind
+                      WHEN 'kratos.identity' THEN RETURN 0;
+                      WHEN 'kratos.identity.deleted' THEN RETURN 0;
+                    END CASE;
+                  END $$;""")
+        check(G, "NOT goat_revocation_kind_live('kratos.identity.group')", "the kind stays live under an apply without it")
+        check(G, "NOT (goat_revocation_kinds_report()->'accepts' ? 'kratos.identity.group') "
+                 "AND NOT (goat_revocation_kinds_report()->'live' ? 'kratos.identity.group')",
+              "the report still offers the kind to peers")
+        before = sql(G, "SELECT count(*) FROM goat_revocations;")
+        sql(G, f"""UPDATE identities SET metadata_public=jsonb_set(metadata_public,'{{groups}}','[7]') WHERE id='{IDENTITY}';""")
+        assert sql(G, "SELECT count(*) FROM goat_revocations;") == before, "a removal was recorded under an apply without the kind"
+        assert sql(G, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));") == "{}", \
+            "reconcile made the kind live under an apply without it"
+        sql(G, guards["kratos"])
+        sql(G, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(G, "goat_revocation_kind_live('kratos.identity.group')", "reinstalling the guard did not bring the kind back")
+        print("PASS an older apply installed over the guard turns the group kind off: removals save, nothing is offered", flush=True)
+
+        sql(G, (GUARDS / "kratos-identity-group-remove.sql").read_text())
+        check(G, "NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname IN ('goat_guard_groups','goat_capture_groups'))",
+              "the removal script left a group trigger")
+        check(G, "NOT EXISTS (SELECT 1 FROM goat_revocation_kinds_live WHERE kind='kratos.identity.group')",
+              "the removal script left the group kind live")
+        check(G, "to_regprocedure('goat_revocation_kinds_report()') IS NULL", "the removal script left the kinds report")
+        sql(G, (GUARDS / "kratos-identity-group-remove.sql").read_text())
+        sql(G, guards["kratos"])
+        check(G, "NOT goat_revocation_kind_live('kratos.identity.group')", "a reinstall made the group kind live by itself")
+        print("PASS the removal script takes the group kind out at a site and is idempotent; a reinstall stages it again",
+              flush=True)
+
         # Exercise the installed privileged helper, not a copied SQL snippet.
         if cluster:
             print("SKIP privileged helper: it runs psql through docker exec", flush=True)
@@ -478,6 +625,30 @@ def main():
                 result=subprocess.run(command,text=True,capture_output=True,timeout=40)
                 assert result.returncode!=0,"deleted identity silently reinstated"
                 assert sql("kratos","SELECT count(*) FROM goat_revocations;")==before,"refused recovery appended a decision"
+
+                # --group lifts one group's removal and writes no group.
+                sql("kratos", "ALTER TABLE identities ADD COLUMN metadata_public jsonb;")
+                sql("kratos", guards["kratos"])
+                sql("kratos", "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+                sql("kratos", f"""INSERT INTO identities VALUES ('{ACTIVE}','active',now(),'{{"groups":["ops","eng"]}}');""")
+                sql("kratos", f"""UPDATE identities SET metadata_public='{{"groups":["eng"]}}' WHERE id='{ACTIVE}';""")
+                group_command = command[:command.index("--identity")] + ["--identity",ACTIVE,"--actor","fixture-operator",
+                                                                        "--reason","group returned","--group","ops"]
+                result = subprocess.run(group_command,text=True,capture_output=True,timeout=40)
+                assert result.returncode==0,result.stdout+result.stderr
+                assert json.loads(result.stdout)=={"id":ACTIVE,"group":"ops","actor":"fixture-operator","reinstated":True}
+                assert sql("kratos",f"SELECT metadata_public->'groups' FROM identities WHERE id='{ACTIVE}';")=='["eng"]',"the helper wrote a group"
+                check("kratos",f"state='active' FROM identities WHERE id='{ACTIVE}'","the group helper changed activation")
+                sql("kratos",f"""UPDATE identities SET metadata_public='{{"groups":["eng","ops"]}}' WHERE id='{ACTIVE}';""")
+                assert sql("kratos",f"SELECT metadata_public->'groups' FROM identities WHERE id='{ACTIVE}';")=='["eng", "ops"]',\
+                    "a grant after the group helper was stripped"
+                before=sql("kratos","SELECT count(*) FROM goat_revocations;")
+                result=subprocess.run(group_command,text=True,capture_output=True,timeout=40)
+                assert result.returncode!=0 and "nothing was reinstated" in result.stderr,"a group not held reported as reinstated"
+                bad=group_command[:-1]+["ops\nadmin"]
+                result=subprocess.run(bad,text=True,capture_output=True,timeout=40)
+                assert result.returncode!=0 and "single lines" in result.stderr,"a multi-line group was accepted"
+                assert sql("kratos","SELECT count(*) FROM goat_revocations;")==before,"a refused group reinstatement appended a decision"
 
                 # The removal step above took the role kinds out of live; this site's only peer is itself.
                 sql("fixture_nb_role", "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
@@ -518,7 +689,8 @@ def main():
                 assert json.loads(result.stdout)=={"user":"helper-block","actor":"fixture-operator","reinstated":0,"unblocked":1,"owner":False}
                 sql("fixture_nb_role","UPDATE users SET blocked=false WHERE id='helper-block';")
                 check("fixture_nb_role","NOT blocked FROM users WHERE id='helper-block'","an unblock after --unblock was undone")
-            print("PASS privileged reinstatement is attributed, activation separate and deleted recovery refused",flush=True)
+            print("PASS privileged reinstatement is attributed, activation separate and deleted recovery refused; "
+                  "--group lifts one group's removal, writes no group, and names a group not held",flush=True)
             print("PASS privileged NetBird role reinstatement lifts the cap, writes no role, and names a user with no cap; "
                   "set-owner repairs an account with no owner and is refused while it has one",flush=True)
 

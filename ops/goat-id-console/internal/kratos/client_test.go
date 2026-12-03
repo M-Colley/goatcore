@@ -592,9 +592,14 @@ func TestGroupsPatch_UsesSupportedChildPathAdd(t *testing.T) {
 
 func newKratosV131Fake(t *testing.T, identity map[string]interface{}, getCalls *int) *httptest.Server {
 	t.Helper()
+	patched := false
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
+			// A read before the patch would be a client-side read/merge/write.
+			if !patched {
+				t.Errorf("GET before the PATCH")
+			}
 			(*getCalls)++
 			_ = json.NewEncoder(w).Encode(identity)
 			return
@@ -628,6 +633,7 @@ func newKratosV131Fake(t *testing.T, identity map[string]interface{}, getCalls *
 			}
 			mp["groups"] = op["value"]
 		}
+		patched = true
 		_ = json.NewEncoder(w).Encode(identity)
 	}))
 }
@@ -672,8 +678,8 @@ func TestPatchGroups_KratosV131PatchContract(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PatchGroups: %v", err)
 			}
-			if getCalls != 0 {
-				t.Fatalf("PatchGroups made %d GET request(s), want none", getCalls)
+			if getCalls != 1 {
+				t.Fatalf("PatchGroups made %d GET request(s), want one read-back after the patch", getCalls)
 			}
 			if got := updated.Groups(); len(got) != 1 || got[0] != "GRAFANA-READONLY" {
 				t.Fatalf("stored groups = %v, want [GRAFANA-READONLY]", got)

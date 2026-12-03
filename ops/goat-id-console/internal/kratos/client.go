@@ -371,6 +371,15 @@ func (c *Client) GetIdentity(ctx context.Context, id string) (*Identity, error) 
 // intact and avoids a client-side read/merge/write race. Kratos's admin patch
 // endpoint accepts add, remove, and replace only; in particular, do not add a
 // JSON-Patch test operation here.
+//
+// The groups are read back after the patch, as PatchState reads the state:
+// the database revocation guard strips a group whose removal is recorded
+// (rule X6, ledger kind kratos.identity.group) while Kratos echoes the
+// request. A requested group missing from the stored identity returns the
+// stored identity with a *GroupsHeldError; the rest of the change landed.
+// A read-back that fails after Kratos accepted the patch returns Kratos's
+// answer with a *GroupsUnverifiedError: the change most likely landed, so a
+// caller still finishes it (sessions, audit) before reporting the error.
 func (c *Client) PatchGroups(ctx context.Context, id string, groups []string) (*Identity, error) {
 	body := groupsPatch(groups)
 	u := fmt.Sprintf("%s/admin/identities/%s", c.AdminURL, url.PathEscape(id))
@@ -378,8 +387,49 @@ func (c *Client) PatchGroups(ctx context.Context, id string, groups []string) (*
 	if err := c.doJSON(ctx, http.MethodPatch, u, body, &i); err != nil {
 		return nil, err
 	}
-	return &i, nil
+	stored, err := c.GetIdentity(ctx, id)
+	if err != nil {
+		return &i, &GroupsUnverifiedError{Err: err}
+	}
+	if stored.ID != id {
+		return &i, &GroupsUnverifiedError{Err: fmt.Errorf("read back identity %q", stored.ID)}
+	}
+	var held []string
+	for _, g := range groups {
+		if !stored.HasGroup(g) {
+			held = append(held, g)
+		}
+	}
+	if len(held) > 0 {
+		return stored, &GroupsHeldError{Groups: held}
+	}
+	return stored, nil
 }
+
+// GroupsHeldError names the requested groups the stored identity lacks after
+// a patch: each was removed earlier, the removal is recorded, and only an
+// explicit reinstatement on the management host gives it back.
+type GroupsHeldError struct {
+	Groups []string
+}
+
+func (e *GroupsHeldError) Error() string {
+	return fmt.Sprintf("group change did not persist for %s: the stored identity lacks it. A recorded earlier removal "+
+		"holds a group until it is lifted with goat-reinstate-identity --group on the management host; then grant it again",
+		strings.Join(e.Groups, ", "))
+}
+
+// GroupsUnverifiedError: Kratos accepted the patch, and reading the identity
+// back failed.
+type GroupsUnverifiedError struct {
+	Err error
+}
+
+func (e *GroupsUnverifiedError) Error() string {
+	return "Kratos accepted the group change, but reading the identity back failed: " + e.Err.Error()
+}
+
+func (e *GroupsUnverifiedError) Unwrap() error { return e.Err }
 
 // groupsPatch builds the one-operation patch accepted by Kratos v1.3.1.
 func groupsPatch(groups []string) []map[string]interface{} {

@@ -106,6 +106,16 @@ full revoke, run as root on a NetBird site host (installed by `spock-mesh-peerin
 `grant` or the next tick sets the role.
 Built.
 
+**The login group holds the same way.** A revoke takes `PLATFORM-ADMIN` out of the identity's login
+groups (`metadata_public.groups`). On a Kratos database under the revocation guard the removal is
+recorded (rule X6, ledger kind `kratos.identity.group`), and any later write that puts the group
+back, local or replicated, is stored without it while Kratos answers with success. The console
+reads the groups back after its write and answers 409 naming the reinstatement, so `grant` fails
+its Ory step, and `goat members move` fails the same way. Only an explicit reinstatement lifts the
+removal: `goat-reinstate-identity --identity <id> --group PLATFORM-ADMIN --actor <name> --reason
+<text>`, run as root on a Kratos site host (installed by `ory-narrow-repset`), after which `grant`
+sets the group. It writes no group itself. Built.
+
 ## CA operator is not part of this
 
 Holding the CA private key (an age recipient of `ca.key.age`) and operating a CA signing host are

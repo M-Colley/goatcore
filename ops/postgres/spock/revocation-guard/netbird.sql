@@ -120,10 +120,22 @@ CREATE TABLE IF NOT EXISTS public.goat_revocation_kinds_live (
     at    timestamptz NOT NULL DEFAULT clock_timestamp(),
     actor text        NOT NULL DEFAULT current_user
 );
+-- A staged kind counts only while this site's goat_revocation_apply acts on
+-- it. An older copy of this file installed over this one (a rollback without
+-- netbird-role-caps-remove.sql) replaces goat_revocation_apply and leaves the
+-- role triggers and this function: the kinds then read as not live and not
+-- accepted, so capture stops, a local demotion still saves, and each peer
+-- stops recording them at its next reconcile.
+CREATE OR REPLACE FUNCTION goat_revocation_kind_applies(p_kind text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT position(quote_literal(p_kind) IN p.prosrc) > 0 FROM pg_proc p
+                    WHERE p.oid = to_regprocedure('public.goat_revocation_apply(text,text)')), false)
+$$;
 CREATE OR REPLACE FUNCTION goat_revocation_kind_live(p_kind text) RETURNS boolean
 LANGUAGE sql STABLE AS $$
   SELECT NOT (p_kind = ANY (goat_revocation_staged_kinds()))
-      OR EXISTS (SELECT 1 FROM public.goat_revocation_kinds_live WHERE kind = p_kind)
+      OR (EXISTS (SELECT 1 FROM public.goat_revocation_kinds_live WHERE kind = p_kind)
+          AND goat_revocation_kind_applies(p_kind))
 $$;
 -- peers: a JSON array with one object per peer, {"site": its name,
 -- "accepts": its goat_revocation_kinds(), "live": its live staged kinds}
@@ -148,7 +160,8 @@ BEGIN
     RAISE EXCEPTION '% records revocation kind %, which this guard does not accept: install the newer guard here', peer, k;
   END IF;
   FOREACH k IN ARRAY goat_revocation_staged_kinds() LOOP
-    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(peers) e WHERE NOT (e->'accepts' ? k)) THEN
+    IF goat_revocation_kind_applies(k)
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(peers) e WHERE NOT (e->'accepts' ? k)) THEN
       INSERT INTO public.goat_revocation_kinds_live (kind) VALUES (k) ON CONFLICT (kind) DO NOTHING;
     ELSE
       DELETE FROM public.goat_revocation_kinds_live WHERE kind = k;
@@ -160,8 +173,11 @@ END $$;
 CREATE OR REPLACE FUNCTION goat_revocation_kinds_report() RETURNS jsonb
 LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object('site', nullif(current_setting('cluster_name', true), ''),
-                            'accepts', to_jsonb(goat_revocation_kinds()),
-                            'live', coalesce((SELECT jsonb_agg(kind ORDER BY kind) FROM public.goat_revocation_kinds_live), '[]'::jsonb))
+                            'accepts', to_jsonb(ARRAY(SELECT k FROM unnest(goat_revocation_kinds()) k
+                                                       WHERE NOT (k = ANY (goat_revocation_staged_kinds()))
+                                                          OR goat_revocation_kind_applies(k))),
+                            'live', coalesce((SELECT jsonb_agg(kind ORDER BY kind) FROM public.goat_revocation_kinds_live
+                                               WHERE goat_revocation_kind_applies(kind)), '[]'::jsonb))
 $$;
 DROP FUNCTION IF EXISTS goat_revocation_kind_enable(jsonb);
 

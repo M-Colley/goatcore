@@ -480,6 +480,22 @@ fn build_plan(
     plan
 }
 
+/// The JSON-Patch op that writes `groups` as the login groups: a replace when
+/// `metadata_public` already carries `groups`, else the whole object added
+/// with its other keys kept (a replace or child add on a missing path fails).
+fn groups_write_op(
+    current_meta: Option<&serde_json::Map<String, serde_json::Value>>,
+    groups: &[&str],
+) -> serde_json::Value {
+    let mut meta = current_meta.cloned().unwrap_or_default();
+    if meta.contains_key("groups") {
+        serde_json::json!({"op": "replace", "path": "/metadata_public/groups", "value": groups})
+    } else {
+        meta.insert("groups".into(), serde_json::json!(groups));
+        serde_json::json!({"op": "add", "path": "/metadata_public", "value": meta})
+    }
+}
+
 /// JSON-Patch ops for the Ory-plane leg: swap `from`→`to` inside the login
 /// groups (only when `from` is present), plus optional boolean marker
 /// set/clear. Returns None when there is nothing to change.
@@ -512,17 +528,7 @@ fn identity_patch_ops(
                 .into_iter()
                 .filter(|g| seen.insert(g.to_string()))
                 .collect();
-            let mut meta = current_meta.cloned().unwrap_or_default();
-            if meta.contains_key("groups") {
-                ops.push(serde_json::json!({
-                    "op": "replace", "path": "/metadata_public/groups", "value": deduped
-                }));
-            } else {
-                meta.insert("groups".into(), serde_json::json!(deduped));
-                ops.push(serde_json::json!({
-                    "op": "add", "path": "/metadata_public", "value": meta
-                }));
-            }
+            ops.push(groups_write_op(current_meta, &deduped));
         }
     }
     if let Some(m) = set_marker {
@@ -1226,6 +1232,51 @@ async fn apply_identity_leg(
          --data-binary @- -w '\\n%{{http_code}}' '{}/admin/identities/{id}'",
         cfg.kratos_admin_url
     );
+    // Kratos answers 200 with the groups it was sent, but the database guard
+    // keeps a group off an identity once its removal is recorded, until an
+    // explicit reinstatement. So the target is added first, `from` kept, and
+    // read back: a held target fails the leg before anything is removed, and
+    // the same move run again after the reinstatement completes it.
+    if let Some((from, to)) = swap {
+        if current_groups.iter().any(|g| g == from) && !current_groups.iter().any(|g| g == to) {
+            let mut with_to: Vec<&str> = current_groups.iter().map(String::as_str).collect();
+            with_to.push(to);
+            let add = serde_json::Value::Array(vec![groups_write_op(meta, &with_to)]);
+            let (c, b) = super::admin::run_ssh_curl(cfg, &patch, Some(&add.to_string())).await?;
+            if c != 200 {
+                anyhow::bail!(
+                    "Kratos PATCH HTTP {c} adding {to}: {}",
+                    b.chars().take(200).collect::<String>()
+                );
+            }
+            let read = format!(
+                "curl -sS --max-time 30 -w '\\n%{{http_code}}' '{}/admin/identities/{id}'",
+                cfg.kratos_admin_url
+            );
+            let (rc, rb) = super::admin::run_ssh_curl(cfg, &read, None).await?;
+            if rc != 200 {
+                anyhow::bail!(
+                    "{to} was added to {email} and its read-back failed (Kratos GET HTTP {rc}); \
+                     {from} is kept. Check the identity's groups, then run the move again"
+                );
+            }
+            let stored: serde_json::Value = serde_json::from_str(&rb).map_err(|e| {
+                anyhow::anyhow!("{to} was added to {email} and its read-back did not decode: {e}")
+            })?;
+            let kept = stored
+                .pointer("/metadata_public/groups")
+                .and_then(|g| g.as_array())
+                .is_some_and(|a| a.iter().any(|g| g.as_str() == Some(to)));
+            if !kept {
+                anyhow::bail!(
+                    "{to} was not kept on {email}: the group was removed from this identity earlier and \
+                     the removal is recorded. {from} is kept and nothing was removed. Lift the removal with \
+                     `goat-reinstate-identity --identity {id} --group {to} --actor <name> --reason <text>` \
+                     on the management host, then run the move again"
+                );
+            }
+        }
+    }
     let (c, b) = super::admin::run_ssh_curl(cfg, &patch, Some(&ops.to_string())).await?;
     if c != 200 {
         anyhow::bail!(
@@ -1271,6 +1322,83 @@ pub(crate) fn map_nb_err(e: panoscope_core::netbird::NetbirdError) -> anyhow::Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A move's target group that the database guard keeps off (its removal is
+    // recorded) is added first and read back: a held target fails the leg
+    // before `from` is removed, naming the full reinstatement command.
+    #[tokio::test]
+    async fn identity_leg_adds_the_target_first_and_reads_it_back() {
+        use super::super::admin::revocation_retry_tests::LocalCurl;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        const ID: &str = "00000000-0000-4000-8000-000000000001";
+        let _local = LocalCurl::enable().await;
+        for (stored, held) in [
+            (vec!["ADMINS", "OTHER", "PLATFORM-ADMIN"], false),
+            (vec!["ADMINS", "OTHER"], true),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/admin/identities"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    {"id": ID, "traits": {}, "metadata_public": {"groups": ["ADMINS", "OTHER"]}}
+                ])))
+                .mount(&server)
+                .await;
+            Mock::given(method("PATCH"))
+                .and(path(format!("/admin/identities/{ID}")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": ID})),
+                )
+                .expect(if held { 1 } else { 2 })
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/admin/identities/{ID}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!(
+                    {"id": ID, "metadata_public": {"groups": stored}}
+                )))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let cfg = super::super::admin::revocation_retry_tests::ory_fixture(server.uri());
+            let got = apply_identity_leg(
+                &cfg,
+                "person@example.test",
+                Some(("ADMINS", "PLATFORM-ADMIN")),
+                None,
+                None,
+            )
+            .await;
+            let patches: Vec<serde_json::Value> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|r| r.method.as_str() == "PATCH")
+                .map(|r| serde_json::from_slice(&r.body).unwrap())
+                .collect();
+            assert_eq!(
+                patches[0][0]["value"],
+                serde_json::json!(["ADMINS", "OTHER", "PLATFORM-ADMIN"]),
+                "the first write adds the target and keeps `from`"
+            );
+            if held {
+                let e = got.expect_err("a held group read as moved").to_string();
+                assert!(
+                    e.contains("--group PLATFORM-ADMIN --actor <name> --reason <text>")
+                        && e.contains("nothing was removed"),
+                    "{e}"
+                );
+            } else {
+                assert_eq!(got.unwrap(), "patched (1 op(s))");
+                assert_eq!(
+                    patches[1][0]["value"],
+                    serde_json::json!(["PLATFORM-ADMIN", "OTHER"])
+                );
+            }
+        }
+    }
     use panoscope_core::netbird::{NbGroupPeer, NbPolicyRule};
 
     fn grp(id: &str, name: &str, peer_ids: &[&str]) -> NbGroup {

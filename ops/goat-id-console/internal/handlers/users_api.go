@@ -181,7 +181,12 @@ func (s *Server) apiPatchUserGroups(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &gce) {
 			status = gce.status
 		}
-		onboardError(w, status, codeForStatus(status), err.Error())
+		code := codeForStatus(status)
+		var landed *landedUnreadError
+		if errors.As(err, &landed) {
+			code = codeLandedUnread
+		}
+		onboardError(w, status, code, err.Error())
 		return
 	}
 	if kerr := s.afterGroupChange(r, actor, tenantIdPKey, id); kerr != nil {

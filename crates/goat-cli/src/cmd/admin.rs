@@ -13200,6 +13200,8 @@ ory_ssh_user = "operator"
 
     #[test]
     fn native_ory_config_known_and_unknown() {
+        // Reads GOAT_ONBOARD_KRATOS_ADMIN_URL, which a fixture test may set.
+        let _env = super::revocation_retry_tests::KRATOS_ENV_LOCK.blocking_lock();
         let zagros = native_ory_config(Some("zagros")).unwrap();
         assert_eq!(zagros.ssh_host, "192.0.2.10");
         assert_eq!(zagros.kratos_admin_url, "http://127.0.0.1:4434");
@@ -14833,7 +14835,7 @@ mod queue_ls_completer {
 }
 
 #[cfg(test)]
-mod revocation_retry_tests {
+pub(crate) mod revocation_retry_tests {
     use super::*;
     use std::sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -14845,14 +14847,31 @@ mod revocation_retry_tests {
     const ID: &str = "00000000-0000-4000-8000-000000000001";
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
-    struct LocalCurl {
+    /// A loopback Kratos fixture's config, for tests outside this module.
+    pub(crate) fn ory_fixture(kratos_admin_url: String) -> OryEnvConfig {
+        OryEnvConfig {
+            ssh_host: "fixture.invalid",
+            ssh_user: "fixture",
+            kratos_admin_url,
+            auth_url: "https://auth.example.test",
+            ssh_proxy: None,
+        }
+    }
+
+    /// One lock for every test in the crate that sets or reads the
+    /// process-wide Kratos variables (GOAT_ONBOARD_KRATOS_LOCAL,
+    /// GOAT_ONBOARD_KRATOS_ADMIN_URL). A plain #[test] takes it with
+    /// `blocking_lock()`.
+    pub(crate) static KRATOS_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Local curl mode for a test whose Kratos is a loopback fixture.
+    pub(crate) struct LocalCurl {
         old: Option<std::ffi::OsString>,
         _guard: tokio::sync::MutexGuard<'static, ()>,
     }
     impl LocalCurl {
-        async fn enable() -> Self {
-            static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-            let guard = LOCK.lock().await;
+        pub(crate) async fn enable() -> Self {
+            let guard = KRATOS_ENV_LOCK.lock().await;
             let old = std::env::var_os("GOAT_ONBOARD_KRATOS_LOCAL");
             std::env::set_var("GOAT_ONBOARD_KRATOS_LOCAL", "1");
             Self { old, _guard: guard }
@@ -14863,6 +14882,28 @@ mod revocation_retry_tests {
             match &self.old {
                 Some(value) => std::env::set_var("GOAT_ONBOARD_KRATOS_LOCAL", value),
                 None => std::env::remove_var("GOAT_ONBOARD_KRATOS_LOCAL"),
+            }
+        }
+    }
+
+    /// Points GOAT_ONBOARD_KRATOS_ADMIN_URL at a fixture while it lives, and
+    /// restores it on drop, a panic included. Take it while holding a
+    /// LocalCurl, and drop it first.
+    pub(crate) struct KratosAdminUrl {
+        old: Option<std::ffi::OsString>,
+    }
+    impl KratosAdminUrl {
+        pub(crate) fn set(_held: &LocalCurl, url: &str) -> Self {
+            let old = std::env::var_os("GOAT_ONBOARD_KRATOS_ADMIN_URL");
+            std::env::set_var("GOAT_ONBOARD_KRATOS_ADMIN_URL", url);
+            Self { old }
+        }
+    }
+    impl Drop for KratosAdminUrl {
+        fn drop(&mut self) {
+            match &self.old {
+                Some(value) => std::env::set_var("GOAT_ONBOARD_KRATOS_ADMIN_URL", value),
+                None => std::env::remove_var("GOAT_ONBOARD_KRATOS_ADMIN_URL"),
             }
         }
     }

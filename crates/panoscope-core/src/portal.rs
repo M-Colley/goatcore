@@ -3086,7 +3086,10 @@ impl PortalClient {
                 .json::<UserMutated>()
                 .await
                 .map_err(|e| PortalError::Decode(e.to_string())),
-            s => Err(PortalError::http(s, &resp)),
+            // The console's message and code (a group a recorded removal
+            // holds, a change that landed with its read-back failed) are
+            // what the operator acts on: keep them.
+            _ => Err(non_2xx(resp).await),
         }
     }
 
