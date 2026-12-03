@@ -137,6 +137,7 @@ fn site(prepared: bool) -> Site {
         // Phase 3's clock check and the federation clock code it shares.
         "ops/scripts/join-node-clock-check.py",
         "ops/federation/standup/preflight_live.py",
+        "ops/federation/standup/ca_key_source.py",
         "ops/scripts/signal-federation-check.py",
         "ops/scripts/standup-mesh-record.py",
         "ops/scripts/inventory-hosts.py",

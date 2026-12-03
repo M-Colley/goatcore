@@ -288,10 +288,13 @@ trap cleanup_key EXIT
 trap 'cleanup_key; exit 130' INT
 trap 'cleanup_key; exit 143' TERM
 trap 'cleanup_key; exit 129' HUP
-if [ -z "$CA_KEY" ] && [ -n "$CA_KEY_AGE" ] && [ "$FROM_AGE" != 1 ]; then
+# Which key: the one rule plan's checks read too (ca_key_source.py).
+KEY_SOURCE="$(python3 "$(dirname "$HELPER")/ca_key_source.py" "$CA_KEY" "$CA_KEY_AGE" "$FROM_AGE")" \
+  || fail "could not read which CA key to use" "ops/federation/standup/ca_key_source.py failed; its message is above."
+if [ "$KEY_SOURCE" = age-not-opted-in ]; then
   echo "  CA key: $CA_KEY_AGE is not opened (opt-in: FED_CA_KEY_FROM_AGE=1, or goat_federation_ca_key_from_age: true)" >&2
 fi
-if [ -z "$CA_KEY" ] && [ -n "$CA_KEY_AGE" ] && [ "$FROM_AGE" = 1 ]; then
+if [ "$KEY_SOURCE" = age ]; then
   why=""
   if [ ! -f "$CA_KEY_AGE" ]; then
     why="$CA_KEY_AGE does not exist"

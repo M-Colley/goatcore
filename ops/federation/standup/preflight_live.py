@@ -843,7 +843,22 @@ def _pubkey_of_key(key_bytes, runner):
     return text(out).strip() if rc == 0 else None
 
 
-def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None):
+def _ca_key_source():
+    """Phase 8's rule for which CA key it signs with (ca_key_source.py), loaded
+    from this file's own directory when a check needs it. Not at import:
+    join-node's clock check loads this file by path from a checkout that may
+    carry it alone."""
+    path = Path(__file__).resolve().parent / "ca_key_source.py"
+    spec = importlib.util.spec_from_file_location("goat_preflight_ca_key_source", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None, from_age=""):
+    """`from_age` is FED_CA_KEY_FROM_AGE: the key is the one phase 8 would sign
+    with, by phase 8's own rule (ca_key_source.py), and only that one is
+    opened."""
     runner = runner or run
     label = "signing CA (phase 8)"
     if not ca_cert:
@@ -861,13 +876,20 @@ def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None):
         return Result("signing-ca", label, FAIL, f"{ca_cert} is not a CA certificate (basicConstraints CA:FALSE or absent)",
                       "GB-140", "Name the CA that issues our leaves, not a leaf.")
     cert_pub = _pubkey_of_cert(ca_cert, runner)
-    if ca_key:
+    ca_key_source = _ca_key_source()
+    kind, _ = ca_key_source.phase8_ca_key(ca_key, ca_key_age, from_age)
+    if kind == "age-not-opted-in":
+        return Result("signing-ca", label, BLOCKED,
+                      f"phase 8 does not open {ca_key_age} without the opt-in, and no other CA key is named", "GB-130",
+                      f"Opt in to the age-encrypted key: {ca_key_source.OPT_IN}; or name a key file\n"
+                      "with FED_CA_KEY / goat_federation_ca_key.")
+    if kind == "file":
         if not Path(ca_key).is_file():
             return Result("signing-ca", label, FAIL, f"{ca_key} does not exist", "GB-141",
                           "FED_CA_KEY names our CA's private key (PEM).")
         key_pub = _pubkey_of_key(Path(ca_key).read_bytes(), runner)
         how = ca_key
-    elif ca_key_age:
+    elif kind == "age":
         if not Path(ca_key_age).is_file():
             return Result("signing-ca", label, FAIL, f"{ca_key_age} does not exist", "GB-141",
                           "The deployment keeps its CA key at <deploy.state_dir>/<site>-ca/ca.key.age; restore it\n"

@@ -34,7 +34,7 @@ first driven runs hit late is checked here first, and each check names its fix:
 | `slot-anchors` | the committed slot list equals the registry (`sync-slot-anchors.py --check`) | GB-134, GB-135 |
 | `core-router` | the core router container is found, by the selection phase 3 uses | GB-138, GB-139 |
 | `ingress-stores` | once the core admits the peering, it has a receive store equal to each scope the edge admits (only when we accept data; before admission, NOT APPLICABLE) | GB-136, GB-137 |
-| `signing-ca` | our CA certificate is a CA, and its signing key resolves and matches it | GB-140, GB-141 |
+| `signing-ca` | our CA certificate is a CA, and the signing key phase 8 would use resolves and matches it. Which key is phase 8's own rule, `ops/federation/standup/ca_key_source.py`: a key file wins; the age-encrypted key counts only with the opt-in (`FED_CA_KEY_FROM_AGE=1`), and without it the check is BLOCKED and names the opt-in, without opening the key | GB-130, GB-140, GB-141 |
 
 The checks that were already there keep running and now carry codes: the
 declaration and profile (GB-144), the signing key (GB-142), the peering
@@ -84,7 +84,7 @@ character is not exported either, because the phase commands run through
 | `FED_DIRECTORY_URL`, `FED_NO_DIRECTORY`, `FED_PACKAGE_URL` | preflight, phase 5 | `goat_federation_directory_url`, `goat_federation_no_directory`, `goat_federation_package_url` |
 | `FED_CA_CERT` | preflight, phase 5, phase 8 | `goat_federation_ca_cert`, else `ops/ansible/enrollment/ca/<site>/root-cert.pem` (the portal role's `portal_ca_root_src`) |
 | `FED_CA_KEY` | phase 8 | `goat_federation_ca_key` (a plaintext PEM path) |
-| `FED_CA_KEY_FROM_AGE` | phase 8 | `goat_federation_ca_key_from_age: true` gives `1`; unset otherwise (phase 8 then opens no age-encrypted key) |
+| `FED_CA_KEY_FROM_AGE` | preflight, phase 8 | `goat_federation_ca_key_from_age: true` gives `1`; unset otherwise (phase 8 then opens no age-encrypted key, and preflight's `inputs` and `signing-ca` name the opt-in) |
 | `FED_CA_KEY_AGE`, `FED_AGE_IDENTITY` | preflight, phase 8 | `goat_federation_ca_key_age`, else `<deploy.state_dir>/<site>-ca/ca.key.age` (`portal_ca_key_src`); `goat_federation_age_identity`, else `~/.config/age/keys.txt` |
 | `FED_CORE_SAN` | preflight, phase 8 | the names the core certificate carries, in this order without duplicates: the addresses the edge dials (`goat_zenoh_edge_core_endpoints` in any file of `group_vars/<edge>/`, the hand-written `deployment.yml` or the rendered `peering-deployment.yml`), the address the core's republisher dials (`goat_fed_republisher_core_endpoint` in `group_vars/<core>/` or `group_vars/all/`), and the core's address from `site_values::core_address` (the peering's `hosts: core`, else the `ansible_host` of the one host of `[<core group>]` in the peering inventory), the same function the rendered halves use. Phase 8 mints no core certificate without it, so preflight refuses (GB-130) when none of these declares one, naming each place it looked. Status: measured (run `8cd5b71721aa-20261114T043329-1599826`, the federation test environment's full matrix on `main` at 8cd5b717: `nothing-hand-written` passed phase 8 with `FED_CORE_SAN` withheld) — gate: scenario nothing-hand-written mints the core certificate with FED_CORE_SAN unset |
 | `FED_CORE_CN` | phase 8 | the CN the edge pins for its core: `goat_zenoh_edge_core_cn` in `group_vars/<edge>/` (the rendered `peering-deployment.yml` included), else the core's site-inventory name (`site_values::phase8_core_cn`) |

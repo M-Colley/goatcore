@@ -2766,6 +2766,47 @@ mod tests {
         }
     }
 
+    /// The CA-key opt-in reaches plan's phase 1 from the same place the run
+    /// exports it for phase 8: goat_federation_ca_key_from_age: true in the
+    /// edge group's vars gives FED_CA_KEY_FROM_AGE=1 to both, and an operator's
+    /// own FED_CA_KEY_FROM_AGE=1 is what both read.
+    #[test]
+    fn plan_and_phase_8_read_the_ca_key_opt_in_from_one_place() {
+        let r = tempfile::tempdir().unwrap();
+        let w = tempfile::tempdir().unwrap();
+        let ws = w.path().display().to_string();
+        let c = cfg_of(peering());
+        let opt_in = |env: &dyn Fn(&str) -> Option<String>| {
+            let plan = effective_inputs_with(r.path(), &c, &peering(), &ws, "velmara_edge", env);
+            let plain =
+                preflight::derive_inputs(r.path(), &c, &peering(), &ws, "velmara_edge", None);
+            let exported: Option<String> = preflight::unset_derived(&plain, env)
+                .into_iter()
+                .find(|(k, _)| *k == "FED_CA_KEY_FROM_AGE")
+                .map(|(_, v)| v)
+                .or_else(|| env("FED_CA_KEY_FROM_AGE"));
+            let planned = plan
+                .iter()
+                .find(|i| i.name == "FED_CA_KEY_FROM_AGE")
+                .and_then(|i| i.value.clone());
+            assert_eq!(planned, exported);
+            planned
+        };
+        let none = |_: &str| None;
+        let from_env = |k: &str| (k == "FED_CA_KEY_FROM_AGE").then(|| "1".to_string());
+        assert_eq!(opt_in(&none), None);
+        assert_eq!(opt_in(&from_env).as_deref(), Some("1"));
+        let gv = r.path().join("ops/ansible/group_vars/velmara_edge");
+        std::fs::create_dir_all(&gv).unwrap();
+        std::fs::write(
+            gv.join("zz-federation.yml"),
+            "goat_federation_ca_key_from_age: true\n",
+        )
+        .unwrap();
+        assert_eq!(opt_in(&none).as_deref(), Some("1"));
+        assert_eq!(opt_in(&from_env).as_deref(), Some("1"));
+    }
+
     /// `federate` exports each derived input before its phases. A recheck in
     /// the same process must see the same inputs, not a change of source.
     #[test]

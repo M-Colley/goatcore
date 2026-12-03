@@ -5765,7 +5765,11 @@ mod tests {
     /// `timedatectl`, or answer nothing (exit 1) when they are empty.
     fn run_clock_step(chrony: &str, timedatectl: &str, budget: Option<&str>) -> (i32, String) {
         let t = joiner_checkout();
-        for f in ["ops/scripts/join-node-clock-check.py", "ops/federation/standup/preflight_live.py"] {
+        for f in [
+            "ops/scripts/join-node-clock-check.py",
+            "ops/federation/standup/preflight_live.py",
+            "ops/federation/standup/ca_key_source.py",
+        ] {
             std::fs::create_dir_all(t.path().join(f).parent().unwrap()).unwrap();
             std::fs::copy(repo().join(f), t.path().join(f)).unwrap();
         }

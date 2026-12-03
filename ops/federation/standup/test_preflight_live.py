@@ -449,16 +449,108 @@ class SigningCA(unittest.TestCase):
                 return 0, self.key.read_bytes(), b""
             return real(argv, **kw)
         with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
-            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner, from_age="1")
             self.assertEqual(r.outcome, live.PASS, r)
-            r = live.check_signing_ca(str(self.cert), "", enc.name, "/nonexistent/keys.txt", runner)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, "/nonexistent/keys.txt", runner, from_age="1")
             self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"))
 
         def failing(argv, **kw):
             return (1, b"", b"no identity matched") if argv[0] == "age" else real(argv, **kw)
         with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
-            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, failing)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, failing, from_age="1")
             self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"))
+
+    def test_age_key_without_the_opt_in_is_not_opened(self):
+        # Phase 8 opens the age-encrypted key only with the opt-in; without
+        # it, plan names the opt-in and never decrypts.
+        real = live.run
+        asked = []
+
+        def runner(argv, **kw):
+            if argv[0] == "age":
+                asked.append(argv)
+                return 0, self.key.read_bytes(), b""
+            return real(argv, **kw)
+        with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
+            for not_in in ("", "0", "true"):
+                r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner, from_age=not_in)
+                self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"), not_in)
+                self.assertIn(enc.name, r.detail)
+                self.assertIn("goat_federation_ca_key_from_age: true", r.fix)
+                self.assertIn("FED_CA_KEY_FROM_AGE=1", r.fix)
+            # The default is phase 8's: not opted in.
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner)
+            self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"))
+        self.assertEqual(asked, [])
+        # A key file still wins, with or without the opt-in.
+        r = live.check_signing_ca(str(self.cert), str(self.key), "/nonexistent/ca.key.age", "", runner)
+        self.assertEqual(r.outcome, live.PASS, r)
+
+
+class LoadedByPath(unittest.TestCase):
+    """join-node's clock check (ops/scripts/join-node-clock-check.py) loads
+    preflight_live.py by path, from a checkout that may carry only that file,
+    with another working directory and sys.path. It must load there, and
+    check_signing_ca must read phase 8's rule from preflight_live.py's own
+    directory."""
+
+    def load(self, folder):
+        cwd = os.getcwd()
+        saved_path = list(sys.path)
+        try:
+            os.chdir(tempfile.gettempdir())
+            sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != HERE]
+            sys.modules.pop("ca_key_source", None)
+            spec = importlib.util.spec_from_file_location("preflight_live_by_path", folder / "preflight_live.py")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+        finally:
+            os.chdir(cwd)
+            sys.path[:] = saved_path
+            sys.modules.pop("preflight_live_by_path", None)
+
+    def test_preflight_live_alone_loads_for_the_clock_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "preflight_live.py").write_text((HERE / "preflight_live.py").read_text())
+            mod = self.load(d)
+            self.assertTrue(callable(mod.check_signing_ca))
+            self.assertNotIn(str(d), sys.path)
+
+    @unittest.skipUnless(subprocess.run(["which", "openssl"], capture_output=True).returncode == 0, "no openssl")
+    def test_check_signing_ca_reads_the_rule_beside_it(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            for f in ("preflight_live.py", "ca_key_source.py"):
+                (d / f).write_text((HERE / f).read_text())
+            mod = self.load(d)
+            key, cert = d / "ca-key.pem", d / "ca.pem"
+            openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=zagros test CA",
+                    "-addext", "basicConstraints=critical,CA:TRUE")
+            with tempfile.NamedTemporaryFile() as enc:
+                r = mod.check_signing_ca(str(cert), "", enc.name, "", from_age="")
+                self.assertEqual((r.outcome, r.code), (mod.BLOCKED, "GB-130"), r)
+                self.assertIn("FED_CA_KEY_FROM_AGE=1", r.fix)
+
+
+class CaKeyInput(unittest.TestCase):
+    """preflight.py's inputs row reads the same rule as check_signing_ca and
+    phase 8: an age-encrypted key without the opt-in is a missing key."""
+
+    def test_the_inputs_row(self):
+        pf = load_preflight()
+        self.assertIsNone(pf.ca_key_missing({"FED_CA_KEY": "/k.pem"}, "zagros_edge"))
+        self.assertIsNone(pf.ca_key_missing({"FED_CA_KEY_AGE": "/k.age", "FED_CA_KEY_FROM_AGE": "1"}, "zagros_edge"))
+        name, where = pf.ca_key_missing({"FED_CA_KEY_AGE": "/k.age"}, "zagros_edge")
+        self.assertIn("FED_CA_KEY_FROM_AGE", name)
+        self.assertIn("/k.age", where)
+        self.assertIn("goat_federation_ca_key_from_age: true", where)
+        self.assertIn("group_vars/zagros_edge/", where)
+        name, where = pf.ca_key_missing({}, "zagros_edge")
+        self.assertEqual(name, "FED_CA_KEY or FED_CA_KEY_AGE")
 
 
 def chrony(refid="C0000201", name="192.0.2.123", stratum=3, offset="0.001234567", leap="Normal"):
