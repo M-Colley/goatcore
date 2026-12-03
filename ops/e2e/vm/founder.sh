@@ -721,9 +721,10 @@ EOF
     # SPIRE trust domain is not copied: every site runs its own, derived from its
     # site_id (ADR 1164), and join-node refuses the founder's name at a joiner (GB-464).
     # Its SPIRE datastore password is its own, <SITE>_SPIRE_DB_PASS, not the founder's.
-    # The router trust file and container that spire-trust-sync keeps current are
-    # the joining site's own router's (<site>-zenoh), not the founder's (GB-465).
-    on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && sed -i -e '/^spire_trust_domain:/d' -e 's/[A-Z0-9_]*_SPIRE_DB_PASS/${JUP}_SPIRE_DB_PASS/' -e 's#^spire_trust_sync_router_trust_file: \"/etc/${NET}-zenoh/#spire_trust_sync_router_trust_file: \"/etc/${JSITE}-zenoh/#' -e '/^spire_trust_sync_restart_containers:/,/^[^ ]/s#^  - \"${NET}-zenoh-router\"#  - \"${JSITE}-zenoh-router\"#' $JG/*.yml && cat > /tmp/joiner.yml" <<EOF
+    # The router trust file and restart container that spire-trust-sync keeps current
+    # follow the site's zenoh_stack, which its vars.yml takes from the founder's: they
+    # are copied as they are, the names join-node requires for that stack (GB-465).
+    on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && sed -i -e '/^spire_trust_domain:/d' -e 's/[A-Z0-9_]*_SPIRE_DB_PASS/${JUP}_SPIRE_DB_PASS/' $JG/*.yml && cat > /tmp/joiner.yml" <<EOF
 goatnet_founder: false
 join_founder_site: $NET
 site_id: $JSITE
