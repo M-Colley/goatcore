@@ -14,6 +14,7 @@ setup() {
   echo 0 >"$STATE.install"
   echo 0 >"$STATE.verify"
   # INSTALL_HANG: the first install call hangs (an attempt cut off by its bound).
+  # INSTALL_DELAY: seconds every install call takes (a slow runner).
   # VERIFY_FAILS: how many verify calls fail before one passes.
   cat >"$bin/ansible-galaxy" <<'SH'
 #!/bin/sh
@@ -22,6 +23,7 @@ case "$2" in
 install)
   n=$(cat "$STATE.install"); echo $((n + 1)) >"$STATE.install"
   if [ "$n" -eq 0 ] && [ -n "${INSTALL_HANG:-}" ]; then sleep 30; fi
+  if [ -n "${INSTALL_DELAY:-}" ]; then sleep "$INSTALL_DELAY"; fi
   if [ -n "${INSTALL_FAILS_WITH:-}" ]; then printf '%s\n' "$INSTALL_FAILS_WITH"; exit "${INSTALL_RC:-250}"; fi
   echo "installed"
   ;;
@@ -33,7 +35,9 @@ verify)
 esac
 SH
   chmod 755 "$bin/ansible-galaxy"
-  export PATH="$bin:$PATH" GALAXY_ATTEMPT_SECONDS=1
+  # Long enough that no attempt is cut off by a slow runner; the test of a cut
+  # off attempt sets its own short bound.
+  export PATH="$bin:$PATH" GALAXY_ATTEMPT_SECONDS=30
 }
 
 @test "a clean install is verified and passes" {
@@ -44,8 +48,14 @@ SH
   grep -q 'collection verify --offline -r requirements.yml' "$CALLS"
 }
 
+@test "a clean install on a slow runner is still one attempt" {
+  INSTALL_DELAY=2 run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'collection install' "$CALLS")" -eq 1 ]
+}
+
 @test "an attempt cut off by its bound is followed by a forced install" {
-  INSTALL_HANG=1 run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
+  GALAXY_ATTEMPT_SECONDS=5 INSTALL_HANG=1 run "${BASH_UNDER_TEST:-/bin/bash}" "$SUBJECT" -r requirements.yml
   [ "$status" -eq 0 ]
   [ "$(sed -n 1p "$CALLS")" = "collection install --timeout 60 -r requirements.yml" ]
   [ "$(sed -n 2p "$CALLS")" = "collection install --timeout 60 --force-with-deps -r requirements.yml" ]
