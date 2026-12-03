@@ -1246,7 +1246,7 @@ PY
     [ -n "$STOPPED" ] || class_acl TAP "A network tap (section 3.8, ADR 1275 2b): records a link; reached by the administrator on SSH only." || STOPPED="the TAP class in the goatlite's ACL"
     [ -n "$STOPPED" ] || step tp-acl "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the TAP class"
     DECLS+=("the TAP class in the goatlite's ACL: the group in its taxonomy (ops/ansible/netbird_acl_taxonomy.yml) and the rule PLATFORM-ADMIN to TAP on tcp 22, one way, in its rule intents, regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$TPG]\n$TP ansible_host=$TP_ADDR ansible_user=ubuntu\n' >> inventory/mgmt-hosts.ini && mkdir -p group_vars/$TPG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$TPG/vars.yml && cat > host_vars/$TP.yml" <<EOF || STOPPED="declaring the network tap"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '\n[$TPG]\n$TP ansible_host=$TP_ADDR ansible_user=ubuntu\n' >> inventory/mgmt-hosts.ini && mkdir -p group_vars/$TPG host_vars && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$TPG/vars.yml && cat > host_vars/$TP.yml" <<EOF || STOPPED="declaring the network tap"
 tap:
   mode: listen
   source: bypass-relay

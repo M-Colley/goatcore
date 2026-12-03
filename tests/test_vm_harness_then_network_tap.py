@@ -92,6 +92,24 @@ class ThenNetworkTap(unittest.TestCase):
             self.assertEqual(sorted(net["members"]), ["zagros_hosts", "zagros_network_tap_hosts"])
             self.assertEqual(f.read_text().count("zagros_network_tap_hosts"), 1)
 
+    def test_the_declaration_step_writes_the_taps_host_vars_on_a_checkout_without_host_vars(self):
+        # The tree has group_vars and no host_vars, so the step makes host_vars itself.
+        self.assertFalse((ROOT / "ops/ansible/host_vars").exists())
+        b = self.leg()
+        line = b[b.rindex("\n", 0, b.index("cat > host_vars/$TP.yml")) + 1:b.index("\n", b.index("cat > host_vars/$TP.yml"))]
+        cmd = re.search(r'on_laptop "(.*)" <<EOF', line).group(1)
+        start = b.index("\n", b.index("cat > host_vars/$TP.yml")) + 1
+        body = b[start:b.index("\nEOF", start)] + "\n"
+        with tempfile.TemporaryDirectory() as home:
+            ans = Path(home, "goatcore/ops/ansible")
+            (ans / "inventory").mkdir(parents=True)
+            (ans / "inventory/mgmt-hosts.ini").write_text("[zagros_hosts]\n")
+            env = {"HOME": home, "PATH": "/usr/bin:/bin", "TPG": "zagros_network_tap_hosts",
+                   "TP": "zagros-network-tap-1", "TP_ADDR": "10.88.0.9", "NET": "zagros", "NB_VERSION": "0.0.0"}
+            p = subprocess.run(["bash", "-c", cmd], input=body, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(yaml.safe_load((ans / "host_vars/zagros-network-tap-1.yml").read_text())["tap"]["mode"], "listen")
+
     def test_the_taps_declaration_is_listen_on_its_two_links_with_its_watchdog(self):
         b = self.leg()
         start = b.index("\n", b.index("cat > host_vars/$TP.yml")) + 1
