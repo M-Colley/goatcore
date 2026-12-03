@@ -1283,6 +1283,16 @@ def twodriver_end_state_checks():
         check(r.returncode == 2, "stopped: a stop after a failed phase passes")
         r = st([(n, "passed") for n in range(1, 5)] + [(5, "stopped")], handoff={"phase": 5})
         check(r.returncode == 2, "stopped: a stop with a hand-off waiting passes")
+        # An earlier by-hand stop stays 'stopped' at its latest line once the run carries on
+        # past it (--from 6): at the phase-10 stop, phase 5 at 'stopped' is the exchange done.
+        def st10(phases):
+            p = {"peering": "xab", "phases": [{"phase": n, "outcome": o} for n, o in phases]}
+            write_text(os.path.join(d, "s10.json"), json.dumps({"peerings": [p]}))
+            return run("stopped", os.path.join(d, "s10.json"), "10")
+        r = st10([(n, "passed") for n in range(1, 5)] + [(5, "stopped")] + [(n, "passed") for n in range(6, 10)] + [(10, "stopped")])
+        check(r.returncode == 0, f"stopped: phase 5's by-hand stop refuses the phase-10 stop: {r.stderr.strip()}")
+        r = st10([(n, "passed") for n in range(1, 4)] + [(4, "stopped")] + [(n, "passed") for n in range(5, 10)] + [(10, "stopped")])
+        check(r.returncode == 2, "stopped: a phase that is no by-hand stop passes at 'stopped'")
     # A step that runs a unit function in `bash -c` needs the function exported (the kill step's
     # td_kill_resume from lib/edgekill.sh was not: "command not found").
     ek = read_text(os.path.join(ROOT, "lib", "edgekill.sh"))
@@ -1297,6 +1307,14 @@ def twodriver_end_state_checks():
     # (~/.goat/state/runs/<run>/logs): the unit copies that run's logs into the record.
     check("td_run_logs" in fbody and "/root/.goat/state/runs" in u1,
           "twodrivers.sh: a failed edge run or then step does not copy the driver's run logs into the record")
+    # The edge driver manages the edge over SSH from its own address: the edge's host firewall
+    # admits it as a management source (GB-213 otherwise), declared through the trunk before
+    # phase 1, as `drivers: two` is.
+    fw = re.search(r"^td_fw_admit_edge_driver\(\) \{.*?^\}$", u1, re.S | re.M)
+    fwb = fw.group(0) if fw else ""
+    check("edrv_ip" in fwb and "core_declare" in fwb and "goat_host_firewall_management_sources" in fwb
+          and 0 <= body.find("td_fw_admit_edge_driver") < body.find("controller-phase-1-hands-off"),
+          "twodrivers.sh: the edge driver's address is not a management source on the edge before phase 1")
     # The unit records the end state from these judges, and no step is a fixed failure.
     u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
     for needle in ('"$TD_HANDOFF" journal', '"$TD_HANDOFF" at14', '"$TD_HANDOFF" stop-text', "td_kill_resume", "lib/edgekill.sh"):

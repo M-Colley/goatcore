@@ -646,5 +646,8 @@ command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`)
 10 stop for a person and hand nothing off: each side is followed to the phase-5 stop, the
 packages are exchanged by hand as for the one-driver scenarios, each side is followed from 6 to
 the phase-10 stop, both cores are reviewed and admitted, and each side is followed from 11; each
-stop is read from the same status, with that phase stopped, every phase before it passed and no
-hand-off waiting (`handoff.py stopped`). The harness checks these readers without Docker (`ops/federation-e2e/tests/test_harness.py`).
+stop is read from the same status, with that phase stopped, every phase before it passed (phase
+5 still reads stopped at the phase-10 stop) and no hand-off waiting (`handoff.py stopped`). The
+edge driver runs the edge's plays over SSH from its own address, so the scenario adds that
+address to the edge's declared management sources (`goat_host_firewall_management_sources`)
+through the trunk before phase 1. The harness checks these readers without Docker (`ops/federation-e2e/tests/test_harness.py`).

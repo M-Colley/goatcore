@@ -31,8 +31,9 @@
                                      skipped, on the agreement in the working folder
     handoff.py stopped STATUS N      the same status shows the peering stopped for a person at
                                      phase N (5: the packages exchanged by hand; 10: review and
-                                     admission): phase N stopped, every phase before it passed,
-                                     and no hand-off waiting
+                                     admission): phase N stopped, every phase before it passed
+                                     (an earlier by-hand stop may read 'stopped'), and no
+                                     hand-off waiting
 
 The confirm code is read from the edge run's own report and nothing else: never from the
 result file, the controller, or anything carried with the file.
@@ -43,6 +44,9 @@ import shlex
 import sys
 
 TOKENS = ("{result}", "{code}")
+# The phases that stop for a person and hand nothing off: 5 (the packages exchanged by hand)
+# and 10 (review and admission).
+BY_HAND = (5, 10)
 
 
 def die(msg):
@@ -257,7 +261,10 @@ def cmd_stopped(path, n):
     x = last.get(n)
     if not x or x.get("outcome") != "stopped":
         die(f"phase {n} is not stopped for a person: {x!r}")
-    bad = [k for k in range(1, n) if (last.get(k) or {}).get("outcome") != "passed"]
+    # An earlier by-hand stop (5 or 10) stays 'stopped' at its latest line once the run carries
+    # on past it: goatbuilder records no pass for the operator's step.
+    bad = [k for k in range(1, n) if (last.get(k) or {}).get("outcome") != "passed"
+           and not (k in BY_HAND and (last.get(k) or {}).get("outcome") == "stopped")]
     if bad:
         die(f"phase {n} stopped, but phases before it did not pass: " + ", ".join(f"{k} ({(last.get(k) or {}).get('outcome', 'none')})" for k in bad))
     if p.get("handoff"):
