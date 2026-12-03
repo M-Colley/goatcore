@@ -19,6 +19,7 @@ name: rust-audit
 #   - ops/grant-crypto/sdk/Cargo.lock
 #   - ops/grant-crypto/keyd/Cargo.lock
 #   - ops/federation/republisher/Cargo.lock
+#   - ops/provenance/Cargo.lock
 #
 # Each path is a parallel matrix entry (mirroring the go-vuln pattern).
 # A new Cargo.lock landing in the repo adds a row here.
@@ -47,8 +48,8 @@ name: rust-audit
 #     and nothing passes --cfg nightly, so the vulnerable backend is not in
 #     any binary we build. The fix is curve25519-dalek 5.1.0, which needs
 #     x25519-dalek and ed25519-dalek 3.0: that upgrade is designed, not
-#     built. Ignored on the three rows that carry the crate: sdk, keyd,
-#     crates.
+#     built. Ignored on the four rows that carry the crate: sdk, keyd,
+#     crates, provenance.
 
 on:
   # push: on main REMOVED — this workflow is a guard, not a publisher. It
@@ -143,6 +144,19 @@ jobs:
             # upgrade tracked in rust-supply-chain-debt-cleanup. Warnings (paste,
             # rustls-pemfile unmaintained) are non-failing.
             ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071'
+          - path: ops/provenance
+            # The provenance library and goat-ingress (ADR 1251). Pins zenoh =
+            # 1.10.2 and depends on panoscope-core and the grant-crypto SDK, so it
+            # carries the same three advisories as the crates row:
+            #   RUSTSEC-2026-0041: lz4_flex 0.10.0, required by zenoh-transport.
+            #     It decompresses only when both ends enable transport
+            #     compression. The default is off and goat-ingress keeps it.
+            #   RUSTSEC-2023-0071: rsa 0.9.10, required by zenoh-transport.
+            #     goat-ingress creates no RSA key in its Zenoh session.
+            # The first two are the F-082 cluster.
+            # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
+            # ops/provenance/osv-scanner.toml records the same reasons.
+            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
