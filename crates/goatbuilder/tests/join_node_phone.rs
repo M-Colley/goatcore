@@ -141,6 +141,7 @@ fn site(prepared: bool) -> Site {
         "ops/scripts/signal-federation-check.py",
         "ops/scripts/standup-mesh-record.py",
         "ops/scripts/inventory-hosts.py",
+        "ops/scripts/spire-federation-effective-check.py",
         "ops/scripts/with-secrets",
         "ops/secrets/posture.py",
         // The gate before a joiner's mesh DNS step (phase 13).
@@ -373,6 +374,10 @@ fn site(prepared: bool) -> Site {
              esac\nexit 0\n"
         ),
     );
+
+    // ansible-inventory answers the joining node's resolved values for phase
+    // 13's federation gate: none beyond the founder's.
+    executable(&root.join("bin/ansible-inventory"), "#!/bin/sh\nprintf '{}\\n'\n");
 
     // ---- ssh ----
     // With -F it carries the connection as ssh does: through the file's proxy

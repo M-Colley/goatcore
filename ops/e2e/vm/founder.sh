@@ -809,6 +809,12 @@ PY
     # Written after the copy above: a copied file sorts after the site's vars.yml and
     # would name the joining site as its own peer.
     on_laptop "cd ~/goatcore && printf 'participates_in_spock: true\ninter_site_spock_topology: explicit\ninter_site_spock_peers: [$JSITE]\nory_spock_enabled: true\n' >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml"
+    # The joining site and the founder recognise each other's SPIRE trust domains by
+    # federation (ADR 1164 D2; join-node refuses without it, GB-467): each publishes
+    # its bundle endpoint on its mesh address and takes the other's bundle from the
+    # other's server. Files of their own, after spire.yml, which sets federation off.
+    on_laptop "cd ~/goatcore/ops/ansible/group_vars && printf 'spire_federation_enabled: true\nspire_federation_publish_bundle_endpoint: true\nspire_federation_bundle_host_bind: \"{{ mesh_ip_a }}\"\nspire_federates_with:\n  - trust_domain: $NET.$zone\n    endpoint_spiffe_id: \"spiffe://$NET.$zone/spire/server\"\n    bundle_endpoint_url: \"https://{{ hostvars[%s].mesh_ip_a }}:8444\"\n    bootstrap_from: mgmt-$NET-01\n' \"'mgmt-$NET-01'\" > $JG/zz-vm-spire-federation.yml && printf 'spire_federation_enabled: true\nspire_federation_publish_bundle_endpoint: true\nspire_federation_bundle_host_bind: \"{{ mesh_ip_a }}\"\nspire_federates_with:\n  - trust_domain: $JSITE.$zone\n    endpoint_spiffe_id: \"spiffe://$JSITE.$zone/spire/server\"\n    bundle_endpoint_url: \"https://{{ hostvars[%s].mesh_ip_a }}:8444\"\n    bootstrap_from: $NODE\n' \"'$NODE'\" > ${NET}_hosts/zz-vm-spire-federation.yml"
+    DECLS+=("SPIRE federation between the two sites in each site's group_vars (ADR 1164 D2)")
     on_laptop "cd ~/goatcore && cat >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml" <<'EOF'
 spock_mesh_databases:
   - name: netbird

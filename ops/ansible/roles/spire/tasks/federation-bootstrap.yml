@@ -1,0 +1,180 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bootstrap each sibling site's PUBLIC bundle over the control path (ADR 1164
+# D2: the sites of one goatnet recognise each other by SPIRE federation).
+# Imported by main.yml, after the server is up.
+#
+# A `spire_federates_with` entry with `bootstrap_from: <inventory host of the
+# sibling's SPIRE server>` is bootstrapped here instead of from `bundle_b64`:
+#
+#   - only when this server holds NO bundle for that trust domain (its answer is
+#     a NotFound error). Once set, the https_spiffe bundle endpoint refreshes it;
+#     a bootstrap on every deploy would replace a refreshed bundle with an older
+#     one after the sibling's CA rotates. Any other answer stops the run.
+#   - from an inventory host only, over Ansible's own connection to it, and only
+#     if the SPIRE server there is configured for that trust domain (its
+#     server.conf). What binds the bundle to the trust domain is that host, as
+#     the inventory and its SSH access name it: the certificates' own claims can
+#     be written by whoever controls the host, so they are a second check, not
+#     the first.
+#   - set only from the certificates checked: each a CA (basicConstraints
+#     CA:TRUE) whose URI SANs are exactly `spiffe://<trust domain>`, as SPIRE's
+#     CA certificates are. Nothing else from the read reaches `bundle set`.
+#
+# A sibling rebuilt under the same trust domain has a new CA that the held
+# bundle does not chain, and its refresh fails: remove the old bundle on this
+# server (`spire-server bundle delete -id spiffe://<trust domain>`) and deploy
+# again, which bootstraps the new one.
+
+- name: spire | the sibling sites bootstrapped from their own servers
+  ansible.builtin.set_fact:
+    spire_federation_siblings: >-
+      {{ ((spire_federates_with | default([])) if (spire_federation_enabled | default(false) | bool) else [])
+         | selectattr('bootstrap_from', 'defined') | list }}
+
+- name: spire | each sibling's bundle comes from an inventory host
+  ansible.builtin.assert:
+    that:
+      - item.bootstrap_from is string
+      - item.bootstrap_from in groups['all']
+      - item.bootstrap_from != inventory_hostname
+    fail_msg: >-
+      spire: the spire_federates_with entry for {{ item.trust_domain }} names
+      bootstrap_from "{{ item.bootstrap_from }}", which is not another host of
+      this inventory. The sibling's bundle is read only on a host the inventory
+      names, where Ansible already connects; name the inventory host of that
+      site's SPIRE server.
+  loop: "{{ spire_federation_siblings }}"
+  loop_control:
+    label: "{{ item.trust_domain }}"
+
+- name: spire | which sibling bundles this server already holds
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - bundle
+      - list
+      - -id
+      - "spiffe://{{ item.trust_domain | regex_replace('^spiffe://', '') }}"
+      - -format
+      - pem
+  register: spire_sibling_bundle_held
+  changed_when: false
+  failed_when: >-
+    not (spire_sibling_bundle_held.rc == 0 and 'BEGIN CERTIFICATE' in spire_sibling_bundle_held.stdout)
+    and not (spire_sibling_bundle_held.rc != 0 and 'NotFound' in (spire_sibling_bundle_held.stderr ~ spire_sibling_bundle_held.stdout))
+  loop: "{{ spire_federation_siblings }}"
+  loop_control:
+    label: "{{ item.trust_domain }}"
+
+- name: spire | the trust domain the sibling's own server is configured for
+  # The host's copy of the file the server container mounts (the image has no
+  # shell).
+  # The trust_domain line alone: the file may carry a datastore connection string.
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -E
+      - '^[[:space:]]*trust_domain[[:space:]]*='
+      - "{{ hostvars[item.item.bootstrap_from].spire_config_dir | default(spire_config_dir) }}/server.conf"
+  delegate_to: "{{ item.item.bootstrap_from }}"
+  register: spire_sibling_server_conf
+  changed_when: false
+  loop: "{{ spire_sibling_bundle_held.results }}"
+  loop_control:
+    label: "{{ item.item.trust_domain }} on {{ item.item.bootstrap_from }}"
+  when: item.rc != 0
+
+- name: spire | refuse a host whose SPIRE server runs another trust domain
+  ansible.builtin.assert:
+    that:
+      - >-
+        (item.stdout | regex_findall('trust_domain\\s*=\\s*"([^"]+)"'))
+        == [item.item.item.trust_domain | regex_replace('^spiffe://', '')]
+    fail_msg: >-
+      spire: the SPIRE server on {{ item.item.item.bootstrap_from }} is not configured
+      for {{ item.item.item.trust_domain }} (its server.conf reads
+      {{ item.stdout_lines | select('search', 'trust_domain') | list | join(' ') | default('no trust_domain', true) }}).
+      bootstrap_from names a host that does not run that site's server. Nothing
+      was read or set.
+  loop: "{{ spire_sibling_server_conf.results | rejectattr('skipped', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item.item.trust_domain }}"
+
+- name: spire | read each missing sibling's public bundle on its own server
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ hostvars[item.item.bootstrap_from].spire_bin_dir | default(spire_bin_dir) }}/spire-server"
+      - bundle
+      - show
+      - -format
+      - pem
+  delegate_to: "{{ item.item.bootstrap_from }}"
+  register: spire_sibling_bundle_read
+  changed_when: false
+  loop: "{{ spire_sibling_bundle_held.results }}"
+  loop_control:
+    label: "{{ item.item.trust_domain }} from {{ item.item.bootstrap_from }}"
+  when: item.rc != 0
+
+- name: spire | keep only the read bundle's certificates that are CAs of the sibling's trust domain
+  # Prints the checked certificates, nothing else, and fails when any PEM block
+  # is not a CA certificate whose URI SANs are exactly spiffe://<trust domain>.
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import re, subprocess, sys
+        want = sys.argv[1]
+        pem = sys.stdin.read()
+        blocks = re.findall(r"-----BEGIN [^-]+-----.*?-----END [^-]+-----", pem, re.S)
+        if not blocks:
+            sys.exit("no PEM block in the bundle")
+        for b in blocks:
+            if not b.startswith("-----BEGIN CERTIFICATE-----") or not b.endswith("-----END CERTIFICATE-----"):
+                sys.exit("a PEM block that is not one certificate")
+            def ext(name):
+                return subprocess.run(["openssl", "x509", "-noout", "-ext", name], input=b,
+                                      capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+            sans = [v for line in ext("subjectAltName") for v in line.strip().split(", ")]
+            uris = [v[len("URI:"):] for v in sans if v.startswith("URI:")]
+            if uris != [want] or any(not v.startswith("URI:") for v in sans):
+                sys.exit("a certificate whose subject alternative names are " + ", ".join(sans or ["none"]) + ", not " + want)
+            if not any(l.strip().startswith("CA:TRUE") for l in ext("basicConstraints")):
+                sys.exit("a certificate that is not a CA")
+        print("\n".join(blocks))
+      - "spiffe://{{ item.item.item.trust_domain | regex_replace('^spiffe://', '') }}"
+    stdin: "{{ item.stdout }}"
+  register: spire_sibling_bundle_checked
+  changed_when: false
+  loop: "{{ spire_sibling_bundle_read.results | rejectattr('skipped', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item.item.trust_domain }}"
+
+- name: spire | set each missing sibling's bundle (one-time bootstrap), from the checked certificates only
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - bundle
+      - set
+      - -format
+      - pem
+      - -id
+      - "spiffe://{{ item.item.item.item.trust_domain | regex_replace('^spiffe://', '') }}"
+    stdin: "{{ item.stdout }}"
+  changed_when: true
+  loop: "{{ spire_sibling_bundle_checked.results }}"
+  loop_control:
+    label: "{{ item.item.item.item.trust_domain }}"

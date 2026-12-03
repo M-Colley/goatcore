@@ -7,3 +7,14 @@ spire_trust_sync_restart_containers:
   - "gamma-zenoh-router"
 # management-a holds host port 8081.
 spire_server_host_port: "8083"
+# gamma and its founder alpha recognise each other's SPIRE trust domains by
+# federation (ADR 1164 D2): gamma's bundle endpoint on its mesh address, and
+# alpha's bundle taken from alpha's server over the control path, once.
+spire_federation_enabled: true
+spire_federation_publish_bundle_endpoint: true
+spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"
+spire_federates_with:
+  - trust_domain: alpha.zagros.example.org
+    endpoint_spiffe_id: "spiffe://alpha.zagros.example.org/spire/server"
+    bundle_endpoint_url: "https://100.127.0.1:8444"
+    bootstrap_from: alpha-core-1

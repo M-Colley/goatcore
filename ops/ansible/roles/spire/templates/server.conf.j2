@@ -15,7 +15,7 @@ server {
     # (1h agent SVID + single-use join token = dead agent after any
     # outage > 1h).
     agent_ttl          = "{{ spire_agent_svid_ttl }}"
-{% if spire_federation_enabled | default(false) %}
+{% if spire_federation_enabled | default(false) | bool %}
 
     # Federation (Phase C — recognition layer only; docs/design/federated-trust-model.md).
     # Serve our PUBLIC bundle so partners can pull it, and pull each declared

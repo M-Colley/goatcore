@@ -1,0 +1,61 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# A joining site's SPIRE server federates with its founder's and with nothing
+# else (ADR 1164 D2). join-node checks this when it plans and in phase 13; the
+# role checks it here too, so every path that runs the role at a joining site
+# (deploy-component.sh spire, a plain spire-deploy.yml) refuses it. main.yml
+# imports this second, before server.conf is rendered or any bundle is read or
+# set. Values are the play's own, as Ansible resolves them. A site is judged
+# when goatnet_founder is false or join_founder_site names a founder, whichever
+# the other says (founders never set join_founder_site); a founder is not.
+
+- name: spire | a joining site federates with its founder alone
+  when: >-
+    not (goatnet_founder | default(true) | bool)
+    or (join_founder_site | default('', true) | string | trim | length > 0)
+  vars:
+    spire_jsf_group: "{{ (join_founder_site | default('')) | replace('-', '_') }}_hosts"
+    spire_jsf_host: "{{ (groups[spire_jsf_group] | default([]) | first) | default('', true) }}"
+    spire_jsf_td: >-
+      {%- if spire_jsf_host -%}
+      {%- set f = hostvars[spire_jsf_host] -%}
+      {%- if f.spire_trust_domain is defined -%}{{ f.spire_trust_domain | regex_replace('^spiffe://', '') }}
+      {%- elif f.site_id is defined and f.site_dns_zone is defined -%}{{ f.site_id }}.{{ f.site_dns_zone }}
+      {%- endif -%}
+      {%- endif -%}
+    spire_jsf_entries: "{{ spire_federates_with | default([]) }}"
+    spire_jsf_others: >-
+      {{ spire_jsf_entries | map(attribute='trust_domain', default='no trust_domain') | map('string')
+         | map('regex_replace', '^spiffe://', '') | reject('equalto', spire_jsf_td) | list }}
+  block:
+    - name: spire | a joining site's federation entries are its founder's (GB-482)
+      ansible.builtin.assert:
+        that:
+          - spire_jsf_entries | length == 0 or (spire_jsf_td | default('', true) | string | length) > 0
+          - spire_jsf_others | length == 0
+          - spire_trust_sync_federated_edges | default([]) | length == 0
+          - spire_trust_sync_federated_edges_retired | default([]) | length == 0
+        fail_msg: >-
+          GB-482: {{ site_id | default(inventory_hostname) }} is a joining site, and its SPIRE server
+          federates with its founder's ({{ spire_jsf_td if spire_jsf_td else 'whose trust domain cannot be
+          resolved: no host of ' ~ spire_jsf_group ~ ' in the inventory with spire_trust_domain, or site_id and
+          site_dns_zone' }}) and with nothing else (ADR 1164 D2). It carries
+          {{ ((['spire_federates_with entries for ' ~ (spire_jsf_others | join(', '))] if spire_jsf_others else [])
+             + (['entries while the founder cannot be resolved'] if (spire_jsf_entries and not spire_jsf_td) else [])
+             + (['spire_trust_sync_federated_edges'] if (spire_trust_sync_federated_edges | default([])) else [])
+             + (['spire_trust_sync_federated_edges_retired'] if (spire_trust_sync_federated_edges_retired | default([])) else []))
+             | join('; ') }}. Remove them from wherever Ansible reads them for this host.
+        quiet: true
+
+    - name: spire | the founder's entry takes its bundle from the founder's server (GB-467)
+      ansible.builtin.assert:
+        that:
+          - spire_jsf_entries | selectattr('bundle_b64', 'defined') | list | length == 0
+          - spire_jsf_entries | rejectattr('bootstrap_from', 'defined') | list | length == 0
+          - spire_jsf_entries | map(attribute='bootstrap_from') | map('default', '', true) | map('string') | map('trim') | select('equalto', '') | list | length == 0
+        fail_msg: >-
+          GB-467: {{ site_id | default(inventory_hostname) }} is a joining site, and its spire_federates_with
+          entry for its founder must name bootstrap_from, the founder's SPIRE server host its bundle is read
+          from, and carry no bundle_b64.
+        quiet: true

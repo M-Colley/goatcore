@@ -43,6 +43,7 @@ def render(**overrides) -> str:
     # trim_blocks matches Ansible's template module, so this render matches what
     # the role writes to /usr/local/sbin/spire-trust-sync.sh.
     env = Environment(loader=FileSystemLoader(str(TPL_DIR)), trim_blocks=True)
+    env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("y", "yes", "on", "1", "true", "t", "1.0")  # ansible-core BOOLEANS_TRUE
     base = dict(
         ansible_managed="ANSIBLE MANAGED",
         spire_data_dir="/opt/spire/data",

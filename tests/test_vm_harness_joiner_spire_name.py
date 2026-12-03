@@ -114,5 +114,31 @@ class JoinerSpireName(unittest.TestCase):
             self.assertEqual((founder / "spire.yml").read_text(), founders, "the founder's file is unchanged")
 
 
+    def test_both_sites_declare_spire_federation_with_each_other(self):
+        # ADR 1164 D2: join-node refuses a joining site and founder that do not
+        # federate (GB-467). The step writes one file per site, after spire.yml.
+        import yaml
+        line = next(l for l in SCRIPT.read_text().splitlines() if "zz-vm-spire-federation.yml" in l and "on_laptop" in l)
+        cmd = re.search(r'on_laptop "cd ~/goatcore/ops/ansible/group_vars && (.*)"$', line).group(1)
+        cmd = (cmd.replace("${NET}", "zagros").replace("$NET", "zagros").replace("$JSITE", "beta").replace("$JG", "beta_hosts")
+               .replace("$NODE", "beta-core-1").replace("$zone", "zagros.lan").replace('\\"', '"'))
+        with tempfile.TemporaryDirectory() as d:
+            for g in ("zagros_hosts", "beta_hosts"):
+                (Path(d) / g).mkdir()
+            p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            for group, td, host in (("beta_hosts", "zagros.zagros.lan", "mgmt-zagros-01"), ("zagros_hosts", "beta.zagros.lan", "beta-core-1")):
+                doc = yaml.safe_load((Path(d) / group / "zz-vm-spire-federation.yml").read_text())
+                self.assertEqual(doc["spire_federation_enabled"], True)
+                self.assertEqual(doc["spire_federation_publish_bundle_endpoint"], True)
+                self.assertEqual(doc["spire_federation_bundle_host_bind"], "{{ mesh_ip_a }}")
+                self.assertEqual(doc["spire_federates_with"], [{
+                    "trust_domain": td,
+                    "endpoint_spiffe_id": f"spiffe://{td}/spire/server",
+                    "bundle_endpoint_url": f"https://{{{{ hostvars['{host}'].mesh_ip_a }}}}:8444",
+                    "bootstrap_from": host,
+                }], group)
+
+
 if __name__ == "__main__":
     unittest.main()

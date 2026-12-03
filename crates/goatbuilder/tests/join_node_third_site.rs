@@ -56,6 +56,9 @@ const NODE_PASS: &str = "NODEPASS-SENTINEL-0002";
 const MINTED_KEY: &str = "MINTEDKEY-SENTINEL-0003";
 const PG_PASS: &str = "PGPASS-SENTINEL-0004";
 const SPIRE_DB_PASS: &str = "SPIREDBPASS-SENTINEL-0005";
+const FOUNDER_SPIRE_DB_PASS: &str = "SPIREDBPASS-SENTINEL-0006";
+// The founder's Postgres password, which the founder's SPIRE redeploy (D2) passes to its play.
+const FOUNDER_PG_PASS: &str = "PGPASS-SENTINEL-0007";
 
 /// The platform-admin roster the host baseline seeds (GB-477 refuses an empty one).
 const ADMIN_ROSTER: &str = "ssh-ed25519 stand-in-key admin@example.org";
@@ -172,6 +175,7 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         "ops/scripts/signal-federation-check.py",
         "ops/scripts/standup-mesh-record.py",
         "ops/scripts/inventory-hosts.py",
+        "ops/scripts/spire-federation-effective-check.py",
         "ops/scripts/with-secrets",
         "ops/scripts/seed-ssh-key.sh",
         // Phase 1: the node answers.
@@ -258,6 +262,10 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         ),
     );
     executable(&checkout.join("ops/validation/run-acceptance.py"), &format!("import sys\nopen('{l}', 'a').write('acceptance ' + ' '.join(sys.argv[1:]) + '\\n')\nprint('every applicable row PASS')\n"));
+    // ansible-inventory answers the joining node's resolved values for phase
+    // 13's federation gate: none beyond the founder's.
+    executable(&root.join("bin/ansible-inventory"), "#!/bin/sh\nprintf '{}\\n'\n");
+
     // ssh reaches the node. It records its arguments, and what is piped to it
     // separately. A password-only node refuses key auth until the key is
     // pushed, and sudo -n until the sudoers entry is written.
@@ -365,6 +373,8 @@ fn join_node_env(s: &Site, from: Option<&str>, extra: &[&str], env: &[(&str, &st
         .env("GAMMA_PG_PASS", PG_PASS)
         .env("GAMMA_SPIRE_DB_PASS", SPIRE_DB_PASS)
         .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
+        .env("ALPHA_SPIRE_DB_PASS", FOUNDER_SPIRE_DB_PASS)
+        .env("ALPHA_PG_PASS", FOUNDER_PG_PASS)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         .envs(PLAY_SECRETS)
@@ -408,7 +418,7 @@ fn assert_no_secret_in_any_record(s: &Site, printed: &str) {
     ];
     texts_under(&s.root.join(".goat"), &mut places);
     for (where_, text) in &places {
-        for secret in [SETUP_KEY, NODE_PASS, MINTED_KEY, PG_PASS, SPIRE_DB_PASS].into_iter().chain(STORAGE_SECRETS.iter().map(|(_, v)| *v)) {
+        for secret in [SETUP_KEY, NODE_PASS, MINTED_KEY, PG_PASS, SPIRE_DB_PASS, FOUNDER_SPIRE_DB_PASS, FOUNDER_PG_PASS].into_iter().chain(STORAGE_SECRETS.iter().map(|(_, v)| *v)) {
             assert!(
                 !text.contains(secret),
                 "{secret} is in {}:\n{text}",
@@ -791,7 +801,25 @@ fn a_joiners_core_node_runs_its_own_spire_server_before_its_router() {
     ] {
         assert!(line.contains(want), "{want:?} in {line}");
     }
-    assert_eq!(plays.iter().filter(|l| l.contains("spire-deploy.yml")).count(), 1, "{plays:#?}");
+    assert_eq!(plays.iter().filter(|l| l.contains("spire-deploy.yml -e target=gamma_hosts")).count(), 1, "{plays:#?}");
+    // ADR 1164 D2: then alpha's server is deployed again, on alpha-core-1
+    // alone, so it federates with gamma's; then the router.
+    let founder = plays
+        .iter()
+        .position(|l| l.contains("spire-deploy.yml -e target=alpha_hosts -l alpha-core-1 -e spire_enabled=true"))
+        .unwrap_or_else(|| panic!("alpha's server was not redeployed: {plays:#?}"));
+    assert!(spire < founder && founder < router, "{plays:#?}");
+    // A read-only check that alpha-core-1 already runs alpha's server comes
+    // first; after, each server is checked to hold the other's bundle.
+    let checks: Vec<usize> = (0..plays.len()).filter(|&i| plays[i].contains("spire-server-check.yml")).collect();
+    assert_eq!(checks.len(), 3, "{plays:#?}");
+    assert!(checks[0] < founder && founder < checks[1] && checks[2] < router, "{plays:#?}");
+    assert!(plays[checks[0]].contains("-e target=alpha_hosts -l alpha-core-1 -e spire_expected_trust_domain=alpha.zagros.example.org -e spire_ca_as_held_by=gamma-core-1"), "{}", plays[checks[0]]);
+    // alpha's deploy carries alpha's own datastore password, by name only.
+    assert!(plays[founder].contains("lookup(\"env\", \"ALPHA_SPIRE_DB_PASS\")"), "{}", plays[founder]);
+    // Each server reaches the bundle endpoint the other site declares.
+    assert!(plays[checks[1]].contains("-e spire_check_bundle_endpoint_url=https://100.127.0.1:8444"), "{}", plays[checks[1]]);
+    assert_eq!(plays.iter().filter(|l| l.contains("spire-deploy.yml")).count(), 2, "{plays:#?}");
 
     // gamma's spire.yml names another router: refused before any phase.
     let spire_yml = s.checkout.join("ops/ansible/group_vars/gamma_hosts/spire.yml");
@@ -802,6 +830,15 @@ fn a_joiners_core_node_runs_its_own_spire_server_before_its_router() {
     assert!(!out.status.success(), "{all}");
     assert!(phases(&v).is_empty(), "no phase runs: {all}");
     assert!(all.contains("GB-465") && all.contains("/etc/gamma-zenoh/tls/ca-root-cert.pem") && all.contains("gamma-zenoh-router"), "{all}");
+
+    // alpha's group_vars no longer federate with gamma: refused (GB-467).
+    std::fs::write(&spire_yml, declared).unwrap();
+    std::fs::remove_file(s.checkout.join("ops/ansible/group_vars/alpha_hosts/spire.yml")).unwrap();
+    let (out, v) = join_node_with(&s, None, &["--dry-run"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(phases(&v).is_empty(), "no phase runs: {all}");
+    assert!(all.contains("GB-467") && all.contains("group_vars/alpha_hosts/spire.yml") && all.contains("bootstrap_from: gamma-core-1"), "{all}");
 }
 
 /// Gate row I3, the data router: a joining site's core node runs its own
@@ -980,6 +1017,8 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
         .env("GAMMA_NODE_PASS", &s.node_pass)
         .env("GAMMA_PG_PASS", PG_PASS)
         .env("GAMMA_SPIRE_DB_PASS", SPIRE_DB_PASS)
+        .env("ALPHA_SPIRE_DB_PASS", FOUNDER_SPIRE_DB_PASS)
+        .env("ALPHA_PG_PASS", FOUNDER_PG_PASS)
         .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")

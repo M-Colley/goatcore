@@ -31,7 +31,7 @@ SPIRE_BIN="{{ spire_bin_dir }}"
 TRUST_DOMAIN="{{ spire_trust_domain }}"
 AGENT_NODE_PATH="{{ spire_agent_node_path }}"
 AGENT_RESCUE_ENABLED="{{ '1' if spire_agent_rescue_enabled else '0' }}"
-{% if spire_federation_enabled | default(false) %}
+{% if spire_federation_enabled | default(false) | bool %}
 # Reconciliation: converge each EDGE trust file on exactly the declared set
 # rather than only adding to it. Off = the historical append-only behaviour, in
 # which a retired peering's certificate authority stays trusted forever. Only
@@ -67,7 +67,7 @@ if ! grep -q "BEGIN CERTIFICATE" "$tmp"; then
   log "bundle export came back empty; refusing to touch trust files"
   exit 1
 fi
-{% if spire_federation_enabled | default(false) %}
+{% if spire_federation_enabled | default(false) | bool %}
 # Phase C (docs/design/federated-trust-model.md). TWO separations govern where a
 # foreign certificate authority may land. Both are structural -- a code path that
 # cannot reach the wrong file -- rather than remembered, and both are CI-guarded.
@@ -284,7 +284,7 @@ changed=0
 # partner CA off the core.
 if append_certs "$tmp" "$ROUTER_TRUST_FILE"; then changed=1; fi
 
-{% if spire_federation_enabled | default(false) %}
+{% if spire_federation_enabled | default(false) | bool %}
 # EDGE routers: own bundle ⊕ THIS peering's partner bundle, and nothing else.
 # The per-domain fetch is `bundle list -id <spiffe id>`; `bundle list` with no
 # -id returns every federated authority and must never feed an edge file.
@@ -397,7 +397,7 @@ if [ "$AGENT_RESCUE_ENABLED" = "1" ] \
   if [ -n "$token" ]; then
     sed -i "s/^SPIRE_JOIN_TOKEN=.*/SPIRE_JOIN_TOKEN=${token}/" "$COMPOSE_DIR/.env.spire"
     (cd "$COMPOSE_DIR" && docker compose --env-file .env --env-file .env.spire \
-      -f docker-compose.yml -f docker-compose.spire.yml up -d --force-recreate spire-agent)
+      -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d --force-recreate spire-agent)
     log "agent recreated with fresh join token"
   else
     log "WARNING: token generation produced no token; agent left as-is"

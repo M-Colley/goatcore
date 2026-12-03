@@ -14,6 +14,7 @@ import jinja2
 tmpl, td, out = sys.argv[1:4]
 addr = sys.argv[4] if len(sys.argv) > 4 else "0.0.0.0"
 env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("y", "yes", "on", "1", "true", "t", "1.0")  # ansible-core BOOLEANS_TRUE
 with open(tmpl, encoding="utf-8") as fh:
     t = env.from_string(fh.read())
 with open(out, "w", encoding="utf-8") as fh:

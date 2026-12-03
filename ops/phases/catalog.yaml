@@ -1663,17 +1663,28 @@ phases:
     which keeps a leaf already minted),
     stages the service leaves onto the node (stage-service-leaves.yml),
     then,
-    behind a gate that resolves the site's SPIRE datastore password (GB-466),
+    behind a gate that the node carries no SPIRE federation beyond its founder's,
+    on the values Ansible resolves for it (spire-federation-effective-check.py; GB-482, GB-468),
+    and a gate that resolves the site's SPIRE datastore password (GB-466),
     runs the site's own SPIRE server and agent under its own trust domain (spire-deploy.yml,
     limited to the node;
     ADR 1164),
     so a site cut off from the others still issues its workloads' identities,
+    then,
+    behind a read-only check that the host the site names runs a server of the founder's trust domain
+    (spire-server-check.yml),
+    deploys the founder's SPIRE server again there,
+    so the two servers federate and each takes the other's bundle over the control path,
+    then checks that each holds the other's
+    (ADR 1164 D2;
+    refused at plan time unless both sites' group_vars declare it,
+    GB-467),
     then runs its own data router (zenoh-deploy.yml,
     limited to the node),
     which trusts that server's CA,
     so the site's fabric runs on its own router and not the founder's.
     The plan is refused when the site's group_vars do not wire the server's CA into the site's own router (GB-465),
-    when the site carries SPIRE federation settings (GB-482),
+    when the site carries SPIRE federation beyond its founder's trust domain (GB-482),
     when another host of the site's group is its router_role A host, or the node's own role is not A (GB-483),
     and when the server's host port is the NetBird management container's (GB-484).
     A joiner that declares signal federation off gets its front door next,
@@ -1764,7 +1775,9 @@ phases:
     ops/ansible/signal-federation-verify.yml,
     ops/scripts/mint-site-certs.sh,
     ops/ansible/stage-service-leaves.yml,
+    ops/scripts/spire-federation-effective-check.py,
     ops/ansible/spire-deploy.yml,
+    ops/ansible/spire-server-check.yml,
     ops/ansible/zenoh-deploy.yml,
     ops/ansible/lan-traefik-routes.yml,
     ops/goatbuilder/endstate/endstate.py,

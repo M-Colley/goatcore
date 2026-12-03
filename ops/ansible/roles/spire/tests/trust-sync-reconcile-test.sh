@@ -122,6 +122,7 @@ render() {  # $1 = json edges, $2 = json retired, [$3 = prune true/false]
 import json, os
 from jinja2 import Environment, FileSystemLoader
 env = Environment(loader=FileSystemLoader(os.environ["TPL_DIR"]), trim_blocks=True)
+env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("y", "yes", "on", "1", "true", "t", "1.0")  # ansible-core BOOLEANS_TRUE
 print(env.get_template("spire-trust-sync.sh.j2").render(
     ansible_managed="TEST RENDER",
     spire_data_dir=os.environ["DATA_DIR"],

@@ -1,0 +1,39 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# server.conf is bind-mounted, so `docker compose up` does not notice it changed:
+# a sibling added to spire_federates_with would otherwise never be loaded. The
+# checksum of the file the running server last loaded is kept beside it
+# (.server.conf.loaded, written by server-conf-loaded.yml once the server
+# answers). Imported by main.yml after the server is up.
+#
+# Restart when the file differs from the recorded one, or, with no record yet,
+# when this run changed the file (spire_server_conf, the render's result). A
+# server with no record whose file this run left as it was is not restarted: its
+# record is written as it stands, so a deploy that changes nothing restarts
+# nothing. Check mode restarts nothing.
+
+- name: spire | the server.conf on the host now
+  ansible.builtin.stat:
+    path: "{{ spire_config_dir }}/server.conf"
+    get_checksum: true
+  register: spire_server_conf_now
+  check_mode: false
+
+- name: spire | the server.conf the running spire-server last loaded
+  ansible.builtin.slurp:
+    src: "{{ spire_config_dir }}/.server.conf.loaded"
+  register: spire_server_conf_loaded
+  failed_when: false
+  check_mode: false
+
+- name: spire | restart spire-server to load its current server.conf
+  ansible.builtin.command:
+    argv: [docker, restart, spire-server]
+  when:
+    - not ansible_check_mode
+    - >-
+      (spire_server_conf_loaded.content is defined
+       and (spire_server_conf_loaded.content | b64decode | trim) != spire_server_conf_now.stat.checksum)
+      or (spire_server_conf_loaded.content is not defined and spire_server_conf is changed)
+  changed_when: true

@@ -153,6 +153,16 @@ spire_federation_enabled: false
 spire_federates_with: []
 spire_federation_bundle_endpoint_address: "0.0.0.0"
 spire_federation_bundle_endpoint_port: 8443
+# Publish the bundle endpoint on the host for the goatnet's other sites (ADR
+# 1164 D2; docker-compose.spire-bundle.yml, rendered by this role). Off: nothing
+# is published, as before; a partner peering reaches the endpoint through its
+# edge's forwards instead (goat-peering-spire). On: on this host's own mesh
+# address (spire_federation_bundle_host_bind must equal mesh_ip_a, checked before
+# compose runs), with federation on. The host port is not 8443, which Traefik's
+# enrollment entrypoint holds on loopback.
+spire_federation_publish_bundle_endpoint: false
+spire_federation_bundle_host_bind: "127.0.0.1"
+spire_federation_bundle_host_port: "8444"
 
 spire_log_level: "INFO"
 
