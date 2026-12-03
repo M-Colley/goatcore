@@ -1,6 +1,6 @@
 # ADR 1173 — Release-candidate tags trigger the affected end-to-end flows, on the dev goatnet, by nominators only
 
-**Status:** Proposed (2026-09-08, operator-directed) · **Design:** [release-candidate-validation.md](../design/release-candidate-validation.md) · **Amends:** [ADR 1120](1120-release-graduation-ladder.md) (the dev→preprod hop's validation gate) · **Uses:** [ADR 1115](1115-goatnet-e2e-acceptance-suite.md) (the live acceptance rows)
+**Status:** Accepted (2026-09-08, operator-directed) — built: the tag workflow `.github/workflows/rc-validate.yml` (admin-only nomination, main ancestry, affected flows, cheap suites, `affected-flows.py --lint`; restored in #84), `ops/validation/flow-map.yaml` and `affected-flows.py`, and the hand walk `ops/scripts/rc.sh` (initial import dc12db1c0); the map lint runs on a candidate tag, not on pull requests · **Design:** [release-candidate-validation.md](../design/release-candidate-validation.md) · **Amends:** [ADR 1120](1120-release-graduation-ladder.md) (the dev→preprod hop's validation gate) · **Uses:** [ADR 1115](1115-goatnet-e2e-acceptance-suite.md) (the live acceptance rows)
 
 ## Context
 

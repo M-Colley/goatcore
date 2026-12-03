@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built (repo-side) — ladder + tool + CI invariants live in the tree; first graduation not yet exercised.** The dev rung is `planned` (no dev goatnet exists 2026-08-09); the live ladder is preprod (zagros) → prod (zagros_prod). Live convergence verification through env-doors/CF-7 is designed-not-built (§7). |
+| Status | **Built (repo-side) — the tool (`ops/release/graduate.py`, with `check` for the §6 invariants) and its gate tests (`ops/release/tests/`, run in `.github/workflows/goatbuilder-pr.yml`) are in the tree; `ops/release/ladder.yaml` is an empty template here, and the ladder and its `check` run live in the repository that declares the rungs. First graduation not yet exercised.** The dev rung is `planned` (no dev goatnet exists 2026-08-09); the live ladder is preprod (zagros) → prod (zagros_prod). Live convergence verification through env-doors/CF-7 is designed-not-built (§7). |
 | Anchor ADR | [ADR 1120](../adr/1120-release-graduation-ladder.md) |
 | Composes with | `consistency-foundation.md` ([ADR 1110](../adr/1110-typed-consistency-foundation-and-console.md)) — answers "is each env running what it's supposed to?"; **this doc defines how "what it's supposed to" changes.** `environment-parity.md` §5 (the two-fact model this stays inside) · [`universal-deploy-rollback.md`](universal-deploy-rollback.md) ([ADR 1060](../adr/1060-universal-deploy-rollback-ledger.md)) · [`env-doors.md`](env-doors.md) ([ADR 1117](../adr/1117-per-env-doors-cross-env-management.md)) · [ADR 1115](../adr/1115-goatnet-e2e-acceptance-suite.md) (the validation gate's eventual mechanism) · [`goatnet-deployment-doctrine.md`](goatnet-deployment-doctrine.md) |
 | Tracking | `release-graduation` in `in-flight.md` |
@@ -16,7 +16,7 @@
 > digest — never rebuild per env. Every promotion writes a record under
 > `ops/release/records/` naming its reason, evidence and approver;
 > `ops/release/graduate.py` guides the steps and grades the cross-rung state;
-> CI (`graduate.py check`, in the fleet-pins job) refuses undeclared skew. The
+> CI (`graduate.py check`, in the declaring repository's CI) refuses undeclared skew. The
 > observation half is a **projection** of the facts the consistency foundation
 > already maintains — no new collector, no new fact kind, per
 > environment-parity §5's projection rule.
@@ -223,7 +223,7 @@ There are two ways past it, both recorded:
 tree, not for the ladder. An `--offline` run cannot read the lower rung's
 ledgers, so it needs `--skip-rung`.
 
-## 6. CI invariants (fleet-pins job, unfiltered)
+## 6. CI invariants (`graduate.py check`, in the CI of the repository that declares the rungs, unfiltered)
 
 C1 ladder well-formed, rungs name real goatnets, gates/classes known, every
 override and allowlist row carries a reason · C2 records parse, name real

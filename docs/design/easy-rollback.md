@@ -1,6 +1,6 @@
 # Easy rollback — engineering principle
 
-**Status:** Proposed 2026-05-19.
+**Status:** Built in part (proposed 2026-05-19). Built: the one command `ops/scripts/rollback.sh` and the per-host runtime ledger, generalised by [ADR 1060](../adr/1060-universal-deploy-rollback-ledger.md) as the `rollback-ledger` role (`ops/ansible/roles/rollback-ledger`), with coverage held by `ops/ci/check-rollback-coverage.sh`. Not built: the `deploy-history-check.yml` workflow; an in-repo `deploy-history.yml` ledger exists for one role only.
 **Anchor ADR:** [ADR 0859](../adr/0859-easy-rollback-engineering-principle.md).
 **Block:** in-flight → easy-rollback (engineering-principle declaration; per-service adoption is a tier-0 sweep).
 

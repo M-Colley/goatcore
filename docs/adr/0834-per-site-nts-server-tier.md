@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in part: the NTS server tier is built in ops/ansible/roles/ntp-hygiene (`chrony_serve_nts` gate in templates/chrony.conf.j2, default false); the chrony `peer` cross-check between sibling mgmt-hosts is not built |
 | Date | 2026-05-06 |
 | Repo scope | goat core |
 | Related | [ADR 0804](0804-three-tier-ntp.md) (three-tier NTP — extended, not superseded), [ADR 0407](0407-internal-x509-ca-for-service-tls.md) (internal X.509 CA — leaf certs for NTS-KE), [ADR 0313](0313-silent-control-plane-outer-wg-wrap.md) + [ADR 0314](0314-no-public-dns-for-control-plane.md) (silent control plane — wg-cp0 traffic-class addition), [`../design/ntp-strategy.md`](../design/ntp-strategy.md), [`../design/universal-ntp-hygiene.md`](../design/universal-ntp-hygiene.md), `../design/canonical-lan.md` |

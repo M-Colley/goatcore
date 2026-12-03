@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Proposed — built in part in goatstuff `goat-feeds` (goatstuff #152): the name rule, the tidy-up page, archive and bring back, and the boundary far side; not built: `goat machine enroll --site --function`, `machine_naming` and `site_groups` (decisions 2 and 3) |
 | Date | 2026-11-24 |
 | Repo scope | goat core (enrolment, portal, CLI), goatstuff (`goat-feeds`, `goat-map`) |
 | Supersedes | — |

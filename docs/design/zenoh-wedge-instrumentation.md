@@ -1,6 +1,11 @@
 # Zenoh wedge instrumentation — make every hypothesis provable or falsifiable
 
-**Status:** Proposed 2026-07-29. Companion to the wedge investigation
+**Status:** built in part (proposed 2026-07-29). Built: the leading-indicator sampler
+(`ops/relay/health/zenoh-fabric-sampler.sh`), the correlation verdict
+(`ops/relay/health/zenoh-wedge-verdict.py`) and the alerts
+(`ops/compose/goat-obs/prometheus/rules/zenoh-wedge.yml`). Not in this repository: the onset
+capture `zenoh-symcap.sh` the verdict reads. Not built: router declare/query logging (producer 3,
+phase 2). Companion to the wedge investigation
 (zenoh-wedge-investigation-playbook.md),
 findings F-268,
 F-248 (router file-descriptor exhaustion),

@@ -91,12 +91,12 @@ Status: WIP — gate: the live canary's rollback step passes through the door of
 | ADR 1060 + this design doc | **Phase A — built** (PR #1307). |
 | `roles/rollback-ledger/` shared role (meta-dep, `allow_duplicates`, dedup-on-ref, prior_ref tracking) | **Phase B — built.** Proven for-real against localhost: deduped an identical re-run, tracked prior_ref img:v1→img:v2, emitted a proper JSON bool. |
 | `rollback.sh` reads host-truth jsonl + dispatch-by-type + reversible refusal | **Phase B — built.** End-to-end rehearsal of the real script (transport + dockerd shimmed; sed/jsonl/dispatch logic real): 14/14 — image flip via host-truth target resolution, idempotence, data/cert/forward-only refuse (+pointer), config/acl guided (no auto-flip), `--status` artifact type. |
-| `check-rollback-coverage.sh` | **Built; run by `coupled-fact-guards`** on every pull request that changes a role's tasks, templates, handlers or meta (and the weekly path-filtered run on main). 61 deploying / **61 covered** / 0 allowlisted / baseline 0 (door-admit the latest); fail-closed proven (a new uncovered deploying role → exit 1). Until this step, no workflow ran it, which is how door-admit reached main without the ledger. |
+| `check-rollback-coverage.sh` | **Built; run by `coupled-fact-guards`** on every pull request that changes a role's tasks, templates, handlers or meta (and the weekly path-filtered run on main). 60 deploying / **60 covered** / 0 allowlisted / baseline 0 (`bash ops/ci/check-rollback-coverage.sh` on main, 2026-12-03); fail-closed proven (a new uncovered deploying role → exit 1). Until this step, no workflow ran it, which is how door-admit reached main without the ledger. |
 | Pilots migrated: portal (group_vars pin) + panoscope (role-default pin) | **Built + live.** Hand-rolled ledger tasks removed; meta-dep added; the portal's meta-dep fires in production on ZAGROS. |
 | Fan-out: meta-dep on all 55 deploying roles; migrate the 22 hand-rolled tasks; convert the `include_role` call-site | **Phase C — built.** All 55 covered (2 pilots + 53 fanned out); 22 hand-rolled tasks removed; `airdefenders` → `import_role` (`goat-relay`/`zenoh` already covered via their `roles:` paths); allowlist empty. Per-goatnet ledgers populate on each env's next deploy. |
 | Deploy + live-fire | **Done — M-075.** `cert`/`forward-only` refusals stay unit-level (no deploying role declares those types). |
 | `config` auto-revert (vs guided) | Designed, deferred to ADR 0224. |
-| `goat admin rollback` (vs `rollback.sh`) | Designed; bash script is the floor (0859 open question). |
+| `goat admin rollback` (vs `rollback.sh`) | No `goat admin rollback` verb; the compiled avenue is built as `goatbuilder rollback` (`crates/goatbuilder/src/rollback.rs`), alongside `rollback.sh` (0859 open question). |
 
 ## SRE strategy — rollback is a standing build-out invariant (canon)
 

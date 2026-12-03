@@ -16,7 +16,7 @@
 
 | | |
 |---|---|
-| Status | Proposed — see [ADR 1036](../adr/1036-environment-health-surface.md). Build increments in §7. |
+| Status | Built in part — decision in [ADR 1036](../adr/1036-environment-health-surface.md). Built: the time roll-up and the mesh domain (roles `ops/ansible/roles/time-health` and `ops/ansible/roles/mesh-health`; their meters in goatstuff `ops/zenoh-trial-peers/`), the signed time attestation (`ops/ansible/roles/ntp-health-agent`), and `goat health --domain mesh\|presence\|time` (`crates/goat-cli/src/cmd/health.rs`). Per increment in §7. |
 | Anchor ADRs | [ADR 1036](../adr/1036-environment-health-surface.md) (this generalization) · [ADR 1034](../adr/1034-fabric-health-surface.md) (the fabric instance this generalizes) · [ADR 1033](../adr/1033-zenoh-qos-prioritization-reserved-mission-slice.md) (QoS umbrella — the Reveal pillar) · [ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md) / [ADR 1035](../adr/1035-operator-namespace-ops-canonical.md) (the `ops/` namespace) |
 | Reference designs | [`fabric-health-surface.md`](fabric-health-surface.md) (the fabric domain — the pattern source) · [`universal-ntp-hygiene.md`](universal-ntp-hygiene.md) (the time domain — policy + the `ops/time/attest` attestation feed) · [`ntp-strategy.md`](ntp-strategy.md) (time sources + drift) · [`zenoh-surface-deep-links.md`](zenoh-surface-deep-links.md) (the cross-surface hop contract) · `panoscope.md` · [`stethoscope.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/stethoscope.md) · `goat-cli.md` |
 | Related findings | F-184 (time-on-bus planned, publisher never built — the gap this closes) |

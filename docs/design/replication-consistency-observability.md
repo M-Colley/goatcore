@@ -1,6 +1,6 @@
 # Replication & consistency observability
 
-Status: Accepted (tactical pack), 2026-05-03.
+Status: built (tactical pack): alert rules in `ops/compose/mgmt-host/monitoring/rules/spock.yml`, drift watch in `ops/ansible/roles/spock-drift-watch/`; the §9 fire tests and drill have no recorded run. Decided 2026-05-03.
 
 Canonical reference for **how we see, alert on, and RCA** the inter-site and intra-site consistency surface. Consolidates the observability obligations scattered across `ha-multi-site.md`, `ha-multi-site-validation.md`, [`daily-state-reconciliation.md`](daily-state-reconciliation.md), [ADR 0823](../adr/0823-daily-state-reconciliation.md), and [ADR 1010](../adr/1010-ory-on-spock-mindful-operation.md). Companion to (not replacement for) the global metric/alert architecture in [ADR 0815](../adr/0815-observability-stack.md) and the wide-event layer in [ADR 0822](../adr/0822-wide-event-observability-otlp-openobserve.md).
 
@@ -55,8 +55,8 @@ Every summary names its site. The mgmt host's Prometheus sets `site` as an exter
 | `SpockApplyWorkersMissing` | critical | `spock_mesh_subscriptions_configured > spock_mesh_subscriptions_running` for 5m, per database: enabled subscriptions in `spock.subscription` against Spock apply workers in `pg_stat_activity` | built; measured on the same mesh (hydra: 4 configured, 2 running) and by promtool |
 | `PostgresBackgroundWorkersNearLimit` | warning | `pg_background_workers_in_use >= 0.85 * pg_background_workers_max` (`max_worker_processes`) for 10m | built; measured on the same mesh (15 of 16 in use) and by promtool |
 | `PostgresExporterScrapeFailing` | warning | `pg_exporter_last_scrape_error == 1` for 15m | built; measured: 0 with the exporter's DSN on `netbird` (it was 1 on every scrape with the DSN on `postgres`), by the same exporter test and promtool test |
-| **`SpockSlotInactive`** | **critical** | `pg_replication_slot_active == 0` for 2m | **52A new** |
-| **`SpockSlotWALSenderLag`** | **warning** | per-subscriber WAL sender backlog > 100 MB for 5m | **52A new** |
+| **`SpockSlotInactive`** | **critical** | `pg_replication_slot_active == 0` for 2m | built (`ops/compose/mgmt-host/monitoring/rules/spock.yml`) |
+| **`SpockSlotWALSenderLag`** | **warning** | per-subscriber WAL sender backlog > 100 MB for 5m | built (`ops/compose/mgmt-host/monitoring/rules/spock.yml`) |
 
 The three new alerts close known blind spots:
 
@@ -68,8 +68,8 @@ The three new alerts close known blind spots:
 
 | Alert | Severity | Fires when | Status |
 |---|---|---|---|
-| **`SpockACEDriftDetected`** | **warning** | `spock_ace_drift_rows > 0` (any table-diff row in the last hourly run) | **52A interim cron** |
-| `SpockACEDriftWatchStale` | warning | `time() - spock_ace_drift_watch_last_run_seconds > 7200` (2× cadence) | 52A new |
+| **`SpockACEDriftDetected`** | **warning** | `spock_ace_drift_rows > 0` (any table-diff row in the last hourly run) | built, interim cron (`ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh`) |
+| `SpockACEDriftWatchStale` | warning | `time() - spock_ace_drift_watch_last_run_seconds > 7200` (2× cadence) | built (`ops/compose/mgmt-host/monitoring/rules/spock.yml`) |
 | `SpockSchemaDriftDetected` (L2b) | warning | per-DB schema hash mismatch across sites | deferred — Block 52C |
 
 ACE drift-watch is delivered as a Prometheus textfile-collector cron in the tactical pack — a small bash + SQL script run by systemd timer that writes `/var/lib/node_exporter/textfile/spock_ace_drift.prom`. No new daemon, no new container. Upgrades to a sidecar later iff the cron form proves insufficient (no current evidence it will).

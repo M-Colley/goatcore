@@ -1,6 +1,6 @@
 # ADR 1029 — Mesh-front the cloud compliance dashboard (ALB cold-start → mesh-only)
 
-**Status:** Proposed (2026-06-06)
+**Status:** Accepted (2026-06-06) — built: Stage 2, the `compliance-proxy` role (`ops/ansible/roles/compliance-proxy/`: mesh-only Traefik route, `aws-sigv4-proxy` sidecar to the Function URL) and `ops/ansible/compliance-proxy-deploy.yml`. Stage 1 lives in the cloud infrastructure repository, not here.
 **Repo scope:** goat core (goat-side mesh fronting: `compliance-proxy` role + `aws-sigv4-proxy` → locked Function URL, mesh-only Traefik + CoreDNS, `COMPLIANCE` Ory group via `goat admin onboard`). The cloud-side counterpart is recorded in the infra repo (the Function-URL front door + the per-env stage toggles).
 **Related:** design `compliance-dashboard-mesh-fronting.md` (the full two-stage plan) · `operator-onboard-utilities.md` (`goat admin onboard` + the group model) · `instance-variability-model.md` (Class-A per-env values) · [ADR 0219](0219-multi-repo-iac-state-separation-coordinated-compliance.md) (the two-account / two-repo split)
 

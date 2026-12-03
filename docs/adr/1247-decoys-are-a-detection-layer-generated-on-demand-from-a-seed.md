@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. Decisions 1 to 14 are built except the Zenoh surface of decision 6 and provider-issued credentials (decision 2), which are designed. |
+| Status | Accepted — built in part: decisions 1 to 14 are built (`ops/decoy/decoy.py`, `ops/ansible/roles/decoy`, `ops/ansible/decoy-deploy.yml`, `.github/workflows/decoy.yml`; #973) except the Zenoh surface of decision 6 and provider-issued credentials (decision 2), which are designed. |
 | Date | 2026-11-15 |
 | Repo scope | goat core (`ops/decoy/`, `ops/ansible/roles/decoy/`, `ops/ansible/decoy-deploy.yml`, the decoy stanza of `ops/ansible/roles/mesh-coredns`, `docs/design/deception-layer.md`, `docs/operations/decoy-layer-runbook.md`) |
 | Supersedes | — |

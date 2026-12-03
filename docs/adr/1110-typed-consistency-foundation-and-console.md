@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-08-04, design) |
+| Status | Accepted (2026-08-04) — built: D1 to D6 are in `ops/consistency/` (`schema/intent-v1.schema.json`, `grammar.yaml`, the Python and Rust grading libraries, `goat-consistency-health` publisher and rollup, `goat-consistency-console`), the roles `ops/ansible/roles/consistency-health` and `consistency-console`, and the consistency domain of `goat health` (`crates/goat-cli/src/health_wire.rs`); `ops/pins/parity-report.md` is retired. From the initial import a90d2249c. Status of each part: [consistency-foundation.md](../design/consistency-foundation.md) |
 | Date | 2026-08-04 |
 | Deciders | maintainer |
 | Repo scope | goat core (every governed goatnet; informs any partner goatnet that adopts the parity mechanisms) |

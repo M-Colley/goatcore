@@ -1,6 +1,6 @@
 # ADR 1017 — substrate-invariant test class
 
-**Status:** Proposed
+**Status:** Proposed — built in part: two instances, the wg-cp0 mesh-reach matrix (`ops/wg-cp0-mesh-reach/`, `.github/workflows/wg-cp0-mesh-reach.yml`) and the bundle symmetry test (`ops/enrollment/cmd/bundle-create/main_test.go`). No rule requires every substrate to ship one.
 **Date:** 2026-05-13
 **Series:** discipline (sibling to ADR 1008 soak / 1012 load / 1011 findings / 1015 code-review)
 **Repo scope (post-monorepo-split):** core (applies to every repo that ships substrate).

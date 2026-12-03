@@ -1,6 +1,6 @@
 # ADR 1196 — Equipment and site identifiers are near-secrets: gitignored or referenced, never tracked
 
-- **Status:** **Proposed.** Nothing changes on any goatnet on merge. It adds a CI/pre-commit guard for shaped identifiers (MAC addresses, mesh/CGNAT IPs in portable surfaces), a gitignored local-file convention for the rest, and guidance for humans and AI. Enforced going forward; the pre-existing tracked hits are swept under F-585.
+- **Status:** **Accepted** — built: the Tier 1 MAC and mesh-IP gate with `opsec-allow` exceptions in `ops/ci/check-no-identity-spillage.sh` (initial import 34cbd8cb1) and the repo-wide `*.local.md` / `.yaml` / `.yml` / `.txt` ignore in `.gitignore`. Nothing changes on any goatnet on merge. It adds a CI/pre-commit guard for shaped identifiers (MAC addresses, mesh/CGNAT IPs in portable surfaces), a gitignored local-file convention for the rest, and guidance for humans and AI. Enforced going forward; the pre-existing tracked hits are swept under F-585.
 - **Date:** 2026-10-27
 - **Deciders:** operator
 - **Evidence:** F-585 — equipment identifiers in tracked documentation.

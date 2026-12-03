@@ -17,7 +17,7 @@ glossary: docs/adr/GLOSSARY.md
 
 ## Status
 
-Proposed.
+Proposed. Built in part: a load harness for the Zenoh fabric (`ops/loadtest/`, design `docs/design/zenoh-loadtest.md`). No CI gate requires a load verdict before a production-ready claim.
 
 Promotion to Accepted is gated on:
 

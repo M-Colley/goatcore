@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — decided by the operator on 2026-11-13. Stage 1 (the reader) and the renderers of stage 3 are built, not deployed; stages 2, 4 and 5 are not built |
+| Status | Accepted — decided by the operator on 2026-11-13. Built, not deployed: stage 1 (the reader, goatstuff `ops/zenoh-trial-peers/peer-health`, with its play `ops/ansible/peer-health-deploy.yml`) and, of stage 3, the pager and the renderers; the notices of stage 3 are not built. Built in part: stage 2 (the reader takes names and owners from a file it is given; nothing generates the file) and stage 5 (the reader reports a peer cleared; nothing closes a tracked entry). Not built: stage 4. Per stage: [`peer-fault-handling.md`](../design/peer-fault-handling.md) |
 | Date | 2026-11-13 |
 | Repo scope | Multi (`goatcore`; each goatnet's configuration repository declares where the reader runs) |
 | Supersedes | — |

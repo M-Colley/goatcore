@@ -1,6 +1,6 @@
 # ADR 1174 — Skills declare an audience, and human-facing skills gain a guide that points at the canon
 
-- **Status:** **Proposed** (2026-09-10, operator). Docs and skills only; nothing in a live goatnet changes on merge.
+- **Status:** **Accepted** (2026-09-10, operator) — built in part: every skill in `.claude/skills/` declares `audience: both` and carries a `GUIDE.md` (#154); the CI check of decision 4, `ops/ci/check-skill-audience.py`, is not in this repository; `.github/workflows/docs-guards.yml` records that it runs elsewhere. Docs and skills only; nothing in a live goatnet changes on merge.
 - **Date:** 2026-09-10
 - **Deciders:** operator
 - **Related:** [`skill-audience-model.md`](https://github.com/usareur-af/goatdocs/blob/main/docs/design/skill-audience-model.md) (the pattern in full) · [ADR 1132](1132-goat-gym-training-surface.md) (the gym, where guides publish) · [Diátaxis](https://diataxis.fr)

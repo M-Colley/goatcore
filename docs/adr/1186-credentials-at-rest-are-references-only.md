@@ -1,6 +1,6 @@
 # ADR 1186 — Operator files hold references to credentials, never values, and the secret store is replaceable against written requirements
 
-- **Status:** **Proposed.** Nothing changes on any goatnet on merge. On an operator laptop, the `.envrc` loader starts exporting `*.refs` reference files and prints a count of remaining plaintext files; plaintext keeps working until the operator sets `GOAT_REFERENCES_ONLY=1`.
+- **Status:** **Accepted** — built in part: per-command resolution (`ops/scripts/with-secrets`, called by `ops/scripts/ansible-preflight.sh`), the store seam `GOAT_SECRET_STORE`, and the requirements in [`secret-store-requirements.md`](../design/secret-store-requirements.md); `.envrc.example` documents `GOAT_REFERENCES_ONLY` and the `*.refs` files. The `.envrc` loader and the exposure scanner are not in this repository. Nothing changes on any goatnet on merge. On an operator laptop, the `.envrc` loader exports `*.refs` reference files and prints a count of remaining plaintext files; plaintext keeps working until the operator sets `GOAT_REFERENCES_ONLY=1`.
 - **Date:** 2026-09-22
 - **Deciders:** operator
 - **Related:** [ADR 0817](0817-credential-hygiene.md) (credential hygiene) · [`secret-store-requirements.md`](../design/secret-store-requirements.md)

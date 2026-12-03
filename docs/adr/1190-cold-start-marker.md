@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-10-27) — built: the module `ops/scripts/coldstart` (`check`, `leave`, `path`; restored in #184) and the gitignored marker path in `.gitignore`; the SessionStart hook `.claude/hooks/session-start-coldstart.sh` that calls it is kept outside this repository |
 | Date | 2026-10-27 |
 | Repo scope | Multi |
 | Supersedes | — |

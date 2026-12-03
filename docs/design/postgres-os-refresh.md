@@ -51,8 +51,8 @@ neither changes its behaviour:
   clusters are created without data checksums (`data_checksums` is `off`), so no
   page checksum is read.
 
-The `pgbackrest-runner` sidecar keeps its own image and version (2.53.1). Nothing
-runs it: the role's scheduled backups and every task `docker exec` into the PostgreSQL
+The `pgbackrest-runner` sidecar, which carried its own image and version (2.53.1), is
+removed by the pgbackrest role (`tasks/retire-runner.yml`, #1103). Nothing ran it: the role's scheduled backups and every task `docker exec` into the PostgreSQL
 container, whose 2.60.1 binary runs as `postgres`. Measured locally against one
 repository with the role's settings (cipher, zst, asynchronous archive):
 

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — designed, not built; build order in [`fabric-feeds.md`](../design/fabric-feeds.md) §10 |
+| Status | Proposed — designed, not built, except an interim read-only list of declared links in goatstuff `goat-feeds` (goatstuff #145) until each link publishes its health record; build order in [`fabric-feeds.md`](../design/fabric-feeds.md) §10 |
 | Date | 2026-11-23 |
 | Repo scope | goat core (design), goat-transformers (`goat-xf-pipe-zenoh` health), goatstuff (`goat-feeds`), private overlays (declared-link manifests) |
 | Supersedes | — |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed; amended 2026-11-26 — ntp-admit-sidecar removed from the first wave (retired) |
+| Status | Proposed; built in part: an OTel Collector role exporting OTLP to OpenObserve (ops/ansible/roles/otel-collector) and the `telemetry-otlp` bucket in the minio role are built; no playbook in this repository runs the collector role, and no OpenObserve backend role exists; amended 2026-11-26 — ntp-admit-sidecar removed from the first wave (retired) |
 | Date | 2026-04-26 |
 | Repo scope | goat core |
 | Supersedes | — |

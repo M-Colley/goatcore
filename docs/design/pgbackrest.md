@@ -19,7 +19,9 @@ Complements:
 - [`bootstrap-bundle.md`](bootstrap-bundle.md) — stateless architecture
   bundle used to stand up a fresh site or re-bootstrap after total loss.
 
-**Status (2026-04-22):** final design after cloud → sovereign migration.
+**Status:** built: `ops/ansible/roles/pgbackrest` (per-host stanza, host cron backups),
+pgBackRest 2.60.1 in `ops/postgres/spock/Dockerfile` (#1046), runner sidecar removed (#1103).
+Design settled 2026-04-22 after the cloud → sovereign migration.
 Implementation tracked in `../project/phase3-logistics.md`
 and `../project/roadmap.md` Phase 2 row.
 

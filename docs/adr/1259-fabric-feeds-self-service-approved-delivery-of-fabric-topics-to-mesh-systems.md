@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — WIP: first build is `goat-feeds` (goatstuff `ops/serve/goat-feeds/`), on trial; the stages in [`fabric-feeds.md`](../design/fabric-feeds.md) §9 are designed, not built |
+| Status | Accepted — WIP: first build is `goat-feeds` (goatstuff `ops/serve/goat-feeds/`), on trial; built in part: [`fabric-feeds.md`](../design/fabric-feeds.md) §9 marks each part built or designed (built: the registry, roles, delivery supervisor, diagnostics, screens and receiving a system's data, goatstuff #134; designed: grant checks, per-feed warrant rows, island replication, the fleet component, ADR 1260's links) |
 | Date | 2026-11-22 |
 | Repo scope | goat core (design), goatstuff (service) |
 | Supersedes | — |

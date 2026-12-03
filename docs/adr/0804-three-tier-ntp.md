@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted; amended 2026-11-26 — the ntp-admit-sidecar is retired; management ingress has no clock gate; a clock check on new-peer registration inside the management server is designed, not built |
+| Status | Accepted; built in part: tier 2 (NTS-only chrony, ops/ansible/roles/ntp-hygiene) and the ntp-health-agent (ops/time-hygiene) are built; tier 1 (GNSS refclock) and tier 3 (per-node drift model; its fields are zeroed in ops/time-hygiene/internal/state/state.go) are not built; amended 2026-11-26 — the ntp-admit-sidecar is retired; management ingress has no clock gate; a clock check on new-peer registration inside the management server is designed, not built |
 | Date | 2026-04-25 |
 | Repo scope | goat core |
 | Related | [`../design/ntp-strategy.md`](../design/ntp-strategy.md), [`../design/universal-ntp-hygiene.md`](../design/universal-ntp-hygiene.md), [`../design/zenoh-ntp-integration.md`](../design/zenoh-ntp-integration.md) |

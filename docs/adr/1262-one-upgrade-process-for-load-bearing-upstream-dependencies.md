@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in part: the manifests in `ops/upstream/deps/` (Zenoh, NetBird, Ory), `ops/upstream/upstream.py` and its CI check `.github/workflows/upstream-pins.yml` (#1252); the candidate suite is built for Zenoh (`ops/upstream/candidate/zenoh/`); the NetBird and Ory suites are designed, not built |
 | Date | 2026-11-26 |
 | Repo scope | goat core (`ops/upstream/`, CI), goatstuff (its own manifests), the private overlay (watcher, private manifest entries, ladder coupling) |
 | Supersedes | — |

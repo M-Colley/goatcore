@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Proposed** |
+| Status | **Accepted** (2026-10-27, operator) — built: this repository is the Apache-2.0 public core (`LICENSE`, `AGENTS.md`), versioned by tags such as `goatcore/v0.2.0` and per-component release tags, consumed by an overlay at a pinned commit (`goatcore.ref`, read by `crates/goatbuilder/src/doctor.rs`); the leak gates are `.github/workflows/leak-gate.yml`, `leak-gate-push.yml` and the identity-spillage step of `ci.yml`, not `gitleaks` or `trufflehog` |
 | Date | 2026-10-27 |
 | Deciders | operator |
 | Supersedes | [ADR 0222](0222-oss-public-private-overlay-fork-relationship.md) (public-upstream + private-downstream **fork**) |
