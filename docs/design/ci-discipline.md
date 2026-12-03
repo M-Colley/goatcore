@@ -73,6 +73,26 @@ No check refuses a workflow that breaks W1 to W4. Before you push a workflow cha
 scorecard --local=. --checks=Pinned-Dependencies,Token-Permissions,Dangerous-Workflow --show-details
 ```
 
+## Which workflows may run on `pull_request_target`
+
+Since 2 December 2026, GitHub blocks `pull_request_target` workflows in public repositories unless a GitHub Actions event policy allows them. An organization Actions policy allows the event in every repository of this organization, for these workflow files alone:
+
+| Workflow file | What it reads from the pull request |
+|---|---|
+| `agent-references.yml` | the changed files and commit messages, fetched as git objects |
+| `commit-identity.yml` | commit metadata and comments, from the API |
+| `contributor-trust.yml` | the author and the changed paths, from the API |
+| `credential-scan.yml` | the added commits, fetched as git objects and read by gitleaks |
+| `leak-gate.yml` | the added lines, the commit messages, the title, the body and the branch name |
+| `stable-guard.yml` | nothing: it closes a pull request opened against `stable` |
+| `verified-commits.yml` | each commit's signature verification, from the API |
+
+`credential-scan.yml` and `verified-commits.yml` live in the organization's `.github` repository and run through an organization ruleset. goatcore keeps its own repository policy as well.
+
+The reason is rule W4: each of these files runs its checks from the base branch or from goatcore `main` and reads the pull request only as data. None checks out, builds or runs the pull request's code while it holds a secret or a token that can write. A pull request that adds a `pull_request_target` workflow under another name gets no run from it until an owner adds the file to the policy. An owner adds it only after reading the workflow and the scripts it runs against W4.
+
+**Built:** the policy, in the organization's Actions settings.
+
 ## Leak-gate on edits to older pull requests
 
 **Built:** `leak-gate.yml` runs the scanner from its trusted base-branch
@@ -115,3 +135,4 @@ The `ops-ci-guards` job in `ci.yml` runs on every pull request and on every push
 - Wiring the allowlisted guards. Each needs the fix or the environment its section names.
 - Running `check-warrant-narrowing.py` on each pull request's own diff.
 - A check for rules W1 to W4. A reviewer and Scorecard read them.
+- A check that compares the `pull_request_target` policy with the workflows that use the trigger.
