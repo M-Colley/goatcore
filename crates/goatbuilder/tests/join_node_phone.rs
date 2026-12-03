@@ -482,6 +482,9 @@ fn goatbuilder(s: &Site, args: &[&str]) -> (Output, serde_json::Value) {
         .env("PLATFORM_ADMIN_SSH_PUBKEYS", "ssh-ed25519 stand-in-key admin@example.org")
         // The founder's management API token, which the mesh DNS step reads.
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
+        // The other secrets phase 13 passes through lookup("env") (GB-478 refuses one that would be empty).
+        .env("DELTA_NB_ENCKEY", "enckey-stand-in")
+        .env("DELTA_BKP_KEY", "bkp-stand-in")
         .env("GOAT_NO_FUN", "1")
         // The phone script's waits, which are for a real phone.
         .env("PHONE_NODE_NAP", "0")

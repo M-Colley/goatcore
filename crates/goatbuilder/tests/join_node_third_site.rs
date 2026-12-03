@@ -132,6 +132,10 @@ const STORAGE_SECRETS: [(&str, &str); 4] = [
     ("GAMMA_AUDIT_SUBSCRIBER_S3_SECRET_KEY", "S3SECRET-SENTINEL-0008"),
 ];
 
+/// The other secrets phase 13 passes through lookup("env") (GB-478 refuses one
+/// that would be empty).
+const PLAY_SECRETS: [(&str, &str); 2] = [("GAMMA_NB_ENCKEY", "NBENCKEY-SENTINEL-0009"), ("GAMMA_BKP_KEY", "BKPKEY-SENTINEL-0010")];
+
 /// `password_only`: the node takes no key yet, so phase 2 seeds it with the
 /// first-login password.
 fn site_with(password_only: bool, node_pass: &str) -> Site {
@@ -350,6 +354,7 @@ fn join_node_with(s: &Site, from: Option<&str>, extra: &[&str]) -> (Output, serd
         .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
+        .envs(PLAY_SECRETS)
         .env("GOAT_NO_FUN", "1")
         .envs(STORAGE_SECRETS)
         .output()
@@ -908,6 +913,7 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
         .env("PLATFORM_ADMIN_SSH_PUBKEYS", ADMIN_ROSTER)
         .env("ZAGROS_SIGNAL_FEDERATION_TOKEN", "token-stand-in")
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
+        .envs(PLAY_SECRETS)
         .env("GOAT_NO_FUN", "1")
         .envs(STORAGE_SECRETS.iter().filter(|(k, _)| *k != "GAMMA_MINIO_ROOT_PASSWORD").copied())
         .output()
