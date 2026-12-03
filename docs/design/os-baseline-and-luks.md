@@ -96,6 +96,8 @@ A Raspberry Pi 5 has no TPM. Until one is fitted (a TPM 2.0 HAT), its volume use
 
 Every volume keeps a passphrase slot as the last resort, typed at the local or serial console.
 
+**Each LUKS entry carries its own passphrase (built).** An entry of `luks_installer_partitions` or `luks_volumes_mgmt_host` sets `passphrase:`, usually `"{{ lookup('env', '<HOST>_LUKS_PASS') }}"` with a variable named for the machine, so two machines of one `router_role` never share a variable. Before any host is touched, `mgmt-host-luks.yml` checks that every installer partition, and every data volume that sets `passphrase:`, resolves to a non-empty value, and refuses naming the machine and each empty entry; it prints entry names only, never a value. An encrypted LV is carved inside the installer's volume and needs no passphrase. An entry may instead use `luks_passphrase_envvar`; a machine that does not declare it gets `<SITE>_<ROLE>_LUKS_PASS`, built from `site_id` and `router_role`. Test: `ops/ansible/tests/luks-passphrase/test_luks_passphrase.py`.
+
 ### 3.6 Recommended keyslots per volume
 
 | Slot | Type | Use |

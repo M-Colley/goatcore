@@ -7,10 +7,14 @@
 # is a no-op for the destructive steps and only re-renders crypttab + fstab
 # + systemd mount unit (also idempotent).
 #
-# Per-host passphrase is sourced from an env var whose name derives from the
-# inventory `site_name` + `router_role` of the host:
-#   site_name=site-a, router_role=A → SITE_A_LUKS_PASS
-#   site_name=site-b, router_role=B → SITE_B_LUKS_PASS
+# Each LUKS entry carries its own passphrase (`passphrase:` on an entry of
+# luks_installer_partitions or luks_volumes_mgmt_host), usually
+# "{{ lookup('env', '<HOST>_LUKS_PASS') }}" with a variable named for the machine.
+# The check below reads those values, so two machines of one router_role each
+# need only their own variable. An entry may instead use
+# `luks_passphrase_envvar`; when a machine does not declare that name, it is
+# built from site_id + router_role:
+#   site_id=site-a, router_role=A → SITE_A_LUKS_PASS
 # The env var lives in .envrc.local (gitignored) and is backed up in 1Password.
 #
 # Volume definition is consumed from the per-site group_vars/<site>_hosts/vars.yml
@@ -87,32 +91,46 @@
                    if ansible_limit | default('') | string | length > 0
                    else 'fleet_wide=true (deliberate)') }}
 
-- name: Resolve per-host LUKS passphrase env var name
+- name: Check each machine's LUKS passphrases before anything is touched
   hosts: "{{ target | mandatory }}"
   gather_facts: false
   tasks:
-    - name: Set luks_passphrase_envvar from site_name + router_role
+    # The name an entry may use through `luks_passphrase_envvar`. Built from the
+    # role only for a machine that has one and does not name the variable itself.
+    - name: Set luks_passphrase_envvar from site_id + router_role
       ansible.builtin.set_fact:
         luks_passphrase_envvar: "{{ (site_id | default(site_name | regex_replace('-[ab]$', ''))) | upper | replace('-', '_') }}_{{ router_role | upper }}_LUKS_PASS"
-      when: luks_passphrase_envvar is not defined
+      when: luks_passphrase_envvar is not defined and router_role is defined
 
-    # Only when there is LUKS work to do. Everything below takes its lists with
-    # default([]), so a site that declares none changes nothing and needs no
-    # key: a goatlite declares disk_encryption: false and renders every one of
-    # them empty, and demanding a passphrase here stopped its phase 2 on a box
-    # with nothing to encrypt. Any site that does declare a volume, an
-    # installer partition or an encrypted LV is gated exactly as before.
-    - name: Verify the resolved env var is non-empty
+    # The values the role uses are the entries' own: an installer partition
+    # always needs one (its unlock keyslot is added with it), and a data volume
+    # needs one when it declares one. An encrypted LV is carved inside the
+    # installer's volume and needs none, so a machine with only encrypted LVs,
+    # or with nothing to encrypt (a goatlite: disk_encryption: false), passes.
+    # Only names leave this step: the check never prints an entry, so no
+    # passphrase reaches the output at any verbosity.
+    - name: Name the LUKS entries whose passphrase is empty or unset
+      ansible.builtin.set_fact:
+        luks_entries_without_passphrase: >-
+          {%- set out = [] -%}
+          {%- for e in (luks_installer_partitions | default([]))
+                       + (luks_volumes_mgmt_host | default([]) | selectattr('passphrase', 'defined') | list) -%}
+          {%- if (e.passphrase | default('')) | length == 0 -%}{%- set _ = out.append(e.name) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Verify every LUKS entry's passphrase is non-empty
       ansible.builtin.assert:
         that:
-          - lookup('env', luks_passphrase_envvar) | length > 0
+          - luks_entries_without_passphrase | length == 0
         fail_msg: >-
-          Env var '{{ luks_passphrase_envvar }}' is empty or unset.
-          Add it to .envrc.local and run `direnv allow` before re-running.
-      when: >-
-        (luks_volumes_mgmt_host | default([]) | length > 0)
-        or (luks_installer_partitions | default([]) | length > 0)
-        or (luks_encrypted_lvs | default([]) | length > 0)
+          {{ inventory_hostname }}: the passphrase of LUKS entry
+          '{{ luks_entries_without_passphrase | join("', '") }}'
+          is empty or unset. Set the variable each entry names in .envrc.local
+          (an entry that uses luks_passphrase_envvar reads
+          {{ luks_passphrase_envvar | default('the name that machine declares') }})
+          and run `direnv allow` before re-running.
+        quiet: true
 
 - name: Apply LUKS unlock role for mgmt-host data volumes
   hosts: "{{ target | mandatory }}"
