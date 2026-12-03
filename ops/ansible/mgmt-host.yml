@@ -61,6 +61,10 @@
 
   vars:
     compose_dir: /opt/mgmt-host
+    # The registry errors the image pull tries again: the network, or the
+    # registry or its token endpoint not answering. Never a refusal.
+    mgmt_host_pull_network_errors: >-
+      timeout awaiting response headers|i/o timeout|TLS handshake timeout|context deadline exceeded|connection reset by peer|connection refused|temporary failure in name resolution|no such host|unexpected EOF|toomanyrequests|429 Too Many Requests|500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out
     secrets_dir: /opt/secrets
     site_name: "{{ inventory_hostname | regex_replace('^mgmt-host-', '') }}"
     phase2: false
@@ -693,10 +697,21 @@
                 mode: "0644"
               register: _fedproxy_cfg_render
 
+        # A registry's network errors (mgmt_host_pull_network_errors) are tried
+        # again, a few times; any other error (an unknown manifest, a refused
+        # login, a compose file it cannot read) stops at the first try. The
+        # last error is docker compose's own, which names the image.
         - name: Pull images
           ansible.builtin.command:
             cmd: docker compose pull
             chdir: "{{ compose_dir }}"
+          register: _pull
+          retries: "{{ mgmt_host_pull_retries | default(4) }}"
+          delay: "{{ mgmt_host_pull_delay | default(15) }}"
+          until: >-
+            _pull.rc == 0 or not
+            (_pull.stderr is search(mgmt_host_pull_network_errors, ignorecase=true))
+          failed_when: _pull.rc != 0
           changed_when: true
 
         # F-312 / F-471: this one legitimately brings up
