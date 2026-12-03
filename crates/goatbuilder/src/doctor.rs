@@ -2431,6 +2431,22 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     } else if first_bite {
         checks.push(ok("first-bite", format!("not checked: --live reads on each machine of {type_name} its installed release, its settings against the declared interface and dictionary, and its service")));
     }
+    let bridges = t.checks.iter().any(|c| c == crate::vendor_bridges_machine::KEY);
+    if live && bridges {
+        let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
+        let inv = crate::push::inventory_args(&transport);
+        let hosts = crate::standup::inventory_hosts(repo, &[&group], false);
+        for m in &machines {
+            // Nothing runs as root on a name that is not one host of the group.
+            if let Err(why) = crate::billie_machine::one_host(m, &group, &hosts) {
+                checks.push(Check { name: format!("vendor-bridges {m}"), ok: false, detail: format!("refused: {why}"), fix: Some(format!("name one machine of inventory group [{group}] with --node, or leave --node out")) });
+                continue;
+            }
+            checks.push(crate::vendor_bridges_machine::row(repo, &inv, m));
+        }
+    } else if bridges {
+        checks.push(ok("vendor-bridges", format!("not checked: --live reads on each machine of {type_name}, for each bridge its vendor_bridges names, the installed version, the release it came from, its configuration files and its service")));
+    }
     let billie = t.checks.iter().any(|c| c == crate::billie_machine::KEY);
     if live && billie {
         let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
@@ -2463,7 +2479,7 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             checks.extend(rows);
         }
     }
-    if live && !is_tap && !updates && !boundary && !first_bite && !billie && small.is_empty() {
+    if live && !is_tap && !updates && !boundary && !first_bite && !billie && !bridges && small.is_empty() {
         checks.push(ok("live", format!("not checked: {type_name} declares nothing this reads on a machine, and no machine of it declares the {} family", crate::small_computer::FAMILY)));
     }
     let unread = machines.is_empty() || machines.iter().any(|m| !read_roots.contains(m));

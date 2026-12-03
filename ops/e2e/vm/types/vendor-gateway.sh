@@ -22,6 +22,11 @@ VG_ZENOH_IMAGE="eclipse/zenoh@sha256:157965d71e0bfd0a044d76a985ff0e5c306ad396892
 VG_ZENOH_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 VG_ZENOH="goat-vm-zenoh-$$"
 VG_COT_PORT=6969
+# doctor --target vendor-gateway --live reads the machine (each bridge's version, release,
+# configuration and service). On arm64 the machine is a small computer, whose board and
+# root rows then say the VM is not a board the builder made, so doctor exits 1 there
+# while the vendor-bridges row passes.
+VG_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || VG_LIVE_EXIT=1
 GROUP_VARS="vendor_bridges:
   picogrid-ecn:
     gateway:
@@ -97,6 +102,12 @@ session.close()
 PY
 }
 
+# The bridge's service stopped, then doctor --live: its row must say so.
+vg_doctor_stopped() {
+  vm_ssh 'sudo systemctl stop vendor-bridges-picogrid-ecn.service'
+  "${DOCTOR[@]}" --live
+}
+
 vg_pid() { vm_ssh 'systemctl show -p MainPID --value vendor-bridges-picogrid-ecn.service'; }
 
 # Phase 13 again: the same version and configuration, so the bridge is not restarted.
@@ -116,6 +127,8 @@ type_cases() {
   step phase-13 0 "release verified:" "$VG_FILE ($VM_ARCH) sha256" "vendor-bridge-deploy.yml" "vendor-bridges-picogrid-ecn.service runs picogrid-ecn 0.1.0" "failed=0" "!fatal:" -- join_13
   step installed 0 "/opt/vendor-bridges/picogrid-ecn/0.1.0" "USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:" "/etc/vendor-bridges/fabric.json5 root:vendor-bridges 640" "/etc/vendor-bridges/picogrid-ecn.env root:vendor-bridges 640" "active" "vendor-bridges" -- vg_installed
   step bridges-a-track 0 'uid="WS-7"' 'type="a-f-G"' '<point lat="-40.5" lon="-30.25"' -- vg_track
+  step doctor-live "$VG_LIVE_EXIT" "installed and running: picogrid-ecn 0.1.0" "!FAIL  vendor-bridges $NODE" -- "${DOCTOR[@]}" --live
   step phase-13-again 0 "failed=0" "!fatal:" "the same process" -- vg_again
+  step doctor-live-stopped 1 "vendor-bridges-picogrid-ecn.service is inactive/dead, not active/running" -- vg_doctor_stopped
   step router-gone 0 -- vg_router_gone
 }

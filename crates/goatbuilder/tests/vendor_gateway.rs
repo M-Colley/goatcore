@@ -85,3 +85,13 @@ fn with_a_signed_pin_phase_13_runs_the_bridges_play() {
     let c = rows(&out).into_iter().find(|x| x["name"] == "component vendor-bridge-picogrid-ecn").unwrap_or_else(|| panic!("{out}"));
     assert!(c["detail"].as_str().unwrap().starts_with(&format!("pinned at {pin}")), "{c}");
 }
+
+#[test]
+fn doctor_target_names_what_live_reads_on_each_machine() {
+    let t = checkout("host-class");
+    let (_, out) = run(t.path(), &["doctor", "--target", "vendor-gateway", "--site", "zagros"]);
+    let r = rows(&out);
+    let vb = r.iter().find(|x| x["name"] == "vendor-bridges").unwrap_or_else(|| panic!("{out}"));
+    assert!(vb["detail"].as_str().unwrap().contains("not checked: --live reads on each machine of vendor-gateway, for each bridge its vendor_bridges names"), "{vb}");
+    assert!(r.iter().all(|x| x["name"] != "live"), "vendor-gateway declares what --live reads: {out}");
+}
