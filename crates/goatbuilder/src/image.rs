@@ -638,8 +638,19 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             return Err(refused(name, "it is read on the Pi: name it with --host <user@address>, as ssh reaches it".into()));
         }
         // A step whose own proof holds already has nothing to do: running a
-        // builder script twice is not always safe (03 appends to fstab).
-        if let Verdict::Holds(h) = prove(repo, o, &g, &model, &d, step, &mut facts) {
+        // builder script twice is not always safe (03 appends to fstab). flash
+        // overwrites the card whatever it holds, so its proof is not read first:
+        // that read asks for root, and 01-flash.sh asks once for the write and
+        // its own read-back together.
+        let held = if step.name == "flash" {
+            None
+        } else {
+            match prove(repo, o, &g, &model, &d, step, &mut facts) {
+                Verdict::Holds(h) => Some(h),
+                _ => None,
+            }
+        };
+        if let Some(h) = held {
             let mut checks = vec![row(step, &Verdict::Holds(h))];
             checks[0].detail = format!("{} (it already held, so nothing ran)", checks[0].detail);
             if let Some(n) = all.get(i + 1) {
@@ -716,7 +727,14 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             ));
         }
     }
-    let v = prove(repo, o, &g, &model, &d, step, &mut facts);
+    // 01-flash.sh reads the card back itself (01b-verify-image.sh, in its one
+    // root process) and exits 0 only when the card holds: a second read here
+    // would ask for root again, and macOS has ejected the card by now.
+    let v = if ran && step.name == "flash" {
+        Verdict::Holds(format!("{} holds {} and this checkout's boot files (01-flash.sh read it back after writing it)", o.device.unwrap_or_default(), g.file))
+    } else {
+        prove(repo, o, &g, &model, &d, step, &mut facts)
+    };
     match v {
         // A system that ejects the card after writing it (macOS does) has nothing to read back.
         Verdict::Unread(why) if ran && step.proof == Proof::Card => Ok(Report::new(

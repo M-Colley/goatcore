@@ -167,6 +167,35 @@ def test_what_cannot_be_read_is_exit_2(world, tmp_path):
     assert rc == 2 and "not a whole xz file" in out, out
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of mode 000, so nothing would ask")
+def test_a_card_only_root_can_read_asks_sudo_once_for_every_read(world, tmp_path):
+    """With no terminal sudo caches nothing between calls, so each sudo was a
+    fresh prompt: the check runs itself again as root, once."""
+    builder, card, image = world
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    calls = tmp_path / "calls"
+    (bin_ / "sudo").write_text("""#!/usr/bin/env bash
+echo "sudo $*" >> "$STUB_CALLS"
+chmod 644 "$STUB_CARD"
+while [ $# -gt 0 ]; do case "$1" in -A) shift ;; --) shift; break ;; *) break ;; esac; done
+exec "$@"
+""")
+    (bin_ / "sudo").chmod(0o755)
+    env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), STUB_CALLS=str(calls), STUB_CARD=str(card))
+    card.chmod(0)
+    r = subprocess.run(["bash", str(builder / "01b-verify-image.sh"), str(card), str(image)], capture_output=True, text=True,
+                       timeout=120, env=env, stdin=subprocess.DEVNULL)
+    out = re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
+    assert r.returncode == 0, out
+    assert calls.read_text().count("sudo ") == 1, calls.read_text()
+    # A card that is not there is refused before anything asks.
+    calls.unlink()
+    r = subprocess.run(["bash", str(builder / "01b-verify-image.sh"), str(tmp_path / "gone"), str(image)], capture_output=True, text=True,
+                       timeout=60, env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and not calls.exists(), r.stderr
+
+
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="needs shellcheck")
 def test_the_script_is_shellcheck_clean():
     subprocess.run(["shellcheck", "-x", "ops/rpi-base-image/01b-verify-image.sh"], cwd=REPO, check=True)

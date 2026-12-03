@@ -308,6 +308,25 @@ fn the_card_is_read_back_by_the_builders_own_script_and_a_changed_byte_is_named(
     assert!(code == 1 && out.contains("GB-413") && out.contains("root partition"), "{out}");
 }
 
+/// A flash asks for root once, for its write and its own read-back together:
+/// goatbuilder does not read the card before it (that read would ask for root)
+/// nor after it (again, and macOS has ejected the card). Here 01-flash.sh and
+/// 01b-verify-image.sh are stand-ins that record each run.
+#[test]
+fn a_flash_is_proven_by_its_own_read_back_and_the_card_is_not_read_around_it() {
+    let w = World::new();
+    let Some((card, img)) = card(&w) else { return };
+    let b = w.root.path().join("ops/rpi-base-image");
+    std::fs::write(b.join("01-flash.sh"), "echo \"flash $*\" >> \"$GB_CALLS\"\n").unwrap();
+    std::fs::write(b.join("01b-verify-image.sh"), "echo \"verify $*\" >> \"$GB_CALLS\"\n").unwrap();
+    let (d, i) = (card.to_str().unwrap(), img.to_str().unwrap());
+    let (code, out) = w.run(&["--step", "flash", "--device", d, "--image", i], &[]);
+    assert_eq!(code, 0, "{out}");
+    let r = row(&rows(&out), "step 01 flash").clone();
+    assert!(r.1 && r.2.starts_with("holds:") && r.2.contains("01-flash.sh read it back after writing it"), "{r:?}");
+    assert_eq!(w.calls(), format!("flash {d} {i}\n"), "01b-verify-image.sh is run by 01-flash.sh alone");
+}
+
 #[test]
 fn a_host_or_device_that_reads_as_an_option_is_refused() {
     let w = World::new();

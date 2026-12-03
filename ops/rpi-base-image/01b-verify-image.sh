@@ -14,9 +14,10 @@ set -euo pipefail
 #      every file 01-flash.sh copies is this checkout's, byte for byte, there
 #      is nothing else, and user-data names an SSH public key.
 #
-# It writes nothing. Reading a card needs root: it asks sudo for the reads
-# when you cannot read the disk yourself. A regular file (an image written
-# for a test) is read the same way.
+# It writes nothing. Reading a card needs root: when you cannot read the disk
+# yourself, it runs itself again as root, once, so sudo asks one time for every
+# read (01-flash.sh runs it as root already, so a flash asks nothing more). A
+# regular file (an image written for a test) is read the same way.
 #
 # Usage: ./01b-verify-image.sh <disk> /path/to/ubuntu-image.img.xz
 # Exit: 0 every check holds, 1 a check does not, 2 it could not run.
@@ -82,14 +83,14 @@ verify_image_main() {
     done
     case "$IMAGE" in *.xz) command -v xz >/dev/null 2>&1 || die "xz is needed" ;; esac
     command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "sha256sum or shasum is needed"
-    SUDO=""
     if [ ! -r "$DISK" ]; then
         [ "$(id -u)" -eq 0 ] && die "$DISK cannot be read"
-        SUDO=sudo
-        sudo -v || die "reading $DISK needs root, and sudo did not run"
+        info "Reading $DISK needs root: sudo asks once, for every read."
+        local rc=0
+        as_root env NO_COLOR="${NO_COLOR:-}" bash "$SCRIPT_DIR/01b-verify-image.sh" "$DISK" "$IMAGE" || rc=$?
+        exit "$rc"
     fi
-    # sudo resets the environment, so mtools' setting goes on its command line.
-    MT="$SUDO env MTOOLS_SKIP_CHECK=1"
+    MT="env MTOOLS_SKIP_CHECK=1"
 
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/verify-image.XXXXXX")"
     trap cleanup_work EXIT
@@ -100,7 +101,7 @@ verify_image_main() {
 
     # 1. The partition table.
     image_stream | head -c 512 > "$WORK/image.mbr"
-    $SUDO head -c 512 "$DISK" > "$WORK/disk.mbr" || die "$DISK cannot be read"
+    head -c 512 "$DISK" > "$WORK/disk.mbr" || die "$DISK cannot be read"
     if [ "$(bytes 446 66 < "$WORK/image.mbr" | sha256)" = "$(bytes 446 66 < "$WORK/disk.mbr" | sha256)" ]; then
         ok "partition table: the image's"
     else
@@ -116,7 +117,7 @@ verify_image_main() {
     # 2. The root partition, byte for byte.
     local want got
     want="$(image_stream | bytes $(( root_start * 512 )) $(( root_size * 512 )) | sha256)"
-    got="$({ $SUDO tail -c +"$(( root_start * 512 + 1 ))" "$DISK" || true; } | head -c $(( root_size * 512 )) | sha256)"
+    got="$({ tail -c +"$(( root_start * 512 + 1 ))" "$DISK" || true; } | head -c $(( root_size * 512 )) | sha256)"
     if [ "$want" = "$got" ]; then
         ok "root partition: the image's ($(( root_size / 2048 )) MiB, sha256 ${want:0:16}...)"
     else

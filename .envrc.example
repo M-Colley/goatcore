@@ -437,6 +437,9 @@ export SPIRE_DB_PASSWORD=""  # SECRET
 # ops/compose/mgmt-host/docker-compose.spire-agent.yml, ops/compose/mgmt-host/docker-compose.spire.yml
 export SPIRE_JOIN_TOKEN=""  # SECRET
 
+# ops/rpi-base-image/01-flash.sh
+export SUDO_ASKPASS=""  # SECRET
+
 # ops/scripts/test_offboard_driver.py
 export SYNTHETIC_TOKEN=""  # SECRET
 
@@ -632,6 +635,9 @@ export BLACKBOX_EXPORTER_MEMORY_RESERVATION=""
 
 # ops/compose/goat-obs/docker-compose.yml
 export BLACKBOX_EXTRA_PROBE_HOST=""
+
+# ops/rpi-base-image/01-flash.sh
+export BOOT_VOLUMES=""
 
 # ops/scripts/gated-service-preflight.sh
 export BRANCHES=""
