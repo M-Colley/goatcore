@@ -12,6 +12,12 @@
 //! there now. A table for a person; `-o json` or `-o yaml` is
 //! `goatbuilder.federate.status/v1`.
 //!
+//! On a two-driver peering (drivers: two), a run waiting on the edge driver
+//! shows the stop's hand-off object, as the stop printed it, and the next
+//! step names the edge driver's command, the import and `then`; each edge
+//! result imported is listed with its sha256 and whether the file still holds
+//! it (docs/design/federation-two-drivers.md, "Where it appears").
+//!
 //! A run with no end in the journal is `in progress` when the process id in
 //! its `.lock` file is alive, and `killed` when it is not. (A process id can
 //! be reused, so `in progress` can be wrong after a reboot; a lock is never
@@ -100,6 +106,20 @@ pub struct Acceptance {
     pub path: String,
 }
 
+/// An edge result imported on a two-driver peering: the phase, the file under
+/// `<work>`, the sha256 the journal bound it to, and when.
+#[derive(Serialize, Debug)]
+pub struct Imported {
+    pub phase: u32,
+    pub file: String,
+    pub sha256: String,
+    pub at: String,
+    pub run: String,
+    /// `as imported` when the file still holds that sha256, `changed: <sha256>`
+    /// when it holds another, `unreadable: <why>` when it cannot be read.
+    pub file_now: String,
+}
+
 #[derive(Serialize, Debug)]
 pub struct PeeringStatus {
     pub peering: String,
@@ -120,6 +140,13 @@ pub struct PeeringStatus {
     pub agreement_digest: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<Acceptance>,
+    /// The hand-off object the last run stopped with, while it waits on the
+    /// edge driver: none once its edge result is imported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<serde_json::Value>,
+    /// Each edge result imported, by phase.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub imported: Vec<Imported>,
     /// The command that carries this peering on.
     pub next: String,
 }
@@ -345,8 +372,28 @@ fn peering_at(
         .unwrap_or_default();
     let acceptance = acceptance(&f.evidence, &agreement, now);
     let again = again(with, work);
+    let imported = state.as_ref().map(|st| imports(st, work)).unwrap_or_default();
+    let stop = state.as_ref().and_then(handoff_stop);
+    let handoff = stop.as_ref().filter(|s| !s.imported).map(|s| s.object.clone());
+    let argv = |o: &serde_json::Value, k: &str| -> String {
+        let words: Vec<String> = o[k].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default();
+        super::handoff::shell_line(&words)
+    };
     let next = if journal.starts_with("unreadable") {
         format!("move {} aside (or use the goatbuilder that wrote it), or give each peering its own --work; then: {again}", State::path(work).display())
+    } else if let Some(s) = &stop {
+        if s.imported {
+            argv(&s.object, "then")
+        } else {
+            format!(
+                "on the edge driver, with its checkout at {}: {}; bring the file it writes ({}) here and import it: {}; then: {}",
+                s.object["commit"].as_str().unwrap_or("the commit the object names"),
+                argv(&s.object, "command"),
+                s.object["result"].as_str().unwrap_or("its result"),
+                argv(&s.object, "import"),
+                argv(&s.object, "then")
+            )
+        }
     } else {
         next_step(
             &again,
@@ -368,8 +415,60 @@ fn peering_at(
         owned,
         agreement_digest: agreement,
         acceptance,
+        handoff,
+        imported,
         next,
     }
+}
+
+/// The hand-off the peering waits on, and whether its edge result has been
+/// imported since: the phase stopped holding the object, when no phase has
+/// been recorded after it. (`import` is a run of its own and records no
+/// phase but 11, whose record then holds no object.)
+struct HandoffStop {
+    object: serde_json::Value,
+    imported: bool,
+}
+
+fn handoff_stop(st: &State) -> Option<HandoffStop> {
+    let (n, r) = st
+        .phases
+        .iter()
+        .filter(|(_, r)| r.outcome == Outcome::Stopped && r.handoff.is_some())
+        .max_by(|a, b| a.1.at.cmp(&b.1.at))?;
+    if st.phases.values().any(|o| o.at > r.at) {
+        return None;
+    }
+    let n = *n;
+    let object = r.handoff.clone()?;
+    let imported = st
+        .confirmations
+        .iter()
+        .any(|c| c.kind == "operator-step" && c.phase == n && c.values.contains_key("edge_result") && c.at >= r.at);
+    Some(HandoffStop { object, imported })
+}
+
+/// Each edge result the journal records as imported, with whether the file
+/// under `<work>` still holds the sha256 it was bound to.
+fn imports(st: &State, work: &Path) -> Vec<Imported> {
+    let mut out: Vec<Imported> = st
+        .confirmations
+        .iter()
+        .filter(|c| c.kind == "operator-step")
+        .filter_map(|c| {
+            let file = c.values.get("edge_result")?;
+            let file_now = match std::fs::read(work.join(file)) {
+                Ok(b) => {
+                    let now = format!("sha256:{:x}", Sha256::digest(&b));
+                    if now == c.bound_to { "as imported".to_string() } else { format!("changed: {now}") }
+                }
+                Err(e) => format!("unreadable: {e}"),
+            };
+            Some(Imported { phase: c.phase, file: file.clone(), sha256: c.bound_to.clone(), at: c.at.clone(), run: c.run.clone(), file_now })
+        })
+        .collect();
+    out.sort_by_key(|i| i.phase);
+    out
 }
 
 /// The command that runs this peering again, aimed at the same folder.
@@ -641,6 +740,18 @@ pub fn table(doc: &StatusDoc) -> String {
                     "produced against another agreement; run acceptance again",
                 ));
             }
+        }
+        if let Some(h) = &p.handoff {
+            let command: Vec<String> = h["command"].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default();
+            out.push_str(&line("Waiting", &format!("phase {} on the edge driver: {}", h["phase"], super::handoff::shell_line(&command))));
+        }
+        if !p.imported.is_empty() {
+            let parts: Vec<String> = p
+                .imported
+                .iter()
+                .map(|i| format!("phase {} {} {} ({})", i.phase, i.file, short(&i.sha256), i.file_now))
+                .collect();
+            out.push_str(&line("Imported", &parts.join("; ")));
         }
         out.push_str(&line("Next", &p.next));
     }
@@ -1022,6 +1133,20 @@ mod tests {
             "read-only"
         );
         assert!(!d.path().join(".lock").exists(), "creates nothing");
+    }
+
+    /// The table names a waiting hand-off's edge command and each imported
+    /// edge result, so a person sees both without -o json.
+    #[test]
+    fn the_table_shows_a_waiting_hand_off_and_each_import() {
+        let d = tempfile::tempdir().unwrap();
+        let f = folders(d.path());
+        let mut p = peering_at("xab", "zagros", "site", &f, at("2026-11-16T00:00:00Z"));
+        p.handoff = Some(serde_json::json!({"phase": 12, "command": ["goatbuilder", "federate", "xab", "--side", "edge", "--from", "12", "--to", "12"]}));
+        p.imported = vec![Imported { phase: 11, file: "handoff/11/edge.json".into(), sha256: format!("sha256:{}", "ab".repeat(32)), at: "2026-11-16T00:00:00Z".into(), run: "r1".into(), file_now: "as imported".into() }];
+        let t = table(&StatusDoc { schema: SCHEMA, peerings: vec![p] });
+        assert!(t.contains("Waiting") && t.contains("phase 12 on the edge driver: goatbuilder federate xab --side edge --from 12 --to 12"), "{t}");
+        assert!(t.contains("Imported") && t.contains("phase 11 handoff/11/edge.json sha256:abababababab"), "{t}");
     }
 
     #[test]

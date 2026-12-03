@@ -3627,3 +3627,63 @@ fn phase_13s_from_13_does_not_use_a_result_whose_edge_hosts_differ() {
         assert!(all.contains(n), "the reason does not name {n}: {all}");
     }
 }
+
+/// The peering's one entry in `status -o json`.
+fn status_of(w: &World) -> serde_json::Value {
+    let (out, v) = w.run(&["status", "hello-ally"]);
+    assert!(out.status.success(), "status: {}", says(&out));
+    let p = &v["peerings"][0];
+    assert_eq!(p["peering"], "hello-ally", "{v}");
+    p.clone()
+}
+
+/// While a run waits on the edge driver, `status` shows the stop's own
+/// object and names the edge driver's command, the import and `then`, never
+/// an operator step. Once the result is imported it shows the import (phase,
+/// file, sha256, and whether the file still holds that sha256), the object
+/// is gone, and the next step is the object's `then`; after the core half
+/// passes, the import is still shown. A file changed since its import is
+/// shown as changed.
+#[test]
+fn status_shows_the_waiting_hand_off_then_the_imported_result() {
+    let w = world();
+    let h = at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    let p = status_of(&w);
+    assert_eq!(p["handoff"], h, "status shows the stop's object: {p}");
+    let next = p["next"].as_str().unwrap();
+    assert!(next.contains("--side edge --from 13 --to 13") && next.contains("import hello-ally 13") && next.contains("goatbuilder federate hello-ally --from 13"), "{next}");
+    assert!(!next.contains("operator step"), "{next}");
+    assert!(p["imported"].as_array().is_none_or(|a| a.is_empty()), "{p}");
+
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/13/edge.json");
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+
+    let p = status_of(&w);
+    assert!(p["handoff"].is_null(), "an imported hand-off is not waiting: {p}");
+    let imported = p["imported"].as_array().expect("imported").clone();
+    assert_eq!(imported.len(), 1, "{p}");
+    assert_eq!(imported[0]["phase"], 13, "{p}");
+    assert_eq!(imported[0]["file"], "handoff/13/edge.json", "{p}");
+    assert_eq!(imported[0]["sha256"], format!("sha256:{}", work_sha(&w, "handoff/13/edge.json")), "{p}");
+    assert_eq!(imported[0]["file_now"], "as imported", "{p}");
+    let next = p["next"].as_str().unwrap();
+    assert!(next.contains("goatbuilder federate hello-ally --from 13") && !next.contains("--side edge"), "{next}");
+
+    let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    let p = status_of(&w);
+    assert!(p["handoff"].is_null(), "{p}");
+    assert_eq!(p["imported"][0]["phase"], 13, "{p}");
+
+    std::fs::write(w.work.join("handoff/13/edge.json"), "{}").unwrap();
+    let p = status_of(&w);
+    assert!(p["imported"][0]["file_now"].as_str().unwrap().starts_with("changed"), "{p}");
+}

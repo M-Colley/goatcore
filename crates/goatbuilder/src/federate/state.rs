@@ -159,6 +159,11 @@ pub struct PhaseRecord {
     /// the edge's result to.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub handoff_values: String,
+    /// A two-driver stop's hand-off object, for `status` to show while the
+    /// run waits on the edge driver (docs/design/federation-two-drivers.md,
+    /// "Where it appears"). The next outcome recorded for the phase drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<serde_json::Value>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -469,6 +474,7 @@ impl State {
                 handoff_commit: String::new(),
                 handoff_carried: String::new(),
                 handoff_values: String::new(),
+                handoff: None,
                 extra: Extra::new(),
             },
         );

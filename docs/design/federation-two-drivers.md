@@ -199,8 +199,8 @@ checks and ends with the way back, and phase 2's makes the federation interface 
 not there with GB-277, reading and recording nothing. `then` is an ordinary run, which stops at the same hand-off
 again while nothing is imported (test
 `every_command_a_hand_off_names_parses_and_refuses_as_not_built`). Built for phase 1: the edge run with its
-way-back object, `import`, and `then` running the core half against the imported result. Not
-built: the object in `status`, and the edge run, `import` and core half of every later phase. Phase 3's two halves, which the phase 3 object wraps, are on main at
+way-back object, `import`, and `then` running the core half against the imported result. The
+object in `status` is built ("Where it appears"). Phase 3's two halves, which the phase 3 object wraps, are on main at
 the `init` level ([federation-router-discovery.md](federation-router-discovery.md), "Phase 3 in
 two halves"); the one command does not run them yet.
 
@@ -210,9 +210,19 @@ two halves"); the one command does not run them yet.
   report with one added member, `handoff`. The stop exits 0, as a by-hand stop
   does today (GB-192).
 - **While the run waits.** `goatbuilder federate status <partner> -o json`
-  shows the same object for that peering until the next run of the command on
-  that machine. The run writes it to the journal as the phase's last record,
-  and `status` reads it from there.
+  shows the same object for that peering, as `handoff`, and its `next` names
+  the edge driver's command, the import and `then`. The run writes the object
+  to the journal on the phase it stopped at (`handoff` in that phase's record),
+  and `status` reads it from there. Once the edge result is imported, `status`
+  shows no object and `next` is the object's `then`; the next outcome recorded
+  for the phase drops the object. `status` also lists each edge result imported
+  (`imported`: the phase, the file under `<work>`, the sha256 the journal bound
+  it to, when, and whether the file still holds that sha256), and its table
+  prints both (`Waiting:`, `Imported:`). Built (`federate/status.rs`,
+  `handoff_stop` and `imports`; tests
+  `status_shows_the_waiting_hand_off_then_the_imported_result` in
+  `crates/goatbuilder/tests/federate_two_drivers.rs` and
+  `the_table_shows_a_waiting_hand_off_and_each_import`).
 - **At the end of an edge run.** The edge driver's `--side edge` run prints
   the object for the way back (`run_on: "controller"`), with the result it
   wrote and its confirm code.
@@ -735,7 +745,7 @@ one is not designed.
   `a_phase_14_edge_file_for_other_ids_is_not_imported` and
   `a_phase_14_half_that_fails_or_fires_nothing_hands_off_nothing` in
   `crates/goatbuilder/tests/federate_two_drivers.rs`).
-- `status` showing imported edge results.
+- `status` showing imported edge results: built ("Where it appears").
 
 ## The scenario that proves it
 

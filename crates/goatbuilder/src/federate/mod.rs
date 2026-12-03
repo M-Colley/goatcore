@@ -1335,7 +1335,6 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     }
                     let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref(), &carry, &scope);
                     checks.extend(stop.rows);
-                    handed = Some(stop.object);
                     if let Some(r) = run.as_mut() {
                         r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
                         if matches!(ph.n, 11 | 13) {
@@ -1345,7 +1344,9 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         if let Some(d) = &values {
                             r.bind_values(ph.n, d);
                         }
+                        r.hand_off(ph.n, &stop.object);
                     }
+                    handed = Some(stop.object);
                     stopped = true;
                 }
                 Err(refusal) => {
@@ -1567,12 +1568,13 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     }
                     let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref(), &carry, &scope);
                     checks.extend(stop.rows);
-                    handed = Some(stop.object);
                     if let Some(r) = run.as_mut() {
                         r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
                         let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
                         r.bind_handoff(ph.n, &commit, &handoff::carried_digest(&pairs));
+                        r.hand_off(ph.n, &stop.object);
                     }
+                    handed = Some(stop.object);
                     stopped = true;
                 }
                 Err(refusal) => {

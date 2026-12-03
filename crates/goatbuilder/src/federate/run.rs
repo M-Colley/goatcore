@@ -583,6 +583,15 @@ impl Run {
         self.save();
     }
 
+    /// Keep a two-driver stop's hand-off object on the phase it stopped at,
+    /// for `status` to show while the run waits.
+    pub(super) fn hand_off(&mut self, n: u32, object: &serde_json::Value) {
+        if let Some(r) = self.state.phases.get_mut(&n) {
+            r.handoff = Some(object.clone());
+            self.save();
+        }
+    }
+
     pub(super) fn end(&mut self, p: &Phase, outcome: Outcome, detail: &str) {
         let inputs = Self::inputs(&self.paths, p);
         let outputs = Self::outputs(&self.paths, p.n);
