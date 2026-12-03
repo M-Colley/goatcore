@@ -38,6 +38,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       rpi: ${{ steps.classify.outputs.rpi }}
+      go: ${{ steps.classify.outputs.go }}
     steps:
       # A pull_request checkout is the test merge commit; its first parent is
       # the base, so depth 2 is enough to diff the pull request's own changes.
@@ -50,13 +51,20 @@ jobs:
         run: |
           code=false
           rpi=false
+          go=false
+          # The go job's inputs: every Go module, plus the paths outside them
+          # that Go code reads (ops/ci/go-job-inputs.txt, kept complete by
+          # ops/ci/check-go-job-inputs.py).
+          go_inputs="$(git ls-files '*go.mod' | sed -n 's|/go.mod$||p') $(grep -v '^#' ops/ci/go-job-inputs.txt)"
           if [ "$EVENT" != pull_request ]; then
             code=true
             rpi=true
+            go=true
           elif ! files=$(git diff --name-only HEAD^1 HEAD); then
             echo "cannot diff against the base: running everything"
             code=true
             rpi=true
+            go=true
           else
             while IFS= read -r f; do
               [ -z "$f" ] && continue
@@ -72,12 +80,17 @@ jobs:
               case "$f" in
                 ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
               esac
+              for d in $go_inputs; do
+                case "$f" in "$d"|"$d"/*) go=true ;; esac
+              done
             done <<< "$files"
           fi
           echo "code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "rpi=$rpi"
           echo "rpi=$rpi" >> "$GITHUB_OUTPUT"
+          echo "go=$go"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -110,7 +123,8 @@ jobs:
 
   go:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # Runs when the pull request touches Go: a module or a path its code reads.
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -678,6 +692,10 @@ jobs:
         run: bash ops/ci/check-no-default-allow.sh --self-test
       - name: check-machine-names --self-test
         run: python3 ops/ci/check-machine-names.py --self-test
+      - name: check-go-job-inputs --self-test
+        run: python3 ops/ci/check-go-job-inputs.py --self-test
+      - name: every path Go code reads is an input of the go job
+        run: python3 ops/ci/check-go-job-inputs.py
       - name: check-table-header-alignment finds a misaligned header (tests)
         run: python3 ops/ci/test_check_table_header_alignment.py
       - name: tree guards (each runs; every failure is named)

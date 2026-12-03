@@ -1,0 +1,16 @@
+# Paths outside the Go modules that the `go` job in ci.yml reads. On a pull
+# request the job runs when a change touches a Go module (any directory with a
+# go.mod) or one of these paths; on main and in the merge queue it always runs.
+# ops/ci/check-go-job-inputs.py fails when Go code reads a path outside the
+# modules that this list does not cover, so the list cannot fall behind.
+.github/actions
+.github/workflows/ci.yml
+docs/operations/zenoh-trial-onboarding.md
+docs/operators
+ops/ansible/roles/goat-zenoh/tests/slot-fragment/golden.json5
+ops/federation/vectors
+ops/identity
+ops/lifecycle
+ops/operators
+ops/permissions
+ops/scripts/ory-group-mirror.sh

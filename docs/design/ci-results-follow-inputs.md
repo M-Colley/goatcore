@@ -144,6 +144,23 @@ earlier on another branch.
 | 2 | One build job produces the two binaries and the host image as artifacts. Each scenario is a job that takes them |
 | 3 | The key (`ops/ci/federation-e2e-key.sh <tree> <stage>`) is the content of whole directories: the Rust workspace, the harness, the federation tree, every Ansible role and playbook, the scripts and the error catalog, plus every path in the workflow's `paths:` list, the workflow, the pinned toolchain and the host image's base digest. The `paths:` list alone is narrower than what the job reads: it names two of goatbuilder's source paths and four roles, while the binaries are built from the whole workspace and a peering play calls other roles, such as `rollback-ledger`. **Built:** the key, checked by cases 3 and 4. **Not built:** the record and its lookup, which wait for the store decision below. A pass is recorded per scenario |
 
+## Second instance: the `go` job in `ci.yml`
+
+Status: built. On a pull request, the `go` job runs only when the change
+touches a Go module (a directory with a `go.mod`) or a path in
+`ops/ci/go-job-inputs.txt`: files outside the modules that Go code reads, such
+as the permission matrix and the federation test vectors. On `main` and in the
+merge queue it always runs, so a wrong skip is caught before the change merges.
+
+`ops/ci/check-go-job-inputs.py` keeps the list complete. It resolves every
+relative path in Go code (`"../"` strings and `filepath.Join("..", ...)`) and
+fails when one names a file outside the modules that the list does not cover.
+It runs in `ops-ci-guards`. Replayed over the last 60 merged pull requests,
+the job would have run on 6 and been skipped on 54.
+
+`go-vuln` is not gated: a new advisory can affect code that did not change, so
+it runs on every pull request until it has a schedule of its own.
+
 ## Not decided here
 
 - Where the records are kept. The store must be readable from every branch,
