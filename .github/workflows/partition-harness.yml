@@ -121,7 +121,6 @@ jobs:
           context: ops/postgres/spock
           load: true
           tags: postgres-spock:harness
-          cache-from: type=gha,scope=postgres-spock
       # Gate row I6: every scenario that passes across a cut for a NetBird,
       # Kratos or Hydra path runs again inside a replication delay
       # (island-mode-write-inventory.md §11).
