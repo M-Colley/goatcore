@@ -97,15 +97,18 @@ spock_mesh_databases:
 # The lowest version a database's own schema (its schema_migrations table)
 # must be at, here and at every peer, before this role wires the database
 # into replication (tasks/schema-floor.yml). A database not named here has
-# no floor, and none is named yet. A store gets its floor in the change that
-# adds the first migration an older copy could not apply alongside it: for
-# the portal registry, the revocation ledger that parks a kind it does not
-# know, so that an older registry never refuses a revocation that reaches it
-# (design island-mode-multi-writer.md section 9.1, P3).
+# no floor. A store gets its floor in the change that adds the first
+# migration an older copy could not apply alongside it.
 #
-#   spock_mesh_schema_floor:
-#     portal_registry: <that migration's version>
-spock_mesh_schema_floor: {}
+# portal_registry, version 10 (design island-mode-multi-writer.md sections
+# 5.1 and 5.2): version 5 empties the key columns of every org row, a write
+# that would erase a version 4 site's keys if it reached one, and versions 6
+# to 10 make the hub and a slot's owner site the only writers of their rows,
+# which a site below them would still write. The floor names a migration in
+# ops/goat-zenoh-portal/internal/registry/migrations/
+# (tests/schema-floor/run.sh).
+spock_mesh_schema_floor:
+  portal_registry: 10
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
