@@ -731,6 +731,25 @@ mod tests {
         assert!(!f.detail().contains(&f.fix), "{}", f.detail());
     }
 
+    /// join-node phase 3 on a joining site whose secrets store is 1Password and
+    /// whose vault is not set: newsite-secrets.sh refuses before minting the
+    /// site's own values. That refusal is a known error with its fix, not
+    /// "No known error in its output".
+    #[test]
+    fn join_node_s_unset_vault_is_a_known_error_naming_the_variable() {
+        let out = "newsite-secrets: set GOAT_SECRET_VAULT or pass --vault; no vault is assumed\n\
+                   join-site-secrets: newsite-secrets.sh did not mint the site's own values\n";
+        let f = failed_phase("join-node", "3", out, None).unwrap();
+        let code = f.code.clone().unwrap_or_else(|| panic!("no code: {f:?}"));
+        let e = goat_errors::explain(&code).unwrap();
+        assert!(
+            e.fixes.iter().any(|x| x.contains("GOAT_SECRET_VAULT")),
+            "{code}: {:?}",
+            e.fixes
+        );
+        assert!(!f.detail().contains("No known error"), "{}", f.detail());
+    }
+
     /// Output that names no known error gets the phase catalog's own guidance,
     /// never a lexical guess.
     #[test]

@@ -6123,6 +6123,20 @@ entries:
     matches:
       - "is still encrypted — run: git-crypt unlock"
 
+  - code: X-SECRETS-006
+    tool: newsite-secrets.sh
+    title: "no 1Password vault is named for a site's new secrets"
+    what: "newsite-secrets.sh mints a site's own values and, under the 1password store, writes them to one item in a 1Password vault. It never picks a vault itself: GOAT_SECRET_VAULT, or --vault when it is run by hand, names it. Neither was set, so nothing was minted or written. join-node's phase 3 runs it for a joining site's own values (through join-site-secrets.py), so the phase stops there too, saying newsite-secrets.sh did not mint the site's own values."
+    causes:
+      - "GOAT_SECRET_VAULT is not set in the environment join-node or newsite-secrets.sh runs in"
+    fixes:
+      - "set GOAT_SECRET_VAULT to the vault the goatnet's op:// references use, then run again (join-node: resume with --from 3)"
+      - "or, running it by hand: ops/scripts/newsite-secrets.sh <site> --vault <vault>"
+    read: docs/design/join-node-site-secrets.md
+    exit: 1
+    matches:
+      - "set GOAT_SECRET_VAULT or pass --vault"
+
   - code: X-ACCEPT-001
     tool: acceptance.sh
     title: "acceptance could not run a required check, so the peering is not accepted"
