@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The error catalog is complete, cited codes exist, and the generated reference is current.
 
-ops/errors/catalog.yaml is the one home for every error goat and goatbuilder print and every
-tool error they carry (ADR 1199, docs/design/error-interpretation.md). This gate holds it to its
-contract:
+ops/errors/catalog.yaml, with one file per code under ops/errors/catalog.d/, is the one home for
+every error goat and goatbuilder print and every tool error they carry (ADR 1199 as amended by
+ADR 1281, docs/design/error-interpretation.md). This gate holds it to its contract:
+
+  * every file under ops/errors/catalog.d/ holds one entry and is named for its code
 
   * every entry has code, tool, title, what, at least one cause and one fix, and a read pointer
     that exists in the tree; codes are unique and shaped E_*, GB-NNN or X-<TOOL>-NNN
@@ -24,6 +26,9 @@ Exit 0 ok; 1 with every defect printed; 2 when an input cannot be read.
 usage: check-error-catalog.py [--repo DIR] [--write] [--table] [--self-test]
 """
 import argparse, os, re, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "errors"))
+import catalog_files  # noqa: E402  (ops/errors/catalog_files.py: the catalog's files read as one)
 
 try:
     import yaml
@@ -58,10 +63,8 @@ DOC_ROW = re.compile(r"^\|\s*`(E_[A-Z_]+)`\s*\|[^|]*\|\s*(\d+)\s*\|")
 PREFIX_TITLE = {"E_": "goat", "GB-": "goatbuilder", "X-": "tools goat and goatbuilder call"}
 
 
-def load(repo):
-    with open(os.path.join(repo, CATALOG)) as f:
-        data = yaml.safe_load(f)
-    return data
+def load(repo, problems=None):
+    return catalog_files.load(repo, problems)
 
 
 def check_entries(repo, data, problems):
@@ -298,6 +301,24 @@ def self_test():
         with open(os.path.join(t, CATALOG), "w") as f:
             yaml.safe_dump(bad, f)
         assert run(t, write=False) == 1, "an entry with no cause and a bad pattern must fail"
+        # One file per code under catalog.d joins the catalog.
+        with open(os.path.join(t, CATALOG), "w") as f:
+            yaml.safe_dump(good, f)
+        os.makedirs(os.path.join(t, catalog_files.CATALOG_D))
+        one = {"code": "GB-003", "tool": "goatbuilder", "title": "t3", "what": "w", "causes": ["c"], "fixes": ["f"], "read": "docs/design/x.md", "exit": 2}
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-003.yaml"), "w") as f:
+            yaml.safe_dump(one, f)
+        write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\ncoded("GB-003", y)\n')
+        assert run(t, write=True) == 0, "a code in its own file is in the catalog"
+        assert os.path.exists(os.path.join(t, page_path("GB-003"))), "a per-code file gets its page"
+        assert run(t, write=False) == 0
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-004.yaml"), "w") as f:
+            yaml.safe_dump(one, f)
+        assert run(t, write=False) == 1, "a file named for another code must fail"
+        os.remove(os.path.join(t, catalog_files.CATALOG_D, "GB-004.yaml"))
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-001.yaml"), "w") as f:
+            yaml.safe_dump({**one, "code": "GB-001"}, f)
+        assert run(t, write=False) == 1, "a code in catalog.yaml and in its own file must fail"
     print("check-error-catalog: self-test ok")
     return 0
 
@@ -305,7 +326,7 @@ def self_test():
 def run(repo, write):
     problems = []
     try:
-        data = load(repo)
+        data = load(repo, problems)
     except Exception as e:  # noqa: BLE001
         print(f"check-error-catalog: cannot read {CATALOG}: {e}", file=sys.stderr)
         return 2

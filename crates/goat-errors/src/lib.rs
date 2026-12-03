@@ -1,7 +1,8 @@
 //! goat-errors — the one error catalog goat and goatbuilder share.
 //!
 //! Design of record: docs/design/error-interpretation.md (ADR 1199). The
-//! catalog is ops/errors/catalog.yaml, compiled in at build time so a lookup
+//! catalog is ops/errors/catalog.yaml plus one file per code under
+//! ops/errors/catalog.d/ (ADR 1281), compiled in at build time so a lookup
 //! works offline. Two entry points:
 //!
 //! * [`explain`] — one code → its entry.
@@ -25,6 +26,9 @@ use std::sync::OnceLock;
 
 /// The catalog source, embedded at build time. Re-bake by rebuilding.
 pub const CATALOG_YAML: &str = include_str!("../../../ops/errors/catalog.yaml");
+
+// CATALOG_D: the per-code files of ops/errors/catalog.d/, embedded by build.rs.
+include!(concat!(env!("OUT_DIR"), "/catalog_d.rs"));
 
 /// Where `--report` writes, under the operator's home.
 pub const REPORT_DIR: &str = ".goat/error-reports";
@@ -100,7 +104,20 @@ pub struct Catalog {
 impl Catalog {
     /// Parse a catalog from YAML; every `matches:` pattern must compile.
     pub fn parse(yaml: &str) -> Result<Catalog, String> {
-        let file: CatalogFile = serde_yaml::from_str(yaml).map_err(|e| format!("catalog: {e}"))?;
+        Catalog::parse_files(yaml, &[])
+    }
+
+    /// Parse catalog.yaml's text plus the per-code files, each `(file name,
+    /// YAML of one entry)`; a file is named for its entry's code.
+    pub fn parse_files(yaml: &str, entry_files: &[(&str, &str)]) -> Result<Catalog, String> {
+        let mut file: CatalogFile = serde_yaml::from_str(yaml).map_err(|e| format!("catalog: {e}"))?;
+        for (name, text) in entry_files {
+            let e: Entry = serde_yaml::from_str(text).map_err(|err| format!("catalog: {name}: {err}"))?;
+            if name.strip_suffix(".yaml") != Some(e.code.as_str()) {
+                return Err(format!("catalog: {name} holds {}; a file is named for its code", e.code));
+            }
+            file.entries.push(e);
+        }
         if file.schema != "goat-errors/v1" {
             return Err(format!("catalog: schema {} is not goat-errors/v1", file.schema));
         }
@@ -141,7 +158,7 @@ impl Catalog {
 /// build defect the CI gate refuses; here it is a panic with the reason.
 pub fn catalog() -> &'static Catalog {
     static CAT: OnceLock<Catalog> = OnceLock::new();
-    CAT.get_or_init(|| Catalog::parse(CATALOG_YAML).expect("the embedded error catalog must parse"))
+    CAT.get_or_init(|| Catalog::parse_files(CATALOG_YAML, CATALOG_D).expect("the embedded error catalog must parse"))
 }
 
 /// `profile-missing` → `E_PROFILE_MISSING`; `gb-7` → `GB-007`; `x-ssh-1` → `X-SSH-001`.
@@ -597,6 +614,35 @@ mod tests {
         assert!(c.entries.len() > 50, "{} entries", c.entries.len());
         for e in &c.entries {
             assert!(!e.title.is_empty() && !e.what.is_empty() && !e.fixes.is_empty() && !e.causes.is_empty(), "{} incomplete", e.code);
+        }
+    }
+
+    /// A per-code file of ops/errors/catalog.d/ joins catalog.yaml's entries;
+    /// a file named for another code, or a code both carry, is refused. (Codes
+    /// are built with format! so the catalog gate does not read them as cited.)
+    #[test]
+    fn per_code_files_join_the_catalog() {
+        let base = "schema: goat-errors/v1\nentries:\n  - {code: E_BASE_ONE, tool: goat, title: t, what: w, causes: [c], fixes: [f], read: r}\n";
+        let code = format!("GB-{}", 901);
+        let name = format!("{code}.yaml");
+        let one = format!("code: {code}\ntool: goatbuilder\ntitle: t\nwhat: w\ncauses: [c]\nfixes: [f]\nread: r\nmatches: [\"{code}: \"]\n");
+        let c = Catalog::parse_files(base, &[(name.as_str(), one.as_str())]).unwrap();
+        assert_eq!(c.codes(), vec!["E_BASE_ONE", code.as_str()]);
+        assert_eq!(c.get(&code).unwrap().title, "t");
+        let other = format!("GB-{}.yaml", 902);
+        let e = Catalog::parse_files(base, &[(other.as_str(), one.as_str())]).err().unwrap();
+        assert!(e.contains("named for its code"), "{e}");
+        let twice = one.replace(&code, "E_BASE_ONE");
+        let e = Catalog::parse_files(base, &[("E_BASE_ONE.yaml", twice.as_str())]).err().unwrap();
+        assert!(e.contains("appears twice"), "{e}");
+    }
+
+    #[test]
+    fn embedded_catalog_carries_every_per_code_file() {
+        let c = catalog();
+        for (name, _) in CATALOG_D {
+            let code = name.strip_suffix(".yaml").unwrap();
+            assert!(c.get(code).is_some(), "{name} is not in the embedded catalog");
         }
     }
 

@@ -6,7 +6,8 @@ logs, run records and pasted output that outlive the release. `goat explain` and
 `goatbuilder explain` must keep answering for it with the meaning it had, so a later build
 may never drop the code or give it another meaning.
 
-This gate compares ops/errors/catalog.yaml at the last release of each binary that prints
+This gate compares the catalog (ops/errors/catalog.yaml and the per-code files under
+ops/errors/catalog.d/, ADR 1281) at the last release of each binary that prints
 these codes (the newest `goatbuilder/v<x.y.z>` and `goat-cli-v<x.y.z>` tags reachable from
 HEAD, read with `git show`, never the network) with the catalog in the tree. It fails when a
 code of such a release:
@@ -26,6 +27,9 @@ usage: check-error-codes-kept.py [--repo DIR] [--base REF] [--self-test]
 """
 import argparse, os, re, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "errors"))
+import catalog_files  # noqa: E402  (ops/errors/catalog_files.py: the catalog's files read as one)
+
 try:
     import yaml
 except ImportError:
@@ -40,7 +44,11 @@ RELEASE_PREFIXES = ("goatbuilder/v", "goat-cli-v")
 
 def entries(text, where):
     """The catalog's entries by code, from its YAML text."""
-    data = yaml.safe_load(text) or {}
+    return entries_of(yaml.safe_load(text) or {}, where)
+
+
+def entries_of(data, where):
+    """The catalog's entries by code, from the loaded catalog."""
     out = {}
     for e in data.get("entries") or []:
         if isinstance(e, dict) and e.get("code"):
@@ -84,17 +92,24 @@ def last_releases(repo):
     return [t for t in (last_release(repo, p) for p in RELEASE_PREFIXES) if t]
 
 
-def at(repo, ref):
-    r = subprocess.run(["git", "-C", repo, "show", f"{ref}:{CATALOG}"], capture_output=True, text=True)
+def show(repo, ref, path):
+    r = subprocess.run(["git", "-C", repo, "show", f"{ref}:{path}"], capture_output=True, text=True)
     if r.returncode != 0:
-        raise ValueError(f"{ref}:{CATALOG} cannot be read: {r.stderr.strip()}")
+        raise ValueError(f"{ref}:{path} cannot be read: {r.stderr.strip()}")
     return r.stdout
 
 
+def at(repo, ref):
+    """The catalog at `ref`: catalog.yaml and, where the release has them, its per-code files."""
+    r = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", ref, f"{catalog_files.CATALOG_D}/"],
+                       capture_output=True, text=True)
+    files = sorted(n for n in r.stdout.split() if n.endswith(".yaml")) if r.returncode == 0 else []
+    return catalog_files.merge(show(repo, ref, CATALOG), [(n, show(repo, ref, n)) for n in files])
+
+
 def check(repo, base):
-    released = entries(at(repo, base), f"{base}:{CATALOG}")
-    with open(os.path.join(repo, CATALOG)) as f:
-        now = entries(f.read(), CATALOG)
+    released = entries_of(at(repo, base), f"{base}:{CATALOG}")
+    now = entries_of(catalog_files.load(repo), CATALOG)
     return problems(released, now, base)
 
 
@@ -155,6 +170,21 @@ def self_test():
         got = check(d, "goatbuilder/v0.0.1")
         if not any("GB-002" in p for p in got):
             failed.append(f"a tree that drops GB-002 against its tag: {got}")
+        # A code released in its own file under catalog.d is held the same way.
+        os.makedirs(os.path.join(d, catalog_files.CATALOG_D))
+        with open(os.path.join(d, CATALOG), "w") as f:
+            f.write(dump(released))
+        with open(os.path.join(d, catalog_files.CATALOG_D, "GB-003.yaml"), "w") as f:
+            f.write(yaml.safe_dump(entry("GB-003", "a refusal in its own file")))
+        git("add", "-A")
+        git("commit", "-q", "-m", "release 2")
+        git("tag", "goatbuilder/v0.0.3")
+        if check(d, "goatbuilder/v0.0.3"):
+            failed.append(f"a tree that keeps every code, one in its own file: {check(d, 'goatbuilder/v0.0.3')}")
+        os.remove(os.path.join(d, catalog_files.CATALOG_D, "GB-003.yaml"))
+        got = check(d, "goatbuilder/v0.0.3")
+        if not any("GB-003" in p for p in got):
+            failed.append(f"a tree that drops GB-003, released in its own file: {got}")
     if failed:
         print("check-error-codes-kept: SELF-TEST FAILED")
         for f in failed:

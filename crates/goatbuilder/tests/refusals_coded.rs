@@ -329,10 +329,6 @@ fn every_refusal_case_names_its_catalog_code() {
 #[test]
 fn the_lists_name_cases_and_catalog_codes() {
     let names: Vec<String> = cases().into_iter().map(|(n, _)| n).collect();
-    let catalog = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/errors/catalog.yaml"),
-    )
-    .unwrap();
     for (v, _) in VERDICTS.iter().chain(pending()) {
         assert!(
             names.iter().any(|n| n == v),
@@ -344,12 +340,11 @@ fn the_lists_name_cases_and_catalog_codes() {
             names.iter().any(|n| n == c),
             "{c} is not a case in tests/cmd"
         );
-        let entry = catalog
-            .split("\n  - code: ")
-            .find(|e| e.starts_with(&format!("{code}\n")))
-            .unwrap_or_else(|| panic!("{code} ({c}) is not in ops/errors/catalog.yaml"));
+        // The embedded catalog: ops/errors/catalog.yaml and catalog.d/ (ADR 1281).
+        let entry = goat_errors::explain(code)
+            .unwrap_or_else(|| panic!("{code} ({c}) is not in the error catalog"));
         assert!(
-            entry.contains("\n    fixes:\n      - "),
+            !entry.fixes.is_empty(),
             "{code} ({c}) has no fix in the catalog"
         );
     }

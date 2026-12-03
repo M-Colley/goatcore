@@ -67,6 +67,9 @@ on:
       # The promise to the last release (ops/goatbuilder/compat/ is under ops/goatbuilder/**).
       - 'ops/ci/check-goatbuilder-compat.sh'
       - 'ops/errors/catalog.yaml'
+      # The catalog's per-code files and their loader (ADR 1281).
+      - 'ops/errors/catalog.d/**'
+      - 'ops/errors/catalog_files.py'
       - 'docs/reference/goatbuilder/**'
       # The phase catalog the C11 conformance test reads (tests/legibility.rs).
       - 'ops/phases/catalog.yaml'
