@@ -421,6 +421,111 @@ fn a_network_jump_node_is_finished_at_its_declared_address() {
     assert!(rc == 0 && out.contains("--inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host bg-1) && [ -n"), "{rc} {out}");
 }
 
+/// A first-bite node joins its account's FIRST-BITE group alone (ADR 1284),
+/// where before it was refused at phase 10 (GB-430). The class is never
+/// delegable and is the first-bite type's own: an overlay's type may not
+/// declare it, and the first-bite type may declare no other. It is held to the
+/// checks SIMPLE-BOUNDARY and TAP are: the site's taxonomy has the class, and a
+/// one-way rule lets PLATFORM-ADMIN reach it on SSH; otherwise the run is
+/// refused at its first phase, before the node changes, and nothing is minted.
+#[test]
+fn a_first_bite_node_joins_first_bite_alone() {
+    let t = checkout();
+    let taxonomy = |extra: &str| write(t.path(), "ops/ansible/netbird_acl_taxonomy.yml", &format!("netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n{extra}"));
+    let rule = |r: &str| write(t.path(), "ops/ansible/netbird_acl_matrix.yml", &format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {r}\n"));
+    let first = |out: &str| out.split("=== Phase ").nth(1).unwrap_or("").to_string();
+    let minted = |out: &str| out.split("=== Phase 10").nth(1).unwrap_or("").contains("mesh_enroll_group_names");
+    let ssh = "{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FIRST-BITE], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}";
+
+    // A site whose taxonomy has no FIRST-BITE class.
+    taxonomy("");
+    rule(ssh);
+    let (_, out) = run(t.path(), &join("first-bite", "fb-1", &["--dry-run"]));
+    let f = first(&out);
+    assert!(f.starts_with("1 [GATE]") && f.contains("GB-431") && f.contains("the taxonomy of zagros has no FIRST-BITE group"), "{out}");
+    assert!(!out.contains("GB-430") && !minted(&out), "{out}");
+
+    // The class, with only a rule from it to PLATFORM-ADMIN: not the admin reaching the node.
+    taxonomy("    - suffix: FIRST-BITE\n");
+    rule("{name: out, sources: [FIRST-BITE], destinations: [PLATFORM-ADMIN], protocol: all, action: accept, bidirectional: false}");
+    let (_, out) = run(t.path(), &join("first-bite", "fb-1", &["--dry-run"]));
+    let f = first(&out);
+    assert!(f.starts_with("1 [GATE]") && f.contains("GB-431") && f.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching FIRST-BITE") && !minted(&out), "{out}");
+
+    // A one-way SSH rule: phase 10 mints FIRST-BITE alone, never the founder peer's groups, never P2P.
+    rule(ssh);
+    let (rc, out) = run(t.path(), &join("first-bite", "fb-1", &["--dry-run"]));
+    assert!(rc == 0 && !out.contains("GB-430") && !out.contains("GB-431"), "{rc} {out}");
+    let p10 = out.split("=== Phase 10").nth(1).unwrap_or("");
+    // The plan is JSON, so the key's quotes are escaped in it.
+    assert!(p10.contains(r#"-e '{\"mesh_enroll_group_names\":[\"ZAGROS-FIRST-BITE\"]}'"#), "{out}");
+    assert!(!out.contains("mesh_enroll_groups_from_peer") && !out.contains("P2P"), "{out}");
+
+    // An overlay's type never declares it: FIRST-BITE is a reserved tier (ADR 1275 2e).
+    with_acme(t.path());
+    write(
+        t.path(),
+        "ops/goatbuilder/overlay/targets/acme.yaml",
+        "schema: goatbuilder-target/v1\ntype: acme\nfamilies: [rack]\nmesh_groups: [FIRST-BITE]\nphases:\n  - label: the acme appliance at {site}\n    plays:\n      - {play: acme-deploy.yml, args: \"-e target={group}\", from: overlay}\n",
+    );
+    let (_, out) = run(t.path(), &join("acme", "acme-1", &["--dry-run"]));
+    assert!(out.contains("GB-431") && out.contains("FIRST-BITE is one of goatcore") && out.contains("reserved tiers (INFRA, BREAKGLASS, NETWORK-JUMP, FUSION, SIMPLE-BOUNDARY, TAP, FIRST-BITE, PEERING-EDGE)") && !minted(&out), "{out}");
+
+    // The first-bite type declares FIRST-BITE and nothing else: not the substrate tier.
+    let own = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets/first-bite.yaml")).unwrap();
+    assert!(own.contains("\nmesh_groups: [FIRST-BITE]\n"), "{own}");
+    write(t.path(), "ops/goatbuilder/targets/first-bite.yaml", &own.replace("mesh_groups: [FIRST-BITE]", "mesh_groups: [INFRA]"));
+    let (_, out) = run(t.path(), &join("first-bite", "fb-1", &["--dry-run"]));
+    assert!(out.contains("GB-431") && out.contains("INFRA is not a group a first-bite type may declare") && !minted(&out), "{out}");
+}
+
+/// FIRST-BITE is the first-bite type's alone (ADR 1284 decision 3): another of
+/// goatcore's own types that declares it is refused before the node changes
+/// (GB-431), and nothing is minted, even where the site has the class and a
+/// rule letting PLATFORM-ADMIN reach it.
+#[test]
+fn no_other_goatcore_type_declares_first_bite() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (class, node, from) in [("network-tap", "tap-1", "[TAP]"), ("obs", "obs-1", "[INFRA]")] {
+        let t = checkout();
+        write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_obs_hosts]\nobs-1\n[zagros_tap_hosts]\ntap-1\n");
+        write(t.path(), "ops/ansible/netbird_acl_taxonomy.yml", "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n    - suffix: FIRST-BITE\n");
+        write(t.path(), "ops/ansible/netbird_acl_matrix.yml", "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: ssh, sources: [PLATFORM-ADMIN], destinations: [FIRST-BITE], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}\n");
+        // Each type's own inputs, so the run reaches the group check.
+        write(t.path(), "ops/ansible/host_vars/tap-1.yml", "tap:\n  mode: inline\n  ports: [eth1, eth2]\n  management: eth0\n");
+        write(t.path(), "ops/ansible/utility-host-bootstrap.yml", "---\n");
+        write(t.path(), "ops/ansible/group_vars/zagros_obs_hosts/vars.yml", "obs_scrape_targets:\n  - {name: core-a-node, addr: \"192.0.2.10:9100\", job: node_exporter}\n");
+        let rel = format!("ops/goatbuilder/targets/{class}.yaml");
+        let own = std::fs::read_to_string(root.join(&rel)).unwrap();
+        let line = format!("\nmesh_groups: {from}\n");
+        assert!(own.contains(&line), "{class}: {own}");
+        write(t.path(), &rel, &own.replace(&line, "\nmesh_groups: [FIRST-BITE]\n"));
+        let (_, out) = run(t.path(), &join(class, node, &["--dry-run"]));
+        assert!(out.contains("GB-431") && out.contains(&format!("FIRST-BITE is not a group a {class} type may declare")), "{class}: {out}");
+        assert!(!out.split("=== Phase 10").nth(1).unwrap_or("").contains("mesh_enroll_group_names"), "{class}: nothing minted: {out}");
+    }
+}
+
+/// The public `zagros` taxonomy lists FIRST-BITE, and its rule intents give it
+/// no rule (ADR 1284 decision 4): the class's reach is each deployment's own
+/// intents, so a site that has not written them refuses the join (GB-431).
+#[test]
+fn the_public_zagros_taxonomy_lists_first_bite_with_no_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |f: &str, key: &str| -> serde_yaml::Value {
+        let d: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("ops/ansible").join(f)).unwrap()).unwrap();
+        d[key]["zagros"].clone()
+    };
+    let groups = read("netbird_acl_taxonomy.yml", "netbird_acl_taxonomy")["groups"].as_sequence().cloned().unwrap_or_default();
+    assert_eq!(groups.iter().filter(|g| g["suffix"].as_str() == Some("FIRST-BITE")).count(), 1, "zagros lists FIRST-BITE once");
+    let rules = read("netbird_acl_matrix.yml", "netbird_acl_matrix")["rules"].as_sequence().cloned().unwrap_or_default();
+    assert!(!rules.is_empty(), "the zagros matrix has its substrate rules");
+    for r in &rules {
+        let named = ["sources", "destinations"].iter().flat_map(|k| r[*k].as_sequence().cloned().unwrap_or_default()).any(|g| g.as_str().map(|s| s == "FIRST-BITE" || s.ends_with(":FIRST-BITE")).unwrap_or(false));
+        assert!(!named, "a zagros rule names FIRST-BITE: {r:?}");
+    }
+}
+
 /// Without a usable declared address, a run that reaches phase 11 is refused
 /// at its first phase, before the node changes (GB-432); each case its own.
 #[test]

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-03). Decided by the program coordinator under the maintainer delegation of 29 Nov 2026, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns first-bite to being refused at join-node's first phase (GB-430). Not built: the type's `mesh_groups`, the taxonomy's class and `join-node`'s checks for it |
+| Status | Accepted (2026-12-03). Decided by the program coordinator under the maintainer delegation of 29 Nov 2026, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns first-bite to being refused at join-node's first phase (GB-430). Built in `ops/goatbuilder/targets/first-bite.yaml`, `crates/goatbuilder/src/joinnode.rs` and `ops/ansible/netbird_acl_taxonomy.yml`; not measured |
 | Date | 2026-12-03 |
 | Repo scope | goat core (`ops/goatbuilder/targets/first-bite.yaml`, `crates/goatbuilder/src/joinnode.rs`, `ops/ansible/netbird_acl_taxonomy.yml`); each deployment's rule intents hold the class's rules |
 | Supersedes | — |

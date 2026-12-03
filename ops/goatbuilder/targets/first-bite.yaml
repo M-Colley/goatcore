@@ -19,6 +19,11 @@ families: [small-computer, host-class]
 # doctor --target first-bite --live reads each machine: its release in place, its
 # settings against the declared interface and dictionary, and its service.
 checks: [first-bite]
+# Its NetBird group (ADR 1284): FIRST-BITE, never delegable, with KID's reach:
+# it publishes to the core router's fabric port and reaches INFRA on the
+# management plane, and PLATFORM-ADMIN alone reaches it, on tcp 22. The site's
+# rule intents carry those rules.
+mesh_groups: [FIRST-BITE]
 phases:
   - label: "first-bite (its archive at the pinned, attested release, installed by its own install.sh)"
     component: first-bite

@@ -341,6 +341,14 @@ netbird_acl_taxonomy:
         \ it is NOT delegable: only the operator enrols a machine that sees a whole link (join-node). The\
         \ rules are each deployment's own intents; none is declared here, so a site without them refuses\
         \ the join (GB-431)."
+    - suffix: FIRST-BITE
+      description: "Node-class (ADR 1284): a first-bite machine, which decodes messages captured on\
+        \ a local interface against a declared dictionary and publishes them onto the fabric. KID's\
+        \ reach: it initiates only to the core router's fabric port and to INFRA on the management\
+        \ plane (the mesh nameserver included); PLATFORM-ADMIN alone reaches it, on tcp 22. No lateral\
+        \ reach, NEVER P2P. Unlike EDGE-SERVER it is NOT delegable: only the operator enrols a machine\
+        \ that reads a whole link (join-node). The rules are each deployment's own intents; none is\
+        \ declared here, so a site without them refuses the join (GB-431)."
     - suffix: PEERING-EDGE
       description: "Node-class (ADR 1219): a federation edge router, a peer of its own goatnet's mesh,\
         \ held alone. It initiates only toward FABRIC-CORE on tcp 7447 and INFRA on udp 5353 (the mesh\
