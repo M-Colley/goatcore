@@ -290,15 +290,14 @@ fn phase_2_stops_with_the_contracts_hand_off_object() {
     );
 }
 
-/// From phase 12 on, the hand-off is not built (phases 12 and 13 carry
-/// files, phase 14 binds by id), so a two-driver run there is refused before
-/// acting, and no object is printed. Phase 11's hand-off is built (below).
+/// At phases 12 and 13 the hand-off is not built (they carry files), so a
+/// two-driver run there is refused before acting, and no object is printed.
+/// Phase 11's and phase 14's hand-offs are built (below).
 #[test]
-fn a_two_driver_run_at_12_or_later_is_refused_with_no_object() {
+fn a_two_driver_run_at_12_or_13_is_refused_with_no_object() {
     for (from, acted) in [
         ("12", "play peering-zenoh-edge.yml"),
         ("13", "play peering-spire.yml"),
-        ("14", "acceptance"),
     ] {
         let w = world();
         two_drivers(&w);
@@ -2486,4 +2485,242 @@ fn an_imported_phase_11_of_a_plain_run_writes_no_baseline() {
     let (out, _) = w.run(&["import", "hello-ally", "11", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
     assert!(out.status.success(), "{}", says(&out));
     assert!(!w.work.join("plan/deployed.json").exists());
+}
+
+/// Phase 14's stand-ins: acceptance.sh fires and writes ids.json beside the
+/// agreement when FED_ACCEPTANCE_TRACE=deferred (exit `deferred_rc`, 3 as
+/// the real one with rows pending), decides from FED_EDGE_TRACE_FILE (exit
+/// 0), and logs which; edge-trace.sh writes `edge_body` to its --out. The
+/// real edge_trace_filter.py checks an imported file against ids.json.
+const IDS_14: &str = r#"{"schema":"goatbuilder.acceptance-ids/v1","ids":["acc-20261115T120000Z-4242-0a0b0c0d"],"window":{"start":"2026-11-15T12:00:00Z","end":"2026-11-15T12:02:00Z"}}"#;
+
+fn edge_trace_14(ids: &str) -> String {
+    let lines = vec![format!("2026-11-15T12:00:30Z INFO probe {ids}")];
+    serde_json::json!({
+        "schema": "goatbuilder.phase14-edge/v1",
+        "ids": [ids],
+        "window": {"start": "2026-11-15T12:00:00Z", "end": "2026-11-15T12:02:00Z"},
+        "lines": lines,
+    })
+    .to_string()
+}
+
+fn acceptance_split(w: &World, deferred_rc: u8, edge_body: &str) {
+    let r = w.root.path();
+    federate_world::write(&r.join("ids14.json"), IDS_14);
+    federate_world::write(&r.join("edge14.json"), edge_body);
+    let l = w.log.display();
+    federate_world::exe(
+        &w.repo.join("ops/federation/standup/acceptance.sh"),
+        &format!(
+            "#!/bin/sh\nif [ -n \"$FED_ACCEPTANCE_TRACE\" ]; then echo \"acceptance deferred\" >> '{l}'; d=$(dirname \"$1\")/acceptance; mkdir -p \"$d\"; [ -e '{r}/no-ids' ] || cp '{ids}' \"$d/ids.json\"; exit {deferred_rc}; fi\nif [ -n \"$FED_EDGE_TRACE_FILE\" ]; then echo \"acceptance file $FED_EDGE_TRACE_FILE\" >> '{l}'; exit 0; fi\necho acceptance >> '{l}'\n",
+            r = r.display(),
+            ids = r.join("ids14.json").display(),
+        ),
+    );
+    federate_world::exe(
+        &w.repo.join("ops/federation/standup/edge-trace.sh"),
+        &format!(
+            "#!/bin/sh\necho \"edge-trace $*\" >> '{l}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\nmkdir -p \"$(dirname \"$out\")\"; cp '{body}' \"$out\"\n",
+            body = r.join("edge14.json").display(),
+        ),
+    );
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/federation/standup/edge_trace_filter.py");
+    std::fs::copy(real, w.repo.join("ops/federation/standup/edge_trace_filter.py")).unwrap();
+}
+
+const RUN_14: &str = "acc-20261115T120000Z-4242-0a0b0c0d";
+
+/// A two-driver world at phase 14's stop. Returns the stop's object.
+fn at_phase_14(w: &World) -> serde_json::Value {
+    acceptance_split(w, 3, &edge_trace_14(RUN_14));
+    two_drivers(w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+    assert!(out.status.success(), "{}", says(&out));
+    v["handoff"].clone()
+}
+
+/// Phase 14 is the one hand-off after the controller acts: its half fires
+/// every probe first (FED_ACCEPTANCE_TRACE=deferred), then the run stops
+/// with the edge's object, carrying the ids it fired by sha256, and `then`
+/// at 14 again. The edge's log was not read here.
+#[test]
+fn phase_14_fires_first_then_hands_the_edge_the_ids_it_fired() {
+    let w = world();
+    let h = at_phase_14(&w);
+    assert_eq!(h["phase"], 14, "{h}");
+    assert_eq!(h["run_on"], "edge");
+    assert_eq!(h["result"], "handoff/14/edge.json");
+    assert_eq!(h["then"], strings(&["goatbuilder", "federate", "hello-ally", "--from", "14", "--edge-group", "hello-ally_edge"]));
+    let carry = h["carry"].as_array().unwrap();
+    assert_eq!(carry.len(), 1, "{h}");
+    assert_eq!(carry[0]["file"], "acceptance/ids.json");
+    assert_eq!(carry[0]["in"], "work");
+    let ids = std::fs::read(w.work.join("acceptance/ids.json")).unwrap();
+    assert_eq!(format!("sha256:{}", carry[0]["sha256"].as_str().unwrap()), sha256_hex(&ids));
+    let log = w.log();
+    assert_eq!(log.lines().filter(|l| l.starts_with("acceptance")).collect::<Vec<_>>(), ["acceptance deferred"], "{log}");
+    assert!(!log.contains("edge-trace"), "the controller read the edge: {log}");
+    let st = w.state();
+    assert_eq!(st["phases"]["14"]["outcome"], "stopped", "{st}");
+    assert!(st["phases"]["14"]["detail"].as_str().unwrap().starts_with("GB-265"), "{st}");
+}
+
+/// The edge driver reads the edge's lines for those ids (edge-trace.sh) and
+/// prints the way back; the controller imports them, checked against the
+/// ids it fired, and `--from 14` decides from them, firing nothing.
+#[test]
+fn the_edge_driver_returns_phase_14s_lines_and_the_controller_decides_from_them() {
+    let w = world();
+    let h = at_phase_14(&w);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    w.clear_log();
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/14/edge.json");
+    let log = w.log();
+    let runs: Vec<&str> = log.lines().collect();
+    assert_eq!(runs.len(), 1, "the edge driver ran edge-trace alone: {log}");
+    assert!(runs[0].starts_with("edge-trace "), "{log}");
+    for want in [
+        "--peering hello-ally".to_string(),
+        "--edge-group hello-ally_edge".to_string(),
+        format!("--ids-file {}", edge_work.join("acceptance/ids.json").display()),
+        format!("--out {}", written.display()),
+    ] {
+        assert!(runs[0].contains(&want), "{want}: {log}");
+    }
+    let back = &v["handoff"];
+    assert_eq!(back["run_on"], "controller", "{}", says(&out));
+    assert_eq!(back["phase"], 14);
+    let bytes = std::fs::read(&written).unwrap();
+    let code = confirm_code(&bytes);
+    assert_eq!(back["confirm_code"], code.as_str());
+
+    let carried = w.root.path().join("carried-14.json");
+    std::fs::copy(&written, &carried).unwrap();
+    let a = argv_of(&h, "import", carried.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, v) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    assert_eq!(v["exit"], 0, "{}", says(&out));
+    assert!(rows(&v, "next").iter().any(|d| d.contains("--from 14")), "{}", says(&out));
+
+    w.clear_log();
+    let a = argv_of(&h, "then", "", "");
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).chain(["--as", "xaa", "--to", "14"]).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "{}", says(&out));
+    let log = w.log();
+    assert_eq!(
+        log.lines().filter(|l| l.starts_with("acceptance")).collect::<Vec<_>>(),
+        [format!("acceptance file {}", w.work.join("handoff/14/edge.json").display())],
+        "{log}"
+    );
+    let st = w.state();
+    assert_eq!(st["phases"]["14"]["outcome"], "passed", "{st}");
+}
+
+/// An edge file that does not answer the ids the controller fired, another
+/// window, or holds a line the filter would not keep is not imported (GB-277),
+/// and nothing is placed.
+#[test]
+fn a_phase_14_edge_file_for_other_ids_is_not_imported() {
+    for body in [
+        edge_trace_14("acc-20261101T000000Z-1-deadbeef"),
+        edge_trace_14(RUN_14).replace("12:02:00Z", "12:03:00Z"),
+        edge_trace_14(RUN_14).replace("INFO probe acc", "INFO probe xcc"),
+        "{}".to_string(),
+    ] {
+        let w = world();
+        let h = at_phase_14(&w);
+        let carried = w.root.path().join("carried-14.json");
+        federate_world::write(&carried, &body);
+        let code = confirm_code(body.as_bytes());
+        let a = argv_of(&h, "import", carried.to_str().unwrap(), &code);
+        let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+        let (out, _) = w.run(&rest);
+        let all = says(&out);
+        assert!(!out.status.success(), "{body}: {all}");
+        assert!(all.contains("GB-277"), "{body}: {all}");
+        assert!(!w.work.join("handoff/14/edge.json").exists(), "{body}: placed");
+        assert_eq!(w.state()["phases"]["14"]["outcome"], "stopped", "{body}");
+    }
+}
+
+/// A deferred half that fails (exit 1), or that leaves no ids file, is phase
+/// 14 failed: no object, nothing handed to the edge.
+#[test]
+fn a_phase_14_half_that_fails_or_fires_nothing_hands_off_nothing() {
+    for (rc, no_ids) in [(1u8, false), (3, true)] {
+        let w = world();
+        acceptance_split(&w, rc, &edge_trace_14(RUN_14));
+        if no_ids {
+            federate_world::write(&w.root.path().join("no-ids"), "");
+        }
+        two_drivers(&w);
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+        let all = says(&out);
+        assert!(!out.status.success(), "rc {rc}: {all}");
+        assert!(v["handoff"].is_null(), "rc {rc}: {all}");
+        assert_eq!(w.state()["phases"]["14"]["outcome"], "failed", "rc {rc}");
+    }
+}
+
+/// An ids file an earlier run left is removed before phase 14 fires: a half
+/// that writes none this time hands off nothing, and never carries the old.
+#[test]
+fn an_ids_file_an_earlier_run_left_is_never_carried() {
+    let w = world();
+    acceptance_split(&w, 3, &edge_trace_14(RUN_14));
+    federate_world::write(&w.root.path().join("no-ids"), "");
+    federate_world::write(&w.work.join("acceptance/ids.json"), IDS_14);
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(v["handoff"].is_null(), "an earlier run's ids were carried: {all}");
+    assert!(all.contains("GB-344"), "{all}");
+    assert!(!w.work.join("acceptance/ids.json").exists(), "the earlier run's ids file is still there");
+    assert_eq!(w.state()["phases"]["14"]["outcome"], "failed");
+}
+
+/// The edge driver's phase 14 reads the ids file from its `<work>` alone,
+/// so it needs that file named with --expect and checked there: without
+/// --expect, or with the file only in the checkout, it is refused (GB-278)
+/// and the edge's log is not read.
+#[test]
+fn the_edge_drivers_phase_14_reads_only_the_ids_file_it_was_handed() {
+    let w = world();
+    // A copy in the checkout, committed with it, does not stand in for <work>'s.
+    federate_world::write(&w.repo.join("acceptance/ids.json"), IDS_14);
+    let h = at_phase_14(&w);
+    let edge_work = w.root.path().join("edge-work");
+    let a = argv_of(&h, "command", "", "");
+    let mut bare: Vec<&str> = Vec::new();
+    let mut i = 2;
+    while i < a.len() {
+        if a[i] == "--expect" {
+            i += 2;
+            continue;
+        }
+        bare.push(&a[i]);
+        i += 1;
+    }
+    bare.extend(["--work", edge_work.to_str().unwrap()]);
+    for (why, rest) in [("no --expect", bare.clone()), ("not under <work>", {
+        let mut r: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+        r.extend(["--work", edge_work.to_str().unwrap()]);
+        r
+    })] {
+        w.clear_log();
+        let (out, v) = w.run(&rest);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-278"), "{why}: {all}");
+        assert!(v["handoff"].is_null(), "{why}: {all}");
+        assert!(!w.log().contains("edge-trace"), "{why}: the edge's log was read: {}", w.log());
+        assert!(!edge_work.join("handoff/14/edge.json").exists(), "{why}: a result was written");
+    }
 }

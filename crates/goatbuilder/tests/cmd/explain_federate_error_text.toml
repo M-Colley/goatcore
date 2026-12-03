@@ -24,10 +24,10 @@ federate refused
     exit: 2
   [nearest: 2 shared words, score 1.00]
   GB-267 — this part of a two-driver peering is not built yet
-    what: A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3 and 11, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3 or 11; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3 or 11; a two-driver run that would reach a phase after 11 that needs the edge (12, 13 or 14), whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off.
-    why:  goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3 or 11
-          goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3 or 11
-          a two-driver run that would reach phase 12, 13 or 14 before any earlier hand-off, such as --from 12
+    what: A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11 or 14; a two-driver run that would reach phase 12 or 13, whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off.
+    why:  goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11 or 14
+          goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11 or 14
+          a two-driver run that would reach phase 12 or 13 before any earlier hand-off, such as --from 12
           a two-driver phase 11 whose agreement selects ipsec-fips
           goatbuilder federate rotate <partner> <key> on a two-driver peering
           a two-driver run from phase 3 with FED_MEASURE=here

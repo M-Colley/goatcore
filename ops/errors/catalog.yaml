@@ -833,11 +833,11 @@ entries:
   - code: GB-267
     tool: goatbuilder
     title: this part of a two-driver peering is not built yet
-    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3 and 11, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3 or 11; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3 or 11; a two-driver run that would reach a phase after 11 that needs the edge (12, 13 or 14), whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
+    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11 or 14; a two-driver run that would reach phase 12 or 13, whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
     causes:
-      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3 or 11"
-      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3 or 11"
-      - "a two-driver run that would reach phase 12, 13 or 14 before any earlier hand-off, such as --from 12"
+      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11 or 14"
+      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11 or 14"
+      - "a two-driver run that would reach phase 12 or 13 before any earlier hand-off, such as --from 12"
       - "a two-driver phase 11 whose agreement selects ipsec-fips"
       - "goatbuilder federate rotate <partner> <key> on a two-driver peering"
       - "a two-driver run from phase 3 with FED_MEASURE=here"
@@ -5233,13 +5233,15 @@ entries:
   - code: GB-344
     tool: goatbuilder
     title: a two-driver hand-off has nothing to carry
-    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 carries to the edge driver every file the transport play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), the agreement (<work>/agreement.json), and the partner's package. One of them is missing or cannot be read here, so no hand-off was given and nothing of phase 11 ran."
+    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 carries to the edge driver every file the transport play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), the agreement (<work>/agreement.json), and the partner's package. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11 ran, or phase 14's half fired and wrote no ids file."
     causes:
       - "phase 9 (apply) has not run in this working directory, or its output folder was removed"
       - "the partner's package (FED_COUNTERPARTY, else <work>/theirs.canonical.json) or the agreement was removed"
+      - "phase 14's half (acceptance.sh with FED_ACCEPTANCE_TRACE=deferred) stopped before it wrote <work>/acceptance/ids.json"
     fixes:
       - "goatbuilder federate <peering> --from 9   (apply renders the edge group's files again), then run the same command again"
       - "put the partner's package or the agreement back where the refusal names it, then run the same command again"
+      - "for phase 14: read its output above for why acceptance stopped, fix that, then goatbuilder federate <peering> --from 14"
     read: docs/design/federation-two-drivers.md
     matches:
       - "^GB-344: "
