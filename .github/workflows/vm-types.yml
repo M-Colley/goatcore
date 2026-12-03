@@ -5,6 +5,9 @@ name: vm-types
 # J1; docs/design/goatbuilder-build-targets.md section 3.6). Reads nothing but
 # this checkout and the public image and package mirrors; no secret, no host.
 # Every job prints whether its runner has /dev/kvm before anything uses it.
+# fed-peering (gate J8) builds two federation-boundary machines and runs a
+# peering's acceptance over them (ops/e2e/vm/fed-peering.sh); the router image it
+# runs is public, pulled by the digest ops/federation-e2e/live.sh pins.
 #
 # Rollback: rm this file.
 on:
@@ -29,6 +32,8 @@ on:
       - 'crates/goatbuilder/src/source.rs'
       - 'crates/goatbuilder/src/services.rs'
       - 'crates/goatbuilder/src/tap_machine.rs'
+      - 'ops/federation-e2e/live.sh'
+      - 'ops/federation-e2e/live-host.sh'
       - '.github/workflows/vm-types.yml'
   schedule:
     - cron: '43 2 * * *'
@@ -94,6 +99,79 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vm-types-${{ matrix.type }}-amd64
+          path: ${{ runner.temp }}/vm-record
+          if-no-files-found: warn
+
+  fed-peering:
+    # Two federation-boundary machines at once, each from the cloud image through
+    # join-node, joined by a wire that is the only path between them; live.sh
+    # scenario 1 then federates them with `goatbuilder federate`, to phase 14's
+    # strict acceptance from both sides.
+    name: fed-peering (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/apt-failover
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: KVM on this runner, as it is
+        run: ls -l /dev/kvm || echo "no /dev/kvm on this runner"
+      - name: QEMU and the controller's tools
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client
+          python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema jmespath 'ansible-core>=2.16,<2.21'
+          ops/ci/ansible-collections.sh install
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+      # The pinned digest names a multi-platform index. Docker's classic image
+      # store keeps only this platform's image, so `docker save` would export an
+      # image whose id is not the digest; the containerd image store keeps the
+      # index, as the machines' docker does.
+      - name: Docker keeps images by content (the containerd image store)
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo python3 -c 'import json, os; p = "/etc/docker/daemon.json"; d = json.load(open(p)) if os.path.exists(p) else {}; d.setdefault("features", {})["containerd-snapshotter"] = True; json.dump(d, open(p, "w"), indent=1)'
+          sudo systemctl restart docker
+          store="$(docker info -f '{{.DriverStatus}}')"; echo "$store"
+          case "$store" in *io.containerd.snapshotter*) ;; *) echo "::error::docker still keeps images in the classic store"; exit 1 ;; esac
+      - name: The router image, by the digest live.sh pins
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          image="$(sed -n 's/^ZENOH_IMAGE="\(.*@sha256:[0-9a-f]\{64\}\)"$/\1/p' ops/federation-e2e/live.sh)"
+          [ -n "$image" ] || { echo "::error::ops/federation-e2e/live.sh pins no zenoh image by digest"; exit 1; }
+          for n in 1 2 3; do timeout -k 10 300 docker pull -q "$image" && break; [ "$n" = 3 ] && exit 1; sleep $((n * 15)); done
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - name: Cache cargo registry + build target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: vm-types-fed-peering-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
+      # Release builds: a debug build reads its message catalogs from this
+      # checkout at run time, and both binaries also run on the machines.
+      - name: Build goat and goatbuilder
+        working-directory: crates
+        run: cargo build --release --locked -p goat-cli -p goatbuilder
+      - name: Two machines and the peering over them
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ops/e2e/vm/fed-peering.sh --goat crates/target/release/goat --goatbuilder crates/target/release/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
+      - name: Upload the run record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-types-fed-peering-amd64
           path: ${{ runner.temp }}/vm-record
           if-no-files-found: warn
 

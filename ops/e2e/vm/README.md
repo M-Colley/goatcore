@@ -132,16 +132,18 @@ wire between them is the only path from one to the other: 192.0.2.11 and
 `ops/federation-e2e/live.sh` scenario 1 against them, to phase 14's strict
 acceptance from both sides.
 
-- **The router image.** It is private, and this run holds no token. The image
-  is saved from this machine's docker, which must already hold it at live.sh's
-  pinned digest, and loaded into each machine's docker. The loaded id must be
-  that digest. The run then uses `live.sh --images-present`.
+- **The router image.** It is public, and this run holds no token. The image
+  is pulled by live.sh's pinned digest into this machine's docker, saved from
+  there, and loaded into each machine's docker. The loaded id must be that
+  digest. The run then uses `live.sh --images-present`.
 - **The binaries** are shipped to the machines, so they must run on Ubuntu
-  24.04: the `federation-live-binaries` artifact of a `federation-e2e` run.
+  24.04: built on an Ubuntu 24.04 runner, or the `federation-live-binaries`
+  artifact of a `federation-e2e` run.
 - **Not like a real goatnet.** live.sh puts each sovereign's core router and
   SPIRE server on its edge machine. Neither machine is enrolled in a mesh.
-- **Where it runs.** It runs locally only. A CI job would need a read secret
-  for the private image.
+- **Where it runs.** In CI, the `fed-peering (amd64)` job of `vm-types.yml`:
+  it builds goat and goatbuilder on the runner, pulls the image anonymously and
+  runs scenario 1. It also runs locally.
 - **`--machines-only`** stops before live.sh: the two machines and the wire,
   which need no image.
 
