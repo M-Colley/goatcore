@@ -18,6 +18,7 @@ class BuildFailures(unittest.TestCase):
                 fixture = Path(directory)
                 docker = fixture / "docker"
                 docker.write_text('''#!/bin/sh
+if [ "$1" = pull ]; then exit 1; fi
 if [ "$1" = build ]; then
   printf '%s\\n' "$@" > "$FIXTURE_ARGS"
   cat > "$FIXTURE_DOCKERFILE"
@@ -32,7 +33,8 @@ exit 0
                 ansible.chmod(0o755)
                 env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                            FIXTURE_ARGS=str(fixture / "args"),
-                           FIXTURE_DOCKERFILE=str(fixture / "Dockerfile"))
+                           FIXTURE_DOCKERFILE=str(fixture / "Dockerfile"),
+                           PEERING_FIXTURES_PULL_WAIT="0")
                 result = subprocess.run(["bash", str(ROOT / "ops/ci" / name)],
                                         env=env, capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0)

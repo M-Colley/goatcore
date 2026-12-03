@@ -128,7 +128,21 @@ The runner image's own extra sources (for example packages.microsoft.com) are no
 
 `ci.yml` `python-and-ansible` installs `linux-modules-extra-$(uname -r)` for the runner's running Azure kernel, for its scsi_debug flash test. A cache built on one day holds only that day's kernel. On a newer runner kernel with the archive down, that install misses, and the test fails rather than skips. The cache must be refreshed when the runner kernel changes. The design of that test is the owner's decision, not part of the failover. `federation-e2e.yml` has the same limit for wireguard, and only on a kernel without its own module.
 
-The same holds for a base image. A floating `ubuntu:24.04` released after the cache was built carries newer libraries than the cache holds, and an install through the cache stops with unmet dependencies. Built: the peering-forwarder and peering-host-firewall fixtures (`ops/ci/test-peering-forwarder-role.sh`, `ops/ci/test-peering-forwarder-e2e.sh`, `ops/ci/test-host-firewall-role.sh`) build from the release the cache was built from, `ubuntu:noble-20261024.1`, by digest; `ops/ci/test_peering_fixture_base_pinned.py` holds them to one pinned base. A new cache moves that digest in the same change.
+The same holds for a base image. A floating `ubuntu:24.04` released after the cache was built carries newer libraries than the cache holds, and an install through the cache stops with unmet dependencies. Built: the peering-forwarder and peering-host-firewall fixtures (`ops/ci/peering-fixtures/*.Dockerfile`) build from the release the cache was built from, `ubuntu:noble-20261024.1`, by digest; `ops/ci/test_peering_fixture_base_pinned.py` holds them to one pinned base. A new cache moves that digest in the same change.
+
+## Peering fixture images
+
+The peering tests run their containers from images CI pulls by digest, so a test job runs no apt while the fixture has not changed. A slow or dead mirror, and a cache older than the base, then cost the job nothing.
+
+| Part | What it does | Status |
+|---|---|---|
+| `ops/ci/peering-fixtures/{forwarder-role,forwarder-e2e,host-firewall}.Dockerfile` | the images of `ops/ci/test-peering-forwarder-role.sh`, `test-peering-forwarder-e2e.sh` and `test-host-firewall-role.sh` | built |
+| `.github/workflows/peering-fixtures.yml` | job `build` builds each Dockerfile on every event, a pull request included, with no package write; job `publish`, only on main and never for a pull request, rebuilds and pushes `ghcr.io/usareur-af/peering-fixture-<name>:sha-<commit>` and prints the pin command. `ops/ci/test_peering_fixtures.py` fails if a job a pull request reaches holds `packages: write` | built |
+| `ops/ci/peering-fixtures.sh image <name> <tag>` | while the Dockerfile is as `ops/ci/peering-fixtures/pin.txt` records it, pulls the image by digest (logging in with `GHCR_TOKEN` when set), checks its revision label and tags it. No image recorded, the Dockerfile changed, or three failed pulls: builds the Dockerfile through `build_with_mirror_fallback`, as before. A wrong revision label fails | built |
+| `ops/ci/peering-fixtures/pin.txt` | the published image of each fixture, its commit and a hash of its Dockerfile; written by `peering-fixtures.sh pin <name> <image>@sha256:<digest>` | built; no image recorded until main publishes |
+| `ops/ci/test_peering_fixtures.py` | the script against a stand-in docker: pull while unchanged, build when changed, unpinned or unpullable, refuse a wrong label | built |
+
+`PF_E2E_IMAGE`, when set, builds the e2e fixture's Dockerfile from that base instead. Dependabot watches `ops/ci/peering-fixtures`; a base it moves past the cache builds only while Ubuntu's mirror answers, and publishing from main makes the test jobs independent of both again.
 
 ## Wired jobs
 

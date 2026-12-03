@@ -409,6 +409,8 @@ jobs:
         run: python3 ops/ci/test_peering_build_failures.py
       - name: the fixture images build from the ubuntu release the apt cache holds, by digest
         run: python3 ops/ci/test_peering_fixture_base_pinned.py
+      - name: the fixture images are pulled by digest while their Dockerfiles are unchanged
+        run: python3 ops/ci/test_peering_fixtures.py
       - name: the partner file's forwarder block is validated
         run: python3 -m pytest -q ops/ci/test_validate_partners_forwarder.py
       - name: the partner file's acceptance block is validated
@@ -419,6 +421,8 @@ jobs:
           python3 ops/ci/check-peering-forwarder-holds-nothing.py --self-test
       - name: a peering through a forwarder, edge behind NAT, in containers
         timeout-minutes: 10
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           sudo modprobe wireguard
           bash ops/ci/test-peering-forwarder-e2e.sh
@@ -427,6 +431,8 @@ jobs:
         run: bash ops/ci/test-peering-carrier-keys.sh
       - name: the forwarder play, run on a systemd host, converges and refuses
         timeout-minutes: 10
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: bash ops/ci/test-peering-forwarder-role.sh
       - name: the forwarder's carrier read-back lists only public keys, addresses and ports (stand-in wg)
         timeout-minutes: 5
@@ -465,6 +471,8 @@ jobs:
         run: bash ops/ansible/roles/goat-host-firewall/tests/netns-behavior.sh
       - name: the role over SSH converges, refuses, keeps a second peering and rolls back
         timeout-minutes: 12
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: bash ops/ci/test-host-firewall-role.sh
 
   bats-bash32:

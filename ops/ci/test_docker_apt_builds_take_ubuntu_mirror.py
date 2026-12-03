@@ -101,9 +101,6 @@ class DockerAptBuildsTakeTheMirror(unittest.TestCase):
                                   f"when the mirror stops answering; use {HELPER}")
                 self.assertTrue("ARG UBUNTU_MIRROR" in t,
                               f"{p}'s inline Dockerfile does not declare ARG UBUNTU_MIRROR")
-        # The two builds this exists for are among them.
-        for p in ("ops/ci/test-peering-forwarder-role.sh", "ops/ci/test-host-firewall-role.sh"):
-            self.assertIn(p, found)
 
     def test_ubuntu_dockerfiles_rewrite_their_sources_with_the_mirror(self):
         for p in ubuntu_dockerfiles():
@@ -126,6 +123,16 @@ class DockerAptBuildsTakeTheMirror(unittest.TestCase):
         t = text("ops/e2e/hermetic.sh")
         line = next(l for l in t.splitlines() if ("docker build" in l or HELPER in l) and "HOST_DOCKERFILE" in l)
         self.assertTrue(HELPER in line, f"ops/e2e/hermetic.sh builds the host image without {HELPER}")
+        # ops/ci/peering-fixtures.sh builds the peering fixtures' Dockerfiles, when it does
+        # not pull their published images.
+        for p in ("ops/ci/peering-fixtures/forwarder-role.Dockerfile",
+                  "ops/ci/peering-fixtures/forwarder-e2e.Dockerfile",
+                  "ops/ci/peering-fixtures/host-firewall.Dockerfile"):
+            self.assertIn(p, names)
+        t = text("ops/ci/peering-fixtures.sh")
+        self.assertIsNone(re.search(r"^\s*docker\s+build\b", t, re.M),
+                          f"ops/ci/peering-fixtures.sh runs a bare docker build; use {HELPER}")
+        self.assertIn(HELPER + " ", t)
 
     def test_the_action_exports_the_mirror_it_proved(self):
         t = text(".github/actions/apt-failover/action.yml")

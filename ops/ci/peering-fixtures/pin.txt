@@ -1,0 +1,15 @@
+# The published image of each peering fixture, by digest, with the commit it was
+# built from and a hash of its Dockerfile at that commit. ops/ci/peering-fixtures.sh
+# pulls it while the Dockerfile is unchanged, and builds the Dockerfile otherwise.
+# Written by `ops/ci/peering-fixtures.sh pin <name> <image>@sha256:<digest>`, which
+# .github/workflows/peering-fixtures.yml prints after it publishes from main.
+# Empty values: no image is recorded, and the fixture is built.
+forwarder-role.image=
+forwarder-role.revision=
+forwarder-role.inputs=
+forwarder-e2e.image=
+forwarder-e2e.revision=
+forwarder-e2e.inputs=
+host-firewall.image=
+host-firewall.revision=
+host-firewall.inputs=

@@ -33,9 +33,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/ops/ci/docker-build-mirror-fallback.sh"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
-# The base is the ubuntu:24.04 release the CI apt cache was built from, by digest: a newer base
-# needs packages the cache does not hold (docs/design/ci-apt-failover.md).
-IMAGE="${PF_E2E_IMAGE:-ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852}"
+# PF_E2E_IMAGE: build ops/ci/peering-fixtures/forwarder-e2e.Dockerfile from this base
+# instead of the published fixture image.
+IMAGE="${PF_E2E_IMAGE:-}"
 P="pf-e2e-$$"
 WORK="$(mktemp -d)"
 WAN=198.51.100
@@ -63,17 +63,12 @@ x() { local c="$1"; shift; docker exec "$P-$c" sh -c "$*"; }
 
 log "image"
 IMG="pf-e2e:$P"
-build_with_mirror_fallback --progress=plain -t "$IMG" - <<EOF || fail "building the test image"
-FROM $IMAGE
-ARG UBUNTU_MIRROR=
-# CI passes the runner's Ubuntu mirror (.github/actions/apt-failover); unset, the image's sources stay.
-RUN if [ -n "\$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#\$UBUNTU_MIRROR/#" /etc/apt/sources.list.d/ubuntu.sources; fi
-# Retry transient mirror failures, but never build from a partial index refresh.
-RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' > /etc/apt/apt.conf.d/80-ci-network
-RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      wireguard-tools nftables iproute2 iputils-ping && rm -rf /var/lib/apt/lists/*
-EOF
+if [ -n "$IMAGE" ]; then
+  sed "s|^FROM .*|FROM $IMAGE|" "$ROOT/ops/ci/peering-fixtures/forwarder-e2e.Dockerfile" \
+    | build_with_mirror_fallback --progress=plain -t "$IMG" - || fail "building the test image"
+else
+  "$ROOT/ops/ci/peering-fixtures.sh" image forwarder-e2e "$IMG" || fail "getting the test image"
+fi
 
 log "networks and containers"
 docker network create --subnet "$WAN.0/24" "$P-wan" >/dev/null

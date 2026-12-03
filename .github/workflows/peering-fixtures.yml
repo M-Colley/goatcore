@@ -1,0 +1,88 @@
+name: peering-fixtures
+
+# The container images the peering tests run on (ops/ci/peering-fixtures/*.Dockerfile),
+# published so that a test job pulls them by digest and runs no apt
+# (ops/ci/peering-fixtures.sh; docs/design/ci-apt-failover.md, "Peering fixture images").
+# Every event builds each Dockerfile (job build, no package write). Only main
+# publishes (job publish, which rebuilds and pushes); ops/ci/peering-fixtures/pin.txt
+# is then pointed at the published digests (the step summary prints the commands).
+# ops/ci/test_peering_fixtures.py, run by ci.yml peering-forwarder, holds this file
+# to that: no job a pull request reaches holds packages: write.
+#
+# Rollback: rm this file. The tests build the Dockerfiles whenever pin.txt records
+# no image or names one whose Dockerfile differs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ci/peering-fixtures/*.Dockerfile'
+      - 'ops/ci/peering-fixtures.sh'
+      - 'ops/ci/docker-build-mirror-fallback.sh'
+      - '.github/workflows/peering-fixtures.yml'
+  pull_request:
+    paths:
+      - 'ops/ci/peering-fixtures/*.Dockerfile'
+      - 'ops/ci/peering-fixtures.sh'
+      - 'ops/ci/docker-build-mirror-fallback.sh'
+      - '.github/workflows/peering-fixtures.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs on every event, pull requests included, and so holds no package write.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read # the CI apt cache image, when the mirror does not answer
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [forwarder-role, forwarder-e2e, host-firewall]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/apt-failover
+      - name: Build the image
+        run: ops/ci/peering-fixtures.sh build "${{ matrix.name }}" "peering-fixture-${{ matrix.name }}:ci"
+
+  # Only main publishes: a pull request, and a dispatch from another branch, never reach it.
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [forwarder-role, forwarder-e2e, host-firewall]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/apt-failover
+      - name: Build the image
+        run: ops/ci/peering-fixtures.sh build "${{ matrix.name }}" "peering-fixture-${{ matrix.name }}:ci"
+      - name: Publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="ghcr.io/usareur-af/peering-fixture-$NAME:sha-${GITHUB_SHA:0:12}"
+          docker tag "peering-fixture-$NAME:ci" "$ref"
+          docker push "$ref"
+          digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$ref")"
+          {
+            echo "Published \`$digest\`, built from $GITHUB_SHA."
+            echo
+            echo "Point CI at it: \`ops/ci/peering-fixtures.sh pin $NAME $digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"

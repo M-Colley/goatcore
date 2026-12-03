@@ -161,7 +161,7 @@ export FORGEJO_PUBSUB_TOKEN=""  # SECRET
 # docs/design/ghcr-private-pull.md, ops/ansible/roles/docker-engine/tasks/main.yml …
 export GHCR_READ_TOKEN=""  # SECRET
 
-# ops/ci/ansible-collections.sh, ops/scripts/ansible-preflight.sh
+# ops/ci/ansible-collections.sh, ops/ci/peering-fixtures.sh …
 export GHCR_TOKEN=""  # SECRET
 
 # ops/ansible/roles/goat-docs/defaults/main.yml, ops/ansible/roles/goat-get/defaults/main.yml …
@@ -1479,7 +1479,7 @@ export GHCR_ORG=""
 # ops/scripts/external-service-finish.py, ops/scripts/repo-slug.sh
 export GH_REPO=""
 
-# .github/actions/apt-failover/action.yml, ops/ci/ansible-collections.sh
+# .github/actions/apt-failover/action.yml, ops/ci/ansible-collections.sh …
 export GITHUB_ACTOR=""
 
 # ops/ci/check-mermaid-renders.sh, ops/ci/check-no-agent-references.sh …
@@ -2577,6 +2577,9 @@ export PAYLOAD_BYTES=""
 # ops/ansible/roles/luks-unlock/files/tpm2-enroll-helper.sh
 export PCRS=""
 
+# ops/ci/peering-fixtures.sh
+export PEERING_FIXTURES_PULL_WAIT=""
+
 # ops/relay/metrics-publish.sh
 export PEERS_WINDOW_MIN=""
 
@@ -2723,6 +2726,9 @@ export PR_READINESS_MAX_LINES=""
 
 # ops/scripts/offboard_driver.py
 export PUBLIC_DOOR_KANIDM_URL=""
+
+# ops/ci/test_peering_fixtures.py
+export PULL_FAILS=""
 
 # ops/loadtest/benchmark-ceiling.sh
 export PUTHIST=""

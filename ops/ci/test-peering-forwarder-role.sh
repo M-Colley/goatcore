@@ -22,9 +22,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-# A build handed the runner's mirror retries once without it if the mirror dies mid-install.
-# shellcheck source=ops/ci/docker-build-mirror-fallback.sh
-. "$ROOT/ops/ci/docker-build-mirror-fallback.sh"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
 C="pf-role-$$"
@@ -48,21 +45,7 @@ cleanup() {
 trap cleanup EXIT
 
 log "image"
-# The base is the ubuntu:24.04 release the CI apt cache was built from, by digest: a newer base
-# needs packages the cache does not hold (docs/design/ci-apt-failover.md).
-build_with_mirror_fallback --progress=plain -t "$IMG" - <<'EOF' || fail "building the test image"
-FROM ubuntu:noble-20261024.1@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
-ARG UBUNTU_MIRROR=
-# CI passes the runner's Ubuntu mirror (.github/actions/apt-failover); unset, the image's sources stay.
-RUN if [ -n "$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#$UBUNTU_MIRROR/#" /etc/apt/sources.list.d/ubuntu.sources; fi
-# Retry transient mirror failures, but never build from a partial index refresh.
-RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' > /etc/apt/apt.conf.d/80-ci-network
-RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      systemd systemd-sysv sudo python3 python3-pip python3-apt wireguard-tools nftables iproute2 \
- && pip3 install --break-system-packages -q 'ansible-core>=2.16,<2.21'
-CMD ["/sbin/init"]
-EOF
+"$ROOT/ops/ci/peering-fixtures.sh" image forwarder-role "$IMG" || fail "getting the test image"
 
 docker run -d --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   -v "$ROOT:/src:ro" --name "$C" --hostname forwarder "$IMG" >/dev/null
