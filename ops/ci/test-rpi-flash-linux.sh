@@ -17,8 +17,30 @@
 # util-linux and sfdisk. Linux only; tests/test_rpi_flash.py covers the same
 # checks with stubbed commands on any OS.
 #
+# CI only: it loads a kernel module and runs sudo, so it refuses to start
+# unless CI=true (GitHub Actions sets it) or --i-am-ci is given. -h prints the
+# usage and does nothing else.
+#
 # Exit: 0 pass, 1 a check failed, 2 could not run.
 set -euo pipefail
+
+usage() {
+    echo "Usage: $0 [--i-am-ci]"
+    echo "Flashes a scsi_debug RAM disk with 01-flash.sh and reads it back. CI only:"
+    echo "it runs sudo and loads a kernel module, so it starts only with CI=true or --i-am-ci."
+}
+i_am_ci=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --i-am-ci) i_am_ci=1; shift ;;
+        *) echo "FAIL: Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+if [ "${CI:-}" != true ] && [ "$i_am_ci" = 0 ]; then
+    echo "FAIL: CI only: this runs sudo and loads scsi_debug; set CI=true or pass --i-am-ci" >&2
+    exit 2
+fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$REPO_ROOT/ops/rpi-base-image"
