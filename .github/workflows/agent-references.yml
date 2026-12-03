@@ -181,8 +181,9 @@ jobs:
           #     tree and would trip the grandfathered legacy hits.
           # -d '\n': tolerate paths with spaces. Paths stay repo-relative with
           #     no "./" prefix, because allowed() matches exactly.
+          # --: every changed path is read as a path, whatever its name.
           AGENT_REF_RANGE_BASE="$RANGE_BASE" AGENT_REF_RANGE_HEAD="$RANGE_HEAD" \
-            xargs -r -d '\n' ops/ci/check-no-agent-references.sh < changed.txt
+            xargs -r -d '\n' ops/ci/check-no-agent-references.sh -- < changed.txt
 
       - name: Check the commit messages too
         run: |
