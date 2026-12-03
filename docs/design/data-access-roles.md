@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Design canon for [ADR 1074](../adr/1074-data-access-role-architecture.md). SoT: [`ops/permissions/data-access-roles.yaml`](../../ops/permissions/data-access-roles.yaml). v1 enforcement built in panoscope this track; build-out map §6. |
+| Status | Design canon for [ADR 1074](../adr/1074-data-access-role-architecture.md). SoT: [`ops/permissions/data-access-roles.yaml`](../../ops/permissions/data-access-roles.yaml). v1 enforcement built in panoscope; the registry resolver (§6 build-next item 1) built as `GET /api/access/data-roles` in `ops/goat-zenoh-portal/internal/api/server.go`; the rest of the build-out map in §6. |
 | Scope | The missing dimension rbac-adherence.md §3.3b named: what fabric **data** a principal may see/write, as a role architecture spanning both identity planes (Ory humans ↔ x509 certs) with explicit interchange. |
 | Related | [ADR 1073](../adr/1073-rbac-adherence-principle.md) (enforcement discipline this fills with policy) · ADR 1043 (identity grammar; affiliation earmarked for read-scoping) · [ADR 1025](../adr/1025-zenoh-dynamic-tenant-authz-slot-pool.md) (wire posture) · [ADR 1027](../adr/1027-partner-release-set-governance.md) (releasability — the reserved `releaseset` scope) · [ADR 1051](../adr/1051-identity-descriptor-standard.md) (the registry hub the planes join at) · [ADR 1067](../adr/1067-identity-grammar-generated-sot.md) (generated-SoT pattern this follows) |
 

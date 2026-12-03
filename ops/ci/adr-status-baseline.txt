@@ -22,13 +22,8 @@
 #
 # format: <adr-number>   # note
 
-0842   # role ops/ansible/roles/operator-idp-kratos exists
-1026   # `goat access` (data-access COP) exists
 1033   # `goat health` network-health surface exists
 1034   # `goat health` fabric-health surface exists (ADR notes 1034 live)
 1036   # `goat health` environment-health surface exists (built + ZAGROS-live)
 1038   # `goat access` / `goat blob` / `goat schema` (Phase G) exist
-1061   # `goat admin onboard` intake exists
-1062   # `goat admin onboard` three-stage onboarding exists (ZAGROS-live)
-1090   # `goat microscope` exists (status says "no code yet")
 1129   # `goat warrant` exists (ACL generated from ops/warrant/)

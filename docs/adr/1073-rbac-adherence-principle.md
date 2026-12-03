@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (code + substrate built this track; production live-fire operator-gated) |
+| Status | Accepted — built: the matrix `ops/permissions/group-permissions.yml` read by the identity console (`PERMISSIONS_YAML_PATH`, `ops/goat-id-console/internal/config/config.go`), the CI parity ratchet `ops/ci/check-group-permissions-parity.sh` (`.github/workflows/group-permissions-parity.yml`), and the viewer-scoped panoscope (goatstuff `ops/panoscope/src/`). Live use on a goatnet is a separate deploy step. |
 | Date | 2026-07-09 |
 | Repo scope | goat core |
 | Supersedes | the F-132-era posture "vendor-friendly surfaces intentionally open to any authenticated identity" (scoping note in F-132 §Status) |

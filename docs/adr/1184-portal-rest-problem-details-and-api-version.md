@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-09-18) — built: problem bodies, fixed 5xx detail, `Api-Version`, revalidated reads and body caps in `ops/goat-zenoh-portal/internal/api/` (`problem.go`, `version.go`), and the `problem-pages` sidecar in `roles/goat-zenoh-portal`, from the initial imports 5436489c0 and bacfa9c34; the sidecar is off by default (`portal_problem_pages_enabled: false`) until a pinned portal image carries the subcommand |
 | Date | 2026-09-18 |
 | Repo scope | goat core (`ops/goat-zenoh-portal`, `ops/ansible/roles/goat-zenoh-portal`) |
 | Supersedes | — |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: the guard strips `PLATFORM-ADMIN` from a replicated grant not made at the hub and records it in `goat_ceiling_refused` (`ops/postgres/spock/hub-authority/kratos.sql`, #722), and `SpockCeilingRefused` pages on it (`ops/compose/mgmt-host/monitoring/rules/spock.yml`, #727) |
 | Date | 2026-11-14 |
 | Deciders | operator |
 | Repo scope | goat core |

@@ -1,6 +1,6 @@
 # ADR 1209 — Card sign-in is per sovereign PKI profile; the US DoD card is the first profile, not the design
 
-- **Status:** **Proposed.** Amends [ADR 1069](1069-external-icam-cac-federation.md) (its `mtls_proxy` mode). On merge nothing changes on a live goatnet: the `icam-mtls-proxy` role stays default-off and is deployed nowhere; the collab front and the store keep `us-dod` as their one live profile.
+- **Status:** **Accepted** — built in this repository: the registry `ops/identity/sovereign-pkis.yaml`, its renderer `ops/identity/sovereign-pkis-render.py`, the `icam-mtls-proxy` role's per-profile maps (`ops/ansible/filter_plugins/sovereign_pki.py`) and the registry check (`.github/workflows/sovereign-pki-registry.yml`, #84); the store's and the collab front's card-binding commands (decision 5) are not in this repository. Amends [ADR 1069](1069-external-icam-cac-federation.md) (its `mtls_proxy` mode). On merge nothing changes on a live goatnet: the `icam-mtls-proxy` role stays default-off and is deployed nowhere; the collab front and the store keep `us-dod` as their one live profile.
 - **Date:** 2026-10-30
 - **Deciders:** operator
 - **Evidence:** a live DoD ID certificate's SAN UPN is `<EDIPI><6-digit persona code>@mil` (16 digits), not `<EDIPI>@mil`; every reader that took "the part before `@`" as the EDIPI bound the wrong value. The operator's words: "this process of using goat with a pki item needs to be generalized for other nations, not specialized only for us cacs" and "generalize it so it would work with any sovereign pki not just us".

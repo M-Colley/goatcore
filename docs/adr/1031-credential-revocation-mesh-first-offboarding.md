@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed (2026-06-06) |
+| Status | Accepted (2026-06-06) — built: `operator-onboard.yml -e action=revoke` with its revoke receipt (`ops/ansible/operator-onboard.yml`), and `goat admin onboard --revoke` with `--purge`, batch and org-scope cascade (`crates/goat-cli/src/cmd/admin.rs`). |
 | Related | [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (mesh-first revocation; per-uuid slot pool), [ADR 0407](0407-internal-x509-ca-for-service-tls.md) (offline CA, no CRL/OCSP), [ADR 0307](0307-setup-key-rotation.md)/[0310](0310-setup-key-kill-switch.md) (setup-key TTL + kill switch), [ADR 0311](0311-peer-naming-convention.md) (peer naming), [ADR 0859](0859-easy-rollback-engineering-principle.md) (easy rollback). Design: `credential-revocation-and-offboarding.md`. |
 
 ## Plain-language summary

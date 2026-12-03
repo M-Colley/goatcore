@@ -46,7 +46,7 @@ INDEX="docs/adr/INDEX.md"
 # 85 of 331 files and reported those as clean. SHRINK-ONLY — an entry leaves this list when
 # its owner reconciles the two sides, and the check says so when that happens.
 # Never add to it to silence a failure.
-BASELINE="0215 0316 0321 0401 0402 0708 0827 0840 0858 1039 1040 1114 1131"
+BASELINE="0215 0316 0321 0401 0402 0708 0827 0840 0858 1040 1114 1131"
 
 python3 - "$INDEX" "$BASELINE" <<'PYEOF'
 import os, re, sys, glob

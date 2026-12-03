@@ -1,6 +1,6 @@
 # Onboard / rotate / revoke — fast & seamless
 
-Status: proposed (design). Anchors a multi-phase track to make operator credential
+Status: built in part: Phase 1 and the Phase 2 native onboard and revoke (`goat admin onboard --native`, `--revoke`, `--repair`, `crates/goat-cli/src/cmd/admin.rs`); Phase 3 declarative reconcilers designed, not built (see "Built-vs-designed"). Anchors a multi-phase track to make operator credential
 lifecycle operations fast (seconds, not minutes) and seamless (no silent partials,
 no manual server-side cleanup, idempotent and repairable).
 

@@ -1,6 +1,6 @@
 # ADR 1067 — Identity grammar as a generated source-of-truth
 
-**Status:** Proposed. Building (increments 1–2). Design: [`docs/design/identity/`](../design/identity/) (synthesis: `grammar-sot-synthesis.html`).
+**Status:** Proposed — built in part: increments 1–2, `ops/identity/grammar.yaml` and `ops/identity/generate.py`, whose `--check` proves the manifest-schema enums match the grammar and runs in `.github/workflows/netbird-acl-parity.yml`. Not built: the generation targets of item 5 (Kratos schemas, NetBird taxonomy, cert value-sets, descriptor schema) and `ops/identity/service-groups.yaml`. Design: [`docs/design/identity/`](../design/identity/) (synthesis: `grammar-sot-synthesis.html`).
 **Related:** ADR 1043 (the dimensions this codifies) · [ADR 1051](1051-identity-descriptor-standard.md) (the descriptor that packages the grammar; a generation target) · [ADR 1065](1065-graph-engine-property-graph-read-model.md) (the graph that projects it) · [ADR 0112](0112-tech-strategy-workload-shape-language-boundary.md) (choose tech by workload shape). Precedent: `ops/permissions/group-permissions.yml` + `ops/ci/check-ory-groups-enum.sh`; `ops/serve/services.yaml` + `generate.py`.
 
 ## Plain-language summary

@@ -1,6 +1,6 @@
 # ADR 1061 — Operator onboarding intake system (webform · linter-as-a-service · admin approval queue)
 
-**Status:** Proposed 2026-06-24.
+**Status:** Accepted (2026-06-24) — built in the identity console, which took over the onboarding engine from the portal: `POST /api/onboard/intake`, `/intake/batch`, `/lint`, the proposal queue and approve (`ops/goat-id-console/internal/handlers/onboard_api.go`, `onboarding.go`), and `goat admin onboard` (`crates/goat-cli/src/cmd/admin.rs`).
 **Anchor design:** [`docs/design/operator-onboard-intake.md`](../design/operator-onboard-intake.md).
 **Builds on:** ADR 1043 — identity grammar (the form's vocabulary) · the manifest schema + `validate.py` linter · the `goat admin onboard` orchestrator · [ADR 1052 — vendor→org machine rename](1052-vendor-to-org-machine-rename.md) (noun discipline) · [F-207 / operator-action-audit](../design/operator-action-audit.md) (sponsor + approval attribution).
 

@@ -1,6 +1,6 @@
 # ADR 1072 — Sponsor-scoped onboarding console access
 
-**Status:** Proposed (built in code on the extracted console-owned onboarding engine; ZAGROS deploy pending — portal + console image bumps + oauth2-proxy group broadening).
+**Status:** Accepted — built in code on the extracted console-owned onboarding engine: sponsor sessions see only their own invitees (`ops/goat-id-console/internal/handlers/handlers.go`, `sponsor.go`, `config/config.go`), the portal `sponsor_email` binding (`ops/goat-zenoh-portal/internal/api/handlers.go`), and `goat admin` `--email` (`crates/goat-cli/src/cmd/admin.rs`). Deploy (portal and console image bumps, oauth2-proxy group broadening) is a separate step per goatnet.
 **Related:** [ADR 1071](1071-sponsorship-authorization-at-onboarding.md) (who may sponsor — this ADR decides what a sponsor *sees*) · [ADR 1062](1062-three-stage-delegated-candidate-onboarding.md) (the three-stage flow) · [ADR 0860](0860-id-admin-console-separate-tenant.md) (the console shell) · [`onboarding-extraction-plan.md`](../design/onboarding-extraction-plan.md) (the console owns the onboarding engine; the portal registry stays the sponsorship SoT) · F-207 (per-person attribution).
 
 ## Plain-language summary
