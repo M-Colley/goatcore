@@ -143,6 +143,9 @@
     # does not need to declare an empty luks_volumes_mgmt_host.
     luks_volumes: "{{ luks_volumes_mgmt_host | default([]) }}"
   roles:
+    # luks-unlock stays first in this play: it flushes handlers before it
+    # starts the services that require its mounts (start-mount-consumers.yml),
+    # which would also fire the pending handlers of any role before it.
     - role: luks-unlock
 
     # bringup-access-invariant — dropbear remote-unlock (ADR 0612), fed the

@@ -143,10 +143,11 @@ jobs:
 
       - name: The coordinated upgrade migrates each site's database in turn (task order and syntax)
         run: python3 ops/ansible/tests/coordinated-upgrade/test_coordinated_upgrade.py
-      - name: Disk encryption runs before the baseline, checks its mount points first, and a rerun changes nothing (localhost only)
+      - name: Disk encryption runs before the baseline, checks its mount points first, starts what needs its mounts, and a rerun changes nothing (localhost only)
         run: |
           python3 ops/ansible/roles/luks-unlock/tests/test_carve_refuses_nonempty_mountpoint.py
           python3 ops/ansible/roles/luks-unlock/tests/test_rerun_changes_nothing.py
+          python3 ops/ansible/roles/luks-unlock/tests/test_starts_mount_consumers.py
           python3 ops/ansible/tests/site-cache-client/test_site_cache_client_play.py
           python3 ops/ansible/tests/encrypt-before-baseline/test_encrypt_before_baseline.py
       - name: Peering edge certificate installation (disposable CAs, localhost only)
