@@ -85,7 +85,7 @@ func (r *Registry) ReissueWouldEnd(ctx context.Context, c ReissueCandidate) (Rei
 		{&e.MachineGrants, `SELECT COUNT(*) FROM machine_grants WHERE ` + reissueMachineGrantsWhere},
 		{&e.Custody, `SELECT COUNT(*) FROM slots WHERE ` + reissueCustodyWhere},
 		{&e.TopicBudgets, `SELECT COUNT(*) FROM topic_budgets WHERE ` + reissueBudgetsWhere},
-		{&e.DataGrants, `SELECT COUNT(*) FROM grants WHERE ` + reissueGrantsWhere},
+		{&e.DataGrants, `SELECT COUNT(*) FROM grants_effective WHERE ` + reissueGrantsWhere},
 	} {
 		if err := r.reader().GetContext(ctx, q.dst, q.sql, c.SlotID, c.Cutoff); err != nil {
 			return e, fmt.Errorf("reissue would end: %w", err)
@@ -310,7 +310,8 @@ func reissueCutoff(ctx context.Context, q selecter, c ReissueCandidate) (int64, 
 // leaves, sets up its holder's path to a new leaf (ReissuePath) and records an
 // "rr3p-reissue" audit event, in one transaction. It re-checks the candidate
 // condition inside the transaction, so a slot that changed hands or moved
-// generation since the listing is skipped (false, nil).
+// generation since the listing is skipped (false, nil). A slot another site
+// owns is refused (ErrNotOwnerSite) and left unchanged.
 //
 // It also ends what the earlier holder left on the anchor (ReissueEnded): the
 // machine grant, custody of their machines, the topic budget and the data
@@ -334,6 +335,11 @@ func (r *Registry) ApplyReissue(ctx context.Context, actor string, c ReissueCand
 	}
 	if !found {
 		return false, nil
+	}
+	// The slot's generation and collection round change only at the site
+	// that owns the slot (design §3 class 2), as rotate and rekey do.
+	if _, err := tx.ExecContext(ctx, `SELECT portal_require_slot_owner($1)`, c.SlotID); err != nil {
+		return false, fmt.Errorf("apply reissue %s: %w", c.SlotID, mapSiteError(err))
 	}
 	now := time.Now().Unix()
 	var gen int64
@@ -360,7 +366,8 @@ func (r *Registry) ApplyReissue(ctx context.Context, actor string, c ReissueCand
 	path := c.Path()
 	if path == ReissueRecollect {
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE slots SET cert_minted_at = NULL, bundle_token = NULL, bundle_path = NULL, bundle_minted_at = NULL, collected_at = NULL
+			`UPDATE slots SET cert_minted_at = NULL, bundle_token = NULL, bundle_path = NULL, bundle_minted_at = NULL, collected_at = NULL,
+			    collect_round = collect_round + 1
 			  WHERE slot_id = $1`, c.SlotID); err != nil {
 			return false, fmt.Errorf("apply reissue: clear collection: %w", err)
 		}

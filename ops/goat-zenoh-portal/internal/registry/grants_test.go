@@ -3,13 +3,11 @@ package registry
 import (
 	"context"
 	"testing"
-
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 )
 
 func testRegistry(t *testing.T) *Registry {
 	t.Helper()
-	reg, err := Open(pgtest.DSN(t))
+	reg, err := Open(templateDSN(t))
 	if err != nil {
 		t.Fatalf("open registry: %v", err)
 	}

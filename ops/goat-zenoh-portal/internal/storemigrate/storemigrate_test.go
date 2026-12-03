@@ -189,10 +189,12 @@ func TestRoundTripSQLitePostgresSQLite(t *testing.T) {
 	}
 }
 
-// After an import the registry serves the copied rows, and the identity
-// sequence continues past sqlite_sequence the way AUTOINCREMENT would have:
-// topic 9 was issued and deleted, so the next topic is 10. Integer ids are what
-// the schema files on disk are keyed by, so they must not move.
+// An import creates schema version 1 and carries the identity sequence past
+// sqlite_sequence the way AUTOINCREMENT would have: topic 9 was issued and
+// deleted, so the next identity is 10. When the portal then opens the
+// database it applies the later versions; the copied integer ids, which the
+// schema files on disk are keyed by, do not move, and a new topic takes the
+// id derived from its org and key pattern (version 2, class 1).
 func TestImportKeepsIDsAndCarriesIdentitySequence(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "registry.db")
 	writeSQLite(t.Context(), t, src, registryFixture...)
@@ -200,12 +202,28 @@ func TestImportKeepsIDsAndCarriesIdentitySequence(t *testing.T) {
 	if _, _, err := Import(t.Context(), Registry, src, dsn); err != nil {
 		t.Fatalf("import: %v", err)
 	}
+	ctx := t.Context()
+	pg, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.Close() }) //nolint:errcheck // test teardown
+	if v, err := pgstore.SchemaVersion(ctx, pg); err != nil || v != 1 {
+		t.Fatalf("schema version after import = %d, %v; want 1", v, err)
+	}
+	var next int64
+	if err := pg.GetContext(ctx, &next, `SELECT nextval(pg_get_serial_sequence('topics', 'id'))`); err != nil {
+		t.Fatal(err)
+	}
+	if next != 10 {
+		t.Fatalf("next topic identity after import = %d, want 10 (sqlite_sequence was 9)", next)
+	}
+
 	r, err := registry.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() }) //nolint:errcheck // test teardown
-	ctx := t.Context()
 	tp, err := r.GetTopic(ctx, 1)
 	if err != nil || tp.KeyPattern != "aardwolf/telemetry/**" || !tp.PublishToStorage {
 		t.Fatalf("topic 1 after import = %+v, %v", tp, err)
@@ -218,8 +236,12 @@ func TestImportKeepsIDsAndCarriesIdentitySequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTopic: %v", err)
 	}
-	if id != 10 {
-		t.Fatalf("next topic id after import = %d, want 10 (sqlite_sequence was 9)", id)
+	var want int64
+	if err := pg.GetContext(ctx, &want, `SELECT portal_derived_id('topic', 'aardwolf', 'aardwolf/sys/new')`); err != nil {
+		t.Fatal(err)
+	}
+	if id != want {
+		t.Fatalf("new topic id after the portal opened the import = %d, want the derived %d", id, want)
 	}
 }
 

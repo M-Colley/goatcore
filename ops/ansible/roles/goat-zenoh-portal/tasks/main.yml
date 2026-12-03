@@ -63,6 +63,18 @@
       run single-site (docs/design/island-mode-multi-writer.md §9.1 P5).
     quiet: true
 
+- name: Require the goatnet's slot ranges when this host declares its site
+  ansible.builtin.assert:
+    that:
+      - (portal_site | trim | length) == 0 or (portal_slot_ranges | trim | length) > 0
+    fail_msg: >-
+      goatnet_site is {{ portal_site | trim }} for {{ inventory_hostname }} and goatnet_slot_ranges
+      is not set: declare each site's share of the slot pool (site:lo-hi,...) in the goatnet's
+      group_vars, the same list at every site (docs/design/island-mode-multi-writer.md §3). A goatnet
+      of one site: remove goatnet_site to run single-site, or declare its one range
+      (<site>:0-<pool size - 1>).
+    quiet: true
+
 - name: Require string operator-key settings
   ansible.builtin.assert:
     that:

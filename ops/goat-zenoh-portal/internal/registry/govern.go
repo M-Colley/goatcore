@@ -12,12 +12,14 @@ package registry
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 )
 
 // Govern-admin lifecycle status (closed set).
@@ -53,6 +55,16 @@ func newGovernAdminID() (string, error) {
 	return "gadm-" + hex.EncodeToString(b[:]), nil
 }
 
+// SystemNominator prefixes the nominated_by of the nominations the portal
+// makes itself ("system:govern-cutover", "system:govern-first-member").
+const SystemNominator = "system:"
+
+// GovernAdminIDFor is the id of a system nomination of identity for org.
+func GovernAdminIDFor(org, identity string) string {
+	sum := sha256.Sum256([]byte("goat-govern-admin:" + org + ":" + identity))
+	return "gadm-" + hex.EncodeToString(sum[:8])
+}
+
 // NominateGovernAdmin inserts an active nomination row. Refuses a duplicate
 // active nomination for the same (org, identity). Assigns and returns g.ID.
 func (r *Registry) NominateGovernAdmin(ctx context.Context, g *GovernAdmin) error {
@@ -70,20 +82,33 @@ func (r *Registry) NominateGovernAdmin(ctx context.Context, g *GovernAdmin) erro
 	if n > 0 {
 		return ErrGovernAdminExists
 	}
-	id, err := newGovernAdminID()
-	if err != nil {
-		return fmt.Errorf("mint govern-admin id: %w", err)
+	if strings.HasPrefix(g.NominatedBy, SystemNominator) {
+		// A nomination the portal makes on its own, at every site (the
+		// govern reconcile): its id is derived from what it nominates, so two
+		// sites seeding the same member while cut off write one row (X8).
+		g.ID = GovernAdminIDFor(g.Org, g.IdentityID)
+	} else {
+		id, err := newGovernAdminID()
+		if err != nil {
+			return fmt.Errorf("mint govern-admin id: %w", err)
+		}
+		g.ID = id
 	}
-	g.ID = id
 	if g.CreatedAt == 0 {
 		g.CreatedAt = nowUnix()
 	}
 	g.Status = GovernAdminActive
-	_, err = r.db.ExecContext(ctx,
+	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO govern_admins (id, org, identity_id, nominated_by, justification, status, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		g.ID, g.Org, g.IdentityID, g.NominatedBy, g.Justification, g.Status, g.CreatedAt)
 	if err != nil {
+		if pgstore.IsUniqueViolation(err) && strings.HasPrefix(g.NominatedBy, SystemNominator) {
+			// The portal nominated this member once already and that
+			// nomination was later removed: a removal stands, and the portal
+			// does not nominate the same member again on its own.
+			return ErrGovernAdminExists
+		}
 		return fmt.Errorf("insert govern admin: %w", err)
 	}
 	return nil

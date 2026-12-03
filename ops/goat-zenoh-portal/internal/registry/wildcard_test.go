@@ -11,8 +11,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 )
 
 func TestValidateTopicWildcardSegments(t *testing.T) {
@@ -70,7 +68,7 @@ func TestPatternIntersects(t *testing.T) {
 
 func TestGetTopicByVendorKeyWildcardFallback(t *testing.T) {
 	ctx := context.Background()
-	reg, err := Open(pgtest.DSN(t))
+	reg, err := Open(templateDSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}

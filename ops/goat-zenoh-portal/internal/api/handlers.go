@@ -813,6 +813,16 @@ func (s *Server) rotateAnchor(w http.ResponseWriter, r *http.Request, prefix str
 	var gen int64
 	rotIdentity := ""
 	if slotMode {
+		// Island mode: a slot is re-issued only at the site that holds it,
+		// before anything moves (the generation, the key, the leaf).
+		if err := s.reg.RequireSlotOwner(r.Context(), prefix); errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site",
+				"a slot is re-issued at the site that holds it: "+err.Error())
+			return
+		} else if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
 		if sl, err := s.reg.SlotByID(r.Context(), prefix); err == nil && sl.IdentityID != nil {
 			rotIdentity = *sl.IdentityID
 		}

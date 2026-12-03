@@ -206,6 +206,10 @@ func (s *Server) handlePutSlotIdentity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rl, err := s.reg.RelinkSlotIdentity(r.Context(), anchor, id)
+	if errors.Is(err, registry.ErrNotOwnerSite) {
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "notfound", err.Error())
 		return

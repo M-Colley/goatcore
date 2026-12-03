@@ -12,12 +12,18 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
@@ -27,9 +33,27 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+// migrationFiles are the versions from 5 on, one file each, named
+// <version>_<what>.sql. The partition harness applies the same files in the
+// same order (ops/postgres/spock/tests/partition-harness/run.sh).
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
 // Vendor matches the vendors table.
 type Vendor struct {
-	Prefix     string `db:"prefix"          json:"prefix"`
+	// ID is the row's primary key, made at the site that created the org
+	// (schema version 5). The prefix is unique too, but as a value two sites
+	// can choose independently it is not the key: an org registered under one
+	// prefix at two cut-off sites keeps two rows, and the collision reaches the
+	// resolution queue (value_collisions) instead of one row replacing the other.
+	ID     string `db:"id"              json:"-"`
+	Prefix string `db:"prefix"          json:"prefix"`
+	// APIKeyHash and APIKeySHA256 carry a new org's first key into CreateVendor,
+	// which writes it as a vendor_api_keys row. The vendors columns of the same
+	// names are empty from schema version 5 on (a CHECK holds them empty) and
+	// are dropped by a later version: a key on the org row would come back
+	// whenever another site wrote any other column of that row.
 	APIKeyHash string `db:"api_key_hash"    json:"-"`
 	// APIKeySHA256 is hex(sha256(plaintext token)) — the INDEXED lookup key
 	// that makes authentication O(1). The bcrypt APIKeyHash above is
@@ -114,6 +138,15 @@ type Topic struct {
 type Registry struct {
 	db        *sqlx.DB
 	bundleDir string // see SetBundleDir; empty = never remove tarballs
+
+	// The collection locks' own pool (LockSlotCollection), opened on first
+	// use from dsn, so a request holding a lock never waits on the pool its
+	// own work needs.
+	dsn      string
+	lockOnce sync.Once
+	lockDB   *sql.DB
+	lockErr  error
+	lockWait time.Duration // 0: collectionLockWait
 }
 
 // migrationTimeout bounds connecting and applying the schema at startup.
@@ -125,19 +158,57 @@ func migrationCtx() (context.Context, context.CancelFunc) {
 }
 
 // Migrations is the registry's versioned schema. Version 1 is the SQLite
-// schema with the tables and columns unchanged (ADR 1165 step A); later
-// versions are step B.
-var Migrations = []pgstore.Migration{
-	{Version: 1, SQL: schemaSQL},
-	{Version: 2, SQL: slotLeavesSQL},
-	{Version: 3, SQL: carriageSQL},
-	{Version: 4, SQL: carriageHealthSQL},
+// schema with the tables and columns unchanged (ADR 1165 step A). Versions 2
+// to 4 add the slot leaves and carriage tables, at one site. Version 5 on is
+// the multi-writer schema (migrations/), ADR 1165 step B.
+var Migrations = loadMigrations()
+
+// firstFileMigration is the first version read from migrations/.
+const firstFileMigration = 5
+
+func loadMigrations() []pgstore.Migration {
+	out := []pgstore.Migration{
+		{Version: 1, SQL: schemaSQL},
+		{Version: 2, SQL: slotLeavesSQL},
+		{Version: 3, SQL: carriageSQL},
+		{Version: 4, SQL: carriageHealthSQL},
+	}
+	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		panic(err)
+	}
+	var later []pgstore.Migration
+	for _, n := range names {
+		base := strings.TrimPrefix(n, "migrations/")
+		v, err := strconv.Atoi(strings.SplitN(base, "_", 2)[0])
+		if err != nil || v < firstFileMigration {
+			panic(fmt.Sprintf("registry migration %s: name must start with a version of %d or more", n, firstFileMigration))
+		}
+		b, err := migrationFiles.ReadFile(n)
+		if err != nil {
+			panic(err)
+		}
+		later = append(later, pgstore.Migration{Version: v, SQL: string(b)})
+	}
+	sort.Slice(later, func(i, j int) bool { return later[i].Version < later[j].Version })
+	return append(out, later...)
 }
 
-// Tables are the registry's tables in version 1, in foreign-key order: a table
-// comes after every table it references. store-migrate copies them in this
-// order.
-var Tables = []string{
+// Fingerprint names the schema the migrations build: a hash of every
+// migration's version and SQL. Test helpers key their template database on it
+// (internal/registrytest), so a changed migration builds a new template.
+func Fingerprint() string {
+	h := sha256.New()
+	for _, m := range Migrations {
+		fmt.Fprintf(h, "%d\x00%s\x00", m.Version, m.SQL)
+	}
+	return "registry-" + hex.EncodeToString(h.Sum(nil))
+}
+
+// TablesV1 are the registry's tables in version 1, in foreign-key order: a
+// table comes after every table it references. store-migrate copies them in
+// this order; it copies a version 1 database only.
+var TablesV1 = []string{
 	"vendors",
 	"topics",
 	"audit_events",
@@ -159,6 +230,54 @@ var Tables = []string{
 	"probation",
 	"topic_budgets",
 }
+
+// ReplicatedTables are the tables every site holds the same rows of, at the
+// current version: the tables a Spock replication set for the registry
+// carries (design §3, §9.1 P3). The partition harness replicates exactly
+// these.
+var ReplicatedTables = []string{
+	"vendors",
+	"topics",
+	"topic_schemas",
+	"topic_code_examples",
+	"slots",
+	"machine_grants",
+	"envelopes",
+	"grants",
+	"govern_admins",
+	"org_multipub_pools",
+	"multipub_topics",
+	"govern_meta",
+	"data_access_requests",
+	"probation",
+	"topic_budgets",
+	"goat_revocations",
+	"vendor_api_keys",
+	"data_access_decisions",
+	"slot_ranges",
+	"slot_collections",
+	"portal_hub_views",
+}
+
+// LocalTables hold one site's own state and are never replicated (design
+// §3.2): the site's name, the API-key digests a site learns on first use,
+// the audit log and its cursor, progress counters, trashgoat specs, and
+// vendor_topic_activity, which nothing writes.
+var LocalTables = []string{
+	"portal_site",
+	"vendor_api_key_digests",
+	"audit_events",
+	"audit_replay_cursor",
+	"vendor_progress",
+	"trashgoat_specs",
+	"vendor_topic_activity",
+}
+
+// Tables are every table at the current version that has a multi-writer
+// class. TablesSince1 (versions 2 to 4: slot leaves and carriage) have no
+// multi-writer class yet; spock-mesh-peering's list replicates them as
+// written at version 4 (ops/ci/check-admin-repset-tables.py).
+var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
 
 // Open connects to the Postgres database named by dsn (a libpq URL or keyword
 // string) and applies any schema migration not yet recorded. Safe to call
@@ -196,7 +315,7 @@ func Open(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("normalize machine_grants.custodian: %w", err)
 	}
-	return &Registry{db: db}, nil
+	return &Registry{db: db, dsn: dsn}, nil
 }
 
 // OpenExisting connects to a registry database that a portal has already
@@ -224,12 +343,18 @@ func OpenExisting(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Registry{db: db}, nil
+	return &Registry{db: db, dsn: dsn}, nil
 }
 
 // Close releases the connection pool.
 func (r *Registry) Close() error {
-	return r.db.Close()
+	err := r.db.Close()
+	if r.lockDB != nil {
+		if lerr := r.lockDB.Close(); err == nil {
+			err = lerr
+		}
+	}
+	return err
 }
 
 // reader returns the read path: the pool, with a deadline on every query.
@@ -349,23 +474,43 @@ func (r *Registry) ListAliases(ctx context.Context) ([]Alias, error) {
 	return out, nil
 }
 
-// CreateVendor inserts a new vendor. apiKeyHash should be bcrypt(plaintext).
-// Returns ErrVendorExists if the prefix is already taken.
+// CreateVendor inserts a new vendor and, when v carries one, its first API
+// key as a vendor_api_keys row, in one transaction. apiKeyHash should be
+// bcrypt(plaintext). Returns ErrVendorExists if the prefix is already taken
+// at this site. Sets v.ID to the id the database made.
 func (r *Registry) CreateVendor(ctx context.Context, v *Vendor) error {
 	if err := ValidVendorPrefix(v.Prefix); err != nil {
 		return err
 	}
 	v.CreatedAt = time.Now().Unix()
-	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO vendors (prefix, api_key_hash, api_key_sha256, display_name, approved_at, approver, created_at, bundle_token, bundle_path, bundle_minted_at, synthetic, sponsor_authorized, sponsor_max_tier)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		v.Prefix, v.APIKeyHash, v.APIKeySHA256, v.DisplayName, v.ApprovedAt, v.Approver, v.CreatedAt, v.BundleToken, v.BundlePath, v.BundleMintedAt, boolInt(v.Synthetic), boolInt(v.SponsorAuthorized), v.SponsorMaxTier)
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after Commit
+	err = tx.GetContext(ctx, &v.ID,
+		`INSERT INTO vendors (prefix, display_name, approved_at, approver, created_at, bundle_token, bundle_path, bundle_minted_at, synthetic, sponsor_authorized, sponsor_max_tier)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+		v.Prefix, v.DisplayName, v.ApprovedAt, v.Approver, v.CreatedAt, v.BundleToken, v.BundlePath, v.BundleMintedAt, boolInt(v.Synthetic), boolInt(v.SponsorAuthorized), v.SponsorMaxTier)
 	if err != nil {
 		if pgstore.IsUniqueViolation(err) {
 			return ErrVendorExists
 		}
 		return fmt.Errorf("insert vendor: %w", err)
 	}
+	if v.APIKeyHash != "" || v.APIKeySHA256 != "" {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO vendor_api_keys (vendor_id, api_key_hash, api_key_sha256, created_at) VALUES ($1, $2, $3, $4)`,
+			v.ID, v.APIKeyHash, v.APIKeySHA256, v.CreatedAt); err != nil {
+			return fmt.Errorf("insert vendor api key: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit vendor: %w", err)
+	}
+	// The org row holds no key (schema version 5); what was passed in went to
+	// vendor_api_keys.
+	v.APIKeyHash, v.APIKeySHA256 = "", ""
 	return nil
 }
 
@@ -407,20 +552,20 @@ func (r *Registry) VendorBySponsorEmail(ctx context.Context, email string) (*Ven
 }
 
 // VendorByAPIKeySHA256 resolves the vendor holding a presented token, by exact
-// match on the indexed digest. This is THE authentication lookup: one
-// index probe, no key-derivation, cost independent of how many vendors exist.
+// match on the indexed digest of a live (not retired) key. This is THE
+// authentication lookup: an index probe, no key-derivation, cost independent
+// of how many vendors exist.
 //
-// Returns ErrNotFound when nothing matches — which includes every row that has
-// not backfilled its digest yet, so callers must keep the bcrypt leg for those.
-// An empty digest never matches: un-backfilled rows all carry ” and looking
-// one up would otherwise resolve an arbitrary vendor for an empty token.
+// Returns ErrNotFound when nothing matches — which includes every key minted
+// before digests whose digest this site has not learnt yet, so callers must
+// keep the bcrypt leg (LegacyAPIKey) for those. An empty digest never matches.
 func (r *Registry) VendorByAPIKeySHA256(ctx context.Context, sha256hex string) (*Vendor, error) {
 	if sha256hex == "" {
 		return nil, ErrNotFound
 	}
 	var vs []Vendor
 	if err := r.reader().SelectContext(ctx, &vs,
-		`SELECT * FROM vendors WHERE api_key_sha256 = $1 LIMIT 2`, sha256hex); err != nil {
+		`SELECT * FROM vendors WHERE id IN (SELECT portal_vendor_ids_for_digest($1)) LIMIT 2`, sha256hex); err != nil {
 		return nil, err
 	}
 	switch len(vs) {
@@ -435,29 +580,61 @@ func (r *Registry) VendorByAPIKeySHA256(ctx context.Context, sha256hex string) (
 	}
 }
 
-// SetVendorAPIKeySHA256 backfills the indexed digest for a row that
-// authenticated on its legacy bcrypt hash. Guarded on the column still being
-// empty so a concurrent rotation that already wrote a NEW key's digest is not
-// overwritten by a request that was mid-flight with the old one.
-func (r *Registry) SetVendorAPIKeySHA256(ctx context.Context, prefix, sha256hex string) error {
+// LegacyAPIKey is a live key minted before digests: a bcrypt hash and no
+// digest, here or learnt at this site.
+type LegacyAPIKey struct {
+	ID         string `db:"id"`
+	APIKeyHash string `db:"api_key_hash"`
+}
+
+// LegacyAPIKeyFor returns the org's newest live key that has a bcrypt hash and
+// no digest this site knows, or ErrNotFound. The bcrypt leg of authentication
+// compares the presented token against exactly this one key.
+func (r *Registry) LegacyAPIKeyFor(ctx context.Context, prefix string) (*LegacyAPIKey, error) {
+	var k LegacyAPIKey
+	err := r.reader().GetContext(ctx, &k,
+		`SELECT k.id, k.api_key_hash FROM vendor_api_keys k JOIN vendors v ON v.id = k.vendor_id
+		  WHERE v.prefix = $1 AND k.api_key_hash <> '' AND k.api_key_sha256 = ''
+		    AND NOT EXISTS (SELECT 1 FROM vendor_api_key_digests d WHERE d.key_id = k.id)
+		    AND portal_api_key_live(k.id)
+		  ORDER BY k.created_at DESC, k.id DESC LIMIT 1`, prefix)
+	if errors.Is(err, sqlErrNoRows()) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &k, nil
+}
+
+// LearnAPIKeyDigest records, at this site only, the digest of a key minted
+// before digests, once its holder has authenticated with it on the bcrypt
+// leg. Local (design §3.2, inventory X9): a runtime write never rides on a
+// replicated row, so it can never carry a retired key back at another site.
+func (r *Registry) LearnAPIKeyDigest(ctx context.Context, keyID, sha256hex string) error {
 	if sha256hex == "" {
-		return fmt.Errorf("refusing to backfill an empty api_key_sha256 for %q", prefix)
+		return fmt.Errorf("refusing to record an empty digest for key %q", keyID)
 	}
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET api_key_sha256 = $1 WHERE prefix = $2 AND api_key_sha256 = ''`,
-		sha256hex, prefix)
+		`INSERT INTO vendor_api_key_digests (key_id, api_key_sha256, learnt_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (key_id) DO NOTHING`,
+		keyID, sha256hex, time.Now().Unix())
 	return err
 }
 
-// CountVendorsAwaitingAPIKeyDigest reports how many credential-bearing rows
-// still authenticate the slow way. It is the convergence signal for F-371:
-// when this reaches zero on every goatnet, the bcrypt leg in resolvePrincipal
-// can be deleted outright. Surfaced on /api/health so it is observable rather
-// than something someone has to remember to go and query.
+// CountVendorsAwaitingAPIKeyDigest reports how many live keys still
+// authenticate the slow way at this site. It is the convergence signal for
+// F-371: when this reaches zero on every site of every goatnet, the bcrypt
+// leg in resolvePrincipal can be deleted outright. Surfaced on /api/health so
+// it is observable rather than something someone has to remember to go and
+// query.
 func (r *Registry) CountVendorsAwaitingAPIKeyDigest(ctx context.Context) (int, error) {
 	var n int
 	err := r.reader().GetContext(ctx, &n,
-		`SELECT COUNT(*) FROM vendors WHERE api_key_sha256 = '' AND api_key_hash != ''`)
+		`SELECT COUNT(DISTINCT k.vendor_id) FROM vendor_api_keys k
+		  WHERE k.api_key_hash <> '' AND k.api_key_sha256 = ''
+		    AND NOT EXISTS (SELECT 1 FROM vendor_api_key_digests d WHERE d.key_id = k.id)
+		    AND portal_api_key_live(k.id)`)
 	return n, err
 }
 
@@ -525,31 +702,20 @@ func (r *Registry) UpdateVendorSponsorship(ctx context.Context, prefix string, a
 	return nil
 }
 
-// UpdateVendorAPIKey replaces the stored API-key credential on an existing vendor
-// row, leaving every identity-bearing field (prefix/anchor, display name, slot
-// assignment, approval) untouched. The rotate path calls it: re-issuing a cert
-// in place also mints a fresh portal token (the old plaintext is unrecoverable
-// — only its hash was kept — and a rotation/compromise event wants fresh
-// credentials anyway). Idempotent shape; returns ErrNotFound when the prefix
-// doesn't exist.
-// Both credential columns move together — a rotation that swapped only the
-// bcrypt hash would leave the OLD key's sha256 indexed and still resolving,
-// which is a revoked credential that keeps working.
+// UpdateVendorAPIKey gives an existing vendor a new API key, leaving every
+// identity-bearing field (prefix/anchor, display name, slot assignment,
+// approval) untouched. The rotate path calls it: re-issuing a cert in place
+// also mints a fresh portal token (the old plaintext is unrecoverable — only
+// its hash was kept — and a rotation/compromise event wants fresh credentials
+// anyway). Returns ErrNotFound when the prefix doesn't exist.
+//
+// The new key is a new vendor_api_keys row and every older key of the org
+// this site holds is retired by a goat_revocations row, in one transaction
+// (portal_rotate_api_key). Nothing is overwritten, so a write to the org row
+// at another site cannot bring a retired key back (inventory X1).
 func (r *Registry) UpdateVendorAPIKey(ctx context.Context, prefix, apiKeyHash, apiKeySHA256 string) error {
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET api_key_hash = $1, api_key_sha256 = $2 WHERE prefix = $3`,
-		apiKeyHash, apiKeySHA256, prefix)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	_, err := r.db.ExecContext(ctx, `SELECT portal_rotate_api_key($1, $2, $3)`, prefix, apiKeyHash, apiKeySHA256)
+	return mapSiteError(err)
 }
 
 // ApproveVendor flips approved_at + approver. Idempotent; no-op when already

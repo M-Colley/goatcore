@@ -4,9 +4,10 @@
 
 For the portal registry and the id console's two stores, the tables in
 spock-mesh-peering's list plus the tables declared local (design 3.2) must be
-exactly the store's `Tables` list in Go (for the console's onboarding store, with its
-`ReplicatedTables`), with no table in both. A table added
-to a store without a decision here fails this check.
+exactly the store's tables in Go (for the console's onboarding store, its
+`Tables` with its `ReplicatedTables`), with no table in both; for the portal,
+whose Go source classes its tables, the local list must also be its
+LocalTables. A table added to a store without a decision here fails this check.
 """
 import pathlib
 import re
@@ -17,10 +18,14 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULTS = REPO / "ops/ansible/roles/spock-mesh-peering/defaults/main.yml"
 # database -> ([(Go file, variable naming its tables)], replication-set list).
-# The portal's migrations after version 1 add tables of their own (TablesSince1).
+# The portal declares its classes itself: ReplicatedTables and LocalTables
+# (schema version 5), and TablesSince1, the tables versions 2 to 4 added.
+# LOCAL_SOURCES names a store's own local list, which must equal
+# spock_mesh_admin_local_tables for it.
 STORES = {
     "portal_registry": (
-        [("ops/goat-zenoh-portal/internal/registry/registry.go", "Tables"),
+        [("ops/goat-zenoh-portal/internal/registry/registry.go", "ReplicatedTables"),
+         ("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables"),
          ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
         "spock_mesh_portal_registry_tables"),
     "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
@@ -28,6 +33,10 @@ STORES = {
                            "spock_mesh_id_console_onboard_tables"),
     "id_console_orgs": ([("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
                         "spock_mesh_id_console_orgs_tables"),
+}
+
+LOCAL_SOURCES = {
+    "portal_registry": ("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables"),
 }
 
 
@@ -53,6 +62,12 @@ def problems(defaults):
             out.append(f"{db}: {t} is in {path} and in neither {var} nor spock_mesh_admin_local_tables")
         for t in sorted((set(rep) | set(loc)) - declared):
             out.append(f"{db}: {t} is listed for replication or as local, and {path} does not declare it")
+        if db in LOCAL_SOURCES:
+            want = set(go_tables([LOCAL_SOURCES[db]]))
+            for t in sorted(want - set(loc)):
+                out.append(f"{db}: {t} is in {LOCAL_SOURCES[db][1]} and not in spock_mesh_admin_local_tables")
+            for t in sorted(set(loc) - want):
+                out.append(f"{db}: {t} is in spock_mesh_admin_local_tables and not in {LOCAL_SOURCES[db][1]}")
         if len(rep) != len(set(rep)):
             out.append(f"{db}: {var} lists a table twice")
     return out
@@ -69,6 +84,13 @@ def main():
         broken["spock_mesh_portal_registry_tables"] = [t for t in defaults["spock_mesh_portal_registry_tables"] if t != "slot_leaves"]
         if not any("slot_leaves is in" in p for p in problems(broken)):
             raise SystemExit("check-admin-repset-tables: self-test did not catch a missing table added after version 1")
+        broken = dict(defaults)
+        broken["spock_mesh_portal_registry_tables"] = list(defaults["spock_mesh_portal_registry_tables"]) + ["portal_site"]
+        broken["spock_mesh_admin_local_tables"] = dict(defaults["spock_mesh_admin_local_tables"])
+        broken["spock_mesh_admin_local_tables"]["portal_registry"] = [
+            t for t in defaults["spock_mesh_admin_local_tables"]["portal_registry"] if t != "portal_site"]
+        if not any("portal_site is in LocalTables" in p for p in problems(broken)):
+            raise SystemExit("check-admin-repset-tables: self-test did not catch a local table listed for replication")
         print("check-admin-repset-tables: self-test ok")
         return
     bad = problems(defaults)

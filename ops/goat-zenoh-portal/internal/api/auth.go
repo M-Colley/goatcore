@@ -174,14 +174,16 @@ func (s *Server) AuthMiddleware(required bool, next http.HandlerFunc) http.Handl
 //     first commit). A token that doesn't parse cannot match any row, so it
 //     is rejected before touching the database, let alone a hash function.
 //     This is what closes the unauthenticated amplifier.
-//  2. INDEXED LOOKUP. hex(sha256(token)) against vendors.api_key_sha256 —
-//     one index probe, no key derivation, cost independent of vendor count.
-//  3. ONE bcrypt, AT MOST. A row minted before the digest column carries an
+//  2. INDEXED LOOKUP. hex(sha256(token)) against the live vendor_api_keys
+//     rows — one index probe, no key derivation, cost independent of vendor
+//     count.
+//  3. ONE bcrypt, AT MOST. A key minted before the digest column carries an
 //     empty api_key_sha256. The token names its own vendor, and `prefix` is
-//     the immutable primary key with no rename path anywhere in the
-//     registry, so the hint is authoritative: fetch THAT row and bcrypt
-//     exactly it. On a match the digest is backfilled and the row never
-//     costs a bcrypt again. There is no walk left, at any vendor count.
+//     unique with no rename path anywhere in the registry, so the hint is
+//     authoritative: fetch THAT org's newest such key and bcrypt exactly it.
+//     On a match this site learns the digest (a local row, never replicated)
+//     and the key never costs a bcrypt here again. There is no walk left, at
+//     any vendor count.
 //
 // Worst case is now one bcrypt (~70 ms) for a token naming a real, not-yet-
 // backfilled vendor; steady state is a single indexed SELECT. Convergence is
@@ -231,25 +233,22 @@ func (s *Server) resolvePrincipal(ctx context.Context, token string) (*Principal
 		return nil, err
 	}
 
-	// (3) Legacy row, not yet backfilled: at most one bcrypt, on the row the
-	// token names. A miss here is a 401, not a reason to go looking elsewhere.
-	v, err = s.reg.GetVendor(ctx, hintPrefix)
+	// (3) Legacy key, digest not learnt here yet: at most one bcrypt, on the
+	// newest such key of the org the token names. A miss here is a 401, not a
+	// reason to go looking elsewhere.
+	legacy, err := s.reg.LegacyAPIKeyFor(ctx, hintPrefix)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
+			// No legacy key on the org: step (2) was authoritative.
 			return nil, nil
 		}
 		return nil, err
 	}
-	if v.APIKeyHash == "" || v.APIKeySHA256 != "" {
-		// No credential on the row, or it already has a digest and step (2)
-		// authoritatively said this token is not it.
-		return nil, nil
-	}
 	// GHSA-fgm6: the compare runs through the gate, which bounds bcrypt CPU
-	// process-wide and caches outcomes per (row, hash, token).
-	out := legacyBcrypt.do(ctx, legacyBcryptKey(v.Prefix, v.APIKeyHash, token), func() bool {
+	// process-wide and caches outcomes per (key, hash, token).
+	out := legacyBcrypt.do(ctx, legacyBcryptKey(hintPrefix, legacy.APIKeyHash, token), func() bool {
 		apiKeyBcryptCompares.Add(1)
-		return bcrypt.CompareHashAndPassword([]byte(v.APIKeyHash), preHashForBcrypt(token)) == nil
+		return bcrypt.CompareHashAndPassword([]byte(legacy.APIKeyHash), preHashForBcrypt(token)) == nil
 	})
 	if out == legacyRefused {
 		// Not a verdict on the token: no compare ran. Say so, so the client
@@ -260,10 +259,18 @@ func (s *Server) resolvePrincipal(ctx context.Context, token string) (*Principal
 	if out != legacyMatch {
 		return nil, nil
 	}
-	// Backfill so this key never pays for bcrypt again. A failure here is not
-	// an auth failure — the caller proved the credential; we just stay slow for
-	// them until the next successful attempt.
-	if err := s.reg.SetVendorAPIKeySHA256(ctx, v.Prefix, digest); err != nil {
+	v, err = s.reg.GetVendor(ctx, hintPrefix)
+	if err != nil {
+		if errors.Is(err, registry.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	// Learn the digest so this key never pays for bcrypt here again. A failure
+	// here is not an auth failure — the caller proved the credential; we just
+	// stay slow for them until the next successful attempt. The log names the
+	// vendor by its stored prefix, never by text taken from the token.
+	if err := s.reg.LearnAPIKeyDigest(ctx, legacy.ID, digest); err != nil {
 		slog.Warn("api-key digest backfill failed; this key keeps paying bcrypt per request",
 			"vendor", v.Prefix, "err", err)
 	}

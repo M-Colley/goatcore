@@ -59,6 +59,10 @@ func (s *Server) rekeyVendor(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "notfound",
 			"no such peer; rekey reissues the portal key of an existing peer — use POST /api/vendors to onboard a new one")
 		return
+	} else if errors.Is(err, registry.ErrNotOwnerSite) {
+		writeError(w, http.StatusConflict, "not_owner_site",
+			"a slot's portal key is reissued at the site that holds the slot: "+err.Error())
+		return
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "update_key", err.Error())
 		return

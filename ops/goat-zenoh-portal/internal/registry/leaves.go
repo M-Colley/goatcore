@@ -68,8 +68,10 @@ SELECT slot_id, 0, '', 0,
  WHERE GREATEST(cert_minted_at, bundle_minted_at, collected_at, assigned_at, revoked_at) IS NOT NULL;
 `
 
-// TablesSince1 are the registry tables added after version 1. They are not in
-// Tables, which store-migrate copies and which is the version 1 set only.
+// TablesSince1 are the registry tables versions 2 to 4 added. store-migrate
+// copies the version 1 set only (TablesV1). They have no multi-writer class
+// yet, so they are in neither ReplicatedTables nor LocalTables, and no
+// replication set carries them.
 var TablesSince1 = []string{
 	"slot_leaves",
 	// migration 3, carriage.go (ADR 1251)
@@ -132,7 +134,10 @@ func AnchorOfCN(cn string) (anchor string, gen int64, ok bool) {
 }
 
 // slotReusableSQL is the free-pool condition: no leaf recorded for the slot is
-// still valid, except leaves issued for the claimant itself. $n carries the
+// still valid, except leaves issued for the claimant itself. slot_leaves is
+// in no replication set; the condition holds across sites because a slot's
+// leaves are minted (rotate, collect, onboard) only at the site that owns the
+// slot, which is the only site that claims it. $n carries the
 // clock (Unix seconds), $n+1 the claimant's identity UUID (empty = none, which no
 // leaf matches, so an unidentified claim never gets a slot with a live leaf).
 func slotReusableSQL(n int) string {
@@ -283,12 +288,15 @@ const machineQuarantineSQL = `SELECT COUNT(DISTINCT l.slot_id) FROM slot_leaves 
 // holder of the index must inherit neither. createdBefore > 0 limits it to
 // grants created before that time (the reissue of a slot reused before the
 // fix keeps what its current holder was granted since its assignment).
-func endAnchorGrants(ctx context.Context, tx *sqlx.Tx, anchor string, now int64, by string, createdBefore int64) error {
+// Each is a revocation in the ledger (schema version 5); the ledger stamps its
+// own time.
+func endAnchorGrants(ctx context.Context, tx *sqlx.Tx, anchor string, _ int64, by string, createdBefore int64) error {
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE grants SET status = 'revoked', revoked_at = $1, revoked_by = $3
-		  WHERE status = 'active'
-		    AND (producer = $2 OR (grantee_kind = 'principal' AND grantee_id = $2))
-		    AND ($4 = 0 OR created_at < $4)`, now, anchor, by, createdBefore); err != nil {
+		`SELECT goat_revoke('portal.grant', g.id, $2)
+		   FROM grants g
+		  WHERE NOT goat_revoked('portal.grant', g.id)
+		    AND (g.producer = $1 OR (g.grantee_kind = 'principal' AND g.grantee_id = $1))
+		    AND ($3 = 0 OR g.created_at < $3)`, anchor, by, createdBefore); err != nil {
 		return fmt.Errorf("data grants: %w", err)
 	}
 	return nil
@@ -309,7 +317,7 @@ func NormalizeIdentityID(id string) string {
 // SlotByID returns the slot row for slotID, or ErrNotFound.
 func (r *Registry) SlotByID(ctx context.Context, slotID string) (*Slot, error) {
 	var s Slot
-	err := r.reader().GetContext(ctx, &s, `SELECT * FROM slots WHERE slot_id = $1`, slotID)
+	err := r.reader().GetContext(ctx, &s, `SELECT * FROM slots_effective WHERE slot_id = $1`, slotID)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -340,19 +348,18 @@ func (r *Registry) StampSlotCertAt(ctx context.Context, slotID, bundleToken, bun
 	return nil
 }
 
-// StampSlotCollectedAt is StampSlotCollected under the same condition as
-// StampSlotCertAt.
+// StampSlotCollectedAt records that the slot's holder collected their own
+// fabric credential: an insert-only slot_collections row for the slot's
+// current assignment and collect round, made at the site whose range holds the
+// slot, and only while the slot is still at generation gen and linked to
+// identityID (the condition of StampSlotCertAt). A second collection of the
+// round returns ErrAlreadyDone, a call at another site ErrNotOwnerSite (design
+// §3, class 2), a slot that moved on ErrStaleGeneration, a free or unknown
+// slot ErrNotFound. The caller checks CollectedAt first; this is the guard
+// that holds when two requests race.
 func (r *Registry) StampSlotCollectedAt(ctx context.Context, slotID string, gen int64, identityID string) error {
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE slots SET collected_at = $1
-		  WHERE slot_id = $2 AND generation = $3 AND assigned_to IS NOT NULL
-		    AND lower(identity_id) IS NOT DISTINCT FROM lower($4::TEXT)`,
-		time.Now().Unix(), slotID, gen, nullIfEmpty(identityID))
-	if err != nil {
-		return fmt.Errorf("stamp slot collected: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w: slot %s is no longer at generation %d for the identity it was collected by", ErrStaleGeneration, slotID, gen)
+	if _, err := r.db.ExecContext(ctx, `SELECT portal_collect_slot($1, $2, $3)`, slotID, gen, identityID); err != nil {
+		return fmt.Errorf("stamp slot collected: %w", mapSiteError(err))
 	}
 	return nil
 }
@@ -425,7 +432,7 @@ func (r *Registry) SlotBindings(ctx context.Context) ([]SlotBinding, error) {
 	}
 	var writes []Grant
 	if err := r.reader().SelectContext(ctx, &writes,
-		`SELECT * FROM grants WHERE action = 'write' AND grantee_kind = 'principal' ORDER BY grantee_id, producer, id`); err != nil {
+		`SELECT * FROM grants_effective WHERE action = 'write' AND grantee_kind = 'principal' ORDER BY grantee_id, producer, id`); err != nil {
 		return nil, fmt.Errorf("slot bindings: co-publish grants: %w", err)
 	}
 	now := SlotLeafClock().Unix()

@@ -25,6 +25,10 @@ type TopicSchema struct {
 	SHA256        string `db:"sha256"        json:"sha256"`
 	UploadedAt    int64  `db:"uploaded_at"   json:"uploaded_at"`
 	UploadedBy    string `db:"uploaded_by"   json:"uploaded_by"`
+	// UploadedOrder orders uploads within one uploaded_at second (schema
+	// version 5): the id is derived from (topic, version) and says nothing
+	// about when a schema arrived.
+	UploadedOrder int64 `db:"uploaded_order" json:"-"`
 }
 
 // schemaVersionRe matches the allowed version label: `v` followed by one
@@ -121,7 +125,7 @@ func (r *Registry) ListSchemasByTopic(ctx context.Context, topicID int64) ([]Top
 		// id DESC is the deterministic tiebreak when two uploads share the
 		// same second-resolution uploaded_at (the autoincrement rowid is
 		// monotonic with insertion order); without it "latest" is ambiguous.
-		`SELECT * FROM topic_schemas WHERE topic_id = $1 ORDER BY uploaded_at DESC, id DESC`,
+		`SELECT * FROM topic_schemas WHERE topic_id = $1 ORDER BY uploaded_at DESC, uploaded_order DESC, id DESC`,
 		topicID)
 	return ss, err
 }
@@ -149,7 +153,7 @@ func (r *Registry) GetLatestSchemaForTopic(ctx context.Context, topicID int64) (
 	err := r.reader().GetContext(ctx, &s,
 		// id DESC tiebreaks same-second uploads deterministically (see
 		// ListSchemasByTopic) so "latest" is the truly newest row.
-		`SELECT * FROM topic_schemas WHERE topic_id = $1 ORDER BY uploaded_at DESC, id DESC LIMIT 1`,
+		`SELECT * FROM topic_schemas WHERE topic_id = $1 ORDER BY uploaded_at DESC, uploaded_order DESC, id DESC LIMIT 1`,
 		topicID)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
@@ -190,7 +194,7 @@ func (r *Registry) GetTopicByVendorKey(ctx context.Context, vendor, key string) 
 		`SELECT * FROM topics
 		  WHERE vendor_prefix = $1 AND retired_at IS NULL
 		    AND key_pattern LIKE '%*%'
-		  ORDER BY id`,
+		  ORDER BY created_at, id`,
 		vendor); err != nil {
 		return nil, err
 	}

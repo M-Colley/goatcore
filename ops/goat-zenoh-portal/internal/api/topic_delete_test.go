@@ -19,7 +19,7 @@ func TestTopicDeleteVsRetire(t *testing.T) {
 	c := &http.Client{}
 
 	resp := doJSON(t, c, "POST", ts.URL+"/api/vendors", "dev-operator-key",
-		map[string]any{"prefix": "drs", "auto_approve": true})
+		map[string]any{"prefix": "zgr", "auto_approve": true})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register vendor: status %d", resp.StatusCode)
 	}
@@ -27,7 +27,7 @@ func TestTopicDeleteVsRetire(t *testing.T) {
 
 	create := func(key string) int64 {
 		t.Helper()
-		r := doJSON(t, c, "POST", ts.URL+"/api/vendors/drs/topics", apiKey, map[string]any{
+		r := doJSON(t, c, "POST", ts.URL+"/api/vendors/zgr/topics", apiKey, map[string]any{
 			"key_pattern": key, "format": "json",
 		})
 		if r.StatusCode != http.StatusCreated {
@@ -39,36 +39,42 @@ func TestTopicDeleteVsRetire(t *testing.T) {
 	}
 
 	// Path A — retire (default). Slot stays occupied; re-create refused.
-	idA := create("drs/radar1/RADAR-EXAMPLE/status")
+	idA := create("zgr/radar1/RADAR-EXAMPLE/status")
 	r := doJSON(t, c, "DELETE",
-		ts.URL+"/api/vendors/drs/topics/"+i64s(idA), apiKey, nil)
+		ts.URL+"/api/vendors/zgr/topics/"+i64s(idA), apiKey, nil)
 	if r.StatusCode != http.StatusNoContent {
 		t.Fatalf("retire DELETE: status %d", r.StatusCode)
 	}
-	r = doJSON(t, c, "POST", ts.URL+"/api/vendors/drs/topics", apiKey, map[string]any{
-		"key_pattern": "drs/radar1/RADAR-EXAMPLE/status", "format": "json",
+	r = doJSON(t, c, "POST", ts.URL+"/api/vendors/zgr/topics", apiKey, map[string]any{
+		"key_pattern": "zgr/radar1/RADAR-EXAMPLE/status", "format": "json",
 	})
 	if r.StatusCode != http.StatusConflict {
 		t.Errorf("re-create after retire: expected 409, got %d", r.StatusCode)
 	}
 
-	// Path B — purge. Same row, freed slot, re-create succeeds with a
-	// fresh id.
+	// Path B — purge. Same row, freed slot, re-create succeeds, under the
+	// same id: a topic's id is derived from its org and key pattern (schema
+	// version 5).
 	r2 := doJSON(t, c, "DELETE",
-		ts.URL+"/api/vendors/drs/topics/"+i64s(idA)+"?purge=true", apiKey, nil)
+		ts.URL+"/api/vendors/zgr/topics/"+i64s(idA)+"?purge=true", apiKey, nil)
 	if r2.StatusCode != http.StatusNoContent {
 		t.Fatalf("purge DELETE: status %d", r2.StatusCode)
 	}
-	idB := create("drs/radar1/RADAR-EXAMPLE/status")
-	if idB == idA {
-		t.Errorf("re-create after purge: expected fresh id, got reused %d", idA)
+	idB := create("zgr/radar1/RADAR-EXAMPLE/status")
+	if idB != idA {
+		t.Errorf("re-create after purge: id %d, want the derived id %d again", idB, idA)
+	}
+	r3 := doJSON(t, c, "DELETE",
+		ts.URL+"/api/vendors/zgr/topics/"+i64s(idB)+"?purge=true", apiKey, nil)
+	if r3.StatusCode != http.StatusNoContent {
+		t.Fatalf("purge the re-created topic: status %d", r3.StatusCode)
 	}
 
 	// Purge an already-purged id returns 404 (the GetTopic pre-check refuses).
-	r3 := doJSON(t, c, "DELETE",
-		ts.URL+"/api/vendors/drs/topics/"+i64s(idA)+"?purge=true", apiKey, nil)
-	if r3.StatusCode != http.StatusNotFound {
-		t.Errorf("purge missing: expected 404, got %d", r3.StatusCode)
+	r4 := doJSON(t, c, "DELETE",
+		ts.URL+"/api/vendors/zgr/topics/"+i64s(idB)+"?purge=true", apiKey, nil)
+	if r4.StatusCode != http.StatusNotFound {
+		t.Errorf("purge missing: expected 404, got %d", r4.StatusCode)
 	}
 }
 

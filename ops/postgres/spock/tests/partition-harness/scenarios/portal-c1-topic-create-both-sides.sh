@@ -7,14 +7,16 @@
 # Driven by: SQL in CreateTopic's shape (reg_topic in ../admin-stores.sh), the
 # write behind `POST /api/orgs/{vendor}/topics`. Before the cut the org and two
 # topics are registered at A, as on any goatnet with a catalogue. They reach B
-# by replication, which does not move B's sequence for topics.id.
+# by replication.
 #
-# Fails today, as design §3.1 says for class 1: topics.id is a per-site
-# integer sequence, so B's first topic takes an id A has already used.
+# Design §3.1 class 1, built in schema version 5: topics.id is derived from
+# (vendor_prefix, key_pattern), so the two registrations are one row under one
+# id. Both sites wrote that row, so Spock keeps one at each site.
 
 ORG="h$(xid | cut -c1-8)"
 TOPIC="$ORG/harness/new/v1"
-EXPECT=""
+EXPECT="a portal_registry resolution topics insert_exists:apply_remote 1
+b portal_registry resolution topics insert_exists:keep_local 1"
 
 seed() {
   reg_org a "$ORG"

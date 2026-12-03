@@ -50,6 +50,16 @@ type Slot struct {
 	// leaf the router admits for this slot is LeafCN(SlotID, Generation).
 	// Advanced on every assign, rotate, collect and revoke.
 	Generation int64 `db:"generation" json:"generation"`
+	// AssignmentID names the current claim of the slot, made by the claiming
+	// site (schema version 5). What happens once per tenant, collecting the
+	// credential, is recorded against it, so a reused slot starts clean.
+	// CollectedAt is read from that record (slots_effective), never stored on
+	// the slot row. NULL on a free slot.
+	AssignmentID *string `db:"assignment_id" json:"-"`
+	// CollectRound counts the times the slot's collection was reset for the
+	// same assignment (a hand-over or a re-collect reissue): a collection is
+	// recorded per assignment and round.
+	CollectRound int64 `db:"collect_round" json:"-"`
 }
 
 // ErrSlotPoolExhausted means every slot is currently assigned. The fix is a
@@ -121,7 +131,7 @@ var ErrPartnerBlockExhausted = errors.New("partner slot block exhausted")
 func (r *Registry) GetFreeSlot(ctx context.Context) (*Slot, error) {
 	var s Slot
 	err := r.reader().GetContext(ctx, &s,
-		`SELECT * FROM slots WHERE assigned_to IS NULL AND `+slotReusableSQL(1)+` ORDER BY idx ASC LIMIT 1`, SlotLeafClock().Unix(), "")
+		`SELECT * FROM slots_effective slots WHERE assigned_to IS NULL AND portal_slot_claimable(idx) AND `+slotReusableSQL(1)+` ORDER BY idx ASC LIMIT 1`, SlotLeafClock().Unix(), "")
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSlotPoolExhausted
 	}
@@ -136,7 +146,7 @@ func (r *Registry) GetFreeSlot(ctx context.Context) (*Slot, error) {
 func (r *Registry) GetFreeSlotIn(ctx context.Context, from, to int64) (*Slot, error) {
 	var s Slot
 	err := r.reader().GetContext(ctx, &s,
-		`SELECT * FROM slots WHERE assigned_to IS NULL AND idx >= $1 AND idx <= $2 AND `+slotReusableSQL(3)+` ORDER BY idx ASC LIMIT 1`,
+		`SELECT * FROM slots_effective slots WHERE assigned_to IS NULL AND idx >= $1 AND idx <= $2 AND portal_slot_claimable(idx) AND `+slotReusableSQL(3)+` ORDER BY idx ASC LIMIT 1`,
 		from, to, SlotLeafClock().Unix(), "")
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrPartnerBlockExhausted
@@ -222,7 +232,7 @@ func (r *Registry) allocateSlot(ctx context.Context, systemID, identityID string
 	var s Slot
 	if from != nil && to != nil {
 		err = tx.GetContext(ctx, &s,
-			`SELECT * FROM slots WHERE assigned_to IS NULL AND idx >= $1 AND idx <= $2 AND `+slotReusableSQL(3)+` ORDER BY idx ASC LIMIT 1`,
+			`SELECT * FROM slots_effective slots WHERE assigned_to IS NULL AND idx >= $1 AND idx <= $2 AND portal_slot_claimable(idx) AND `+slotReusableSQL(3)+` ORDER BY idx ASC LIMIT 1`,
 			*from, *to, SlotLeafClock().Unix(), identityID)
 		if errors.Is(err, sql.ErrNoRows) {
 			// NOT ErrSlotPoolExhausted, and NOT a fallback to an ordinary slot.
@@ -230,7 +240,7 @@ func (r *Registry) allocateSlot(ctx context.Context, systemID, identityID string
 		}
 	} else {
 		err = tx.GetContext(ctx, &s,
-			`SELECT * FROM slots WHERE assigned_to IS NULL AND `+slotReusableSQL(1)+` ORDER BY idx ASC LIMIT 1`, SlotLeafClock().Unix(), identityID)
+			`SELECT * FROM slots_effective slots WHERE assigned_to IS NULL AND portal_slot_claimable(idx) AND `+slotReusableSQL(1)+` ORDER BY idx ASC LIMIT 1`, SlotLeafClock().Unix(), identityID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrSlotPoolExhausted
 		}
@@ -250,17 +260,21 @@ func (r *Registry) allocateSlot(ctx context.Context, systemID, identityID string
 	//
 	// The assignment advances the generation (GHSA-rr3p): the new holder's leaf
 	// carries a CN no earlier leaf for this slot had, so none of those match the
-	// subject the fragment renders for it.
-	var gen int64
-	if err := tx.GetContext(ctx, &gen,
-		`UPDATE slots SET assigned_to = $1, assigned_at = $2, revoked_at = NULL,
+	// subject the fragment renders for it. It is a new assignment, so nothing
+	// collected under an earlier one counts for it.
+	var assigned struct {
+		Generation   int64  `db:"generation"`
+		AssignmentID string `db:"assignment_id"`
+	}
+	if err := tx.GetContext(ctx, &assigned,
+		`UPDATE slots SET assigned_to = $1, assigned_at = $2, revoked_at = NULL, assignment_id = gen_random_uuid()::text,
 		    enrolled_by = NULL, node_class = NULL, autonomy = NULL, affiliation = NULL, workloads = NULL, enrolled_at = NULL,
 		    identity_id = NULL,
 		    cert_minted_at = NULL, bundle_token = NULL, bundle_path = NULL, bundle_minted_at = NULL,
 		    collected_at = NULL,
 		    generation = generation + 1
 		 WHERE slot_id = $3
-		 RETURNING generation`,
+		 RETURNING generation, assignment_id`,
 		systemID, now, s.SlotID); err != nil {
 		return nil, fmt.Errorf("assign slot: %w", err)
 	}
@@ -288,7 +302,8 @@ func (r *Registry) allocateSlot(ctx context.Context, systemID, identityID string
 	s.IdentityID = nil
 	s.CertMintedAt, s.BundleToken, s.BundlePath, s.BundleMintedAt = nil, nil, nil, nil
 	s.CollectedAt = nil
-	s.Generation = gen
+	s.Generation = assigned.Generation
+	s.AssignmentID = &assigned.AssignmentID
 	return &s, nil
 }
 
@@ -365,6 +380,14 @@ func (r *Registry) RelinkSlotIdentity(ctx context.Context, slotID, identityID st
 		return out, fmt.Errorf("stamp slot identity: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Island mode: the slot's link, and with it the hand-over that ends the
+	// previous holder's keys, changes only at the site that owns the slot.
+	if _, err := tx.ExecContext(ctx, `SELECT portal_require_slot_owner($1)`, slotID); err != nil {
+		if err = mapSiteError(err); errors.Is(err, ErrNotFound) {
+			return out, fmt.Errorf("slot %q not found", slotID)
+		}
+		return out, err
+	}
 	var cur struct {
 		IdentityID *string `db:"identity_id"`
 		Generation int64   `db:"generation"`
@@ -409,7 +432,7 @@ func (r *Registry) RelinkSlotIdentity(ctx context.Context, slotID, identityID st
 	if out.HandedOver {
 		var gen int64
 		if err := tx.GetContext(ctx, &gen,
-			`UPDATE slots SET generation = generation + 1,
+			`UPDATE slots SET generation = generation + 1, collect_round = collect_round + 1,
 			    cert_minted_at = NULL, bundle_token = NULL, bundle_path = NULL, bundle_minted_at = NULL, collected_at = NULL
 			  WHERE slot_id = $1 RETURNING generation`, slotID); err != nil {
 			return out, fmt.Errorf("stamp slot identity: hand-over: %w", err)
@@ -418,8 +441,13 @@ func (r *Registry) RelinkSlotIdentity(ctx context.Context, slotID, identityID st
 		if err := supersedeLeaves(ctx, tx, slotID, now); err != nil {
 			return out, err
 		}
+		// The org's API keys are rows of vendor_api_keys (schema version 5);
+		// retiring them is a revocation in the ledger, so every live key of
+		// the previous holder stops authenticating at every site.
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE vendors SET api_key_hash = '', api_key_sha256 = '' WHERE prefix = $1`, slotID); err != nil {
+			`SELECT goat_revoke('portal.api_key', k.id, 'slot-hand-over')
+			   FROM vendor_api_keys k JOIN vendors v ON v.id = k.vendor_id
+			  WHERE v.prefix = $1 AND NOT goat_revoked('portal.api_key', k.id)`, slotID); err != nil {
 			return out, fmt.Errorf("stamp slot identity: hand-over: api key: %w", err)
 		}
 		if err := tx.SelectContext(ctx, &out.MachinesStillLive,
@@ -470,7 +498,7 @@ func (r *Registry) SlotForIdentity(ctx context.Context, identityID string) (*Slo
 	}
 	var slots []Slot
 	if err := r.reader().SelectContext(ctx, &slots,
-		`SELECT * FROM slots WHERE lower(identity_id) = lower($1) AND assigned_to IS NOT NULL AND revoked_at IS NULL ORDER BY idx ASC`,
+		`SELECT * FROM slots_effective WHERE lower(identity_id) = lower($1) AND assigned_to IS NOT NULL AND revoked_at IS NULL ORDER BY idx ASC`,
 		NormalizeIdentityID(identityID)); err != nil {
 		return nil, fmt.Errorf("slot for identity: %w", err)
 	}
@@ -494,7 +522,7 @@ func (r *Registry) LiveSlotForAlias(ctx context.Context, alias string) (*Slot, e
 	}
 	var slots []Slot
 	if err := r.reader().SelectContext(ctx, &slots,
-		`SELECT * FROM slots WHERE assigned_to = $1 AND revoked_at IS NULL ORDER BY idx ASC`, alias); err != nil {
+		`SELECT * FROM slots_effective WHERE assigned_to = $1 AND revoked_at IS NULL ORDER BY idx ASC`, alias); err != nil {
 		return nil, fmt.Errorf("live slot for alias: %w", err)
 	}
 	switch len(slots) {
@@ -505,24 +533,6 @@ func (r *Registry) LiveSlotForAlias(ctx context.Context, alias string) (*Slot, e
 	default:
 		return nil, ErrAmbiguous
 	}
-}
-
-// StampSlotCollected records that the slot's owner collected their own fabric
-// credential. Set once, at the moment the credential is handed over; the caller
-// checks CollectedAt first and refuses a second collection, so this is not an
-// idempotent "touch" — a second call overwriting the timestamp would erase when
-// the credential actually left the building. Errors if the slot id is unknown.
-func (r *Registry) StampSlotCollected(ctx context.Context, slotID string) error {
-	now := time.Now().Unix()
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE slots SET collected_at = $1 WHERE slot_id = $2`, now, slotID)
-	if err != nil {
-		return fmt.Errorf("stamp slot collected: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("slot %q not found", slotID)
-	}
-	return nil
 }
 
 // SlotPoolCounts returns (total slots baked, live assigned slots). Both are 0 on

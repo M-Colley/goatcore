@@ -213,8 +213,10 @@ type decideRequestBody struct {
 }
 
 // handleApproveAccessRequest approves a pending request: the producer custodian
-// or an operator mints a grant row from the request's grantee + producer, then
-// marks the request approved (a single-shot guarded UPDATE — no double-mint).
+// or an operator records the approval and mints the grant row from the
+// request's grantee + producer, in one transaction (registry.ApproveRequest:
+// one decision per request, at the request's owner site — no double-mint, and
+// no grant behind a request another site declined).
 func (s *Server) handleApproveAccessRequest(w http.ResponseWriter, r *http.Request) {
 	req, ok := s.loadPendingRequest(w, r)
 	if !ok {
@@ -239,19 +241,10 @@ func (s *Server) handleApproveAccessRequest(w http.ResponseWriter, r *http.Reque
 		Justification: justification,
 		EffectiveTo:   body.EffectiveTo,
 	}
-	if err := s.reg.CreateGrant(r.Context(), grant); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
-		return
-	}
-	if err := s.reg.DecideRequest(r.Context(), req.ID, registry.RequestApproved, actorOf(r), grant.ID, body.Note); err != nil {
-		// The grant was minted but the request wasn't pending anymore — revoke the
-		// just-minted grant so we never leave a stray grant behind a lost race.
-		_ = s.reg.RevokeGrant(r.Context(), grant.ID, actorOf(r))
-		if errors.Is(err, registry.ErrRequestNotPending) {
-			writeError(w, http.StatusConflict, "not_pending", "request was already decided")
-			return
+	if err := s.reg.ApproveRequest(r.Context(), req.ID, actorOf(r), body.Note, grant); err != nil {
+		if !writeDecideError(w, err) {
+			writeError(w, http.StatusBadRequest, "validate", err.Error())
 		}
-		writeError(w, http.StatusInternalServerError, "decide", err.Error())
 		return
 	}
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "data.access.approve", req.Producer,
@@ -273,16 +266,29 @@ func (s *Server) handleDeclineAccessRequest(w http.ResponseWriter, r *http.Reque
 	var body decideRequestBody
 	_ = readJSON(w, r, &body)
 	if err := s.reg.DecideRequest(r.Context(), req.ID, registry.RequestDeclined, actorOf(r), "", body.Note); err != nil {
-		if errors.Is(err, registry.ErrRequestNotPending) {
-			writeError(w, http.StatusConflict, "not_pending", "request was already decided")
-			return
+		if !writeDecideError(w, err) {
+			writeError(w, http.StatusInternalServerError, "decide", err.Error())
 		}
-		writeError(w, http.StatusInternalServerError, "decide", err.Error())
 		return
 	}
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "data.access.decline", req.Producer,
 		fmt.Sprintf(`{"request":%q,"note":%q}`, req.ID, body.Note))
 	writeJSON(w, http.StatusOK, map[string]any{"request": req.ID, "status": registry.RequestDeclined})
+}
+
+// writeDecideError answers the decision errors every decide path shares and
+// reports whether it wrote a response.
+func writeDecideError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, registry.ErrRequestNotPending):
+		writeError(w, http.StatusConflict, "not_pending", "request was already decided")
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site",
+			"this request is decided at the site that took it: "+err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 // loadPendingRequest loads the {id} request and confirms it is still pending,

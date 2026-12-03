@@ -136,7 +136,7 @@ database, reports `spock_ace_lww_lost_readable{site,peer,db} 0`, and still
 exits 0. It reports `1` when the count was made, or the database has no
 Spock. The partition harness
 (`ops/postgres/spock/tests/partition-harness`, scenario
-`portal-c1-two-topics-both-sides-loss-reported`) proves the count on a real
+`portal-c1-same-topic-both-sides-loss-reported`) proves the count on a real
 heal.
 
 ## What this role does NOT do

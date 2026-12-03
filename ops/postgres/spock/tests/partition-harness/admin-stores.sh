@@ -111,15 +111,17 @@ cdb() { q "$1" id_console_onboard "$2"; }
 now_s() { date +%s; }
 
 reg_org() { # reg_org <site> <prefix>   an approved org, as CreateVendor then ApproveVendor leave it
-  reg "$1" "INSERT INTO vendors (prefix, api_key_hash, display_name, approved_at, approver, created_at)
-            VALUES ('$2', 'not-a-hash', '$2', $(now_s), 'partition-harness', $(now_s));"
+  # The org row holds no API key from schema version 5 (vendor_api_keys does).
+  reg "$1" "INSERT INTO vendors (prefix, display_name, approved_at, approver, created_at)
+            VALUES ('$2', '$2', $(now_s), 'partition-harness', $(now_s));"
 }
-reg_topic() { # reg_topic <site> <org> <key pattern>  -> the new topic's id, or "refused: <reason>"
-  # CreateTopic: the id is the table's own sequence; a unique violation is
-  # what the portal reports as "topic exists".
+reg_topic() { # reg_topic <site> <org> <key pattern> [format]  -> the new topic's id, or "refused: <reason>"
+  # CreateTopic: the id is derived from the org and key pattern (schema
+  # version 5, class 1); a unique violation is what the portal reports as
+  # "topic exists".
   local out
   if out="$(reg "$1" "INSERT INTO topics (vendor_prefix, key_pattern, format, created_at)
-                      VALUES ('$2', '$3', 'json', $(now_s)) RETURNING id;" 2>&1)"; then
+                      VALUES ('$2', '$3', '${4:-json}', $(now_s)) RETURNING id;" 2>&1)"; then
     echo "$out"
   else
     echo "refused: $(grep -E 'ERROR|DETAIL' <<<"$out" | sed -E 's/^.*(ERROR|DETAIL): *//' | paste -sd ' ' -)"

@@ -15,8 +15,8 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/api"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/certmint"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/zenohproxy"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
@@ -42,7 +42,7 @@ func newBudgetTestServer(t *testing.T, selfBlock int) *httptest.Server {
 	if err := os.WriteFile(cfg.ACLConfigPath, []byte(aclFixture), 0o644); err != nil {
 		t.Fatalf("write acl fixture: %v", err)
 	}
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

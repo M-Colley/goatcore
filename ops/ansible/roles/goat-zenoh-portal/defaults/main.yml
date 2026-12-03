@@ -682,6 +682,11 @@ portal_carriage_read: "*/**"
 #     and the binary refuses to start on one of the two without the other. ---
 portal_site: "{{ goatnet_site | default('') }}"
 portal_hub_site: "{{ goatnet_hub_site | default('') }}"
+# Each site's share of the slot pool, the same list at every site:
+# comma-separated site:lo-hi, for example "zagros_a:0-499,zagros_b:500-999".
+# Declared once per goatnet (group_vars). A host that declares goatnet_site
+# needs it: the deploy fails without it, and so does the binary.
+portal_slot_ranges: "{{ goatnet_slot_ranges | default('') }}"
 
 # --- The write classes open at every site (island_write_classes, a
 #     goatnet-level list of 1 to 5 declared once in the goatnet's group_vars;

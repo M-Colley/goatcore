@@ -2,7 +2,9 @@
 # Row P13. Class 5: a bulk write that runs at the hub only, after heal.
 # Pass beyond the common conditions (inventory §10, "Repair runs at the hub
 # only"): the repair runs at the hub (site A) after heal, nothing runs at B,
-# and the repaired spelling is the value at both sites.
+# and the repaired spelling is the value at both sites. Its audit event is at
+# the hub alone: audit_events is a local table from schema version 5 (design
+# §3.2, inventory P41), so B holds none.
 #
 # Driven by: SQL in the shape of RepairAffiliations' apply
 # (ops/goat-zenoh-portal/internal/registry/affiliation_repair.go), the write
@@ -37,13 +39,14 @@ after_heal() {
 }
 
 check() {
-  local s
+  local s want
   for s in a b; do
     expect_eq "$s: $CUSTODIAN's grant spelling" \
       "$(reg "$s" "SELECT affiliation FROM machine_grants WHERE custodian = '$CUSTODIAN';")" "$NEW"
     expect_eq "$s: machines under the repaired spelling" \
       "$(reg "$s" "SELECT count(*) FROM slots WHERE enrolled_by = '$CUSTODIAN' AND affiliation = '$NEW';")" 2
-    expect_eq "$s: repair audit events" \
-      "$(reg "$s" "SELECT count(*) FROM audit_events WHERE action = 'affiliation-repair' AND target = '$CUSTODIAN';")" 1
+    want=0; [[ "$s" == a ]] && want=1
+    expect_eq "$s: repair audit events (a local table)" \
+      "$(reg "$s" "SELECT count(*) FROM audit_events WHERE action = 'affiliation-repair' AND target = '$CUSTODIAN';")" "$want"
   done
 }

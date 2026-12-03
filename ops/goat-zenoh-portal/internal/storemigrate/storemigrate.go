@@ -17,6 +17,12 @@
 // whose later columns were added by ALTER TABLE dumps the same as a fresh one,
 // and it does not depend on either engine's collation.
 //
+// Both directions copy schema version 1, the step A schema the SQLite file
+// maps to one to one. Import creates version 1 only; the portal applies the
+// later versions (ADR 1165 step B) when it next starts. Export refuses a
+// database the portal has moved past version 1: from step B on, the way back
+// is a Postgres point-in-time restore, not a SQLite file.
+//
 // This package is the only place in the module that reads SQLite.
 package storemigrate
 
@@ -83,14 +89,14 @@ type Store struct {
 	// ExportOrder is the ORDER BY used when export inserts a table's rows, so
 	// rowids in the new file follow creation order.
 	ExportOrder map[string]string
-	// migrate creates the store's Postgres schema (the store's own Open).
+	// migrate creates the store's Postgres schema at version 1.
 	migrate func(dsn string) error
 }
 
 // Registry is the portal registry (PORTAL_DB / PORTAL_DB_DSN).
 var Registry = Store{
 	Name:         "registry",
-	Tables:       registry.Tables,
+	Tables:       registry.TablesV1,
 	SQLiteSchema: registrySQLiteSchema + registrySQLiteAdditive,
 	Identity: map[string]string{
 		"topics":              "id",
@@ -133,9 +139,9 @@ var Registry = Store{
 		}
 		defer func() { _ = db.Close() }() //nolint:errcheck // process exit
 		if err := pgstore.Migrate(ctx, db, registry.Migrations[:1]); err != nil {
-			return err
+			return fmt.Errorf("apply schema version 1: %w", err)
 		}
-		return pgstore.RequireTables(ctx, db, registry.Tables...)
+		return pgstore.RequireTables(ctx, db, registry.TablesV1...)
 	},
 }
 

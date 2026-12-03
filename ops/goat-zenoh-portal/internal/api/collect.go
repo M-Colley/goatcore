@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
@@ -72,6 +74,10 @@ type collectResponse struct {
 //
 // Collection is the same mint onboarding does today, moved later and
 // authenticated differently. No new decoupled portal operation is required.
+// collectionWorkTimeout bounds the checks, key rotation, mint and stamp a
+// collection runs while it holds its slot's lock.
+const collectionWorkTimeout = 2 * time.Minute
+
 func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request) {
 	var req collectRequest
 	if err := readJSON(w, r, &req); err != nil {
@@ -114,6 +120,36 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	anchor := slot.SlotID
+	// One collection of this slot at a time: the checks below, the key
+	// rotation, the mint and the stamp run under the slot's lock, and the
+	// slot is read again once the lock is held.
+	unlock, err := s.reg.LockSlotCollection(r.Context(), anchor)
+	if errors.Is(err, registry.ErrCollectionBusy) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "collection_busy",
+			"another collection of this slot is running and did not finish in time; nothing was handed out, collect again shortly")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	defer unlock()
+	// The work under the lock has a deadline of its own, so a stalled write
+	// cannot hold the slot's lock for as long as the client waits.
+	wctx, cancel := context.WithTimeout(r.Context(), collectionWorkTimeout)
+	defer cancel()
+	r = r.WithContext(wctx)
+	slot, err = s.reg.SlotForIdentity(r.Context(), identityID)
+	switch {
+	case errors.Is(err, registry.ErrNotFound) || (err == nil && slot.SlotID != anchor):
+		writeError(w, http.StatusConflict, "slot_changed_hands",
+			"the slot linked to this identity changed while the collection waited; nothing was handed out, collect again")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
 	handle := ""
 	if slot.AssignedTo != nil {
 		handle = *slot.AssignedTo
@@ -128,6 +164,20 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "already_collected",
 			"this identity's fabric credential was already collected and shown once; the plaintext is unrecoverable. "+
 				"If it was lost, an operator re-issues in place with POST /api/orgs/{anchor}/rotate — which invalidates the previous copy deliberately.")
+		return
+	}
+
+	// Collection happens at the site whose slot range holds the slot (island
+	// mode, design §3 class 2). Another site refuses before minting anything:
+	// two cut-off sites each handing out the one collection is the failure
+	// this check exists to stop.
+	if err := s.reg.RequireSlotOwner(r.Context(), anchor); err != nil {
+		if errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site",
+				"this identity's fabric credential is collected at the site that holds its slot, not here: "+err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
 
@@ -208,6 +258,9 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "update_key", err.Error())
 		return
 	}
+	if testHookCollectRotated != nil {
+		testHookCollectRotated()
+	}
 
 	res, err := s.mintSlotLeaf(r.Context(), anchor, apiKey, gen, false, identityID)
 	if err != nil {
@@ -247,7 +300,20 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 	// leaves collected_at NULL and the person can collect again; stamping first
 	// would burn their one collection on a mint that never produced a bundle.
 	if err := s.reg.StampSlotCollectedAt(r.Context(), anchor, gen, identityID); err != nil {
-		writeError(w, http.StatusConflict, "slot_changed_hands", err.Error()+"; nothing was handed out, collect again")
+		switch {
+		case errors.Is(err, registry.ErrAlreadyDone):
+			// Another request collected this assignment between the check
+			// above and now. The bundle this request minted is not handed out.
+			writeError(w, http.StatusConflict, "already_collected",
+				"this identity's fabric credential was collected by another request a moment ago; "+
+					"if that was not the holder, an operator re-issues in place with POST /api/orgs/{anchor}/rotate.")
+		case errors.Is(err, registry.ErrNotOwnerSite):
+			writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+		case errors.Is(err, registry.ErrStaleGeneration), errors.Is(err, registry.ErrNotFound):
+			writeError(w, http.StatusConflict, "slot_changed_hands", err.Error()+"; nothing was handed out, collect again")
+		default:
+			writeError(w, http.StatusInternalServerError, "stamp_collected", err.Error())
+		}
 		return
 	}
 	collected, err := s.reg.SlotForIdentity(r.Context(), identityID)
@@ -287,3 +353,8 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 			"rotation re-issues in place and invalidates whatever you already hold.",
 	})
 }
+
+// Test hooks: nil outside tests (export_test.go sets them).
+var (
+	testHookCollectRotated func()
+)

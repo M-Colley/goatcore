@@ -105,6 +105,11 @@ func TestRelinkSlotIdentity_handOverEndsThePreviousHoldersAllowances(t *testing.
 	if err != nil || v.APIKeyHash != "" || v.APIKeySHA256 != "" {
 		t.Fatalf("A's api key survived the hand-over: %+v, %v", v, err)
 	}
+	// The key lives in vendor_api_keys (schema version 5): the hand-over
+	// revokes it in the ledger, so it no longer authenticates.
+	if got, err := r.VendorByAPIKeySHA256(ctx, "d"); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("A's api key still authenticates after the hand-over: %+v, %v", got, err)
+	}
 	if q, err := r.MachineQuotaFor(ctx, s.SlotID); err == nil && q.Quota != 0 {
 		t.Fatalf("machine grant inherited by B: %+v", q)
 	}
@@ -328,5 +333,44 @@ func TestPrepatchLinkedSlot_backfillAttributesAndRelinkHandsOver(t *testing.T) {
 	rl, err := r.RelinkSlotIdentity(ctx, a, idB)
 	if err != nil || !rl.HandedOver || rl.PreviousHolder != idA || rl.GenerationTo != 1 {
 		t.Fatalf("relink of a pre-fix linked slot = (%+v, %v), want a hand-over from A to generation 1", rl, err)
+	}
+}
+
+// A collection is once per assignment and collect round: a second collection
+// of the same round is refused, and a hand-over to another person starts a
+// new round, so the new holder collects their own credential.
+func TestCollectOncePerRound_handOverStartsANewRound(t *testing.T) {
+	ctx := context.Background()
+	r := open(t)
+	if _, err := r.InitializeSlotPool(ctx, "collect-round", 2); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := r.AllocateSlot(ctx, "holder")
+	if err := r.StampSlotIdentity(ctx, s.SlotID, idA); err != nil {
+		t.Fatal(err)
+	}
+	gen, err := r.BumpSlotGeneration(ctx, s.SlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StampSlotCollectedAt(ctx, s.SlotID, gen, idA); err != nil {
+		t.Fatalf("A's collection: %v", err)
+	}
+	if err := r.StampSlotCollectedAt(ctx, s.SlotID, gen, idA); !errors.Is(err, registry.ErrAlreadyDone) {
+		t.Fatalf("A's second collection: %v, want ErrAlreadyDone", err)
+	}
+	a, err := r.SlotForIdentity(ctx, idA)
+	if err != nil || a.CollectedAt == nil {
+		t.Fatalf("A's slot after collecting = %+v, %v; want CollectedAt set", a, err)
+	}
+	if rl, err := r.RelinkSlotIdentity(ctx, s.SlotID, idB); err != nil || !rl.HandedOver {
+		t.Fatalf("expected a hand-over: %+v %v", rl, err)
+	}
+	b, err := r.SlotForIdentity(ctx, idB)
+	if err != nil || b.CollectedAt != nil {
+		t.Fatalf("B's slot after the hand-over = %+v, %v; want not collected", b, err)
+	}
+	if err := r.StampSlotCollectedAt(ctx, s.SlotID, b.Generation, idB); err != nil {
+		t.Fatalf("B's collection: %v", err)
 	}
 }

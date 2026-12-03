@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -111,5 +112,56 @@ func TestReissue_preFixRotationIsACandidate(t *testing.T) {
 	}
 	if len(cands) != 1 || cands[0].SlotID != a(0) || cands[0].Path() != registry.ReissueRecollect {
 		t.Fatalf("candidates = %+v, want only slot 0 (rotated during its assignment), path recollect", cands)
+	}
+}
+
+// A reissue changes a slot's generation and collection round, so it runs
+// only at the site that owns the slot: elsewhere it is refused and the slot
+// is left as it was.
+func TestReissue_onlyAtTheSlotsOwnerSite(t *testing.T) {
+	ctx := context.Background()
+	r := open(t)
+	if _, err := r.InitializeSlotPool(ctx, "reissue-site", 2); err != nil {
+		t.Fatal(err)
+	}
+	a := func(k int) string { return registry.SlotAnchor("reissue-site", k) }
+	past := time.Now().Add(-48 * time.Hour).Unix()
+	now := time.Now().Unix()
+	db := r.DB()
+	if _, err := db.ExecContext(ctx, `UPDATE slots SET assigned_to='p0', assigned_at=$1, identity_id=$2, cert_minted_at=$1, collected_at=$1 WHERE slot_id=$3`, now, idA, a(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_events (occurred_at, actor, action, target, details) VALUES ($1,'op','vendor-delete',$2,'{}')`, past, a(0)); err != nil {
+		t.Fatal(err)
+	}
+	ranges, err := registry.ParseSlotRanges("site_a:0-0,site_b:1-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetHub(ctx, "site_a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetSite(ctx, "site_b"); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := r.ReissueCandidates(ctx)
+	if err != nil || len(cands) != 1 || cands[0].SlotID != a(0) {
+		t.Fatalf("candidates = %+v (%v), want slot 0", cands, err)
+	}
+	ok, err := r.ApplyReissue(ctx, "test", cands[0])
+	if ok || !errors.Is(err, registry.ErrNotOwnerSite) {
+		t.Fatalf("site_b reissuing site_a's slot = %v, %v; want ErrNotOwnerSite", ok, err)
+	}
+	if g := slotGeneration(t, r, a(0)); g != 0 {
+		t.Fatalf("site_b moved site_a's slot to generation %d", g)
+	}
+	if err := r.SetSite(ctx, "site_a"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := r.ApplyReissue(ctx, "test", cands[0]); err != nil || !ok {
+		t.Fatalf("site_a reissuing its own slot = %v, %v", ok, err)
 	}
 }

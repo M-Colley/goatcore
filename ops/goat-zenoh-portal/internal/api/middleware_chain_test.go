@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // chain is Routes() with the given handler in place of the mux.
@@ -112,7 +112,7 @@ func TestHealth_503IsAProblemWithHealthMembers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

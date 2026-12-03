@@ -46,10 +46,12 @@ REPSET = {"netbird": "netbird_mgmt", "kratos": "ory_narrow", "hydra": "ory_narro
 # The admin stores (design island-mode-multi-writer.md §2.1). No role puts
 # them in a replication set yet (program step 6), so the harness replicates
 # what each store declares as its tables: database -> [(Go file, variable)].
-# The portal's later migrations add tables of their own (TablesSince1).
+# The portal's are the tables its multi-writer schema (version 5) classes as
+# replicated; its local tables (the site's name, learnt key digests, the audit
+# log) and the tables versions 2 to 4 added (TablesSince1, not classed yet)
+# are not replicated.
 STORE_TABLES = {
-    "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "Tables"),
-                        ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
+    "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "ReplicatedTables")],
     "id_console_onboard": [("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
                            ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables")],
     "id_console_orgs": [("ops/goat-id-console/internal/orgstore/store.go", "Tables")],

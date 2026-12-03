@@ -12,8 +12,8 @@ import (
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/access"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
 )
 
@@ -51,7 +51,7 @@ func (f fakeHumans) listAll(_ context.Context) ([]identityRef, error) {
 func dataRolesTestServer(t *testing.T) (http.Handler, string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open registry: %v", err)
 	}

@@ -171,8 +171,8 @@ spock_mesh_netbird_mgmt_tables:
 #       replication_sets: [id_console]
 #       repset: {name: id_console, tables: "{{ spock_mesh_id_console_orgs_tables }}"}
 #
-# Each list is the store's own `Tables` list in Go (and, for the portal,
-# `TablesSince1`) less the tables in
+# Each list is the store's own `Tables` list in Go (for the portal,
+# `ReplicatedTables` and `TablesSince1`) less the tables in
 # spock_mesh_admin_local_tables; ops/ci/check-admin-repset-tables.py holds the
 # three to the Go source, so a new table is a decision made here.
 #
@@ -194,6 +194,15 @@ spock_mesh_portal_registry_tables:
   - data_access_requests
   - probation
   - topic_budgets
+  # Added at schema version 5 (multi-writer): the revocation ledger, API
+  # keys, one-time decisions, slot ranges and collections, and the hub each
+  # site was given.
+  - goat_revocations
+  - vendor_api_keys
+  - data_access_decisions
+  - slot_ranges
+  - slot_collections
+  - portal_hub_views
   # Added after version 1 (TablesSince1): leaves issued per slot, and
   # carriage (ADR 1251). carriage_pods also carries a pod's last pull, a
   # counter that moves to the per-site store with the others (design 3.2).
@@ -226,6 +235,8 @@ spock_mesh_id_console_orgs_tables:
 # had no writer since progress.go and is dropped by schema step B.
 spock_mesh_admin_local_tables:
   portal_registry:
+    - portal_site
+    - vendor_api_key_digests
     - audit_events
     - audit_replay_cursor
     - vendor_progress

@@ -737,7 +737,7 @@ func (r *Registry) MachinesForCustodian(ctx context.Context, custodian string) (
 	custodian = r.normalizeCustodian(ctx, custodian)
 	var out []Slot
 	err := r.reader().SelectContext(ctx, &out,
-		`SELECT * FROM slots
+		`SELECT * FROM slots_effective
 		 WHERE enrolled_by = $1 AND revoked_at IS NULL
 		 ORDER BY enrolled_at DESC, idx ASC`, custodian)
 	if err != nil {
@@ -753,7 +753,7 @@ func (r *Registry) MachinesForCustodian(ctx context.Context, custodian string) (
 func (r *Registry) MachineByAnchor(ctx context.Context, anchor string) (*Slot, error) {
 	var s Slot
 	err := r.reader().GetContext(ctx, &s,
-		`SELECT * FROM slots
+		`SELECT * FROM slots_effective
 		 WHERE slot_id = $1 AND enrolled_by IS NOT NULL AND revoked_at IS NULL`, anchor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -771,7 +771,7 @@ func (r *Registry) MachineByAnchor(ctx context.Context, anchor string) (*Slot, e
 func (r *Registry) AllEnrolledMachines(ctx context.Context) ([]Slot, error) {
 	var out []Slot
 	err := r.reader().SelectContext(ctx, &out,
-		`SELECT * FROM slots
+		`SELECT * FROM slots_effective
 		 WHERE enrolled_by IS NOT NULL AND revoked_at IS NULL
 		 ORDER BY enrolled_at DESC, idx ASC`)
 	if err != nil {

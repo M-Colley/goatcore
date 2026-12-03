@@ -9,8 +9,8 @@ package registry_test
 import (
 	"testing"
 
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 const custSalt = "custodian-normalization-test"
@@ -19,7 +19,7 @@ const custSalt = "custodian-normalization-test"
 // assigned and therefore normalized to anchors.
 func poolRegistry(t *testing.T) (*registry.Registry, string) {
 	t.Helper()
-	path := pgtest.DSN(t)
+	path := registrytest.DSN(t)
 	r, err := registry.Open(path)
 	if err != nil {
 		t.Fatalf("open: %v", err)

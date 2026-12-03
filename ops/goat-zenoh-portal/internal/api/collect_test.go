@@ -389,7 +389,10 @@ func TestCollect_RecycledSlotDoesNotInheritThePriorTenantsCredential(t *testing.
 		t.Fatalf("DeleteVendor: %v", err)
 	}
 
-	// Tenant two claims the SAME slot with the credential deferred.
+	// Tenant two claims the SAME slot with the credential deferred: past the
+	// reuse quarantine of tenant one's leaf, the freed slot is the lowest
+	// claimable one again.
+	pastReuseQuarantine(t)
 	second := doJSON(t, c, "POST", ts.URL+"/api/orgs", "dev-operator-key", map[string]any{
 		"prefix": "isr-recon-det", "identity_id": collectorIdentity, "defer_credential": true,
 	})
@@ -398,7 +401,7 @@ func TestCollect_RecycledSlotDoesNotInheritThePriorTenantsCredential(t *testing.
 	}
 	reclaimed, _ := mustReadJSON(t, second)["slot_id"].(string)
 	if reclaimed != anchor {
-		t.Skipf("pool handed out a different slot (%s vs %s) — recycling not exercised", reclaimed, anchor)
+		t.Fatalf("pool handed out a different slot (%s vs %s): recycling not exercised", reclaimed, anchor)
 	}
 
 	// The prior tenant's stamps must be gone, or collection is refused forever.

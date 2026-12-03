@@ -1,6 +1,6 @@
 # Island mode write inventory: every write to the four admin stores, with its class
 
-**Status:** Written 2026-10-29, read from code at `8591afeb7` (branch `track/island-multiwriter-plan`) and the NetBird fork `USAREUR-AF/netbird` at `274076d5f`. Every rule in §8 is Designed; none is built, except that with a site configured the console's claims (C7, C18), its decisions, edits, results and invite edits (C4, C5, C6, C8, C9, C13, C18, C20) and its requeue and archive sweeps (the reaper half of X10: C15, C19) act only on rows the site owns, an action queued for a proposal (C16) takes the proposal's owner, and the class 2 decisions on ssh keys, operator keys, reactivation requests and orgs (C22, C24, C27, C32) are made only at the owner site (design §3.1). Step 5 of `island-mode-program.md`. Design: [`island-mode-multi-writer.md`](island-mode-multi-writer.md). Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
+**Status:** Written 2026-10-29, read from code at `8591afeb7` (branch `track/island-multiwriter-plan`) and the NetBird fork `USAREUR-AF/netbird` at `274076d5f`. Every rule in §8 is Designed; none is built, except that with a site configured the console's claims (C7, C18), its decisions, edits, results and invite edits (C4, C5, C6, C8, C9, C13, C18, C20) and its requeue and archive sweeps (the reaper half of X10: C15, C19) act only on rows the site owns, an action queued for a proposal (C16) takes the proposal's owner, and the class 2 decisions on ssh keys, operator keys, reactivation requests and orgs (C22, C24, C27, C32) are made only at the owner site (design §3.1), and X1, X8 and X9 are built for the portal registry (schema version 5, design §5.1). Step 5 of `island-mode-program.md`. Design: [`island-mode-multi-writer.md`](island-mode-multi-writer.md). Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
 
 Island mode lets every site of a goatnet change admin state while cut off from the others, and
 it is safe only if every write is shaped so the merge after the link returns loses nothing. The
@@ -402,7 +402,7 @@ issued to two subjects.
 | Scenario | Proves rows | Pass condition beyond the common one |
 |---|---|---|
 | `portal-c1-topic-create-both-sides` | P19 | One `topics` row |
-| `portal-c1-two-topics-both-sides-loss-reported` | P19 | Where last-write-wins replaced a row on heal (a `spock.resolutions` `insert_exists` or `update_update` row whose two versions differ), drift-watch reports a loss for that table at each site, though its compare reports the sites equal |
+| `portal-c1-same-topic-both-sides-loss-reported` | P19 | Where last-write-wins replaced a row on heal (a `spock.resolutions` `insert_exists` or `update_update` row whose two versions differ), drift-watch reports a loss for that table at each site, though its compare reports the sites equal |
 | `portal-c1-schema-upload-both-sides` | P22 | Both versions present; schema bytes readable at both sites |
 | `portal-c1-access-request-both-sides` | P24 | Two request rows |
 | `portal-c1-grant-both-sides` | P26 | Two grant rows |
