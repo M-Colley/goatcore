@@ -386,6 +386,18 @@ gp_replay() {
   cat "$R/gp-selftest.json"
   python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); n=int(sys.argv[2]); ok=n > 0 and r["failed"]==[] and r["vectors"]==n and r["passed"]==n; print("selftest: %s of %s vectors, failed %s, the repository has %s" % (r["passed"], r["vectors"], r["failed"], n)); sys.exit(0 if ok else 1)' "$R/gp-selftest.json" "$(wc -l < "$R/gp-repo.sha256")"
 }
+# The runner on its site's own fabric: it holds a session with a router, and what it
+# publishes under its granted prefix is read back through that router (its REST
+# plugin on the node, port 8000, as node_diag reads it).
+gp_fabric_read() {
+  local key="volatile/goat-processors/stream/processors/$GP"
+  on_gp 'sudo goat-processors status' > "$R/gp-status.txt" 2>&1
+  cat "$R/gp-status.txt"
+  grep -Eq 'fabric routers [1-9]' "$R/gp-status.txt" || { echo "the runner holds no router session"; return 1; }
+  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$NODE_ADDR 'timeout 20 curl -sN -H \"Accept: text/event-stream\" \"http://127.0.0.1:8000/$key/**\"'" > "$R/gp-fabric-read.txt" 2>&1
+  grep -m1 -F "\"$key/status\"" "$R/gp-fabric-read.txt" || { echo "no sample under $key read through the router at $NODE_ADDR"; return 1; }
+  echo "read through $NODE_ADDR's router: $(grep -o "\"$key/[a-z]*\"" "$R/gp-fabric-read.txt" | LC_ALL=C sort | uniq -c | tr -s ' \n' ' ')"
+}
 # node_diag <step>: from phase 13 on the node runs the site's data plane, so a failed
 # phase there keeps what the node looked like (its router's state, log and REST
 # answers; node-diag.sh, which redacts credentials) in the record, before the VMs go.
@@ -592,6 +604,23 @@ for line in open(src).read().split("\n"):
 open(out, "w").write("\n".join(kept).rstrip("\n") + "\n\n# The joining site: what it says differently from the founder this was copied from.\n" + add)
 PY
     DECLS+=("the site's group_vars: the founder's, with the joining site's own facts (founder, site, the node's own address for its binds, sign-in at the founder's public address, the goatnet's CA for management, signal federation off with its reason)")
+    # --then goat-processors: the runner publishes on this site's own router, which
+    # grants a peer its own namespace by the seed-vendor rule (CN <vendor>-trial-peer
+    # writes <vendor>/** and volatile/<vendor>/**). Declared before the core joins, so
+    # the router join-node deploys in phase 13 carries the grant from its first render.
+    if [ "$THEN" = goat-processors ]; then
+      on_laptop "cd ~/goatcore && python3 - ops/ansible/roles/goat-zenoh/defaults/main.yml ops/ansible/group_vars/$JG/vars.yml goat-processors" <<'PY' || STOPPED="the site's router granting goat-processors its namespace"
+import re, sys, yaml
+defaults, site, vendor = sys.argv[1:4]
+have = yaml.safe_load(open(site)) or {}
+vendors = list(have.get("zenoh_seed_vendors", yaml.safe_load(open(defaults))["zenoh_seed_vendors"]))
+if vendor not in vendors:
+    vendors.append(vendor)
+text = re.sub(r"(?ms)^zenoh_seed_vendors:.*?(?=^\S|\Z)", "", open(site).read()).rstrip("\n")
+open(site, "w").write(text + "\n# The router's seed vendors: the role's, with goat-processors (--then goat-processors).\nzenoh_seed_vendors: [" + ", ".join(vendors) + "]\n")
+PY
+      DECLS+=("the site's router grants the goat-processors runner its namespace: zenoh_seed_vendors in group_vars/$JG/vars.yml is the goat-zenoh role's list with goat-processors, so CN goat-processors-trial-peer writes goat-processors/** and volatile/goat-processors/**")
+    fi
     # Replication with the joining site, which a goatlite does not run: what growth
     # changes in the founder's group_vars first (docs/design/goatlite-growth.md §5).
     # Written after the copy above: a copied file sorts after the site's vars.yml and
@@ -917,7 +946,10 @@ RECV
   # PLATFORM-ADMIN and INFRA reach FUSION on SSH (GB-431). A goatlite declares neither, so the
   # harness grows both as a person would, and standup phase 12 applies them again.
   # Then the machine is declared: the class at its site, its own group, the site facts
-  # its plays read, and the runner's release component listed for the goatnet.
+  # its plays read, and the runner's release component listed for the goatnet. The
+  # runner publishes on its site's own router: its leaf from the site's manifest, the
+  # router's name in the goatnet's LAN zone, and (declared with the site, before its
+  # core joins) the router's grant of the runner's namespace.
   if [ -z "$STOPPED" ] && [ "$THEN" = goat-processors ]; then
     GP="$JSITE-goat-processors-1"; GPG="$(printf '%s' "$JSITE" | tr '-' '_')_goat_processors_hosts"
     on_laptop "cd ~/goatcore && python3 - ops/ansible/netbird_acl_taxonomy.yml ops/warrant/rule-intents/netbird-acl.yaml $NET && python3 ops/warrant/generate.py" <<'PY' || STOPPED="the goatnet's ACL with FUSION"
@@ -979,24 +1011,59 @@ site_dns_zone: $zone
 site_enrollment_dns: netbird.$zone
 mesh_enrollment_url: "https://netbird.$zone:443"
 netbird_version: "$NB_VERSION"
-# The runner's whole configuration (GB-395: goatcore holds no default). It has no
-# fabric section and no fabric output: its acceptance is the engines on recorded data
-# against their conformance vectors, which reads no fabric, and the runner's doctor
-# fails a fabric output that is connected to no router, which the deploy play's health
-# step refuses.
+# The runner's whole configuration (GB-395: goatcore holds no default). It is a
+# client of its site's own router, by the name in that router's certificate, over
+# TLS with the goatnet's CA and its own leaf; it publishes under the namespace the
+# router grants its certificate's name (zenoh_seed_vendors at $JSITE). The deploy
+# play's health step refuses a doctor fail, and the runner's doctor fails a fabric
+# output connected to no router.
 goat_processors_runner_config:
   name: $GP
   site: $JSITE
   tick_ms: 500
+  fabric:
+    mode: client
+    connect: ["tls/zenoh.$JSITE.$zone:7447"]
+    tls:
+      root_ca: /etc/goat-processors/tls/ca.pem
+      certificate: /etc/goat-processors/tls/runner.pem
+      private_key: /etc/goat-processors/tls/runner.key
   inputs:
     udp:
       - listen: 127.0.0.1:7600
   pipeline:
     - {function: correlate, pack: correlate-assign-time}
     - {function: quality, pack: quality-feed}
+  outputs:
+    fabric: {peer: goat-processors}
   api: {audit_max_mb: 64, audit_keep: 9}
+# The files the deploy play writes to /etc/goat-processors/tls: the goatnet's CA and
+# the runner's leaf, minted from $JSITE's manifest by mint-site-certs.sh.
+goat_processors_runner_tls:
+  ca: "{{ lookup('file', playbook_dir ~ '/../enrollment/ca/$NET/root-cert.pem') }}"
+  certificate: "{{ lookup('file', 'goat-processors-cert.pem' | goat_leaf('$JSITE')) }}"
+  private_key: "{{ lookup('file', 'goat-processors-key.pem' | goat_leaf('$JSITE')) }}"
 EOF
-    DECLS+=("the goat-processors machine $GP: the class at $JSITE in goatbuilder.yaml, goat-processors-runner listed under the goatnet's opt_in in lite-pins.yaml, its line in [$GPG], and group_vars/$GPG with platform_family host-class, the site facts its plays read, and the runner's configuration: no fabric section and no fabric output, with the correlate and quality packs")
+    DECLS+=("the goat-processors machine $GP: the class at $JSITE in goatbuilder.yaml, goat-processors-runner listed under the goatnet's opt_in in lite-pins.yaml, its line in [$GPG], and group_vars/$GPG with platform_family host-class, the site facts its plays read, and the runner's configuration: a fabric client of tls/zenoh.$JSITE.$zone:7447 with the goatnet's CA and its own leaf (goat_processors_runner_tls), publishing as peer goat-processors, with the correlate and quality packs")
+    # The runner's leaf: a row in the site's manifest, minted from the goatnet's CA as
+    # join-node mints the site's other leaves. Its name is the one the router grants.
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && python3 - ops/enrollment/manifests/$JSITE-certs.yaml $JSITE" <<'PY' || STOPPED="the runner's leaf in $JSITE's manifest"
+import sys, yaml
+path, site = sys.argv[1:3]
+if "name: goat-processors\n" not in open(path).read():
+    with open(path, "a") as f:
+        f.write("  - name: goat-processors\n    cn: goat-processors-trial-peer\n    sans: [goat-processors-trial-peer]\n"
+                f"    uri_sans: [\"urn:goat:{site}:infra:goat-processors\"]\n")
+leaves = [l["name"] for l in yaml.safe_load(open(path))["leaves"]]
+assert leaves.count("goat-processors") == 1, leaves
+PY
+    [ -n "$STOPPED" ] || step gp-leaf "bash ops/scripts/mint-site-certs.sh $JSITE --only goat-processors && openssl x509 -in \$HOME/.goat/state/$JSITE-leaves/goat-processors-cert.pem -noout -subject -nameopt RFC2253 | grep -F CN=goat-processors-trial-peer" || STOPPED="minting the runner's leaf"
+    # Its router's name: the certificate join-node minted for $JSITE's router names
+    # zenoh.$JSITE.$zone, and the runner checks that name. The goatnet's LAN zone gains
+    # it at the router's address, and standup phase 10 serves the zone again.
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && f=ops/dns/$NET/$zone.hosts && { grep -q ' zenoh.$JSITE.$zone\$' \$f || printf '%s    zenoh.%s.%s\n' $NODE_ADDR $JSITE $zone >> \$f; } && grep -c ' zenoh.$JSITE.$zone\$' \$f | grep -qx 1" || STOPPED="the router's name in the goatnet's LAN zone"
+    [ -n "$STOPPED" ] || step gp-router-name "goatbuilder -v --offline standup $NET$MODEARG --from 10 --to 10 --ack vm-founder --yes" || STOPPED="standup phase 10 serving the router's name"
+    DECLS+=("the runner's leaf goat-processors (CN goat-processors-trial-peer, URI SAN urn:goat:$JSITE:infra:goat-processors) in ops/enrollment/manifests/$JSITE-certs.yaml, minted by mint-site-certs.sh --only goat-processors; and zenoh.$JSITE.$zone at $NODE_ADDR in ops/dns/$NET/$zone.hosts, served by standup phase 10 again")
     # Phase 13 installs a release component only on a member group of the goatnet that
     # pins it, so the machine's group joins the goatnet's members in the goatlite's pin
     # sidecar, as the joining site's core group does. `goatbuilder pins` then renders the
@@ -1027,6 +1094,7 @@ PY
     [ -n "$STOPPED" ] || step gp-running "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$OBS_ADDR systemctl is-active goat-processors && ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$OBS_ADDR goat-processors version | grep -F $GP_VERSION" || STOPPED="the runner running at $GP_VERSION"
     [ -n "$STOPPED" ] || host_step gp-conformance-vectors gp_vectors_same || STOPPED="the runner's conformance vectors"
     [ -n "$STOPPED" ] || host_step gp-conformance-replay gp_replay || STOPPED="the runner's replay of its conformance vectors"
+    [ -n "$STOPPED" ] || host_step gp-fabric gp_fabric_read || STOPPED="the runner on $JSITE's own fabric"
   fi
   # --then federation-boundary: a federation boundary joins the founder's site, declared as
   # a person adds one: the class at the site, the machine's line under its type's group,

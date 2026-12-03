@@ -6,7 +6,10 @@ join-node mints a goat-processors machine's key with its type's group, FUSION, o
 where the goatnet's taxonomy has FUSION and its rule intents let PLATFORM-ADMIN and INFRA reach
 FUSION on SSH (GB-431, ADR 1275 2d). A goatlite declares neither, so the harness grows
 both. The growth is run here against the taxonomy and intents the goatlite render
-writes, and each declaration edit against the line the harness writes."""
+writes, and each declaration edit against the line the harness writes. The runner
+publishes on the joining site's own router with the goatnet's certificates: its leaf,
+the router's grant, the router's name in the LAN zone, and the read back through the
+router are each run here against the files they edit."""
 import importlib.util
 import re
 import subprocess
@@ -148,22 +151,134 @@ class ThenGoatProcessors(unittest.TestCase):
                      'netbird_version: "$NB_VERSION"'):
             self.assertIn(line, vars_block)
 
-    def test_the_runner_configuration_is_declared_and_reads_no_router(self):
-        # GB-395: the runner's play installs nothing without it. The leg's acceptance is
-        # the conformance replay, so the runner has no fabric section and no fabric
-        # output: the runner's doctor fails a fabric output connected to no router, and
-        # the deploy play's health step refuses any doctor fail.
+    def runner_vars(self):
         b = self.block()
         start = b.index("platform_family: host-class")
         text = b[start:b.index("\nEOF", start)]
         for var, val in (("$GP", "beta-goat-processors-1"), ("$JSITE", "beta"), ("$NET", "zagros"),
                          ("$zone", "zagros.lan"), ("$NB_VERSION", "0.75.1")):
             text = text.replace(var, val)
-        c = yaml.safe_load(text)["goat_processors_runner_config"]
+        return yaml.safe_load(text)
+
+    def test_the_runner_is_a_client_of_its_sites_own_router_by_its_certificates_name(self):
+        # GB-395: the runner's play installs nothing without its configuration. The
+        # runner connects to the joining site's router by the name the router's
+        # certificate carries (zenoh.<site>.<zone>), over TLS with the goatnet's CA.
+        v = self.runner_vars()
+        c = v["goat_processors_runner_config"]
         self.assertEqual((c["name"], c["site"]), ("beta-goat-processors-1", "beta"))
-        self.assertNotIn("fabric", c)
-        self.assertNotIn("fabric", c.get("outputs") or {})
+        self.assertEqual(c["fabric"]["mode"], "client")
+        self.assertEqual(c["fabric"]["connect"], ["tls/zenoh.beta.zagros.lan:7447"])
+        # The files the deploy play writes from goat_processors_runner_tls, by its keys.
+        play = (ROOT / "ops/ansible/goat-processors-runner-deploy.yml").read_text()
+        files = dict(re.findall(r"\{key: (\w+), file: ([\w.]+)\}", play))
+        self.assertEqual(files, {"ca": "ca.pem", "certificate": "runner.pem", "private_key": "runner.key"})
+        tls = {"root_ca": "ca", "certificate": "certificate", "private_key": "private_key"}
+        self.assertEqual({k: c["fabric"]["tls"][k] for k in tls}, {k: f"/etc/goat-processors/tls/{files[t]}" for k, t in tls.items()})
+        self.assertEqual(sorted(v["goat_processors_runner_tls"]), sorted(files))
+        self.assertIn("/../enrollment/ca/zagros/root-cert.pem", v["goat_processors_runner_tls"]["ca"])
+        self.assertIn("'goat-processors-cert.pem' | goat_leaf('beta')", v["goat_processors_runner_tls"]["certificate"])
+        self.assertIn("'goat-processors-key.pem' | goat_leaf('beta')", v["goat_processors_runner_tls"]["private_key"])
         self.assertTrue(c["inputs"] and c["pipeline"], c)
+
+    def seed_vendor_script(self):
+        start = self.src.index('if [ "$THEN" = goat-processors ]; then\n      on_laptop')
+        h = self.src.index("<<'PY'", start)
+        return self.src[self.src.index("\n", h) + 1:self.src.index("\nPY\n", h)]
+
+    def test_the_sites_router_grants_the_runners_peer_name_before_the_core_joins(self):
+        # The router renders the seed-vendor grant from zenoh_seed_vendors: CN
+        # <vendor>-trial-peer writes volatile/<vendor>/**. The runner publishes as that
+        # vendor, and the grant is declared before the core's join deploys the router.
+        self.assertLess(self.src.index(self.seed_vendor_script()), self.src.index('step "join-$n"'))
+        peer = self.runner_vars()["goat_processors_runner_config"]["outputs"]["fabric"]["peer"]
+        self.assertEqual(peer, "goat-processors")
+        tmpl = (ROOT / "ops/ansible/roles/goat-zenoh/templates/config.json5.j2").read_text()
+        self.assertIn('cert_common_names: ["{{ vendor }}-trial-peer"]', tmpl)
+        self.assertIn('"volatile/{{ vendor }}/**"', tmpl)
+        defaults = yaml.safe_load((ROOT / "ops/ansible/roles/goat-zenoh/defaults/main.yml").read_text())["zenoh_seed_vendors"]
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "seed.py"
+            script.write_text(self.seed_vendor_script())
+            for start, want in (("site_id: beta\n", defaults + [peer]),
+                                ("site_id: beta\nzenoh_seed_vendors:\n  - other\nlan_bind_ip: 10.88.0.3\n", ["other", peer])):
+                f = Path(d) / "vars.yml"
+                f.write_text(start)
+                for _ in range(2):
+                    p = subprocess.run(["python3", str(script), str(ROOT / "ops/ansible/roles/goat-zenoh/defaults/main.yml"), str(f), peer],
+                                       capture_output=True, text=True, timeout=30)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                got = yaml.safe_load(f.read_text())
+                self.assertEqual(got["zenoh_seed_vendors"], want)
+                self.assertEqual(got["site_id"], "beta")
+                self.assertEqual(f.read_text().count("zenoh_seed_vendors:"), 1)
+                if "lan_bind_ip" in start:
+                    self.assertEqual(got["lan_bind_ip"], "10.88.0.3")
+
+    def leaf_script(self):
+        b = self.block()
+        start = b.index('ops/enrollment/manifests/$JSITE-certs.yaml $JSITE" <<\'PY\'')
+        return b[b.index("\n", start) + 1:b.index("\nPY\n", start)]
+
+    def test_the_runners_leaf_is_added_to_the_sites_manifest_once_and_minted(self):
+        peer = self.runner_vars()["goat_processors_runner_config"]["outputs"]["fabric"]["peer"]
+        template = (ROOT / "ops/enrollment/manifests/TEMPLATE-certs.yaml").read_text().replace("<SITE>", "beta")
+        with tempfile.TemporaryDirectory() as d:
+            f, script = Path(d) / "beta-certs.yaml", Path(d) / "leaf.py"
+            f.write_text(template)
+            script.write_text(self.leaf_script())
+            for _ in range(2):
+                p = subprocess.run(["python3", str(script), str(f), "beta"], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            leaves = [l for l in yaml.safe_load(f.read_text())["leaves"] if l["name"] == "goat-processors"]
+            self.assertEqual(len(leaves), 1)
+            # The name the router grants (the seed-vendor rule), and no server use.
+            self.assertEqual(leaves[0]["cn"], f"{peer}-trial-peer")
+            self.assertEqual(leaves[0]["uri_sans"], ["urn:goat:beta:infra:goat-processors"])
+            self.assertNotIn("eku", leaves[0])
+        mint = re.search(r'step gp-leaf "([^"]*)"', self.block()).group(1)
+        self.assertIn("mint-site-certs.sh $JSITE --only goat-processors", mint)
+        self.assertNotIn("'", mint, "step runs its command inside bash -lc '...'")
+
+    def test_the_routers_name_joins_the_lan_zone_once_and_phase_10_serves_it(self):
+        b = self.block()
+        line = next(l for l in b.splitlines() if "zone.hosts" in l and "printf" in l)
+        cmd = re.search(r'on_laptop "(cd ~/goatcore && .*?)" \|\|', line).group(1)
+        cmd = (cmd.replace("$NODE_ADDR", "10.88.0.3").replace("$JSITE", "beta").replace("$NET", "zagros")
+               .replace("$zone", "zagros.lan").replace("\\$", "$").replace("cd ~/goatcore && ", ""))
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "ops/dns/zagros/zagros.lan.hosts"
+            f.parent.mkdir(parents=True)
+            f.write_text("10.88.0.2    netbird.zagros.lan\n10.88.0.2    zenoh-sandbox.zagros.zagros.lan\n")
+            for _ in range(2):
+                p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(f.read_text().splitlines()[-1].split(), ["10.88.0.3", "zenoh.beta.zagros.lan"])
+            self.assertEqual(f.read_text().count("zenoh.beta.zagros.lan"), 1)
+        phase10 = next(l for l in b.splitlines() if "step gp-router-name" in l)
+        self.assertIn("standup $NET$MODEARG --from 10 --to 10", phase10)
+        order = [b.index(s) for s in ("step gp-leaf", "step gp-router-name", 'step "gp-join-$n"')]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_fabric_read_needs_a_router_session_and_a_sample_read_through_the_router(self):
+        fn = self.src[self.src.index("gp_fabric_read() {"):]
+        fn = fn[:fn.index("\n}\n") + 3]
+        key = "volatile/goat-processors/stream/processors/beta-goat-processors-1"
+        sample = f'data: {{"key":"{key}/status","value":"{{}}"}}\ndata: {{"key":"{key}/quality","value":"{{}}"}}\n'
+        for status, sse, rc in (("output prefix x, fabric routers 1\n", sample, 0),
+                                ("output prefix x, fabric routers 0\n", sample, 1),
+                                ("output prefix x, fabric routers 1\n", 'data: {"key":"volatile/other/status"}\n', 1)):
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "status").write_text(status)
+                (Path(d) / "sse").write_text(sse)
+                script = (f'R={d}; GP=beta-goat-processors-1; NODE_ADDR=10.88.0.3\n'
+                          f'on_gp() {{ cat {d}/status; }}\non_laptop() {{ case "$1" in *"10.88.0.3"*"127.0.0.1:8000/{key}/**"*) cat {d}/sse ;; esac; }}\n'
+                          + fn + "gp_fabric_read\n")
+                p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        b = self.block()
+        order = [b.index(s) for s in ("host_step gp-conformance-replay gp_replay", "host_step gp-fabric gp_fabric_read")]
+        self.assertEqual(order, sorted(order))
 
     def test_the_acceptance_follows_doctor_in_order(self):
         b = self.block()
