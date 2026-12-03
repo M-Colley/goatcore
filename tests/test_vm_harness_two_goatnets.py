@@ -19,8 +19,9 @@ FOUNDER = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
 
 STUB = """#!/usr/bin/env bash
 # stand-in founder: records its settings, prints the kept line, exits as told
-rec=""; while [ $# -gt 0 ]; do [ "$1" = --record ] && rec="$2"; shift; done
+args="$*"; rec=""; while [ $# -gt 0 ]; do [ "$1" = --record ] && rec="$2"; shift; done
 mkdir -p "$rec"
+printf '%s\n' "$args" > "$rec/args"
 printf 'net=%s ssh=%s seg=%s wire=%s\\n' "$FOUNDER_NET" "$FOUNDER_SSH_PORT" "$FOUNDER_SEGMENT_PORT" "$FOUNDER_BOX_WIRE" > "$rec/settings"
 echo "kept: ssh -p $FOUNDER_SSH_PORT lab@127.0.0.1 (pids 999990 999991)"
 [ "$FOUNDER_NET" != "${STUB_FAIL:-}" ]
@@ -60,6 +61,10 @@ class TwoGoatnets(unittest.TestCase):
         self.assertEqual((b["ssh"], b["seg"]), ("2462", "24602"))
         self.assertEqual(a["wire"], "24620:24621_192.0.2.1/24")
         self.assertEqual(b["wire"], "24621:24620_192.0.2.2/24")
+        # each goatnet's node is the first core of a joined site: a second core at the
+        # founder's own site is refused (GB-440)
+        for n in ("zagros", "pasture"):
+            self.assertIn("--phase-11-stand-in --joiner-site beta --keep", (record / n / "args").read_text())
         # one founder failed: no wire check, the run fails, and the record says so
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("FAIL founder pasture (exit 1)", p.stdout)

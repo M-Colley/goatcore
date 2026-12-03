@@ -14,7 +14,9 @@
 # secrets posture and goat context: nothing is shared between the two but the wire.
 #
 # The goatnets are zagros and pasture unless --names says otherwise. Each runs
-# founder.sh --phase-11-stand-in --keep, at the same time, on its own ports:
+# founder.sh --phase-11-stand-in --joiner-site beta --keep, at the same time, on its own
+# ports: each goatnet is its founder's site and a joined site, beta, whose first core is the
+# node (a second core at the founder's own site would be its standby, GB-440).
 #   goatnet i (0, 1)   laptop SSH  N + 1 + i     LAN segment  10*N + 1 + i
 #                      box wire    local 10*N + 20 + i, remote 10*N + 21 - i
 #                      box address 192.0.2.(1 + i)/24 on wire0, no route
@@ -38,7 +40,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1; shift ;;
     --names) NAMES="${2:-}"; shift 2 ;;
     --port-base) BASE="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "two-goatnets: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -71,7 +73,7 @@ for i in 0 1; do
   echo "start $n: laptop port $(port "$i"), segment $((10 * BASE + 1 + i)), wire 192.0.2.$((1 + i))/24"
   FOUNDER_NET="$n" FOUNDER_SSH_PORT="$(port "$i")" FOUNDER_SEGMENT_PORT=$((10 * BASE + 1 + i)) \
     FOUNDER_BOX_WIRE="$((10 * BASE + 20 + i)):$((10 * BASE + 21 - i)) 192.0.2.$((1 + i))/24" \
-    bash "$FOUNDER" --work "$WORK/$n" --image "$IMAGE" --record "$RECORD/$n" --phase-11-stand-in --keep \
+    bash "$FOUNDER" --work "$WORK/$n" --image "$IMAGE" --record "$RECORD/$n" --phase-11-stand-in --joiner-site beta --keep \
     > "$RECORD/$n.log" 2>&1 &
   BG+=("$!")
 done

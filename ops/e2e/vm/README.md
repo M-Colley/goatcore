@@ -152,8 +152,9 @@ acceptance from both sides.
 
 `two-goatnets.sh --work DIR --image GOATLITE.qcow2 --record DIR` stands up two
 goatnets at once, `zagros` and `pasture` (`--names A,B`), each by `founder.sh
---phase-11-stand-in --keep` from its own overlay of the controller in `DIR`, so each
-has its own checkout, secrets posture and goat context. Each founder gets its own
+--phase-11-stand-in --joiner-site beta --keep` from its own overlay of the controller in
+`DIR`, so each has its own checkout, secrets posture and goat context. Each goatnet is its
+founder's site and a joined site, `beta`, whose first core is the node. Each founder gets its own
 laptop port and LAN segment from `--port-base` (default 2400). The two boxes share
 one wire, `wire0`, at 192.0.2.1 and 192.0.2.2 with no route; the run passes when
 both founders pass and each box pings the other over it. `--keep` leaves the six
