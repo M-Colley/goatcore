@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-08-18) |
+| Status | Accepted (2026-08-18) — built: `zenoh_partner_slot_blocks` renders a partner subject for every slot of a block, with the explicit per-anchor map winning (`ops/ansible/roles/goat-zenoh/templates/config.json5.j2`, pre-flight in `roles/goat-zenoh/tasks/main.yml`), and the portal allocates a partner inside its lane-set's block and refuses otherwise (`ops/goat-zenoh-portal/internal/access/partnerblocks.go`, `internal/api/handlers.go`; rendered by `roles/goat-zenoh-portal`), from the initial imports bacfa9c34 and 5436489c0 |
 | Date | 2026-08-18 |
 | Repo scope | goat core — Zenoh router ACL render, per-goatnet data-access group_vars |
 | Supersedes | — |

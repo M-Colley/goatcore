@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft (Phase 2D-late / Phase 3 commitment) |
+| Status | Built in part (Phase 2D-late / Phase 3 commitment). Built: the trial-fabric shape (§"Trial-fabric instantiation"): the portal Topics registry with schema upload and `GET /api/schemas/...` (`ops/goat-zenoh-portal/internal/api/server.go`). Not built: the schema-enforcer interceptor and the renderer (`zenoh-plugins/schema-enforcer/` and `ops/data-dictionary/` do not exist). |
 | ADR anchor | [`../adr/0512-rapid-adaptation-with-ai.md`](../adr/0512-rapid-adaptation-with-ai.md) §"Data dictionary — mandatory declaration, two-state" |
 | Companion | [`lineage.md`](lineage.md), [`entity-vocabulary.md`](https://github.com/usareur-af/goatdocs/blob/main/docs/design/entity-vocabulary.md), `fabric-schema-evolution.md` |
 | Implementation tracker | `../project/implementation-plan.md` Block 23 |

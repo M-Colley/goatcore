@@ -15,7 +15,7 @@
 
 | | |
 |---|---|
-| Status | Proposed — see [ADR 1045](../adr/1045-qos-throughput-envelopes.md). **Declare + reveal** build now; enforce + dynamic sequenced. |
+| Status | Built in part — see [ADR 1045](../adr/1045-qos-throughput-envelopes.md) (Accepted for declare + reveal). **Declare + reveal** built (`ops/goat-zenoh-portal/internal/api/envelope.go`, `crates/goat-cli/src/cmd/top.rs`); enforce + dynamic designed, not built. |
 | Anchor ADRs | [ADR 1045](../adr/1045-qos-throughput-envelopes.md) (this) · [ADR 1033](../adr/1033-zenoh-qos-prioritization-reserved-mission-slice.md) (QoS umbrella: reserve/reveal/enforce) · [ADR 1034](../adr/1034-fabric-health-surface.md) (the footprint this judges) · [ADR 1046](../adr/1046-goat-top-live-fabric-dashboard.md) (the reveal surface) |
 | Reference designs | [`fabric-health-surface.md`](fabric-health-surface.md) · [`zenoh-qos-and-prioritization.md`](zenoh-qos-and-prioritization.md) · [`goat-top.md`](goat-top.md) · [`data-access-cop.md`](data-access-cop.md) (the portal registry SoT) · [`zenoh-brokerless-consequences.md`](zenoh-brokerless-consequences.md) |
 

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Design (authored 2026-05-27). Phase A planning, except hop 7 + the `identity=` param, built 2026-08-17. |
+| Status | Built in part (authored 2026-05-27; hop 7 + the `identity=` param built 2026-08-17). Built: hops 1, 2, 4, 5, 6 and 7 (goatstuff `ops/panoscope/frontend/web/src/main.js` and `who.js`, `crates/stethoscope/src/render.rs`, `ops/flashlight/src/render.rs`; portal `ops/goat-zenoh-portal/web/static/vendor.js`, `progress.js`) and hop 3 from panoscope; hop 3 from stethoscope and flashlight not built. |
 | Scope | URL-only deep-link contract among the four zenoh-adjacent web surfaces — **panoscope** (whole-fabric COP), **stethoscope** (per-target diagnosis), **flashlight** (focused live tail), **portal** (registry + catalog). No runtime coupling; each surface constructs outbound links from a small sibling-base-URL set and consumes a small inbound query-param vocabulary. Standardizes the existing one-off `panoscope → portal /schema.html?key=<topic>` link as the canonical pattern. |
 | Related | `panoscope.md`, [`stethoscope.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/stethoscope.md) §"Complementarity with sibling surfaces", [`flashlight.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/flashlight.md) §"Complementarity with panoscope", [`portal-schema-publishing.md`](portal-schema-publishing.md), [`portal-vendor-progress.md`](portal-vendor-progress.md). |
 
@@ -43,7 +43,7 @@ This contract generalizes that loop to all four surfaces and adds a documented v
 
 ## The named hops
 
-Seven hops, drawn from operator flows already named in the four surface docs. Hop 7 (peer → owning identity) is built; the rest remain Phase A planning. Anything outside this list is deferred — the goal is the highest-signal subset, not exhaustive pair-wise wiring.
+Seven hops, drawn from operator flows already named in the four surface docs. Hops 1, 2, 4, 5, 6 and 7 are built, and hop 3 from panoscope (see Status). Anything outside this list is deferred — the goal is the highest-signal subset, not exhaustive pair-wise wiring.
 
 | # | Direction | Trigger | Target URL | Operator flow |
 |---|---|---|---|---|

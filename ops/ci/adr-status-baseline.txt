@@ -23,7 +23,5 @@
 # format: <adr-number>   # note
 
 1033   # `goat health` network-health surface exists
-1034   # `goat health` fabric-health surface exists (ADR notes 1034 live)
-1036   # `goat health` environment-health surface exists (built + ZAGROS-live)
 1038   # `goat access` / `goat blob` / `goat schema` (Phase G) exist
 1129   # `goat warrant` exists (ACL generated from ops/warrant/)

@@ -1,6 +1,6 @@
 # ADR 1022 — Zenoh write-denial observability
 
-**Status:** Proposed (Decision revised 2026-06-03 — expected-vs-actual primary, DLQ demoted to deferred-forensic, apply gated on detection)
+**Status:** Accepted (Decision revised 2026-06-03 — expected-vs-actual primary, DLQ demoted to deferred-forensic, apply gated on detection) — built: the expected-vendor manifest generator (`ops/compose/goat-obs/expected-vendors/generate.py`) and the `ExpectedVendorSilent` / `UnexpectedVendorProducing` rules (`ops/compose/goat-obs/prometheus/rules/expected-vendor.yml`). The DLQ of item 2 stays deferred, not built.
 **Date:** 2026-06-02
 **Repo scope:** goat core (the trial-fabric zenoh router roles, `goat-cli`)
 **Related:** finding F-177 (the silent-denial gap) · [ADR 1020](1020-zenoh-federated-peering-trust-model.md) (peering-trust / ACL enforcement) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) (ACL v1) · design [`zenoh-dlq.md`](../design/zenoh-dlq.md) · [`zenoh-federated-peering-trust.md`](../design/zenoh-federated-peering-trust.md) · `goat-cli.md`

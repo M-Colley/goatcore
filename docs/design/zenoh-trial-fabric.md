@@ -48,10 +48,10 @@ Plugins enabled at trial:
 
 | Plugin | Purpose | Notes |
 |---|---|---|
-| audit-logger | Subscribes to `**`; captures every publish for the learning trail | Existing Rust plugin in `zenoh-plugins/audit-logger/` |
+| audit-logger | Subscribes to `**`; captures every publish for the learning trail | Retired: `zenoh-plugins/audit-logger/` is not in this repository; replaced by the external audit subscriber (`ops/ansible/roles/audit-subscriber/`, [zenoh-audit-external-subscriber.md](zenoh-audit-external-subscriber.md)) |
 | rest | HTTP status + introspection endpoint | Operator-side; not exposed to community |
 | storage_manager + RocksDB | Replay storage for the trial namespace | Lets community subscribers catch up on missed history; we want to see whether anyone actually uses this organically |
-| schema-enforcer (audit mode) | Stamps publishes with `schema_status: registered|binary-declared|undeclared`; counts but does not reject | Per [ADR 0512](../adr/0512-rapid-adaptation-with-ai.md) rollout curve |
+| schema-enforcer (audit mode) | Stamps publishes with `schema_status: registered|binary-declared|undeclared`; counts but does not reject | Per [ADR 0512](../adr/0512-rapid-adaptation-with-ai.md) rollout curve. Not built: no schema-enforcer plugin exists in goatcore or goatstuff |
 
 ## Trial-mode dial settings (relaxed vs v1 contract)
 

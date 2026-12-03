@@ -14,7 +14,7 @@
 
 | | |
 |---|---|
-| Status | Code + image pin landed on main; pending operator deploy + nova-a live-fire. The ACL write-grant (router templates + `add-vendor.sh`), the audit-subscriber `--exclude-key` filter (default `volatile/**`, with `goat_audit_excluded_total`), and the `audit_subscriber_image` pin to the exclude-capable build are all merged. Remaining (operator-gated): deploy the exclude-capable subscriber + router role on nova-a, then live-fire (route confirmed, rocksdb empty, audit empty → `M-NNN`). |
+| Status | Code + image pin landed on main; pending operator deploy + nova-a live-fire. The ACL write-grant (router templates + `add-vendor.sh`), the audit-subscriber `--exclude-key` filter (default `volatile/**`, with `goat_audit_excluded_total`), and the subscriber image pin to an exclude-capable build (now the `audit-subscriber` entry in `ops/pins/fleet-pins.yaml`; the role default `audit_subscriber_image` is empty) are all merged. Remaining (operator-gated): deploy the exclude-capable subscriber + router role on nova-a, then live-fire (route confirmed, rocksdb empty, audit empty → `M-NNN`). |
 | Anchor ADRs | [ADR 1032](../adr/1032-zenoh-volatile-non-persisted-namespace-class.md) (this decision), [ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md) (namespace + ACL), [ADR 0811](../adr/0811-audit-log-integrity.md) (audit Object-Lock tiers), [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (external audit-subscriber), [ADR 1012](../adr/1012-load-testing-discipline.md) (decouple-and-drop live plane) |
 | Reference designs | `zenoh-data-fabric.md` (namespace), [`pubsub-best-practices.md`](pubsub-best-practices.md) (§5 large payloads — Pattern E chunking), [`zenoh-loadtest.md`](zenoh-loadtest.md) (the `loadtest/**` ephemeral-sink precedent), [`audit-cold-storage-offload.md`](audit-cold-storage-offload.md) (the retention tiers this opts out of), [`zenoh-audit-external-subscriber.md`](zenoh-audit-external-subscriber.md) (the subscriber that needs the exclude) |
 
@@ -265,7 +265,7 @@ an external object store (Pattern G).
 1. **ACL write-grant (one grant per peer) — DONE.** Each peer's ingress write rule
    (`trial-peer-w-<peer>`) lists both prefixes — `key_exprs: ["<peer>/**", "volatile/<peer>/**"]`
    — rather than a second rule, so the per-peer policy/subject count stays flat (§2a). Wired in
-   the `goat-zenoh` and `nova-lan-zenoh` `config.json5.j2` per-peer loops and in both
+   the `goat-zenoh` and `nova-lan-zenoh` `config.json5.j2` per-peer loops (the `nova-lan-zenoh` role is not in this repository) and in both
    `add-vendor.sh` marker-block emitters. Reads need nothing new — the universal community-read +
    delivery rules already match `**`.
 2. **Audit exclude — DONE (code + image pin).** `goat-audit-subscriber` has
@@ -273,7 +273,7 @@ an external object store (Pattern G).
    dropped before hashing/upload and counted in `goat_audit_excluded_total{exclude_pattern}`. The
    subscription stays `**`. Surfaced as `audit_subscriber_exclude_keys` in the role defaults +
    compose env template, and the `audit_subscriber_image` pin is bumped to the exclude-capable
-   build (`sha-24cdcf6@sha256:c0b08ea1…`) with a `deploy-history.yml` row per
+   build (`sha-24cdcf6@sha256:c0b08ea1…`; the pin now lives in `ops/pins/fleet-pins.yaml`, entry `audit-subscriber`) with a `deploy-history.yml` row per
    [ADR 0859](../adr/0859-easy-rollback-engineering-principle.md). **Deployment note:** until a
    host actually runs that image the env var is ignored (old binary) — so when deploying, bring up
    the exclude-capable subscriber **before** applying the router ACL grant to a live fabric, or

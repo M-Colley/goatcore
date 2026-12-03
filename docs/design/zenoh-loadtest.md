@@ -4,7 +4,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Design (2026-06-03). Apparatus build in flight on track `zenoh-loadtest-apparatus`. |
+| Status | Built (designed 2026-06-03, track `zenoh-loadtest-apparatus`): `ops/loadtest/` (run, ceiling, RCA decomposition, probes, wipe, summarize), `ops/ansible/zenoh-loadtest.yml`, load generator goatstuff `ops/zenoh-trial-peers/loadgen/`. |
 | Anchor ADRs | [ADR 1012](../adr/1012-load-testing-discipline.md) (load testing as a required test class — this apparatus is its first Zenoh-fabric instance), [ADR 1008](../adr/1008-soak-testing-discipline.md) (soak sibling), [ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md) (router topology + ACL), [ADR 0811](../adr/0811-audit-log-integrity.md) (Object-Lock storage tiers), [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (external audit-subscriber) |
 | Reference designs | `zenoh-data-fabric.md`, [`zenoh-audit-external-subscriber.md`](zenoh-audit-external-subscriber.md), [`audit-cold-storage-offload.md`](audit-cold-storage-offload.md), [`zenoh-trial-fabric-synth-vendors.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/zenoh-trial-fabric-synth-vendors.md) |
 | First target host | nova-a (one host, trial fabric) |

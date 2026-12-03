@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: `deleteOrRetireTopic` in ops/goat-zenoh-portal/internal/api/handlers.go (retire by default, `?purge=true` deletes), `Registry.DeleteTopic` in internal/registry/registry.go, and the delete action in web/static/topics.js |
 | Date | 2026-05-26 |
 | Repo scope | goat core (goat-zenoh-portal) |
 | Supersedes | — |

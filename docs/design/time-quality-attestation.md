@@ -12,7 +12,8 @@ mandates it; the lineage layer propagates worst-case quality through
 derivations.
 
 This is a *propagation* contract, not a new clock-sync mechanism. It
-sits on top of the per-peer NTP work already in flight
+sits on top of the per-peer NTP work, built in part (`ops/time-hygiene/cmd/ntp-health-agent`,
+`ops/ansible/roles/ntp-hygiene`)
 ([`universal-ntp-hygiene.md`](universal-ntp-hygiene.md)) and the
 data-dictionary discipline already required
 ([`data-dictionary.md`](data-dictionary.md)). It exists because GNSS

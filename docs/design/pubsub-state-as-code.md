@@ -1,6 +1,6 @@
 # Pub/sub state-as-code (Block 86)
 
-**Status:** design-of-record, v1 substrate landing.
+**Status:** built in part: the v1 substrate is built (`ops/goat-zenoh-portal/cmd/pubsub-export`, `cmd/pubsub-apply`, `internal/pubsubstate`; `ops/ansible/pubsub-state-mirror-deploy.yml`, `pubsub-state-checkout-deploy.yml`); `pubsub-apply` reads a directory only, so the MinIO tier is a manual restore (`roles/pubsub-state-checkout/templates/RECOVERY.md.j2`), and portal-side auto-commit (v2) is not built.
 **Companion ADR:** TBD (queued post-Phase-A live-fire).
 **Composes with:** [Block 85 portal-driven schema publishing](portal-schema-publishing.md), Block 75 OCI image distribution, [ADR 0859 easy rollback](../adr/0859-easy-rollback-engineering-principle.md), [ADR 0858 zenoh upstream pivot](../adr/0858-zenoh-image-upstream-pivot.md).
 

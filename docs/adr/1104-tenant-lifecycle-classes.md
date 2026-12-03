@@ -1,6 +1,6 @@
 # ADR 1104 — Tenant lifecycle class: the slot-plane binding of the provenance grammar, with per-class retention
 
-**Status:** Accepted (2026-08-01) — first enforcement hooks building on the sandbox goatnet; composes with ADR 1103 (Proposed) without depending on its wire carrier.
+**Status:** Accepted (2026-08-01) — built in part: the `slots.lifecycle_class` column and its operator API (`ops/goat-zenoh-portal/internal/registry/budgets.go`, `GET /api/slots/lifecycle` and `PUT /api/slots/{anchor}/lifecycle` in `internal/api/budgets.go`) and per-class storage retention in the router render (`ops/ansible/roles/goat-zenoh/templates/config.json5.j2`, from the initial imports 5436489c0 and bacfa9c34); budget and census labeling, notifier tone, reaper eligibility and the class-to-grammar CI fence not built; composes with ADR 1103 (Proposed) without depending on its wire carrier.
 **Related:** [ADR 1103](1103-data-provenance-grammar-and-fabric-hygiene.md) (provenance grammar + ephemeral-by-default hygiene — the vocabulary this binds; per-datum carrier, designed-not-built) · [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (slot pool) · ADR 1043/[1051](1051-identity-descriptor-standard.md) (mutable registry attributes; never a cert stamp) · [ADR 1101](1101-zenoh-lazy-per-slot-storage.md) (per-slot storage — the TTL render point) · `zenoh-cardinality-budget-and-lazy-crawler.md` (topic budget — the notifier + census surfaces this labels)
 
 ## Context
