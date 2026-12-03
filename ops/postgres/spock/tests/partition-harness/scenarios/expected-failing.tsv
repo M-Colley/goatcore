@@ -31,3 +31,6 @@ console-x9-installer-report-vs-revoke	inventory rule X9 not built for the consol
 console-c3-invite-revoke-vs-consume	inventory class 3 not built for the console: no goat_revocations ledger kind console.invite
 console-c3-offboard-runs-at-both-sites	inventory C11 not built: no console_local.offboard_claims table for the offboard claim, and the native revoke sets the Kratos identity inactive through PATCH /state, not the kratos.identity ledger
 console-x12-merge-refused-while-cut-off	inventory rule X12 not built: no refusal of an org merge while an orgs subscription is not replicating
+console-c3-operator-key-revoke-both-sides	inventory class 3 not built for the console: no goat_revocations ledger kind console.operator_key
+console-c4-operator-key-both-sides	design §3.1 class 4 not built: no value_collisions view in the console's onboarding store, so two live requests for one person and goatnet reach no queue
+console-c5-operator-key-dir-converges	inventory C29 not built: no site reconciles its operator-key directory from the replicated rows; only the approving site writes the key file

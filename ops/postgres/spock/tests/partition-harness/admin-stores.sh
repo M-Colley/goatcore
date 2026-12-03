@@ -24,6 +24,9 @@ EXTRA+=("$PFX-console-a" "$PFX-console-b" "$PFX-operator-proxy")
 CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
 CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
 CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
+# A second operator principal, for the operator-key two-person rule: a request
+# filed with the runner's key is decided with this one (requester != decider).
+CONSOLE_DECIDER_TOKEN="partition-harness-decider-token-not-secret"
 CONSOLE_ENV="zagros"
 # Each site's console and runner know their site's Spock node name (site_a,
 # site_b: ../lib/two-site.sh) and the hub, site A (design §9.1 P5), so the
@@ -85,10 +88,16 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
   docker run -d --name "$PFX-operator-proxy" --network "$NET" --entrypoint sleep "$IMAGE" infinity >/dev/null
   for s in a b; do
     port="CONSOLE_PORT_$s"
+    # Each site's operator-key directory (OPERATOR_KEY_DIR, read by that site's
+    # portal in a deployment) is a scratch directory here; the console runs as
+    # the harness user so the scenarios can read it and the run can remove it.
+    mkdir -p "$WORK/operator-keys-$s"
     ts_run_published "${!port}" docker run -d --name "$PFX-console-$s" --network "$NET" -p "127.0.0.1:${!port}:8080" \
+      --user "$(id -u):$(id -g)" \
       -e ONBOARD_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_onboard sslmode=disable" \
       -e ORG_DB_DSN="host=$PFX-$s user=postgres password=$PW dbname=id_console_orgs sslmode=disable" \
-      -e ONBOARD_OPERATOR_API_KEYS="onboard-runner:$CONSOLE_TOKEN" \
+      -e ONBOARD_OPERATOR_API_KEYS="onboard-runner:$CONSOLE_TOKEN,harness-decider:$CONSOLE_DECIDER_TOKEN" \
+      -e OPERATOR_KEY_DIR=/operator-keys -v "$WORK/operator-keys-$s:/operator-keys" \
       -e GOAT_SITE="site_$s" -e GOAT_HUB_SITE="$CONSOLE_HUB" -e GOAT_ISLAND_WRITE_CLASSES="$CONSOLE_WRITE_CLASSES" \
       -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
       -e STEP_UP_ENFORCED=false \
@@ -112,6 +121,13 @@ admin_stores_seed() { # at A, before the baseline: the operator the proxy signs 
   # that grants admin on id-admin-console (ops/permissions/group-permissions.yml).
   kratos_create a operator@example.org "Harness operator" '{"groups": ["IAM-ADMIN"]}' > "$WORK/operator.id"
   [[ "$(cat "$WORK/operator.id")" =~ ^[0-9a-f-]{36}$ ]] || { echo "::error::the operator identity was not created at A"; exit 1; }
+  # The second operator principal (harness-decider) is a per-person key: the
+  # console accepts it only while an onboarding record names its holder and
+  # that login is live with an admin group (operatorOwnerGate). Its record is
+  # this operator's, filed under its own env so no runner cycle (--only-env)
+  # mints it.
+  con_admit a harness-decider operator@example.org "$CONSOLE_ENV-roster" > "$WORK/decider.proposal" \
+    || { echo "::error::the second operator's onboarding record was not filed at A"; exit 1; }
 }
 
 admin_stores_check_proxy() { # the operator identity is taken from the trusted proxy only
@@ -243,15 +259,16 @@ con() { # con <site> <METHOD> <path> [json]   the console's machine API, with th
 }
 con_status() { # con_status <site> <METHOD> <path> [json]  -> "<http status> <error code>", the code "-" when none
   # For a write the scenario expects may be refused: con fails on any 4xx.
+  # CON_TOKEN set on the call picks another operator principal (con_decide).
   local port="CONSOLE_PORT_$1" out code
   out="$(curl -sS -o "$SCRATCH/con_status.body" -w '%{http_code}' -X "$2" "http://127.0.0.1:${!port}$3" \
-    -H "Authorization: Bearer $CONSOLE_TOKEN" -H 'Content-Type: application/json' ${4:+-d "$4"})"
+    -H "Authorization: Bearer ${CON_TOKEN:-$CONSOLE_TOKEN}" -H 'Content-Type: application/json' ${4:+-d "$4"})"
   code="$(jq -r '.error.code // "-"' "$SCRATCH/con_status.body" 2>/dev/null || echo -)"
   echo "$out $code"
 }
-con_intake() { # con_intake <site> <handle> <email>  -> the id of a new proposal filed at that site, not yet decided
+con_intake() { # con_intake <site> <handle> <email> [env]  -> the id of a new proposal filed at that site, not yet decided
   local body id
-  body="$(jq -cn --arg h "$2" --arg e "$3" --arg env "$CONSOLE_ENV" '{env: $env, manifest: {
+  body="$(jq -cn --arg h "$2" --arg e "$3" --arg env "${4:-$CONSOLE_ENV}" '{env: $env, manifest: {
     identity: {handle: $h, email: $e, name: $h, status: "active", added_by: "admin@example.org"},
     affiliation: {id: "harness-unit", kind: "organic", nation: "USA"},
     netbird: {enabled: true, sites: [$env], role: "peer", usage_limit: 1, auto_groups: ["OBSERVER"]},
@@ -262,12 +279,27 @@ con_intake() { # con_intake <site> <handle> <email>  -> the id of a new proposal
   [[ -n "$id" && "$id" != null ]] || { echo "con_intake: the console at site $1 returned no proposal id" >&2; return 1; }
   echo "$id"
 }
-con_admit() { # con_admit <site> <handle> <email>  -> the proposal id, sponsor-approved and approved at that site
+con_admit() { # con_admit <site> <handle> <email> [env]  -> the proposal id, sponsor-approved and approved at that site
   local id
-  id="$(con_intake "$1" "$2" "$3")"
+  id="$(con_intake "$1" "$2" "$3" "${4:-}")"
   con "$1" POST "/api/onboard/proposals/$id/sponsor-approve" '{}' >/dev/null
   con "$1" POST "/api/onboard/proposals/$id/approve" '{}' >/dev/null
   echo "$id"
+}
+
+con_opkey_request() { # con_opkey_request <site> <handle>  -> "<http status> <error code> <request id>", filed by the runner's principal
+  local st id
+  st="$(con_status "$1" POST /api/onboard/operator-keys \
+    "$(jq -cn --arg h "$2" --arg env "$CONSOLE_ENV" '{handle: $h, env: $env, reason: "partition harness"}')")"
+  id="$(jq -r '.id // "-"' "$SCRATCH/con_status.body" 2>/dev/null || echo -)"
+  echo "$st $id"
+}
+con_decide() { # con_decide <site> <operator key id> <approve|revoke>  -> "<http status> <error code>", by the second principal
+  CON_TOKEN="$CONSOLE_DECIDER_TOKEN" con_status "$1" POST "/api/onboard/operator-keys/$2/$3" '{}'
+}
+opkey_file() { # opkey_file <site> <handle>  -> the sha256 of the handle's key file in that site's key directory, or "absent"
+  local f="$WORK/operator-keys-$1/$2.key"
+  if [[ -f "$f" ]]; then sha256sum < "$f" | cut -c1-64; else echo absent; fi
 }
 
 # Slots, ranges and a slot's enrolment record (schema version 10). The
