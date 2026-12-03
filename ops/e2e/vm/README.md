@@ -144,3 +144,23 @@ acceptance from both sides.
   for the private image.
 - **`--machines-only`** stops before live.sh: the two machines and the wire,
   which need no image.
+
+## Two goatnets with a wire between their boxes
+
+`two-goatnets.sh --work DIR --image GOATLITE.qcow2 --record DIR` stands up two
+goatnets at once, `zagros` and `pasture` (`--names A,B`), each by `founder.sh
+--phase-11-stand-in --keep` from its own overlay of the controller in `DIR`, so each
+has its own checkout, secrets posture and goat context. Each founder gets its own
+laptop port and LAN segment from `--port-base` (default 2400). The two boxes share
+one wire, `wire0`, at 192.0.2.1 and 192.0.2.2 with no route; the run passes when
+both founders pass and each box pings the other over it. `--keep` leaves the six
+VMs up and writes `kept.txt`; without it they are stopped by their recorded pids.
+
+It is the environment for a peering between two goatnets stood up apart, the
+fallback run for gate rows B9 and C2's tutorial 3: synthetic goatnets on one
+machine, driven by one party. It is not two standing goatnets run by two parties,
+and its `result.json` says so.
+
+`founder.sh` takes the two settings it needs: `FOUNDER_NET` names the goatnet
+(default `zagros`), and `FOUNDER_BOX_WIRE="<local udp port>:<remote udp port>
+<address>/<prefix>"` gives the box the wire. Unset, a run is as before.

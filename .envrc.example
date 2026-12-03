@@ -1420,6 +1420,9 @@ export FOUNDER_BG_MB=""
 export FOUNDER_BOX_MB=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_BOX_WIRE=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_FB_MB=""
 
 # ops/e2e/vm/founder.sh
@@ -1427,6 +1430,9 @@ export FOUNDER_HOOK=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_LAPTOP_MB=""
+
+# ops/e2e/vm/founder.sh
+export FOUNDER_NET=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_NJ_MB=""
@@ -1442,6 +1448,9 @@ export FOUNDER_SB_MB=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_SEGMENT_PORT=""
+
+# ops/e2e/vm/two-goatnets.sh
+export FOUNDER_SH=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_SSH_PORT=""
