@@ -222,7 +222,7 @@ fn side_edge_is_offered_and_refused_after_phase_1() {
         String::from_utf8_lossy(&help.stdout)
     );
     two_drivers(&w);
-    // Phases 1, 2, 3 and 11's edge runs are built; phase 12's is not.
+    // Phases 1, 2, 3, 11, 13 and 14's edge runs are built; phase 12's is not.
     let (out, _) = w.run(&["hello-ally", "--side", "edge", "--from", "12", "--to", "12"]);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(says(&out).contains("not built"), "{}", says(&out));
@@ -290,15 +290,13 @@ fn phase_2_stops_with_the_contracts_hand_off_object() {
     );
 }
 
-/// At phases 12 and 13 the hand-off is not built (they carry files), so a
-/// two-driver run there is refused before acting, and no object is printed.
-/// Phase 11's and phase 14's hand-offs are built (below).
+/// At phase 12 the hand-off is not built (it carries files), so a two-driver
+/// run there is refused before acting, and no object is printed. Phases 11,
+/// 13 and 14's hand-offs are built (below).
 #[test]
-fn a_two_driver_run_at_12_or_13_is_refused_with_no_object() {
-    for (from, acted) in [
-        ("12", "play peering-zenoh-edge.yml"),
-        ("13", "play peering-spire.yml"),
-    ] {
+fn a_two_driver_run_at_12_is_refused_with_no_object() {
+    let (from, acted) = ("12", "play peering-zenoh-edge.yml");
+    {
         let w = world();
         two_drivers(&w);
         let (out, v) = w.run(&["hello-ally", "--from", from, "--to", from]);
@@ -965,8 +963,8 @@ fn the_edge_driver_refuses_a_checkout_or_carried_file_not_the_controllers() {
     assert!(edge_work.join("handoff/1/edge.json").exists());
 }
 
-/// The edge driver's run is built for phases 1 to 3 only, one phase at a
-/// time, and only on a peering declared with two drivers.
+/// The edge driver's run is built for phases 1 to 3, 11, 13 and 14, one
+/// phase at a time, and only on a peering declared with two drivers.
 #[test]
 fn the_edge_driver_runs_phase_1_alone_and_only_for_two_drivers() {
     let w = world();
@@ -2764,5 +2762,868 @@ fn the_edge_drivers_phase_14_reads_only_the_ids_file_it_was_handed() {
         assert!(v["handoff"].is_null(), "{why}: {all}");
         assert!(!w.log().contains("edge-trace"), "{why}: the edge's log was read: {}", w.log());
         assert!(!edge_work.join("handoff/14/edge.json").exists(), "{why}: a result was written");
+    }
+}
+
+/// The sha256 of a file in the controller's work directory, as a hand-off
+/// object names it.
+fn work_sha(w: &World, f: &str) -> String {
+    sha256_hex(&std::fs::read(w.work.join(f)).unwrap()).trim_start_matches("sha256:").to_string()
+}
+
+/// Phase 13's edge result as the SPIRE play's edge half writes it on the
+/// driver: whether SPIRE is on, the address the edge listens on for our SPIRE
+/// server, and each forward's socket, where it listens and whether it is
+/// active.
+fn phase_13_result(peering: &str, side: &str, listen: &str, active: bool) -> String {
+    serde_json::json!({
+        "schema": "goatbuilder.phase13-edge/v2",
+        "peering": peering,
+        "side": side,
+        "hosts": {"edge-1": {
+            "enabled": true,
+            "partner": "xab",
+            "outbound_listen": listen,
+            "forwards": {
+                "in": {"unit": "goat-peering-bundle-in-xab.socket", "listen": "169.254.10.0:8443", "target": "198.51.100.5:8443", "active": active},
+                "out": {"unit": "goat-peering-bundle-out-xab.socket", "listen": format!("{listen}:18443"), "target": "169.254.10.1:8443", "active": active},
+            },
+        }},
+    })
+    .to_string()
+}
+
+/// Whether a play other than phase 13's values half ran: the values half
+/// changes nothing and reaches no host, and every phase 13 stop runs it.
+fn acting_play_ran(w: &World) -> bool {
+    w.log().lines().any(|l| l.starts_with("play ") && !l.contains("peering_spire_half=values"))
+}
+
+/// What the values half (`peering_spire_half=values`) on this controller
+/// writes when its Ansible reads what made `body`: edge-1's values, the
+/// outbound listen address not declared here.
+fn values_answer(body: &str) -> String {
+    let r: serde_json::Value = serde_json::from_str(body).unwrap();
+    let b = &r["hosts"]["edge-1"];
+    let entry = if b["enabled"] == true {
+        serde_json::json!({
+            "enabled": true,
+            "partner": b["partner"],
+            "in_listen": b["forwards"]["in"]["listen"],
+            "outbound_listen": "",
+            "outbound_port": b["forwards"]["out"]["listen"].as_str().unwrap().rsplit(':').next().unwrap(),
+            "in_target": b["forwards"]["in"]["target"],
+            "out_target": b["forwards"]["out"]["target"],
+        })
+    } else {
+        serde_json::json!({"enabled": false})
+    };
+    serde_json::json!({"schema": "goatbuilder.phase13-values/v1", "hosts": {"edge-1": entry}}).to_string()
+}
+
+/// Stand-in plays that log their arguments; the one given
+/// `peering_spire_result=<file>` writes `body` there, as phase 13's edge half
+/// does, and the one given `peering_spire_values_result=<file>` writes this
+/// controller's answer there (`<root>/values13.override.json` when a test
+/// set one, else [`values_answer`] of `body`). While `<root>/fail-core-13`
+/// exists, phase 13's core half fails; while `<root>/fail-values-13` exists,
+/// its values half does; while `<root>/commit-during-values-13` exists, the
+/// values half makes a commit in the checkout.
+fn plays_writing_phase_13(w: &World, body: &str) {
+    let r = w.root.path();
+    federate_world::write(&w.repo.join("ops/ansible/roles/goat-peering-spire/defaults/main.yml"), "peering_spire_bundle_port: 8443\n");
+    federate_world::write(&r.join("phase13.json"), body);
+    federate_world::write(&r.join("values13.json"), &values_answer(body));
+    federate_world::exe(
+        &w.repo.join("ops/scripts/ansible-preflight.sh"),
+        &format!(
+            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last args: $*\" >> '{log}'\nfor a; do case $a in peering_spire_half=core) [ -e '{fail}' ] && exit 2;; peering_spire_half=values) [ -e '{failv}' ] && exit 3; [ -e '{movev}' ] && git -C '{repo}' -c user.name=t -c user.email=t@example.org -c commit.gpgsign=false commit -q --allow-empty -m moved;; esac; done\nfor a; do case $a in peering_spire_result=*) f=${{a#peering_spire_result=}}; mkdir -p \"$(dirname \"$f\")\"; cp '{body}' \"$f\";; peering_spire_values_result=*) f=${{a#peering_spire_values_result=}}; mkdir -p \"$(dirname \"$f\")\"; if [ -e '{over}' ]; then cp '{over}' \"$f\"; else cp '{vals}' \"$f\"; fi;; esac; done\nexit 0\n",
+            log = w.log.display(),
+            body = r.join("phase13.json").display(),
+            vals = r.join("values13.json").display(),
+            over = r.join("values13.override.json").display(),
+            fail = r.join("fail-core-13").display(),
+            failv = r.join("fail-values-13").display(),
+            movev = r.join("commit-during-values-13").display(),
+            repo = w.repo.display(),
+        ),
+    );
+}
+
+/// A two-driver world at phase 13's stop: rendered files, the stand-in
+/// plays, the checkout committed. Returns the stop's object.
+fn at_phase_13(w: &World, body: &str) -> serde_json::Value {
+    rendered_for_the_edge(w);
+    plays_writing_phase_13(w, body);
+    two_drivers(w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "{}", says(&out));
+    v["handoff"].clone()
+}
+
+/// Phase 13's object: the SPIRE play's edge half on the edge, carrying by
+/// sha256 what phase 9 rendered for the edge group, and nothing else: the
+/// bundle files are read only by the tasks on our SPIRE server host, which
+/// run here. `then` is `--from 13`, its core half. Nothing ran here.
+#[test]
+fn phase_13_stops_with_the_spire_hand_off_carrying_what_its_edge_half_reads() {
+    let w = world();
+    let h = at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    assert_eq!(h["phase"], 13, "{h}");
+    assert_eq!(h["run_on"], "edge");
+    assert_eq!(h["result"], "handoff/13/edge.json");
+    assert_eq!(h["then"], strings(&["goatbuilder", "federate", "hello-ally", "--from", "13", "--edge-group", "hello-ally_edge"]));
+    assert_eq!(h["import"], strings(&["goatbuilder", "federate", "import", "hello-ally", "13", "{result}", "--sha256", "{code}", "--edge-group", "hello-ally_edge"]));
+    let g = "applied/ops/ansible/group_vars/hello-ally_edge";
+    let carried: Vec<(String, String)> = h["carry"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["file"].as_str().unwrap().to_string(), c["sha256"].as_str().unwrap().to_string()))
+        .collect();
+    let want: Vec<String> = vec![format!("{g}/federation-xab-transport.yml"), format!("{g}/federation-xab.yml")];
+    assert_eq!(carried.iter().map(|c| c.0.clone()).collect::<Vec<_>>(), want, "{h}");
+    assert!(!h.to_string().contains("spiffe-bundle"), "a bundle file is carried: {h}");
+    let command: Vec<String> = argv_of(&h, "command", "", "");
+    for (file, sha) in &carried {
+        assert_eq!(*sha, work_sha(&w, file), "{file}");
+        assert!(command.windows(2).any(|p| p[0] == "--expect" && p[1] == format!("{file}={sha}")), "{command:?}");
+    }
+    assert!(!acting_play_ran(&w), "the controller ran a play: {}", w.log());
+    let st = w.state();
+    assert_eq!(st["phases"]["13"]["outcome"], "stopped", "{st}");
+    assert!(st["phases"]["13"]["detail"].as_str().unwrap().starts_with("GB-265"), "{st}");
+}
+
+/// The edge driver runs phase 13's edge half alone (the forwards on the
+/// edge), writing its result; the controller imports it, and `--from 13`
+/// runs the core half alone (the tasks on our SPIRE server host), told where
+/// the edge listens for our server, which passes phase 13.
+#[test]
+fn the_edge_driver_runs_phase_13s_forwards_and_the_controller_the_spire_server_tasks() {
+    let w = world();
+    let h = at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    w.clear_log();
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/13/edge.json");
+    let log = w.log();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    assert_eq!(plays.len(), 1, "the edge driver ran one play: {log}");
+    assert!(
+        plays[0].starts_with("play peering-spire.yml")
+            && plays[0].contains("peering_spire_half=edge")
+            && plays[0].contains(&format!("peering_spire_result={}", written.display()))
+            && plays[0].contains("peering_spire_peering=hello-ally")
+            && plays[0].contains(&format!("fed_work={}", edge_work.display())),
+        "{log}"
+    );
+    let back = &v["handoff"];
+    assert_eq!(back["run_on"], "controller", "{}", says(&out));
+    assert_eq!(back["phase"], 13);
+    assert_eq!(back["then"], strings(&["goatbuilder", "federate", "hello-ally", "--from", "13", "--edge-group", "hello-ally_edge"]));
+    let bytes = std::fs::read(&written).expect("the edge driver wrote its result");
+    let code = confirm_code(&bytes);
+    assert_eq!(back["confirm_code"], code.as_str());
+
+    let carried = w.root.path().join("carried-13.json");
+    std::fs::copy(&written, &carried).unwrap();
+    let a = argv_of(&h, "import", carried.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, v) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    assert_eq!(v["exit"], 0, "{}", says(&out));
+    assert_eq!(std::fs::read(w.work.join("handoff/13/edge.json")).unwrap(), bytes);
+    assert_ne!(w.state()["phases"]["13"]["outcome"], "passed", "phase 13 passed before its core half: {}", w.state());
+
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    let log = w.log();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    assert_eq!(plays.len(), 1, "the controller ran one play for phase 13: {log}");
+    assert!(
+        plays[0].starts_with("play peering-spire.yml")
+            && plays[0].contains("peering_spire_half=core")
+            && plays[0].contains("peering_spire_outbound_listen=192.0.2.10")
+            && !plays[0].contains("peering_spire_result"),
+        "{log}"
+    );
+    assert_eq!(w.state()["phases"]["13"]["outcome"], "passed", "{}", w.state());
+}
+
+/// What phase 13's import refuses, each with GB-277 and nothing placed or
+/// recorded: another peering's result, the core side's, a forward that is
+/// not active, a listen address that is not an IP address (it is passed to
+/// the core half's play), and another phase's result.
+#[test]
+fn a_phase_13_edge_result_that_does_not_hold_is_not_imported() {
+    let w = world();
+    at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    let journal = w.state();
+    for (why, body) in [
+        ("another peering", phase_13_result("hello-other", "edge", "192.0.2.10", true)),
+        ("the core side", phase_13_result("hello-ally", "core", "192.0.2.10", true)),
+        ("not active", phase_13_result("hello-ally", "edge", "192.0.2.10", false)),
+        ("not an address", phase_13_result("hello-ally", "edge", "192.0.2.10 -e x=y", true)),
+        ("no address", phase_13_result("hello-ally", "edge", "", true)),
+        ("phase 11's result", phase_11_result("hello-ally", "edge", &[PARTNER_TRANSPORT_KEY])),
+    ] {
+        let f = w.root.path().join("bad-13.json");
+        std::fs::write(&f, &body).unwrap();
+        let code = confirm_code(body.as_bytes());
+        let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &code]);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-277"), "{why}: {all}");
+        assert!(!w.work.join("handoff/13/edge.json").exists(), "{why}: placed");
+        assert_eq!(w.state(), journal, "{why}: the journal changed");
+    }
+}
+
+/// An edge with SPIRE off writes that it is off, and nothing else: the
+/// import takes it, and the core half runs with no listen address, so our
+/// side's own setting decides (the role says NOT DONE when it is off).
+#[test]
+fn a_phase_13_edge_with_spire_off_imports_and_the_core_half_names_no_address() {
+    let w = world();
+    let off = serde_json::json!({
+        "schema": "goatbuilder.phase13-edge/v2",
+        "peering": "hello-ally",
+        "side": "edge",
+        "hosts": {"edge-1": {"enabled": false}},
+    })
+    .to_string();
+    let h = at_phase_13(&w, &off);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/13/edge.json");
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    let log = w.log();
+    assert!(log.contains("peering_spire_half=core") && !log.contains("peering_spire_outbound_listen"), "{log}");
+}
+
+/// With nothing phase 9 rendered for the edge group, the controller has
+/// nothing to carry for phase 13: no object, and it says what is missing.
+#[test]
+fn phase_13_with_nothing_rendered_hands_off_nothing() {
+    let w = world();
+    plays_writing_phase_13(&w, "{}");
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(v["handoff"].is_null(), "{all}");
+    assert!(all.contains("GB-344") && all.contains("phase 13"), "{all}");
+    assert!(!w.log().contains("play "), "{}", w.log());
+}
+
+/// The edge driver's phase 13 runs the SPIRE play on what it was carried
+/// alone: the play loads every file of the edge group's rendered folder under
+/// `<work>`. Without `--expect`, with the carried files only in the checkout,
+/// or with a file in that folder the hand-off did not carry, it is refused
+/// (GB-278), and no play runs and no result is written.
+#[test]
+fn the_edge_drivers_phase_13_runs_only_on_what_it_was_carried() {
+    let w = world();
+    // A copy of the rendered folder in the checkout, committed with it, does
+    // not stand in for <work>'s.
+    rendered_for_the_edge(&w);
+    let g = "applied/ops/ansible/group_vars/hello-ally_edge";
+    for e in std::fs::read_dir(w.work.join(g)).unwrap() {
+        let e = e.unwrap();
+        federate_world::write(&w.repo.join(g).join(e.file_name()), &std::fs::read_to_string(e.path()).unwrap());
+    }
+    let h = at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    let a = argv_of(&h, "command", "", "");
+    let edge_work = w.root.path().join("edge-work");
+    let with_work = |args: Vec<&str>| -> Vec<String> {
+        let mut r: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        r.extend(["--work".to_string(), edge_work.display().to_string()]);
+        r
+    };
+    let mut bare: Vec<&str> = Vec::new();
+    let mut i = 2;
+    while i < a.len() {
+        if a[i] == "--expect" {
+            i += 2;
+            continue;
+        }
+        bare.push(&a[i]);
+        i += 1;
+    }
+    let full: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let refused = |why: &str, rest: &[String], names: Option<&str>| {
+        w.clear_log();
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        let (out, v) = w.run(&rest);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-278"), "{why}: {all}");
+        if let Some(n) = names {
+            assert!(all.contains(n), "{why}: the refusal names {n}: {all}");
+        }
+        assert!(v["handoff"].is_null(), "{why}: {all}");
+        assert!(!w.log().contains("play "), "{why}: a play ran: {}", w.log());
+        assert!(!edge_work.join("handoff/13/edge.json").exists(), "{why}: a result was written");
+    };
+    refused("no --expect", &with_work(bare.clone()), None);
+    refused("carried files only in the checkout", &with_work(full.clone()), None);
+    carry_to(&w, &h, &edge_work);
+    refused("no --expect, carried under <work>", &with_work(bare), None);
+    std::fs::write(edge_work.join(g).join("zz-extra.yml"), "peering_spire_server_addr: 198.51.100.5\n").unwrap();
+    refused("a file the hand-off did not carry", &with_work(full), Some("zz-extra.yml"));
+}
+
+/// Phase 13's result is bound to its stop: the edge driver stamps the commit
+/// it ran at and the digest of what it was carried, the stop journals both,
+/// and the import refuses (GB-277) a result with none, another commit or
+/// another carried set, and a result when what phase 9 rendered for the edge
+/// group changed since the stop. Nothing is placed or recorded.
+#[test]
+fn phase_13s_result_is_bound_to_the_commit_and_files_of_its_stop() {
+    let w = world();
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let h = at_phase_13(&w, &good);
+    let st = w.state();
+    assert_eq!(st["phases"]["13"]["handoff_commit"], h["commit"], "{st}");
+    assert_eq!(st["phases"]["13"]["handoff_carried"], carried_digest(&h).as_str(), "{st}");
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    let (out, _) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(edge_work.join("handoff/13/edge.json")).unwrap()).unwrap();
+    assert_eq!(doc["commit"], h["commit"], "the result names the commit the edge ran at: {doc}");
+    assert_eq!(doc["carried"], carried_digest(&h).as_str(), "the result names what it was carried: {doc}");
+
+    let journal = w.state();
+    let with = |f: &dyn Fn(&mut serde_json::Value)| { let mut v: serde_json::Value = serde_json::from_str(&stamped(&h, &good)).unwrap(); f(&mut v); v.to_string() };
+    let import = |body: &str| {
+        let f = w.root.path().join("bound-13.json");
+        std::fs::write(&f, body).unwrap();
+        w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())])
+    };
+    for (why, body) in [
+        ("no commit or carried digest", good.clone()),
+        ("another commit", with(&|v| v["commit"] = "0".repeat(40).into())),
+        ("another carried set", with(&|v| v["carried"] = "0".repeat(64).into())),
+    ] {
+        let (out, _) = import(&body);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-277"), "{why}: {all}");
+        assert!(!w.work.join("handoff/13/edge.json").exists(), "{why}: placed");
+        assert_eq!(w.state(), journal, "{why}: the journal changed");
+    }
+    let g = w.work.join("applied/ops/ansible/group_vars/hello-ally_edge");
+    let first = std::fs::read_dir(&g).unwrap().next().unwrap().unwrap().path();
+    let mut text = std::fs::read_to_string(&first).unwrap();
+    text.push_str("# changed after the stop\n");
+    std::fs::write(&first, text).unwrap();
+    let (out, _) = import(&stamped(&h, &good));
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-277"), "rendered files changed since the stop: {all}");
+    assert!(!w.work.join("handoff/13/edge.json").exists(), "placed after the rendered files changed");
+    assert_eq!(w.state(), journal, "the journal changed");
+}
+
+/// An imported phase 13 result is used by `--from 13` only while phase 13 is
+/// the stop it was imported for: the stop is still waiting, the checkout is
+/// still at the stop's commit, and what phase 9 rendered for the edge group
+/// is still what it carried. When a rendered file changed after the import,
+/// or phase 13 already passed on it, `--from 13` runs no play: it makes a new
+/// hand-off, bound to what is here now.
+#[test]
+fn an_imported_phase_13_result_is_used_only_for_the_stop_it_was_imported_for() {
+    let import_and_edit = |after_pass: bool| {
+        let w = world();
+        let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+        let h = at_phase_13(&w, &good);
+        let edge_work = w.root.path().join("edge-work");
+        carry_to(&w, &h, &edge_work);
+        let (out, v) = run_edge_command(&w, &h, &edge_work);
+        assert!(out.status.success(), "{}", says(&out));
+        let written = edge_work.join("handoff/13/edge.json");
+        let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+        let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+        let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+        let (out, _) = w.run(&rest);
+        assert!(out.status.success(), "the import: {}", says(&out));
+        if after_pass {
+            let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+            assert!(out.status.success(), "then: {}", says(&out));
+            assert_eq!(w.state()["phases"]["13"]["outcome"], "passed", "{}", w.state());
+        }
+        let g = w.work.join("applied/ops/ansible/group_vars/hello-ally_edge");
+        let first = std::fs::read_dir(&g).unwrap().next().unwrap().unwrap().path();
+        let mut text = std::fs::read_to_string(&first).unwrap();
+        text.push_str("# changed after the import\n");
+        std::fs::write(&first, text).unwrap();
+        (w, h)
+    };
+    for (why, after_pass) in [("a rendered file changed after the import", false), ("phase 13 passed, then a rendered file changed", true)] {
+        let (w, old) = import_and_edit(after_pass);
+        w.clear_log();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+        let all = says(&out);
+        assert!(!acting_play_ran(&w), "{why}: a play ran on the old result: {}", w.log());
+        assert!(out.status.success(), "{why}: {all}");
+        let h = &v["handoff"];
+        assert_eq!(h["phase"], 13, "{why}: no new hand-off: {all}");
+        assert_eq!(h["run_on"], "edge", "{why}: {h}");
+        assert_ne!(carried_digest(h), carried_digest(&old), "{why}: the new hand-off carries the old files: {h}");
+        let st = w.state();
+        assert_eq!(st["phases"]["13"]["outcome"], "stopped", "{why}: {st}");
+        assert_eq!(st["phases"]["13"]["handoff_carried"], carried_digest(h).as_str(), "{why}: {st}");
+    }
+}
+
+/// Before its play runs, the edge driver removes the result the play is to
+/// write, so a play that writes nothing is never confirmed with an earlier
+/// run's file. When the old result cannot be removed, the run is refused
+/// (GB-184): no play runs and nothing is confirmed.
+#[test]
+fn the_edge_driver_refuses_when_its_old_result_cannot_be_removed() {
+    let w = world();
+    let h = at_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    let stuck = edge_work.join("handoff/13/edge.json");
+    std::fs::create_dir_all(stuck.join("left-behind")).unwrap();
+    w.clear_log();
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(all.contains("GB-184"), "{all}");
+    assert!(v["handoff"]["confirm_code"].is_null(), "a result was confirmed: {all}");
+    assert!(!w.log().contains("play "), "a play ran: {}", w.log());
+}
+
+/// Phase 13's import holds the result to this controller's answer at the
+/// stop: the partner it names, the inbound forward on the link address and
+/// bundle port, and the address the edge listens on for our SPIRE server
+/// when one is declared for the edge (the core half is told the edge's,
+/// which would outrank a declared one). Anything else is GB-277, and nothing
+/// is placed or recorded.
+#[test]
+fn phase_13s_import_holds_the_result_to_what_was_rendered_and_declared_for_the_edge() {
+    let w = world();
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let mut declared: serde_json::Value = serde_json::from_str(&values_answer(&good)).unwrap();
+    declared["hosts"]["edge-1"]["outbound_listen"] = "192.0.2.10".into();
+    federate_world::write(&w.root.path().join("values13.override.json"), &declared.to_string());
+    let h = at_phase_13(&w, &good);
+    let journal = w.state();
+    let with = |f: &dyn Fn(&mut serde_json::Value)| { let mut v: serde_json::Value = serde_json::from_str(&stamped(&h, &good)).unwrap(); f(&mut v); v.to_string() };
+    let import = |body: &str| {
+        let f = w.root.path().join("rendered-13.json");
+        std::fs::write(&f, body).unwrap();
+        w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())])
+    };
+    for (why, body) in [
+        ("another partner", with(&|v| v["hosts"]["edge-1"]["partner"] = "xac".into())),
+        ("the inbound forward on another address", with(&|v| v["hosts"]["edge-1"]["forwards"]["in"]["listen"] = "169.254.20.0:8443".into())),
+        ("the inbound forward on another port", with(&|v| v["hosts"]["edge-1"]["forwards"]["in"]["listen"] = "169.254.10.0:9443".into())),
+        ("another outbound listen than the declared one", with(&|v| { v["hosts"]["edge-1"]["outbound_listen"] = "192.0.2.11".into(); v["hosts"]["edge-1"]["forwards"]["out"]["listen"] = "192.0.2.11:18443".into(); })),
+    ] {
+        let (out, _) = import(&body);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-277"), "{why}: {all}");
+        assert!(!w.work.join("handoff/13/edge.json").exists(), "{why}: placed");
+        assert_eq!(w.state(), journal, "{why}: the journal changed");
+    }
+    let (out, _) = import(&stamped(&h, &good));
+    assert!(out.status.success(), "the result that holds: {}", says(&out));
+}
+
+/// The SPIRE role writes the edge's outbound listen address into the forward
+/// units and the core half's bundle endpoint URL as `<address>:<port>`, which
+/// is not a valid socket or URL for an IPv6 address. Phase 13's import
+/// refuses an IPv6 listen address (GB-277) rather than hand it to the core
+/// half, and places and records nothing.
+#[test]
+fn phase_13s_import_refuses_an_ipv6_listen_address() {
+    let w = world();
+    let v6 = phase_13_result("hello-ally", "edge", "2001:db8::10", true);
+    let h = at_phase_13(&w, &v6);
+    let journal = w.state();
+    let body = stamped(&h, &v6);
+    let f = w.root.path().join("v6-13.json");
+    std::fs::write(&f, &body).unwrap();
+    let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(all.contains("GB-277") && all.contains("IPv6"), "{all}");
+    assert!(!w.work.join("handoff/13/edge.json").exists(), "placed");
+    assert_eq!(w.state(), journal, "the journal changed");
+}
+
+/// A world at phase 13's stop whose edge result was run on the edge driver
+/// and imported here. Returns the stop's object.
+fn imported_at_13(w: &World, body: &str) -> serde_json::Value {
+    let h = at_phase_13(w, body);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(w, &h, &edge_work);
+    let (out, v) = run_edge_command(w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/13/edge.json");
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    h
+}
+
+/// `--from 13` that must make a new stop and run no play.
+fn stops_again_at_13(w: &World, why: &str) {
+    w.clear_log();
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    let all = says(&out);
+    assert!(!acting_play_ran(w), "{why}: a play ran on an earlier stop's import: {}", w.log());
+    assert!(out.status.success(), "{why}: {all}");
+    assert_eq!(v["handoff"]["phase"], 13, "{why}: no new hand-off: {all}");
+    let st = w.state();
+    assert_eq!(st["phases"]["13"]["outcome"], "stopped", "{why}: {st}");
+    assert!(!st["phases"]["13"]["handoff_carried"].as_str().unwrap_or_default().is_empty(), "{why}: the new stop is not bound: {st}");
+}
+
+/// A new stop at phase 13 needs a new edge run and import, even when the
+/// commit and the carried files are the same as the last stop's: after phase
+/// 13 passed, and after its core half failed, a stop is made, and the
+/// `--from 13` after it still runs no play on the earlier import.
+#[test]
+fn a_new_phase_13_stop_never_runs_on_an_earlier_stops_import() {
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    // After a pass.
+    let w = world();
+    imported_at_13(&w, &good);
+    let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    assert_eq!(w.state()["phases"]["13"]["outcome"], "passed", "{}", w.state());
+    stops_again_at_13(&w, "after a pass, the first run");
+    stops_again_at_13(&w, "after a pass, the run after the new stop");
+    // After the core half failed.
+    let w = world();
+    imported_at_13(&w, &good);
+    std::fs::write(w.root.path().join("fail-core-13"), "").unwrap();
+    let (out, _) = w.run(&["hello-ally", "--from", "13", "--to", "13"]);
+    assert!(!out.status.success(), "the core half was to fail: {}", says(&out));
+    assert_eq!(w.state()["phases"]["13"]["outcome"], "failed", "{}", w.state());
+    stops_again_at_13(&w, "after a failed core half, the first run");
+    stops_again_at_13(&w, "after a failed core half, the run after the new stop");
+}
+
+/// An imported phase 13 result that is gone or changed on the controller
+/// does not hold the run at a stop it cannot leave: `--from 13` says why and
+/// makes a new, bound hand-off, and runs no play.
+#[test]
+fn a_phase_13_import_that_is_gone_or_changed_gives_a_new_hand_off() {
+    for (why, gone) in [("the imported file removed", true), ("the imported file changed", false)] {
+        let w = world();
+        imported_at_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+        let placed = w.work.join("handoff/13/edge.json");
+        if gone {
+            std::fs::remove_file(&placed).unwrap();
+        } else {
+            std::fs::write(&placed, "{}").unwrap();
+        }
+        stops_again_at_13(&w, why);
+        stops_again_at_13(&w, &format!("{why}, again"));
+    }
+}
+
+/// Phase 13's stop asks this controller's own Ansible, at the stop's commit,
+/// what the edge half will read: the same play with `peering_spire_half=values`,
+/// limited to the edge group, with `ansible_connection=local` so it never
+/// reaches the edge host. Its answer is placed at `handoff/13/values.json`
+/// and its sha256 journaled with the stop.
+#[test]
+fn phase_13s_stop_records_this_controllers_answer_without_reaching_the_edge() {
+    let w = world();
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let _h = at_phase_13(&w, &good);
+    let log = w.log();
+    let runs: Vec<&str> = log.lines().filter(|l| l.contains("peering_spire_half=values")).collect();
+    assert_eq!(runs.len(), 1, "{log}");
+    assert!(
+        runs[0].starts_with("play peering-spire.yml")
+            && runs[0].contains("ansible_connection=local")
+            && runs[0].contains("--limit hello-ally_edge")
+            && runs[0].contains(&format!("peering_spire_values_result={}", w.work.join("handoff/13/values.json").display())),
+        "{log}"
+    );
+    assert!(!log.lines().any(|l| l.contains("peering_spire_half=core") || l.contains("peering_spire_half=edge")), "{log}");
+    let bytes = std::fs::read(w.work.join("handoff/13/values.json")).expect("the controller's answer is placed");
+    let st = w.state();
+    assert_eq!(format!("sha256:{}", st["phases"]["13"]["handoff_values"].as_str().unwrap_or_default()), sha256_hex(&bytes), "{st}");
+}
+
+/// When the values half fails, phase 13 gives no hand-off: GB-277, no object,
+/// and no answer placed.
+#[test]
+fn phase_13s_stop_gives_no_hand_off_when_this_controllers_answer_fails() {
+    let w = world();
+    federate_world::write(&w.root.path().join("fail-values-13"), "");
+    rendered_for_the_edge(&w);
+    plays_writing_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-277"), "{all}");
+    assert!(v["handoff"].is_null(), "{all}");
+    assert!(!w.work.join("handoff/13/values.json").exists());
+}
+
+/// Phase 13's import compares the edge driver's result with this controller's
+/// answer, both read by Ansible, and refuses with GB-277 naming the key when
+/// they differ, when a value is missing or cannot be read, or when the edge
+/// hosts' answers differ; nothing is placed or recorded. Each case is a way
+/// the two drivers' Ansible can read different values from one commit (the
+/// re-check's B1-B8 and S1-S3), as the values half reports it.
+#[test]
+fn phase_13s_import_refuses_a_result_this_controllers_ansible_does_not_agree_with() {
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let answer = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value = serde_json::from_str(&values_answer(&good)).unwrap();
+        f(&mut v);
+        v.to_string()
+    };
+    let port = |p: &str| answer(&|v| v["hosts"]["edge-1"]["in_listen"] = format!("169.254.10.0:{p}").into());
+    let off = serde_json::json!({"schema": "goatbuilder.phase13-edge/v2", "peering": "hello-ally", "side": "edge", "hosts": {"edge-1": {"enabled": false}}}).to_string();
+    let cases: Vec<(&str, String, String, &str)> = vec![
+        ("B1 a line break Ansible splits on sets the port here", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("B2 an executable inventory sets the port here", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("B3 two edge hosts read different ports", answer(&|v| {
+            let mut other = v["hosts"]["edge-1"].clone();
+            other["in_listen"] = "169.254.10.0:9443".into();
+            v["hosts"]["edge-2"] = other;
+        }), good.clone(), "peering_spire_bundle_port"),
+        ("B4 an inventory file the edge command does not pass", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("B5 a dependency of the role sets the port here", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("B6 an imported playbook sets the port here", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("B7 a templated default turns SPIRE on here", values_answer(&good), off.clone(), "peering_spire_enabled"),
+        ("B8 an ansible.cfg makes this side read another file", port("9443"), good.clone(), "peering_spire_bundle_port"),
+        ("S1 a port that is not decimal", port("0o20373"), good.clone(), "peering_spire_bundle_port"),
+        ("S2 SPIRE off here, on in the result", values_answer(&off), good.clone(), "peering_spire_enabled"),
+        ("S3 the two drivers read another partner", answer(&|v| v["hosts"]["edge-1"]["partner"] = "xac".into()), good.clone(), "peering_spire_partner_id"),
+        ("another link address here", answer(&|v| v["hosts"]["edge-1"]["in_listen"] = "169.254.10.2:8443".into()), good.clone(), "peering_spire_local_link_ip"),
+        ("an outbound listen address declared here", answer(&|v| v["hosts"]["edge-1"]["outbound_listen"] = "192.0.2.11".into()), good.clone(), "peering_spire_outbound_listen"),
+        ("another outbound port here", answer(&|v| v["hosts"]["edge-1"]["outbound_port"] = "18444".into()), good.clone(), "peering_spire_outbound_port"),
+        ("another SPIRE server address here", answer(&|v| v["hosts"]["edge-1"]["in_target"] = "198.51.100.6:8443".into()), good.clone(), "peering_spire_server_addr"),
+        ("another remote link address here", answer(&|v| v["hosts"]["edge-1"]["out_target"] = "169.254.10.3:8443".into()), good.clone(), "peering_spire_remote_link_ip"),
+        ("no SPIRE server address here", answer(&|v| v["hosts"]["edge-1"]["in_target"] = ":8443".into()), good.clone(), "peering_spire_server_addr"),
+        ("no remote link address in the answer", answer(&|v| { v["hosts"]["edge-1"].as_object_mut().unwrap().remove("out_target"); }), good.clone(), "peering_spire_remote_link_ip"),
+        ("a missing value", answer(&|v| { v["hosts"]["edge-1"].as_object_mut().unwrap().remove("partner"); }), good.clone(), "peering_spire_partner_id"),
+        ("no edge host", answer(&|v| v["hosts"] = serde_json::json!({})), good.clone(), "values.json"),
+        ("an answer that is not JSON", "not json".to_string(), good.clone(), "values.json"),
+    ];
+    let mut wrong: Vec<String> = Vec::new();
+    for (why, controller, result, key) in cases {
+        let w = world();
+        federate_world::write(&w.root.path().join("values13.override.json"), &controller);
+        let h = at_phase_13(&w, &result);
+        let journal = w.state();
+        let body = stamped(&h, &result);
+        let f = w.root.path().join("agree-13.json");
+        std::fs::write(&f, &body).unwrap();
+        let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+        let all = says(&out);
+        if out.status.success() || !all.contains("GB-277") {
+            wrong.push(format!("{why}: not refused"));
+        } else if !all.contains(key) {
+            wrong.push(format!("{why}: the refusal does not name {key}"));
+        } else if w.work.join("handoff/13/edge.json").exists() || w.state() != journal {
+            wrong.push(format!("{why}: placed or recorded"));
+        }
+    }
+    // The answer changed after the stop: not the one the stop journaled.
+    let w = world();
+    let h = at_phase_13(&w, &good);
+    std::fs::write(w.work.join("handoff/13/values.json"), port("9443")).unwrap();
+    let body = stamped(&h, &good);
+    let f = w.root.path().join("changed-13.json");
+    std::fs::write(&f, &body).unwrap();
+    let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+    if out.status.success() || !says(&out).contains("GB-277") {
+        wrong.push("an answer changed since the stop: not refused".into());
+    }
+    assert!(wrong.is_empty(), "{} case(s) wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The edge driver's result names every edge host with what its forwards
+/// hold. The import refuses (GB-277, naming the host and the key) edge hosts
+/// whose forwards differ, and an edge result whose hosts are not the hosts
+/// this controller's answer names; nothing is placed or recorded.
+#[test]
+fn phase_13s_import_holds_every_edge_host_to_the_controllers_answer() {
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let two = |v: &mut serde_json::Value| {
+        let e = v["hosts"]["edge-1"].clone();
+        v["hosts"]["edge-2"] = e;
+    };
+    let edge = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value = serde_json::from_str(&good).unwrap();
+        f(&mut v);
+        v.to_string()
+    };
+    let answer = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value = serde_json::from_str(&values_answer(&good)).unwrap();
+        f(&mut v);
+        v.to_string()
+    };
+    let cases: Vec<(&str, String, String, Vec<&str>)> = vec![
+        ("the edge hosts' inbound forwards listen on different ports", answer(&|v| two(v)),
+         edge(&|v| { two(v); v["hosts"]["edge-1"]["forwards"]["in"]["listen"] = "169.254.10.0:9443".into(); }),
+         vec!["edge-1", "edge-2", "peering_spire_bundle_port"]),
+        ("the edge hosts listen for our SPIRE server on different addresses", answer(&|v| two(v)),
+         edge(&|v| { two(v); v["hosts"]["edge-2"]["outbound_listen"] = "192.0.2.11".into(); v["hosts"]["edge-2"]["forwards"]["out"]["listen"] = "192.0.2.11:18443".into(); }),
+         vec!["edge-1", "edge-2", "peering_spire_outbound_listen"]),
+        ("the edge hosts forward to different SPIRE server addresses", answer(&|v| two(v)),
+         edge(&|v| { two(v); v["hosts"]["edge-2"]["forwards"]["in"]["target"] = "198.51.100.6:8443".into(); }),
+         vec!["edge-1", "edge-2", "peering_spire_server_addr"]),
+        ("the edge hosts forward to different remote link addresses", answer(&|v| two(v)),
+         edge(&|v| { two(v); v["hosts"]["edge-2"]["forwards"]["out"]["target"] = "169.254.10.3:8443".into(); }),
+         vec!["edge-1", "edge-2", "peering_spire_remote_link_ip"]),
+        ("SPIRE on at one edge host and off at the other", answer(&|v| two(v)),
+         edge(&|v| { two(v); v["hosts"]["edge-2"] = serde_json::json!({"enabled": false}); }),
+         vec!["edge-1", "edge-2", "peering_spire_enabled"]),
+        ("an edge host this controller names is missing from the result", answer(&|v| two(v)), good.clone(), vec!["edge-2"]),
+        ("the result names an edge host this controller does not", values_answer(&good), edge(&|v| two(v)), vec!["edge-2"]),
+        ("the result names no edge host", values_answer(&good), edge(&|v| v["hosts"] = serde_json::json!({})), vec!["hosts"]),
+    ];
+    let mut wrong: Vec<String> = Vec::new();
+    for (why, controller, result, names) in cases {
+        let w = world();
+        federate_world::write(&w.root.path().join("values13.override.json"), &controller);
+        let h = at_phase_13(&w, &good);
+        let journal = w.state();
+        let body = stamped(&h, &result);
+        let f = w.root.path().join("hosts-13.json");
+        std::fs::write(&f, &body).unwrap();
+        let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+        let all = says(&out);
+        if out.status.success() || !all.contains("GB-277") {
+            wrong.push(format!("{why}: not refused"));
+        } else if let Some(n) = names.iter().find(|n| !all.contains(**n)) {
+            wrong.push(format!("{why}: the refusal does not name {n}"));
+        } else if w.work.join("handoff/13/edge.json").exists() || w.state() != journal {
+            wrong.push(format!("{why}: placed or recorded"));
+        }
+    }
+    // Two edge hosts that agree with each other and with this controller.
+    let w = world();
+    federate_world::write(&w.root.path().join("values13.override.json"), &answer(&|v| two(v)));
+    let h = at_phase_13(&w, &good);
+    let body = stamped(&h, &edge(&|v| two(v)));
+    let f = w.root.path().join("hosts-13.json");
+    std::fs::write(&f, &body).unwrap();
+    let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+    if !out.status.success() {
+        wrong.push(format!("two edge hosts that agree: refused: {}", says(&out)));
+    }
+    assert!(wrong.is_empty(), "{} case(s) wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A commit made in the checkout while the values half runs: its answer is
+/// not the stop's commit's, so phase 13 gives no hand-off (GB-277).
+#[test]
+fn phase_13s_stop_gives_no_hand_off_when_the_checkout_moves_during_its_answer() {
+    let w = world();
+    federate_world::write(&w.root.path().join("commit-during-values-13"), "");
+    rendered_for_the_edge(&w);
+    plays_writing_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    let all = says(&out);
+    assert!(w.log().contains("peering_spire_half=values"), "the values half did not run: {}", w.log());
+    assert!(!out.status.success() && all.contains("GB-277"), "{all}");
+    assert!(v["handoff"].is_null(), "{all}");
+}
+
+/// An edge result in the format before each edge host had its own entry
+/// (`goatbuilder.phase13-edge/v1`) is not imported: GB-277 naming the schema
+/// phase 13 reads, and nothing placed or recorded.
+#[test]
+fn phase_13s_import_refuses_a_v1_edge_result() {
+    let w = world();
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let h = at_phase_13(&w, &good);
+    let journal = w.state();
+    let mut v1: serde_json::Value = serde_json::from_str(&good).unwrap();
+    let entry = v1["hosts"]["edge-1"].clone();
+    let o = v1.as_object_mut().unwrap();
+    o.remove("hosts");
+    o.insert("schema".into(), "goatbuilder.phase13-edge/v1".into());
+    for (k, val) in entry.as_object().unwrap() {
+        o.insert(k.clone(), val.clone());
+    }
+    let body = stamped(&h, &v1.to_string());
+    let f = w.root.path().join("v1-13.json");
+    std::fs::write(&f, &body).unwrap();
+    let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-277") && all.contains("goatbuilder.phase13-edge/v2"), "{all}");
+    assert!(!w.work.join("handoff/13/edge.json").exists(), "placed");
+    assert_eq!(w.state(), journal, "the journal changed");
+}
+
+/// `--from 13` holds the imported result to every edge host as the import
+/// does: an imported result whose edge hosts differ (here put in place with
+/// its sha256 journaled, as no import would) is not used, the reason names
+/// the hosts and the key, and no core half runs.
+#[test]
+fn phase_13s_from_13_does_not_use_a_result_whose_edge_hosts_differ() {
+    let w = world();
+    let good = phase_13_result("hello-ally", "edge", "192.0.2.10", true);
+    let two = |v: &mut serde_json::Value| {
+        let e = v["hosts"]["edge-1"].clone();
+        v["hosts"]["edge-2"] = e;
+    };
+    let mut answer: serde_json::Value = serde_json::from_str(&values_answer(&good)).unwrap();
+    two(&mut answer);
+    federate_world::write(&w.root.path().join("values13.override.json"), &answer.to_string());
+    let h = at_phase_13(&w, &good);
+    let mut agree: serde_json::Value = serde_json::from_str(&good).unwrap();
+    two(&mut agree);
+    let body = stamped(&h, &agree.to_string());
+    let f = w.root.path().join("agree-13.json");
+    std::fs::write(&f, &body).unwrap();
+    let (out, _) = w.run(&["import", "hello-ally", "13", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes())]);
+    assert!(out.status.success(), "the agreeing import: {}", says(&out));
+    // The placed result changed to edge hosts that differ, its sha256 journaled.
+    let mut differ: serde_json::Value = serde_json::from_str(&body).unwrap();
+    differ["hosts"]["edge-1"]["forwards"]["in"]["listen"] = "169.254.10.0:9443".into();
+    let placed = differ.to_string();
+    std::fs::write(w.work.join("handoff/13/edge.json"), &placed).unwrap();
+    let mut st = w.state();
+    let sha = sha256_hex(placed.as_bytes());
+    let mut set = 0;
+    for c in st["confirmations"].as_array_mut().unwrap() {
+        if c["kind"] == "operator-step" && c["phase"] == 13 {
+            c["bound_to"] = sha.clone().into();
+            set += 1;
+        }
+    }
+    assert!(set > 0, "{st}");
+    std::fs::write(w.work.join("state.json"), st.to_string()).unwrap();
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    let all = says(&out);
+    assert!(!w.log().contains("peering_spire_half=core"), "the core half ran on edge hosts that differ: {}", w.log());
+    for n in ["edge-1", "edge-2", "peering_spire_bundle_port"] {
+        assert!(all.contains(n), "the reason does not name {n}: {all}");
     }
 }

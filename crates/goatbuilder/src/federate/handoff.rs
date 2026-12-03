@@ -5,11 +5,21 @@
 //! `peerings:` entry; absent, or `one`, one machine drives every phase.
 //!
 //! Built here: each phase's side, and the controller's stop at phases 1, 2,
-//! 3, 11 and 14, with the hand-off object in the run's `-o json` report
+//! 3, 11, 13 and 14, with the hand-off object in the run's `-o json` report
 //! (member `handoff`) and the same argvs in its text. Phase 3's result is the
 //! edge half (`handoff/3/edge-half.json`, `init --over-ssh --side edge`). A
-//! two-driver run that would reach phase 12 or 13 is refused before acting
-//! (GB-267), because their objects carry files and are not built.
+//! two-driver run that would reach phase 12 is refused before acting
+//! (GB-267), because its object carries the edge router's certificates and
+//! is not built.
+//!
+//! Built for phase 13, the SPIRE forwards: the controller's stop carries what
+//! phase 9 rendered for the edge group ([`phase_13_carry`]), never a bundle
+//! file; the edge driver runs `peering-spire.yml` with
+//! `peering_spire_half=edge` ([`phase_13_half`]), the forwards alone, which
+//! writes where the edge listens for our SPIRE server; `import` checks both
+//! forwards are active and that address ([`phase_13_edge_result`]); and
+//! `--from 13` runs `peering_spire_half=core` with that address, the tasks on
+//! our SPIRE server host alone.
 //!
 //! Built for phase 14, which binds by id, not by time: the controller's half
 //! runs first, acceptance.sh with FED_ACCEPTANCE_TRACE=deferred, which fires
@@ -75,11 +85,12 @@ pub const NOT_BUILT: &str = "GB-267";
 
 /// Whether the controller's stop at phase `n` gives the contract's object:
 /// phases 1, 2 and 3, where nothing is carried and the result is the edge's
-/// file ([`result_of`]), and phase 11, which carries what its play reads
-/// ([`phase_11_carry`]), and phase 14, which carries the ids its own half
-/// fired ([`phase_14_carry`]).
+/// file ([`result_of`]), phase 11, which carries what its play reads
+/// ([`phase_11_carry`]), phase 13, which carries what the SPIRE play's edge
+/// half reads ([`phase_13_carry`]), and phase 14, which carries the ids its
+/// own half fired ([`phase_14_carry`]).
 pub fn hands_off(n: u32) -> bool {
-    matches!(n, 1..=3 | 11 | 14)
+    matches!(n, 1..=3 | 11 | 13 | 14)
 }
 
 const ONE_DRIVER: &str = "run the peering with one driver for now: remove drivers: two from its peerings: entry, from a machine that reaches both the edge host and the core host";
@@ -101,7 +112,7 @@ pub fn refused_before_running(runs: impl Fn(u32) -> bool) -> Option<anyhow::Erro
     Some(
         goat_errors::coded(
             NOT_BUILT,
-            format!("phase {n} needs the edge, and its hand-off is not built yet: a two-driver peering (drivers: two) hands off only at phases 1, 2, 3, 11 and 14 (docs/design/federation-two-drivers.md). Refused before this run acted: nothing of phase {n} ran, and no phase before it in this run. {ONE_DRIVER}"),
+            format!("phase {n} needs the edge, and its hand-off is not built yet: a two-driver peering (drivers: two) hands off only at phases 1, 2, 3, 11, 13 and 14 (docs/design/federation-two-drivers.md). Refused before this run acted: nothing of phase {n} ran, and no phase before it in this run. {ONE_DRIVER}"),
         )
         .into(),
     )
@@ -130,7 +141,7 @@ pub fn later_phase_not_built(n: u32) -> Check {
     Check {
         name: "handoff".into(),
         ok: false,
-        detail: format!("{NOT_BUILT}: phase {n} needs the edge, and its hand-off is not built yet: a two-driver peering (drivers: two) hands off only at phases 1, 2, 3, 11 and 14 (docs/design/federation-two-drivers.md). Nothing of phase {n} ran; the phases of this run before it did (the rows above)"),
+        detail: format!("{NOT_BUILT}: phase {n} needs the edge, and its hand-off is not built yet: a two-driver peering (drivers: two) hands off only at phases 1, 2, 3, 11, 13 and 14 (docs/design/federation-two-drivers.md). Nothing of phase {n} ran; the phases of this run before it did (the rows above)"),
         fix: Some(ONE_DRIVER.into()),
     }
 }
@@ -185,7 +196,7 @@ pub const NOT_THE_CONTROLLERS: &str = "GB-278";
 
 /// The phases whose edge driver's run is built.
 pub fn edge_half_built(n: u32) -> bool {
-    matches!(n, 1..=3 | 11 | 14)
+    matches!(n, 1..=3 | 11 | 13 | 14)
 }
 
 /// What the edge driver's run carries into the phase loop: the commit its
@@ -222,8 +233,8 @@ pub fn carried_digest(pairs: &[(String, String)]) -> String {
     hex_sha256(lines.concat().as_bytes())
 }
 
-/// The folder phase 11's play reads whole on the edge (its pre-task loads
-/// every file there, tasks/peering-applied-vars.yml).
+/// The folder phase 11's and phase 13's plays read whole on the edge (their
+/// pre-task loads every file there, tasks/peering-applied-vars.yml).
 fn phase_11_folder(edge_group: &str) -> String {
     format!("applied/ops/ansible/group_vars/{edge_group}")
 }
@@ -253,7 +264,7 @@ pub fn edge_run(
         return Err(goat_errors::coded("GB-189", format!("--side edge runs one phase, as a hand-off names it: --from N --to N (given --from {from} --to {to})")).into());
     }
     if !edge_half_built(from) {
-        return Err(goat_errors::coded(NOT_BUILT, format!("--side edge: the edge driver's run of phase {from} is not built yet; only phases 1, 2, 3, 11 and 14's are (docs/design/federation-two-drivers.md); run the peering with one driver for now")).into());
+        return Err(goat_errors::coded(NOT_BUILT, format!("--side edge: the edge driver's run of phase {from} is not built yet; only phases 1, 2, 3, 11, 13 and 14's are (docs/design/federation-two-drivers.md); run the peering with one driver for now")).into());
     }
     let Some(expect) = a.expect_commit.as_deref() else {
         return Err(not_the_controllers("--side edge needs --expect-commit <commit>, the commit the controller's hand-off names: without it the edge driver cannot know its checkout is the controller's".into()));
@@ -268,9 +279,9 @@ pub fn edge_run(
         return Err(not_the_controllers(format!("the edge driver's checkout is at {commit}, and the controller's hand-off names {expect}: check out that commit, then run the same command again")));
     }
     let mut pairs: Vec<(String, String)> = Vec::new();
-    // Phases 11 and 14 read what they carry from <work>: every carried file must be
-    // named, and checked there.
-    let from_work = matches!(from, 11 | 14);
+    // Phases 11, 13 and 14 read what they carry from <work>: every carried file
+    // must be named, and checked there.
+    let from_work = matches!(from, 11 | 13 | 14);
     if from_work && a.expect.is_empty() {
         return Err(not_the_controllers(format!("--side edge --from {from} needs every carried file named with --expect <file>=<sha256>, as the hand-off's command names them")));
     }
@@ -295,8 +306,9 @@ pub fn edge_run(
             return Err(not_the_controllers(format!("--expect {file}: a carried file is a path under <work> or the checkout, as the hand-off names it")));
         }
         let want = want.trim().trim_start_matches("sha256:").to_lowercase();
-        // Phase 11's play and phase 14's edge-trace.sh read their carried files from
-        // <work> alone, so a copy in the checkout does not stand in for one missing there.
+        // Phase 11's and 13's plays and phase 14's edge-trace.sh read their carried
+        // files from <work> alone, so a copy in the checkout does not stand in for one
+        // missing there.
         let places = if from_work { vec![work.join(rel)] } else { vec![work.join(rel), repo.join(rel)] };
         let at = places.into_iter().find(|p| p.is_file());
         let Some(at) = at else {
@@ -314,19 +326,19 @@ pub fn edge_run(
         }
         pairs.push((file.to_string(), want));
     }
-    // Phase 11's play loads every file in the folder of its edge group's
-    // rendered values (fed_edge_group is this run's edge group), so that folder
-    // holds exactly what was carried, both ways: every carried file there is in
-    // it, it holds nothing else (no other file, folder, link or dot-file), and
-    // no carried group_vars file is for another group.
-    if from == 11 {
+    // Phase 11's and 13's plays load every file in the folder of their edge
+    // group's rendered values (fed_edge_group is this run's edge group), so that
+    // folder holds exactly what was carried, both ways: every carried file there
+    // is in it, it holds nothing else (no other file, folder, link or dot-file),
+    // and no carried group_vars file is for another group.
+    if matches!(from, 11 | 13) {
         let folder = phase_11_folder(edge_group);
         let carried: std::collections::BTreeSet<&str> = pairs.iter().map(|(f, _)| f.as_str()).collect();
         if let Some((f, _)) = pairs.iter().find(|(f, _)| f.starts_with("applied/ops/ansible/group_vars/") && Path::new(f).parent() != Some(Path::new(&folder))) {
             return Err(not_the_controllers(format!("--expect {f} is not in {folder}, the folder this run's edge group ({edge_group}) reads: run the hand-off's command as printed, with its --edge-group")));
         }
         if !carried.iter().any(|f| f.starts_with(&format!("{folder}/"))) {
-            return Err(not_the_controllers(format!("--side edge --from 11 carries no file of {folder}, what phase 9 rendered for this run's edge group ({edge_group}), and phase 11's play reads it")));
+            return Err(not_the_controllers(format!("--side edge --from {from} carries no file of {folder}, what phase 9 rendered for this run's edge group ({edge_group}), and phase {from}'s play reads it")));
         }
         let dir = work.join(&folder);
         let entries = std::fs::read_dir(&dir).map_err(|e| not_the_controllers(format!("{} cannot be read ({e})", dir.display())))?;
@@ -336,7 +348,7 @@ pub fn edge_run(
             let rel = format!("{folder}/{name}");
             let plain = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
             if !plain || !carried.contains(rel.as_str()) {
-                return Err(not_the_controllers(format!("{} holds {name}, which the hand-off did not carry, and phase 11's play reads every file there: remove it (the folder must hold exactly the carried files), then run the same command again", dir.display())));
+                return Err(not_the_controllers(format!("{} holds {name}, which the hand-off did not carry, and phase {from}'s play reads every file there: remove it (the folder must hold exactly the carried files), then run the same command again", dir.display())));
             }
         }
     }
@@ -353,8 +365,8 @@ pub fn edge_run(
 /// confirm code, which `import` carries filled in; and the text, which names
 /// the same argvs.
 pub fn way_back(with: &str, n: u32, e: &EdgeRun) -> anyhow::Result<Stop> {
-    if n == 11 {
-        stamp_phase_11(e)?;
+    if matches!(n, 11 | 13) {
+        stamp_bound(e)?;
     }
     let bytes = std::fs::read(&e.result).map_err(|err| {
         goat_errors::coded(
@@ -421,7 +433,7 @@ pub fn way_back(with: &str, n: u32, e: &EdgeRun) -> anyhow::Result<Stop> {
 }
 
 /// `goatbuilder federate import <partner> <phase> <result> --sha256 <code>`:
-/// the hand-off object's `import`. Built for phases 1, 2, 3, 11 and 14 ([`import`]);
+/// the hand-off object's `import`. Built for phases 1, 2, 3, 11, 13 and 14 ([`import`]);
 /// another phase's import is refused as not built (GB-267).
 #[derive(clap::Args, Debug, Clone)]
 pub struct ImportArgs {
@@ -449,7 +461,7 @@ pub const UNIMPORTABLE: &str = "GB-277";
 
 /// The phases whose import and core half are built.
 pub fn core_half_built(n: u32) -> bool {
-    matches!(n, 1..=3 | 14)
+    matches!(n, 1..=3 | 13 | 14)
 }
 
 /// The phases whose import is built: those with a core half, and phase 11,
@@ -576,9 +588,9 @@ pub fn counterparty(work: &Path) -> PathBuf {
         .unwrap_or_else(|| work.join("theirs.canonical.json"))
 }
 
-/// Phase 11's result, as the play wrote it, with what binds it to this
+/// Phase 11's or 13's result, as the play wrote it, with what binds it to this
 /// hand-off: the commit the edge ran at and the digest of what it was carried.
-fn stamp_phase_11(e: &EdgeRun) -> anyhow::Result<()> {
+fn stamp_bound(e: &EdgeRun) -> anyhow::Result<()> {
     let unwritten = |why: String| goat_errors::coded("GB-321", format!("the edge result {} {why}", e.result.display()));
     let text = std::fs::read(&e.result).map_err(|err| unwritten(format!("was not written ({err})")))?;
     let mut doc: serde_json::Value = serde_json::from_slice(&text).map_err(|err| unwritten_json(&e.result, err))?;
@@ -615,34 +627,50 @@ pub struct Phase11Expect {
 /// templated value, or none at all is refused.
 pub(crate) fn declared_interface(repo: &Path, edge_group: &str) -> Result<String, String> {
     let ansible = repo.join("ops/ansible");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(ansible.join("group_vars").join(edge_group))
-        .map(|it| it.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file()).collect())
-        .unwrap_or_default();
-    files.push(ansible.join(format!("group_vars/{edge_group}.yml")));
-    files.sort();
-    let read = |p: &Path| -> Result<Option<String>, String> {
-        let Ok(text) = std::fs::read_to_string(p) else { return Ok(None) };
-        let v: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| format!("{} is not YAML ({e})", p.display()))?;
-        Ok(v.get("peering_wg_interface").and_then(|x| x.as_str()).map(str::to_string))
-    };
-    let mut found: Option<(PathBuf, String)> = None;
-    for f in &files {
-        if let Some(i) = read(f)? {
-            match &found {
-                Some((at, before)) if before != &i => return Err(format!("peering_wg_interface is {before} in {} and {i} in {}", at.display(), f.display())),
-                _ => found = Some((f.clone(), i)),
-            }
-        }
-    }
-    let value = match found {
-        Some((_, i)) => i,
-        None => read(&ansible.join("roles/goat-peering-wg/defaults/main.yml"))?
+    let value = match declared(repo, edge_group, "peering_wg_interface")? {
+        Some(i) => i,
+        None => yaml_value(&ansible.join("roles/goat-peering-wg/defaults/main.yml"), "peering_wg_interface")?
             .ok_or("the edge group declares no peering_wg_interface and the role has no default")?,
     };
     if value.contains("{{") {
         return Err(format!("the edge group's peering_wg_interface is the template {value}, which the import cannot resolve"));
     }
     Ok(value)
+}
+
+/// `key` in the YAML mapping at `p`, as text (a string, number or boolean), or none
+/// when the file is missing or does not set it.
+fn yaml_value(p: &Path, key: &str) -> Result<Option<String>, String> {
+    let Ok(text) = std::fs::read_to_string(p) else { return Ok(None) };
+    let v: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| format!("{} is not YAML ({e})", p.display()))?;
+    Ok(match v.get(key) {
+        Some(serde_yaml::Value::String(s)) => Some(s.clone()),
+        Some(serde_yaml::Value::Number(n)) => Some(n.to_string()),
+        Some(serde_yaml::Value::Bool(b)) => Some(b.to_string()),
+        _ => None,
+    })
+}
+
+/// `key` as the edge group declares it in its group_vars in the checkout
+/// (the edge ran at the stop's commit), or none. A value set twice
+/// differently is refused.
+fn declared(repo: &Path, edge_group: &str, key: &str) -> Result<Option<String>, String> {
+    let ansible = repo.join("ops/ansible");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(ansible.join("group_vars").join(edge_group))
+        .map(|it| it.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file()).collect())
+        .unwrap_or_default();
+    files.push(ansible.join(format!("group_vars/{edge_group}.yml")));
+    files.sort();
+    let mut found: Option<(PathBuf, String)> = None;
+    for f in &files {
+        if let Some(i) = yaml_value(f, key)? {
+            match &found {
+                Some((at, before)) if before != &i => return Err(format!("{key} is {before} in {} and {i} in {}", at.display(), f.display())),
+                _ => found = Some((f.clone(), i)),
+            }
+        }
+    }
+    Ok(found.map(|(_, i)| i))
 }
 
 fn phase_11_expect(state: &super::state::State, work: &Path, repo: &Path, edge_group: &str) -> Result<Phase11Expect, String> {
@@ -712,6 +740,17 @@ pub fn phase_11_carry(work: &Path, edge_group: &str, partner: &Path) -> Result<V
         detail: format!("{NOTHING_TO_CARRY}: phase 11's play on the edge driver reads {why}, so no hand-off is given; nothing of phase 11 ran"),
         fix: Some("run phase 9 (apply) again on this machine, or put the partner's package back, then run the same command again".into()),
     };
+    let mut out = applied_carry(work, edge_group, refuse)?;
+    let bytes = std::fs::read(work.join("agreement.json")).map_err(|e| refuse(format!("the agreement, to choose phase 11's play, and {} cannot be read ({e})", work.join("agreement.json").display())))?;
+    out.push(Carry { file: "agreement.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
+    let bytes = std::fs::read(partner).map_err(|e| refuse(format!("the partner's package, and {} cannot be read ({e})", partner.display())))?;
+    out.push(Carry { file: "theirs.canonical.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
+    Ok(out)
+}
+
+/// Each file phase 9 rendered for the edge group under `<work>`, by sha256, in
+/// name order; none, or one that cannot be read, is `refuse`d.
+fn applied_carry(work: &Path, edge_group: &str, refuse: impl Fn(String) -> Check) -> Result<Vec<Carry>, Check> {
     let rel = format!("applied/ops/ansible/group_vars/{edge_group}");
     let dir = work.join(&rel);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -733,11 +772,443 @@ pub fn phase_11_carry(work: &Path, edge_group: &str, partner: &Path) -> Result<V
         let bytes = std::fs::read(work.join(&file)).map_err(|e| refuse(format!("{file}, which cannot be read here ({e})")))?;
         out.push(Carry { file, r#in: "work", sha256: hex_sha256(&bytes) });
     }
-    let bytes = std::fs::read(work.join("agreement.json")).map_err(|e| refuse(format!("the agreement, to choose phase 11's play, and {} cannot be read ({e})", work.join("agreement.json").display())))?;
-    out.push(Carry { file: "agreement.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
-    let bytes = std::fs::read(partner).map_err(|e| refuse(format!("the partner's package, and {} cannot be read ({e})", partner.display())))?;
-    out.push(Carry { file: "theirs.canonical.json".into(), r#in: "work", sha256: hex_sha256(&bytes) });
     Ok(out)
+}
+
+/// Phase 13's edge result: what the SPIRE play's edge half left on each edge
+/// host, one entry per host under `hosts` (`peering-spire.yml` with
+/// `peering_spire_half=edge` and `peering_spire_result`).
+pub const PHASE_13_SCHEMA: &str = "goatbuilder.phase13-edge/v2";
+
+/// Every file phase 13's edge half reads from the controller's `<work>`: what
+/// phase 9 rendered for the edge group, which names the partner, its trust
+/// domain and the link addresses the forwards use. The bundle files are not
+/// carried: only the tasks on our SPIRE server host read them, and those are
+/// the core half, which runs here. A missing file is GB-344, and no object.
+pub fn phase_13_carry(work: &Path, edge_group: &str) -> Result<Vec<Carry>, Check> {
+    applied_carry(work, edge_group, |why: String| Check {
+        name: "handoff".into(),
+        ok: false,
+        detail: format!("{NOTHING_TO_CARRY}: phase 13's play on the edge driver reads {why}, so no hand-off is given; nothing of phase 13 ran"),
+        fix: Some("run phase 9 (apply) again on this machine, then run the same command again".into()),
+    })
+}
+
+/// Which half of phase 13 a command runs.
+pub enum Half13<'a> {
+    /// The forwards on the edge alone, on the edge driver, writing its result
+    /// to the path for the peering.
+    Edge(&'a Path, &'a str),
+    /// The tasks on our SPIRE server host alone, from the controller, told
+    /// where the edge listens for our server; none when SPIRE is off on the
+    /// edge, so this side's own setting decides.
+    Core(Option<std::net::IpAddr>),
+    /// This controller's read-only answer to what the edge half reads, at
+    /// phase 13's stop, written to the path given: no facts, and
+    /// `ansible_connection=local`, so it reaches no host.
+    Values(&'a Path),
+}
+
+/// One half of phase 13's command, its one `peering-spire.yml` run with the
+/// half named. None when phase 13 is not that one play as `plan_verbs`
+/// writes it.
+pub fn phase_13_half(cmd: &str, half: Half13) -> Option<String> {
+    const PLAY: &str = " peering-spire.yml";
+    if !cmd.ends_with(PLAY) || cmd.contains(") && (") {
+        return None;
+    }
+    let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let vars = match half {
+        Half13::Edge(result, with) => format!(
+            " -e peering_spire_half=edge -e peering_spire_result={} -e peering_spire_peering={}",
+            sq(&result.display().to_string()),
+            sq(with)
+        ),
+        Half13::Core(Some(listen)) => format!(" -e peering_spire_half=core -e peering_spire_outbound_listen={}", sq(&listen.to_string())),
+        Half13::Core(None) => " -e peering_spire_half=core".to_string(),
+        Half13::Values(answer) => format!(
+            " -e peering_spire_half=values -e peering_spire_values_result={} -e ansible_connection=local",
+            sq(&answer.display().to_string())
+        ),
+    };
+    Some(format!("{}{vars}{PLAY}", &cmd[..cmd.len() - PLAY.len()]))
+}
+
+/// The refusal of a two-driver phase 13 whose command is not its one play.
+pub fn phase_13_not_built() -> Check {
+    Check {
+        name: "handoff".into(),
+        ok: false,
+        detail: format!("{NOT_BUILT}: phase 13 of a two-driver peering (drivers: two) is built for its one play as the plan writes it, peering-spire.yml, and this run's phase 13 is not that play (docs/design/federation-two-drivers.md). Nothing of phase 13 ran; the phases of this run before it did (the rows above)"),
+        fix: Some(ONE_DRIVER.into()),
+    }
+}
+
+/// Phase 13's result held to its stop, read on the controller under the
+/// peering's lock: the commit and carried digest the stop journaled, and what
+/// phase 9 rendered for the edge group still that carried set. Anything else
+/// is the reason it is not this hand-off's result.
+fn phase_13_bound(doc: &serde_json::Value, state: &super::state::State, work: &Path, repo: &Path, edge_group: &str) -> Result<(), String> {
+    let rec = state.phases.get(&13).ok_or("no phase 13 is journaled here")?;
+    if rec.handoff_commit.is_empty() || rec.handoff_carried.is_empty() {
+        return Err("phase 13's stop journaled no commit and carried set to hold the result to: run goatbuilder federate <peering> --from 13 again for a new hand-off".into());
+    }
+    // What the edge's play read from the checkout is read here at the same
+    // commit: the checkout is still the stop's.
+    let commit = clean_commit(repo).map_err(|c| c.detail)?;
+    if commit != rec.handoff_commit {
+        return Err(format!("the checkout here is at commit {commit}, and phase 13's stop names {}: what the edge ran on is not what is here", rec.handoff_commit));
+    }
+    let carry = phase_13_carry(work, edge_group).map_err(|c| c.detail)?;
+    let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
+    if carried_digest(&pairs) != rec.handoff_carried {
+        return Err(format!("what phase 9 rendered for the edge group {edge_group} is not what phase 13's stop carried: it changed here since, or the stop named another group (give the --edge-group the stop printed); run --from 13 again for a new hand-off"));
+    }
+    if doc["commit"].as_str() != Some(rec.handoff_commit.as_str()) {
+        return Err(format!("it was made at commit {}, and phase 13's stop names {}: it is not this hand-off's result", doc["commit"], rec.handoff_commit));
+    }
+    if doc["carried"].as_str() != Some(rec.handoff_carried.as_str()) {
+        return Err(format!("it was made from a carried set with digest {}, and phase 13's stop carried {}: it is another hand-off's result", doc["carried"], rec.handoff_carried));
+    }
+    Ok(())
+}
+
+/// Phase 13's values answer: what this controller's own Ansible reads for
+/// each edge host at the stop's commit, written by `peering-spire.yml` with
+/// `peering_spire_half=values` ([`Half13::Values`]).
+pub const PHASE_13_VALUES_SCHEMA: &str = "goatbuilder.phase13-values/v1";
+
+/// Where phase 13's stop places this controller's answer, under `<work>`.
+pub const PHASE_13_VALUES: &str = "handoff/13/values.json";
+
+/// Phase 13's stop asks this controller's Ansible what the edge half will
+/// read: `cmd` (phase 13's play) with `peering_spire_half=values`, run here
+/// at the stop's commit with `ansible_connection=local` and no facts, so it
+/// reaches no host and changes nothing. Its answer is placed at
+/// [`PHASE_13_VALUES`] and its sha256 returned for the stop to journal. A
+/// play that fails or leaves no answer, or a checkout that is no longer clean
+/// at `commit` after it, is GB-277 and no hand-off.
+pub fn phase_13_values(repo: &Path, work: &Path, cmd: &str, commit: &str) -> Result<String, Check> {
+    let refuse = |why: String| Check {
+        name: "handoff".into(),
+        ok: false,
+        detail: format!("{UNIMPORTABLE}: phase 13's stop asks this controller's Ansible what the edge half will read on each edge host (peering-spire.yml with peering_spire_half=values, which reaches no host), and {why}; no hand-off is given, and nothing of phase 13 ran"),
+        fix: Some("read the play's output above, correct what it names, then run the same command again".into()),
+    };
+    let answer = work.join(PHASE_13_VALUES);
+    match std::fs::remove_file(&answer) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(refuse(format!("the earlier answer {} cannot be removed ({e})", answer.display()))),
+        _ => {}
+    }
+    let run = phase_13_half(cmd, Half13::Values(&answer)).ok_or_else(phase_13_not_built)?;
+    let status = super::runenv::command("bash")
+        .args(["-euo", "pipefail", "-c", &run])
+        .current_dir(repo)
+        .stdout(std::process::Stdio::from(std::io::stderr()))
+        .status()
+        .map_err(|e| refuse(format!("bash could not start ({e})")))?;
+    if !status.success() {
+        return Err(refuse(format!("the play failed (exit {})", status.code().map(|c| c.to_string()).unwrap_or_else(|| "by signal".into()))));
+    }
+    let bytes = std::fs::read(&answer).map_err(|e| refuse(format!("the play left no answer at {} ({e})", answer.display())))?;
+    // The answer is the stop's commit's only if the checkout did not move
+    // or change while the play ran.
+    match clean_commit(repo) {
+        Ok(now) if now == commit => Ok(hex_sha256(&bytes)),
+        Ok(now) => Err(refuse(format!("the checkout moved from commit {commit} to {now} while the play ran, so its answer is not the stop's commit's"))),
+        Err(c) => Err(refuse(format!("the checkout is no longer clean at commit {commit} after the play ran ({})", c.detail))),
+    }
+}
+
+/// The key a field of the values answer comes from.
+fn values_key(field: &str) -> &'static str {
+    match field {
+        "enabled" => "peering_spire_enabled",
+        "partner" => "peering_spire_partner_id",
+        "outbound_listen" => "peering_spire_outbound_listen",
+        "outbound_port" => "peering_spire_outbound_port",
+        "in_target" => "peering_spire_server_addr and peering_spire_bundle_port",
+        "out_target" => "peering_spire_remote_link_ip and peering_spire_bundle_port",
+        _ => "peering_spire_local_link_ip and peering_spire_bundle_port",
+    }
+}
+
+/// The keys behind two inbound listen values that differ: the link address,
+/// the bundle port, or both.
+fn in_listen_keys(a: &str, b: &str) -> String {
+    let split = |s: &str| s.rsplit_once(':').map(|(h, p)| (h.to_string(), p.to_string())).unwrap_or((s.to_string(), String::new()));
+    let ((ha, pa), (hb, pb)) = (split(a), split(b));
+    match (ha != hb, pa != pb) {
+        (true, false) => "peering_spire_local_link_ip".into(),
+        (false, true) => "peering_spire_bundle_port".into(),
+        _ => "peering_spire_local_link_ip and peering_spire_bundle_port".into(),
+    }
+}
+
+/// The keys behind two forward targets that differ: the address (`host`,
+/// the SPIRE server address inbound or the remote link address outbound),
+/// the bundle port, or both.
+fn target_keys(host: &str, a: &str, b: &str) -> String {
+    let split = |s: &str| s.rsplit_once(':').map(|(h, p)| (h.to_string(), p.to_string())).unwrap_or((s.to_string(), String::new()));
+    let ((ha, pa), (hb, pb)) = (split(a), split(b));
+    match (ha != hb, pa != pb) {
+        (true, false) => host.into(),
+        (false, true) => "peering_spire_bundle_port".into(),
+        _ => format!("{host} and peering_spire_bundle_port"),
+    }
+}
+
+/// The key behind a field of the values answer that differs between two
+/// edge hosts, or between the answer and the edge result.
+fn values_field_key(f: &str, a: &str, b: &str) -> String {
+    match f {
+        "in_listen" => in_listen_keys(a, b),
+        "in_target" => target_keys("peering_spire_server_addr", a, b),
+        "out_target" => target_keys("peering_spire_remote_link_ip", a, b),
+        _ => values_key(f).to_string(),
+    }
+}
+
+/// One edge host's entry in the values answer, every field present and of
+/// its kind, each port a decimal port number.
+fn values_entry(host: &str, e: &serde_json::Value) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let e = e.as_object().ok_or_else(|| format!("its entry for {host} is not an object"))?;
+    let enabled = e.get("enabled").and_then(|v| v.as_bool()).ok_or_else(|| format!("it does not say whether peering_spire_enabled is true for {host}"))?;
+    if !enabled {
+        return Ok(e.clone());
+    }
+    for f in ["partner", "in_listen", "outbound_listen", "outbound_port", "in_target", "out_target"] {
+        if !e.get(f).is_some_and(|v| v.is_string()) {
+            return Err(format!("it holds no {} for {host}", values_key(f)));
+        }
+    }
+    let decimal = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok_and(|n| n > 0);
+    let in_listen = e["in_listen"].as_str().unwrap_or_default();
+    match in_listen.rsplit_once(':') {
+        Some((ip, port)) if decimal(port) => {
+            if ip.is_empty() {
+                return Err(format!("peering_spire_local_link_ip is empty for {host}"));
+            }
+        }
+        _ => return Err(format!("peering_spire_bundle_port for {host} is not a decimal port number (the inbound forward reads {in_listen})")),
+    }
+    if !decimal(e["outbound_port"].as_str().unwrap_or_default()) {
+        return Err(format!("peering_spire_outbound_port for {host} is not a decimal port number ({})", e["outbound_port"]));
+    }
+    for (f, host_key) in [("in_target", "peering_spire_server_addr"), ("out_target", "peering_spire_remote_link_ip")] {
+        let t = e[f].as_str().unwrap_or_default();
+        match t.rsplit_once(':') {
+            Some((h, port)) if decimal(port) => {
+                if h.is_empty() {
+                    return Err(format!("{host_key} is empty for {host}"));
+                }
+            }
+            _ => return Err(format!("peering_spire_bundle_port for {host} is not a decimal port number (the forward to {host_key} reads {t})")),
+        }
+    }
+    if e["partner"].as_str().unwrap_or_default().is_empty() {
+        return Err(format!("peering_spire_partner_id is empty for {host}"));
+    }
+    Ok(e.clone())
+}
+
+/// The key behind a field of an edge host's entry in phase 13's edge result.
+fn edge_entry_key(path: &str, a: &serde_json::Value, b: &serde_json::Value) -> String {
+    let (a, b) = (a.as_str().unwrap_or_default(), b.as_str().unwrap_or_default());
+    match path {
+        "enabled" => "peering_spire_enabled".into(),
+        "partner" | "forwards.in.unit" | "forwards.out.unit" => "peering_spire_partner_id".into(),
+        "outbound_listen" => "peering_spire_outbound_listen".into(),
+        "forwards.in.listen" => in_listen_keys(a, b),
+        "forwards.in.target" => target_keys("peering_spire_server_addr", a, b),
+        "forwards.out.target" => target_keys("peering_spire_remote_link_ip", a, b),
+        "forwards.out.listen" => match (a.rsplit_once(':'), b.rsplit_once(':')) {
+            (Some((ha, _)), Some((hb, _))) if ha == hb => "peering_spire_outbound_port".into(),
+            _ => "peering_spire_outbound_listen and peering_spire_outbound_port".into(),
+        },
+        other => format!("{other} (whether that forward socket is active)"),
+    }
+}
+
+/// The entry every edge host holds in phase 13's edge result: the result
+/// names at least one edge host, and each host's entry is the same, since
+/// the core half is told one address and the partner one bundle endpoint.
+/// Edge hosts whose entries differ are the reason, naming both hosts and
+/// the key.
+fn phase_13_edge_entry(doc: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let hosts = doc["hosts"].as_object().filter(|h| !h.is_empty()).ok_or("it names no edge host (hosts)")?;
+    let mut hosts = hosts.iter();
+    let (h0, e0) = hosts.next().expect("hosts is not empty");
+    if !e0.is_object() {
+        return Err(format!("its entry for the edge host {h0} is not an object"));
+    }
+    let paths = ["enabled", "partner", "outbound_listen", "forwards.in.unit", "forwards.in.listen", "forwards.in.target", "forwards.in.active", "forwards.out.unit", "forwards.out.listen", "forwards.out.target", "forwards.out.active"];
+    let at = |e: &serde_json::Value, path: &str| path.split('.').fold(e.clone(), |v, k| v[k].clone());
+    for (h, e) in hosts {
+        if e == e0 {
+            continue;
+        }
+        let path = paths.iter().find(|p| at(e0, p) != at(e, p));
+        let (key, a, b) = match path {
+            Some(p) => (edge_entry_key(p, &at(e0, p), &at(e, p)), at(e0, p), at(e, p)),
+            None => ("an entry field".to_string(), e0.clone(), e.clone()),
+        };
+        return Err(format!("the edge hosts {h0} and {h} hold different values for {key} ({a} and {b}), and phase 13 has one edge result for the peering"));
+    }
+    Ok(e0.clone())
+}
+
+/// Phase 13's edge result held to this controller's own answer at the stop
+/// ([`phase_13_values`]): the answer is the one the stop journaled, every
+/// edge host's entry is whole and the same as the others', and the result
+/// agrees with it on whether SPIRE is on, the partner, the inbound forward's
+/// address and port, the outbound port, and, when one is declared, the
+/// outbound listen address. Both sides are read by Ansible, so nothing here
+/// predicts how Ansible reads a variable. Anything else is the reason, naming
+/// the key.
+fn phase_13_agrees(doc: &serde_json::Value, state: &super::state::State, work: &Path) -> Result<(), String> {
+    let rec = state.phases.get(&13).ok_or("no phase 13 is journaled here")?;
+    if rec.handoff_values.is_empty() {
+        return Err("phase 13's stop journaled no answer of this controller's Ansible to hold the result to: run goatbuilder federate <peering> --from 13 again for a new hand-off".into());
+    }
+    let path = work.join(PHASE_13_VALUES);
+    let shown = path.display();
+    let bytes = std::fs::read(&path).map_err(|e| format!("this controller's answer at phase 13's stop, {shown}, cannot be read ({e}): run --from 13 again for a new hand-off"))?;
+    if hex_sha256(&bytes) != rec.handoff_values {
+        return Err(format!("this controller's answer, {shown}, changed since phase 13's stop: run --from 13 again for a new hand-off"));
+    }
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("this controller's answer, {shown}, is not JSON ({e})"))?;
+    if answer["schema"] != PHASE_13_VALUES_SCHEMA {
+        return Err(format!("this controller's answer, {shown}, is not {PHASE_13_VALUES_SCHEMA} (schema {})", answer["schema"]));
+    }
+    let hosts = answer["hosts"].as_object().filter(|h| !h.is_empty()).ok_or_else(|| format!("this controller's answer, {shown}, names no edge host"))?;
+    let mut first: Option<(&String, serde_json::Map<String, serde_json::Value>)> = None;
+    for (host, e) in hosts {
+        let e = values_entry(host, e).map_err(|why| format!("this controller's answer, {shown}: {why}"))?;
+        match &first {
+            None => first = Some((host, e)),
+            Some((h0, e0)) => {
+                let mut fields: Vec<&String> = e0.keys().chain(e.keys()).collect();
+                fields.sort();
+                fields.dedup();
+                for f in fields {
+                    let (a, b) = (e0.get(f).cloned().unwrap_or_default(), e.get(f).cloned().unwrap_or_default());
+                    if a != b {
+                        let key = values_field_key(f, a.as_str().unwrap_or_default(), b.as_str().unwrap_or_default());
+                        return Err(format!("the edge hosts {h0} and {host} read different values for {key} ({a} and {b}), and the edge driver's result is one answer for them all"));
+                    }
+                }
+            }
+        }
+    }
+    let (_, want) = first.expect("hosts is not empty");
+    let theirs: std::collections::BTreeSet<&String> = doc["hosts"].as_object().map(|h| h.keys().collect()).unwrap_or_default();
+    let ours: std::collections::BTreeSet<&String> = hosts.keys().collect();
+    let missing: Vec<&str> = ours.difference(&theirs).map(|h| h.as_str()).collect();
+    if !missing.is_empty() {
+        return Err(format!("the edge hosts {} are in this controller's answer and not in the edge driver's result: the edge half did not run on them", missing.join(", ")));
+    }
+    let extra: Vec<&str> = theirs.difference(&ours).map(|h| h.as_str()).collect();
+    if !extra.is_empty() {
+        return Err(format!("the edge hosts {} are in the edge driver's result and not in this controller's answer: the two drivers' inventories name different edge hosts", extra.join(", ")));
+    }
+    let doc = &phase_13_edge_entry(doc)?;
+    let on = want["enabled"] == true;
+    match doc["enabled"].as_bool() {
+        Some(e) if e == on => {}
+        Some(e) => {
+            let said = |b: bool| if b { "on" } else { "off" };
+            return Err(format!("peering_spire_enabled: it says SPIRE is {} at the edge, and this controller's Ansible reads it {} for the edge at the stop's commit", said(e), said(on)));
+        }
+        None => return Err(format!("peering_spire_enabled: it does not say whether SPIRE is on at the edge (enabled is {})", doc["enabled"])),
+    }
+    if !on {
+        return Ok(());
+    }
+    if doc["partner"] != want["partner"] {
+        return Err(format!("peering_spire_partner_id: it names partner {}, and this controller's Ansible reads {}", doc["partner"], want["partner"]));
+    }
+    let got = doc["forwards"]["in"]["listen"].as_str().unwrap_or_default();
+    let wanted = want["in_listen"].as_str().unwrap_or_default();
+    if got != wanted {
+        return Err(format!("{}: the edge's inbound forward listens on {}, and this controller's Ansible reads {wanted}", in_listen_keys(got, wanted), doc["forwards"]["in"]["listen"]));
+    }
+    for (dir, f) in [("in", "in_target"), ("out", "out_target")] {
+        let got = doc["forwards"][dir]["target"].as_str().unwrap_or_default();
+        let wanted = want[f].as_str().unwrap_or_default();
+        if got != wanted {
+            return Err(format!("{}: the edge's {dir} forward sends to {}, and this controller's Ansible reads {wanted}", values_field_key(f, got, wanted), doc["forwards"][dir]["target"]));
+        }
+    }
+    let declared = want["outbound_listen"].as_str().unwrap_or_default();
+    if !declared.is_empty() && doc["outbound_listen"].as_str() != Some(declared) {
+        return Err(format!("peering_spire_outbound_listen: the edge listens for our SPIRE server on {}, and this controller's Ansible reads {declared}", doc["outbound_listen"]));
+    }
+    let out = doc["forwards"]["out"]["listen"].as_str().unwrap_or_default();
+    let port = want["outbound_port"].as_str().unwrap_or_default();
+    if out.rsplit_once(':').map(|(_, p)| p) != Some(port) {
+        return Err(format!("peering_spire_outbound_port: the edge's outbound forward listens on {}, and this controller's Ansible reads port {port}", doc["forwards"]["out"]["listen"]));
+    }
+    Ok(())
+}
+
+/// Whether phase 13's imported result `doc` may be used by this run's
+/// `--from 13`: phase 13 is still the stop it was imported for (waiting on
+/// the edge driver), the checkout is still at that stop's commit, and the
+/// result is still bound to it ([`phase_13_bound`]). Anything else is the
+/// reason a new hand-off is made instead.
+pub fn phase_13_current(doc: &serde_json::Value, state: &super::state::State, work: &Path, repo: &Path, edge_group: &str) -> Result<(), String> {
+    let rec = state.phases.get(&13).ok_or("no phase 13 is journaled here")?;
+    if rec.outcome != super::state::Outcome::Stopped || !rec.detail.starts_with(WAITING) {
+        return Err("phase 13 is no longer the stop it was imported for (it ran or passed since)".into());
+    }
+    phase_13_bound(doc, state, work, repo, edge_group).and_then(|_| phase_13_agrees(doc, state, work))
+}
+
+/// Whether `doc` is phase 13's edge result for `with`, and where the edge
+/// listens for our SPIRE server: an IP address, since it is passed to the
+/// core half's play, or none when SPIRE is off on the edge. With SPIRE on,
+/// both forward sockets are active, and the outbound one listens on that
+/// address.
+pub fn phase_13_edge_result(doc: &serde_json::Value, with: &str) -> Result<Option<std::net::IpAddr>, String> {
+    if doc["schema"] != PHASE_13_SCHEMA {
+        return Err(format!("it is not a phase 13 result (schema {}, not {PHASE_13_SCHEMA})", doc["schema"]));
+    }
+    if doc["peering"] != with {
+        return Err(format!("it is peering {}'s result, not {with}'s", doc["peering"]));
+    }
+    if doc["side"] != "edge" {
+        return Err(format!("it is the {} side's result, not the edge's", doc["side"]));
+    }
+    let doc = &phase_13_edge_entry(doc)?;
+    match doc["enabled"].as_bool() {
+        Some(false) => return Ok(None),
+        Some(true) => {}
+        None => return Err(format!("it does not say whether SPIRE is on at the edge (enabled is {})", doc["enabled"])),
+    }
+    let shown = doc["outbound_listen"].as_str().unwrap_or_default();
+    let listen: std::net::IpAddr = shown
+        .parse()
+        .map_err(|_| format!("the address the edge listens on for our SPIRE server, {}, is not an IP address", doc["outbound_listen"]))?;
+    // The role joins address and port as `<address>:<port>` in the forward
+    // units and the core half's bundle endpoint URL, unbracketed.
+    if listen.is_ipv6() {
+        return Err(format!("the edge listens for our SPIRE server on the IPv6 address {shown}, and the SPIRE role writes its forwards and our bundle endpoint URL for an IPv4 address only"));
+    }
+    for dir in ["in", "out"] {
+        let f = &doc["forwards"][dir];
+        if f["active"] != true {
+            return Err(format!("the edge's {dir} forward ({}) is not active", f["unit"]));
+        }
+        if f["listen"].as_str().unwrap_or_default().is_empty() {
+            return Err(format!("the edge's {dir} forward names no listen address"));
+        }
+    }
+    let out = doc["forwards"]["out"]["listen"].as_str().unwrap_or_default();
+    if !out.starts_with(&format!("{shown}:")) {
+        return Err(format!("the edge's outbound forward listens on {out}, not on {shown}, the address it names for our SPIRE server"));
+    }
+    Ok(Some(listen))
 }
 
 /// Phase 11's command on the edge driver: its one `peering-wg.yml` run, with
@@ -1323,6 +1794,7 @@ pub fn import(a: &ImportArgs, work: &Path, repo: &Path) -> anyhow::Result<crate:
         // Phase 11's checks read the journal the stop bound, so they run in
         // place(), under the peering's lock, on the journal it reads there.
         11 => Ok(()),
+        13 => phase_13_edge_result(&doc, &a.with).map(|_| ()),
         14 => phase_14_edge_result(&bytes, work, repo),
         _ => phase_1_edge_result(&doc, &a.with),
     };
@@ -1498,6 +1970,16 @@ fn place(
         if let Some(row) = phase_11_plan_holds(&state, work, repo, &a.with)? {
             checked.push(row);
         }
+    }
+    // Phase 13's result is held to the commit and carried set its stop
+    // journaled, under the same lock.
+    if a.phase == 13 {
+        let doc: serde_json::Value = serde_json::from_slice(bytes)
+            .map_err(|e| unimportable(format!("import: {} is not JSON ({e})", a.result.display())))?;
+        let edge_group = a.edge_group.clone().unwrap_or_else(|| format!("{}_edge", a.with));
+        phase_13_bound(&doc, &state, work, repo, &edge_group)
+            .and_then(|_| phase_13_agrees(&doc, &state, work))
+            .map_err(|why| unimportable(format!("import: {} is not phase 13's edge result for {}: {why}", a.result.display(), a.with)))?;
     }
     let rel = result_of(a.phase);
     let dest = work.join(&rel);
@@ -1843,7 +2325,7 @@ pub fn stop(with: &str, n: u32, commit: &str, us: Option<&str>, carry: &[Carry],
         Check {
             name: "note".into(),
             ok: true,
-            detail: "phases 1, 2, 3, 11 and 14's edge driver's run and import are built, with the core halves of 1, 2, 3 and 14 (11 has none); those of 12 and 13 are not (docs/design/federation-two-drivers.md, What has to be built)".into(),
+            detail: "phases 1, 2, 3, 11, 13 and 14's edge driver's run and import are built, with the core halves of 1, 2, 3, 13 and 14 (11 has none); those of 12 are not (docs/design/federation-two-drivers.md, What has to be built)".into(),
             fix: None,
         },
     ];
@@ -2123,8 +2605,11 @@ mod tests {
         assert!(refused_before_running(range(4, 14)).is_none());
         // Phase 14 alone hands off after its controller half fires.
         assert!(refused_before_running(range(14, 14)).is_none());
-        // At 12 and 13 the hand-off is not built.
-        for (from, to, n) in [(12, 13, 12), (13, 13, 13), (12, 14, 12)] {
+        // From 13, the run stops at 13's hand-off.
+        assert!(refused_before_running(range(13, 13)).is_none());
+        assert!(refused_before_running(range(13, 14)).is_none());
+        // At 12 the hand-off is not built.
+        for (from, to, n) in [(12, 12, 12), (12, 13, 12), (12, 14, 12)] {
             let e = refused_before_running(range(from, to))
                 .expect("refused")
                 .to_string();

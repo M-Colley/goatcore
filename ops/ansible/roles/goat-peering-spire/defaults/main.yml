@@ -52,4 +52,14 @@ peering_spire_bundle_replace: false
 # each has its own pair of forwards; a fixed name would make the second peering replace
 # the first's. Rendered by `goat federate apply` (federation-<them>-transport.yml).
 peering_spire_partner_id: "{{ goat_peering_partner_sovereign | default('') }}"
-
+# Two drivers (drivers: two): which half of phase 13 this run is. edge runs the
+# forwards on the edge alone; core runs the tasks on our SPIRE server host alone and
+# needs peering_spire_outbound_listen; values, on the controller, changes nothing and
+# writes what the edge half will read to peering_spire_values_result; both runs
+# everything, as with one driver (docs/design/federation-two-drivers.md).
+peering_spire_half: both
+# The edge half's result for the controller, written on the driver as
+# goatbuilder.phase13-edge/v2, and the peering it names. goatbuilder's edge driver
+# run sets both; empty, nothing is written.
+peering_spire_result: ""
+peering_spire_peering: ""

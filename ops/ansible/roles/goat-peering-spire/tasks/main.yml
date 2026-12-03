@@ -2,6 +2,30 @@
 # Phase 13. Import the partner's public bundle, name their endpoint, and forward the
 # bundle endpoint across the tunnel. Refreshing is proved by phase 14, from the side
 # doing the recognising: the far forward does not exist until the far side runs this.
+#
+# Two drivers (drivers: two, docs/design/federation-two-drivers.md) run it in two
+# halves. peering_spire_half=edge, on the edge driver: the forwards on the edge alone,
+# nothing on our SPIRE server host, and with peering_spire_result the edge result for
+# the controller (edge-result.yml). peering_spire_half=core, on the controller: the
+# tasks delegated to our SPIRE server host alone, never the edge host, told where the
+# edge listens for our server (peering_spire_outbound_listen, from the edge result).
+# both (the default) runs everything, as with one driver. peering_spire_half=values, on
+# the controller at the hand-off's commit, changes nothing and reaches no host: it
+# writes what the edge half will read on each edge host (values.yml).
+- name: peering-spire | the half to run is edge, core, values or both
+  ansible.builtin.assert:
+    that:
+      - peering_spire_half in ['both', 'edge', 'core', 'values']
+    fail_msg: >-
+      peering_spire_half is '{{ peering_spire_half }}': it is edge (the edge driver's half
+      of phase 13), core (the controller's), values (the controller's read-only answer
+      to what the edge half reads) or both (one driver).
+    quiet: true
+
+- name: peering-spire | the values half writes what the edge half will read, and stops
+  ansible.builtin.include_tasks: values.yml
+  when: peering_spire_half == 'values'
+
 - name: peering-spire | no SPIRE server on this side
   ansible.builtin.debug:
     msg: >-
@@ -10,12 +34,33 @@
       still works, anchored on the CA file phase 10 placed.
   when: not (peering_spire_enabled | bool)
 
+- name: peering-spire | the edge result says SPIRE is off on this side
+  ansible.builtin.include_tasks: edge-result.yml
+  when:
+    - not (peering_spire_enabled | bool)
+    - peering_spire_half == 'edge'
+    - peering_spire_result | length > 0
+
 - name: peering-spire | stop here on a side with no SPIRE server
   ansible.builtin.meta: end_host
   when: not (peering_spire_enabled | bool)
 
 - name: peering-spire | the outbound listen address, from the route when not set
   ansible.builtin.include_tasks: outbound-listen.yml
+  when: peering_spire_half != 'core'
+
+# The core half never reaches the edge host, so it cannot read the edge's route: the
+# edge driver's result says where the edge listens, and goatbuilder passes it.
+- name: peering-spire | the core half is told where the edge listens for our server
+  ansible.builtin.assert:
+    that:
+      - peering_spire_outbound_listen | length > 0
+    fail_msg: >-
+      peering_spire_half=core needs peering_spire_outbound_listen, the address the edge
+      listens on for our SPIRE server, which the edge driver's phase 13 result names
+      (outbound_listen): goatbuilder federate <peering> --from 13 passes it once that
+      result is imported. Nothing ran on our SPIRE server host.
+  when: peering_spire_half == 'core'
 
 - name: peering-spire | every value is here (fail-closed)
   ansible.builtin.assert:
@@ -44,6 +89,7 @@
 
 - name: peering-spire | import the partner's bundle unless ours holds a newer one
   ansible.builtin.include_tasks: bundle-import.yml
+  when: peering_spire_half != 'edge'
 
 - name: peering-spire | is the relationship already declared?
   ansible.builtin.command:
@@ -60,6 +106,7 @@
   register: _ps_show
   changed_when: false
   failed_when: false
+  when: peering_spire_half != 'edge'
 
 - name: peering-spire | declare the relationship
   ansible.builtin.command:
@@ -80,146 +127,151 @@
       - "{{ peering_spire_partner_trust_domain }}/spire/server"
   delegate_to: "{{ peering_spire_server_host }}"
   changed_when: true
+  when: peering_spire_half != 'edge'
 
-# Before forwards were named for the partner, one pair served the host's one peering
-# under fixed names. Such a unit is this peering's own only when it listens where this
-# peering's new unit will: then it is replaced. A fixed-name unit listening anywhere
-# else is another peering's live forward, and removing it would silently stop that
-# partner's bundle refresh: refuse, so that peering's phase 13 migrates its own first.
-- name: peering-spire | the forward sockets on this host, legacy and per partner
-  ansible.builtin.find:
-    paths: /etc/systemd/system
-    patterns: "goat-peering-bundle-*.socket"
-  register: _ps_sockets
+# The forwards, on the edge: the edge half's, never the core half's.
+- name: peering-spire | the forwards on the edge
+  when: peering_spire_half != 'core'
+  block:
+    # Before forwards were named for the partner, one pair served the host's one peering
+    # under fixed names. Such a unit is this peering's own only when it listens where this
+    # peering's new unit will: then it is replaced. A fixed-name unit listening anywhere
+    # else is another peering's live forward, and removing it would silently stop that
+    # partner's bundle refresh: refuse, so that peering's phase 13 migrates its own first.
+    - name: peering-spire | the forward sockets on this host, legacy and per partner
+      ansible.builtin.find:
+        paths: /etc/systemd/system
+        patterns: "goat-peering-bundle-*.socket"
+      register: _ps_sockets
 
-- name: peering-spire | read them
-  ansible.builtin.slurp:
-    src: "{{ item.path }}"
-  loop: "{{ _ps_sockets.files }}"
-  loop_control:
-    label: "{{ item.path }}"
-  register: _ps_socket_raw
+    - name: peering-spire | read them
+      ansible.builtin.slurp:
+        src: "{{ item.path }}"
+      loop: "{{ _ps_sockets.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _ps_socket_raw
 
-- name: peering-spire | what each forward socket listens on
-  ansible.builtin.set_fact:
-    _ps_listen: >-
-      {%- set out = {} -%}
-      {%- for r in _ps_socket_raw.results | default([]) -%}
-      {%-   set name = r.item.path | basename -%}
-      {%-   for line in (r.content | b64decode).splitlines() if line.startswith('ListenStream=') -%}
-      {%-     set _ = out.update({name: line.split('=', 1)[1] | trim}) -%}
-      {%-   endfor -%}
-      {%- endfor -%}
-      {{ out }}
-    _ps_want:
-      in: "{{ peering_spire_local_link_ip }}:{{ peering_spire_bundle_port }}"
-      out: "{{ peering_spire_outbound_listen }}:{{ peering_spire_outbound_port }}"
+    - name: peering-spire | what each forward socket listens on
+      ansible.builtin.set_fact:
+        _ps_listen: >-
+          {%- set out = {} -%}
+          {%- for r in _ps_socket_raw.results | default([]) -%}
+          {%-   set name = r.item.path | basename -%}
+          {%-   for line in (r.content | b64decode).splitlines() if line.startswith('ListenStream=') -%}
+          {%-     set _ = out.update({name: line.split('=', 1)[1] | trim}) -%}
+          {%-   endfor -%}
+          {%- endfor -%}
+          {{ out }}
+        _ps_want:
+          in: "{{ peering_spire_local_link_ip }}:{{ peering_spire_bundle_port }}"
+          out: "{{ peering_spire_outbound_listen }}:{{ peering_spire_outbound_port }}"
 
-- name: peering-spire | no other peering's forward listens where ours will
-  ansible.builtin.assert:
-    that: _ps_taken | length == 0
-    fail_msg: >-
-      goat-peering-spire refuses: {{ _ps_taken | join('; ') }}. A fixed-name forward
-      belongs to the peering that wrote it before forwards were named per partner: run
-      that peering's phase 13 first and it moves to its own names. A per-partner forward
-      on our address means two peerings share it: give this peering its own
-      peering_spire_outbound_port (the outbound forwards share
-      peering_spire_outbound_listen).
-  vars:
-    _ps_taken: >-
-      {%- set out = [] -%}
-      {%- for dir in ['in', 'out'] -%}
-      {%-   set legacy = 'goat-peering-bundle-' ~ dir ~ '.socket' -%}
-      {%-   if legacy in _ps_listen and _ps_listen[legacy] != _ps_want[dir] -%}
-      {%-     set _ = out.append(legacy ~ ' listens on ' ~ _ps_listen[legacy] ~ ', another peering\'s address') -%}
-      {%-   endif -%}
-      {%- endfor -%}
-      {%- for name, addr in _ps_listen.items() -%}
-      {%-   if name is match('^goat-peering-bundle-(in|out)-.+\\.socket$') and not name.endswith('-' ~ peering_spire_partner_id ~ '.socket') and addr in [_ps_want['in'], _ps_want['out']] -%}
-      {%-     set _ = out.append(name ~ ' already listens on ' ~ addr) -%}
-      {%-   endif -%}
-      {%- endfor -%}
-      {{ out }}
+    - name: peering-spire | no other peering's forward listens where ours will
+      ansible.builtin.assert:
+        that: _ps_taken | length == 0
+        fail_msg: >-
+          goat-peering-spire refuses: {{ _ps_taken | join('; ') }}. A fixed-name forward
+          belongs to the peering that wrote it before forwards were named per partner: run
+          that peering's phase 13 first and it moves to its own names. A per-partner forward
+          on our address means two peerings share it: give this peering its own
+          peering_spire_outbound_port (the outbound forwards share
+          peering_spire_outbound_listen).
+      vars:
+        _ps_taken: >-
+          {%- set out = [] -%}
+          {%- for dir in ['in', 'out'] -%}
+          {%-   set legacy = 'goat-peering-bundle-' ~ dir ~ '.socket' -%}
+          {%-   if legacy in _ps_listen and _ps_listen[legacy] != _ps_want[dir] -%}
+          {%-     set _ = out.append(legacy ~ ' listens on ' ~ _ps_listen[legacy] ~ ', another peering\'s address') -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- for name, addr in _ps_listen.items() -%}
+          {%-   if name is match('^goat-peering-bundle-(in|out)-.+\\.socket$') and not name.endswith('-' ~ peering_spire_partner_id ~ '.socket') and addr in [_ps_want['in'], _ps_want['out']] -%}
+          {%-     set _ = out.append(name ~ ' already listens on ' ~ addr) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ out }}
 
-- name: peering-spire | stop and remove this peering's own fixed-name forwards
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: stopped
-    enabled: false
-  loop: "{{ _ps_legacy_own }}"
-  failed_when: false
-  vars:
-    _ps_legacy_own: >-
-      {%- set out = [] -%}
-      {%- for dir in ['in', 'out'] if ('goat-peering-bundle-' ~ dir ~ '.socket') in _ps_listen -%}
-      {%-   set _ = out.extend(['goat-peering-bundle-' ~ dir ~ '.socket', 'goat-peering-bundle-' ~ dir ~ '.service']) -%}
-      {%- endfor -%}
-      {{ out }}
+    - name: peering-spire | stop and remove this peering's own fixed-name forwards
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: "{{ _ps_legacy_own }}"
+      failed_when: false
+      vars:
+        _ps_legacy_own: >-
+          {%- set out = [] -%}
+          {%- for dir in ['in', 'out'] if ('goat-peering-bundle-' ~ dir ~ '.socket') in _ps_listen -%}
+          {%-   set _ = out.extend(['goat-peering-bundle-' ~ dir ~ '.socket', 'goat-peering-bundle-' ~ dir ~ '.service']) -%}
+          {%- endfor -%}
+          {{ out }}
 
-- name: peering-spire | delete this peering's own fixed-name forward unit files
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item }}"
-    state: absent
-  loop: "{{ _ps_legacy_own }}"
-  vars:
-    _ps_legacy_own: >-
-      {%- set out = [] -%}
-      {%- for dir in ['in', 'out'] if ('goat-peering-bundle-' ~ dir ~ '.socket') in _ps_listen -%}
-      {%-   set _ = out.extend(['goat-peering-bundle-' ~ dir ~ '.socket', 'goat-peering-bundle-' ~ dir ~ '.service']) -%}
-      {%- endfor -%}
-      {{ out }}
+    - name: peering-spire | delete this peering's own fixed-name forward unit files
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}"
+        state: absent
+      loop: "{{ _ps_legacy_own }}"
+      vars:
+        _ps_legacy_own: >-
+          {%- set out = [] -%}
+          {%- for dir in ['in', 'out'] if ('goat-peering-bundle-' ~ dir ~ '.socket') in _ps_listen -%}
+          {%-   set _ = out.extend(['goat-peering-bundle-' ~ dir ~ '.socket', 'goat-peering-bundle-' ~ dir ~ '.service']) -%}
+          {%- endfor -%}
+          {{ out }}
 
-- name: peering-spire | forward units
-  ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "/etc/systemd/system/{{ item.name }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - { src: forward.socket.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_local_link_ip }}:{{ peering_spire_bundle_port }}" }
-    - { src: forward.service.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_server_addr }}:{{ peering_spire_bundle_port }}" }
-    - { src: forward.socket.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_outbound_listen }}:{{ peering_spire_outbound_port }}" }
-    - { src: forward.service.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_remote_link_ip }}:{{ peering_spire_bundle_port }}" }
-  loop_control:
-    label: "{{ item.name }}"
-  register: _ps_units
+    - name: peering-spire | forward units
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/systemd/system/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - { src: forward.socket.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_local_link_ip }}:{{ peering_spire_bundle_port }}" }
+        - { src: forward.service.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_server_addr }}:{{ peering_spire_bundle_port }}" }
+        - { src: forward.socket.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_outbound_listen }}:{{ peering_spire_outbound_port }}" }
+        - { src: forward.service.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_remote_link_ip }}:{{ peering_spire_bundle_port }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      register: _ps_units
 
-# A socket cannot be restarted while the proxy it activated is running ("Socket service
-# ... already active, refusing"), and a failed restart leaves the socket closed. So: when
-# a unit changed, stop that direction's proxy, then restart its socket; otherwise only
-# make sure the socket is listening. Re-running phase 13 with nothing changed touches
-# nothing.
-- name: peering-spire | stop a forward whose units changed
-  ansible.builtin.systemd:
-    name: "goat-peering-bundle-{{ item }}-{{ peering_spire_partner_id }}.service"
-    state: stopped
-    daemon_reload: true
-  loop: [in, out]
-  when: >-
-    _ps_units.results | selectattr('changed') | map(attribute='item.name')
-    | select('match', '^goat-peering-bundle-' ~ item ~ '-') | list | length > 0
+    # A socket cannot be restarted while the proxy it activated is running ("Socket service
+    # ... already active, refusing"), and a failed restart leaves the socket closed. So: when
+    # a unit changed, stop that direction's proxy, then restart its socket; otherwise only
+    # make sure the socket is listening. Re-running phase 13 with nothing changed touches
+    # nothing.
+    - name: peering-spire | stop a forward whose units changed
+      ansible.builtin.systemd:
+        name: "goat-peering-bundle-{{ item }}-{{ peering_spire_partner_id }}.service"
+        state: stopped
+        daemon_reload: true
+      loop: [in, out]
+      when: >-
+        _ps_units.results | selectattr('changed') | map(attribute='item.name')
+        | select('match', '^goat-peering-bundle-' ~ item ~ '-') | list | length > 0
 
-- name: peering-spire | restart a forward socket whose units changed
-  ansible.builtin.systemd:
-    name: "goat-peering-bundle-{{ item }}-{{ peering_spire_partner_id }}.socket"
-    state: restarted
-    enabled: true
-    daemon_reload: true
-  loop: [in, out]
-  when: >-
-    _ps_units.results | selectattr('changed') | map(attribute='item.name')
-    | select('match', '^goat-peering-bundle-' ~ item ~ '-') | list | length > 0
+    - name: peering-spire | restart a forward socket whose units changed
+      ansible.builtin.systemd:
+        name: "goat-peering-bundle-{{ item }}-{{ peering_spire_partner_id }}.socket"
+        state: restarted
+        enabled: true
+        daemon_reload: true
+      loop: [in, out]
+      when: >-
+        _ps_units.results | selectattr('changed') | map(attribute='item.name')
+        | select('match', '^goat-peering-bundle-' ~ item ~ '-') | list | length > 0
 
-- name: peering-spire | the forward sockets are listening
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: started
-    enabled: true
-    daemon_reload: true
-  loop:
-    - "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket"
-    - "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket"
+    - name: peering-spire | the forward sockets are listening
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      loop:
+        - "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket"
+        - "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket"
 
 # TIER 1: our server holds the partner's bundle, read back from the server.
 - name: peering-spire | our server holds the partner's bundle
@@ -239,3 +291,10 @@
   register: _ps_held
   changed_when: false
   failed_when: _ps_held.rc != 0 or 'BEGIN CERTIFICATE' not in _ps_held.stdout
+  when: peering_spire_half != 'edge'
+
+- name: peering-spire | the edge result for the controller
+  ansible.builtin.include_tasks: edge-result.yml
+  when:
+    - peering_spire_half == 'edge'
+    - peering_spire_result | length > 0

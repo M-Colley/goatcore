@@ -992,7 +992,21 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         // --over-ssh ... --side core|edge`), their report on stderr.
         let mut half: Option<HalfWords> = None;
         if two_drivers && s.edge.is_none() && handoff::core_half_built(ph.n) {
-            if let Some((file, bound)) = run.as_ref().and_then(|r| handoff::imported(&r.state, ph.n)) {
+            let mut imported = run.as_ref().and_then(|r| handoff::imported(&r.state, ph.n));
+            // Phase 13's import is used only for the stop it was imported
+            // for; otherwise a new hand-off is made below, bound to what is
+            // here now.
+            if let (13, Some((file, bound)), Some(r)) = (ph.n, imported.as_ref(), run.as_ref()) {
+                let why = match handoff::check_imported(Path::new(&work), 13, file, bound) {
+                    Ok(doc) => handoff::phase_13_current(&doc, &r.state, Path::new(&work), repo, &edge_group).err(),
+                    Err(c) => Some(c.detail),
+                };
+                if let Some(why) = why {
+                    checks.push(row("handoff", format!("phase 13's edge result imported at {bound} is not used: {why}; a new hand-off is made")));
+                    imported = None;
+                }
+            }
+            if let Some((file, bound)) = imported {
                 match handoff::check_imported(Path::new(&work), ph.n, &file, &bound) {
                     // Measured here, phase 3 has no core half: refused below.
                     Ok(_) if ph.n == 3 && ph.verb.is_none() => {}
@@ -1002,6 +1016,31 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         words.extend(["--side".to_string(), "core".into(), "--edge-half".into(), Path::new(&work).join(&file).display().to_string(), "--edge-half-sha256".into(), bound.trim_start_matches("sha256:").to_string()]);
                         checks.push(row("handoff", format!("phase 3's edge half, imported at {bound}: its core half runs here")));
                         half = Some((env.clone(), words));
+                    }
+                    // Phase 13's core half: the tasks on our SPIRE server
+                    // host alone, told where the edge listens for our server.
+                    Ok(edge) if ph.n == 13 => {
+                        let refusal = match handoff::phase_13_edge_result(&edge, o.with) {
+                            Err(why) => Some(Check { name: "handoff".into(), ok: false, detail: format!("{}: phase 13's imported edge result, imported at {bound}, does not hold: {why}; phase 13's core half did not run", handoff::WAITING), fix: Some(format!("run the edge driver's phase 13 again: goatbuilder federate {} --from 13", o.with)) }),
+                            Ok(listen) => match handoff::phase_13_half(&ph.cmd, handoff::Half13::Core(listen)) {
+                                Some(c) => {
+                                    let at = listen.map(|l| format!("the edge's forwards listen for our SPIRE server on {l}")).unwrap_or_else(|| "SPIRE is off on the edge".into());
+                                    checks.push(row("handoff", format!("phase 13's edge half, imported at {bound}: {at}; its core half (the tasks on our SPIRE server host) runs here")));
+                                    core_cmd = Some(c);
+                                    None
+                                }
+                                None => Some(handoff::phase_13_not_built()),
+                            },
+                        };
+                        if let Some(refusal) = refusal {
+                            let d = refusal.detail.clone();
+                            checks.push(refusal);
+                            if let Some(r) = run.as_mut() {
+                                r.end(ph, state::Outcome::Failed, &d);
+                            }
+                            exit = EXIT_REFUSED;
+                            break;
+                        }
                     }
                     // Phase 14 after the hand-off: decided from the edge's
                     // lines for the ids this machine fired; nothing fires again.
@@ -1110,7 +1149,14 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if let Some(dir) = e.result.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| goat_errors::coded("GB-184", format!("cannot create the working folder {} for the edge result: {e}", dir.display())))?;
             }
-            let _ = std::fs::remove_file(&e.result);
+            // A play that writes nothing must not leave an earlier run's
+            // result to be confirmed: the old one goes first, or nothing runs.
+            match std::fs::remove_file(&e.result) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(goat_errors::coded("GB-184", format!("cannot remove the earlier edge result {} before phase {} runs ({err}); nothing ran on the edge: remove it, then run the same command again", e.result.display(), ph.n)).into());
+                }
+                _ => {}
+            }
             match &ph.verb {
                 Some((env, words)) if ph.n == 3 => {
                     let mut env = env.clone();
@@ -1141,6 +1187,21 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     Some(c) => edge_cmd = Some(c),
                     None => {
                         let refusal = handoff::phase_11_not_built(&ph.cmd);
+                        let d = refusal.detail.clone();
+                        checks.push(refusal);
+                        if let Some(r) = run.as_mut() {
+                            r.end(ph, state::Outcome::Failed, &d);
+                        }
+                        exit = EXIT_REFUSED;
+                        break;
+                    }
+                },
+                // Phase 13: the SPIRE play's edge half alone, the forwards on
+                // the edge, writing what they hold.
+                _ if ph.n == 13 => match handoff::phase_13_half(&ph.cmd, handoff::Half13::Edge(&e.result, o.with)) {
+                    Some(c) => edge_cmd = Some(c),
+                    None => {
+                        let refusal = handoff::phase_13_not_built();
                         let d = refusal.detail.clone();
                         checks.push(refusal);
                         if let Some(r) = run.as_mut() {
@@ -1200,8 +1261,31 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 break;
             }
             // Phase 11 carries what its play reads from <work>, and is built
-            // for the wireguard play only.
+            // for the wireguard play only. Phase 13 carries what the SPIRE
+            // play's edge half reads, and is built for that one play.
             let mut carry = Vec::new();
+            if ph.n == 13 {
+                let refusal = if handoff::phase_13_half(&ph.cmd, handoff::Half13::Core(None)).is_none() {
+                    Some(handoff::phase_13_not_built())
+                } else {
+                    match handoff::phase_13_carry(Path::new(&work), &edge_group) {
+                        Ok(c) => {
+                            carry = c;
+                            None
+                        }
+                        Err(refusal) => Some(refusal),
+                    }
+                };
+                if let Some(refusal) = refusal {
+                    let d = refusal.detail.clone();
+                    checks.push(refusal);
+                    if let Some(r) = run.as_mut() {
+                        r.end(ph, state::Outcome::Failed, &d);
+                    }
+                    exit = EXIT_REFUSED;
+                    break;
+                }
+            }
             if ph.n == 11 {
                 let refusal = if handoff::phase_11_half(&ph.cmd, o.with, None).is_none() {
                     Some(handoff::phase_11_not_built(&ph.cmd))
@@ -1226,6 +1310,24 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             }
             match handoff::clean_commit(repo) {
                 Ok(commit) => {
+                    // Phase 13: this controller's own answer to what the edge
+                    // half will read, at this commit, which the import holds
+                    // the edge's result to.
+                    let mut values = None;
+                    if ph.n == 13 {
+                        match handoff::phase_13_values(repo, Path::new(&work), &ph.cmd, &commit) {
+                            Ok(d) => values = Some(d),
+                            Err(refusal) => {
+                                let d = refusal.detail.clone();
+                                checks.push(refusal);
+                                if let Some(r) = run.as_mut() {
+                                    r.end(ph, state::Outcome::Failed, &d);
+                                }
+                                exit = EXIT_REFUSED;
+                                break;
+                            }
+                        }
+                    }
                     let us = o.r#as.map(String::from).or_else(|| our_id(&work));
                     let mut scope = vec!["--edge-group".to_string(), edge_group.to_string()];
                     if let Some(env) = o.env {
@@ -1236,9 +1338,12 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     handed = Some(stop.object);
                     if let Some(r) = run.as_mut() {
                         r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
-                        if ph.n == 11 {
+                        if matches!(ph.n, 11 | 13) {
                             let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
                             r.bind_handoff(ph.n, &commit, &handoff::carried_digest(&pairs));
+                        }
+                        if let Some(d) = &values {
+                            r.bind_values(ph.n, d);
                         }
                     }
                     stopped = true;

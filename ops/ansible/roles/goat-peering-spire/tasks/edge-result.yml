@@ -1,0 +1,56 @@
+---
+# Phase 13's edge result for a two-driver peering (drivers: two): what the edge half
+# left on each edge host. Each host sets its own entry here (_pser_entry); the last play
+# of peering-spire.yml writes every edge host's entry, once, to peering_spire_result on
+# the driver as goatbuilder.phase13-edge/v2. The controller's import checks it, and its
+# core half is told outbound_listen, where the edge listens for our SPIRE server
+# (docs/design/federation-two-drivers.md).
+#
+# Only unit names, listen and target addresses and whether each socket is active leave
+# the edge.
+# With SPIRE off on a host, its entry says so and nothing else. The reads run in check
+# mode too: they report the edge's state, and change nothing on it.
+- name: peering-spire edge result | the peering it is for
+  ansible.builtin.assert:
+    that:
+      - peering_spire_peering | length > 0
+    fail_msg: >-
+      peering_spire_result is set and peering_spire_peering is not: the result names
+      the peering the controller imports it for. The edge driver's goatbuilder passes
+      both.
+    quiet: true
+
+- name: peering-spire edge result | whether each forward socket is active
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "{{ item }}"]
+  loop:
+    - "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket"
+    - "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket"
+  register: _pser_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: peering_spire_enabled | bool
+
+- name: peering-spire edge result | this edge host's entry
+  ansible.builtin.set_fact:
+    _pser_entry: >-
+      {{ {
+        'enabled': true,
+        'partner': peering_spire_partner_id,
+        'outbound_listen': peering_spire_outbound_listen,
+        'forwards': {
+          'in': {
+            'unit': 'goat-peering-bundle-in-' ~ peering_spire_partner_id ~ '.socket',
+            'listen': peering_spire_local_link_ip ~ ':' ~ peering_spire_bundle_port,
+            'target': peering_spire_server_addr ~ ':' ~ peering_spire_bundle_port,
+            'active': (_pser_active.results[0].stdout | trim) == 'active'
+          },
+          'out': {
+            'unit': 'goat-peering-bundle-out-' ~ peering_spire_partner_id ~ '.socket',
+            'listen': peering_spire_outbound_listen ~ ':' ~ peering_spire_outbound_port,
+            'target': peering_spire_remote_link_ip ~ ':' ~ peering_spire_bundle_port,
+            'active': (_pser_active.results[1].stdout | trim) == 'active'
+          }
+        }
+      } if (peering_spire_enabled | bool) else {'enabled': false} }}

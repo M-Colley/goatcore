@@ -833,11 +833,11 @@ entries:
   - code: GB-267
     tool: goatbuilder
     title: this part of a two-driver peering is not built yet
-    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11 or 14; a two-driver run that would reach phase 12 or 13, whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
+    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11, 13 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11, 13 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11, 13 or 14; a two-driver run that would reach phase 12, whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a two-driver phase 13 that is not its one play, peering-spire.yml; a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
     causes:
-      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11 or 14"
-      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11 or 14"
-      - "a two-driver run that would reach phase 12 or 13 before any earlier hand-off, such as --from 12"
+      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11, 13 or 14"
+      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11, 13 or 14"
+      - "a two-driver run that would reach phase 12 before any earlier hand-off, such as --from 12"
       - "a two-driver phase 11 whose agreement selects ipsec-fips"
       - "goatbuilder federate rotate <partner> <key> on a two-driver peering"
       - "a two-driver run from phase 3 with FED_MEASURE=here"
@@ -2343,12 +2343,15 @@ entries:
     causes:
       - the working folder is not writable by this user (the default /var/lib/goat-federation needs root or a folder made for you)
       - the disk is full or the folder is on a read-only mount
+      - on the edge driver, the result an earlier run of the phase left cannot be removed before the phase runs again (it is a folder, or its folder is not writable), so nothing ran on the edge
     fixes:
       - "sudo install -d -o $USER /var/lib/goat-federation   (or pass --work <a folder you own>)"
       - "check free space where the working folder is"
+      - "remove the earlier edge result the message names, then run the same command again"
     read: docs/design/goatbuilder.md
     matches:
       - "cannot (create|open|take|write|read) the (working folder|peering lock|allocation lock|work root|run journal)"
+      - "cannot remove the earlier edge result"
       - "cannot rename .*state\\.json"
     exit: 1
   # ------------------------------------------- federate phase 1, preflight (GB-130..149)
@@ -5233,7 +5236,7 @@ entries:
   - code: GB-344
     tool: goatbuilder
     title: a two-driver hand-off has nothing to carry
-    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 carries to the edge driver every file the transport play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), the agreement (<work>/agreement.json), and the partner's package. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11 ran, or phase 14's half fired and wrote no ids file."
+    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 or 13 carries to the edge driver every file that phase's play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), and, at phase 11, the agreement (<work>/agreement.json) and the partner's package. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11 or 13 ran, or phase 14's half fired and wrote no ids file."
     causes:
       - "phase 9 (apply) has not run in this working directory, or its output folder was removed"
       - "the partner's package (FED_COUNTERPARTY, else <work>/theirs.canonical.json) or the agreement was removed"

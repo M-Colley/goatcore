@@ -1,0 +1,44 @@
+---
+# Phase 13's values half for a two-driver peering (drivers: two): the controller's own
+# answer, before the edge driver runs, to what the edge half's tasks will read on each
+# edge host. goatbuilder runs it at the hand-off's commit with ansible_connection=local
+# and no facts, so nothing reaches the edge host and nothing changes. It writes
+# peering_spire_values_result on the driver as goatbuilder.phase13-values/v1; the import
+# refuses an edge result that differs from it (docs/design/federation-two-drivers.md).
+- name: peering-spire values | what this edge host's tasks will read
+  ansible.builtin.set_fact:
+    _psv_entry: >-
+      {{ {
+        'enabled': true,
+        'partner': peering_spire_partner_id | string,
+        'in_listen': peering_spire_local_link_ip ~ ':' ~ peering_spire_bundle_port,
+        'outbound_listen': peering_spire_outbound_listen | string,
+        'outbound_port': peering_spire_outbound_port | string,
+        'in_target': peering_spire_server_addr ~ ':' ~ peering_spire_bundle_port,
+        'out_target': peering_spire_remote_link_ip ~ ':' ~ peering_spire_bundle_port
+      } if (peering_spire_enabled | bool) else {'enabled': false} }}
+
+- name: peering-spire values | the folder of the answer, on the driver
+  ansible.builtin.file:
+    path: "{{ peering_spire_values_result | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: peering-spire values | write the answer for every edge host, on the driver
+  ansible.builtin.copy:
+    content: >-
+      {{ {
+        'schema': 'goatbuilder.phase13-values/v1',
+        'hosts': dict(ansible_play_hosts | zip(ansible_play_hosts | map('extract', hostvars, '_psv_entry')))
+      } | to_nice_json }}
+    dest: "{{ peering_spire_values_result }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: peering-spire values | nothing else runs
+  ansible.builtin.meta: end_play

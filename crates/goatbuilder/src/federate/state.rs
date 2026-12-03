@@ -154,6 +154,11 @@ pub struct PhaseRecord {
     pub handoff_commit: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub handoff_carried: String,
+    /// At phase 13's stop: the sha256 of this controller's own answer to what
+    /// the edge half reads (handoff/13/values.json), which the import holds
+    /// the edge's result to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handoff_values: String,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -463,6 +468,7 @@ impl State {
                 detail,
                 handoff_commit: String::new(),
                 handoff_carried: String::new(),
+                handoff_values: String::new(),
                 extra: Extra::new(),
             },
         );
