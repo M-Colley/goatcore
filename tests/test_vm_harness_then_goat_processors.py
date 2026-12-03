@@ -134,8 +134,10 @@ class ThenGoatProcessors(unittest.TestCase):
                      "pins --check", "goat_processors_runner_release:"):
             self.assertIn(want, gp_pins)
         self.assertNotIn("'", gp_pins[gp_pins.index('"'):], "step runs its command inside bash -lc '...'")
-        start = b.index('on_laptop "cat > ~/gp-sign-intent.py"')
-        script = b[b.index("\n", start) + 1:b.index("\nPY\n", start)]
+        self.assertIn("sign_intent_script gp-sign-intent.py", b)
+        # The signer is the one both legs write (sign_intent_script).
+        start = self.src.index('on_laptop "cat > ~/$1"')
+        script = self.src[self.src.index("\n", start) + 1:self.src.index("\nPY\n", start)]
         compile(script, "gp-sign-intent.py", "exec")
         # The signer calls the goatlite render's own functions, by these names.
         m = render()
@@ -336,7 +338,7 @@ class ThenGoatProcessors(unittest.TestCase):
         case = re.search(r'case "\$THEN" in\n.*?\nesac', self.src, re.S).group(0)
         for then, jsite, rc, says in (("goat-processors", "", 2, "--then goat-processors needs --joiner-site"),
                                       ("goat-processors", "beta", 0, "2 3 4"),
-                                      ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary or overlay")):
+                                      ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary, overlay or network-tap")):
             script = (f'die() {{ echo "$*" >&2; exit 2; }}\nTHEN={then}; JSITE={jsite}; OBS_N=4; BG_N=5; HOSTS="2 3"\n'
                       + case + '\necho "$HOSTS"\n')
             p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)

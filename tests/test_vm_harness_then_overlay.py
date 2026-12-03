@@ -43,7 +43,7 @@ class ThenOverlay(unittest.TestCase):
         case = self.src[self.src.index('case "$THEN" in'):]
         case = case[:case.index("esac")]
         self.assertRegex(case, r'overlay\)\n\s+\[ -n "\$JSITE" \] \|\| die "--then overlay needs --joiner-site')
-        self.assertIn("federation-boundary or overlay", case)
+        self.assertIn("federation-boundary, overlay or network-tap", case)
 
     def test_the_class_is_declared_at_the_joining_site_before_the_first_join(self):
         b = self.block()

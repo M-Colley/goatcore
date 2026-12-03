@@ -29,7 +29,7 @@ class ThenBreakglass(unittest.TestCase):
         # The case statement, run alone with each value.
         case = re.search(r'case "\$THEN" in\n.*?\nesac', self.src, re.S).group(0)
         for then, jsite, rc, says in (("breakglass", "", 2, "--then breakglass needs --joiner-site"), ("breakglass", "beta", 0, "2 3 5"),
-                                      ("obs", "beta", 0, "2 3 4"), ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary or overlay")):
+                                      ("obs", "beta", 0, "2 3 4"), ("tap", "beta", 2, "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary, overlay or network-tap")):
             script = (f'die() {{ echo "$*" >&2; exit 2; }}\nTHEN={then}; JSITE={jsite}; OBS_N=4; BG_N=5; HOSTS="2 3"\n'
                       + case + '\necho "$HOSTS"\n')
             p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
