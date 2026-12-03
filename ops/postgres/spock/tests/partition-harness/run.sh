@@ -48,6 +48,10 @@
 #   HARNESS_PORT_PG_B (55433), HARNESS_PORT_KRATOS_A (54434),
 #   HARNESS_PORT_KRATOS_B (54534), HARNESS_PORT_HYDRA (54445),
 #   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081).
+#   HARNESS_SHARD=i/n, with no scenario named, runs every n-th scenario file
+#   starting at the i-th (0-based, in sorted order), so n runs with i = 0..n-1
+#   run each scenario exactly once between them. HARNESS_LIST=1 prints the
+#   scenarios this run would take, one per line, and exits before any container.
 #   A host port held by a client connection (open, or in TIME-WAIT) is waited
 #   for, up to TS_PORT_WAIT seconds (default 120); see ts_run_published in
 #   ../lib/two-site.sh.
@@ -56,6 +60,20 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../../../.." && pwd)"
 cd "$HERE"
+
+# The scenario files this run takes: the named ones, or all of them, or this
+# run's share of all of them (HARNESS_SHARD).
+select_scenarios() {
+  local all=(scenarios/*.sh) i n k
+  if [[ $# -gt 0 ]]; then for k in "$@"; do echo "scenarios/$k.sh"; done; return; fi
+  if [[ -z "${HARNESS_SHARD:-}" ]]; then printf '%s\n' "${all[@]}"; return; fi
+  [[ "$HARNESS_SHARD" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || { echo "HARNESS_SHARD is i/n with 0 <= i < n, not '$HARNESS_SHARD'" >&2; return 2; }
+  i="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
+  (( i < n )) || { echo "HARNESS_SHARD is i/n with 0 <= i < n, not '$HARNESS_SHARD'" >&2; return 2; }
+  for k in "${!all[@]}"; do (( k % n == i )) && echo "${all[$k]}"; done
+  return 0
+}
+if [[ "${HARNESS_LIST:-}" == 1 ]]; then select_scenarios "$@"; exit; fi
 
 IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
 PFX="${HARNESS_PFX:-ph}"
@@ -556,8 +574,9 @@ run_scenario() { # run_scenario <file>
   fi
 }
 
-if [[ $# -gt 0 ]]; then files=(); for n in "$@"; do files+=("scenarios/$n.sh"); done
-else files=(scenarios/*.sh); fi
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(select_scenarios "$@")
+[[ ${#files[@]} -gt 0 ]] || { echo "no scenario selected" >&2; exit 2; }
 for f in "${files[@]}"; do run_scenario "$f"; done
 
 # Soak (SOAK_SECONDS > 0): run the same scenarios again, each pass with fresh

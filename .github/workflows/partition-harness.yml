@@ -40,9 +40,19 @@ permissions:
   contents: read
 
 jobs:
+  # Three shards, side by side: one run of every scenario took 28 of the job's
+  # 32 minutes against a 40-minute limit. run.sh's HARNESS_SHARD gives each
+  # shard every third scenario; tests/partition-harness/test-shards.sh proves
+  # the shards take each scenario exactly once. The checks that are not
+  # scenarios run on shard 0 only.
   partition-harness:
+    name: partition-harness (${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     permissions:
       contents: read
     steps:
@@ -54,6 +64,8 @@ jobs:
         run: python3 -m pip install pyyaml==6.0.2
       - name: Coverage registry (no containers)
         run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      - name: The shards take every scenario exactly once (no containers)
+        run: ops/postgres/spock/tests/partition-harness/test-shards.sh
       # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
       # built here only when they changed or the pull failed.
       - name: Published image, when its inputs are unchanged
@@ -70,24 +82,29 @@ jobs:
           tags: postgres-spock:harness
           cache-from: type=gha,scope=postgres-spock
       - name: Platform-admin guard unit cases (ADR 1205 D10)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/hub-authority/unit.sh
       - name: A held host port is waited for (two-site.sh ts_run_published)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-port-wait.sh
       - name: Teardown removes anonymous volumes (two-site.sh ts_down)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-teardown-volumes.sh
       - name: A replication delay holds each site's changes back, both ways (gate row I6)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-replication-delay.sh
       - name: Partition harness
         env:
           IMAGE: postgres-spock:harness
+          HARNESS_SHARD: ${{ matrix.shard }}/3
         run: ops/postgres/spock/tests/partition-harness/run.sh
 
   # Its own job, in parallel with the one above: the scenarios across a cut
