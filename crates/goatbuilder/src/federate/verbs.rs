@@ -284,14 +284,11 @@ struct VerbLine {
     cmd: FederateCmd,
 }
 
-/// Run `goatbuilder federate <argv...>` in process: the driver's phases 3, 4,
-/// 6, 7 and 9 when FED_VERBS=goatbuilder. The words parsed are the words the
-/// plan prints, so the plan cannot say one thing and run another.
-pub fn run_argv(argv: &[String]) -> Result<i32> {
-    run_argv_to(argv, &mut std::io::stdout().lock())
-}
-
-/// [`run_argv`], with the verb's report on `out`.
+/// Run `goatbuilder federate <argv...>` in process, with the verb's report on
+/// `out`: the driver's phases 3, 4, 6, 7 and 9 when FED_VERBS=goatbuilder,
+/// which pass stderr (stdout carries the run's own report). The words parsed
+/// are the words the plan prints, so the plan cannot say one thing and run
+/// another.
 pub fn run_argv_to(argv: &[String], out: &mut dyn Write) -> Result<i32> {
     // GB-242, goatbuilder's code for a command line it cannot parse, raised as a
     // coded error: `fault_exit` exits with its catalog exit, 2, as goat does.
@@ -488,7 +485,7 @@ mod tests {
     /// and exits 2 (usage), as before it was coded.
     #[test]
     fn an_unparsable_verb_line_is_gb_242_and_exits_2() {
-        let e = run_argv(&["lint".to_string(), "--no-such-flag".to_string()]).unwrap_err();
+        let e = run_argv_to(&["lint".to_string(), "--no-such-flag".to_string()], &mut std::io::sink()).unwrap_err();
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-242"), "{e:#}");
         assert_eq!(fault_exit(&e), 2);
     }
@@ -730,7 +727,7 @@ mod tests {
     /// silent skip.
     #[test]
     fn run_argv_refuses_an_unknown_flag() {
-        let e = run_argv(&["lint".into(), "x".into(), "--no-such-flag".into()]).unwrap_err();
+        let e = run_argv_to(&["lint".into(), "x".into(), "--no-such-flag".into()], &mut std::io::sink()).unwrap_err();
         assert!(format!("{e:#}").contains("--no-such-flag"), "{e:#}");
         assert_eq!(
             fault_exit(&e),
@@ -743,9 +740,9 @@ mod tests {
     /// host flag without it is refused rather than measuring this machine.
     #[test]
     fn over_ssh_is_init_only_and_its_host_flags_need_it() {
-        let e = run_argv(&["lint".into(), "x".into(), "--over-ssh".into(), "xab".into()]).unwrap_err();
+        let e = run_argv_to(&["lint".into(), "x".into(), "--over-ssh".into(), "xab".into()], &mut std::io::sink()).unwrap_err();
         assert!(e.to_string().contains("init` only"), "{e}");
-        let e = run_argv(&["init".into(), "--edge-host".into(), "xaa-edge".into()]).unwrap_err();
+        let e = run_argv_to(&["init".into(), "--edge-host".into(), "xaa-edge".into()], &mut std::io::sink()).unwrap_err();
         assert!(e.to_string().contains("without --over-ssh"), "{e}");
     }
 }

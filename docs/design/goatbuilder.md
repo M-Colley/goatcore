@@ -309,7 +309,7 @@ Federation is built as modules ([ADR 1225](../adr/1225-federation-belongs-to-goa
 
 **Stage 5, goatbuilder verbs beside `goat`'s.** Owns `goatbuilder federate init|lint|compose|diff|verify|apply`, with the flags and exit codes `goat federate` has. Interface: the command line and exit codes; the rest named by the module's pull request, which updates this paragraph. Stages 5.1, 9 and the switches depend on it. Reverting it leaves the driver and the script on `goat federate`, which is still the default.
 
-**Stage 5.1, driver runs the verbs in process (opt-in).** Owns the driver's opt-in to call the stage 5 verbs in process instead of spawning `goat`. Interface: named by the module's pull request, which updates this paragraph. The driver switch in stage 13+ depends on it. Reverting it leaves the driver spawning `goat federate`.
+**Stage 5.1, driver runs the verbs in process (opt-in).** Owns the driver's opt-in to call the stage 5 verbs in process instead of spawning `goat`. Interface: named by the module's pull request, which updates this paragraph. The driver switch in stage 13+ depends on it. Reverting it leaves the driver spawning `goat federate`. Run in process, a verb's report goes to stderr, as phase 3's halves' do: stdout carries the run's own report, one JSON document under `-o json` (built: `crates/goatbuilder/src/federate/mod.rs`, `run_verb_in_process`; test `crates/goatbuilder/tests/federate_json_output.rs`).
 
 **Stage 5.2, notice in `goat federate`.** Owns the one line `goat federate` prints on stderr naming the goatbuilder command. Interface: that line. Nothing depends on it. Reverting it removes the line.
 
