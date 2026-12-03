@@ -310,7 +310,10 @@ def main(argv=None):
     offers = bool(m and m.group(1).strip().strip(","))
     receives = bool(re.search(r'^\s*accept_(hz|bytes_per_message|distinct_keys)\s*=', decl_text, re.M))
 
-    if static:
+    # The declaration is the controller's: every check that reads it (this one, the
+    # republisher inventory, core-ports, ingress-stores) is a core check, and phase 1's
+    # hand-off carries nothing to the edge driver (docs/design/federation-two-drivers.md).
+    if static and on("core"):
         # 1 — the declaration. init reads it and refuses without it, but it refuses
         #     AFTER printing a template, which reads like an error rather than a
         #     first step. Saying it here, first, is the difference.

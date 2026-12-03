@@ -247,12 +247,14 @@ where no one machine reaches both hosts. Each live check has a side in `prefligh
 | Side | Live checks | Static checks |
 |---|---|---|
 | edge | `edge-ports` | the edge inventory (phases 2 and 11 to 13 run the edge's plays there) |
-| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca` | the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
-| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the declaration, the working directory, one inventory name per peering, declared first, the local `docker compose` |
+| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca` | the declaration, the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
+| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the working directory, one inventory name per peering, declared first, the local `docker compose` |
 
 Each side asks only for the inputs its own checks need: the edge side never asks for the CA,
-the signing key or the core certificate's names, and the core side never asks for the edge's
-interface and ports. The port probe is limited to that side's group, and the core's container
+the signing key, the core certificate's names or the declaration (`federation.toml`, which only
+core checks read: the declaration check itself, the republisher inventory, `core-ports` and
+`ingress-stores`; phase 1's hand-off carries nothing to the edge driver), and the core side never
+asks for the edge's interface and ports. The port probe is limited to that side's group, and the core's container
 runtime is reached only by a core check. `--only` with a check of the other side is refused
 (exit 2), naming the side that runs it. The result file records `side` (`edge`, `core`, or
 `both` when `--side` is not given). Without `--side`, every check runs as before.

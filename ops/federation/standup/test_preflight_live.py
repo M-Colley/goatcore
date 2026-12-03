@@ -766,8 +766,26 @@ class Sides(unittest.TestCase):
         static = {r["check"] for r in result["results"]} - set(live.SIDES)
         self.assertEqual(static & {"profile certificate", "CA root bundle", "signing key", "peering directory",
                                    "republisher inventory", "core certificate SANs (phase 8)"}, set(), out)
-        self.assertTrue({"declaration", "working directory", "edge inventory"} <= static, static)
+        self.assertTrue({"working directory", "edge inventory"} <= static, static)
+        self.assertNotIn("declaration", static, "only the core side's checks read the declaration")
         self.assertEqual(rc, 0, out)
+
+    def test_the_edge_side_needs_no_declaration(self):
+        # The operator's federation.toml is the controller's: the edge's checks read none of it, and
+        # phase 1's hand-off carries nothing to the edge driver (docs/design/federation-two-drivers.md).
+        (self.profile / "contexts/default/federation.toml").unlink()
+        env = {"FED_CA_CERT": "", "FED_SIGNING_KEY": "", "FED_CORE_SAN": "", "FED_ROUTER_DOCKER_HOST": ""}
+        rc, out, ids, by, seen, result = self.run_side("edge", {"edge-1": host()}, env)
+        self.assertNotIn("declaration", by, out)
+        self.assertNotIn("GB-144", out)
+        self.assertEqual(rc, 0, out)
+
+    def test_the_core_side_still_refuses_without_a_declaration(self):
+        (self.profile / "contexts/default/federation.toml").unlink()
+        rc, out, ids, by, seen, result = self.run_side("core", {"core-1": host(name="core-1")}, {"FED_CORE_SAN": "core-1"})
+        self.assertIn("declaration", by, out)
+        self.assertEqual(by["declaration"]["code"], "GB-144", out)
+        self.assertEqual(rc, 1, out)
 
     def test_the_core_side_checks_the_core_and_asks_nothing_of_the_edge(self):
         # An edge input that would block the edge's ports check is not the core's to need.
