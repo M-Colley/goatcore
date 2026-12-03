@@ -5,8 +5,13 @@ The harness gives the joining site every group_vars file of the founder but its
 vars.yml. goatlite's spire.yml pins the founder's SPIRE trust domain, and join-node
 refuses a joining site under the founder's name (GB-464): every site runs its own
 (ADR 1164). The copy step drops that line, so the joining site derives
-<site_id>.<site_dns_zone> as the spire role does. The step is run here, as the
-harness writes it, against a founder's group_vars."""
+<site_id>.<site_dns_zone> as the spire role does. The step also points the
+copied router trust file and container at the joining site's own router
+(<joiner>-zenoh), which join-node otherwise refuses (GB-465), and names the
+joining site's own SPIRE datastore password. The step is run here, as the
+harness writes it, against a founder's group_vars, and against goatlite's real
+spire.yml."""
+import importlib.util
 import re
 import subprocess
 import tempfile
@@ -30,7 +35,7 @@ class JoinerSpireName(unittest.TestCase):
         line = next(l for l in SCRIPT.read_text().splitlines()
                     if "for f in ${NET}_hosts/*.yml" in l and "cp " in l)
         cmd = re.search(r'on_laptop "cd ~/goatcore/ops/ansible/group_vars && (.*?) && cat > /tmp/joiner\.yml"', line).group(1)
-        return (cmd.replace("${NET}", "zagros").replace("$JG", "beta_hosts").replace("${JUP}", "BETA")
+        return (cmd.replace("${NET}", "zagros").replace("$JG", "beta_hosts").replace("${JUP}", "BETA").replace("${JSITE}", "beta")
                 .replace('\\"', '"').replace("\\$", "$"))
 
     def test_the_copy_drops_the_founders_trust_domain_and_keeps_the_rest(self):
@@ -49,6 +54,31 @@ class JoinerSpireName(unittest.TestCase):
             self.assertEqual(spire, SPIRE_YML.replace("spire_trust_domain: \"zagros.zagros.lan\"\n", ""))
             self.assertEqual((joiner / "pins.yml").read_text(), "spire_server_image: example\n")
             self.assertIn("spire_trust_domain", (founder / "spire.yml").read_text(), "the founder keeps its name")
+
+    def test_goatlites_spire_yml_names_the_joiners_router_and_password(self):
+        spec = importlib.util.spec_from_file_location("goatlite_render", ROOT / "ops/scripts/goatlite-render.py")
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+        founders = render.spire_yml({"name": "zagros", "zone": "zagros.lan", "upper": "ZAGROS"})
+        self.assertIn('"/etc/zagros-zenoh/tls/ca-root-cert.pem"', founders)
+        self.assertIn('"zagros-zenoh-router"', founders)
+        self.assertIn("ZAGROS_SPIRE_DB_PASS", founders)
+        with tempfile.TemporaryDirectory() as d:
+            founder = Path(d) / "zagros_hosts"
+            founder.mkdir()
+            (founder / "vars.yml").write_text("site_id: zagros\n")
+            (founder / "spire.yml").write_text(founders)
+            p = subprocess.run(["bash", "-c", self.copy_step()], cwd=d, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            spire = (Path(d) / "beta_hosts" / "spire.yml").read_text()
+            self.assertIn('spire_trust_sync_router_trust_file: "/etc/beta-zenoh/tls/ca-root-cert.pem"', spire)
+            self.assertIn('  - "beta-zenoh-router"', spire)
+            self.assertIn("BETA_SPIRE_DB_PASS", spire)
+            for founders_own in ("zagros-zenoh", "ZAGROS_SPIRE_DB_PASS", "spire_trust_domain:"):
+                self.assertNotIn(founders_own, spire)
+            # The spire CA path and the rest are kept as they are.
+            self.assertIn('"/opt/spire/data/server/spire-ca.pem"', spire)
+            self.assertEqual((founder / "spire.yml").read_text(), founders, "the founder's file is unchanged")
 
 
 if __name__ == "__main__":

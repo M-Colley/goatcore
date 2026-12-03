@@ -1119,13 +1119,13 @@ mod tests {
     fn a_sites_modelled_gap_is_a_gap_and_an_unknown_present_service_still_fails() {
         let joiner: serde_json::Map<String, serde_json::Value> = serde_json::from_str(r#"{
             "portal": {"present": true, "gap": {"row": "I1, I4", "why": "an admin surface cannot be turned on at a second site yet"}},
-            "spire": {"present": true, "gap": {"row": "", "why": "a site's own SPIRE server is designed, not built", "decision": "ADR 1164"}},
+            "id-console": {"present": true, "gap": {"row": "", "why": "its write class is not open at a second site", "decision": "ADR 1165"}},
             "goat-zenoh": {"present": true}
         }"#).unwrap();
         let founder: serde_json::Map<String, serde_json::Value> = serde_json::from_str(r#"{"portal": {"present": true}}"#).unwrap();
         let mut rows = vec![
             row("portal", "beta_hosts", "beta-core-1", "no-ledger"),
-            row("spire", "beta_hosts", "beta-core-1", "no-answer"),
+            row("id-console", "beta_hosts", "beta-core-1", "no-answer"),
             row("goat-zenoh", "beta_hosts", "beta-core-1", "no-ledger"),
             row("portal", "zagros_hosts", "mgmt-zagros-01", "no-ledger"),
             row("portal", "beta_hosts", "beta-core-2", "drift"),
@@ -1139,7 +1139,7 @@ mod tests {
         let states: Vec<&str> = rows.iter().map(|d| d.state.as_str()).collect();
         assert_eq!(states, vec!["gap", "gap", "no-ledger", "no-ledger", "drift"]);
         assert!(rows[0].running.contains("(gate row I1, I4)"), "{}", rows[0].running);
-        assert!(rows[1].running.contains("(ADR 1164)"), "{}", rows[1].running);
+        assert!(rows[1].running.contains("(ADR 1165)"), "{}", rows[1].running);
         let checks = diff_checks("zagros", &rows);
         assert!(checks[0].ok && checks[0].detail.starts_with("GAP: declared, not yet built at this site"), "{}", checks[0].detail);
         assert!(!checks[0].detail.contains("same"));

@@ -81,6 +81,21 @@ fn role_unset(repo: &Path, role: &str, site_id: &str) -> Option<Unset> {
     })
 }
 
+/// The stack name the group's data router runs under: the group's own
+/// `zenoh_stack` when it is written plainly, else the router role's default
+/// with the site put in. None when it is templated or the checkout has no
+/// router role defaults.
+pub(crate) fn router_stack(repo: &Path, group: &str, site_id: &str) -> Option<String> {
+    match group_value(repo, group) {
+        Some(v) if v.contains("{{") || v.contains("{%") => None,
+        Some(v) => Some(v),
+        None => match role_unset(repo, "goat-zenoh", site_id)? {
+            Unset::Default(v) => Some(v),
+            Unset::Required => None,
+        },
+    }
+}
+
 /// Refuse, with GB-361, a joining site whose data router and declared health
 /// publishers would read `zenoh_stack` differently. `group` is the site's
 /// inventory group (`<site>_hosts`), `publishers` the roles phase 13 runs on

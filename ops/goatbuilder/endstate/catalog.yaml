@@ -185,23 +185,17 @@ services:
     present: {var: lan_coredns_enabled}
     containers: [lan-dns]
     ledger: lan-coredns
-  # A site's own SPIRE server and trust domain (ADR 1164) is designed, not
-  # built: a joining site is declared to run it and does not yet. Its gap waits
-  # on that decision's build, not on join-node.
+  # Every site runs its own SPIRE server and agent under its own trust domain
+  # (ADR 1164): join-node builds them at a joining site's core node
+  # (spire-deploy.yml, the site-spire step), standup at the founder's.
   spire:
     class: mgmt
     present: {every_site: true, pin: spire}
-    gap:
-      decision: ADR 1164
-      why: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built
     containers: [spire-server]
     ledger: spire
   spire-agent:
     class: mgmt
     present: {every_site: true, pin: spire-agent}
-    gap:
-      decision: ADR 1164
-      why: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built, and its agents need that server
     containers: [spire-agent]
     ledger: null
   portal:

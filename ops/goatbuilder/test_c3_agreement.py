@@ -138,8 +138,8 @@ class C3Agreement(unittest.TestCase):
         self.assertIn("agree on 2 machine(s), 1 component(s)", out)
 
 
-GAP_LINE = ("GAP: declared, not yet built at this site: a site's own SPIRE server and trust domain "
-            "(ADR 1164) is designed, not built (ADR 1164); main declares spire-server:1.11.2")
+GAP_LINE = ("GAP: declared, not yet built at this site: an admin surface cannot be turned on at a "
+            "second site yet (gate row I1, I4); main declares id-console:1.11.2")
 
 
 class C3DeclaredGap(unittest.TestCase):
@@ -151,25 +151,25 @@ class C3DeclaredGap(unittest.TestCase):
     def gap_case(self, diff_detail=GAP_LINE,
                  beta_verify="NOT converged — ledger tail: beta-core-1 | CHANGED | rc=0 | (stdout) NO_LEDGER"):
         status = rows(*[(c["name"], c["detail"]) for c in STATUS["checks"]],
-                      ("zagros/core-a/spire", "converged on spire:1.11.2@sha256:0ca000000000"),
-                      ("zagros/beta-core-1/spire", GAP_LINE))
+                      ("zagros/core-a/id-console", "converged on id-console:1.11.2@sha256:0ca000000000"),
+                      ("zagros/beta-core-1/id-console", GAP_LINE))
         diff = rows(*[(c["name"], c["detail"]) for c in DIFF["checks"]],
-                    ("zagros/core-a/spire", "same: spire:1.11.2@sha256:0ca000000000"),
-                    ("zagros/beta-core-1/spire", diff_detail))
-        spire = rows(
+                    ("zagros/core-a/id-console", "same: id-console:1.11.2@sha256:0ca000000000"),
+                    ("zagros/beta-core-1/id-console", diff_detail))
+        console = rows(
             ("zagros/transport", "groups [zagros_hosts beta_hosts] via direct (mgmt-hosts.ini)"),
             ("zagros/core-a", "converged on sha256:0ca000000000"),
             ("zagros/beta-core-1", beta_verify),
-            ("zagros/spire", "spire on zagros: NOT converged everywhere (see above)"),
+            ("zagros/id-console", "id-console on zagros: NOT converged everywhere (see above)"),
         )
-        return self.run_c3(status, diff, [("portal", VERIFY), ("spire", spire)])
+        return self.run_c3(status, diff, [("portal", VERIFY), ("id-console", console)])
 
     def test_a_gap_both_report_is_named_and_not_compared(self):
         rc, out = self.gap_case()
         self.assertEqual(rc, 0, out)
         self.assertNotIn("row with no verdict", out)
         self.assertNotIn("DISAGREE", out)
-        self.assertIn("c3: declared gap, not compared: beta-core-1/spire", out)
+        self.assertIn("c3: declared gap, not compared: beta-core-1/id-console", out)
         self.assertIn("agree on 2 machine(s), 2 component(s): 2 healthy, 1 drifted", out)
 
     def test_a_gap_where_verify_read_an_installed_release_is_a_disagreement(self):
@@ -177,17 +177,17 @@ class C3DeclaredGap(unittest.TestCase):
         rc, out = self.gap_case(beta_verify="converged on sha256:0ca000000000 — ledger row ts 2026-12-01T00:00:00Z")
         self.assertEqual(rc, 3, out)
         self.assertNotIn("declared gap, not compared", out)
-        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify healthy, diff gap", out)
+        self.assertIn("c3: DISAGREE beta-core-1/id-console: status gap, verify healthy, diff gap", out)
 
     def test_a_gap_where_verify_read_a_ledger_behind_is_a_disagreement(self):
-        rc, out = self.gap_case(beta_verify="NOT converged — ledger tail: beta-core-1 | ok | spire:1.11.1")
+        rc, out = self.gap_case(beta_verify="NOT converged — ledger tail: beta-core-1 | ok | id-console:1.11.1")
         self.assertEqual(rc, 3, out)
-        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify drifted, diff gap", out)
+        self.assertIn("c3: DISAGREE beta-core-1/id-console: status gap, verify drifted, diff gap", out)
 
     def test_a_gap_only_status_reports_is_a_disagreement(self):
-        rc, out = self.gap_case(diff_detail="DRIFT: running nothing, declared spire:1.11.2")
+        rc, out = self.gap_case(diff_detail="DRIFT: running nothing, declared id-console:1.11.2")
         self.assertEqual(rc, 3, out)
-        self.assertIn("c3: DISAGREE beta-core-1/spire: status gap, verify drifted, diff drifted", out)
+        self.assertIn("c3: DISAGREE beta-core-1/id-console: status gap, verify drifted, diff drifted", out)
 
 
 if __name__ == "__main__":

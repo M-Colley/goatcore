@@ -13,6 +13,10 @@ phases:
     when: joiner
   - builtin: site-leaves
     when: joiner
+  # The site's own SPIRE server and agent, under its own trust domain (ADR
+  # 1164), before the data router so the router starts trusting its CA.
+  - builtin: site-spire
+    when: joiner
   # The site's own data router (gate row I3): its fabric does not depend on
   # reaching the founder's. The play's pre-flight refuses a node without its
   # router leaf certificate. In per-uuid-slot-pool mode the role refuses to

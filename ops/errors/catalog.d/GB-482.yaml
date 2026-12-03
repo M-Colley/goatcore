@@ -1,0 +1,13 @@
+code: GB-482
+tool: goatbuilder
+title: a joining site carries SPIRE federation settings before federation between a goatnet's own sites is built
+what: "join-node builds a joining site's own SPIRE server under the site's own trust domain (ADR 1164). Federation between a goatnet's own sites (ADR 1164 D2) is not built at this step, and the site's group_vars, its own group or group_vars/all, turn SPIRE federation on or name federation partners or federated edge routers, live or retired. With them the site's server would take the founder's partners' bundles under a trust domain those partners do not federate with, and its trust sync would write trust files for edge routers only the founder runs. The message names each setting and the group that sets it. join-node refuses when it makes the plan, before any phase changes the machine."
+causes:
+  - "the joining site's spire.yml was copied from a founder that federates with a partner"
+  - "group_vars/all turns SPIRE federation on for every site"
+fixes:
+  - "remove the named settings from the site's group_vars, or set spire_federation_enabled: false there and leave spire_federates_with, spire_trust_sync_federated_edges and spire_trust_sync_federated_edges_retired empty, then run join-node again"
+read: docs/adr/1164-per-site-spire-trust-domains.md
+exit: 1
+matches:
+  - "GB-482: "

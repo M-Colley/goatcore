@@ -2276,7 +2276,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NODE_PASS ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NODE_PASS ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN ZAGROS_B_SPIRE_DB_PASS"
     },
     {
       "name": "probe-ran",
@@ -2302,6 +2302,11 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_SPIRE_DB_PASS"
     },
     {
       "name": "graph",
@@ -2477,6 +2482,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's SPIRE datastore password (ZAGROS_B_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's own SPIRE server and agent (spire-d..."
     },
     {
       "name": "graph",
@@ -2871,6 +2886,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire] the site's SPIRE datastore password (ZAGROS_B_SPIRE_DB_PASS) resolves, before its SPIRE server is deployed ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/with-secrets' '<repo>/ops/scripts/require-secret.sh' GB-466 ZAGROS_B_SPIRE_DB_PASS 'the site'\\''s own SPIRE server keeps its registration entries and CA journal in a spire database on the site'\\''s Postgres, under this role password'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire] the site's own SPIRE server and agent (spire-deploy.yml), limited to the node, under its own trust domain <site_id>.<site_dns_zone> (ADR 1164): a site cut off from the others still issues its workloads' identities. Before the data router, which trusts the server's CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_b_hosts -l node-x -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'spire_db_password={{ lookup(\"env\", \"ZAGROS_B_SPIRE_DB_PASS\") }}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [data router] the site's own Zenoh router (zenoh-deploy.yml), limited to the node: the site's fabric runs on its own router, not the founder's; its slots render unassigned until the site has a portal (gate row I4) ==="
     },
     {
@@ -3258,6 +3293,12 @@
       "ok": true,
       "detail": "ZAGROS_NB_API_TOKEN (secret) not set now  environment $ZAGROS_NB_API_TOKEN (read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
       "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_SPIRE_DB_PASS (secret) not set now  environment $ZAGROS_B_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
     },
     {
       "name": "footer",
@@ -5080,7 +5121,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_C_NODE_PASS ZAGROS_C_PG_PASS ZAGROS_C_NB_ENCKEY ZAGROS_C_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_C_NODE_PASS ZAGROS_C_PG_PASS ZAGROS_C_NB_ENCKEY ZAGROS_C_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN ZAGROS_C_SPIRE_DB_PASS"
     },
     {
       "name": "probe-ran",
@@ -5106,6 +5147,11 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_C_SPIRE_DB_PASS"
     },
     {
       "name": "graph",
@@ -5256,6 +5302,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's SPIRE datastore password (ZAGROS_C_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's own SPIRE server and agent (spire-d..."
     },
     {
       "name": "graph",
@@ -5596,6 +5652,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini stage-service-leaves.yml -e target=zagros_c_hosts -l node-x -e leaf_src_dir=/s/zagros-c-leaves -e '{\"leaf_only\": [\"fabric-health\"]}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire] the site's SPIRE datastore password (ZAGROS_C_SPIRE_DB_PASS) resolves, before its SPIRE server is deployed ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/with-secrets' '<repo>/ops/scripts/require-secret.sh' GB-466 ZAGROS_C_SPIRE_DB_PASS 'the site'\\''s own SPIRE server keeps its registration entries and CA journal in a spire database on the site'\\''s Postgres, under this role password'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire] the site's own SPIRE server and agent (spire-deploy.yml), limited to the node, under its own trust domain <site_id>.<site_dns_zone> (ADR 1164): a site cut off from the others still issues its workloads' identities. Before the data router, which trusts the server's CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_c_hosts -l node-x -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_C_PG_PASS\") }}' -e 'spire_db_password={{ lookup(\"env\", \"ZAGROS_C_SPIRE_DB_PASS\") }}'"
     },
     {
       "name": "phase",
@@ -5987,6 +6063,12 @@
       "ok": true,
       "detail": "ZAGROS_NB_API_TOKEN (secret) not set now  environment $ZAGROS_NB_API_TOKEN (read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
       "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_C_SPIRE_DB_PASS (secret) not set now  environment $ZAGROS_C_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
     },
     {
       "name": "footer",
@@ -10117,7 +10199,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN ZAGROS_B_SPIRE_DB_PASS"
     },
     {
       "name": "probe-ran",
@@ -10138,6 +10220,11 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_SPIRE_DB_PASS"
     },
     {
       "name": "graph",
@@ -10318,6 +10405,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's SPIRE datastore password (ZAGROS_B_..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's own SPIRE server and agent (spire-d..."
     },
     {
       "name": "graph",
@@ -10732,6 +10829,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire] the site's SPIRE datastore password (ZAGROS_B_SPIRE_DB_PASS) resolves, before its SPIRE server is deployed ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/with-secrets' '<repo>/ops/scripts/require-secret.sh' GB-466 ZAGROS_B_SPIRE_DB_PASS 'the site'\\''s own SPIRE server keeps its registration entries and CA journal in a spire database on the site'\\''s Postgres, under this role password'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire] the site's own SPIRE server and agent (spire-deploy.yml), limited to the node, under its own trust domain <site_id>.<site_dns_zone> (ADR 1164): a site cut off from the others still issues its workloads' identities. Before the data router, which trusts the server's CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_b_hosts -l node-x -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'spire_db_password={{ lookup(\"env\", \"ZAGROS_B_SPIRE_DB_PASS\") }}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [data router] the site's own Zenoh router (zenoh-deploy.yml), limited to the node: the site's fabric runs on its own router, not the founder's; its slots render unassigned until the site has a portal (gate row I4) ==="
     },
     {
@@ -11118,6 +11235,12 @@
       "ok": true,
       "detail": "ZAGROS_NB_API_TOKEN (secret) not set now  environment $ZAGROS_NB_API_TOKEN (read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
       "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_SPIRE_DB_PASS (secret) not set now  environment $ZAGROS_B_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
     },
     {
       "name": "footer",
@@ -12278,7 +12401,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available GAMMA_NODE_PASS GAMMA_PG_PASS GAMMA_NB_ENCKEY GAMMA_BKP_KEY OWNER_EMAIL ALPHA_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available GAMMA_NODE_PASS GAMMA_PG_PASS GAMMA_NB_ENCKEY GAMMA_BKP_KEY OWNER_EMAIL ALPHA_NB_API_TOKEN GAMMA_SPIRE_DB_PASS"
     },
     {
       "name": "probe-ran",
@@ -12304,6 +12427,11 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ALPHA_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint GAMMA_SPIRE_DB_PASS"
     },
     {
       "name": "graph",
@@ -12454,6 +12582,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's SPIRE datastore password (GAMMA_SPI..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's own SPIRE server and agent (spire-d..."
     },
     {
       "name": "graph",
@@ -12808,6 +12946,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire] the site's SPIRE datastore password (GAMMA_SPIRE_DB_PASS) resolves, before its SPIRE server is deployed ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/with-secrets' '<repo>/ops/scripts/require-secret.sh' GB-466 GAMMA_SPIRE_DB_PASS 'the site'\\''s own SPIRE server keeps its registration entries and CA journal in a spire database on the site'\\''s Postgres, under this role password'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire] the site's own SPIRE server and agent (spire-deploy.yml), limited to the node, under its own trust domain gamma.zagros.example.org (ADR 1164): a site cut off from the others still issues its workloads' identities. Before the data router, which trusts the server's CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=gamma_hosts -l node-x -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"GAMMA_PG_PASS\") }}' -e 'spire_db_password={{ lookup(\"env\", \"GAMMA_SPIRE_DB_PASS\") }}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [data router] the site's own Zenoh router (zenoh-deploy.yml), limited to the node: the site's fabric runs on its own router, not the founder's; its slots render unassigned until the site has a portal (gate row I4) ==="
     },
     {
@@ -12934,16 +13092,6 @@
       "name": "not-run",
       "ok": true,
       "detail": "netbird-dashboard — declared, not yet built at this site: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there (gate row I1, I4)"
-    },
-    {
-      "name": "not-run",
-      "ok": true,
-      "detail": "spire — declared, not yet built at this site: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built (ADR 1164)"
-    },
-    {
-      "name": "not-run",
-      "ok": true,
-      "detail": "spire-agent — declared, not yet built at this site: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built, and its agents need that server (ADR 1164)"
     },
     {
       "name": "not-run",
@@ -13252,6 +13400,12 @@
       "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
     },
     {
+      "name": "input",
+      "ok": true,
+      "detail": "GAMMA_SPIRE_DB_PASS (secret) not set now  environment $GAMMA_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
       "name": "footer",
       "ok": true,
       "detail": "PLAN complete. Remove --dry-run to execute (needs --address). Phase 1 checks that the node answers over SSH at --address, and the run goes on to phase 15 with no operator step; a node that does not answer stops the run at phase 1 with GB-314: resume with --from 1. docs/tutorials/02-first-federated-node.md walks through it."
@@ -13266,7 +13420,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available DELTA_PG_PASS DELTA_NB_ENCKEY DELTA_BKP_KEY OWNER_EMAIL ALPHA_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available DELTA_PG_PASS DELTA_NB_ENCKEY DELTA_BKP_KEY OWNER_EMAIL ALPHA_NB_API_TOKEN DELTA_SPIRE_DB_PASS"
     },
     {
       "name": "probe-ran",
@@ -13287,6 +13441,11 @@
       "name": "probe-ran",
       "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py hint ALPHA_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint DELTA_SPIRE_DB_PASS"
     },
     {
       "name": "graph",
@@ -13442,6 +13601,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [certificates] stage the service leaves the manifest c..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's SPIRE datastore password (DELTA_SPI..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire] the site's own SPIRE server and agent (spire-d..."
     },
     {
       "name": "graph",
@@ -13816,6 +13985,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire] the site's SPIRE datastore password (DELTA_SPIRE_DB_PASS) resolves, before its SPIRE server is deployed ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/with-secrets' '<repo>/ops/scripts/require-secret.sh' GB-466 DELTA_SPIRE_DB_PASS 'the site'\\''s own SPIRE server keeps its registration entries and CA journal in a spire database on the site'\\''s Postgres, under this role password'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire] the site's own SPIRE server and agent (spire-deploy.yml), limited to the node, under its own trust domain <site_id>.<site_dns_zone> (ADR 1164): a site cut off from the others still issues its workloads' identities. Before the data router, which trusts the server's CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=delta_hosts -l node-x -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"DELTA_PG_PASS\") }}' -e 'spire_db_password={{ lookup(\"env\", \"DELTA_SPIRE_DB_PASS\") }}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [data router] the site's own Zenoh router (zenoh-deploy.yml), limited to the node: the site's fabric runs on its own router, not the founder's; its slots render unassigned until the site has a portal (gate row I4) ==="
     },
     {
@@ -13942,16 +14131,6 @@
       "name": "not-run",
       "ok": true,
       "detail": "netbird-dashboard — declared, not yet built at this site: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there (gate row I1, I4)"
-    },
-    {
-      "name": "not-run",
-      "ok": true,
-      "detail": "spire — declared, not yet built at this site: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built (ADR 1164)"
-    },
-    {
-      "name": "not-run",
-      "ok": true,
-      "detail": "spire-agent — declared, not yet built at this site: a site's own SPIRE server and trust domain (ADR 1164) is designed, not built, and its agents need that server (ADR 1164)"
     },
     {
       "name": "not-run",
@@ -14257,6 +14436,12 @@
       "ok": true,
       "detail": "ALPHA_NB_API_TOKEN (secret) not set now  environment $ALPHA_NB_API_TOKEN (read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
       "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "DELTA_SPIRE_DB_PASS (secret) not set now  environment $DELTA_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
     },
     {
       "name": "footer",

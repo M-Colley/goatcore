@@ -1,0 +1,12 @@
+code: GB-484
+tool: goatbuilder
+title: a joining site's SPIRE server host port is the NetBird management container's
+what: "join-node builds a joining site's own SPIRE server at its core node (ADR 1164), which also runs the NetBird management container. Both publish a host port: spire_server_host_port (the spire role's default is 8081) and mgmt_container_host_port (mgmt-host.yml's default is 8080). Each is read from the site's group_vars, else group_vars/all, else its default, and here they are the same port, so phase 13 would stop at docker's bind. join-node refuses when it makes the plan, before any phase changes the machine. A templated port is not judged."
+causes:
+  - "the site's group_vars set mgmt_container_host_port to 8081, as goatlite does, and leave spire_server_host_port at the spire role's default"
+fixes:
+  - "set spire_server_host_port in group_vars/<site>_hosts to a free port (goatlite uses 8083), then run join-node again"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "GB-484: "

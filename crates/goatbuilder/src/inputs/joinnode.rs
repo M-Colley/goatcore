@@ -358,6 +358,11 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             true,
             "phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group",
         ));
+        reads.push((
+            format!("{upper}_SPIRE_DB_PASS"),
+            true,
+            "phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py)",
+        ));
     }
     let reads: Vec<(String, bool, &str)> = reads.into_iter().skip(usize::from(phone)).collect();
     // Asked for these names only: the probe's answer is kept in the run record.

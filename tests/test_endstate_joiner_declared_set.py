@@ -7,11 +7,10 @@ bootstrap play (site-bootstrap.yml, role admit-audit). So the catalog declares
 both at every site that replicates (every_site), and a pin's `absent: true` or
 the site's own flag still decides.
 
-A site's own SPIRE server and trust domain is ADR 1164's decision, designed and
-not built. The fleet pin table renders SPIRE for every member, so a joining
-site is declared to run it; it does not yet, and join-node has no step for it.
-Its catalog gap names that decision, not a join-node gate row: "declared, not
-yet built at this site: <why> (ADR 1164)". A founder has no gap.
+Every site runs its own SPIRE server and agent under its own trust domain (ADR
+1164). The fleet pin table renders SPIRE for every member, and join-node builds
+both at a joining site's core node in phase 13 (spire-deploy.yml), so neither
+carries a gap, at a joining site or at a founder.
 
 JOIN_NODE_BUILDS is the set `join-node` builds at a joining site's core node
 (crates/goatbuilder/src/joinnode.rs, `BUILDERS`, `BOOTSTRAP_BUILDS` and
@@ -40,7 +39,7 @@ ACCEPTANCE = _load("run_acceptance", ROOT / "ops/validation/run-acceptance.py")
 
 JOIN_NODE_BUILDS = {
     "postgres-spock", "netbird-mgmt", "signal-server", "pgbackrest", "traefik", "admit-audit",
-    "ory", "kratos-selfservice-ui", "zenoh-router", "mesh-coredns",
+    "ory", "kratos-selfservice-ui", "zenoh-router", "mesh-coredns", "spire", "spire-agent",
 }
 # Declared at every site and not built at a joining site yet, each with what closes it.
 CATALOG_GAPS = {
@@ -48,8 +47,6 @@ CATALOG_GAPS = {
     "portal": "gate row I1, I4",
     "id-admin-console": "gate row I1, I4",
     "onboard-runner": "gate row I1, I4",
-    "spire": "ADR 1164",
-    "spire-agent": "ADR 1164",
 }
 
 
@@ -104,14 +101,12 @@ class AJoinersDeclaredSetIsWhatJoinNodeBuilds(unittest.TestCase):
         self.assertIs(s["zenoh-router"]["present"], False)
         self.assertIs(s["admit-audit"]["present"], False)
 
-    def test_spire_at_a_joiner_is_a_gap_naming_adr_1164(self):
-        cat = ENDSTATE.catalog(ROOT)["services"]
+    def test_spire_is_declared_at_every_site_with_no_gap(self):
         for members in (False, True):
             s = self.model(members=members)
             for n in ("spire", "spire-agent"):
                 self.assertIs(s[n]["present"], True, (n, members))
-                self.assertEqual(s[n]["gap"], {"row": "", "why": cat[n]["gap"]["why"], "decision": "ADR 1164"}, n)
-                self.assertIn("designed, not built", s[n]["gap"]["why"], n)
+                self.assertIsNone(s[n]["gap"], f"{n}: join-node builds a joining site's own SPIRE server")
         f = self.model(site_name="zagros")
         for n in ("spire", "spire-agent"):
             self.assertIs(f[n]["present"], True, n)

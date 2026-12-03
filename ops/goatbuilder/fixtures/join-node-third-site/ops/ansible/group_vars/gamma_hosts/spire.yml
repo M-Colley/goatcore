@@ -1,0 +1,9 @@
+# gamma's own SPIRE server (ADR 1164): its data router trusts the server's CA,
+# and spire-trust-sync keeps that router's trust file current as the CA rotates.
+goat_zenoh_extra_ca_paths:
+  - "/opt/spire/data/server/spire-ca.pem"
+spire_trust_sync_router_trust_file: "/etc/gamma-zenoh/tls/ca-root-cert.pem"
+spire_trust_sync_restart_containers:
+  - "gamma-zenoh-router"
+# management-a holds host port 8081.
+spire_server_host_port: "8083"
