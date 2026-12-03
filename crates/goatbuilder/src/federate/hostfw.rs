@@ -902,6 +902,75 @@ pub fn input(c: &HostContext, host: &str, profile: &str) -> Result<Value, String
     }))
 }
 
+/// GB-493: each host named as `peering_spire_server_host` (read, with
+/// `peering_spire_enabled`, at every host of the edge and core groups as their
+/// plays read it) whose own values put it at a joining site: `goatnet_founder`
+/// false, or `join_founder_site` set, whichever the other says. A partner
+/// federates with the founder's SPIRE server (ADR 1164). A value of the server
+/// host's that cannot be read is refused too. A host whose SPIRE values cannot
+/// be read names no server here; its host-firewall entry reports that.
+pub fn spire_server_at_joining_site(c: &HostContext, core_group: &str) -> Vec<String> {
+    let applied = c.our_work.join(format!(
+        "applied/ops/ansible/group_vars/{}",
+        c.our_edge_group
+    ));
+    let applied = applied.is_dir().then_some(applied);
+    let mut servers: Vec<(String, String)> = Vec::new();
+    for g in [c.our_edge_group, core_group] {
+        for (host, _) in super::plan::inventory_hosts(c.repo, g) {
+            let s = scope(c.repo, &host, applied.clone(), vec!["goat-peering-spire"]);
+            let on = s.get(
+                "peering_spire_enabled",
+                Some("goat-peering-spire"),
+                Y::Bool(false),
+            );
+            let server = s.get(
+                "peering_spire_server_host",
+                Some("goat-peering-spire"),
+                Y::String(String::new()),
+            );
+            let (Ok(on), Ok(server)) = (on, server) else {
+                continue;
+            };
+            let server = scalar(&server).unwrap_or_default().trim().to_string();
+            if truthy(&on) && !server.is_empty() && !servers.iter().any(|(x, _)| *x == server) {
+                servers.push((server, host));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (server, at) in servers {
+        let s = scope(c.repo, &server, None, vec![]);
+        let read = |key: &str| match s.raw(key) {
+            None | Some(Y::Null) => Ok(None),
+            Some(v) => s.eval(&v, key, 0, None).map(Some),
+        };
+        let named = format!("{server}, named as peering_spire_server_host at {at},");
+        match (read("goatnet_founder"), read("join_founder_site")) {
+            (Err(e), _) | (_, Err(e)) => out.push(format!(
+                "{named} has a goatnet_founder or join_founder_site that cannot be read ({e}); \
+                 a partner federates with the founder's SPIRE server, so its site must be plain"
+            )),
+            (Ok(founder), Ok(join)) => {
+                let join = join.and_then(|v| scalar(&v)).unwrap_or_default();
+                if founder.as_ref().is_some_and(|v| !truthy(v)) {
+                    out.push(format!(
+                        "{named} is at a joining site: its goatnet_founder is false. \
+                         A partner federates with the founder's SPIRE server: name a host of the founder's site"
+                    ));
+                } else if !join.trim().is_empty() {
+                    out.push(format!(
+                        "{named} is at a joining site: its join_founder_site is {:?}. \
+                         A partner federates with the founder's SPIRE server: name a host of the founder's site",
+                        join.trim()
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// What the renderer said.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Render {
@@ -1140,6 +1209,59 @@ mod tests {
     /// the plays' own expressions on the same fixture and checks the renderer
     /// gives the same hash for its input as for this one: together, the plan's
     /// hash equals the deploy's for this declaration.
+    /// GB-493: the host named as peering_spire_server_host is refused when its
+    /// own values put it at a joining site, read with Ansible's precedence.
+    #[test]
+    fn a_spire_server_host_at_a_joining_site_is_refused() {
+        let f = fixture();
+        let c = ctx(&f);
+        assert!(spire_server_at_joining_site(&c, "velmara_core").is_empty());
+        let hv = f.repo.path().join("ops/ansible/host_vars/core-a.yml");
+        let gv = f
+            .repo
+            .path()
+            .join("ops/ansible/inventory/group_vars/velmara_core.yml");
+        for (path, text, setting) in [
+            (&hv, "goatnet_founder: false\n", "goatnet_founder"),
+            (&hv, "goatnet_founder: \"no\"\n", "goatnet_founder"),
+            (
+                &hv,
+                "goatnet_founder: true\njoin_founder_site: zagros\n",
+                "join_founder_site",
+            ),
+            (&gv, "join_founder_site: zagros\n", "join_founder_site"),
+        ] {
+            write(path.to_path_buf(), text);
+            let got = spire_server_at_joining_site(&c, "velmara_core");
+            assert_eq!(got.len(), 1, "{text}: {got:?}");
+            assert!(
+                got[0].contains("core-a") && got[0].contains(setting),
+                "{text}: {got:?}"
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+        for text in [
+            "goatnet_founder: true\n",
+            "goatnet_founder: yes\njoin_founder_site: \"\"\n",
+            "join_founder_site:\n",
+        ] {
+            write(hv.clone(), text);
+            assert!(
+                spire_server_at_joining_site(&c, "velmara_core").is_empty(),
+                "{text}"
+            );
+        }
+        // SPIRE off at the peering: no server host is used, so none is judged.
+        write(hv.clone(), "goatnet_founder: false\n");
+        write(
+            f.repo
+                .path()
+                .join("ops/ansible/group_vars/velmara_core/spire.yml"),
+            "peering_spire_enabled: false\npeering_spire_server_host: core-a\n",
+        );
+        assert!(spire_server_at_joining_site(&c, "velmara_core").is_empty());
+    }
+
     #[test]
     fn the_plan_builds_the_recorded_input() {
         for v in VARIANTS {

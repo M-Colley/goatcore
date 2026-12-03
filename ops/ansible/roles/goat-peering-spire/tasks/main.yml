@@ -78,6 +78,9 @@
       {{ peering_spire_bundle_port }}: the tunnel firewall drops every port it was not
       told about, and a dropped bundle endpoint reads as a partner who never rotated.
 
+- name: peering-spire | our SPIRE server host is at the founder's site
+  ansible.builtin.import_tasks: server-host-site.yml
+
 - name: peering-spire | the forwards are named for the partner
   ansible.builtin.assert:
     that:
