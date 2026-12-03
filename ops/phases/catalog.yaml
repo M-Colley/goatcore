@@ -1142,6 +1142,56 @@ phases:
   failed_because: the pull failed
   then: each image is named with its reason; fix it, then resume
 - verb: standup
+  phase: relay-renewal-proof
+  id: relay-renewal-proof
+  kind: A ∥
+  title: the relay's renewal proof, in the background from phase 7 to phase 13
+  what: >-
+    On an internet site, runs certbot renew --dry-run on the relay (a full ACME round trip against the staging
+    endpoint) in the background, from the end of phase 7's relay tier;
+    it is joined before phase 13.
+    Phase 7's relay tier then leaves the proof to it (relay_renewal_proof_later=true).
+    When the run does not reach phase 13, the relay tier runs the proof itself, as before.
+    A resume from phase 8 to 12 runs the proof again from its first step.
+    The proof runs in its own process group; a run that stops before the join kills it.
+  why: The round trip takes minutes; running it while phases 8 to 12 run takes it off the run's critical path.
+  changes: Nothing on the relay; certbot's dry run writes and removes its own DNS challenge record.
+  verify: the join before phase 13 prints the tail of its log, ending in certbot's congratulations line
+  runs: ops/ansible/relay-renewal-proof.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 7 --to 13 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  read: docs/operations/goatnet-standup.md#the-run
+  failed_because: the relay's certificate could not be renewed unattended
+  then: >-
+    the log names the step certbot failed at;
+    fix it (the DNS-01 token,
+    the challenge record),
+    then resume from phase 7
+- verb: standup
+  phase: join-the-relay-renewal-proof-before-phase-13
+  id: join-the-relay-renewal-proof-before-phase-13
+  kind: A ∥
+  title: join the relay's renewal proof before phase 13
+  what: >-
+    Waits for the background renewal proof,
+    prints the tail of its log,
+    and stops the run there if the proof failed (GB-500).
+  why: >-
+    Acceptance grades a site whose relay can renew its certificate;
+    a relay that cannot renew takes the mesh's relay fallback down within 90 days.
+  changes: Nothing; it waits.
+  verify: the log is <state>/standup-<site>-relay-renewal.log, and the run goes on to phase 13
+  runs: 'nothing new: it waits for ops/ansible/relay-renewal-proof.yml'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 7 --to 13 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  read: docs/operations/goatnet-standup.md#the-run
+  failed_because: the renewal proof failed
+  then: fix the cause its log names, then resume from phase 7
+- verb: standup
   phase: observability-leg-host
   id: observability-leg-host
   kind: A ∥

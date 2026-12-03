@@ -6788,3 +6788,15 @@ entries:
       - "installs no such kid"
       - "GB-471: .* declares sensors whose kid has no release pin"
     exit: 2
+
+  - code: GB-500
+    tool: goatbuilder
+    title: the relay's unattended renewal could not be proven
+    what: "On an internet site, goatbuilder standup proves the relay's TLS certificate renews unattended (certbot renew --dry-run, a full ACME round trip against the staging endpoint) beside phases 8 to 12, and joins that proof before acceptance. The proof exited non-zero. The row prints its exit code and its log. The phases before acceptance have run; acceptance and the later phases did not."
+    causes:
+      - "the DNS-01 token cannot write or remove the challenge record (its scope, or a token that has expired)"
+      - "the challenge record did not propagate before the certificate authority checked it"
+    fixes:
+      - "fix the cause the log names, then resume from phase 7, which runs the relay tier and the proof again"
+    read: docs/operations/goatnet-standup.md
+    exit: 1

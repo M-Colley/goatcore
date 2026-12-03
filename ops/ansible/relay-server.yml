@@ -16,6 +16,9 @@
 #   - rathole_secret_name  — Secrets Manager key for credentials
 #
 # Optional extra-vars:
+#   - relay_renewal_proof_later — leave the unattended-renewal proof
+#                             (certbot renew --dry-run) to relay-renewal-proof.yml,
+#                             which a stand-up runs beside its later phases.
 #   - shared_turn_secret    — all Coturn instances use the same secret.
 #                             If not set, reads from existing config or generates new.
 #   - nb_relay_auth_secret  — enables Netbird relay container (TCP 33073).
@@ -306,7 +309,12 @@
           # play stops BEFORE the tasks that start the relay container — which
           # is worse than no check, because it half-deploys: certificates issued,
           # relay never started, nothing listening on 33073.
-          when: relay_cert_dns01 | default(false) | bool
+          # relay_renewal_proof_later: a stand-up that reaches acceptance runs
+          # this same proof as relay-renewal-proof.yml beside phases 8 to 12
+          # and joins it before acceptance, so it still holds the run.
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - not (relay_renewal_proof_later | default(false) | bool)
 
         # ---- HTTP-01 standalone — legacy path (port 80 open) ----
         - name: Stop relay container before certbot HTTP-01 (frees port 80)

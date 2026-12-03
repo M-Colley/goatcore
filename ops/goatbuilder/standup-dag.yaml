@@ -309,6 +309,13 @@ steps:
     joins_before: 13
     needs: []
     why: "scrapes the site; joined before phase 13, whose acceptance reads it"
+  - id: relay-renewal-proof
+    phase: 7
+    label: "the relay's unattended TLS renewal proven (certbot --dry-run)"
+    leg: renewal
+    joins_before: 13
+    needs: []
+    why: "a full ACME round trip on the relay, which nothing before acceptance reads; joined before phase 13, which grades a site whose relay can renew"
   - id: acl
     phase: 12
     label: "declared NetBird ACL"

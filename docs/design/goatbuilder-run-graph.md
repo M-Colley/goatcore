@@ -35,8 +35,8 @@ file, as they read it today.
 | `id` | unique, lower case with hyphens: `relay-tier`, `public-tls`, `acl` |
 | `phase` | the phase the step belongs to: 1 to 14 for `standup`, 1 to 15 for `join-node` |
 | `label` | matched against the start of the plan step's label after its `[...] ` tags (`[internet] `, `[joiner] `, `[obs] `, `[signal federation] ` and the like). A label that starts with `*` is found anywhere in the step's label, for a step whose label starts with a site's name |
-| `leg` | optional: the side leg the step runs in (`obs-host`, `obs-stack`, `pull`, `relay`). A leg is a chain of nodes that may run beside the phases, from its `phase` |
-| `joins_before` | a leg's: the phase that waits for it (the image pull joins before 5, the observability host before 12, its stack before 13) |
+| `leg` | optional: the side leg the step runs in (`obs-host`, `obs-stack`, `pull`, `relay`, `renewal`). A leg is a chain of nodes that may run beside the phases, from its `phase` |
+| `joins_before` | a leg's: the phase that waits for it (the image pull joins before 5, the observability host before 12, its stack and the relay's renewal proof before 13) |
 | `needs` | the ids it waits for. A need on a step the site does not run counts as met, as it does now |
 | `writes` | the shared things it changes, as tokens. Absent means the step may overlap nothing (see below) |
 | `serial` | optional: a reason. The step overlaps nothing in either mode, and the detailed view prints the reason |

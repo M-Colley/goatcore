@@ -23,7 +23,7 @@ except ImportError:
 DAG = Path(__file__).resolve().parent / "standup-dag.yaml"
 
 
-LEGS = {"pull", "obs-host", "obs-stack", "relay"}
+LEGS = {"pull", "obs-host", "obs-stack", "relay", "renewal"}
 WRITES = ("apt:", "compose:", "db:", "netbird:", "file:")
 
 

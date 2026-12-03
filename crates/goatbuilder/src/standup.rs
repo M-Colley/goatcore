@@ -105,6 +105,11 @@ enum Event {
     /// Its banners are `phase` rows, so the table prints them as section titles.
     PullStart { label: String, cmd: String, log: String },
     PullJoin { at: u32 },
+    /// The relay's unattended-renewal proof (relay-renewal-proof.yml, a full
+    /// ACME round trip) on an internet site, started right after phase 7's
+    /// relay tier and joined before phase 13. `phase` rows, as the image pull.
+    RenewalStart { label: String, cmd: String, log: String },
+    RenewalJoin { at: u32 },
     Skip { n: u32, kind: &'static str, label: String, lines: Vec<String> },
 }
 
@@ -708,7 +713,21 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     }
     if internet {
         ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} traefik-acme.yml -e target={g} -e 'cf_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'")));
-        ev.push(p(7, "A", "[internet] relay tier (coturn + rathole + TLS renewal)".into(), format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-server.yml -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'relay_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'cloudflare_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'")));
+        // The relay's renewal proof (a full ACME round trip, minutes) runs
+        // beside phases 8 to 12 when the run reaches acceptance, which joins
+        // it; a run that stops earlier keeps it inside the relay tier. A
+        // resume from 8 to 12 proves it again from its first step: a run that
+        // stopped in those phases took its proof with it.
+        let renewal = o.from <= 12 && o.to >= 13;
+        let later = if renewal && in_range(7, o) { " -e relay_renewal_proof_later=true" } else { "" };
+        ev.push(p(7, "A", "[internet] relay tier (coturn + rathole + TLS renewal)".into(), format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-server.yml -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'relay_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'cloudflare_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'{later}")));
+        if renewal {
+            ev.push(Event::RenewalStart {
+                label: "the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13)".into(),
+                cmd: format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}'"),
+                log: format!("{}/standup-{site}-relay-renewal.log", s.state_dir),
+            });
+        }
         if s.joiner {
             // The founder's relay inventory first: the wiring passes it to
             // ansible, and a fresh checkout does not hold that generated file.
@@ -861,6 +880,9 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     if s.obs && o.to >= 13 {
         ev.push(Event::LegJoin { leg: "stack", at: 13 });
     }
+    if ev.iter().any(|e| matches!(e, Event::RenewalStart { .. })) {
+        ev.push(Event::RenewalJoin { at: 13 });
+    }
     // The site's declared end state (ADR 1206) goes with the values: a row whose
     // `requires` names only services the site declares absent reads N/A, so a
     // one-box goatnet is graded against what it declares, not against the fleet.
@@ -960,7 +982,7 @@ pub(crate) fn plan_commands(repo: &Path, s: &Site, o: &Options) -> Vec<String> {
         .into_iter()
         .filter_map(|e| match e {
             Event::Phase(p) if p.kind != "MANUAL" && in_range(p.n, o) => Some(p.cmd),
-            Event::LegStart { cmd, .. } | Event::PullStart { cmd, .. } => Some(cmd),
+            Event::LegStart { cmd, .. } | Event::PullStart { cmd, .. } | Event::RenewalStart { cmd, .. } => Some(cmd),
             _ => None,
         })
         .collect()
@@ -1207,10 +1229,10 @@ pub(crate) fn fetched_images(log: &str) -> Vec<String> {
 /// nothing runs beside the step that follows (docs/design/goatbuilder-run-graph.md).
 fn sequential(events: Vec<Event>) -> Vec<Event> {
     let mut out: Vec<Event> = Vec::new();
-    let mut joins: Vec<Event> = events.iter().filter(|e| matches!(e, Event::LegJoin { .. } | Event::PullJoin { .. })).cloned().collect();
+    let mut joins: Vec<Event> = events.iter().filter(|e| matches!(e, Event::LegJoin { .. } | Event::PullJoin { .. } | Event::RenewalJoin { .. })).cloned().collect();
     for e in events {
         match &e {
-            Event::LegJoin { .. } | Event::PullJoin { .. } => continue,
+            Event::LegJoin { .. } | Event::PullJoin { .. } | Event::RenewalJoin { .. } => continue,
             Event::LegStart { leg, .. } => {
                 let leg = *leg;
                 out.push(e);
@@ -1221,6 +1243,12 @@ fn sequential(events: Vec<Event>) -> Vec<Event> {
             Event::PullStart { .. } => {
                 out.push(e);
                 if let Some(i) = joins.iter().position(|j| matches!(j, Event::PullJoin { .. })) {
+                    out.push(joins.remove(i));
+                }
+            }
+            Event::RenewalStart { .. } => {
+                out.push(e);
+                if let Some(i) = joins.iter().position(|j| matches!(j, Event::RenewalJoin { .. })) {
                     out.push(joins.remove(i));
                 }
             }
@@ -1277,6 +1305,7 @@ fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], o: &Optio
         events.iter().find_map(|e| match e {
             Event::LegJoin { leg, at } if leg_name(leg) == want => Some(*at),
             Event::PullJoin { at } if want == "pull" => Some(*at),
+            Event::RenewalJoin { at } if want == "renewal" => Some(*at),
             _ => None,
         })
     };
@@ -1294,6 +1323,8 @@ fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], o: &Optio
             Event::PullStart { label, .. } => items.push(Item::Leg("pull".into(), label)),
             Event::LegJoin { leg, at } => items.push(Item::Join(leg_name(leg), *at)),
             Event::PullJoin { at } => items.push(Item::Join("pull".into(), *at)),
+            Event::RenewalStart { label, .. } => items.push(Item::Leg("renewal".into(), label)),
+            Event::RenewalJoin { at } => items.push(Item::Join("renewal".into(), *at)),
             _ => {}
         }
     }
@@ -1517,6 +1548,54 @@ fn envrc_export(repo: &Path, name: &str) -> Option<String> {
 /// standup's phase catalog, the one the runner recorded it under: a phase
 /// number, `image-pull` or `observability-leg-<leg>`. None when the catalog has
 /// no such step.
+/// A background step (the relay's renewal proof) in its own process group,
+/// with a watcher in that group. Dropped before its join (the run stopped in
+/// phases 8 to 12, or at the person's step), it kills the whole group; and the
+/// watcher kills the group once `owner` (goatbuilder) is gone, by a signal or a
+/// closed terminal, which no destructor sees. Nothing the step started
+/// outlives the run on this machine.
+struct Background {
+    child: Option<std::process::Child>,
+    watcher: Option<std::process::Child>,
+}
+
+impl Background {
+    fn spawn(mut c: crate::runner::Cmd, owner: u32) -> std::io::Result<Background> {
+        c.process_group(0);
+        let child = c.spawn()?;
+        let pgid = child.id() as i32;
+        let watcher = crate::runner::Cmd::new("bash")
+            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 2; done; kill -s TERM 0", "background-watch", &owner.to_string()])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .process_group(pgid)
+            .spawn()
+            .ok();
+        Ok(Background { child: Some(child), watcher })
+    }
+
+    /// The step, for its join; the watcher is stopped, the group left alone.
+    fn take(&mut self) -> Option<std::process::Child> {
+        if let Some(mut w) = self.watcher.take() {
+            let _ = w.kill();
+            let _ = w.wait();
+        }
+        self.child.take()
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let group = format!("-{}", c.id());
+            let _ = crate::runner::Cmd::new("sh").args(["-c", "kill -s TERM -- \"$1\" 2>/dev/null", "kill", &group]).stdin(Stdio::null()).status();
+            let _ = c.wait();
+        }
+        if let Some(mut w) = self.watcher.take() {
+            let _ = w.wait();
+        }
+    }
+}
+
 fn interpreted(key: &str, log: Option<&str>) -> Option<Check> {
     crate::explain_phase::interpreted("standup", key, log)
 }
@@ -1882,6 +1961,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
 
     let mut legs: BTreeMap<&'static str, (std::process::Child, String)> = BTreeMap::new();
     let mut pulling: Option<(std::process::Child, String)> = None;
+    let mut renewing: Option<(Background, String)> = None;
     let mut timings: Vec<(u32, String, u64)> = Vec::new();
     let dag = load_dag(repo);
     let mut queue: Vec<Queued> = Vec::new();
@@ -1991,6 +2071,46 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
                     let prof = if s.profile != "lan" { format!(" --profile {}", s.profile) } else { String::new() };
                     checks.push(Check { name: "failed".into(), ok: false, detail: format!("!! Image pull FAILED — exit {rc} (GB-333; full log: {log}). Phase {at} and every later phase run these images, so the run stops here; the log names each image that could not be pulled."), fix: Some(format!("a private package needs GHCR_READ_TOKEN on the laptop (phase 2 logs the box in with it); a pin naming an image the registry no longer has needs a new pin in ops/pins/. Then resume: {resume} --from {at}{prof}")) });
                     checks.extend(interpreted("image-pull", Some(&log)));
+                    exit = EXIT_REFUSED;
+                    break 'run;
+                }
+            }
+            Event::RenewalStart { label, cmd, log } => {
+                checks.push(row("phase", format!("=== Relay renewal proof [A ∥] {label} ===")));
+                checks.push(row("cmd", cmd.clone()));
+                checks.push(row("note", format!("(log: {log})")));
+                if o.dry_run {
+                    continue;
+                }
+                if let Some(d) = Path::new(log).parent() {
+                    std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", d.display())))?;
+                }
+                let f = std::fs::File::create(log).map_err(|e| goat_errors::coded("GB-254", format!("{log}: {e}")))?;
+                crate::runner::phase("relay-renewal-proof", label, "");
+                let mut c = site_phase_command(repo, &s, cmd, &rs);
+                c.current_dir(repo).stdin(Stdio::null()).stdout(Stdio::from(f.try_clone().map_err(|e| goat_errors::coded("GB-254", format!("{log}: {e}")))?)).stderr(Stdio::from(f)).logged_at(log);
+                let bg = Background::spawn(c, std::process::id()).map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?;
+                renewing = Some((bg, log.clone()));
+            }
+            Event::RenewalJoin { at } => {
+                if o.dry_run {
+                    checks.push(row("phase", format!("=== join the relay renewal proof before phase {at} ===")));
+                    continue;
+                }
+                let Some((mut bg, log)) = renewing.take() else { continue };
+                let Some(mut child) = bg.take() else { continue };
+                checks.push(row("phase", format!("=== join the relay renewal proof before phase {at} (waiting) ===")));
+                let status = child.wait().map_err(|e| goat_errors::coded("GB-322", format!("could not wait for bash: {e}")))?;
+                crate::runner::background_done(&log, status.code());
+                let tail: Vec<String> = std::fs::read_to_string(&log).unwrap_or_default().lines().rev().take(25).map(String::from).collect::<Vec<_>>().into_iter().rev().collect();
+                for l in tail {
+                    checks.push(row("log", format!("| {l}")));
+                }
+                if !status.success() {
+                    let rc = status.code().unwrap_or(1);
+                    let prof = if s.profile != "lan" { format!(" --profile {}", s.profile) } else { String::new() };
+                    checks.push(Check { name: "failed".into(), ok: false, detail: format!("!! Relay renewal proof FAILED — exit {rc} (GB-500; full log: {log}). The relay's certificate cannot be renewed unattended; phases up to {at} have run, and the run stops before acceptance."), fix: Some(format!("fix the cause the log names (the DNS-01 token's scope or the challenge record are the usual ones), then: {resume} --from 7{prof}")) });
+                    checks.extend(interpreted("relay-renewal-proof", Some(&log)));
                     exit = EXIT_REFUSED;
                     break 'run;
                 }
@@ -2653,7 +2773,7 @@ mod tests {
         assert_eq!(c.get_program(), "/r/ops/scripts/standup-phase-run");
         assert_eq!(c.get_args().collect::<Vec<_>>(), vec!["true"]);
         let sh = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/goat-standup.sh")).unwrap();
-        assert_eq!(sh.matches("ops/scripts/standup-phase-run\"").count(), 5, "the serial step (twice), the waves, the legs and the image pull");
+        assert_eq!(sh.matches("ops/scripts/standup-phase-run\"").count(), 6, "the serial step (twice), the waves, the legs, the image pull and the relay renewal proof");
     }
 
     fn repo_root() -> std::path::PathBuf {
@@ -3572,6 +3692,151 @@ mod tests {
         }
     }
 
+    /// The relay's unattended-renewal proof (`certbot renew --dry-run`, a full
+    /// ACME round trip) runs beside phases 8 to 12 on an internet site: phase
+    /// 7's relay tier is told to leave it, it starts right after that step
+    /// (relay-renewal-proof.yml, the same inventory), and it is joined before
+    /// phase 13, so its result still holds the run before acceptance. A run
+    /// that does not reach phase 13 keeps the proof inside the relay tier.
+    /// The script runs the same rows.
+    #[test]
+    fn the_relay_renewal_proof_runs_beside_phases_8_to_12_and_joins_before_13() {
+        let o = Options { ack: "", env: "e", site: "zagros", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel: true, graph: GraphView::Main, bundle: None, check: false };
+        let mut s = test_site(false);
+        s.profile = "internet".into();
+        let tag = |e: &Event| -> String {
+            let d = format!("{e:?}");
+            match e {
+                Event::Phase(p) if p.label.starts_with("[internet] relay tier") => "relay".into(),
+                Event::Phase(p) => format!("{}", p.n),
+                _ if d.contains("relay-renewal-proof.yml") => "renewal".into(),
+                _ if d.starts_with("RenewalJoin") => "join".into(),
+                _ => "other".into(),
+            }
+        };
+        let ev = plan(&repo_root(), &s, &o, "RESUME");
+        let seq: Vec<String> = ev.iter().map(tag).collect();
+        let relay = seq.iter().position(|x| x == "relay").unwrap_or_else(|| panic!("{seq:?}"));
+        let start = seq.iter().position(|x| x == "renewal").unwrap_or_else(|| panic!("no renewal proof beside the phases: {seq:?}"));
+        let join = seq.iter().position(|x| x == "join").unwrap_or_else(|| panic!("the renewal proof is never joined: {seq:?}"));
+        assert_eq!(start, relay + 1, "{seq:?}");
+        assert_eq!(seq[join + 1..].iter().find(|x| x.parse::<u32>().is_ok()).map(String::as_str), Some("13"), "joined before phase 13: {seq:?}");
+        assert!(seq[start + 1..join].iter().all(|x| x.parse::<u32>().is_ok_and(|n| (7..=12).contains(&n)) || x == "other"), "{seq:?}");
+        let relay_cmd = match &ev[relay] { Event::Phase(p) => p.cmd.clone(), _ => unreachable!() };
+        assert!(relay_cmd.contains("relay-server.yml") && relay_cmd.contains("-e relay_renewal_proof_later=true"), "{relay_cmd}");
+        let proof = format!("{:?}", ev[start]);
+        assert!(proof.contains("-i inventory/hosts-zagros.ini relay-renewal-proof.yml"), "{proof}");
+        assert!(proof.contains("/s/standup-zagros-relay-renewal.log"), "{proof}");
+
+        // A run that stops before acceptance proves renewal inside the relay tier, as before.
+        let short = plan(&repo_root(), &s, &Options { to: 12, ..o }, "RESUME");
+        assert!(!short.iter().any(|e| { let t = tag(e); t == "renewal" || t == "join" }), "--to 12");
+        let relay_short = short.iter().find_map(|e| match e { Event::Phase(p) if p.label.starts_with("[internet] relay tier") => Some(p.cmd.clone()), _ => None }).unwrap();
+        assert!(!relay_short.contains("relay_renewal_proof_later"), "{relay_short}");
+        // A resume past phase 7 that reaches acceptance proves renewal again, from
+        // its first step: a run stopped in phases 8 to 12 took its proof with it.
+        for from in [8, 9, 12] {
+            let seq: Vec<String> = plan(&repo_root(), &s, &Options { from, ..o }, "RESUME").iter().map(tag).collect();
+            assert!(seq.contains(&"renewal".to_string()) && seq.contains(&"join".to_string()), "--from {from}: {seq:?}");
+        }
+        let at13: Vec<String> = plan(&repo_root(), &s, &Options { from: 13, ..o }, "RESUME").iter().map(tag).collect();
+        assert!(!at13.iter().any(|x| x == "renewal" || x == "join"), "--from 13 runs acceptance alone: {at13:?}");
+        // A LAN site has no relay tier and no proof.
+        let lan = plan(&repo_root(), &test_site(false), &o, "RESUME");
+        assert!(!lan.iter().any(|e| tag(e) == "renewal"));
+
+        // The plays: the relay tier skips the dry-run when told to; the proof play runs it.
+        let relay_play = std::fs::read_to_string(repo_root().join("ops/ansible/relay-server.yml")).unwrap();
+        let task = relay_play.split("- name: Prove unattended renewal actually works (certbot --dry-run)").nth(1).unwrap().split("- name:").next().unwrap();
+        assert!(task.contains("not (relay_renewal_proof_later | default(false) | bool)"), "{task}");
+        let proof_play = std::fs::read_to_string(repo_root().join("ops/ansible/relay-renewal-proof.yml")).unwrap();
+        assert!(proof_play.contains("hosts: relay_servers") && proof_play.contains("certbot renew --dry-run --non-interactive"), "{proof_play}"); // oss-allow: shared relay inventory group name, as main relay-server.yml:31
+
+        // The script avenue: the same start after the relay tier and the same join.
+        let sh = std::fs::read_to_string(repo_root().join("ops/scripts/goat-standup.sh")).unwrap();
+        assert!(sh.contains("relay-renewal-proof.yml") && sh.contains("relay_renewal_proof_later=true") && sh.contains("renewal_join 13"), "the script runs the same rows");
+    }
+
+    fn alive(pid: &str) -> bool {
+        crate::runner::Cmd::new("kill").args(["-0", pid]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|st| st.success()).unwrap_or(false)
+    }
+
+    /// Waits up to `secs` for `pid` to be gone.
+    fn gone_within(pid: &str, secs: u64) -> bool {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        while std::time::Instant::now() < until {
+            if !alive(pid) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        !alive(pid)
+    }
+
+    fn pid_in(f: &Path) -> String {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let v = std::fs::read_to_string(f).unwrap_or_default().trim().to_string();
+            if !v.is_empty() || std::time::Instant::now() > until {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// A run that stops before the renewal proof's join (a failed phase in 8
+    /// to 12, the person's step) takes the whole proof with it: everything the
+    /// proof started is in its own process group, and leaving the run kills
+    /// that group. The script, by its own functions.
+    #[test]
+    fn the_script_kills_the_renewal_proof_when_it_exits_before_the_join() {
+        let sh = std::fs::read_to_string(repo_root().join("ops/scripts/goat-standup.sh")).unwrap();
+        let start = sh.find("RENEWAL_LOG=").expect("the script's renewal block");
+        let end = start + sh[start..].find("run_obs_leg_fg() {").unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::create_dir_all(d.join("ops/scripts")).unwrap();
+        let runner = d.join("ops/scripts/standup-phase-run");
+        std::fs::write(&runner, "#!/usr/bin/env bash\nexec bash -c \"$1\"\n").unwrap();
+        crate::runner::Cmd::new("chmod").args(["755", &runner.display().to_string()]).status().unwrap();
+        let pidf = d.join("grandchild.pid");
+        let harness = format!("set -euo pipefail\nREPO='{r}'; STATE_DIR='{r}'; SITE=zagros; FROM=8; TO=14; PLAN=0; PARALLEL=1; PROFILE=internet\n{fns}\nrenewal_start proof \"sleep 300 & echo \\$! > '{p}'; wait\"\nwhile [ ! -s '{p}' ]; do sleep 0.1; done\nexit 4\n",
+            r = d.display(), fns = &sh[start..end], p = pidf.display());
+        let st = crate::runner::Cmd::new("bash").args(["-c", &harness]).stdin(Stdio::null()).status().unwrap();
+        assert_eq!(st.code(), Some(4), "the run's own exit code is kept");
+        let pid = pid_in(&pidf);
+        assert!(!pid.is_empty());
+        assert!(gone_within(&pid, 5), "the proof's sleep {pid} outlived the script");
+    }
+
+    /// The binary: a background step dropped before its join kills its group;
+    /// and its watcher kills the group when goatbuilder itself is gone (a
+    /// signal, a closed terminal), which no destructor sees.
+    #[test]
+    fn the_binary_kills_the_renewal_proof_when_the_run_stops_before_the_join() {
+        let t = tempfile::tempdir().unwrap();
+        let pidf = t.path().join("a.pid");
+        let mut c = crate::runner::Cmd::new("bash");
+        c.args(["-c", &format!("sleep 300 & echo $! > '{}'; wait", pidf.display())]).stdin(Stdio::null());
+        let bg = Background::spawn(c, std::process::id()).unwrap();
+        let pid = pid_in(&pidf);
+        assert!(alive(&pid));
+        drop(bg);
+        assert!(gone_within(&pid, 5), "the step's sleep {pid} outlived its guard");
+
+        // The watcher: the "run" here is a short sleep; once it is gone, so is the group.
+        let mut run = crate::runner::Cmd::new("sleep").arg("1").spawn().unwrap();
+        let pidf = t.path().join("b.pid");
+        let mut c = crate::runner::Cmd::new("bash");
+        c.args(["-c", &format!("sleep 300 & echo $! > '{}'; wait", pidf.display())]).stdin(Stdio::null());
+        let mut bg = Background::spawn(c, run.id()).unwrap();
+        let pid = pid_in(&pidf);
+        assert!(alive(&pid));
+        run.wait().unwrap();
+        assert!(gone_within(&pid, 8), "the step's sleep {pid} outlived the run");
+        let _ = bg.take().map(|mut ch| ch.wait());
+    }
+
     /// Phase 12's ACL is one ansible-playbook run: the groups play, then the
     /// cutover in enforce mode (which creates the declared policies before it
     /// applies the Default-policy action). A joiner applies none.
@@ -3952,6 +4217,8 @@ mod tests {
             Event::LegJoin { leg, at } => format!("join-observability-leg-{leg}-before-phase-{at}"),
             Event::PullStart { .. } => "image-pull".to_string(),
             Event::PullJoin { at } => format!("join-the-image-pull-before-phase-{at}"),
+            Event::RenewalStart { .. } => "relay-renewal-proof".to_string(),
+            Event::RenewalJoin { at } => format!("join-the-relay-renewal-proof-before-phase-{at}"),
         })
     }
 
@@ -4065,10 +4332,10 @@ mod tests {
                     Event::Skip { kind, .. } => {
                         slot.0.insert(kind.to_string());
                     }
-                    Event::LegStart { cmd, .. } | Event::PullStart { cmd, .. } => {
+                    Event::LegStart { cmd, .. } | Event::PullStart { cmd, .. } | Event::RenewalStart { cmd, .. } => {
                         slot.1.push(cmd.clone())
                     }
-                    Event::LegJoin { .. } | Event::PullJoin { .. } => {}
+                    Event::LegJoin { .. } | Event::PullJoin { .. } | Event::RenewalJoin { .. } => {}
                 }
             }
         }

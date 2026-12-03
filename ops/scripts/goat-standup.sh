@@ -774,6 +774,59 @@ RECOVER
     exit "$rc"
   fi
 }
+
+# The relay's unattended-renewal proof (ops/ansible/relay-renewal-proof.yml:
+# certbot renew --dry-run, a full ACME round trip) on an internet site. When the
+# run reaches acceptance, phase 7's relay tier leaves it
+# (relay_renewal_proof_later=true), it starts right after that step, and it is
+# joined before phase 13, so its result still stops the run before acceptance.
+# A resume from 8 to 12 proves it again from its first step. The proof runs in
+# its own process group, and leaving the run before the join (a failed phase, the
+# person's step, Ctrl-C, a closed terminal) kills that group.
+RENEWAL_LOG="$STATE_DIR/standup-$SITE-relay-renewal.log"; RENEWAL_PID=""
+RENEWAL_ON=0; RENEWAL_LATER=""
+if [ "$FROM" -le 12 ] && [ "$TO" -ge 13 ]; then RENEWAL_ON=1; fi
+if [ "$FROM" -le 7 ] && [ "$TO" -ge 13 ]; then RENEWAL_LATER=" -e relay_renewal_proof_later=true"; fi
+renewal_kill() {
+  case "$RENEWAL_PID" in ''|planned) ;; *) kill -s TERM -- "-$RENEWAL_PID" 2>/dev/null || true ;; esac
+  RENEWAL_PID=""
+}
+renewal_start() {  # renewal_start <label> <command...>  — background, logged
+  local label="$1"; shift
+  [ "$RENEWAL_ON" = 1 ] || return 0
+  printf '\n=== Relay renewal proof [A ∥] %s ===\n    %s\n    (log: %s)\n' "$label" "$*" "$RENEWAL_LOG"
+  if [ "$PLAN" = 1 ]; then RENEWAL_PID=planned
+  else
+    set -m
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$RENEWAL_LOG" 2>&1 &
+    RENEWAL_PID=$!
+    set +m
+    trap renewal_kill EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+  fi
+  # Sequential: the proof is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || renewal_join 13
+}
+renewal_join() {   # renewal_join <join-phase>  — wait, print the tail, fail like a phase
+  local at="$1" rc
+  [ -n "$RENEWAL_PID" ] || return 0
+  [ "$PLAN" = 1 ] && { printf '\n=== join the relay renewal proof before phase %s ===\n' "$at"; RENEWAL_PID=""; return 0; }
+  printf '\n=== join the relay renewal proof before phase %s (waiting) ===\n' "$at"
+  wait "$RENEWAL_PID"; rc=$?; RENEWAL_PID=""
+  tail -n 25 "$RENEWAL_LOG" | sed 's/^/    | /'
+  if [ "$rc" -ne 0 ]; then
+    cat >&2 <<RECOVER
+
+  !! Relay renewal proof FAILED — exit $rc (full log: $RENEWAL_LOG).
+     The relay's certificate cannot be renewed unattended; phases up to $at have
+     run, and the run stops before acceptance. Fix the cause the log names (the
+     DNS-01 token's scope or the challenge record are the usual ones), then
+     resume: ops/scripts/goat-standup.sh $SITE --from 7 $( [ "$PROFILE" != lan ] && echo "--profile $PROFILE" )
+RECOVER
+    exit "$rc"
+  fi
+}
 run_obs_leg_fg() {  # --obs-only: the three legs, in order, foreground, phase-style
   step 2 A "[obs] observability host: baseline + LUKS" "$OBS_LEG_BASELINE"
   step 2 A "[obs] observability host: utility (Forgejo)" "$OBS_LEG_UTILITY"
@@ -1157,7 +1210,9 @@ if [ "$PROFILE" = internet ]; then
 # `-e` carries the play's own lookup("env", ...) inside single quotes, so the
 # shell expands nothing and no value is written to a file or an argument list.
 step 7 A "[internet] relay tier (coturn + rathole + TLS renewal)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'$RENEWAL_LATER"
+renewal_start "the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}'"
 fi
 
 # Phase 7. [joiner+internet] Wire this site into the FOUNDER's relay ingress dispatch
@@ -1579,6 +1634,7 @@ dag_flush
 
 # Obs stack joined before the gate (its observability rows are part of the verdict).
 if [ "$OBS" = 1 ] && [ "$TO" -ge 13 ]; then leg_join stack 13; fi
+renewal_join 13
 
 # Phase 13. ACCEPTANCE GATE — prove every provisioned aspect is live + functional.
 #     First DERIVE the value set from this goatnet's own config (generate-values.py):

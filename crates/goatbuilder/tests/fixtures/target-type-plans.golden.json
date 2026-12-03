@@ -16244,6 +16244,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -16375,6 +16380,11 @@
       "name": "graph",
       "ok": true,
       "detail": "     <- obs-stack joins"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -16599,7 +16609,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-zagros-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -16880,6 +16905,11 @@
       "name": "leg",
       "ok": true,
       "detail": "=== join observability leg \"stack\" before phase 13 ==="
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",

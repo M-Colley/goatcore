@@ -1089,6 +1089,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -1205,6 +1210,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -1404,7 +1414,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-dev-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -1645,6 +1670,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/dev_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' dev --from-config; else echo 'assay_probe_enabled not true for dev_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -3081,6 +3111,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -3197,6 +3232,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -3396,7 +3436,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-preprod-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -3637,6 +3692,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/preprod_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' preprod --from-config; else echo 'assay_probe_enabled not true for preprod_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -5073,6 +5133,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -5189,6 +5254,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -5388,7 +5458,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-alpha-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -5629,6 +5714,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/alpha_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' alpha --from-config; else echo 'assay_probe_enabled not true for alpha_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -7065,6 +7155,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -7181,6 +7276,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -7380,7 +7480,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-alpha-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -7621,6 +7736,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/alpha_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' alpha --from-config; else echo 'assay_probe_enabled not true for alpha_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -9057,6 +9177,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -9173,6 +9298,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -9372,7 +9502,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-beta-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -9613,6 +9758,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/beta_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' beta --from-config; else echo 'assay_probe_enabled not true for beta_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -11049,6 +11199,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -11165,6 +11320,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -11364,7 +11524,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-alpha-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -11605,6 +11780,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/alpha_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' alpha --from-config; else echo 'assay_probe_enabled not true for alpha_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -13041,6 +13221,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -13157,6 +13342,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -13356,7 +13546,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-beta-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -13597,6 +13802,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/beta_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' beta --from-config; else echo 'assay_probe_enabled not true for beta_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -15033,6 +15243,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -15149,6 +15364,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -15348,7 +15568,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-alpha-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -15589,6 +15824,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/alpha_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' alpha --from-config; else echo 'assay_probe_enabled not true for alpha_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -17025,6 +17265,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -17141,6 +17386,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -17340,7 +17590,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-beta-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -17581,6 +17846,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/beta_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' beta --from-config; else echo 'assay_probe_enabled not true for beta_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -19017,6 +19287,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -19133,6 +19408,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -19332,7 +19612,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_GAMMA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_GAMMA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-gamma-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -19573,6 +19868,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/gamma_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' gamma --from-config; else echo 'assay_probe_enabled not true for gamma_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -21009,6 +21309,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -21125,6 +21430,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -21324,7 +21634,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DELTA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DELTA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-delta-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -21565,6 +21890,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/delta_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' delta --from-config; else echo 'assay_probe_enabled not true for delta_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -23001,6 +23331,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -23117,6 +23452,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -23316,7 +23656,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-zagros-dev-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -23557,6 +23912,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_dev_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-dev --from-config; else echo 'assay_probe_enabled not true for zagros_dev_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -24993,6 +25353,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -25109,6 +25474,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -25308,7 +25678,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-alpha-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -25549,6 +25934,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/alpha_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' alpha --from-config; else echo 'assay_probe_enabled not true for alpha_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -26985,6 +27375,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -27101,6 +27496,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -27300,7 +27700,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-zagros-dev-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -27541,6 +27956,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_dev_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-dev --from-config; else echo 'assay_probe_enabled not true for zagros_dev_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -28977,6 +29397,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -29093,6 +29518,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -29292,7 +29722,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-dev-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -29533,6 +29978,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/dev_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' dev --from-config; else echo 'assay_probe_enabled not true for dev_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -30969,6 +31419,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -31085,6 +31540,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -31284,7 +31744,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PROD\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PROD\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-prod-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -31525,6 +32000,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/prod_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' prod --from-config; else echo 'assay_probe_enabled not true for prod_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -32961,6 +33441,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -33077,6 +33562,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -33276,7 +33766,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-dev-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -33517,6 +34022,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/dev_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' dev --from-config; else echo 'assay_probe_enabled not true for dev_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",
@@ -34953,6 +35463,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "     || renewal: the relay's unattended T... (joins before 13)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  8  [internet] mesh-enroll the hosts (a single-use key eac..."
     },
     {
@@ -35069,6 +35584,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 12  the acceptance probe identity on the first management ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "     <- renewal joins"
     },
     {
       "name": "graph",
@@ -35268,7 +35788,22 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Relay renewal proof [A ∥] the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "(log: <home>/.goat/state/standup-preprod-relay-renewal.log)"
     },
     {
       "name": "phase",
@@ -35509,6 +36044,11 @@
       "name": "cmd",
       "ok": true,
       "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/preprod_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' preprod --from-config; else echo 'assay_probe_enabled not true for preprod_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== join the relay renewal proof before phase 13 ==="
     },
     {
       "name": "phase",

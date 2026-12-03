@@ -557,6 +557,15 @@ impl Cmd {
         self
     }
 
+    /// Starts the child in process group `pgid` (0: a new group the child
+    /// leads), so everything it starts can be signalled as one.
+    #[cfg(unix)]
+    pub fn process_group(&mut self, pgid: i32) -> &mut Cmd {
+        use std::os::unix::process::CommandExt;
+        self.inner.process_group(pgid);
+        self
+    }
+
     pub fn env_clear(&mut self) -> &mut Cmd {
         self.inner.env_clear();
         self
