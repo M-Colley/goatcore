@@ -1467,6 +1467,9 @@ export FOUNDER_TAP_FAREND=""
 # ops/e2e/vm/founder.sh
 export FOUNDER_TP_MB=""
 
+# ops/e2e/vm/founder.sh
+export FOUNDER_VG_MB=""
+
 # ops/ci/ansible-galaxy-install.sh
 export GALAXY_ATTEMPTS=""
 

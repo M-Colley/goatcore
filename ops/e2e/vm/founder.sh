@@ -3,7 +3,7 @@
 # run.sh cannot run because nothing there can enrol a machine (gates J1 and J3;
 # ops/e2e/vm/README.md).
 #
-#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|goat-processors|federation-boundary|overlay|network-tap]]
+#   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|vendor-gateway|goat-processors|federation-boundary|overlay|network-tap]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
@@ -62,6 +62,15 @@
 # encryption stage 0 with notional input, and the partner's receiver is a UDP listener
 # on the machine itself. Phase 15 runs the simple-boundary acceptance rows; after
 # doctor --target simple-boundary the run reads that every feed reached the receiver.
+# With --then vendor-gateway a tenth VM (10.88.0.10) is a vendor gateway (gate J19, ADR
+# 1255) that joins the founder's site the same way, into its own VENDOR-GATEWAY group
+# (ADR 1275 2f), which the harness adds to the goatlite's ACL as a person adds a class.
+# Its group declares the picogrid-ecn bridge's configuration, and the goatnet lists the
+# bridge's release component, so phase 13 installs it at the pinned, signed release.
+# The fabric it reads is a Zenoh router in a container on the goatlite's box, on the
+# LAN: a stand-in for the goatnet's own. After doctor --target vendor-gateway the run
+# publishes a weather-station position record there and reads the CoT event the bridge
+# sends to a listener on the machine.
 # With --then goat-processors the fourth VM is a goat-processors machine (gate J11)
 # that joins the joining site as the obs machine does: the harness grows the goatnet's
 # ACL with the type's NetBird group, FUSION, which PLATFORM-ADMIN and INFRA reach on SSH (ADR
@@ -232,6 +241,8 @@ BG_N=5; BG_ADDR="10.88.0.$BG_N"; BG_MEM="${FOUNDER_BG_MB:-2048}"; BG="$NET-break
 NJ_N=6; NJ_ADDR="10.88.0.$NJ_N"; NJ_MEM="${FOUNDER_NJ_MB:-2048}"; NJ="$NET-network-jump-1"
 # --then simple-boundary: a simple boundary at the founder's site, after the node.
 SB_N=7; SB_ADDR="10.88.0.$SB_N"; SB_MEM="${FOUNDER_SB_MB:-2048}"; SB="$NET-simple-boundary-1"
+# --then vendor-gateway: a vendor gateway at the founder's site, after the node.
+VG_N=10; VG_ADDR="10.88.0.$VG_N"; VG_MEM="${FOUNDER_VG_MB:-2048}"; VG="$NET-vendor-gateway-1"
 # --then federation-boundary: a federation boundary at the founder's site, after the node.
 # Its VM's host name is its node name: the membership declaration names its peer by it.
 FB_N=8; FB_ADDR="10.88.0.$FB_N"; FB_MEM="${FOUNDER_FB_MB:-2048}"; FB="$NET-federation-boundary-1"
@@ -241,6 +252,9 @@ TP_N=9; TP_ADDR="10.88.0.$TP_N"; TP_MEM="${FOUNDER_TP_MB:-2048}"; TP="$NET-netwo
 TP_FAREND="${FOUNDER_TAP_FAREND:-$((SEG + 100))}"
 case "$THEN" in
   "") ;;
+  vendor-gateway)
+    [ -n "$JSITE" ] || die "--then vendor-gateway needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
+    HOSTS="2 3 $VG_N" ;;
   obs)
     [ -n "$JSITE" ] || die "--then obs needs --joiner-site: the obs machine joins the joining site, after its core"
     HOSTS="2 3 $OBS_N" ;;
@@ -265,7 +279,7 @@ case "$THEN" in
   network-tap)
     [ -n "$JSITE" ] || die "--then network-tap needs --joiner-site: the harness declares the founder's site, where the machine joins, only with a joining site"
     HOSTS="2 3 $TP_N" ;;
-  *) die "--then takes obs, breakglass, network-jump, simple-boundary, goat-processors, federation-boundary, overlay or network-tap" ;;
+  *) die "--then takes obs, breakglass, network-jump, simple-boundary, vendor-gateway, goat-processors, federation-boundary, overlay or network-tap" ;;
 esac
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
 export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
@@ -344,6 +358,7 @@ fi
 if [ "$THEN" = obs ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/obs.qcow2" 30G; seed obs ubuntu "$OBS_N"; fi
 if [ "$THEN" = network-jump ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/nj.qcow2" 30G; seed nj ubuntu "$NJ_N"; fi
 if [ "$THEN" = simple-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/sb.qcow2" 30G; seed sb ubuntu "$SB_N"; fi
+if [ "$THEN" = vendor-gateway ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/vg.qcow2" 30G; seed vg ubuntu "$VG_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
 if [ "$THEN" = federation-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/fb.qcow2" 30G; seed "$FB" ubuntu "$FB_N"; fi
 if [ "$THEN" = overlay ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/ov.qcow2" 30G; seed ov ubuntu "$OBS_N"; fi
@@ -380,6 +395,7 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
 [ "$THEN" != network-jump ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 [ "$THEN" != simple-boundary ] || boot sb "$R/sb.qcow2" "$SB_N" "$SB_MEM" 2 ""
+[ "$THEN" != vendor-gateway ] || boot vg "$R/vg.qcow2" "$VG_N" "$VG_MEM" 2 ""
 [ "$THEN" != federation-boundary ] || boot "$FB" "$R/fb.qcow2" "$FB_N" "$FB_MEM" 2 ""
 [ "$THEN" != network-tap ] || boot tp "$R/tp.qcow2" "$TP_N" "$TP_MEM" 2 "" "${TP_NET[@]}"
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
@@ -1057,6 +1073,106 @@ RECV
     done
     [ -n "$STOPPED" ] || step sb-doctor-target "$SB_ENV goatbuilder -v --offline doctor --target simple-boundary --site $NET --node $SB --all" || STOPPED="doctor --target simple-boundary"
     [ -n "$STOPPED" ] || step sb-receiver "ssh -o BatchMode=yes ubuntu@$SB_ADDR sudo python3 /usr/local/bin/vm-receiver-check" || STOPPED="the feeds at the partner receiver"
+  fi
+  # --then vendor-gateway (gate J19): a vendor gateway joins the founder's site, declared
+  # as a person adds one: the class at the site, the machine's line under its type's
+  # group, the group's vendor_bridges (the goatnet's configuration of each bridge, which
+  # the bridge's play refuses to go without: GB-469), and the class in the goatlite's ACL,
+  # which carries none: the VENDOR-GATEWAY group in its taxonomy and PLATFORM-ADMIN
+  # reaching it on SSH, one way, which join-node requires before it mints the key
+  # (GB-431). Phase 13 installs a release component only on a member group of a goatnet
+  # that lists and pins it, so the group joins the goatnet's members, the goatnet lists
+  # vendor-bridge-picogrid-ecn, and the pins and the goatnet's intent are rendered and
+  # the intent signed again, as the goatlite render signs it.
+  if [ -z "$STOPPED" ] && [ "$THEN" = vendor-gateway ]; then
+    VGG="$(printf '%s' "$NET" | tr '-' '_')_vendor_gateway_hosts"
+    on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, vendor-gateway: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, vendor-gateway: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the vendor-gateway class at $NET"
+    [ -n "$STOPPED" ] || class_acl VENDOR-GATEWAY "A vendor gateway (ADR 1255, ADR 1275 2f): reached by the administrator on SSH only." || STOPPED="the VENDOR-GATEWAY class in the goatlite's ACL"
+    [ -n "$STOPPED" ] || step vg-acl "goatbuilder -v --offline standup $NET$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the VENDOR-GATEWAY class"
+    DECLS+=("the VENDOR-GATEWAY class in the goatlite's ACL: the group in its taxonomy (ops/ansible/netbird_acl_taxonomy.yml) and the rule PLATFORM-ADMIN to VENDOR-GATEWAY on tcp 22, one way, in its rule intents, regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
+    # The fabric the bridge reads: a router on the goatlite's box, on the LAN, at the
+    # image the vendor-gateway VM type runs (ops/e2e/vm/types/vendor-gateway.sh).
+    [ -n "$STOPPED" ] || step vg-router "ssh -o BatchMode=yes ubuntu@10.88.0.2 sudo docker run -d --name vm-vendor-gateway-zenoh -p 10.88.0.2:17447:7447 eclipse/zenoh@sha256:157965d71e0bfd0a044d76a985ff0e5c306ad3968929168fb9678cd2a7fec23f" || STOPPED="the fabric router stand-in on the goatlite's box"
+    STAND_INS+=("the goatnet's fabric router for the vendor gateway: eclipse/zenoh at a pinned digest in a container on the goatlite's box, plain TCP on the LAN at 10.88.0.2:17447, where the bridge is a client; the CoT destination: a UDP listener on the machine at 127.0.0.1:6969, bound by the track check")
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && printf '\n[$VGG]\n$VG ansible_host=$VG_ADDR ansible_user=ubuntu\n' >> ops/ansible/inventory/mgmt-hosts.ini && mkdir -p ops/ansible/group_vars/$VGG && cat > ops/ansible/group_vars/$VGG/vars.yml" <<EOF || STOPPED="declaring the vendor gateway"
+site_id: $NET
+platform_family: host-class
+netbird_version: "$NB_VERSION"
+vendor_bridges:
+  picogrid-ecn:
+    gateway:
+      mappings: [/opt/vendor-bridges/picogrid-ecn/current/share/mappings]
+      destinations:
+        - {name: cot-local, adapter: cot, transport: udp, address: "127.0.0.1:6969"}
+    fabric: '{ mode: "client", connect: { endpoints: ["tcp/10.88.0.2:17447"] } }'
+    keys: [$NET/tracks/wx/**]
+EOF
+    DECLS+=("the vendor gateway $VG: the vendor-gateway class at $NET in goatbuilder.yaml, its line under [$VGG] in inventory/mgmt-hosts.ini, and group_vars/$VGG with its site (site_id), the NetBird client the run pins ($NB_VERSION), the host-class family and vendor_bridges.picogrid-ecn: a CoT destination on the machine, the fabric router stand-in as its Zenoh client endpoint and the key expression $NET/tracks/wx/**")
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '    opt_in: \[vendor-bridge-picogrid-ecn\]' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/a\    opt_in: [vendor-bridge-picogrid-ecn]' ops/pins/lite-pins.yaml; } && grep -qx '    opt_in: \[vendor-bridge-picogrid-ecn\]' ops/pins/lite-pins.yaml" || STOPPED="listing vendor-bridge-picogrid-ecn for $NET"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '      - $VGG' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $VGG/}}' ops/pins/lite-pins.yaml; } && grep -qx '      - $VGG' ops/pins/lite-pins.yaml" || STOPPED="making $VGG a member of $NET"
+    [ -n "$STOPPED" ] || on_laptop "cat > ~/vg-sign-intent.py" <<'PY' || STOPPED="the intent signer for $NET"
+# The goatnet's intent, signed again with the goatnet's CA, by the goatlite render's own step.
+import importlib.util, json, sys
+net = sys.argv[1]
+spec = importlib.util.spec_from_file_location("goatlite_render", "ops/scripts/goatlite-render.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+f = m.facts(m.load_config(m.REPO / "goatlite.yaml", net))
+f["ca_id"] = json.loads((m.REPO / "ops/consistency/intent" / f["name_us"] / "intent.json").read_text())["ca_id"]
+rep = m.Report()
+m.sign_intent(f, rep)
+for row in rep.rows:
+    print(*row)
+PY
+    [ -n "$STOPPED" ] || step vg-pins "goatbuilder -v --offline pins --yes && python3 ~/vg-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^vendor_bridge_picogrid_ecn_release: ops/ansible/group_vars/$VGG/pins.yml" || STOPPED="the pins and the signed intent with $VGG"
+    DECLS+=("vendor-bridge-picogrid-ecn listed under the goatnet's opt_in in lite-pins.yaml, the vendor gateway's group $VGG a member of the goatnet $NET there, its pins.yml (vendor_bridge_picogrid_ecn_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
+    [ -n "$STOPPED" ] || for n in $(seq 1 15); do
+      step "vg-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $VG --class vendor-gateway --address $VG_ADDR --from $n --to $n" || { STOPPED="join-node --class vendor-gateway phase $n"; break; }
+    done
+    [ -n "$STOPPED" ] || step vg-doctor-target "goatbuilder -v --offline doctor --target vendor-gateway --site $NET --node $VG --all" || STOPPED="doctor --target vendor-gateway"
+    # What phase 13 installed, read on the machine: the version current names, the pin
+    # the archive came from, and the service.
+    vg_running() {
+      on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$VG_ADDR 'set -e; readlink -f /opt/vendor-bridges/picogrid-ecn/current; cat \"\$(dirname \"\$(readlink -e /opt/goat/releases/vendor-bridge-picogrid-ecn/current)\")/.ref\"; echo; systemctl is-active vendor-bridges-picogrid-ecn.service'" > "$R/vg-running.txt" 2>&1
+      cat "$R/vg-running.txt"
+      grep -qx '/opt/vendor-bridges/picogrid-ecn/0.1.0' "$R/vg-running.txt" && grep -q '^USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:' "$R/vg-running.txt" && grep -qx active "$R/vg-running.txt"
+    }
+    # One weather-station position record, published under the goatnet's own name (the
+    # key expression its group declares) on the fabric by a client of the
+    # same router (the archive's own Zenoh library, as the bridge's user, writing no
+    # bytecode), and the CoT event the bridge sends for it.
+    vg_track() {
+      on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$VG_ADDR 'sudo -u vendor-bridges /usr/bin/python3 -I -B - /opt/vendor-bridges/picogrid-ecn/current/lib tcp/10.88.0.2:17447 6969 $NET'" <<'PY'
+import json, socket, sys, time
+sys.path.insert(0, sys.argv[1])
+import zenoh
+listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+listener.bind(("127.0.0.1", int(sys.argv[3])))
+listener.settimeout(5)
+conf = zenoh.Config()
+conf.insert_json5("mode", '"client"')
+conf.insert_json5("connect/endpoints", json.dumps([sys.argv[2]]))
+session = zenoh.open(conf)
+for _ in range(12):
+    now = time.time()
+    record = {"subsystem": "WX", "message_type": "Position", "dictionary": "weather-station",
+              "timestamp": {"secs_since_epoch": int(now), "nanos_since_epoch": 0},
+              "message": {"station_id": "WS-7", "latitude": -40.5, "longitude": -30.25, "altitude": 0.0}}
+    session.put(sys.argv[4] + "/tracks/wx/WS-7", json.dumps(record))
+    try:
+        event, _ = listener.recvfrom(65535)
+    except socket.timeout:
+        continue
+    print(event.decode())
+    break
+else:
+    print("no CoT event in 60 s")
+session.close()
+PY
+    }
+    vg_track_seen() { vg_track > "$R/vg-track.txt" 2>&1; cat "$R/vg-track.txt"; grep -q "uid=\"WS-7\"" "$R/vg-track.txt" && grep -q "<point lat=\"-40.5\" lon=\"-30.25\"" "$R/vg-track.txt"; }
+    [ -n "$STOPPED" ] || host_step vg-running vg_running || STOPPED="the bridge running at its pinned release"
+    [ -n "$STOPPED" ] || host_step vg-track vg_track_seen || STOPPED="a fabric record reaching the bridge's CoT destination"
   fi
   # --then goat-processors (gate J11): a goat-processors machine joins the site once its
   # core has. Its type's NetBird group is FUSION (ADR 1275 2d), and join-node mints its
