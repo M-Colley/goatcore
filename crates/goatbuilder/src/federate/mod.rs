@@ -778,6 +778,19 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // Two drivers: a run that would reach a phase after 2 needing the edge is
     // refused here, before a deploy's lock, live recheck or admission acts.
     refuse_two_drivers(&cfg, o, |n| s.runs(n, o.from, o.to))?;
+    // A rotation of a two-driver peering: its runs reach the edge after phase
+    // 11 (the leaves, made on the edge, need new requests from it), which is
+    // not built. Refused before it acts, as before phase 11's hand-off was.
+    if s.rotate_leaves || s.rotate_carrier.is_some() || s.rotate_transport.is_some() {
+        let two = cfg
+            .peerings
+            .iter()
+            .find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
+            .is_some_and(|p| handoff::two(p.drivers.as_deref()));
+        if two {
+            return Err(goat_errors::coded(handoff::NOT_BUILT, format!("rotating a key of a two-driver peering (drivers: two) is not built: its run reaches the edge after phase 11, and a leaf the edge made needs a new request from the edge driver (docs/design/federation-two-drivers.md). Refused before this run acted: nothing ran. Run the rotation with one driver for now: remove drivers: two from {}'s peerings: entry, from a machine that reaches both the edge host and the core host", o.with)).into());
+        }
+    }
     // THE PROFILE DIRECTORY, resolved once for this run, so preflight and every
     // `goat` call below agree (a run under sudo reads the invoking user's HOME).
     // Kept in the run's environment (runenv), never the process's.
@@ -1116,6 +1129,21 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         break;
                     }
                 },
+                // Phase 11: the transport play, writing what the interface
+                // holds; the partner's package is the one carried here.
+                _ if ph.n == 11 => match handoff::phase_11_half(&ph.cmd, o.with, Some((&e.result, &Path::new(&work).join("theirs.canonical.json")))) {
+                    Some(c) => edge_cmd = Some(c),
+                    None => {
+                        let refusal = handoff::phase_11_not_built(&ph.cmd);
+                        let d = refusal.detail.clone();
+                        checks.push(refusal);
+                        if let Some(r) = run.as_mut() {
+                            r.end(ph, state::Outcome::Failed, &d);
+                        }
+                        exit = EXIT_REFUSED;
+                        break;
+                    }
+                },
                 _ => edge_cmd = Some(format!("{} --side edge --result '{}'", ph.cmd, e.result.display())),
             }
         }
@@ -1140,14 +1168,47 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 exit = EXIT_REFUSED;
                 break;
             }
+            // Phase 11 carries what its play reads from <work>, and is built
+            // for the wireguard play only.
+            let mut carry = Vec::new();
+            if ph.n == 11 {
+                let refusal = if handoff::phase_11_half(&ph.cmd, o.with, None).is_none() {
+                    Some(handoff::phase_11_not_built(&ph.cmd))
+                } else {
+                    match handoff::phase_11_carry(Path::new(&work), &edge_group, &handoff::counterparty(Path::new(&work))) {
+                        Ok(c) => {
+                            carry = c;
+                            None
+                        }
+                        Err(refusal) => Some(refusal),
+                    }
+                };
+                if let Some(refusal) = refusal {
+                    let d = refusal.detail.clone();
+                    checks.push(refusal);
+                    if let Some(r) = run.as_mut() {
+                        r.end(ph, state::Outcome::Failed, &d);
+                    }
+                    exit = EXIT_REFUSED;
+                    break;
+                }
+            }
             match handoff::clean_commit(repo) {
                 Ok(commit) => {
                     let us = o.r#as.map(String::from).or_else(|| our_id(&work));
-                    let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref());
+                    let mut scope = vec!["--edge-group".to_string(), edge_group.to_string()];
+                    if let Some(env) = o.env {
+                        scope.extend(["--env".to_string(), env.to_string()]);
+                    }
+                    let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref(), &carry, &scope);
                     checks.extend(stop.rows);
                     handed = Some(stop.object);
                     if let Some(r) = run.as_mut() {
                         r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
+                        if ph.n == 11 {
+                            let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
+                            r.bind_handoff(ph.n, &commit, &handoff::carried_digest(&pairs));
+                        }
                     }
                     stopped = true;
                 }

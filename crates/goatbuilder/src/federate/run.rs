@@ -557,6 +557,16 @@ impl Run {
         self.save();
     }
 
+    /// Journal what a hand-off's stop at phase `n` binds the edge's result
+    /// to: the commit its object names and the digest of what it carries.
+    pub(super) fn bind_handoff(&mut self, n: u32, commit: &str, carried: &str) {
+        if let Some(rec) = self.state.phases.get_mut(&n) {
+            rec.handoff_commit = commit.to_string();
+            rec.handoff_carried = carried.to_string();
+        }
+        self.save();
+    }
+
     pub(super) fn end(&mut self, p: &Phase, outcome: Outcome, detail: &str) {
         let inputs = Self::inputs(&self.paths, p);
         let outputs = Self::outputs(&self.paths, p.n);

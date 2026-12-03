@@ -2210,7 +2210,14 @@ fn main() {
                 } else {
                     let o = federate::Options { with, env: env.as_deref(), r#as: as_party.as_deref(), edge_group: edge_group.as_deref(), work: work.as_deref(), mock: cli.mock.as_deref(), from: *from, to: *to, dry_run: *dry_run, table: matches!(cli.output, OutputFormat::Table) };
                     let at = federate::work_dir(&o);
-                    federate::handoff::edge_run(&repo, edge_run, *from, *to, std::path::Path::new(&at)).and_then(|e| {
+                    // The edge group the edge driver's run uses, and the scope its
+                    // printed commands carry back to the controller.
+                    let group = edge_group.clone().unwrap_or_else(|| format!("{with}_edge"));
+                    let mut scope = vec!["--edge-group".to_string(), group.clone()];
+                    if let Some(e) = env.as_deref() {
+                        scope.extend(["--env".to_string(), e.to_string()]);
+                    }
+                    federate::handoff::edge_run(&repo, edge_run, *from, *to, std::path::Path::new(&at), &group, scope).and_then(|e| {
                         let mut s = federate::Surface { edge: Some(e), ..Default::default() };
                         federate::federate_with(&repo, &o, &mut s)
                     })

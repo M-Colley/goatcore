@@ -148,6 +148,12 @@ pub struct PhaseRecord {
     /// One line on why it stopped or failed, with its catalog code.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
+    /// At a two-driver hand-off's stop: the commit its object names and the
+    /// digest of what it carries, which the import holds the edge's result to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handoff_commit: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handoff_carried: String,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -455,6 +461,8 @@ impl State {
                 run: run.into(),
                 attempts,
                 detail,
+                handoff_commit: String::new(),
+                handoff_carried: String::new(),
                 extra: Extra::new(),
             },
         );

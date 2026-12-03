@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed; the hand-off stop at phases 1 and 2 is built, and the phase-1 hand-off is measured.** The federation test environment's two-driver scenario on 90ecd3d3 (run `90ecd3d39829-20261113T083718-2510969`, harness 159b1674) measured it: both controllers stopped at phase 1 with an object whose commands parse, the follower's controller run passed with its clean-checkout, edge-commit and carry checks, and the edge step was refused with GB-267 as built; 15 checks passed and the 7 that need the edge run failed. Phase 1's `import` and its core half are built: `goatbuilder federate import <peering> 1 <file> --sha256 <code>` checks the edge result against the edge driver's confirm code, places it under `<work>/handoff/1/` and journals its sha256, and `--from 1` hashes it again, runs preflight `--side core` and joins the two sides' results (GB-277 refuses a result that cannot be imported). The edge driver's run of phase 1 is built: `goatbuilder federate <peering> --side edge --from 1 --to 1 --expect-commit <commit>` refuses a checkout at another commit or with changes, and a carried file (`--expect <file>=<sha256>`) that is missing or differs (GB-278), runs preflight's edge checks into `<work>/handoff/1/edge.json`, and prints the way-back object with the confirm code. Phase 3's hand-off is built ("Phase 3: the hand-off around the two halves"): the controller stops at phase 3 with the edge half's object, the edge driver's `--side edge --from 3 --to 3` measures the edge half alone over SSH and prints the way back, `import` runs the core half's file checks (GB-114), and `--from 3` hashes the file again and runs the core half against it. Phase 2's hand-off is built, with the edge's own leaf keys: the edge driver's `--side edge --from 2 --to 2 --as <us>` runs `peering-prepare.yml` with `peering_prepare_half=edge`, which makes the federation interface and the edge's two leaf keys on the edge and writes the interface's public key and the keys' certificate requests to `<work>/handoff/2/edge.json` (`goatbuilder.phase2-edge/v2`), and a two-driver phase 8 signs those requests, so the edge's keys never leave it; `import` checks it is this peering's interface and key, or no interface; phase 3's `import` refuses an edge half measured on another interface or with another public key than that result handed over (GB-114, `phase_3s_edge_half_must_measure_the_key_phase_2_handed_over`); when there is nothing to compare (phase 2's result names no interface, or phase 3 could not measure the key), the import prints a row saying the key binding was NOT checked and why, which `-o json` marks skipped (`an_unchecked_key_binding_is_a_row_that_says_why`); and `--from 2` hashes it again and runs `peering_prepare_half=core`, the SPIRE bundle export on the SPIRE server host, which never reaches the edge host (`the_edge_driver_runs_phase_2_and_the_controller_imports_it`, `tests/test_peering_prepare_halves.py`; not measured). A phase 2 with a forwarder's steps spliced around it is refused as not built (GB-267). Phase 12 installing the certificates beside the edge's own keys, the edge driver's run, the import and core half of 11 to 14, and the contract's end state are not built, so gate row B10 is not passed. A peering declares two drivers with `drivers: two` ("Which peerings have two drivers"). The controller's run stops at phase 1, 2 or 3 with the hand-off object (GB-265); a checkout with changes is refused (GB-266). A two-driver run that would reach a later phase that needs the edge (11 to 14), whose object differs, is refused before the run acts (GB-267, not built yet); that includes every `federate deploy`, which runs phase 10 then 11. A two-driver run from phase 3 with `FED_MEASURE=here` is refused the same way: measured on one machine, phase 3 has no halves. The edge driver's `--side edge` run of a phase other than 1, 2 and 3 is refused with GB-267. It is the product contract goatbuilder 1.0 gate row B10 is proven against |
+| Status | **Designed; the hand-off stop at phases 1, 2, 3 and 11 is built, and the phase-1 hand-off is measured.** The federation test environment's two-driver scenario on 90ecd3d3 (run `90ecd3d39829-20261113T083718-2510969`, harness 159b1674) measured it: both controllers stopped at phase 1 with an object whose commands parse, the follower's controller run passed with its clean-checkout, edge-commit and carry checks, and the edge step was refused with GB-267 as built; 15 checks passed and the 7 that need the edge run failed. Phase 1's `import` and its core half are built: `goatbuilder federate import <peering> 1 <file> --sha256 <code>` checks the edge result against the edge driver's confirm code, places it under `<work>/handoff/1/` and journals its sha256, and `--from 1` hashes it again, runs preflight `--side core` and joins the two sides' results (GB-277 refuses a result that cannot be imported). The edge driver's run of phase 1 is built: `goatbuilder federate <peering> --side edge --from 1 --to 1 --expect-commit <commit>` refuses a checkout at another commit or with changes, and a carried file (`--expect <file>=<sha256>`) that is missing or differs (GB-278), runs preflight's edge checks into `<work>/handoff/1/edge.json`, and prints the way-back object with the confirm code. Phase 3's hand-off is built ("Phase 3: the hand-off around the two halves"): the controller stops at phase 3 with the edge half's object, the edge driver's `--side edge --from 3 --to 3` measures the edge half alone over SSH and prints the way back, `import` runs the core half's file checks (GB-114), and `--from 3` hashes the file again and runs the core half against it. Phase 2's hand-off is built, with the edge's own leaf keys: the edge driver's `--side edge --from 2 --to 2 --as <us>` runs `peering-prepare.yml` with `peering_prepare_half=edge`, which makes the federation interface and the edge's two leaf keys on the edge and writes the interface's public key and the keys' certificate requests to `<work>/handoff/2/edge.json` (`goatbuilder.phase2-edge/v2`), and a two-driver phase 8 signs those requests, so the edge's keys never leave it; `import` checks it is this peering's interface and key, or no interface; phase 3's `import` refuses an edge half measured on another interface or with another public key than that result handed over (GB-114, `phase_3s_edge_half_must_measure_the_key_phase_2_handed_over`); when there is nothing to compare (phase 2's result names no interface, or phase 3 could not measure the key), the import prints a row saying the key binding was NOT checked and why, which `-o json` marks skipped (`an_unchecked_key_binding_is_a_row_that_says_why`); and `--from 2` hashes it again and runs `peering_prepare_half=core`, the SPIRE bundle export on the SPIRE server host, which never reaches the edge host (`the_edge_driver_runs_phase_2_and_the_controller_imports_it`, `tests/test_peering_prepare_halves.py`; not measured). A phase 2 with a forwarder's steps spliced around it is refused as not built (GB-267). Phase 11's hand-off is built, for the wireguard transport ("Phase 11: the transport, on the edge alone"): the controller stops at phase 11 carrying every file its play reads from `<work>` by sha256, the edge driver runs `peering-wg.yml` alone and writes what the interface holds to `<work>/handoff/11/edge.json`, and `import` checks it holds exactly the partner's key and journals phase 11 passed; then the controller goes on with `--from 12` (not measured). Phase 12 installing the certificates beside the edge's own keys, the edge driver's run, the import and core half of 12 to 14, phase 11 over ipsec-fips, and the contract's end state are not built, so gate row B10 is not passed. A peering declares two drivers with `drivers: two` ("Which peerings have two drivers"). The controller's run stops at phase 1, 2 or 3 with the hand-off object (GB-265); a checkout with changes is refused (GB-266). A two-driver run that would reach a later phase that needs the edge (12 to 14) before any earlier hand-off, whose object differs, is refused before the run acts (GB-267, not built yet); a `federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off, and a rotation of a two-driver peering's keys is refused before it acts (GB-267). A two-driver run from phase 3 with `FED_MEASURE=here` is refused the same way: measured on one machine, phase 3 has no halves. The edge driver's `--side edge` run of a phase other than 1, 2, 3 and 11 is refused with GB-267. It is the product contract goatbuilder 1.0 gate row B10 is proven against |
 | Design | [goatbuilder.md](goatbuilder.md) (the federate sections) · [federation-plan.md](federation-plan.md) · [federation-preflight.md](federation-preflight.md) · [ADR 1225](../adr/1225-federation-belongs-to-goatbuilder-one-command-one-decision.md) |
 | Audience | whoever builds the two-driver run, writes its scenario, or runs a peering where no one machine reaches both the edge host and the core host |
 
@@ -166,23 +166,26 @@ everything that command reads from the other machine, the file it writes, and
 the two commands the controller runs after it. The sentence a person reads
 names the same commands.
 
-Status: built at the stop, at phases 1, 2 and 3: the controller's run with `-o json` carries
+Status: built at the stop, at phases 1, 2, 3 and 11: the controller's run with `-o json` carries
 `handoff`, its text names every argv on its own line, quoted for a POSIX shell, and a checkout with
 changes gives no object (GB-266), naming each file. Phase 3's result is the edge half
-(`handoff/3/edge-half.json`). At phases 11 to 14 the object differs (11 to 13 carry files, 14
-binds by id) and is not built. A two-driver run is refused with GB-267, and prints no object, when
-the first phase it would run that needs the edge is one of those; a run whose first such phase is
-1, 2 or 3 stops there instead.
-The refusal comes before the run acts: before the peering's lock and journal, and for
-`federate deploy` before its plan is read, approved or rechecked, so phase 10 never admits the
-edge on our core and leaves the admission half done when 11 is refused. The refusal says that
-nothing of the refused phase ran, and no phase before it in this run. A run from 4 to 10 needs no
-edge and is not refused (`crates/goatbuilder/src/federate/handoff.rs`, `refused_before_running`;
-tests `a_two_driver_run_after_phase_2_is_refused_with_no_object`,
-`a_two_driver_run_from_4_to_the_end_runs_nothing` and `a_two_driver_deploy_runs_nothing` in
-`federate_two_drivers.rs`). `--side` is one flag: on `init --over-ssh` it picks a phase 3 half
+(`handoff/3/edge-half.json`). Phase 11's object carries files ("Phase 11: the transport, on the
+edge alone"). At phases 12 to 14 the object differs (12 and 13 carry files, 14 binds by id) and is
+not built. A two-driver run is refused with GB-267, and prints no object, when the first phase it
+would run that needs the edge is one of those; a run whose first such phase is 1, 2, 3 or 11 stops
+there instead.
+The refusal comes before the run acts: before the peering's lock and journal. A run from 4 to 10
+needs no edge and is not refused, and a run from 4, or a `federate deploy`, which runs phase 10
+then 11, admits the edge at phase 10 and stops at phase 11's hand-off, so the admission is whole
+and the transport waits on the edge driver (`crates/goatbuilder/src/federate/handoff.rs`,
+`refused_before_running`; tests `a_two_driver_run_at_12_or_later_is_refused_with_no_object`,
+`a_two_driver_run_from_12_to_the_end_runs_nothing` and
+`a_two_driver_deploy_admits_then_stops_at_11_with_the_object` in `federate_two_drivers.rs`). A
+rotation of a two-driver peering's keys (`federate rotate <partner> <key>`) reaches the edge after
+phase 11, and a leaf the edge made needs a new request from it: it is refused before it acts
+(GB-267, test `rotating_a_two_driver_peerings_leaves_is_refused`). `--side` is one flag: on `init --over-ssh` it picks a phase 3 half
 (`federate/measure.rs`), and on a peering run `--side edge`, given with no other measure flag, is
-the edge driver's run: built for phase 1, on a peering declared with two drivers, and refused with GB-267 for a later phase.
+the edge driver's run: built for phases 1, 2, 3 and 11, on a peering declared with two drivers, and refused with GB-267 for another phase.
 Beside another measure flag, after a verb's name (a misplaced `init` flag), or on `status`, it gets
 the message it got before (test `side_edge_alone_on_a_peering_run_is_the_edge_drivers_run`).
 
@@ -339,6 +342,73 @@ own refusal (GB-113) after the join; the package built and signed from the two
 halves inside the one command is not shown by a test. Not measured: the test
 environment's two-driver scenario has not run phase 3.
 
+### Phase 11: the transport, on the edge alone
+
+Phase 11 has no core half. Its hand-off moves the transport play to the edge driver, and its
+import is the controller's whole part of it.
+
+- **The stop** carries every file the play reads from the controller's `<work>`, each by its
+  sha256 (`handoff::phase_11_carry`): each file in `<work>/applied/ops/ansible/group_vars/<edge>/`,
+  the agreement, and the partner's package (from `FED_COUNTERPARTY`, else
+  `<work>/theirs.canonical.json`, carried as `theirs.canonical.json`). `command` names each with
+  `--expect <file>=<sha256>`, and the stop's text names each file to copy to the same path under
+  the edge driver's `<work>`. `command` also names the controller's `--edge-group` (and `--env`
+  when the run has one), so the edge runs on the same group; `then` names both and `import`
+  the edge group, and so do the way back's `import` and `then`. The stop journals the
+  object's commit and the digest of what it carries on phase 11's record (`handoff_commit`,
+  `handoff_carried`). When one is missing here, the stop gives no object and nothing of
+  phase 11 runs (GB-344). A phase 11 that is not the wireguard play (`peering-edge.yml` for
+  ipsec-fips, or no play for the agreement's transport) is refused as not built (GB-267).
+- **`command`** (`--side edge --from 11 --to 11`) checks the commit and every carried file
+  (GB-278); it needs the carried files named (`--expect`), read from its `<work>` alone. Since the
+  play loads every file in the folder of its own edge group's rendered group_vars, that folder
+  (`applied/ops/ansible/group_vars/<the run's edge group>/`) must hold exactly the carried files,
+  both ways: a carried file missing there, a carried group_vars file for another group, and any
+  other file, folder or link there are each refused before anything runs (GB-278). It then runs
+  `peering-wg.yml` with one JSON `-e` naming `peering_transport_result=<work>/handoff/11/edge.json`,
+  `peering_transport_peering=<peering>` and `fed_counterparty=<work>/theirs.canonical.json`, the
+  edge driver's own `<work>` (`handoff::phase_11_half`). With a result asked for, the play's
+  first task refuses to run on more than one host, before the role changes any. The play's last task
+  (`ops/ansible/tasks/peering-transport-result.yml`) reads the interface
+  back with `wg show <interface> allowed-ips` and `ip -o -4 addr show dev <interface>` and writes
+  what it holds on the driver: public keys and addresses, no other column. The edge driver's
+  goatbuilder then adds the commit it ran at and `carried`, the sha256 of the sorted
+  `<file>=<sha256>` lines it was carried, before it hashes the file for the confirm code.
+- **`import`** checks the confirm code, then that the file is this peering's edge result: the
+  schema, the peering, the edge side, the wireguard transport, an interface name, exactly one
+  peer, that peer's key the one the partner's package here offers (`transport_offer.public_key`),
+  its one allowed address the partner's link address and the interface holding ours (both as
+  phase 9 rendered them, `goat_peering_remote_link_ip` and `goat_peering_local_link_ip`; a key two
+  rendered files set differently, or a rendered file that is not a mapping, is refused), the
+  interface the edge group declares (`peering_wg_interface` in its group_vars at the stop's
+  commit, else the role's default), and that it is this hand-off's result (checked under the peering's lock, on
+  the journal read there): its `commit` and `carried` are the ones the stop journaled, and what this hand-off carries here still has
+  that digest. A result of an earlier hand-off made at the same commit from the same carried set
+  is the same interface state, and is taken as this one's. Anything else is GB-277, and nothing is placed or
+  recorded. The import places the file, journals its sha256, and records phase 11 passed, bound
+  to it; `then` is `--from 12`, which on a two-driver peering is refused as not built until
+  phase 12's hand-off is (GB-267). When the run waiting at phase 11 was a `federate deploy`,
+  phase 11 ran on the edge and changes nothing on the controller, so the import first holds the
+  plan to phase 10's baseline (`<work>/plan/deployed.json`, `deploy::holds_at_import`): anything
+  the plan was made from that changed while the run waited is refused (GB-188) before anything is
+  placed or recorded, and the baseline is left as phase 10 wrote it. That check runs under the
+  peering's lock; when the plan is gone or replaced, the import says in a row read as not
+  checked that it could not hold it, and a deploy of that plan refuses before it runs a phase.
+
+Status: built (`crates/goatbuilder/src/federate/handoff.rs`, `phase_11_carry`, `phase_11_half`,
+`import`; tests `phase_11_stops_with_the_transport_hand_off_carrying_what_its_play_reads`,
+`the_edge_driver_runs_phase_11_and_the_controller_imports_it`,
+`a_phase_11_edge_result_that_does_not_hold_is_not_imported`,
+`the_edge_driver_refuses_a_phase_11_carried_file_that_changed`,
+`phase_11_with_nothing_rendered_hands_off_nothing`, `an_ipsec_phase_11_is_refused_as_not_built`,
+`the_edge_driver_refuses_a_file_phase_11_did_not_carry`,
+`an_imported_phase_11_holds_the_deploy_to_phase_10s_baseline` and
+`an_imported_phase_11_of_a_plain_run_writes_no_baseline`
+in `crates/goatbuilder/tests/federate_two_drivers.rs`, against a stand-in play;
+`tests/test_peering_transport_result.py` runs the real play's own tasks with stand-in roles, `wg`
+and `ip`). Not measured: the test environment's two-driver scenario has not run phase 11. Not
+built: phase 11 over ipsec-fips.
+
 ### Each hand-off, filled in
 
 For a peering `xab` seen from `xaa`, with default working directories and an
@@ -353,7 +423,7 @@ entry. Every `import` is `["goatbuilder", "federate", "import", "xab", "<N>",
 | 1 | preflight's edge checks only | none | `handoff/1/edge.json` (the edge checks' results) | `--from 1`: the core checks and `signing-ca`, then the join |
 | 2 | the federation interface and its key, and the edge's two leaf keys and their certificate requests (built: `peering-prepare.yml` with `peering_prepare_half=edge` and `peering_prepare_edge_keys`, which runs goat-zenoh-edge's `tasks/edge-keys.yml`: each key made once under umask 077 in the role's certificate directory (0700), 0600 as made; refused while `goat_zenoh_edge_install_certs` is off) | none | `handoff/2/edge.json` (`goatbuilder.phase2-edge/v2`: the interface and its public key, or none on an edge with no WireGuard interface, and one certificate request per edge leaf, `peering-outward` and `peering-inward`, each exactly `CN=<the name phase 8 derives>`; no private key; the import refuses a v1 result, a `PRIVATE KEY` block, another leaf's request or a body that is not one request) | `--from 2`: the SPIRE bundle export on the SPIRE server host (`peering_prepare_half=core`), which reaches no edge host |
 | 3 | the edge half above | none | `handoff/3/edge-half.json` (`goatbuilder.phase3-edge-half/v1`) | `--from 3`: the core half, then phases 4 to 10 on the controller |
-| 11 | the transport | `ops/ansible/group_vars/<edge>/federation-xab-transport.yml` (`checkout`; phase 9 renders it at `<work>/applied/ops/ansible/group_vars/<edge>/federation-xab-transport.yml`, `crates/goat-federation/src/render.rs`, and phase 10 places it) | `handoff/11/edge.json` (the interface's state and its one peer) | `--from 12`: phase 11 has no core half, so the controller goes on to 12, which stops for 12's edge half |
+| 11 | the transport: `peering-wg.yml` with `peering_transport_result` (built for wireguard; ipsec-fips's `peering-edge.yml` is not built, GB-267) | every file phase 9 rendered for the edge group, `applied/ops/ansible/group_vars/<edge>/federation-xab.yml` and `…/federation-xab-transport.yml` (`work`: the play's pre-task reads that folder under `fed_work`, `ops/ansible/tasks/peering-applied-vars.yml`, not the copies phase 10 places in the checkout); `agreement.json` (`work`: the edge driver's plan reads its transport to choose the play); `theirs.canonical.json` (`work`: the partner's package, `fed_counterparty`, whose offered key the role dials) | `handoff/11/edge.json` (`goatbuilder.phase11-edge/v1`: the interface, each peer's public key and allowed addresses, the interface's addresses) | `--from 12`: phase 11 has no core half; its import journals it passed. On a two-driver peering `--from 12` is refused as not built (GB-267) until phase 12's hand-off is |
 | 12 | the edge router | `pki/peering-outward.pem` and `pki/peering-inward.pem` (`work`: the two edge certificates phase 8 signed from phase 2's requests; the edge's keys never left it); `pki/our-ca.pem` (`work`); `theirs-ca.pem` (`work`: the partner CA, `goat_zenoh_edge_partner_ca_src`, installed at `goat_zenoh_edge_partner_ca_path`); `ops/ansible/group_vars/<edge>/federation-xab.yml` and `…/federation-xab-transport.yml` (`checkout`: the rendered edge files) | `handoff/12/edge.json` (the edge router's running state and its configuration digest) | `--from 12`: the republisher on the core, from `…/federation-xab-republish.yml` |
 | 13 | the edge's SPIRE forwards (`goat-peering-bundle-in-xab`, `goat-peering-bundle-out-xab`) | `ops/ansible/group_vars/<edge>/federation-xab-transport.yml` (`checkout`): the partner's trust domain and the two link addresses (`goat_peering_partner_trust_domain`, `goat_peering_local_link_ip`, `goat_peering_remote_link_ip`, `crates/goat-federation/src/render.rs`; the SPIRE role reads them through its own `peering_spire_*` defaults). The bundle endpoint (`peering_spire_server_addr`, `peering_spire_bundle_port`) is in the edge group's own group_vars, pinned by `commit`. The bundle files `ours.spiffe-bundle` and `theirs.spiffe-bundle` are not carried: only the tasks delegated to the SPIRE server host read them, and those run in the controller's half | `handoff/13/edge.json` | `--from 13`: the tasks delegated to the SPIRE server host |
 | 14 | the edge's log, filtered as below | none | `handoff/14/edge.json` (only the edge's log lines that carry the core half's ids) | `["goatbuilder","federate","test","xab"]`: matches the edge's lines to the core half's result by id, and decides |
@@ -487,7 +557,9 @@ one is not designed.
   against it and the join of the two sides' results (`federate/handoff.rs`, `import`,
   `check_imported`, `join_phase_1`; tests in `crates/goatbuilder/tests/federate_two_drivers.rs`);
   a result that cannot be imported is GB-277. Built for phase 3, with the core half's file checks
-  (GB-114) and the core half against the imported edge half (`import_edge_half`).
+  (GB-114) and the core half against the imported edge half (`import_edge_half`). Built for phase
+  11, which has no core half: the import checks the interface holds the partner's key, and
+  journals phase 11 passed.
 - The controller's clean-tree rule: no hand-off object while its checkout has uncommitted changes;
   the stop names each file to commit.
 - `--side edge` runs ending with the way-back object and its confirm code; `--expect-commit`
@@ -498,6 +570,8 @@ one is not designed.
   `crates/goatbuilder/tests/federate_two_drivers.rs`); a refusal is GB-278. A carried file is
   read under the edge driver's `<work>` when it is there, else in its checkout. Built for phase 3:
   the edge half (`the_edge_driver_measures_phase_3s_edge_half_and_the_controller_joins_it`).
+  Built for phase 11, with the files it carries
+  (`the_edge_driver_runs_phase_11_and_the_controller_imports_it`).
 - Every `then` hashing its imported file against the journaled sha256 before reading it.
 - Phase 14 split by id: the controller's half first, recording the ids it fired; the edge's log
   lines carrying those ids, within the window and 5 minutes either side; `test` matching them by

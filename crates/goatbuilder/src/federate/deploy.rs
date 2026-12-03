@@ -324,6 +324,29 @@ pub fn record_baseline(a: &Approved) -> Result<()> {
     Ok(())
 }
 
+/// The check phase 11's import makes on a two-driver deploy (phase 11 ran on
+/// the edge driver and changes nothing here): when the plan at `path` is
+/// still the approved `hash`, nothing it was made from changed since deploy's
+/// last phase (phase 10's baseline), else GB-188. True when it was checked;
+/// false for a plan gone or replaced, which a deploy refuses before it runs a
+/// phase.
+pub fn holds_at_import(repo: &Path, path: &Path, peering: &str, hash: &str) -> Result<bool> {
+    match fplan::read(path) {
+        Ok(p) if p.hash == hash => {}
+        _ => return Ok(false),
+    }
+    let a = Approved {
+        repo: repo.to_path_buf(),
+        peering: peering.to_string(),
+        path: path.to_path_buf(),
+        hash: hash.to_string(),
+        how: String::new(),
+        resources: Vec::new(),
+    };
+    inputs_hold_since(&a, baseline(&a).as_ref())?;
+    Ok(true)
+}
+
 /// The command that runs deploy again with the same approval.
 fn again(o: &Options, hash: &str, plan_flag: Option<&Path>) -> String {
     let mut c = format!("goatbuilder federate deploy {}", o.with);

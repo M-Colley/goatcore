@@ -1,0 +1,65 @@
+---
+# Phase 11's edge result for a two-driver peering (drivers: two): what the federation
+# interface holds once the transport play converged, written to peering_transport_result
+# on the driver as goatbuilder.phase11-edge/v1. The controller's import checks it holds
+# exactly one peer, the key the partner's package offers
+# (docs/design/federation-two-drivers.md, "Each hand-off, filled in").
+#
+# `wg show <if> allowed-ips` gives each peer's public key and allowed addresses and no
+# other column (roles/goat-peering-wg/tasks/readback.yml says why): the result holds only
+# public keys and addresses.
+- name: peering transport result | the peering it is for
+  ansible.builtin.assert:
+    that:
+      - (peering_transport_peering | default('')) | length > 0
+    fail_msg: >-
+      peering_transport_result is set and peering_transport_peering is not: the result
+      names the peering the controller imports it for. The edge driver's goatbuilder
+      passes both.
+
+- name: peering transport result | read the interface's peers
+  ansible.builtin.command:
+    argv: [wg, show, "{{ peering_wg_interface }}", allowed-ips]
+  register: _ptr_peers
+  changed_when: false
+
+- name: peering transport result | read the interface's addresses
+  ansible.builtin.command:
+    argv: [ip, -o, -4, addr, show, dev, "{{ peering_wg_interface }}"]
+  register: _ptr_addr
+  changed_when: false
+
+- name: peering transport result | the folder of the result, on the driver
+  ansible.builtin.file:
+    path: "{{ peering_transport_result | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+
+- name: peering transport result | write it on the driver
+  ansible.builtin.copy:
+    content: >-
+      {%- set peers = [] -%}
+      {%- for line in _ptr_peers.stdout_lines if line | trim | length > 0 -%}
+      {%- set f = line.split() -%}
+      {%- set _ = peers.append({'public_key': f[0], 'allowed_ips': f[1:] | reject('equalto', '(none)') | list}) -%}
+      {%- endfor -%}
+      {%- set addrs = [] -%}
+      {%- for line in _ptr_addr.stdout_lines -%}
+      {%- set f = line.split() -%}
+      {%- if 'inet' in f -%}{%- set _ = addrs.append(f[f.index('inet') + 1]) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ {
+        'schema': 'goatbuilder.phase11-edge/v1',
+        'peering': peering_transport_peering,
+        'side': 'edge',
+        'transport': 'wireguard',
+        'interface': peering_wg_interface,
+        'peers': peers,
+        'addresses': addrs
+      } | to_nice_json }}
+    dest: "{{ peering_transport_result }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
