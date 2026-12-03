@@ -27,6 +27,10 @@ on:
       - 'ops/ansible/goat-processors-runner-deploy.yml'
       - 'ops/ansible/vendor-bridge-deploy.yml'
       - 'ops/ansible/files/xf-pipe-unpack.py'
+      - 'ops/ansible/billie-platform-deploy.yml'
+      - 'ops/ansible/billie-kid-deploy.yml'
+      - 'crates/goatbuilder/src/billie_machine.rs'
+      - 'crates/goatbuilder/src/sensors.rs'
       - 'ops/ansible/roles/release-file/**'
       - 'ops/scripts/tap-endstate.py'
       - 'crates/goatbuilder/src/joinnode.rs'
@@ -56,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
