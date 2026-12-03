@@ -21,7 +21,7 @@ release page on the source repository, or this goatnet's download surface
 beside this book. Verify the signature over `SHA256SUMS` before you install,
 from either.
 
-Until goatbuilder 0.10.1, a real run needs a `goatbuilder` built from a `main`
+Until goatbuilder 0.11.0, a real run needs a `goatbuilder` built from a `main`
 checkout of goatcore (`cd crates && cargo build --release --locked -p
 goatbuilder`). goatbuilder 0.10.0 refuses today's `main` checkout, because a
 machine-type file there names a check 0.10.0 does not know (GB-374), and it
