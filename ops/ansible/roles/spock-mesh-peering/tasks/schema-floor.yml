@@ -4,13 +4,17 @@
 # peer, before any replication catalog is touched. Included from
 # per-database.yml for a database that has a floor (loop var `spock_db`).
 # A site where the version cannot be read (no schema_migrations table, no
-# database, no container) is refused too.
+# database, no container) is refused too. A store's login owns its database,
+# so the read starts with search_path pg_catalog, pg_temp and names the table
+# in full.
 
 - name: "spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -20,7 +24,7 @@
       - -d
       - "{{ spock_db.name }}"
       - -tAc
-      - "SELECT coalesce(max(version), 0) FROM schema_migrations"
+      - "SELECT coalesce(max(version), 0) FROM public.schema_migrations"
   register: spock_mesh_schema_floor_read
   changed_when: false
   failed_when: false

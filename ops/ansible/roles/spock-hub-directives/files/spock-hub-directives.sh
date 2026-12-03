@@ -39,9 +39,19 @@ source "$ENV_FILE"
 : "${HUB_DIRECTIVES_SITE:?missing}" "${HUB_DIRECTIVES_HUB:?missing}" "${HUB_DIRECTIVES_DBS:?missing}"
 : "${HUB_DIRECTIVES_POSTGRES:?missing}"
 
+# netbird and kratos only: the ledger's and the guard's functions resolve names
+# through the database's own path, and postgres owns both databases.
+# psql-search-path: only netbird, kratos — called with -d netbird or -d kratos
 psqlc() { docker exec -u postgres "$HUB_DIRECTIVES_POSTGRES" psql -U postgres -X -q -v ON_ERROR_STOP=1 "$@"; }
 sql() { # sql <db> <statement>  -> unaligned, tuples only
   psqlc -At -d "$1" -c "$2"
+}
+# Any database in HUB_DIRECTIVES_DBS: the session starts with search_path
+# pg_catalog, pg_temp and the SQL names spock.* in full, so names resolve only
+# from pg_catalog.
+spock_sql() { # spock_sql <db> <statement>  -> unaligned, tuples only
+  docker exec -u postgres -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' "$HUB_DIRECTIVES_POSTGRES" \
+    psql -U postgres -X -q -v ON_ERROR_STOP=1 -At -d "$1" -c "$2"
 }
 lit() { # SQL string literal
   printf "'%s'" "${1//\'/\'\'}"
@@ -60,9 +70,9 @@ set_subs() { # set_subs <provider node> <enable|disable>
   for db in $HUB_DIRECTIVES_DBS; do
     while read -r sub; do
       [[ -n "$sub" ]] || continue
-      sql "$db" "SELECT spock.sub_$2($(lit "$sub"), true);" >/dev/null
+      spock_sql "$db" "SELECT spock.sub_$2($(lit "$sub"), true);" >/dev/null
       n=$((n+1))
-    done < <(sql "$db" "SELECT s.sub_name FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin
+    done < <(spock_sql "$db" "SELECT s.sub_name FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin
                          WHERE n.node_name = $(lit "$1");")
   done
   echo "$n subscription(s) $2d"

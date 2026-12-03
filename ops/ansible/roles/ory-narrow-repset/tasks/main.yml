@@ -93,6 +93,18 @@
 # Per-database substrate: extension + node + repset + tables
 # ----------------------------------------------------------------------
 
+# The guard, the ceiling and the replication set run their own functions, whose
+# names resolve through the database's own path, so each database here must be
+# one postgres owns.
+- name: "ory-narrow-repset | each database is owned by postgres"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ ory_spock_postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"]
+  loop: "{{ ory_spock_databases }}"
+  register: ory_spock_db_owner
+  changed_when: false
+  failed_when: ory_spock_db_owner.rc != 0 or (ory_spock_db_owner.stdout | trim) != 'postgres'
+
 - name: "ory-narrow-repset | install + populate per database"
   ansible.builtin.include_tasks: per_db.yml
   loop: "{{ ory_spock_databases }}"

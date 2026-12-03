@@ -192,7 +192,22 @@
           Refusing to re-seed. To overwrite on purpose, re-run with
           -e force_reseed=true (it empties the seed tables, then loads the dumps).
 
+    # The seed's SQL (the guard, the restore) resolves names through each
+    # database's own path, so it runs only in databases postgres owns.
+    - name: "seed | each seed database is owned by postgres, at the peer and here"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, "{{ postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item.1 }}'"]
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      register: _seed_db_owner
+      changed_when: false
+      failed_when: _seed_db_owner.rc != 0 or (_seed_db_owner.stdout | trim) != 'postgres'
+
     - name: "seed | probe whether this node is already a Spock node"
+      # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
       ansible.builtin.shell:
         cmd: |
           set -euo pipefail
@@ -229,6 +244,7 @@
     # restore into. Idempotent. The restore transaction saves and disables
     # triggers only on the seed tables, then restores their exact firing modes.
     - name: "seed | install the revocation guard on the peer and locally"
+      # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
       ansible.builtin.command:
         argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
                psql, -U, postgres, -d, "{{ item.1 }}", -v, ON_ERROR_STOP=1, -q]
@@ -313,6 +329,7 @@
         # disabling them explicitly is required for populated immutable ledgers.
         # A failed load rolls back this database's deletion and trigger changes.
         - name: "seed | restore each dump into the local postgres (data-only)"
+          # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
           ansible.builtin.shell:
             cmd: |
               set -euo pipefail

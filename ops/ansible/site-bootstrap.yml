@@ -670,6 +670,24 @@
   gather_facts: false
   become: true
   tasks:
+    # NetBird management connects as postgres, and queries run as postgres in
+    # its databases use the databases' own path, so postgres must own all three
+    # (ops/ci/postgres-search-path-databases.yaml). The image's init script
+    # (ops/postgres/spock/init/01-databases.sql) makes them as postgres.
+    - name: "databases | NetBird's databases are owned by postgres"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -d, postgres, -tAc,
+               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"]
+      loop:
+        - netbird
+        - netbird_idp
+        - netbird_events
+      register: _netbird_db_owner
+      changed_when: false
+      failed_when: _netbird_db_owner.rc != 0 or (_netbird_db_owner.stdout | trim) != 'postgres'
+      # The Spock node; a B standby's cluster is a copy of A's.
+      when: (router_role | default('A')) == 'A'
+
     - name: "encoding | read this node's cluster encoding"
       ansible.builtin.command:
         argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -tAc,

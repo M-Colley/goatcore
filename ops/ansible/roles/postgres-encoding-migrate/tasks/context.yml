@@ -98,7 +98,15 @@
     _pem_compose: >-
       docker compose -p {{ _pem_project | quote }} --project-directory {{ _pem_workdir | quote }}
       {% for f in _pem_files %}-f {{ f | quote }} {% endfor %}
-    _pem_psql: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -u, postgres, "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres]
+    # Every database the run reads may be one a store's login owns, so a session
+    # starts with search_path pg_catalog, pg_temp and the SQL names spock.* and
+    # public.* in full: names resolve only from pg_catalog.
+    _pem_psql: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp", -u, postgres, "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres]
+    # The database's own path, for writes the revocation guard's triggers see and
+    # for installing the guard: its functions resolve names through that path.
+    # Used only in a database postgres owns, checked before each use.
+    # psql-search-path: only netbird, kratos, hydra — the replicated databases postgres owns (checked before use)
+    _pem_psql_own: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -u, postgres, "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres]
 
 - name: "context | read the run's preflight report"
   ansible.builtin.command:

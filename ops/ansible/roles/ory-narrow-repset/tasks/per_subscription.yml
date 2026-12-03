@@ -74,6 +74,7 @@
       before wiring Phase 7D.
 
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | create subscription if missing"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.shell:
     cmd: |
       docker exec -i -u postgres {{ ory_spock_postgres_container }} \
@@ -97,6 +98,7 @@
   when: not (ory_spock_reconcile_only | default(false) | bool)
 
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | poll sub_show_status for 'replicating'"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.shell:
     cmd: |
       docker exec -i -u postgres {{ ory_spock_postgres_container }} \
@@ -110,6 +112,7 @@
   when: not (ory_spock_reconcile_only | default(false) | bool)
 
 - name: "ory-narrow-repset | verify reverse subscription before history reconciliation"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres, "{{ hostvars[ory_spock_sub_peer_host].ory_spock_postgres_container | default(ory_spock_postgres_container) }}",
            psql, -X, -U, postgres, -d, "{{ ory_spock_sub_db }}", -v, ON_ERROR_STOP=1, -tAXq,

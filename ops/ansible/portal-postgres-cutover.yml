@@ -74,7 +74,9 @@
     portal_cutover_backup_max_age_hours: 26
     gzpc_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
     # Postgres-side row count of every registry table, one "table|rows" line
-    # each (query_to_xml runs the per-table count).
+    # each (query_to_xml runs the per-table count). The portal login owns the
+    # database, so every query into it starts with search_path pg_catalog,
+    # pg_temp and names anything outside pg_catalog in full.
     gzpc_rows_sql: >-
       SELECT table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text
       FROM information_schema.tables
@@ -346,7 +348,7 @@
 
     - name: "gate | rows already in the target database"
       ansible.builtin.command:
-        argv: ["docker", "exec", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
+        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
       register: gzpc_pre_rows
       changed_when: false
       when:
@@ -397,7 +399,7 @@
 
     - name: "gate | rows in the target database after provisioning"
       ansible.builtin.command:
-        argv: ["docker", "exec", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
+        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
       register: gzpc_p1_rows
       changed_when: false
       failed_when: >-
@@ -746,7 +748,7 @@
 
     - name: "gate | vendors, topics and slots in Postgres now"
       ansible.builtin.command:
-        argv: ["docker", "exec", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "SELECT count(*) FROM {{ item }}"]
+        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "SELECT count(*) FROM public.{{ item }}"]
       loop: [vendors, topics, slots]
       register: gzpc_counts
       changed_when: false

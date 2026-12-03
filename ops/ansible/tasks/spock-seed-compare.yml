@@ -23,6 +23,7 @@
     - (seed_check_attempt | int) == 1 or seed_check_phase == 'after' or (_seed_wait_dbs | default([]) | length) > 0
   block:
     - name: "seed-check {{ seed_check_attempt }} | the founder's Spock node, per database"
+      # psql-search-path: only netbird, kratos, hydra — seed_databases of spock-seed-current-check.yml, a list in the play; postgres owns each
       ansible.builtin.command:
         argv: [docker, exec, "{{ peer_postgres_container }}", psql, -U, postgres, -d, "{{ item.db }}", -tAc,
                "SELECT n.node_name FROM spock.node n JOIN spock.local_node l ON l.node_id = n.node_id"]
@@ -37,6 +38,7 @@
       when: seed_check_phase == 'after' or (seed_check_attempt | int) == 1
 
     - name: "seed-check {{ seed_check_attempt }} | the joiner's subscriptions from the founder, per database"
+      # psql-search-path: only netbird, kratos, hydra — seed_databases of spock-seed-current-check.yml, a list in the play; postgres owns each
       ansible.builtin.command:
         argv: [docker, exec, "{{ postgres_container }}", psql, -U, postgres, -d, "{{ item.item.db }}", -tAc,
                "SELECT slot_name FROM spock.sub_show_status() WHERE provider_node = '{{ item.stdout | trim }}'{{ \" AND status = 'replicating'\" if seed_check_phase == 'before' else '' }}"]
@@ -61,6 +63,7 @@
     # position. A statement timeout bounds it: a subscription that never catches
     # up is refused, never waited on forever.
     - name: "seed-check {{ seed_check_attempt }} | wait for each subscription to confirm the founder's position"
+      # psql-search-path: only netbird, kratos, hydra — seed_databases of spock-seed-current-check.yml, a list in the play; postgres owns each
       ansible.builtin.command:
         argv: [docker, exec, "{{ peer_postgres_container }}", psql, -U, postgres, -d, "{{ item.0.item.item.db }}", -v, ON_ERROR_STOP=1, -tAc,
                "SET statement_timeout = '{{ seed_check_catch_up_seconds | int }}s'; SELECT spock.wait_slot_confirm_lsn('{{ item.1 }}', pg_current_wal_lsn())"]
@@ -87,6 +90,7 @@
         - (seed_check_waits.results | default([]) | rejectattr('skipped', 'defined') | selectattr('rc', 'ne', 0) | list | length) > 0
 
     - name: "seed-check {{ seed_check_attempt }} | the founder's seed tables"
+      # psql-search-path: only netbird, kratos, hydra — seed_databases of spock-seed-current-check.yml, a list in the play; postgres owns each
       ansible.builtin.command:
         argv: [docker, exec, "{{ peer_postgres_container }}", psql, -U, postgres, -d, "{{ item.db }}", -v, ON_ERROR_STOP=1, -tAc, "{{ _seed_sums_sql }}"]
       vars:
@@ -107,6 +111,7 @@
       no_log: true
 
     - name: "seed-check {{ seed_check_attempt }} | the joiner's seed tables"
+      # psql-search-path: only netbird, kratos, hydra — seed_databases of spock-seed-current-check.yml, a list in the play; postgres owns each
       ansible.builtin.command:
         argv: [docker, exec, "{{ postgres_container }}", psql, -U, postgres, -d, "{{ item.db }}", -v, ON_ERROR_STOP=1, -tAc, "{{ _seed_sums_sql }}"]
       vars:

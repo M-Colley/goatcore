@@ -1,0 +1,31 @@
+# Databases that a psql run as postgres may name without starting its session with
+# PGOPTIONS=-c search_path=pg_catalog,pg_temp. Read by ops/ci/check-postgres-psql-search-path.py.
+#
+# A database belongs here only when postgres owns it and every login that connects to it
+# lacks CREATE on its schemas, so no login sets its search_path or adds objects that a
+# query run as postgres would find by an unqualified name. `postgres` and `template1` are
+# always allowed. A database another login owns, or one named through a variable, is never
+# listed: each psql into it carries the option and schema-qualifies its SQL.
+#
+# A role that creates a listed database checks after creating it that postgres owns it,
+# and fails otherwise, so this list cannot go stale without a failed run.
+#
+# One cluster per Postgres server. `containers` are substrings of the docker exec container
+# argument (literal or the variable that names it); a container no cluster matches is
+# judged against the default cluster.
+clusters:
+  postgres-a:
+    default: true
+    containers: [postgres-a, postgres-b]
+    databases:
+      netbird: made by postgres (ops/postgres/spock/init/01-databases.sql); NetBird management connects as postgres; admit_audit and monitoring connect with CONNECT and USAGE only.
+      netbird_idp: made by postgres (ops/postgres/spock/init/01-databases.sql); only NetBird management, as postgres, connects to it.
+      netbird_events: made by postgres (ops/postgres/spock/init/01-databases.sql); only NetBird management, as postgres, connects to it.
+      kratos: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Kratos connects as postgres.
+      hydra: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Hydra connects as postgres.
+  operator-idp-postgres:
+    containers: [operator-idp, operator_idp]
+    # None. Its kratos and hydra databases are owned by the operator_idp login by design
+    # (roles/operator-idp-postgres/templates/init-databases.sh.j2), so a psql run as postgres
+    # into either carries the option.
+    databases: {}

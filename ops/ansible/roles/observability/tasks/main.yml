@@ -158,12 +158,16 @@
 # Spock views live in the spock schema of each replicated DB. pg_monitor
 # membership isn't enough — spock schema USAGE + SELECT on its views are
 # separate grants. Use `IF EXISTS` so this no-ops cleanly if the role is
-# run before spock is installed (greenfield day-0 ordering).
+# run before spock is installed (greenfield day-0 ordering). The list of
+# databases is configuration, so the session starts with search_path
+# pg_catalog, pg_temp: names resolve only from pg_catalog.
 - name: Grant USAGE + SELECT on spock schema to 'monitoring' (best-effort)
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -e
       - "PGPASSWORD={{ postgres_superuser_password }}"
       - postgres-a

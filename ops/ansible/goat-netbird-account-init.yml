@@ -91,6 +91,7 @@
           goat-standup.sh skips this phase for them (ADR 1185, F-551).
 
     - name: Resolve this goatnet's account_id + All-group id from the netbird store
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At -F'|'
@@ -122,6 +123,7 @@
       when: nb_acct.stdout | trim | length > 0
 
     - name: Seed mesh-DNS nameserver group (idempotent; no policy — ADR 1185)
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: |
         docker exec -i {{ netbird_pg_container }} psql -U {{ netbird_pg_user }} -d {{ netbird_pg_db }} <<SQL
         BEGIN;

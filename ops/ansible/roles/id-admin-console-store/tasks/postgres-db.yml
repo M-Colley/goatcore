@@ -166,11 +166,16 @@
       when: item.stdout | trim != id_admin_console_db_user
       changed_when: true
 
+    # The console login owns both databases, so the query starts with
+    # search_path pg_catalog, pg_temp: names resolve only from pg_catalog,
+    # whatever path the database sets.
     - name: id-admin-console-store | postgres — neither database carries the spock extension
       ansible.builtin.command:
         argv:
           - docker
           - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
           - --env-file
           - "{{ idac_pg_env.path }}"
           - "{{ id_admin_console_db_container }}"

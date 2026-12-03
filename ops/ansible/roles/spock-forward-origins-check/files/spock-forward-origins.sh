@@ -44,8 +44,11 @@ esac
 
 TAB="$(printf '\t')"
 
+# Every database is read, whoever owns it, so each session starts with
+# search_path pg_catalog, pg_temp and the SQL names spock.* in full: names
+# resolve only from pg_catalog.
 psql_() { # psql_ <db> <sql>
-  docker exec -u postgres "$container" \
+  docker exec -u postgres -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' "$container" \
     psql -X -U postgres -d "$1" -v ON_ERROR_STOP=1 -tAq -F "$TAB" -c "$2"
 }
 

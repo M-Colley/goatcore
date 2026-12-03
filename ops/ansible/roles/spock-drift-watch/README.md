@@ -47,10 +47,12 @@ For each (peer-A, peer-B, db, table):
 SELECT
   COUNT(*) AS row_count,
   COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t::text)), '') AS table_hash
-FROM <table> t
+FROM public."<table>" t
 ```
 
-Run on both peers. Compare:
+Run on both peers, in a session that starts with
+`PGOPTIONS=-c search_path=pg_catalog,pg_temp`, so `count`, `md5` and `string_agg` are
+pg_catalog's whatever the database's owner put in `public` or set as its search_path. Compare:
 - If row counts differ → drift count = abs(count_a - count_b).
 - If row counts match but hashes differ → drift count = 1 (column-level divergence; F-003 LWW silent loss class).
 - If both match → drift count = 0.

@@ -45,7 +45,7 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
       for d in {{ _pem_pre.spock | default([]) | map(attribute='db') | map('quote') | join(' ') }}; do
         for t in $("${P[@]}" -d "$d" -c "SELECT DISTINCT quote_ident(nspname) || '.' || quote_ident(relname) FROM spock.tables WHERE set_name IS NOT NULL ORDER BY 1"); do
           "${P[@]}" -d "$d" -c "SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET extra_float_digits = 3;

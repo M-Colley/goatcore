@@ -8,7 +8,7 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
       for db in $(cat {{ (_pem_rundir ~ '/databases.txt') | quote }} 2>/dev/null || "${P[@]}" -d postgres -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1"); do
         "${P[@]}" -d "$db" -c "SELECT json_build_object('db', current_database(), 'tables', coalesce(json_object_agg(t, n), '{}'::json))
           FROM (SELECT quote_ident(ns.nspname) || '.' || quote_ident(c.relname) AS t,

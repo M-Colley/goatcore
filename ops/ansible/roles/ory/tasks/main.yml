@@ -409,6 +409,21 @@
   when: item.stdout | trim != "1"
   changed_when: true
 
+# Kratos and Hydra connect as postgres, and queries run as postgres in these
+# databases use the databases' own path, so postgres must own both
+# (ops/ci/postgres-search-path-databases.yaml). A database some other role owns
+# stops the role here.
+- name: Kratos and Hydra databases are owned by postgres
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"]
+  loop:
+    - kratos
+    - hydra
+  register: ory_db_owner
+  changed_when: false
+  failed_when: ory_db_owner.rc != 0 or (ory_db_owner.stdout | trim) != 'postgres'
+
 # The compose commands below that start a service carry --no-deps. Each Ory service depends
 # on postgres-a, and without --no-deps `compose run` / `compose up` bring the
 # dependency in line with the compose file first: a postgres-a whose stored
@@ -447,6 +462,7 @@
 # migration-baked nid → cross-site federation breaks. T5 probe on
 # confirmed this fix.
 - name: Pre-seed shared network nid in kratos + hydra databases
+  # psql-search-path: only kratos, hydra — postgres owns both (checked above)
   ansible.builtin.command:
     argv:
       - docker

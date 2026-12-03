@@ -53,6 +53,7 @@
 
   tasks:
     - name: Resolve this goatnet's account_id from the netbird store
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At
@@ -73,6 +74,7 @@
 
     # Auto-target: the single non-service user, ONLY when one is unambiguous.
     - name: Auto-resolve the lone non-service user (when no explicit id given)
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At
@@ -101,6 +103,7 @@
       when: nb_owner_user_id | length == 0
 
     - name: Verify the target exists, is a real (non-service) user, and read its role
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At -F'|'
@@ -121,6 +124,7 @@
           login first, then re-run.
 
     - name: Promote to Owner — role column ONLY (idempotent; never touches any other column)
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At

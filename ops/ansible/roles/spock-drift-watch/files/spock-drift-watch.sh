@@ -124,15 +124,21 @@ peer_query() {
   # Identifier interpolation: table comes from config (operator-controlled,
   # not user input), so direct interpolation is safe; we still use
   # quote_ident-equivalent defensive double-quoting.
-  sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t::text)), '') FROM \"${table//\"/\"\"}\" t${where:+ WHERE $where};"
+  sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t::text)), '') FROM public.\"${table//\"/\"\"}\" t${where:+ WHERE $where};"
 
-  peer_sql "$peer_json" "$db" "$sql"
+  peer_sql "$peer_json" "$db" "$sql" catalog
 }
 
 # Helper: run one statement on one peer's database, with the peer's password
 # and a 3-attempt retry. Echoes the rows, or "ERR" on persistent failure.
+# With "catalog" as the fourth argument the session starts with search_path
+# pg_catalog, pg_temp, so names resolve only from pg_catalog: used for every
+# watched database, which is configuration and may be one a store's login owns;
+# the SQL names public.* and spock.* in full. Without it the database's own
+# path is used: only for the kratos and netbird reports below, whose functions
+# need it, in databases postgres owns.
 peer_sql() {
-  local peer_json="$1" db="$2" sql="$3"
+  local peer_json="$1" db="$2" sql="$3" path="${4:-}"
   local host port user password_env password
   host=$(jq -r '.host'        <<<"$peer_json")
   port=$(jq -r '.port'        <<<"$peer_json")
@@ -145,9 +151,16 @@ peer_sql() {
   fi
   local _attempt out
   for _attempt in 1 2 3; do
-    out=$(PGPASSWORD="$password" psql \
-            -h "$host" -p "$port" -U "$user" -d "$db" \
-            -X -A -t -q -c "$sql" 2>/dev/null) && {
+    if [[ "$path" == catalog ]]; then
+      out=$(PGPASSWORD="$password" PGOPTIONS='-c search_path=pg_catalog,pg_temp' psql \
+              -h "$host" -p "$port" -U "$user" -d "$db" \
+              -X -A -t -q -c "$sql" 2>/dev/null)
+    else
+      # psql-search-path: only kratos, netbird — the ceiling and role reports' functions use the database's own path
+      out=$(PGPASSWORD="$password" psql \
+              -h "$host" -p "$port" -U "$user" -d "$db" \
+              -X -A -t -q -c "$sql" 2>/dev/null)
+    fi && {
       printf '%s' "$out"
       return
     }
@@ -331,9 +344,9 @@ mapfile -t LOST_DBS < <(jq -r '[.[].db] | unique | .[]' <<<"$SPOCK_DRIFT_TABLES"
 for peer_json in "${PEERS_LIST[@]}"; do
   peer_name=$(jq -r '.name' <<<"$peer_json")
   for db in "${LOST_DBS[@]}"; do
-    access=$(peer_sql "$peer_json" "$db" "$RESOLUTIONS_ACCESS_SQL")
+    access=$(peer_sql "$peer_json" "$db" "$RESOLUTIONS_ACCESS_SQL" catalog)
     lost=""
-    [[ "$access" == "readable" ]] && lost=$(peer_sql "$peer_json" "$db" "$LOST_SQL")
+    [[ "$access" == "readable" ]] && lost=$(peer_sql "$peer_json" "$db" "$LOST_SQL" catalog)
     if [[ "$access" == "ERR" || "$lost" == "ERR" ]]; then
       fail=$((fail + 1))
       continue

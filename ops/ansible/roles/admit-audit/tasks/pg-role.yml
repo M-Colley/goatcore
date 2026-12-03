@@ -132,12 +132,15 @@
     # Grant SELECT on public.peers only. Wrapped in a DO block so the role
     # no-ops cleanly if Netbird hasn't migrated the schema yet (greenfield
     # ordering: this role can run before the first management-a start, and
-    # the table materializes later).
+    # the table materializes later). The database is configuration, so the
+    # session starts with search_path pg_catalog, pg_temp.
     - name: Grant SELECT on public.peers to 'admit_audit' (best-effort)
       ansible.builtin.command:
         argv:
           - docker
           - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
           - --env-file
           - "{{ admit_audit_pg_env.path }}"
           - postgres-a

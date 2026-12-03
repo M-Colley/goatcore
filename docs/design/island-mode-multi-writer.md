@@ -240,7 +240,9 @@ admin; a divergence between sites raises an alert.
   view into one resolution queue, with the cause and the fix for each row.
 - `spock-drift-watch` (role `spock-drift-watch`, ADR 1084 D5) gains every replicated table of
   `portal`, `console`, `orgs` in `spock_drift_watch_tables`, and every site gets its peers in
-  `spock_drift_watch_peers`.
+  `spock_drift_watch_peers`. It reads each watched table as `public.<table>` in a session
+  whose search_path is `pg_catalog, pg_temp` (built), so the names in the query drift-watch
+  runs in a watched database resolve only from pg_catalog.
 - drift-watch also counts, per peer, the rows of `goat_ceiling_refused` in the `kratos`
   database: the platform-admin grants that peer's guard applied without `PLATFORM-ADMIN`
   (ADR 1205 D10). It runs `goat_ceiling_refused_stamp()` first, when its user may, and
@@ -276,6 +278,16 @@ is the way back.
    `store-migrate export` (Postgres → SQLite, straight copy), shipped in the console image.
    For the console, the databases are `id_console_onboard` and `id_console_orgs` on
    `postgres-a`, owned by the `id_console` role, in no Spock replication set.
+   The login that owns a store database sets that database's search_path and owns its
+   `public` schema, so every psql a role runs as postgres in it, or in a database named
+   by a variable, starts its session with `PGOPTIONS=-c search_path=pg_catalog,pg_temp`
+   and names its tables with their schema. Built: the store roles, both cutover
+   playbooks, `spock-mesh-peering`, `spock-drift-watch`, `spock-forward-origins-check`,
+   `spock-hub-directives` and `postgres-encoding-migrate`;
+   `ops/ci/check-postgres-psql-search-path.py` refuses a psql run as postgres without
+   the option unless its database is listed in `ops/ci/postgres-search-path-databases.yaml`
+   (databases postgres owns, each checked by the role that creates it), and
+   `ops/ansible/tests/psql-search-path/` runs the commands in a login-owned database.
 3. Rehearsal on the dev goatnet: import, export, byte-compare table dumps.
 4. Cut over per goatnet: dev, preprod, prod, each after the previous has soaked. The
    pin moves through `ops/scripts/rc.sh`; the copy and the switch are one driver,

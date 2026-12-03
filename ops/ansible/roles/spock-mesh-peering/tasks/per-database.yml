@@ -16,6 +16,13 @@
 #                      (never repset_add_all_tables), always
 #                      synchronize_data := false (see defaults/main.yml
 #                      for the truncate-direction hazard rationale).
+#
+# The database is configuration and may be one a store's login owns, so every
+# psql here starts with search_path pg_catalog, pg_temp (PGOPTIONS) and names
+# spock.* and public.* in full: names resolve only from pg_catalog. The
+# revocation guard, the hub directive ledger and the staged revocation kinds
+# are the exception: their functions resolve names through the database's own
+# path, so they go only into a database postgres owns, checked first.
 
 - name: "spock-mesh | [{{ spock_db.name }}] refuse a schema below its floor at any site"
   ansible.builtin.include_tasks: schema-floor.yml
@@ -26,6 +33,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -56,6 +65,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -91,6 +102,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -123,6 +136,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -146,11 +161,23 @@
   changed_when: true
   when: spock_db.repset is defined
 
+- name: "spock-mesh | [{{ spock_db.name }}] the guard and the ledger go only into a database postgres owns"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ spock_mesh_postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ spock_db.name }}'"]
+  register: spock_mesh_guard_db_owner
+  changed_when: false
+  failed_when: spock_mesh_guard_db_owner.rc != 0 or (spock_mesh_guard_db_owner.stdout | trim) != 'postgres'
+  when: >-
+    (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
+    or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+
 # Revocation guard (issue #1505, ADR 1193). Creates goat_revocations and the
 # capture/guard/re-apply triggers on the NetBird tables. Runs before the repset
 # is curated because goat_revocations is a repset member, and after NetBird has
 # created its tables (the same precondition as the repset step). Idempotent.
 - name: "spock-mesh | [{{ spock_db.name }}] install the revocation guard"
+  # psql-search-path: only netbird — the guard's functions resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv:
       - docker
@@ -182,6 +209,7 @@
 # Hub directives (ADR 1205). goat_hub_directives is a repset member, so it is
 # created before the repset is curated. Idempotent.
 - name: "spock-mesh | [{{ spock_db.name }}] install the hub directive ledger"
+  # psql-search-path: only netbird — the ledger's functions resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv:
       - docker
@@ -209,6 +237,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -255,6 +285,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -281,6 +313,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -319,6 +353,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -352,6 +388,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -393,6 +431,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -436,6 +476,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -461,6 +503,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -508,6 +552,7 @@
 # staged kind and records none. Each report is named by the peer's inventory
 # host, which a refusal names.
 - name: "spock-mesh | [{{ spock_db.name }}] read the revocation kinds each peer's guard accepts and records"
+  # psql-search-path: only netbird — the guard's report resolves names through the database's own path; each peer checks postgres owns it on its own run
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres,
            "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}",
@@ -539,6 +584,7 @@
     - spock_db.name in spock_mesh_revocation_guard_sql
 
 - name: "spock-mesh | [{{ spock_db.name }}] reconcile the staged revocation kinds live at this site"
+  # psql-search-path: only netbird — the guard's functions resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv: [docker, exec, -i, -u, postgres, "{{ spock_mesh_postgres_container }}",
            psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -v, ON_ERROR_STOP=1, -tAXq]

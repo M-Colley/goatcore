@@ -13,6 +13,7 @@
 #   5. Assert no exclusion-list table is a member of ory_narrow
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | install spock extension"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv:
       - docker
@@ -37,6 +38,7 @@
       {{ site_id | replace('-', '_') }}{% if intra_site_pair | default(false) | bool %}_a{% endif %}_{{ ory_spock_db }}
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | create Spock node if missing"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.shell:
     cmd: |
       docker exec -i -u postgres {{ ory_spock_postgres_container }} \
@@ -56,6 +58,7 @@
   changed_when: false
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | grant spock-schema permissions to replicator"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   # Same requirement as spock-mesh-peering Block 64Q.4: a peer's sub_create
   # connects here as `replicator` and calls spock.node_info(); without
   # these grants it fails "permission denied for schema spock". Idempotent.
@@ -85,6 +88,7 @@
 # Revocation guard (issue #1505, ADR 1193): goat_revocations + triggers on
 # identities. Before the repset step, which adds goat_revocations. Idempotent.
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | install the revocation guard"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv:
       - docker
@@ -113,6 +117,7 @@
 # The SET first makes goat.hub_site a known name in the session, which ALTER
 # SYSTEM requires of a setting no extension defines.
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | write goat.hub_site from goatnet_hub_site"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv:
       - docker
@@ -159,6 +164,7 @@
 # ADR 1205 D10: only the hub makes a platform admin. After the revocation
 # guard; the table it logs to, goat_ceiling_refused, is in no repset.
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | install the platform-admin ceiling"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv:
       - docker
@@ -182,6 +188,7 @@
     - ory_spock_db == 'kratos'
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | create ory_narrow repset + populate inclusion list + assert exclusions"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.shell:
     cmd: |
       docker exec -i -u postgres {{ ory_spock_postgres_container }} \

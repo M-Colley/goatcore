@@ -27,7 +27,7 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
       for d in {{ pem_key_dbs | map('quote') | join(' ') }}; do
         for t in $("${P[@]}" -d "$d" -c "SELECT DISTINCT quote_ident(nspname) || '.' || quote_ident(relname) FROM spock.tables WHERE set_name IS NOT NULL ORDER BY 1"); do
           pk=$("${P[@]}" -d "$d" -c "SELECT coalesce(string_agg(format('t.%I', a.attname), ', ' ORDER BY k.ord), '')
@@ -87,7 +87,7 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
       for db in $("${P[@]}" -d postgres -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1"); do
         "${P[@]}" -d "$db" -c "SELECT json_build_object('db', x.db, 'constraint', x.conname, 'child', x.child, 'parent', x.parent, 'rows', x.n)
           FROM (SELECT current_database() AS db, con.conname, con.conrelid::regclass::text AS child, con.confrelid::regclass::text AS parent,

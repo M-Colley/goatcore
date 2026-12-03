@@ -116,10 +116,13 @@
       # run (volume already populated from a prior run) and the password
       # was rotated, this connection fails clearly. Operator runs
       # `ALTER ROLE operator_idp WITH PASSWORD '<new>'` to reconcile.
+      # The app user owns kratos; names resolve only from pg_catalog.
       ansible.builtin.command:
         argv:
           - docker
           - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
           - --env-file
           - "{{ operator_idp_pg_env.path }}"
           - "{{ operator_idp_pg_container_name }}"

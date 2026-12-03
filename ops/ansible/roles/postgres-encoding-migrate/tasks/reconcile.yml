@@ -44,7 +44,7 @@
         executable: /bin/bash
         cmd: |
           set -euo pipefail
-          P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+          P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
           for spec in {{ _pem_rec_specs | map('quote') | join(' ') }}; do
             db=${spec%%.*}; rel=${spec#*.}
             "${P[@]}" -d "$db" -c "SELECT json_build_object(
@@ -143,9 +143,17 @@
         fail_msg: "A row contains the text $goatrows$; copy it by hand."
         quiet: true
 
+    - name: "reconcile | each database it inserts into is owned by postgres"
+      ansible.builtin.command:
+        argv: "{{ _pem_psql + ['-d', 'postgres', '-tAc', \"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '\" ~ item ~ \"'\"] }}"
+      loop: "{{ _pem_rec_plan.insert[inventory_hostname] | map(attribute='spec') | map('split', '.') | map('first') | unique | list }}"
+      register: _pem_rec_owner
+      changed_when: false
+      failed_when: _pem_rec_owner.rc != 0 or (_pem_rec_owner.stdout | trim) != 'postgres'
+
     - name: "reconcile | insert"
       ansible.builtin.command:
-        argv: "{{ _pem_psql + ['-d', item.spec.split('.')[0]] }}"
+        argv: "{{ _pem_psql_own + ['-d', item.spec.split('.')[0]] }}"
         stdin: |
           BEGIN;
           {% if item.spock %}SELECT spock.repair_mode(true);{% endif %}
