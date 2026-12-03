@@ -1439,7 +1439,8 @@ class AcceptanceRun(unittest.TestCase):
 
     def probe_manifest(self):
         run = self.bundle()["run"]["id"]
-        return json.load(open(os.path.join(self.tmp, "evidence", "acceptance", "probes", run + ".json")))
+        with open(os.path.join(self.tmp, "evidence", "acceptance", "probes", run + ".json")) as fh:
+            return json.load(fh)
 
     def test_a_launcher_that_verifies_each_key_deleted_has_it_recorded(self):
         fab = self.fabric.start()

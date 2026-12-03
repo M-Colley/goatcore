@@ -671,7 +671,8 @@ def _rotation_leftover_rows(repo: str, s: str) -> list:
             if not f.endswith((".envrc", ".refs")):
                 continue
             try:
-                text = open(os.path.join(envrc, f), encoding="utf-8").read()
+                with open(os.path.join(envrc, f), encoding="utf-8") as fh:
+                    text = fh.read()
             except OSError:
                 continue
             for m in re.finditer(r"^\s*(?:export\s+)?([A-Z0-9_]+)=", text, re.M):
