@@ -52,6 +52,32 @@ class Rendered(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             return json.loads(out.read_text())
 
+    def condition(self, path, name, extra):
+        """A task's `when`, evaluated by ansible with the given vars."""
+        when = task(path, name)["when"]
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "when.json"
+            pb = [{"hosts": "all", "gather_facts": False, "become": False, "vars": dict(extra),
+                   "tasks": [{"ansible.builtin.copy": {"dest": str(out), "content": "{{ (%s) | bool | to_json }}" % when}}]}]
+            (pathlib.Path(d) / "p.yml").write_text(yaml.safe_dump(pb, sort_keys=False))
+            r = subprocess.run(["ansible-playbook", "-i", "b-1,", "-c", "local", str(pathlib.Path(d) / "p.yml"),
+                                "-e", "ansible_python_interpreter={{ ansible_playbook_python }}"],
+                               capture_output=True, text=True, cwd=d, env=dict(os.environ, ANSIBLE_NOCOLOR="1"), timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return json.loads(out.read_text())
+
+    def test_the_package_is_installed_only_when_its_version_is_not(self):
+        """A reinstall runs the package's postinst, which restarts the translator,
+        and every kid is PartOf it: a second phase 13 must leave running kids alone."""
+        name = "billie-platform | install exactly the verified package and what it depends on"
+        fields = {"stdout_lines": ["Package: billie-platform", "Version: 0.3.0-5d88a39"]}
+        def installed(stdout):
+            return self.condition(PLATFORM, name, {"_bp_fields": fields, "_bp_before": {"stdout": stdout, "rc": 0}})
+        self.assertFalse(installed("install ok installed 0.3.0-5d88a39"))
+        self.assertTrue(installed("install ok installed 0.2.0-1"))
+        self.assertTrue(installed("deinstall ok config-files 0.3.0-5d88a39"))
+        self.assertTrue(self.condition(PLATFORM, name, {"_bp_fields": fields, "_bp_before": {"stdout": "", "rc": 1}}))
+
     def kid_vars(self, sensor):
         return {"release_file_component": "billie-kid-weather-station-bite", "billie_sensors": [sensor],
                 "_bk_s": sensor, "_bk_parts": ["weather-station-bite", "0.1.0"]}

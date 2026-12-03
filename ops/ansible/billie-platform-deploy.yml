@@ -15,9 +15,11 @@
 #      nothing is installed;
 #   2. the release-file role puts the verified package in place and writes the
 #      deploy ledger row;
-#   3. apt installs exactly that package, again even when its version is
-#      installed already, with what it depends on, and the version dpkg then
-#      reports must be the package's;
+#   3. apt installs exactly that package, with what it depends on, unless
+#      dpkg reports that version installed already: a reinstall runs the
+#      package's postinst, which restarts the translator, and every kid is
+#      part of it, so a second run would restart every kid. The version dpkg
+#      then reports must be the package's;
 #   4. a node with no identity gets one, named for the machine, with
 #      `billie init <machine> --supply connected`; one that has an identity
 #      keeps it (billie init refuses to overwrite one);
@@ -73,7 +75,14 @@
             fail_msg: "{{ _bp_pkg.stdout }} is not the Billie platform's package ({{ _bp_fields.stdout_lines | join(', ') }}): the release's file for this host must be its .deb"
             quiet: true
 
+        - name: billie-platform | the version installed before
+          ansible.builtin.command: dpkg-query --showformat '${Status} ${Version}' --show billie-platform
+          register: _bp_before
+          changed_when: false
+          failed_when: false
+
         - name: billie-platform | install exactly the verified package and what it depends on
+          when: "_bp_before.rc != 0 or _bp_before.stdout != 'install ok installed ' ~ (_bp_fields.stdout_lines[1] | regex_replace('^Version: ', ''))"
           ansible.builtin.command:
             argv: [apt-get, install, --yes, --reinstall, --allow-downgrades, --no-install-recommends, "{{ _bp_pkg.stdout }}"]
           environment:
