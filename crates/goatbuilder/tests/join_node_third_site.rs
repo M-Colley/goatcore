@@ -305,6 +305,11 @@ fn join_node(s: &Site, from: Option<&str>) -> (Output, serde_json::Value) {
 }
 
 fn join_node_with(s: &Site, from: Option<&str>, extra: &[&str]) -> (Output, serde_json::Value) {
+    join_node_env(s, from, extra, &[])
+}
+
+/// As [`join_node_with`], with more credentials in the run's environment.
+fn join_node_env(s: &Site, from: Option<&str>, extra: &[&str], env: &[(&str, &str)]) -> (Output, serde_json::Value) {
     let mut args = vec![
         "-C".to_string(),
         s.checkout.display().to_string(),
@@ -359,6 +364,7 @@ fn join_node_with(s: &Site, from: Option<&str>, extra: &[&str]) -> (Output, serd
         .envs(PLAY_SECRETS)
         .env("GOAT_NO_FUN", "1")
         .envs(STORAGE_SECRETS)
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     let v = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
@@ -1462,4 +1468,148 @@ fn phase_3_takes_gammas_shared_secrets_from_alpha_before_the_node_changes() {
     assert_eq!(secrets.len(), 1, "{log}");
     let baseline = lines.iter().position(|l| l.starts_with("play ") && l.contains("mgmt-host-baseline.yml")).expect("phase 5 ran");
     assert!(secrets[0] < baseline, "{log}");
+}
+
+/// Gate row I3's proof on the fixture: gamma declares everything a joining
+/// site can (its obs stack on its one host, the read-only NetBird dashboard,
+/// and, with a write class open, the admin surfaces). This test's copy only:
+/// its gate G3 record passes class 1, so join-node opens it (GB-475).
+fn declare_everything_at_gamma(checkout: &Path) {
+    let a = checkout.join("ops/ansible");
+    std::fs::write(a.join("group_vars/all.yml"), "goatnet_hub_site: alpha\nisland_write_classes: [1]\n").unwrap();
+    std::fs::create_dir_all(a.join("files")).unwrap();
+    let passed = serde_json::json!({ "passed": { "1": true, "2": false, "3": false, "4": false, "5": false } });
+    std::fs::write(a.join("files/island-write-class-g3.json"), passed.to_string()).unwrap();
+    let gv = a.join("group_vars/gamma_hosts/vars.yml");
+    let text = std::fs::read_to_string(&gv).unwrap().replace("auth_audience: netbird\n", "auth_audience: gamma-mgmt\n");
+    std::fs::write(&gv, format!("{text}obs_colocated_site_zones:\n  gamma: zagros.example.org\nnetbird_dashboard_read_only: true\n")).unwrap();
+    std::fs::create_dir_all(a.join("host_vars")).unwrap();
+    std::fs::write(a.join("host_vars/gamma-core-1.yml"), "goatnet_site: gamma\n").unwrap();
+    let r = repo_root();
+    for play in [
+        "obs.yml",
+        "grafana-oidc-client-at-hub.yml",
+        "dashboard-oidc-client-at-hub.yml",
+        "dashboard-deploy.yml",
+        "portal-deploy.yml",
+        "id-admin-console-deploy.yml",
+        "onboard-runner-deploy.yml",
+    ] {
+        std::fs::copy(r.join("ops/ansible").join(play), a.join(play)).unwrap();
+    }
+}
+
+/// The credentials gamma's obs stack and admin surfaces read, and the
+/// stand-in value each run holds.
+const EVERYTHING_SECRETS: [(&str, &str); 3] = [
+    ("GAMMA_GRAFANA_ADMIN_PASS", "GRAFANAADMIN-SENTINEL-0009"),
+    ("GAMMA_GRAFANA_OIDC_CLIENT_SECRET", "GRAFANAOIDC-SENTINEL-0010-0123456789ab"),
+    ("GAMMA_POSTGRES_EXPORTER_PASS", "PGEXPORTER-SENTINEL-0011"),
+];
+
+/// Gate row I3, declared = deployed on the fixture: gamma declares everything
+/// a joining site can (its obs stack on its one host, the read-only NetBird
+/// dashboard, and, with island write class 1 open, the admin surfaces), and a
+/// run from phase 1 builds every service the end-state model marks present
+/// on gamma-core-1 by a play it ran, with no operator step. Each client the
+/// site's surfaces need is written at the hub (alpha) first. gamma's own SPIRE
+/// server and agent (ADR 1164) are among them.
+#[test]
+fn gamma_declares_everything_and_the_run_builds_all_of_it() {
+    let s = site();
+    declare_everything_at_gamma(&s.checkout);
+    let (out, v) = join_node_env(&s, None, &[], &EVERYTHING_SECRETS);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(resume_at(&v), None, "an operator step: {}", says(&out));
+    let mut seen = phases(&v);
+    seen.dedup();
+    assert_eq!(seen, (1..=15).collect::<Vec<u64>>(), "{}", says(&out));
+    let model = Command::new("python3")
+        .arg(s.checkout.join("ops/goatbuilder/endstate/endstate.py"))
+        .args(["model", "gamma", "--root"])
+        .arg(&s.checkout)
+        .output()
+        .unwrap();
+    assert!(model.status.success(), "{}", says(&model));
+    let model: serde_json::Value = serde_json::from_slice(&model.stdout).unwrap();
+    let declared: Vec<&str> = model["services"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, sv)| sv["present"] == true && sv["hosts"].as_array().is_some_and(|h| h.iter().any(|n| n == "gamma-core-1")))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let named: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "not-run")
+        .filter_map(|c| c["detail"].as_str())
+        .collect();
+    let log = std::fs::read_to_string(&s.log).unwrap();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    let at = |play: &str, target: &str| plays.iter().position(|l| l.contains(play) && l.contains(target));
+    let built = [
+        ("traefik", "lan-traefik-routes.yml"),
+        ("netbird-mgmt", "bootstrap"),
+        ("signal-server", "bootstrap"),
+        ("pgbackrest", "bootstrap"),
+        ("ory", "ory-deploy.yml"),
+        ("kratos-selfservice-ui", "ory-deploy.yml"),
+        ("mesh-coredns", "goat-coredns.yml"),
+        ("fabric-health", "fabric-health-deploy.yml"),
+        ("mesh-health", "mesh-health-deploy.yml"),
+        ("peer-health", "peer-health-deploy.yml"),
+        ("node-net-health", "node-net-health-deploy.yml"),
+        ("ntp-health-pub", "ntp-health-pub-deploy.yml"),
+        ("minio", "minio-bootstrap.yml"),
+        ("audit-subscriber", "audit-subscriber-deploy.yml"),
+        ("zenoh-router", "zenoh-deploy.yml"),
+        ("spire", "spire-deploy.yml"),
+        ("spire-agent", "spire-deploy.yml"),
+        ("admit-audit", "bootstrap"),
+        ("prometheus", "obs.yml"),
+        ("alertmanager", "obs.yml"),
+        ("grafana", "obs.yml"),
+        ("obs-exporters", "obs.yml"),
+        ("netbird-dashboard", "dashboard-deploy.yml"),
+        ("portal", "portal-deploy.yml"),
+        ("id-admin-console", "id-admin-console-deploy.yml"),
+        ("onboard-runner", "onboard-runner-deploy.yml"),
+    ];
+    let line = |svc: &str| named.iter().find(|d| d.starts_with(&format!("{svc} \u{2014} "))).copied();
+    let mut open: Vec<&str> = Vec::new();
+    for svc in &declared {
+        if let Some(d) = line(svc) {
+            assert!(d.contains("(ADR 1164)"), "{svc} is declared and named for a reason other than ADR 1164: {d}");
+            open.push(svc);
+            continue;
+        }
+        let (_, play) = built
+            .iter()
+            .find(|(b, _)| b == svc)
+            .unwrap_or_else(|| panic!("{svc} is declared at gamma-core-1, and no play of this test builds it: {named:#?}"));
+        assert!(
+            *play == "bootstrap" || at(play, "gamma-core-1").is_some(),
+            "{svc}: {play} did not run on gamma-core-1:\n{log}"
+        );
+    }
+    for svc in ["prometheus", "grafana", "netbird-dashboard", "portal", "id-admin-console", "onboard-runner"] {
+        assert!(declared.contains(&svc), "gamma declares {svc}: {declared:?}");
+    }
+    // The site's clients are written at the hub, before the plays that use them.
+    for (hub_play, site_play) in [
+        ("grafana-oidc-client-at-hub.yml", "obs.yml"),
+        ("dashboard-oidc-client-at-hub.yml", "dashboard-deploy.yml"),
+    ] {
+        let hub = plays
+            .iter()
+            .position(|l| l.contains(hub_play) && l.contains("joining_site_group=gamma_hosts") && !l.contains("check_only=true"))
+            .unwrap_or_else(|| panic!("{hub_play} did not write gamma's client at the hub:\n{log}"));
+        let site = at(site_play, "gamma-core-1").unwrap();
+        assert!(hub < site, "{hub_play} runs before {site_play}:\n{log}");
+    }
+    assert_no_secret_in_any_record(&s, &says(&out));
+    open.sort();
+    assert!(open.is_empty(), "declared at gamma-core-1 and not built: {open:?}");
 }
