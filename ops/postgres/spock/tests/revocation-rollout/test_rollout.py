@@ -89,7 +89,7 @@ def main():
             start_container()
 
         for database in ("fixture_nb", "fixture_kr", "fixture_bad", "fixture_nb_peer", "fixture_kr_peer", "kratos",
-                         "fixture_nb_role", "fixture_kr_group"):
+                         "fixture_nb_role", "fixture_kr_group", "fixture_kr_sess"):
             sql("postgres", "CREATE DATABASE " + database + ";")
         sql("fixture_nb", """
             CREATE TABLE setup_keys(id text PRIMARY KEY, revoked boolean NOT NULL DEFAULT false);
@@ -600,6 +600,125 @@ def main():
         sql(G, guards["kratos"])
         check(G, "NOT goat_revocation_kind_live('kratos.identity.group')", "a reinstall made the group kind live by itself")
         print("PASS the removal script takes the group kind out at a site and is idempotent; a reinstall stages it again",
+              flush=True)
+
+        # Session ends (kratos.sessions), on a sessions table shaped as Kratos
+        # makes it: issued_at and expires_at are UTC without zone, and an
+        # identity delete cascades to its sessions.
+        S = "fixture_kr_sess"
+        P, Q, D, R, E = (f"00000000-0000-4000-8000-00000000005{n}" for n in range(5))
+        sess_events = lambda i: sql(S, "SELECT count(*) FROM goat_revocations WHERE kind='kratos.sessions' "
+                                       f"AND subject_id='{i}' AND action='revoke';")
+        def login(name, identity, issued="0 minutes", expires="1 day"):
+            sql(S, f"INSERT INTO sessions(id, identity_id, issued_at, expires_at) VALUES ('{name}', '{identity}', "
+                   f"(clock_timestamp() AT TIME ZONE 'UTC') - interval '{issued}', "
+                   f"(clock_timestamp() AT TIME ZONE 'UTC') + interval '{expires}');")
+        held = lambda name: sql(S, f"SELECT count(*) FROM sessions WHERE id='{name}';") == "1"
+        sql(S, f"""
+            CREATE TABLE identities(id uuid PRIMARY KEY,state text NOT NULL,state_changed_at timestamptz,metadata_public jsonb);
+            CREATE TABLE sessions(id text PRIMARY KEY,
+                                  identity_id uuid NOT NULL REFERENCES identities(id) ON DELETE CASCADE,
+                                  issued_at timestamp NOT NULL, expires_at timestamp NOT NULL,
+                                  active boolean NOT NULL DEFAULT true);
+            INSERT INTO identities VALUES ('{P}','active',now(),'{{}}'),('{Q}','active',now(),'{{}}'),
+                                          ('{D}','active',now(),'{{}}'),('{R}','active',now(),'{{}}'),
+                                          ('{E}','active',now(),'{{}}');
+        """)
+        sql(S, guards["kratos"])
+        check(S, "EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='goat_capture_sessions')", "the session capture was not installed")
+        login("p-staged", P)
+        sql(S, f"DELETE FROM sessions WHERE identity_id='{P}';")
+        assert sess_events(P) == "0", "a staged session kind was recorded before it was live"
+        print("PASS a staged session kind records nothing until it is live", flush=True)
+
+        sql(S, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(S, "goat_revocation_kind_live('kratos.sessions')", "the session kind did not go live")
+        login("p-1", P); login("p-2", P); login("q-1", Q)
+        sql(S, f"DELETE FROM sessions WHERE identity_id='{P}';")
+        assert sess_events(P) == "1", "a revoke-all of an identity's sessions was not recorded once"
+        assert held("q-1") and sess_events(Q) == "0", "another identity's session or record was touched"
+        sql(S, "UPDATE sessions SET active=false WHERE id='q-1';")
+        login("q-expired", Q, issued="2 days", expires="-1 hour")
+        sql(S, "DELETE FROM sessions WHERE expires_at <= clock_timestamp() AT TIME ZONE 'UTC';")
+        assert sess_events(Q) == "0", "a single-session revoke or the expiry cleanup was recorded as a revoke-all"
+        login("d-1", D)
+        sql(S, f"DELETE FROM identities WHERE id='{D}';")
+        assert sess_events(D) == "0", "an identity delete's cascade was recorded as a session revoke"
+        login("r-1", R)
+        sql(S, f"UPDATE identities SET state='inactive' WHERE id='{R}';")
+        assert not held("r-1") and sess_events(R) == "0", \
+            "a deactivation did not end the sessions, or its session delete was recorded as a separate revoke"
+        # Kratos's revoke-all deletes expired rows too and answers 204: a
+        # person whose only rows at this site have expired is still recorded.
+        login("e-expired", E, issued="3 days", expires="-2 days")
+        sql(S, f"DELETE FROM sessions WHERE identity_id = '{E}';")
+        assert sess_events(E) == "1", "a revoke-all over expired rows only was not recorded"
+        print("PASS a revoke-all is recorded once, expired rows only included; a single-session revoke, expiry cleanup, "
+              "identity delete and deactivation are not", flush=True)
+
+        # Arrival from another site: every session held here ends, a login
+        # made after the event's own time (while cut off) included.
+        # p-cutoff is issued after the latest revoke, p-ahead by a clock ahead
+        # of this database's: only the arrival rule ends them.
+        login("p-before", P, issued="2 hours"); login("p-cutoff", P); login("p-ahead", P, issued="-2 minutes")
+        sql(S, f"""SET session_replication_role=replica;
+                   INSERT INTO goat_revocations(kind,subject_id,action,at,actor,site)
+                   VALUES ('kratos.sessions','{P}','revoke',now() - interval '1 hour','kratos','site-b');
+                   SET session_replication_role=origin;""")
+        assert not held("p-before") and not held("p-cutoff") and not held("p-ahead"), \
+            "a session survived the arrival of a revoke-all"
+        assert sess_events(P) == "2", "the arrival recorded a new revoke"
+        # A later re-apply ends only sessions issued up to the latest revoke.
+        login("p-old", P, issued="3 hours"); login("p-later", P)
+        sql(S, "SELECT goat_revocation_sweep();")
+        assert not held("p-old"), "a re-apply kept a session issued before the revoke"
+        assert held("p-later"), "a re-apply ended a login made after the revoke"
+        assert sess_events(P) == "2", "a re-apply recorded a new revoke"
+        print("PASS on arrival every session ends; a re-apply ends only those issued up to the revoke and records nothing", flush=True)
+
+        sql(S, """CREATE OR REPLACE FUNCTION goat_revocation_apply(p_kind text, p_subject text) RETURNS integer
+                  LANGUAGE plpgsql AS $$
+                  BEGIN
+                    CASE p_kind
+                      WHEN 'kratos.identity' THEN RETURN 0;
+                      WHEN 'kratos.identity.deleted' THEN RETURN 0;
+                      WHEN 'kratos.identity.group' THEN RETURN 0;
+                    END CASE;
+                  END $$;""")
+        check(S, "NOT goat_revocation_kind_live('kratos.sessions')", "the session kind stays live under an apply without it")
+        check(S, "NOT (goat_revocation_kinds_report()->'accepts' ? 'kratos.sessions') "
+                 "AND NOT (goat_revocation_kinds_report()->'live' ? 'kratos.sessions')",
+              "the report still offers the session kind to peers")
+        sql(S, f"DELETE FROM sessions WHERE identity_id='{P}';")
+        assert sess_events(P) == "2", "a revoke-all was recorded under an apply without the kind"
+        assert "kratos.sessions" not in sql(S, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));"), \
+            "reconcile made the session kind live under an apply without it"
+        sql(S, guards["kratos"])
+        sql(S, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(S, "goat_revocation_kind_live('kratos.sessions')", "reinstalling the guard did not bring the session kind back")
+        print("PASS an older apply installed over the guard turns the session kind off", flush=True)
+
+        # A copy installed over a ledger that holds a kind it does not list (a
+        # rollback after a newer copy recorded it) installs: the ledger keeps
+        # every row, and the check refuses only new rows of that kind.
+        sql(S, """ALTER TABLE goat_revocations DROP CONSTRAINT goat_revocations_kind_check;
+                  INSERT INTO goat_revocations(kind,subject_id,action,actor) VALUES ('kratos.future','x','revoke','newer');""")
+        sql(S, guards["kratos"])
+        sql(S, "INSERT INTO goat_revocations(kind,subject_id,action,actor) VALUES ('kratos.future','y','revoke','newer');", fail=True)
+        print("PASS a guard installs over a ledger holding a newer kind and refuses new rows of it", flush=True)
+
+        sql(S, (GUARDS / "kratos-sessions-remove.sql").read_text())
+        check(S, "NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='goat_capture_sessions')",
+              "the removal script left the session capture")
+        check(S, "NOT EXISTS (SELECT 1 FROM goat_revocation_kinds_live WHERE kind='kratos.sessions')",
+              "the removal script left the session kind live")
+        login("p-after-remove", P)
+        sql(S, f"DELETE FROM sessions WHERE identity_id='{P}';")
+        assert sess_events(P) == "2", "a revoke-all was recorded after the removal script"
+        sql(S, (GUARDS / "kratos-sessions-remove.sql").read_text())
+        sql(S, guards["kratos"])
+        check(S, "NOT goat_revocation_kind_live('kratos.sessions')", "a reinstall made the session kind live by itself")
+        print("PASS the removal script takes the session kind out at a site and is idempotent; a reinstall stages it again",
               flush=True)
 
         # Exercise the installed privileged helper, not a copied SQL snippet.

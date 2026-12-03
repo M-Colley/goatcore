@@ -148,3 +148,4 @@ jobs:
           netbird-x6-group-remove-at-a-edit-at-b
           netbird-x6-role-demote-at-a-login-at-b
           kratos-x6-group-remove-at-a-edit-at-b
+          kratos-x11-session-revoke-reaches-b
