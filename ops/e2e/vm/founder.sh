@@ -144,7 +144,9 @@
 #
 # --node-address USER@ADDRESS (with --then network-tap or network-jump, gate rows J22 and
 # J16 on hardware): the --then machine is the real machine at ADDRESS, reached from this
-# machine over SSH as USER, which has sudo there; no VM is made for it. There is no
+# machine over SSH as USER, which is the lab's first-reach account, ubuntu (join-node
+# reaches every new machine as the project's deploy.ssh_user), with key login and
+# NOPASSWD sudo there; no VM is made for it. There is no
 # default: the run reaches only the machine named. It joins the lab's segment at the
 # address its VM would have (10.88.0.9 for a tap, 10.88.0.6 for a jump box) through
 # ops/e2e/vm/node-link.py: on this machine the segment end, a process with no root and
@@ -199,7 +201,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,180p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,183p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -329,6 +331,9 @@ if [ -n "$REAL" ]; then
   { [ "$REAL_USER@$REAL_ADDR" = "$REAL" ] && printf '%s' "$REAL_USER" | grep -Eqx '[a-z_][a-z0-9_-]{0,31}' \
     && printf '%s' "$REAL_ADDR" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}'; } \
     || die "--node-address is <user>@<IPv4 address> of the real machine, not $REAL"
+  # join-node reaches every new machine as the project's deploy.ssh_user, the lab's
+  # ubuntu, from its phase 2 on: another account fails there, after the founder's run.
+  [ "$REAL_USER" = ubuntu ] || die "--node-address's user is the lab's first-reach account, ubuntu (join-node reaches every new machine as deploy.ssh_user), not $REAL_USER: give the machine an ubuntu account with key login and NOPASSWD sudo"
   case "$THEN" in
     network-tap) REAL_N=$TP_N; TP_USER=$REAL_USER ;;
     network-jump) REAL_N=$NJ_N; NJ_USER=$REAL_USER ;;
