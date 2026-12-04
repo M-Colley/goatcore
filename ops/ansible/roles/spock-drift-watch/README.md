@@ -122,6 +122,19 @@ log shows replaced with different content:
 spock_ace_lww_lost_rows{site,peer,db,table}
 ```
 
+For every peer and watched database it also reports how many tables an
+enabled subscription has not finished copying (`spock.local_sync_status`
+not `r`):
+
+```text
+spock_table_sync_pending_tables{site,peer,db}
+spock_table_sync_readable{site,peer,db}    1, or 0 when this user cannot read the catalog
+```
+
+Such a subscription reads `replicating` while the tables it is still copying
+stay short at that peer. `SpockTableCopyStuck` fires when the count stays
+above zero for two runs.
+
 It counts `insert_exists` and `update_update` rows whose local and remote
 versions differ. A resolution whose two versions are equal, such as one row
 written identically at both sites, is not a loss. A row whose versions differ

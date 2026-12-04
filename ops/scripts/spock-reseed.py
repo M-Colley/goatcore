@@ -982,6 +982,74 @@ def admin_ids(side, db):
                                         WHERE coalesce(metadata_public -> 'groups', '[]'::jsonb) ? 'PLATFORM-ADMIN';""")}
 
 
+def owner_copy_script_head(fsub, origin, marker):
+    """The node session of an owner copy, up to its first COPY: the
+    application_name and replication origin the platform-admin guard reads as
+    the provider's table copy (with the marker row naming the subscription and
+    this session's user), then one transaction in repair mode (not replicated)
+    and replica role (no foreign-key triggers)."""
+    app = (fsub + "_copy")[:63]
+    lines = ["\\set ON_ERROR_STOP on",
+             "SET search_path = pg_catalog, pg_temp;",
+             f"SET application_name = {lit(app)};",
+             f"SELECT pg_replication_origin_session_setup({lit(origin)});",
+             "BEGIN;",
+             "SELECT spock.repair_mode(true);",
+             "SET LOCAL session_replication_role = replica;"]
+    if marker:
+        lines.append(f"INSERT INTO {MARKER} (sub_name, copy_user) VALUES ({lit(fsub)}, session_user) "
+                     "ON CONFLICT (sub_name) DO UPDATE SET copy_user = EXCLUDED.copy_user, at = clock_timestamp();")
+    return "\n".join(lines) + "\n"
+
+
+def owner_copy_script_tail():
+    return "COMMIT;\nSELECT pg_replication_origin_session_reset();\n"
+
+
+def owner_copy(node, site, db, fsub, tables, marker):
+    """Copy `tables` (schema-qualified, quoted, parents first) from the founder
+    into the node as the node's own superuser, in ONE transaction: each table's
+    rows are deleted and its founder rows streamed in from COPY ... TO STDOUT at
+    the founder straight into COPY ... FROM STDIN here, never written to disk.
+    Any error, or a transport that drops, ends the session without COMMIT, so
+    nothing of the copy is kept and a run again copies every table again.
+    The subscription from the founder must be disabled (its apply worker holds
+    the origin); it is enabled by the caller after this returns."""
+    if not is_true(node.one(db, "SELECT rolsuper FROM pg_roles WHERE rolname = session_user;")):
+        raise RuntimeError(f"{db}: --copy-as owner needs the node's psql to run as a superuser")
+    origin = node.one(db, f"SELECT sub_slot_name FROM spock.subscription WHERE sub_name = {lit(fsub)};")
+    if not origin or not node.one(db, f"SELECT 1 FROM pg_replication_origin WHERE roname = {lit(origin)};"):
+        raise RuntimeError(f"{db}: the subscription {fsub} has no replication origin here: nothing was copied")
+    w = subprocess.Popen(node.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        w.stdin.write(owner_copy_script_head(fsub, origin, marker).encode())
+        for t in tables:
+            w.stdin.write(f"DELETE FROM {t};\nCOPY {t} FROM STDIN;\n".encode())
+            r = subprocess.Popen(site.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1",
+                                                "-c", f"COPY (SELECT * FROM {t}) TO STDOUT"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for chunk in iter(lambda: r.stdout.read(1 << 16), b""):
+                w.stdin.write(chunk)
+            r.stdout.close()
+            if r.wait(timeout=600) != 0:
+                raise RuntimeError(f"{site.name}: COPY of {t} in {db} failed: "
+                                   f"{redact(' '.join(r.stderr.read().decode(errors='replace').split()))[-400:]}")
+            w.stdin.write(b"\\.\n")
+        w.stdin.write(owner_copy_script_tail().encode())
+        w.stdin.close()
+        _, err = w.communicate(timeout=600)
+    except BaseException:
+        # No COMMIT reached the node: closing the session rolls the copy back.
+        w.kill()
+        w.wait()
+        raise
+    if w.returncode != 0:
+        raise RuntimeError(f"{node.name}: the copy in {db} was rolled back: "
+                           f"{redact(' '.join(err.decode(errors='replace').split()))[-400:]}")
+    return len(tables)
+
+
 def step_reseed(node, site, peers, j, a):
     dbs = lost_dbs(j)
     quiet(node, [d["db"] for d in dbs])
@@ -1155,15 +1223,17 @@ def step_reseed(node, site, peers, j, a):
             # the roles, the marker and the truncate, as the last word.
             copy_name_check(node, d, state or f"in {db}, the subscription from the founder {fsub} and those this step pauses are disabled, "
                                               "and no table was truncated")
-            members = copy_members(node, site, db, fsub, state)
-            copy_checks(node, site, db, members, copy, state)
-            roles += make_copy_roles(node, site, db, members, local_node(node, db), d["site_node"], copy)
+            owner = getattr(a, "copy_as", "subscription") == "owner"
+            if not owner:
+                members = copy_members(node, site, db, fsub, state)
+                copy_checks(node, site, db, members, copy, state)
+                roles += make_copy_roles(node, site, db, members, local_node(node, db), d["site_node"], copy)
             # Where the platform-admin guard runs, the copy's rows come from
             # the founder only while a marker names the subscription and its
             # role (hub-authority/kratos.sql), and only the hub's grants pass.
             if has_marker(node, db):
                 if founder_is_hub(node, db, d["site_node"]):
-                    user = dsn_role(node, db, fsub, "sub_target_if")
+                    user = node.one(db, "SELECT session_user;") if owner else dsn_role(node, db, fsub, "sub_target_if")
                     node.q(db, f"""INSERT INTO {MARKER} (sub_name, copy_user) VALUES ({lit(fsub)}, {lit(user)})
                                    ON CONFLICT (sub_name) DO UPDATE SET copy_user = EXCLUDED.copy_user, at = clock_timestamp();""")
                     print(f"reseed: {db}: the founder {d['site_node']} is the hub: the copy keeps the platform admins it holds (marker for {fsub}, role {user})")
@@ -1190,8 +1260,14 @@ def step_reseed(node, site, peers, j, a):
                 node.q(db, f"BEGIN; SELECT spock.repair_mode(true); TRUNCATE {', '.join(copy)} CASCADE; COMMIT;")
                 print(f"reseed: {db}: truncated here in repair mode (not replicated): {', '.join(copy)}"
                       + (f"; emptied by the cascade, not replicated: {', '.join(emptied)}" if emptied else ""))
-            for t in order:
-                node.q(db, f"SELECT spock.sub_resync_table({lit(fsub)}, {lit(t)}::regclass, false);")
+            if owner:
+                # The copy as the node's own superuser, inside the marker (above):
+                # one transaction, nothing on disk, nothing kept unless all of it is.
+                n = owner_copy(node, site, db, fsub, order, has_marker(node, db) and founder_is_hub(node, db, d["site_node"]))
+                print(f"reseed: {db}: {n} tables copied as the node's owner in one transaction (--copy-as owner)")
+            else:
+                for t in order:
+                    node.q(db, f"SELECT spock.sub_resync_table({lit(fsub)}, {lit(t)}::regclass, false);")
         node.q(db, f"SELECT spock.sub_enable({lit(fsub)}, immediate := true);")
         print(f"reseed: {db} {fsub}: {len(copy)} tables copied again from the founder"
               + ("" if again else f"; {len(plan['same'])} left alone, the same as the founder's: {', '.join(plan['same']) or 'none'}"))
@@ -1365,7 +1441,10 @@ def step_converged(node, site, peers, j, a):
                 if dn == ds:
                     break
                 if time.time() > deadline:
-                    raise Refused("GB-349", f"{db} {t}: the node holds '{dn}' and the site '{ds}' (count and digest) after {a.wait}s")
+                    hint = ("; on identities a mismatch is most often the platform-admin guard removing PLATFORM-ADMIN from rows "
+                            "copied outside the reseed marker: compare goat_ceiling_refused at the node, and copy again with --copy-as owner"
+                            if t.split(".")[-1].strip('"') == "identities" else "")
+                    raise Refused("GB-349", f"{db} {t}: the node holds '{dn}' and the site '{ds}' (count and digest) after {a.wait}s{hint}")
                 time.sleep(2)
             print(f"converged: {db} {t}: {dn.split()[0]} rows, the same on both")
             checked.append(f"{db}:{t}")
@@ -1443,6 +1522,30 @@ def verdict(f):
         return f"cannot recover: {f['provider']} no longer holds this node's changes; rebuild this node (join-node --reseed)"
     return (f"cannot recover: {f['subscriber'] or 'its subscriber'} can no longer read this node's writes; "
             "the rebuild of this node re-creates its founder's subscription, and another peer's is rebuilt with that peer")
+
+
+PENDING_COPY_SQL = """SELECT ls.sync_nspname || '.' || ls.sync_relname FROM spock.local_sync_status ls
+                        JOIN spock.subscription s ON s.sub_id = ls.sync_subid
+                       WHERE s.sub_enabled AND ls.sync_relname IS NOT NULL AND ls.sync_status <> 'r' ORDER BY 1;"""
+
+
+def step_writers(node, a):
+    """Read-only: may the site's services start again? Refused while any table
+    an enabled subscription copies is not finished in any database with a
+    Spock node, and, when a journal is given, until its synced step passed.
+    A service started on a short table writes its own first rows there: an
+    empty Hydra creates its own network and signing keys, and those replicate
+    to every site."""
+    why = "a service started now writes its own first rows to a table still being copied (an empty Hydra creates its own network and signing keys) and they replicate to every site"
+    if a.journal and not Journal(a.journal).get("synced").get("ok"):
+        raise Refused("GB-348", f"the synced step has not passed in this journal: keep the site's services stopped; {why}; run synced first")
+    short = []
+    for db in spock_dbs(node):
+        short += [f"{db} {r[0]}" for r in node.q(db, PENDING_COPY_SQL)]
+    if short:
+        raise Refused("GB-348", f"tables still being copied: {', '.join(short)}: keep the site's services stopped; {why}; run synced, then this check again")
+    print("writers: every table every enabled subscription copies is finished; the site's services may start")
+    return 0
 
 
 def step_slots(node, others, a):
@@ -1864,6 +1967,47 @@ def self_test():
         assert "sub_enabled" not in swept["other"], swept
     finally:
         globals().update(saved)
+    head = owner_copy_script_head("sub_a_to_b", "spk_origin", True)
+    assert head.startswith("\\set ON_ERROR_STOP on\nSET search_path = pg_catalog, pg_temp;\n"), head
+    assert "SET application_name = 'sub_a_to_b_copy';" in head, head
+    assert "pg_replication_origin_session_setup('spk_origin')" in head, head
+    assert head.index("BEGIN;") < head.index("spock.repair_mode(true)") < head.index("session_replication_role = replica"), head
+    assert "INSERT INTO public.goat_reseed_copy (sub_name, copy_user) VALUES ('sub_a_to_b', session_user)" in head, head
+    assert "goat_reseed_copy" not in owner_copy_script_head("sub_a_to_b", "spk_origin", False)
+    long_sub = "s" * 70
+    assert f"SET application_name = '{(long_sub + '_copy')[:63]}';" in owner_copy_script_head(long_sub, "o", False)
+    assert owner_copy_script_tail() == "COMMIT;\nSELECT pg_replication_origin_session_reset();\n"
+    class WritersSide:
+        def __init__(self, pending):
+            self.pending = pending
+        def q(self, db, sql):
+            if "pg_database" in sql:
+                return [["hydra"], ["postgres"]]
+            if "local_sync_status" in sql:
+                return [[t] for t in self.pending] if db == "hydra" else []
+            return []
+        def one(self, db, sql):
+            if "pg_extension" in sql:
+                return "1" if db == "hydra" else "0"
+            if "spock.local_node" in sql or "local_node" in sql:
+                return "site_b_hydra" if db == "hydra" else ""
+            return ""
+    try:
+        step_writers(WritersSide(["public.networks", "public.hydra_jwk"]), argparse.Namespace(journal=None))
+        raise AssertionError("writers passed while hydra tables were still being copied")
+    except Refused as e:
+        assert e.code == "GB-348" and "hydra public.networks" in e.line and "network and signing keys" in e.line, e.line
+    assert step_writers(WritersSide([]), argparse.Namespace(journal=None)) == 0
+    with tempfile.TemporaryDirectory() as d:
+        jp = os.path.join(d, "w.json")
+        Journal(jp).put("lost", ok=True)
+        try:
+            step_writers(WritersSide([]), argparse.Namespace(journal=jp))
+            raise AssertionError("writers passed before synced")
+        except Refused as e:
+            assert "synced step has not passed" in e.line, e.line
+        Journal(jp).put("synced", ok=True)
+        assert step_writers(WritersSide([]), argparse.Namespace(journal=jp)) == 0
     print("spock-reseed: self-test ok")
     return 0
 
@@ -1872,7 +2016,7 @@ def main():
     if sys.argv[1:] == ["--self-test"]:
         return self_test()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("step", choices=STEPS + ("slots",))
+    ap.add_argument("step", choices=STEPS + ("slots", "writers"))
     ap.add_argument("--node-psql", required=True)
     ap.add_argument("--site-psql")
     ap.add_argument("--peer-psql", action="append", default=[], metavar="NAME=CMD")
@@ -1881,6 +2025,9 @@ def main():
     ap.add_argument("--size-fraction", type=float, default=0.25)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--accept", default="", metavar="DIGEST")
+    ap.add_argument("--copy-as", dest="copy_as", choices=("subscription", "owner"), default="subscription",
+                    help="reseed step: copy as the subscription's roles through Spock's table copy (default), or as the "
+                         "node's own superuser in one transaction, for a site whose replication login is not a superuser")
     a = ap.parse_args()
     node = Side("node", a.node_psql)
     peers = {}
@@ -1890,6 +2037,15 @@ def main():
             print(f"spock-reseed: --peer-psql takes NAME=CMD, not {p!r}", file=sys.stderr)
             return 2
         peers[name] = Side(name, cmd)
+    if a.step == "writers":
+        try:
+            return step_writers(node, a)
+        except Refused as e:
+            print(f"{e.code}: {e.line}", file=sys.stderr)
+            return 1
+        except RuntimeError as e:
+            print(f"spock-reseed: writers: {e}", file=sys.stderr)
+            return 2
     if a.step == "slots":
         others = dict(peers)
         if a.site_psql:

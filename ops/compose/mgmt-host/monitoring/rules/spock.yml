@@ -223,6 +223,21 @@ groups:
       # that table per peer (spock_ceiling_refused_rows, the table as it
       # stands). drift-watch runs hourly, so the window is 2h. Critical: with
       # reason not_hub, a site wrote a grant past its own guard.
+      # A subscription that reads replicating while tables it is copying stay
+      # unfinished: their rows are short at that peer until the copy ends. A
+      # copy that cannot finish retries without end. drift-watch runs hourly,
+      # so two runs in a row.
+      - alert: SpockTableCopyStuck
+        expr: spock_table_sync_pending_tables > 0
+        for: 2h
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} has {{ $value | printf \"%.0f\" }} table(s) in {{ $labels.db }} its subscription has not finished copying"
+          description: "An enabled subscription at peer {{ $labels.peer }} (database {{ $labels.db }}) has tables whose copy is not finished (spock.local_sync_status not 'r') for two drift-watch runs; those tables are short there. A copy that cannot finish logs 'BEGIN on target node failed' at that peer. Copy them again with spock-reseed.py (--copy-as owner where the replication login is not a superuser)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/spock-site-rebuild.md"
+
       - alert: SpockCeilingRefused
         expr: increase(spock_ceiling_refused_rows[2h]) > 0
         labels:
