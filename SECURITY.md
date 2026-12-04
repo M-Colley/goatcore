@@ -21,7 +21,18 @@ Include: a description of the issue and its impact; reproduction steps or a proo
 | Acknowledgement | 3 working days |
 | Triage and severity | 7 working days |
 | Fix or mitigation for a confirmed high or critical issue | 30 days, with a coordinated disclosure date agreed with you |
-| Public advisory | when the fix is released, crediting you unless you prefer otherwise |
+| Public advisory | when the security release carrying the fix is published (see below), crediting you unless you prefer otherwise |
+
+### How a fix is released
+
+Security fixes are released together, in a security release, in this order:
+
+1. **Fix.** Each confirmed issue gets a draft advisory, a severity and an owner. The fix is written and reviewed privately, with its tests run in private CI. Nothing about it is pushed to this repository yet.
+2. **Batch.** The fixes that are ready by the release's cut-off go into one release, built privately. A fix that is not ready goes into the next one.
+3. **Deploy.** The maintainers deploy that build to the environments they operate, one at a time, and verify each, before anything is public.
+4. **Disclose.** In one step: the fixes merge to `main`, the release is tagged and published, and every advisory in the release is published with its patched version. One changelog entry lists them.
+
+The published advisories are how partners and operators of other goat deployments are told. Each advisory names the release that fixes it and any workaround for those who cannot upgrade at once. If an issue is being exploited or becomes public before its release, the release is made at once with the fixes that are ready.
 
 ### A defect in an upstream project
 
