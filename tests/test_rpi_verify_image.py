@@ -133,6 +133,54 @@ def test_a_changed_or_added_file_of_the_boot_partition_fails(world):
     assert "[ok] boot partition: 1 of the image's own files are the image's" in out
 
 
+def mmd(card, path):
+    subprocess.run(["mmd", "-i", "%s@@%d" % (card, BOOT * 512), "::/" + path], check=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+
+
+def test_macos_metadata_on_the_boot_partition_is_ignored_and_any_other_extra_file_fails(world):
+    """A Mac writes Spotlight, file-event and trash folders and ._ files on a
+    FAT volume it mounts: they are not the card's content. Anything else extra
+    still fails."""
+    builder, card, image = world
+    tmp = card.parent
+    (tmp / "meta").write_text("x\n")
+    for d in (".Spotlight-V100", ".Spotlight-V100/Store-V2", ".fseventsd", ".Trashes", ".Trashes/501", ".TemporaryItems"):
+        mmd(card, d)
+    for f in (".Spotlight-V100/Store-V2/store.db", ".fseventsd/fseventsd-uuid", ".Trashes/501/x", ".TemporaryItems/folders.501",
+              ".metadata_never_index", ".DS_Store", "helper-scripts/.DS_Store", "._cmdline.txt", "helper-scripts/._x"):
+        mcopy(card, tmp / "meta", f)
+    rc, out = verify(builder, card, image)
+    assert rc == 0, out
+    assert "[ok] boot partition: 9 macOS metadata files ignored (.Spotlight-V100, .fseventsd, .Trashes, .TemporaryItems, .metadata_never_index, .DS_Store, ._*)" in out
+    (tmp / "notes.txt").write_text("x\n")
+    mcopy(card, tmp / "notes.txt", "notes.txt")
+    mcopy(card, tmp / "notes.txt", ".Spotlight-notes.txt")
+    rc, out = verify(builder, card, image)
+    assert rc == 1, out
+    assert "[FAIL] boot partition: notes.txt is in neither the image nor 01-flash.sh's copy list" in out
+    assert "[FAIL] boot partition: .Spotlight-notes.txt is in neither the image nor 01-flash.sh's copy list" in out
+    assert ".fseventsd/fseventsd-uuid is in neither" not in out
+    # .metadata_never_index and .TemporaryItems are set aside at the top of the
+    # partition only; elsewhere they are extra files like any other.
+    mcopy(card, tmp / "notes.txt", "helper-scripts/.metadata_never_index")
+    rc, out = verify(builder, card, image)
+    assert "[FAIL] boot partition: helper-scripts/.metadata_never_index is in neither the image nor 01-flash.sh's copy list" in out
+
+
+def test_a_hidden_extra_file_on_the_boot_partition_fails(world):
+    """FAT's hidden attribute keeps a file out of a plain mdir listing: the
+    check lists hidden files too, so one is still an extra file."""
+    builder, card, image = world
+    tmp = card.parent
+    (tmp / "payload.sh").write_text("#!/bin/sh\n")
+    mcopy(card, tmp / "payload.sh", "payload.sh")
+    subprocess.run(["mattrib", "-i", "%s@@%d" % (card, BOOT * 512), "+h", "::/payload.sh"], check=True,
+                   env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+    rc, out = verify(builder, card, image)
+    assert rc == 1, out
+    assert "[FAIL] boot partition: payload.sh is in neither the image nor 01-flash.sh's copy list" in out
+
+
 def test_a_user_data_with_no_key_fails(world):
     builder, card, image = world
     ud = builder / "cloud-init-configs/user-data"
@@ -194,6 +242,71 @@ exec "$@"
     r = subprocess.run(["bash", str(builder / "01b-verify-image.sh"), str(tmp_path / "gone"), str(image)], capture_output=True, text=True,
                        timeout=60, env=env, stdin=subprocess.DEVNULL)
     assert r.returncode == 2 and not calls.exists(), r.stderr
+
+
+def test_on_macos_the_card_is_read_from_its_raw_device_in_large_blocks(world, tmp_path):
+    """/dev/diskN is buffered and reads in 16 KB transfers; /dev/rdiskN with dd
+    in blocks of up to 4 MiB at the partition offsets does not. Here dd is a stand-in that reads the card file for /dev/rdisk4."""
+    builder, card, image = world
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    calls = tmp_path / "calls"
+    real_dd = shutil.which("dd")
+    (bin_ / "uname").write_text("#!/usr/bin/env bash\necho Darwin\n")
+    (bin_ / "dd").write_text("""#!/usr/bin/env bash
+echo "dd $*" >> "$STUB_CALLS"
+[ -z "${STUB_DD_FAIL:-}" ] || { echo "dd: /dev/rdisk4: Input/output error" >&2; exit 1; }
+args=()
+for a in "$@"; do case "$a" in if=/dev/rdisk4) args+=("if=$STUB_RAW") ;; *) args+=("$a") ;; esac; done
+exec %s "${args[@]}"
+""" % real_dd)
+    for f in ("uname", "dd"):
+        (bin_ / f).chmod(0o755)
+    env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), STUB_CALLS=str(calls), STUB_RAW=str(card))
+    data = card.read_bytes()
+    out = tmp_path / "out"
+
+    def read(disk, off, n):
+        if calls.exists():
+            calls.unlink()
+        r = subprocess.run(["bash", "-c", 'source "$1"; disk_range "$2" "$3" "$4" > "$5"', "_", str(builder / "01b-verify-image.sh"),
+                            disk, str(off), str(n), str(out)], capture_output=True, text=True, timeout=60, env=env)
+        assert r.returncode == 0, r.stderr
+        return out.read_bytes(), (calls.read_text().splitlines() if calls.exists() else [])
+
+    # The root partition starts at 17 MiB: up to the 20 MiB boundary in 1 MiB
+    # blocks, then the rest of it (44 MiB) in 4 MiB blocks.
+    n = (64 << 20) - ROOT * 512
+    got, dd = read("/dev/disk4", ROOT * 512, n)
+    assert got == data[ROOT * 512:ROOT * 512 + n]
+    assert dd == ["dd if=/dev/rdisk4 bs=1048576 skip=17 count=3", "dd if=/dev/rdisk4 bs=4194304 skip=5 count=11"], dd
+    # Past a 4 MiB boundary, with a tail that is not a whole 4 MiB block.
+    got, dd = read("/dev/disk4", 4 << 20, (8 << 20) + 1024)
+    assert got == data[4 << 20:(12 << 20) + 1024]
+    assert dd == ["dd if=/dev/rdisk4 bs=4194304 skip=1 count=2", "dd if=/dev/rdisk4 bs=1024 skip=12288 count=1"], dd
+    got, dd = read("/dev/disk4", 0, 512)
+    assert got == data[:512] and dd == ["dd if=/dev/rdisk4 bs=512 skip=0 count=1"], dd
+    # Shorter than the way to the next boundary: sectors, never past the length.
+    got, dd = read("/dev/disk4", BOOT * 512, 3 * 512)
+    assert got == data[BOOT * 512:BOOT * 512 + 1536] and dd == ["dd if=/dev/rdisk4 bs=512 skip=2048 count=3"], dd
+    # A file (a test's card) and Linux's devices are read as they are, without dd.
+    got, dd = read(str(card), ROOT * 512, 1000)
+    assert got == data[ROOT * 512:ROOT * 512 + 1000] and dd == [], dd
+    # A raw read that fails (a card pulled, an I/O error) is a failure of the
+    # read, not a short stream that the check would call a different card.
+    r = subprocess.run(["bash", "-c", 'source "$1"; disk_range /dev/disk4 0 512 > /dev/null', "_", str(builder / "01b-verify-image.sh")],
+                       capture_output=True, text=True, timeout=60, env=dict(env, STUB_DD_FAIL="1"))
+    assert r.returncode != 0, r.stderr
+
+
+def test_the_card_is_read_only_through_disk_range():
+    text = (BUILDER / "01b-verify-image.sh").read_text()
+    for what in ("disk.mbr", "card-boot.img", "sha256)\""):
+        line = [l for l in text.splitlines() if "disk_range" in l and what in l]
+        assert line and all("|| die" in l for l in line), (what, line)
+    reads = [l for l in text.splitlines() if '"$DISK"' in l and re.search(r"\b(head|tail|cat|dd|mcopy|mdir)\b", l)]
+    assert reads == [], reads
+    assert '$DISK@@' not in text, "mtools reads a copy of the boot partition, not the card"
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="needs shellcheck")

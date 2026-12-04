@@ -478,9 +478,14 @@ flash_darwin() {
         exit 1
     fi
     ok "Boot partition: $boot"
+    # Spotlight indexes a volume it sees mounted; off at once, so the card is
+    # mounted for as short a time as the copy takes and indexed not at all.
+    mdutil -i off "$boot" >/dev/null 2>&1 || warn "Could not turn Spotlight off on $boot"
 
     step "Step 4: Copying configs to $boot"
-    copy_boot_files "$boot"
+    # macOS cp writes a ._ file beside each copy that has extended attributes
+    # on a FAT volume; COPYFILE_DISABLE stops it.
+    COPYFILE_DISABLE=1 copy_boot_files "$boot"
 
     step "Step 5: Unmounting $disk"
     diskutil unmountDisk "$disk"
@@ -532,13 +537,51 @@ flash_linux() {
 }
 
 # as_root <command...>: run it once as root. With no terminal, sudo can only ask
-# through an askpass helper, so -A is given when SUDO_ASKPASS names one.
+# through an askpass helper, so -A is given when SUDO_ASKPASS names one. sudo
+# asks the helper again after an answer that fails, and a helper that times out
+# gives an empty answer, so sudo is handed a one-time helper instead: it opens
+# the real helper's dialog once, and every later ask fails at once. A dialog
+# that timed out or was answered wrong ends the step; nothing asks again.
 as_root() {
     if [ ! -t 0 ] && [ -n "${SUDO_ASKPASS:-}" ]; then
-        sudo -A -- "$@"
+        local once rc=0
+        if ! once="$(askpass_once "$SUDO_ASKPASS")"; then
+            # Where no helper can run from TMPDIR (a noexec mount), sudo asks
+            # through the real helper, as it would without this.
+            sudo -A -- "$@"
+            return
+        fi
+        SUDO_ASKPASS="$once/askpass" sudo -A -- "$@" || rc=$?
+        rm -rf "$once"
+        return "$rc"
     else
         sudo -- "$@"
     fi
+}
+
+# sq <text>: the text as one single-quoted shell word.
+sq() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# askpass_once <helper>: a private directory holding a helper that runs
+# <helper> on its first call only; prints the directory.
+askpass_once() {
+    local d
+    d="$(mktemp -d "${TMPDIR:-/tmp}/askpass-once.XXXXXX")" || return 1
+    chmod 700 "$d"
+    {
+        printf '#!/bin/sh\n'
+        printf '[ -e %s ] && exit 1\n' "$(sq "$d/asked")"
+        printf ': > %s\n' "$(sq "$d/asked")"
+        printf 'exec %s "$@"\n' "$(sq "$1")"
+    } > "$d/askpass"
+    chmod 700 "$d/askpass"
+    # A TMPDIR mounted noexec runs nothing: then there is no one-time helper.
+    printf '#!/bin/sh\nexit 0\n' > "$d/runs"
+    chmod 700 "$d/runs"
+    "$d/runs" 2>/dev/null || { rm -rf "$d"; return 1; }
+    printf '%s\n' "$d"
 }
 
 # flash_as_root <os> <disk> <image> <allow>: the whole step as one root process,

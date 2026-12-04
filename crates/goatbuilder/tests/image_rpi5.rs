@@ -395,3 +395,40 @@ fn a_persons_step_prints_its_directions_only_once_the_step_before_holds() {
     let (code, out) = w.run(&["--step", "boot", "--host", "pi@zagros-bg-1"], &[]);
     assert!(code == 1 && out.contains("verify-image") && out.contains("--device"), "{out}");
 }
+
+/// sudo asks once per card: a flash whose own read-back held needs no
+/// verify-image after it, so the step it names next is boot; and a read of
+/// every proof reads the card once, though two steps are proven by it.
+#[test]
+fn a_flash_that_held_names_boot_next_and_a_status_read_reads_the_card_once() {
+    let w = World::new();
+    let Some((card, img)) = card(&w) else { return };
+    let b = w.root.path().join("ops/rpi-base-image");
+    std::fs::write(b.join("01-flash.sh"), "echo \"flash $*\" >> \"$GB_CALLS\"\n").unwrap();
+    std::fs::write(b.join("01b-verify-image.sh"), "echo \"verify $*\" >> \"$GB_CALLS\"\n").unwrap();
+    let (d, i) = (card.to_str().unwrap(), img.to_str().unwrap());
+    let (code, out) = w.run(&["--step", "flash", "--device", d, "--image", i], &[]);
+    assert_eq!(code, 0, "{out}");
+    assert!(row(&rows(&out), "next").2.contains("--step boot"), "the next step after a flash that held is boot: {out}");
+    let (_, out) = w.run(&["--device", d, "--image", i], &[]);
+    let rs = rows(&out);
+    assert!(row(&rs, "step 01 flash").2.starts_with("holds:") && row(&rs, "step 01b verify-image").2.starts_with("holds:"), "{rs:#?}");
+    assert_eq!(w.calls().matches("verify ").count(), 1, "one read of the card for both rows: {}", w.calls());
+}
+
+/// verify-image enters root once a run: the card is read at most once, even
+/// when its proof does not hold.
+#[test]
+fn verify_image_reads_the_card_once_a_run_and_a_failed_flash_proves_nothing() {
+    let w = World::new();
+    let Some((card, img)) = card(&w) else { return };
+    let b = w.root.path().join("ops/rpi-base-image");
+    std::fs::write(b.join("01-flash.sh"), "echo \"flash $*\" >> \"$GB_CALLS\"\nexit 1\n").unwrap();
+    std::fs::write(b.join("01b-verify-image.sh"), "echo \"verify $*\" >> \"$GB_CALLS\"\necho '[FAIL] root partition: not the image' >&2\nexit 1\n").unwrap();
+    let (d, i) = (card.to_str().unwrap(), img.to_str().unwrap());
+    let (code, out) = w.run(&["--step", "flash", "--device", d, "--image", i], &[]);
+    assert!(code != 0 && out.contains("GB-413"), "{out}");
+    let (code, out) = w.run(&["--step", "verify-image", "--device", d, "--image", i], &[]);
+    assert!(code == 1 && out.contains("root partition"), "a failed flash proves nothing: {out}");
+    assert_eq!(w.calls().matches("verify ").count(), 1, "one read of the card in the run: {}", w.calls());
+}

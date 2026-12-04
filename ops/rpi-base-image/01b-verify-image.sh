@@ -12,7 +12,10 @@ set -euo pipefail
 #   2. the root partition is the image's, byte for byte;
 #   3. on the boot partition, every file of the image's own is the image's,
 #      every file 01-flash.sh copies is this checkout's, byte for byte, there
-#      is nothing else, and user-data names an SSH public key.
+#      is nothing else (macOS's own metadata aside: .Spotlight-V100,
+#      .fseventsd, .Trashes, .TemporaryItems and .metadata_never_index at the
+#      top, .DS_Store and ._ files anywhere), and user-data names an SSH
+#      public key.
 #
 # It writes nothing. Reading a card needs root: when you cannot read the disk
 # yourself, it runs itself again as root, once, so sudo asks one time for every
@@ -55,6 +58,39 @@ image_stream() {
 # bytes <offset> <length>: that range of standard input. head stopping first
 # ends tail with SIGPIPE, which is not a failure.
 bytes() { { tail -c +"$(( $1 + 1 ))" || true; } | head -c "$2"; }
+
+# disk_range <disk> <offset> <length>: that range of the card. macOS's
+# /dev/diskN is buffered and moves 16 KB a transfer; its raw /dev/rdiskN is
+# read here by dd in 4 MiB blocks instead. A partition need not start
+# on a 4 MiB boundary (Ubuntu's root starts at 513 MiB), so the range is read
+# in three parts: up to the first 4 MiB boundary, the whole 4 MiB blocks, and
+# what is left, each part in the largest block that fits it. A file or a Linux
+# device is read as it is.
+disk_range() {
+    local disk="$1" off="$2" len="$3" big=4194304 raw lead bulk
+    if [ "$(host_os)" = darwin ] && [[ "$disk" =~ ^/dev/disk[0-9]+$ ]]; then
+        raw="/dev/r${disk#/dev/}"
+        lead=$(( (big - off % big) % big ))
+        [ "$lead" -le "$len" ] || lead="$len"
+        bulk=$(( (len - lead) / big * big ))
+        raw_part "$raw" "$off" "$lead" || return 1
+        raw_part "$raw" $(( off + lead )) "$bulk" || return 1
+        raw_part "$raw" $(( off + lead + bulk )) $(( len - lead - bulk ))
+    else
+        { tail -c +"$(( off + 1 ))" "$disk" || true; } | head -c "$len"
+    fi
+}
+
+# raw_part <raw device> <offset> <length>: one dd, in the largest block from
+# 4 MiB down to a 512-byte sector that both offset and length are multiples of.
+# A read that fails returns non-zero: the card could not be read, which is
+# not the same as a card that holds something else.
+raw_part() {
+    local bs=4194304
+    [ "$3" -gt 0 ] || return 0
+    while [ "$bs" -gt 512 ] && { [ $(( $2 % bs )) -ne 0 ] || [ $(( $3 % bs )) -ne 0 ]; }; do bs=$(( bs / 2 )); done
+    dd if="$1" bs="$bs" skip=$(( $2 / bs )) count=$(( $3 / bs )) 2>/dev/null
+}
 
 # entry <mbr file> <n>: "<type> <first sector> <sectors>" of primary partition n (1-4).
 entry() {
@@ -101,7 +137,8 @@ verify_image_main() {
 
     # 1. The partition table.
     image_stream | head -c 512 > "$WORK/image.mbr"
-    head -c 512 "$DISK" > "$WORK/disk.mbr" || die "$DISK cannot be read"
+    disk_range "$DISK" 0 512 > "$WORK/disk.mbr" || die "$DISK cannot be read"
+    [ "$(wc -c < "$WORK/disk.mbr")" -eq 512 ] || die "$DISK cannot be read"
     if [ "$(bytes 446 66 < "$WORK/image.mbr" | sha256)" = "$(bytes 446 66 < "$WORK/disk.mbr" | sha256)" ]; then
         ok "partition table: the image's"
     else
@@ -117,7 +154,7 @@ verify_image_main() {
     # 2. The root partition, byte for byte.
     local want got
     want="$(image_stream | bytes $(( root_start * 512 )) $(( root_size * 512 )) | sha256)"
-    got="$({ tail -c +"$(( root_start * 512 + 1 ))" "$DISK" || true; } | head -c $(( root_size * 512 )) | sha256)"
+    got="$(disk_range "$DISK" $(( root_start * 512 )) $(( root_size * 512 )) | sha256)" || die "$DISK's root partition could not be read whole"
     if [ "$want" = "$got" ]; then
         ok "root partition: the image's ($(( root_size / 2048 )) MiB, sha256 ${want:0:16}...)"
     else
@@ -127,10 +164,22 @@ verify_image_main() {
     # 3. The boot partition: the image's own files unchanged, 01-flash.sh's
     #    copy list as this checkout has it, and nothing else.
     image_stream | bytes $(( boot_start * 512 )) $(( boot_size * 512 )) > "$WORK/boot.img"
-    local card="$DISK@@$(( boot_start * 512 ))" src dst f
-    # listing <mtools image>: its files, one path a line, no directories.
-    listing() { { $MT mdir -/ -b -i "$1" :: 2>/dev/null || echo "LISTING-FAILED"; } | { grep -v '/$' || true; } | sed 's#^::/##' | sort; }
-    listing "$card" > "$WORK/card.list"
+    # The card's boot partition is read once, whole, and its files from that copy.
+    disk_range "$DISK" $(( boot_start * 512 )) $(( boot_size * 512 )) > "$WORK/card-boot.img" || die "$DISK's boot partition could not be read whole"
+    local card="$WORK/card-boot.img" src dst f
+    # listing <mtools image>: its files, hidden ones too, one path a line, no directories.
+    listing() { { $MT mdir -/ -a -b -i "$1" :: 2>/dev/null || echo "LISTING-FAILED"; } | { grep -v '/$' || true; } | sed 's#^::/##' | sort; }
+    listing "$card" > "$WORK/card.all"
+    # What a Mac writes on a FAT volume it mounts (Spotlight's index, file
+    # events, the trash, its temporary items, the never-index marker, Finder's
+    # .DS_Store and ._ AppleDouble files) is not the card's content: it is
+    # set aside by name, and any other file still has to be the image's or
+    # 01-flash.sh's.
+    local mac='^(\.Spotlight-V100/|\.fseventsd/|\.TemporaryItems/|\.Trashes(/|$)|\.metadata_never_index$)|(^|/)(\._[^/]*|\.DS_Store)$'
+    { grep -Ev "$mac" "$WORK/card.all" || true; } > "$WORK/card.list"
+    local meta
+    meta="$({ grep -Ec "$mac" "$WORK/card.all" || true; })"
+    [ "$meta" -eq 0 ] || ok "boot partition: $meta macOS metadata files ignored (.Spotlight-V100, .fseventsd, .Trashes, .TemporaryItems, .metadata_never_index, .DS_Store, ._*)"
     MT="env MTOOLS_SKIP_CHECK=1" listing "$WORK/boot.img" > "$WORK/image.list"
     ! grep -qx "LISTING-FAILED" "$WORK/image.list" || die "the image's boot partition cannot be read as FAT"
     ! grep -qx "LISTING-FAILED" "$WORK/card.list" || bad "boot partition: $DISK's cannot be read as FAT"

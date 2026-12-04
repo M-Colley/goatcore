@@ -316,7 +316,7 @@ ELEVATION_STUBS = {
         exec cat
     """,
 }
-for _name in ("partprobe", "udevadm", "mount", "sync"):
+for _name in ("partprobe", "udevadm", "mount", "sync", "mdutil"):
     ELEVATION_STUBS[_name] = '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_CALLS"\n' % _name
 # umount leaves the mount point empty, as a real one does.
 ELEVATION_STUBS["umount"] = '#!/usr/bin/env bash\necho "umount $*" >> "$STUB_CALLS"\nfind "$1" -mindepth 1 -delete\n'
@@ -371,6 +371,59 @@ class OneElevationPerStep(FlashTestCase):
         self.assertEqual(len(sudo), 1, self.lines())
         self.assertTrue(sudo[0].startswith("sudo -- env "), sudo)
 
+    def askpass_run(self, answer):
+        """main with no terminal, a sudo that asks SUDO_ASKPASS again after a
+        failed answer (three tries, as sudo does), and a helper that records
+        each dialog and answers with `answer` (exit 1: it timed out)."""
+        (self.bin / "sudo").write_text(textwrap.dedent("""
+            #!/usr/bin/env bash
+            echo "sudo $*" >> "$STUB_CALLS"
+            for _ in 1 2 3; do
+              if "$SUDO_ASKPASS" "[sudo] password:" >/dev/null; then
+                while [ $# -gt 0 ]; do case "$1" in -A) shift ;; --) shift; break ;; *) break ;; esac; done
+                STUB_UID=0 exec "$@"
+              fi
+            done
+            echo "sudo: 3 incorrect password attempts" >&2
+            exit 1
+        """).lstrip())
+        helper = self.tmp / "askpass"
+        helper.write_text('#!/usr/bin/env bash\necho "askpass dialog" >> "$STUB_CALLS"\n%s\n' % answer)
+        helper.chmod(0o755)
+        tmp = self.tmp / "t"
+        tmp.mkdir(exist_ok=True)
+        builder = self.tmp / "builder"
+        shutil.copytree(FLASH.parent, builder)
+        (builder / "01b-verify-image.sh").write_text('echo "read_back $*" >> "$STUB_CALLS"\n')
+        r = self.run_main("Darwin", "/dev/disk4", SUDO_ASKPASS=str(helper), TMPDIR=str(tmp), STUB_DU_ROOT=MAC_ROOT, STUB_DU_DISK=MAC_SD)
+        return r, tmp
+
+    def test_a_timed_out_askpass_is_not_asked_again_and_nothing_is_written(self):
+        r, tmp = self.askpass_run("exit 1")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([l for l in self.lines() if l == "askpass dialog"], ["askpass dialog"], self.lines())
+        self.assertFalse(self.out.exists(), "nothing is written without root")
+        self.assertEqual(list(tmp.iterdir()), [], "the one-time helper is removed")
+
+    def test_an_askpass_answered_once_runs_the_whole_step_on_that_one_answer(self):
+        r, tmp = self.askpass_run("echo secret")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([l for l in self.lines() if l == "askpass dialog"], ["askpass dialog"], self.lines())
+        self.assertEqual(self.out.read_bytes(), self.payload)
+        self.assertEqual(list(tmp.iterdir()), [], "the one-time helper is removed")
+
+    def test_where_the_one_time_helper_cannot_run_the_real_helper_is_used(self):
+        # A TMPDIR mounted noexec: sudo could not run the one-time helper.
+        helper = self.tmp / "askpass"
+        helper.write_text("#!/bin/sh\necho secret\n")
+        helper.chmod(0o755)
+        script = 'source "$1"; askpass_once() { return 1; }; as_root echo ran'
+        r = subprocess.run([BASH, "-c", script, "_", str(FLASH)], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           env=self.env(SUDO_ASKPASS=str(helper), STUB_CALLS=str(self.calls), STUB_SUDO_RUN="1"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ran", r.stdout)
+        self.assertEqual([l for l in self.lines() if l.startswith("sudo ")], ["sudo -A -- echo ran"], self.lines())
+
     def test_the_root_step_on_macos_writes_reads_back_then_ejects_and_asks_nothing(self):
         r = self.fn('read_back() { echo "read_back $*" >> "$STUB_CALLS"; }\n'
                     'as_root_main darwin /dev/disk4 "$IMG" 0',
@@ -380,9 +433,26 @@ class OneElevationPerStep(FlashTestCase):
         self.assertFalse([l for l in self.lines() if l.startswith("sudo ")], self.lines())
         self.assertEqual(self.out.read_bytes(), self.payload)
         steps = [l.split()[0] + " " + l.split()[1] for l in self.lines()]
-        self.assertEqual(steps, ["diskutil info", "diskutil info", "diskutil unmountDisk", "dd /dev/rdisk4", "diskutil mountDisk", "diskutil unmountDisk",
-                                 "read_back /dev/disk4", "diskutil eject"])
+        # Spotlight is off on the boot partition from the moment it is mounted
+        # for the copy, and the card is unmounted before it is read back.
+        self.assertEqual(steps, ["diskutil info", "diskutil info", "diskutil unmountDisk", "dd /dev/rdisk4", "diskutil mountDisk", "mdutil -i",
+                                 "diskutil unmountDisk", "read_back /dev/disk4", "diskutil eject"])
+        self.assertIn("mdutil -i off %s" % (self.vols / "system-boot"), self.lines())
         self.assertTrue((self.vols / "system-boot" / "user-data").is_file())
+
+    def test_on_macos_the_boot_files_are_copied_without_appledouble_files(self):
+        # macOS cp writes a ._ file beside each copy that has extended
+        # attributes on a FAT volume, unless COPYFILE_DISABLE is set.
+        (self.bin / "cp").write_text('#!/usr/bin/env bash\necho "cp COPYFILE_DISABLE=${COPYFILE_DISABLE:-}" >> "$STUB_CALLS"\nexec %s "$@"\n'
+                                     % shutil.which("cp"))
+        (self.bin / "cp").chmod(0o755)
+        r = self.fn('read_back() { :; }\nas_root_main darwin /dev/disk4 "$IMG" 0',
+                    STUB_OS="Darwin", STUB_UID="0", STUB_DU_ROOT=MAC_ROOT, STUB_DU_DISK=MAC_SD, STUB_CALLS=str(self.calls), STUB_DD_OUT=str(self.out),
+                    BOOT_VOLUMES=str(self.vols), IMG=str(self.image))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cps = [l for l in self.lines() if l.startswith("cp ")]
+        self.assertTrue(cps, self.lines())
+        self.assertEqual(set(cps), {"cp COPYFILE_DISABLE=1"}, cps)
 
     def test_the_root_step_on_linux_writes_and_reads_back_and_asks_nothing(self):
         r = self.fn('read_back() { echo "read_back $*" >> "$STUB_CALLS"; return 1; }\n'

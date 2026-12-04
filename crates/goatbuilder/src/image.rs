@@ -365,8 +365,36 @@ fn pinned(repo: &Path, o: &Options, g: &Golden) -> std::result::Result<PathBuf, 
     }
 }
 
+/// The card read back by 01b-verify-image.sh, which asks for root.
+fn read_card(repo: &Path, o: &Options, g: &Golden) -> Verdict {
+    let Some(dev) = o.device else {
+        return Verdict::Unread("needs --device <the card>".into());
+    };
+    // The card is held to the pinned image, never to whatever image is named.
+    let img = match pinned(repo, o, g) {
+        Ok(p) => p,
+        Err(v) => return v,
+    };
+    let out = Cmd::new("bash").arg(repo.join(BUILDER).join("01b-verify-image.sh")).arg(dev).arg(&img).stdin(Stdio::inherit()).output();
+    match out {
+        Ok(x) if x.status.code() == Some(0) => Verdict::Holds(format!("{dev} holds {} and this checkout's boot files", g.file)),
+        Ok(x) if x.status.code() == Some(1) => Verdict::Fails(plain(&String::from_utf8_lossy(&x.stderr)).lines().map(|l| l.trim().trim_start_matches("[FAIL] ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")),
+        Ok(x) => Verdict::Unread(plain(&String::from_utf8_lossy(&x.stderr)).lines().last().unwrap_or("01b-verify-image.sh could not run").trim_start_matches("[error] ").to_string()),
+        Err(e) => Verdict::Unread(format!("could not start bash: {e}")),
+    }
+}
+
+/// What one run has read: the machine's facts over SSH, and the card's
+/// verdict, so neither is read twice in a run (reading the card asks for root).
+#[derive(Default)]
+struct Read {
+    facts: Option<std::result::Result<Value, String>>,
+    card: Option<Verdict>,
+}
+
 /// Read one step's proof, with what is at hand.
-fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::Delivers, step: &Step, facts: &mut Option<std::result::Result<Value, String>>) -> Verdict {
+/// flash and verify-image are both proven by the one read of the card.
+fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::Delivers, step: &Step, read: &mut Read) -> Verdict {
     match step.proof {
         Proof::Image => {
             let p = match pinned(repo, o, g) {
@@ -381,25 +409,16 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
             }
         }
         Proof::Card => {
-            let Some(dev) = o.device else {
-                return Verdict::Unread("needs --device <the card>".into());
-            };
-            // The card is held to the pinned image, never to whatever image is named.
-            let img = match pinned(repo, o, g) {
-                Ok(p) => p,
-                Err(v) => return v,
-            };
-            let out = Cmd::new("bash").arg(repo.join(BUILDER).join("01b-verify-image.sh")).arg(dev).arg(&img).stdin(Stdio::inherit()).output();
-            match out {
-                Ok(x) if x.status.code() == Some(0) => Verdict::Holds(format!("{dev} holds {} and this checkout's boot files", g.file)),
-                Ok(x) if x.status.code() == Some(1) => Verdict::Fails(plain(&String::from_utf8_lossy(&x.stderr)).lines().map(|l| l.trim().trim_start_matches("[FAIL] ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")),
-                Ok(x) => Verdict::Unread(plain(&String::from_utf8_lossy(&x.stderr)).lines().last().unwrap_or("01b-verify-image.sh could not run").trim_start_matches("[error] ").to_string()),
-                Err(e) => Verdict::Unread(format!("could not start bash: {e}")),
+            if let Some(v) = &read.card {
+                return v.clone();
             }
+            let v = read_card(repo, o, g);
+            read.card = Some(v.clone());
+            v
         }
         _ if o.host.is_none() => Verdict::Unread("needs --host <user@address>, as ssh reaches the Pi".into()),
         p => {
-            let f = facts.get_or_insert_with(|| machine_facts(repo, o.host.unwrap_or_default()));
+            let f = read.facts.get_or_insert_with(|| machine_facts(repo, o.host.unwrap_or_default()));
             let f = match f {
                 Ok(f) => f.clone(),
                 Err(e) => return Verdict::Unread(e.clone()),
@@ -568,7 +587,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let (family, g) = golden(repo, o.model)?;
     let (model, d) = small_computer::model(crate::targets::load(repo)?.models(&family))?;
     let all = steps(o);
-    let mut facts: Option<std::result::Result<Value, String>> = None;
+    let mut read = Read::default();
     if o.dry_run && o.step.is_none() {
         return Ok(Report::new("image", plan(repo, o, &g, &all), crate::EXIT_REFUSED));
     }
@@ -581,7 +600,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                 checks.push(Check { name: format!("step {} {}", s.number, s.name), ok: true, detail: "not checked: needs --host <user@address>".into(), fix: None });
                 continue;
             }
-            let v = prove(repo, o, &g, &model, &d, s, &mut facts);
+            let v = prove(repo, o, &g, &model, &d, s, &mut read);
             if next.is_none() && !matches!(v, Verdict::Holds(_)) {
                 next = Some(s.name);
             }
@@ -608,7 +627,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             ok: done,
             detail: match next {
                 _ if done => {
-                    let ver = facts.as_ref().and_then(|f| f.as_ref().ok()).and_then(|f| f["os"]["version_id"].as_str()).unwrap_or("").to_string();
+                    let ver = read.facts.as_ref().and_then(|f| f.as_ref().ok()).and_then(|f| f["os"]["version_id"].as_str()).unwrap_or("").to_string();
                     let built = if d.os_builder.contains(&ver) { String::new() } else { format!(" (Ubuntu {ver}: these steps install {} only, so this machine was not built by them)", d.os_builder.join(", ")) };
                     format!("none: the {model} is verified{built}; next is the host baseline (join-node, build-targets section 3.3 step 3)")
                 }
@@ -645,7 +664,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         let held = if step.name == "flash" {
             None
         } else {
-            match prove(repo, o, &g, &model, &d, step, &mut facts) {
+            match prove(repo, o, &g, &model, &d, step, &mut read) {
                 Verdict::Holds(h) => Some(h),
                 _ => None,
             }
@@ -661,7 +680,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         // The step before it, proven: for a person's step too, so its directions
         // are printed only when the machine is ready for them.
         if let Some(b) = before(&all, i) {
-            match prove(repo, o, &g, &model, &d, b, &mut facts) {
+            match prove(repo, o, &g, &model, &d, b, &mut read) {
                 Verdict::Holds(_) => {}
                 Verdict::Fails(why) | Verdict::Unread(why) => {
                     return Err(refused(name, format!("the step before it, {} ({}), is not proven: {why}. Run: {}", b.name, b.number, the_command(o, b.name, true))));
@@ -718,7 +737,10 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             (_, None) => {}
         }
         // What was read before the step ran is not its result.
-        facts = None;
+        read.facts = None;
+        if ran {
+            read.card = None;
+        }
         if let Some(r) = step.reboot {
             return Ok(Report::new(
                 "image",
@@ -733,7 +755,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let v = if ran && step.name == "flash" {
         Verdict::Holds(format!("{} holds {} and this checkout's boot files (01-flash.sh read it back after writing it)", o.device.unwrap_or_default(), g.file))
     } else {
-        prove(repo, o, &g, &model, &d, step, &mut facts)
+        prove(repo, o, &g, &model, &d, step, &mut read)
     };
     match v {
         // A system that ejects the card after writing it (macOS does) has nothing to read back.
@@ -746,7 +768,10 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         v => {
             let mut checks = vec![row(step, &v)];
             if matches!(v, Verdict::Holds(_)) {
-                if let Some(n) = all.get(i + 1) {
+                // A flash that held was read back in its own root process: the
+                // card's proof is read, so verify-image is not the next step.
+                let flashed = ran && step.name == "flash";
+                if let Some(n) = all[i + 1..].iter().find(|n| !(flashed && n.proof == Proof::Card)) {
                     checks.push(Check { name: "next".into(), ok: true, detail: the_command(o, n.name, false), fix: None });
                 }
             }

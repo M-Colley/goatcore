@@ -205,7 +205,10 @@ add `--allow-non-removable`; the `/` check still applies.
 On Linux the script writes with `dd bs=4M conv=fsync status=progress iflag=fullblock`,
 re-reads the partition table, mounts the boot partition (`/dev/sdX1`, or
 `/dev/mmcblkNp1` / `/dev/nvmeXnYp1`) at a temporary directory, copies, and
-unmounts. On macOS it uses `diskutil` and finds the boot partition at `/Volumes/system-boot`.
+unmounts. On macOS it uses `diskutil`, writes `/dev/rdiskN`, and finds the boot partition at
+`/Volumes/system-boot`; it turns Spotlight off on it at once (`mdutil -i off`), copies
+without `._` files, and unmounts it before the read-back. The write, the copy, the
+read-back and the eject run as one root process, so sudo asks once per card.
 
 These land on the boot partition: `user-data`, `network-config` (if present),
 `02-clone-to-nvme.sh`, `03-prepare-encryption.sh`,
@@ -222,7 +225,11 @@ Then read the card back before it goes into the Pi:
 It writes nothing. It proves that the card's partition table and root partition
 are the image's, byte for byte, and that every file above is on the boot
 partition and is this checkout's, byte for byte, with a real key in `user-data`.
-It asks sudo for the reads when you cannot read the disk yourself. Exit 0: put
+It asks sudo once for the reads when you cannot read the disk yourself. On macOS
+it reads `/dev/rdiskN` in 4 MiB blocks, and sets aside what a Mac writes on a FAT
+volume it mounts (`.Spotlight-V100`, `.fseventsd`, `.Trashes`, `.TemporaryItems`,
+`.metadata_never_index`, `.DS_Store`, `._` files); any
+other extra file fails. Exit 0: put
 it in the Pi; 1: a check failed (it says which); 2: it could not run.
 
 ### 4. Boot from SD and clone to NVMe
@@ -505,7 +512,10 @@ REC=~/pi-bench-$(date -u +%Y%m%dT%H%MZ); mkdir -p "$REC"
 3. Find the card: `lsblk -d -o NAME,SIZE,RM,TRAN,MODEL` (Linux) or
    `diskutil list` (macOS). Below it is `/dev/sdX`.
 4. Flash it: `$GB image rpi5 --step flash --device /dev/sdX` (01-flash.sh asks
-   before it writes), then reads the card back. Keep that proof:
+   before it writes, then sudo asks once), then reads the card back in the same
+   root process; a flash that held names boot as the next step. To keep a
+   separate record of the card, read it again, which asks for root once more
+   (on macOS, put the ejected card back in the reader first):
    `$GB -o json image rpi5 --step verify-image --device /dev/sdX > "$REC/02-card.json"`
 5. Boot: card in the Pi, NVMe in its HAT, Ethernet, power. After 3 to 5
    minutes find its address; below it is `<addr>`.
