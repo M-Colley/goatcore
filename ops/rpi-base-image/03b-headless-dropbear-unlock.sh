@@ -186,7 +186,9 @@ check_component() {
     local name="$1"; shift
     local pat
     for pat in "$@"; do
-        if printf '%s\n' "$LIST" | grep -qE "$pat"; then
+        # A here-string, not a pipe: under pipefail, grep -q's early exit would
+        # kill the writer with SIGPIPE and fail a check whose match it found.
+        if grep -qE "$pat" <<< "$LIST"; then
             ok "present: ${name}"
             return 0
         fi

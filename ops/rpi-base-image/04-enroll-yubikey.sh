@@ -154,7 +154,10 @@ update-initramfs -u
 
 # Verify ykchalresp made it into the initrd
 KERNEL_VERSION=$(uname -r)
-if lsinitramfs "/boot/initrd.img-${KERNEL_VERSION}" 2>/dev/null | grep -q 'usr/bin/ykchalresp'; then
+# Read the listing whole first: under pipefail, grep -q's early exit would kill
+# lsinitramfs with SIGPIPE and fail a check whose match it found.
+INITRD_LIST="$(lsinitramfs "/boot/initrd.img-${KERNEL_VERSION}" 2>/dev/null || true)"
+if grep -q 'usr/bin/ykchalresp' <<< "$INITRD_LIST"; then
     ok "ykchalresp confirmed in initramfs"
 else
     error "ykchalresp NOT in initramfs — boot will fail. Inspect /etc/initramfs-tools/hooks/yubikey"
