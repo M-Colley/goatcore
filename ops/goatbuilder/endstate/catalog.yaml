@@ -193,7 +193,7 @@ services:
     assay_exclude: [declared-service-actually-deployed]
   lan-coredns:
     class: mgmt
-    play: site-services.yml
+    play: lan-coredns-deploy.yml
     present: {var: lan_coredns_enabled}
     containers: [lan-dns]
     ledger: lan-coredns

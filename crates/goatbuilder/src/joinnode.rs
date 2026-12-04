@@ -1685,7 +1685,57 @@ impl Converge<'_> {
             }
         }
         self.site_storage(ev, &l)?;
+        self.site_services(ev)?;
         self.admin_surfaces(ev)
+    }
+
+    /// The site services a joining site declares that write no identity
+    /// client (gate row I3): its LAN DNS, the docs surface and the log
+    /// shipper (`SITE_SERVICES`), each
+    /// only when the end-state model marks it present on this node, after the
+    /// site's storage. Each credential their plays read is required in phase 3,
+    /// before the node changes (GB-512). A model that was not read deploys
+    /// none; the publishers' SKIP line already says why.
+    fn site_services(&self, ev: &mut Vec<Phase>) -> Result<()> {
+        let Converge { repo, r, site_group, pre, inv, .. } = *self;
+        let (site, node) = (self.o.site, self.o.node);
+        let Ok(services) = model_services(repo, site) else { return Ok(()) };
+        let on = |s: &serde_json::Value| s.get("hosts").and_then(|h| h.as_array()).is_some_and(|h| h.iter().any(|n| n.as_str() == Some(node)));
+        let placed = services.values().any(on);
+        let here = |s: &serde_json::Value| if placed { on(s) } else { s.get("class").and_then(|c| c.as_str()) == Some("mgmt") };
+        let present: Vec<(&str, &str)> = SITE_SERVICES
+            .iter()
+            .copied()
+            .filter(|(name, _)| services.get(*name).is_some_and(|s| s.get("present") == Some(&serde_json::Value::Bool(true)) && s.get("gap").is_none_or(serde_json::Value::is_null) && here(s)))
+            .collect();
+        if present.is_empty() {
+            return Ok(());
+        }
+        let missing: Vec<String> = present.iter().filter(|(_, play)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play)| format!("{name} (ops/ansible/{play})")).collect();
+        if !missing.is_empty() {
+            return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", missing.join(", "), if missing.len() == 1 { "it" } else { "them" })).into());
+        }
+        // What the roles read only in one mode, by the site's declaration:
+        // the release token only for a private release (goat-docs reads it
+        // for nothing else), the log shipper's S3 ingest pair only when its
+        // durable sink is s3 (the role reads them with a default, so the
+        // scan of its words does not find them).
+        let says = |key: &str| crate::federate::preflight::group_var(repo, site_group, key).or_else(|| crate::federate::preflight::group_var(repo, "all", key));
+        let private = says("goat_docs_release_private").is_some_and(|v| v == "true");
+        let s3 = present.iter().any(|(name, _)| *name == "goat-logship") && says("logship_durable_sink_mode").is_some_and(|v| v == "s3");
+        let adjust = |needed: &mut std::collections::BTreeSet<String>| {
+            if !private {
+                needed.retain(|env| !env.split('|').any(|a| a == "GOAT_CLI_RELEASE_TOKEN"));
+            }
+            if s3 {
+                needed.extend(["LOGSHIP_S3_ACCESS_KEY_ID".to_string(), "LOGSHIP_S3_SECRET_ACCESS_KEY".to_string()]);
+            }
+        };
+        self.require_credentials(ev, &present, &site_service_ledger, &adjust, ("GB-512", "the site's services", "[site services]"))?;
+        for (name, play) in present {
+            ev.push(p13("A", &format!("[site services] {name} ({play}), limited to the node: the end-state model marks it present at {site}"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}")));
+        }
+        Ok(())
     }
 
     /// The site's own object store and audit writer (gate row I3, #725), after
@@ -1721,7 +1771,7 @@ impl Converge<'_> {
                 return Err(goat_errors::coded("GB-463", format!("the end-state model marks audit-subscriber present at {site}, and ops/enrollment/manifests/{site}-certs.yaml carries no leaf for it: join-node deploys it with the leaf it mints from that manifest. Add a leaf named audit-subscriber to the manifest, as ops/enrollment/manifests/TEMPLATE-certs.yaml shows, or declare audit-subscriber absent at {site} in ops/pins/fleet-pins.yaml with its reason")).into());
             }
         }
-        self.require_credentials(ev, &present, &|name| if name == "minio" { "minio" } else { "audit-subscriber" }, "GB-462", "the site's storage", "[site storage]")?;
+        self.require_credentials(ev, &present, &|name| if name == "minio" { "minio" } else { "audit-subscriber" }, &|_| {}, ("GB-462", "the site's storage", "[site storage]"))?;
         for (name, play) in present {
             ev.push(p13("A", &format!("[site storage] {name} ({play}), limited to the node: the end-state model marks it present at {site}"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}")));
         }
@@ -1777,7 +1827,7 @@ impl Converge<'_> {
         if !absent.is_empty() {
             return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", absent.join(", "), if absent.len() == 1 { "it" } else { "them" })).into());
         }
-        self.require_credentials(ev, &present, &admin_ledger, "GB-480", "the site's admin surfaces", "[admin surfaces]")?;
+        self.require_credentials(ev, &present, &admin_ledger, &|_| {}, ("GB-480", "the site's admin surfaces", "[admin surfaces]"))?;
         for (name, play) in present {
             ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}", self.r)));
         }
@@ -1786,9 +1836,11 @@ impl Converge<'_> {
 
     /// Each credential the plays of `present` read, required by name (never by
     /// value) through the declared secrets posture in phase 3, before phase 4
-    /// changes the node: one gate per variable, refusing with `code`. A name
-    /// that is not a variable name is refused before any command is built.
-    fn require_credentials(&self, ev: &mut Vec<Phase>, present: &[(&str, &str)], ledger_of: &dyn Fn(&str) -> &'static str, code: &str, reader: &str, tag: &str) -> Result<()> {
+    /// changes the node: one gate per variable, refusing with `code`, the
+    /// label tagged `tag` and the message naming `reader`; `adjust` edits the
+    /// set first. A name that is not a variable name is refused before any
+    /// command is built.
+    fn require_credentials(&self, ev: &mut Vec<Phase>, present: &[(&str, &str)], ledger_of: &dyn Fn(&str) -> &'static str, adjust: &dyn Fn(&mut std::collections::BTreeSet<String>), (code, reader, tag): (&str, &str, &str)) -> Result<()> {
         let Converge { repo, r, site_group, .. } = *self;
         let site = self.o.site;
         // Each credential the plays read, by name, never by value: required
@@ -1799,6 +1851,7 @@ impl Converge<'_> {
             let ledger = ledger_of(name);
             needed.extend(crate::doctor::secrets_needed(repo, &groups, name, ledger, &repo.join("ops/ansible").join(play)).into_values());
         }
+        adjust(&mut needed);
         // Every name, each alternative too, is a plain environment variable
         // name before any command is built: the names come from parsing the
         // site's group_vars and the roles, and one with a quote, a space or a
@@ -2795,6 +2848,21 @@ const PUBLISHERS: [(&str, &str); 9] = [
 /// the audit subscriber writes into MinIO. End-state catalog names.
 const SITE_STORAGE: [(&str, &str); 2] = [("minio", "minio-bootstrap.yml"), ("audit-subscriber", "audit-subscriber-deploy.yml")];
 
+/// The site services join-node deploys at a joining site's core node that
+/// write no identity client and need nothing only the founder or the hub
+/// has (gate row I3), in the order it runs them: the LAN DNS first of the
+/// three. End-state catalog names.
+const SITE_SERVICES: [(&str, &str); 3] = [("lan-coredns", "lan-coredns-deploy.yml"), ("goat-docs", "goat-docs-deploy.yml"), ("goat-logship", "goat-logship-deploy.yml")];
+
+/// The secrets ledger entry of a `SITE_SERVICES` service: its name.
+fn site_service_ledger(name: &str) -> &'static str {
+    match name {
+        "lan-coredns" => "lan-coredns",
+        "goat-docs" => "goat-docs",
+        _ => "goat-logship",
+    }
+}
+
 /// The admin surfaces join-node deploys at a joining site's core node once the
 /// goatnet opens a write class (gate rows I3, I4), in the order it runs them:
 /// the portal and the id console before the onboard-runner, which works for
@@ -2879,7 +2947,7 @@ fn not_run_line(service: &str, reason: &str) -> String {
 /// name for name. The health publishers are `PUBLISHERS`; the site's
 /// bootstrap play builds `BOOTSTRAP_BUILDS`. A test holds every name here to
 /// the catalog and every play to the repository.
-const BUILDERS: [(&str, &[&str]); 16] = [
+const BUILDERS: [(&str, &[&str]); 19] = [
     ("minio-bootstrap.yml", &["minio"]),
     ("portal-deploy.yml", &["portal"]),
     ("id-admin-console-deploy.yml", &["id-admin-console"]),
@@ -2894,6 +2962,9 @@ const BUILDERS: [(&str, &[&str]); 16] = [
     ("grant-keyd-deploy.yml", &["grant-keyd"]),
     ("goat-coredns.yml", &["mesh-coredns"]),
     ("dashboard-deploy.yml", &["netbird-dashboard"]),
+    ("lan-coredns-deploy.yml", &["lan-coredns"]),
+    ("goat-docs-deploy.yml", &["goat-docs"]),
+    ("goat-logship-deploy.yml", &["goat-logship"]),
     ("obs-host-bootstrap.yml", &["prometheus", "alertmanager", "grafana", "obs-exporters"]),
     // A single-host joiner's core node; Grafana too, unless the step turns it
     // off (built_by).

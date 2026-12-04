@@ -76,7 +76,10 @@ class ListenAddress(unittest.TestCase):
         self.assertRegex(gv["lan_bind_ip"], r"^\d+\.\d+\.\d+\.\d+$")
 
     def test_the_play_reads_the_rendered_listen_address(self):
-        play = (ROOT / "ops/ansible/site-services.yml").read_text()
+        # site-services.yml runs the LAN DNS through the play it imports.
+        services = (ROOT / "ops/ansible/site-services.yml").read_text()
+        self.assertRegex(services, r"(?m)^\s*ansible\.builtin\.import_playbook: lan-coredns-deploy\.yml$")
+        play = (ROOT / "ops/ansible/lan-coredns-deploy.yml").read_text()
         for var in ("lan_coredns_bind_ip", "lan_coredns_smoke_test_expect"):
             line = re.search(rf"^\s*{var}:.*$", play, re.M)
             self.assertIsNotNone(line, var)
