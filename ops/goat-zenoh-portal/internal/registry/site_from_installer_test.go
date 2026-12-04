@@ -243,3 +243,39 @@ func TestSiteWithNoInstallerRecordIsTheRow(t *testing.T) {
 		t.Fatalf("Site() = %q, %v; want site_b", got, err)
 	}
 }
+
+// Where the installer records the hub, a start needs the installer's site
+// name too: one from before registry version 13 (no site reader), or a site
+// reader the installer did not make, is refused, and names the store role.
+func TestSiteStartWithTheHubAndNoInstallerSiteReaderIsRefused(t *testing.T) {
+	for _, c := range []struct{ name, change string }{
+		{"no site reader", `DROP FUNCTION goat_installer.site_name()`},
+		{"a site reader another role owns", `CREATE ROLE "{role}" NOLOGIN; ALTER FUNCTION goat_installer.site_name() OWNER TO "{role}"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := registrytest.DSN(t)
+			registrytest.InstallHub(t, dsn, "site_a", testEpoch, "")
+			registrytest.InstallSite(t, dsn, "site_b", "")
+			r, err := registry.Open(dsn)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			t.Cleanup(func() { _ = r.Close() })
+			ctx := t.Context()
+			role := "sr_older_installer_reader"
+			t.Cleanup(func() {
+				_, _ = r.DB().ExecContext(context.WithoutCancel(ctx), `DROP SCHEMA IF EXISTS goat_installer CASCADE; DROP ROLE IF EXISTS "`+role+`"`)
+			})
+			if _, err := r.DB().ExecContext(ctx, strings.ReplaceAll(c.change, "{role}", role)); err != nil {
+				t.Fatal(err)
+			}
+			err = r.SetSite(ctx, "site_b")
+			if !errors.Is(err, registry.ErrSiteNotInstalled) {
+				t.Fatalf("SetSite(site_b) with the hub recorded and %s: %v, want ErrSiteNotInstalled", c.name, err)
+			}
+			if !strings.Contains(err.Error(), "goat-zenoh-portal-store") {
+				t.Fatalf("the refusal does not name the store role: %v", err)
+			}
+		})
+	}
+}

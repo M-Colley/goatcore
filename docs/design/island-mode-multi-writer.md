@@ -539,7 +539,9 @@ while any site is below version 13 (`spock_mesh_schema_floor`).
   `portal_site()` refuses, and with it every write that reads the site, and a start is
   refused; the store role fails a run that names a hub and no site, and records
   `portal_site` (default `goatnet_site`), trimmed, the value the portal is given as
-  `GOAT_SITE`. A database where the installer records no hub reads its own row, as before.
+  `GOAT_SITE`. A start is refused too where the installer records the hub without its
+  site reader (a record from before version 13, or a reader the installer did not make).
+  A database where the installer records no hub reads its own row, as before.
   The enrolment writers' marker is the installer's too: `goat_installer.enrolment_mark()`
   and `enrolment_unmark()` run as `goat_installer_mark`, a role `installer/hub.sql` makes
   and keeps without login, members or attributes, and write a row naming the session and
