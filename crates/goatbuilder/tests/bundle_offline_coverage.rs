@@ -167,6 +167,24 @@ fn a_bundle_that_holds_everything_passes_the_check() {
     assert!(!out.contains("GB-548"), "{out}");
 }
 
+/// On a goatlite the binaries are listed for what a goatlite runs
+/// (`bundle-binaries.py --preset lite`): a download only another kind of site
+/// runs, with no digest to carry it by, is not demanded.
+#[test]
+fn a_goatlite_is_checked_for_the_downloads_a_goatlite_runs() {
+    let t = lite_checkout(true);
+    let script = t.path().join("ops/scripts/bundle-binaries.py");
+    let body = std::fs::read_to_string(&script).unwrap();
+    // The stand-in lists the undigested download unless it is asked for a goatlite's.
+    let lite = body.replace("print('''", "rows = '''").replace("''')\n", "'''\nif '--preset' in sys.argv and sys.argv[sys.argv.index('--preset') + 1] == 'lite':\n    import json\n    print(json.dumps([r for r in json.loads(rows) if r['check'] != 'verified-after']))\nelse:\n    print(rows)\n");
+    assert_ne!(body, lite);
+    std::fs::write(&script, lite).unwrap();
+    let b = built(&t);
+    complete(&b);
+    let (_, out) = standup(&t, &b, true);
+    assert!(!out.contains("GB-548"), "{out}");
+}
+
 #[test]
 fn an_online_run_is_not_checked_for_coverage() {
     let t = lite_checkout(true);

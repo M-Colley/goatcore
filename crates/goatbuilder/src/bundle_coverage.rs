@@ -8,8 +8,9 @@
 //! - images: every digest the site's pins name is in the bundle's image layout;
 //! - binaries: every download `ops/scripts/bundle-binaries.py --arch <arch>`
 //!   lists with a declared digest is `bin/<sha256>`, and its bytes have that
-//!   digest; a download with no declared digest cannot be carried, so it is
-//!   missing (a download the site selects none of is not needed);
+//!   digest (on a goatlite, `--preset lite`: what a goatlite runs); a
+//!   download with no declared digest cannot be carried, so it is missing (a
+//!   download the site selects none of is not needed);
 //! - packages: each name of the declared set the bundle was built from
 //!   (`packages.txt`) is a mirrored `package` item whose file is in `apt/pool`;
 //!   a package the build left out (`not_in_bundle`), or a bundle with no
@@ -105,7 +106,9 @@ pub(crate) fn check(repo: &Path, dir: &Path, site: &str) -> Result<()> {
 /// ops/scripts/bundle-binaries.py lists them.
 fn binaries(repo: &Path, arch: &str) -> Result<Vec<serde_json::Value>> {
     let script = repo.join("ops/scripts/bundle-binaries.py");
-    let o = Cmd::new("python3").arg(&script).args(["--arch", arch]).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
+    // A goatlite needs only what a goatlite runs: a playbook it never runs is unselected.
+    let preset: &[&str] = if crate::bundle::is_lite(repo) { &["--preset", "lite"] } else { &[] };
+    let o = Cmd::new("python3").arg(&script).args(["--arch", arch]).args(preset).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
     if !o.status.success() {
         return Err(goat_errors::coded("GB-244", format!("{} --arch {arch} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
     }

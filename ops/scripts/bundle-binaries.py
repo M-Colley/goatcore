@@ -18,10 +18,15 @@ role learns at run time (a release API, a mirror probe) is null: the digest is
 what the bundle checks the file against. A download the gate lists as verified
 after it, or measured at run time, has no declared digest (sha256 null). A
 download whose digest the site's variables select none of (an empty version or
-tag) is "unselected". A get_url with no declared checksum stops the list: it
+tag) is "unselected", and so is every download in a role's task file that the
+role includes only under a condition the site's variables make false (goat-get's
+goatbuilder payload, off unless goat_get_goatbuilder_enabled). With --preset
+lite, a playbook no goatlite runs is "unselected" too: the goatlite's playbooks
+are the record crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json and
+those they import. A get_url with no declared checksum stops the list: it
 names the file and the task, prints nothing on standard output, and exits 1.
 
-Usage: bundle-binaries.py --arch amd64|arm64 [--vars <site vars.yml>] [--root <checkout>]
+Usage: bundle-binaries.py --arch amd64|arm64 [--vars <site vars.yml>] [--preset lite] [--root <checkout>]
 """
 import argparse
 import json
@@ -166,13 +171,79 @@ def items(task, ck, ctx):
         return sorted(ENV.compile_expression(m.group(1), undefined_to_none=False)(**ctx))
 
 
-def rows(arch, site):
+INCLUDE = ("include_tasks", "import_tasks", "ansible.builtin.include_tasks", "ansible.builtin.import_tasks")
+IMPORT_PLAYBOOK = ("import_playbook", "ansible.builtin.import_playbook")
+
+
+def includes(node, when, out):
+    """(the task file named, every condition it is included under) for each include under node."""
+    if isinstance(node, list):
+        for x in node:
+            includes(x, when, out)
+        return out
+    if not isinstance(node, dict):
+        return out
+    w = node.get("when", [])
+    here = when + (w if isinstance(w, list) else [w])
+    for m in INCLUDE:
+        target = node.get(m)
+        target = target.get("file") if isinstance(target, dict) else target
+        if isinstance(target, str):
+            out.append((target, here))
+    for k in ("block", "rescue", "always"):
+        includes(node.get(k), here, out)
+    return out
+
+
+def switched_off(f, arch, site):
+    """A role's task file that every include of it gates on a condition the site's variables make false."""
+    parts = f.relative_to(dl.ANSIBLE).parts
+    if parts[0] != "roles" or f.name == "main.yml":
+        return False
+    tasks = dl.ANSIBLE / "roles" / parts[1] / "tasks"
+    named = str(f.relative_to(tasks))
+    gates = []
+    for g in sorted(tasks.rglob("*.yml")):
+        doc = dl.load(g)
+        for target, when in includes(doc, [], []):
+            if target == named:
+                gates.append((context(arch, g, doc, {}, site), when))
+    if not gates:
+        return False
+
+    def false(ctx, cond):
+        try:
+            return not ENV.compile_expression(str(cond), undefined_to_none=False)(**ctx)
+        except jinja2.exceptions.TemplateError:
+            return False
+    return all(any(false(ctx, c) for c in when) for ctx, when in gates)
+
+
+def lite_plays():
+    """The playbooks a goatlite runs: the plays record, and every playbook those import."""
+    record = json.loads((dl.ROOT / "crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json").read_text())
+    todo = sorted({p for plays in record.values() for p in plays})
+    seen = set()
+    while todo:
+        p = todo.pop()
+        if p in seen or not (dl.ANSIBLE / p).is_file():
+            continue
+        seen.add(p)
+        for entry in dl.load(dl.ANSIBLE / p) or []:
+            for m in IMPORT_PLAYBOOK:
+                if isinstance(entry, dict) and isinstance(entry.get(m), str):
+                    todo.append(entry[m])
+    return seen
+
+
+def rows(arch, site, plays=None):
     out, problems = [], []
     for f in dl.files():
         doc = dl.load(f)
         found = []
         dl.walk_tasks(doc, {}, found)
         rel = str(f.relative_to(dl.ANSIBLE))
+        off = None
         for name, spec, scope, task in found:
             key = (rel, name)
             check = ("verified-after" if key in dl.VERIFIED_AFTER
@@ -182,6 +253,11 @@ def rows(arch, site):
                 problems.append(f"{rel}: {name!r} downloads {spec.get('url')!r} with no declared checksum")
                 continue
             base = {"file": rel, "task": name, "check": check, "sha256": None, "item": None}
+            if off is None:
+                off = (plays is not None and not rel.startswith("roles/") and rel not in plays) or switched_off(f, arch, site)
+            if off:
+                out.append(dict(base, check="unselected", kind="binary", url=None, dest=str(spec.get("dest"))))
+                continue
             if check != "declared":
                 out.append(dict(base, kind="binary", url=None, dest=str(spec.get("dest"))))
                 continue
@@ -219,6 +295,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--arch", required=True, choices=sorted(FACTS))
     ap.add_argument("--vars", help="a YAML mapping of the site's variables (its group_vars)")
+    ap.add_argument("--preset", choices=["lite"], help="only what a goatlite runs: a playbook no goatlite runs is unselected")
     ap.add_argument("--root", help="the goatcore checkout to read (default: this one)")
     a = ap.parse_args()
     if a.root:
@@ -231,7 +308,7 @@ def main():
     if a.vars:
         import yaml
         site = yaml.safe_load(Path(a.vars).read_text()) or {}
-    out, problems = rows(a.arch, site)
+    out, problems = rows(a.arch, site, lite_plays() if a.preset == "lite" else None)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1

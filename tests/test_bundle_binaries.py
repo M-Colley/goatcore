@@ -14,7 +14,13 @@ Checked:
   - every get_url the download gate walks is a row;
   - an architecture picks its own file and digest (chrony_exporter);
   - a get_url with no declared checksum stops the list, naming its file and
-    task, and nothing is printed on standard output.
+    task, and nothing is printed on standard output;
+  - a role's task file that is included only under a condition the site's
+    variables make false is "unselected" (goat-get's goatbuilder payload is off
+    unless goat_get_goatbuilder_enabled);
+  - with --preset lite, a playbook no goatlite runs (one outside the goatlite
+    plays record and the playbooks those import) is "unselected", so on a
+    goatlite every download has a declared digest or is unselected.
 
 Run: python3 -m pytest tests/test_bundle_binaries.py
 """
@@ -116,6 +122,81 @@ class BundleBinaries(unittest.TestCase):
             self.assertIn("roles/fetcher/tasks/main.yml", r.stderr)
             self.assertIn("fetch a tool", r.stderr)
             self.assertTrue(re.search(r"no declared (digest|checksum)", r.stderr), r.stderr)
+
+
+    def test_on_a_goatlite_every_download_has_a_digest_or_is_unselected(self):
+        r = rows("amd64", "--preset", "lite")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        carried = [(x["file"], x["task"], x["check"]) for x in got if x["check"] != "unselected" and not x["sha256"]]
+        self.assertEqual(carried, [], "a goatlite download no bundle can carry")
+        relay = [x for x in got if x["file"] == "goat-relay-deploy.yml"]
+        self.assertTrue(relay and all(x["check"] == "unselected" for x in relay), relay)
+
+    def test_the_goatbuilder_payload_is_unselected_until_the_site_turns_it_on(self):
+        payload = [x for x in self.lists["amd64"] if x["file"] == "roles/goat-get/tasks/goatbuilder.yml"]
+        self.assertTrue(payload and all(x["check"] == "unselected" for x in payload), payload)
+        with tempfile.TemporaryDirectory() as d:
+            v = Path(d) / "vars.yml"
+            v.write_text("goat_get_goatbuilder_enabled: true\n")
+            r = rows("amd64", "--vars", str(v))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            on = [x for x in json.loads(r.stdout) if x["file"] == "roles/goat-get/tasks/goatbuilder.yml"]
+            self.assertTrue(on and all(x["check"] == "verified-after" for x in on), on)
+
+
+class Selection(unittest.TestCase):
+    """What a site never runs is "unselected", in a checkout of two files."""
+
+    def tree(self, d):
+        a = Path(d) / "ops/ansible"
+        (a / "roles/fetcher/tasks").mkdir(parents=True)
+        (a / "roles/fetcher/defaults").mkdir(parents=True)
+        (a / "roles/fetcher/defaults/main.yml").write_text("fetcher_extra_enabled: false\n")
+        (a / "roles/fetcher/tasks/main.yml").write_text(textwrap.dedent("""\
+            - name: the extra tool, when the site asks for it
+              ansible.builtin.include_tasks: extra.yml
+              when: fetcher_extra_enabled | bool
+            """))
+        get = textwrap.dedent("""\
+            - name: fetch {0}
+              ansible.builtin.get_url:
+                url: https://example.org/{0}
+                dest: /usr/local/bin/{0}
+                checksum: "sha256:{1}"
+            """)
+        (a / "roles/fetcher/tasks/extra.yml").write_text(get.format("extra", "a" * 64))
+        (a / "site.yml").write_text("- name: the site\n  ansible.builtin.import_playbook: used.yml\n")
+        (a / "used.yml").write_text("- hosts: all\n  tasks:\n" + textwrap.indent(get.format("used", "b" * 64), "    "))
+        (a / "spare.yml").write_text("- hosts: all\n  tasks:\n" + textwrap.indent(get.format("spare", "c" * 64), "    "))
+        s = Path(d) / "ops/scripts/goat-standup.sh"
+        s.parent.mkdir(parents=True)
+        s.write_text("ansible-playbook site.yml\nansible-playbook used.yml\nansible-playbook spare.yml\n")
+        g = Path(d) / "crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json"
+        g.parent.mkdir(parents=True)
+        g.write_text(json.dumps({"lan": ["site.yml"], "internet": ["site.yml"]}))
+
+    def checks(self, d, *extra):
+        r = rows("amd64", "--root", d, *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return {x["task"]: (x["check"], x["sha256"]) for x in json.loads(r.stdout)}
+
+    def test_an_include_the_site_turns_off_is_unselected(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d)
+            self.assertEqual(self.checks(d)["fetch extra"], ("unselected", None))
+            v = Path(d) / "vars.yml"
+            v.write_text("fetcher_extra_enabled: true\n")
+            self.assertEqual(self.checks(d, "--vars", str(v))["fetch extra"], ("declared", "a" * 64))
+
+    def test_a_goatlite_does_not_need_a_playbook_it_never_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d)
+            every = self.checks(d)
+            self.assertEqual(every["fetch spare"], ("declared", "c" * 64))
+            lite = self.checks(d, "--preset", "lite")
+            self.assertEqual(lite["fetch spare"], ("unselected", None))
+            self.assertEqual(lite["fetch used"], ("declared", "b" * 64), "a playbook the record imports is run")
 
 
 if __name__ == "__main__":

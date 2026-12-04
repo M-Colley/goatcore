@@ -90,7 +90,7 @@ fn members(repo: &Path, site: &str) -> Vec<String> {
 }
 
 /// A goatlite's checkout: its images are the lite preset's, before anything is rendered.
-fn is_lite(repo: &Path) -> bool {
+pub(crate) fn is_lite(repo: &Path) -> bool {
     std::fs::read_to_string(repo.join("goatlite.yaml")).is_ok_and(|t| t.lines().any(|l| l.trim() == "preset: lite"))
 }
 
