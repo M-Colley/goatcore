@@ -10,9 +10,12 @@
 #   new/      each rebuild ([tryboot] os_prefix=new/): flash-kernel writes the
 #             initramfs there, copies current/cmdline.txt in, and writes
 #             new/state "unknown"
-# The next boot tries new/ once (piboot-try-reboot, or piboot-try --reboot).
-# If that boot reaches multi-user, piboot-try-validate makes new/ current/;
-# if it fails or is interrupted, the Pi boots current/ and new/ is marked bad.
+# piboot-try --reboot boots new/ once, directly. A plain reboot boots current/
+# first: piboot-try-reboot (at sysinit, after the root is open) then reboots
+# into new/. If the new/ boot reaches multi-user, piboot-try-validate makes it
+# current/; if it fails or is interrupted, the Pi boots current/ and new/ is
+# marked bad. A flash-kernel run before the try copies current/cmdline.txt
+# over new/'s.
 # A step that changes the boot therefore changes new/ and requires it; it
 # leaves current/ as it boots and reports it separately. Without os_prefix
 # both copies are the top-level files.
@@ -56,10 +59,13 @@ boot_tryboot_pending() {
 boot_tryboot_note() {
     boot_tryboot "$1" || return 0
     printf '%s\n' \
-        "> The next boot tries $(boot_file "$1" next ''), once: reboot, or try it now with" \
+        "> Boot the new copy, $(boot_file "$1" next ''), with:" \
         ">     sudo piboot-try --reboot" \
-        "> If that boot fails or is interrupted, the Pi boots $(boot_file "$1" current '') instead," \
-        "> which unlocks only as that copy can (the console, if it holds no unlock)," \
-        "> and piboot-try marks the new copy bad. Try it again with:" \
+        "> A plain reboot boots $(boot_file "$1" current '') first, and switches to the new copy" \
+        "> only after that boot has opened the root. Do it before any other package change:" \
+        "> a flash-kernel run copies current/cmdline.txt over the new copy's." \
+        "> If the new copy's boot fails or is interrupted, the Pi boots $(boot_file "$1" current '')," \
+        "> which unlocks only as that copy can (the console, if it holds no unlock), and" \
+        "> piboot-try marks the new copy bad. Try it again with:" \
         ">     sudo piboot-try --reset-new --reboot"
 }

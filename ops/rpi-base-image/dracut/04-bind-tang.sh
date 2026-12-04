@@ -32,8 +32,8 @@ set -euo pipefail
 # static address). The initramfs carries the clevis and
 # clevis-pin-tang dracut modules (/etc/dracut.conf.d/91-goat-tang.conf);
 # clevis-pin-tang brings dracut's network module with it. On the 26.04 Pi 5,
-# flash-kernel (piboot-try) writes the rebuild to new/, the copy the next boot
-# tries once: the step requires the unlock there and leaves current/, the
+# flash-kernel (piboot-try) writes the rebuild to new/, the copy
+# 'piboot-try --reboot' boots once: the step requires the unlock there and leaves current/, the
 # copy a failed try boots, as it is (lib/boot-files.sh).
 #
 # Run AFTER the root is encrypted (helper-scripts/encrypt-rootfs.sh)
@@ -114,7 +114,7 @@ initramfs_has_tang() {
 # partition with flash-kernel (the Pi path: dracut does not copy it there
 # itself), and read back the copy the next boot loads (boot_file next): on
 # piboot-try's layout the tryboot copy in new/, which must also be pending, so
-# the next boot tries it. flash-kernel copies the newest kernel's image, which
+# piboot-try --reboot boots it. flash-kernel copies the newest kernel's image, which
 # is not the running kernel's after an upgrade without a reboot, so every
 # kernel is rebuilt.
 tang_rebuild() {
@@ -151,6 +151,20 @@ tang_report() {
         printf '[!] %s\n' "${cur} does not hold the Tang unlock yet: until the new copy has booted, a boot of it waits at the console"
     fi
     boot_tryboot_note "$fw"
+}
+
+# The last lines: how to boot the change. On piboot-try's layout, when
+# current/ holds no unlock, a plain reboot waits at the console (it boots
+# current/ first), so the line names piboot-try --reboot.
+tang_done() {
+    local fw="$1" url="$2"
+    if boot_tryboot "$fw" && ! initramfs_has_tang "$(boot_file "$fw" current initrd.img)" 2>/dev/null; then
+        ok "Done. On the network that reaches $url, run: sudo piboot-try --reboot"
+        echo "   The Pi boots the new copy and unlocks without a person."
+    else
+        ok "Done. Reboot on the network that reaches $url: the Pi unlocks without a person."
+    fi
+    echo "   Off that network, it waits for the recovery passphrase at the console."
 }
 
 main() {
@@ -296,8 +310,7 @@ NEXT_CMDLINE="$(boot_file /boot/firmware next cmdline.txt)"
 ok "$NEXT_CMDLINE: rd.neednet=1, and $(tr ' ' '\n' < "$NEXT_CMDLINE" | grep '^ip=')"
 echo ""
 tang_report /boot/firmware
-ok "Done. Reboot on the network that reaches $TANG_URL: the Pi unlocks without a person."
-echo "   Off that network, it waits for the recovery passphrase at the console."
+tang_done /boot/firmware "$TANG_URL"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

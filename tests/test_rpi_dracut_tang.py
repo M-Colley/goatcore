@@ -181,6 +181,16 @@ class BootFiles(unittest.TestCase):
             rc, out = self.helper('boot_tryboot_pending "$fw" && echo pending || echo no', PI_TRY, state)
             self.assertEqual(out.strip(), want, state)
 
+    def test_the_note_says_a_plain_reboot_boots_current_first(self):
+        # piboot-try-reboot runs at sysinit, after the root is open: a plain
+        # reboot boots current/ first, and only piboot-try --reboot boots new/.
+        rc, out = self.helper('boot_tryboot_note "$fw"', PI_TRY)
+        flat = " ".join(out.replace(">", " ").split())
+        self.assertIn("A plain reboot boots FW/current/ first", flat)
+        self.assertNotIn("reboot, or", flat)
+        # A later flash-kernel run copies current/cmdline.txt over new/'s.
+        self.assertIn("before any other package change", flat)
+
     def test_the_note_names_the_tryboot_command_and_the_console_fallback(self):
         rc, out = self.helper('boot_tryboot_note "$fw"', PI_TRY)
         self.assertIn("sudo piboot-try --reboot", out)
@@ -259,6 +269,20 @@ class PibootLayout(unittest.TestCase):
         self.assertNotIn("does not hold", r.stdout)
         self.assertIn("current/ holds the Tang unlock", r.stdout)
 
+    def done(self, cur):
+        r, _ = self.go('tang_rebuild "$2" && tang_done "$2" http://192.0.2.10', new=self.HAS, cur=cur)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return " ".join(r.stdout.split())
+
+    def test_without_the_unlock_in_current_the_last_line_says_piboot_try_not_reboot(self):
+        out = self.done(self.LACKS)
+        last = out[out.index("Done."):]
+        self.assertIn("sudo piboot-try --reboot", last)
+        self.assertNotIn("Done. Reboot", last)
+
+    def test_with_the_unlock_in_current_a_plain_reboot_is_enough(self):
+        self.assertIn("Done. Reboot", self.done(self.HAS))
+
     def test_the_prefixes_are_read_from_config_txt(self):
         config = "# comment os_prefix=nope/\n[pi5]\narm_64bit=1\n" + PI_TRY
         r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3"', new=self.HAS, config=config, dirs=("stable/", "trial/"))
@@ -267,10 +291,11 @@ class PibootLayout(unittest.TestCase):
         self.assertNotIn("rd.neednet=1", files["stable/cmdline.txt"])
 
     def test_on_the_old_layout_the_top_level_files_are_used_and_no_tryboot_is_named(self):
-        r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3" && tang_report "$2"', new=self.HAS, config=None)
+        r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3" && tang_report "$2" && tang_done "$2" http://192.0.2.10', new=self.HAS, config=None)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("rd.neednet=1", files["cmdline.txt"])
         self.assertNotIn("piboot-try", r.stdout)
+        self.assertIn("Done. Reboot", r.stdout)
 
 
 class Refusals(unittest.TestCase):
