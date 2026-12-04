@@ -126,16 +126,11 @@
       | selectattr('value', 'equalto', 'always-up') | list | length) == 0
 
 - name: mesh-health | ensure node_exporter textfile dir (container writes one file here)
-  ansible.builtin.file:
-    path: "{{ mesh_health_textfile_dir }}"
-    state: directory
-    # Owned by the container's non-root uid, matching the cert-dir task above:
-    # the Chainguard base runs as 65532, so a root-owned dir gives
-    # "Permission denied" on every tick. node_exporter only READS this
-    # directory, so handing it to the writer costs nothing.
-    owner: "65532"
-    group: "65532"
-    mode: "0755"
+  # The meter runs as uid and gid 65532 and writes by tmp+rename; the shared
+  # tasks file gives group 65532 write on the directory.
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ mesh_health_textfile_dir }}"
   when: mesh_health_textfile_dir | default('', true) | length > 0
 
 # Fail closed rather than deploying a fetch that silently 401s forever. The

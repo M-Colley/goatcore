@@ -5,11 +5,13 @@
 # role wires subscriptions.
 
 - name: "ory-narrow-repset | ensure node-exporter's textfile directory exists"
-  ansible.builtin.file:
-    path: "{{ ory_spock_metrics_dir }}"
-    state: directory
-    mode: "0755"
-  become: "{{ ory_spock_metrics_become | bool }}"
+  ansible.builtin.include_tasks:
+    file: "../../../tasks/node-exporter-textfile-dir.yml"
+    apply:
+      become: "{{ ory_spock_metrics_become | bool }}"
+  vars:
+    textfile_dir_path: "{{ ory_spock_metrics_dir }}"
+    textfile_dir_owned: "{{ ory_spock_metrics_become | bool }}"
 
 - name: "ory-narrow-repset | write the expected subscriptions for node-exporter"
   become: "{{ ory_spock_metrics_become | bool }}"

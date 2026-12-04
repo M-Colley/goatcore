@@ -8,11 +8,13 @@
 # replicates. node-exporter's textfile collector serves it.
 
 - name: "spock-mesh | ensure node-exporter's textfile directory exists"
-  ansible.builtin.file:
-    path: "{{ spock_mesh_metrics_dir }}"
-    state: directory
-    mode: "0755"
-  become: "{{ spock_mesh_metrics_become | bool }}"
+  ansible.builtin.include_tasks:
+    file: "../../../tasks/node-exporter-textfile-dir.yml"
+    apply:
+      become: "{{ spock_mesh_metrics_become | bool }}"
+  vars:
+    textfile_dir_path: "{{ spock_mesh_metrics_dir }}"
+    textfile_dir_owned: "{{ spock_mesh_metrics_become | bool }}"
 
 - name: "spock-mesh | write the expected subscriptions for node-exporter"
   become: "{{ spock_mesh_metrics_become | bool }}"

@@ -12,13 +12,12 @@
   become: true
 
 - name: Ensure node_exporter textfile directory exists
-  ansible.builtin.file:
-    path: "{{ spock_drift_watch_textfile_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
+  ansible.builtin.include_tasks:
+    file: "../../../tasks/node-exporter-textfile-dir.yml"
+    apply:
+      become: true
+  vars:
+    textfile_dir_path: "{{ spock_drift_watch_textfile_dir }}"
 
 - name: Install spock-drift-watch.sh
   ansible.builtin.copy:

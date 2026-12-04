@@ -133,12 +133,9 @@
     mode: "0640"
 
 - name: Ensure the node exporter textfile directory exists
-  ansible.builtin.file:
-    path: "{{ audit_fifo_evict_textfile_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ audit_fifo_evict_textfile_dir }}"
 
 - name: Install the evictor script
   ansible.builtin.template:

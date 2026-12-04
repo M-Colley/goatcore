@@ -120,10 +120,9 @@
   when: budget_notify_metrics_out | length > 0
   block:
     - name: budget-notify | ensure node-exporter textfile dir
-      ansible.builtin.file:
-        path: "{{ budget_notify_textfile_dir }}"
-        state: directory
-        mode: "0755"
+      ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ budget_notify_textfile_dir }}"
 
     - name: budget-notify | systemd OnFailure unit (records a crashed run)
       ansible.builtin.template:
