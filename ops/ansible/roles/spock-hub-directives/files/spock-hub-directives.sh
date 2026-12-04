@@ -73,6 +73,10 @@ kratos() { # kratos <METHOD> <path> [json]
 }
 
 set_subs() { # set_subs <provider node> <enable|disable>
+  # The provider's node is <node> in netbird and <node>_<db> in kratos and
+  # hydra (ory-narrow-repset), so each database matches exactly those two
+  # names, as goat_is_hub_node does: never a prefix (<node>_a_<db> is another
+  # node).
   local db sub n=0
   for db in $HUB_DIRECTIVES_DBS; do
     while read -r sub; do
@@ -80,7 +84,7 @@ set_subs() { # set_subs <provider node> <enable|disable>
       spock_sql "$db" "SELECT spock.sub_$2($(lit "$sub"), true);" >/dev/null
       n=$((n+1))
     done < <(spock_sql "$db" "SELECT s.sub_name FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin
-                         WHERE n.node_name = $(lit "$1");")
+                         WHERE n.node_name IN ($(lit "$1"), $(lit "$1_$db"));")
   done
   echo "$n subscription(s) $2d"
 }
