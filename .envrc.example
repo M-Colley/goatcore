@@ -3201,6 +3201,9 @@ export STALE_AFTER=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export STAMP=""
 
+# ops/e2e/test_doc_as_test.py
+export STANDIN_FAIL_ON=""
+
 # ops/ansible/inventory/generate-relays.sh, ops/netbird/netbird-boot-selfheal.sh …
 export STATE_DIR=""
 

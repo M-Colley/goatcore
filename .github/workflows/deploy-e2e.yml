@@ -68,6 +68,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install --quiet pyyaml
+      - name: doc-as-test runs a page's commands as written (self-test)
+        run: python3 ops/e2e/test_doc_as_test.py
       - name: Every tool the release path invokes is named up front
         run: python3 ops/ci/check-deps-named.py
       - name: Every secret a deploy templates has a reference line (judged in goat-credentials' CI)

@@ -147,7 +147,13 @@ the whole exchange.
    (`ops/e2e/doc-as-test.py`). When it lands, the tutorials' "Run it on your
    hardware" sections join it with `--only-dry-run` and the harness's own
    goatnet substitutions, so the hardware commands are checked as well as the
-   rehearsal. Until then, for tutorials 1, 2 and 3,
+   rehearsal. `doc-as-test.py` reads the tutorials' ```text blocks with
+   `--fence text`, refuses a placeholder no `--map` fills, and with
+   `--record` and `--stop-at-first-failure` runs a hardware section in text
+   order, keeping each command's output and exit (built; its self-test
+   `ops/e2e/test_doc_as_test.py` reads tutorial 2's section). Row C2's run of
+   tutorial 2 on machines calls it so (designed, not built). For tutorials 1,
+   2 and 3,
    `ops/tutorials/check-hardware-commands.py <goatbuilder>` runs on every pull
    request in `goatbuilder-pr.yml` (built): it reads the "Before the real run"
    and "Run it on your hardware" sections and their subsections, runs every

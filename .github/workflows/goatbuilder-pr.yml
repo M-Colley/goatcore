@@ -534,6 +534,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           python3 ops/tutorials/test_check_hardware_commands.py
+          python3 ops/e2e/test_doc_as_test.py
           ops/tutorials/check-hardware-commands.py crates/target/debug/goatbuilder
 
   # goatbuilder ships darwin binaries (goatbuilder-release.yml), so its unit,
