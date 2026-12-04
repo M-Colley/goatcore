@@ -5,7 +5,7 @@ digest the repository declares.
 The site bundle (ADR 1277, ADR 1279 decision 5; docs/design/site-bundle.md section 3
 and build step 1) carries each downloaded file and trusts it only through a check
 that does not depend on the bundle. So each `get_url` task under
-ops/ansible/roles/*/tasks, and in each playbook goatbuilder runs (named in
+ops/ansible/roles/*/tasks and roles/*/handlers, and in each playbook goatbuilder runs (named in
 crates/goatbuilder/src, ops/scripts/goat-standup.sh or ops/goatbuilder), either
 
 - declares its checksum: `checksum: sha256:<64 hex>`, or `sha256:{{ <var> }}` or
@@ -15,15 +15,20 @@ crates/goatbuilder/src, ops/scripts/goat-standup.sh or ops/goatbuilder), either
   entry that picks from such a variable). A mapping keyed by tag is named by an
   assert in the same file, which refuses a tag it declares no digest for; or
 - is listed in VERIFIED_AFTER with the task in the same file that verifies what it
-  downloaded, and that task exists.
+  downloaded, and that task exists; or
+- is listed in RUN_TIME_DIGEST: a file the operator builds, whose digest the play
+  measures on the controller before uploading it, so the repository cannot
+  declare it. Its checksum is still `sha256:{{ ... }}`.
 
 A download whose checksum comes from a file fetched from the same place is not
 declared.
 
-A shell or command task that runs curl or wget against a literal https URL is a
-download the checks above cannot see, so it is refused: it becomes a get_url with
-a declared checksum. A curl or wget whose output goes to /dev/null is a probe,
-not a download."""
+A shell, command or raw task that runs curl or wget is a download the checks
+above cannot see, so it is refused: it becomes a get_url with a declared checksum.
+Not refused: a probe (its output goes only to /dev/null, or --spider), and a
+read of plain http:// URLs through no proxy that writes no file (a local service
+or the instance metadata endpoint). A call with no literal URL (the URL comes
+from a variable or a shell parameter) counts as a download."""
 import glob
 import re
 import unittest
@@ -49,7 +54,17 @@ VERIFIED_AFTER = {
 SHELL_MODULES = ("shell", "command", "raw", "ansible.builtin.shell", "ansible.builtin.command",
                  "ansible.builtin.raw", "ansible.legacy.shell", "ansible.legacy.command")
 FETCHER = re.compile(r"(?<![\w.-])(curl|wget)(?![\w.-])")
-PROBE = re.compile(r"(-[a-zA-Z]*o|--output|-O|--output-document)[ =]?/dev/null|>\s*/dev/null|--spider")
+URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"]+")
+STDOUT_TO_NULL = re.compile(r"(?<![0-9])>\s*/dev/null")
+PROXY = re.compile(r"(?:^|\s)(-x|--proxy|--preproxy)(?:[\s=]|$)")
+
+# (file under ops/ansible, task name): why the digest is measured at run time, not declared.
+RUN_TIME_DIGEST = {
+    ("goat-relay-deploy.yml", "Download the goat-relay image archive from its presigned URL"):
+        "the archive is the operator's own `docker save` output; the first play measures its "
+        "sha256 on the controller before it uploads it",
+}
+
 
 class Loader(yaml.SafeLoader):
     pass
@@ -76,7 +91,8 @@ def run_playbooks():
 
 
 def files():
-    roles = [Path(f) for f in glob.glob(str(ANSIBLE / "roles/*/tasks/**/*.yml"), recursive=True)]
+    roles = [Path(f) for d in ("tasks", "handlers")
+             for f in glob.glob(str(ANSIBLE / f"roles/*/{d}/**/*.yml"), recursive=True)]
     return sorted(roles) + run_playbooks()
 
 
@@ -174,9 +190,45 @@ def shell_text(spec):
     return ""
 
 
+def outputs(call):
+    """Where a curl or wget call writes: each -o/-O/--output/--output-document
+    argument ('-' is stdout). A short option cluster ending in o or O takes the
+    rest of the cluster or the next word, so curl's -O (remote name) reads as a
+    file too."""
+    words = [w.strip("'\"") for w in call.split()]
+    out = []
+    for i, w in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if w in ("--output", "--output-document"):
+            out.append(nxt)
+        elif w.startswith(("--output=", "--output-document=")):
+            out.append(w.split("=", 1)[1])
+        elif not w.startswith("--"):
+            m = re.fullmatch(r"-[a-zA-Z]*?[oO](.*)", w)
+            if m:
+                out.append(m.group(1) or nxt)
+    return out
+
+
+def is_download(call):
+    """A curl or wget call that may land remote bytes: not a probe (output only to
+    /dev/null, --spider, or stdout sent to /dev/null), and not a read of plain
+    http:// URLs through no proxy, written to no file (a local service or the
+    instance metadata endpoint). wget writes a file unless told otherwise."""
+    outs = outputs(call)
+    wget = FETCHER.search(call).group(1) == "wget"
+    writes_file = any(o not in ("/dev/null", "-") for o in outs) or (wget and not outs and "--spider" not in call)
+    if writes_file:
+        return True
+    if "/dev/null" in outs or "--spider" in call or STDOUT_TO_NULL.search(call):
+        return False
+    urls = URL.findall(call)
+    return not (urls and all(u.startswith("http://") for u in urls) and not PROXY.search(call))
+
+
 def shell_downloads(node, out):
-    """(task name, command text) for each shell or command task that runs curl or
-    wget against a literal https URL, except where every curl or wget is a probe."""
+    """(task name, command text) for each shell, command or raw task with a curl or
+    wget that is neither a probe nor a read of a literal plain http:// URL."""
     if isinstance(node, list):
         for x in node:
             shell_downloads(x, out)
@@ -186,7 +238,8 @@ def shell_downloads(node, out):
                 text = shell_text(node[m]) or str((node.get("args") or {}).get("cmd", ""))
                 joined = re.sub(r"\\\n", " ", text)
                 calls = [seg for seg in re.split(r"\n|;|&&|\|\||\|", joined) if FETCHER.search(seg)]
-                if "https://" in text and calls and not all(PROBE.search(c) for c in calls):
+                remote = [c for c in calls if is_download(c)]
+                if remote:
                     out.append((node.get("name", "(unnamed)"), text))
         for k in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
             shell_downloads(node.get(k), out)
@@ -209,6 +262,10 @@ class DownloadsDeclareChecksum(unittest.TestCase):
             names = task_names(doc, set())
             for name, spec, scope in found:
                 key = (rel, name)
+                if key in RUN_TIME_DIGEST:
+                    if not str(spec.get("checksum", "")).strip().startswith("sha256:{{"):
+                        problems.append(f"{rel}: {name!r} is in RUN_TIME_DIGEST and has no sha256 checksum")
+                    continue
                 if key in VERIFIED_AFTER:
                     if VERIFIED_AFTER[key] not in names:
                         problems.append(f"{rel}: {name!r}: its verify task {VERIFIED_AFTER[key]!r} is not in the file")
@@ -235,12 +292,12 @@ class DownloadsDeclareChecksum(unittest.TestCase):
                     problems.append(f"{rel}: {name!r}: {var} is not declared as a digest, or a mapping of digests, in the play's vars or the role's defaults")
         self.assertEqual(problems, [], "\n".join(problems))
 
-    def test_no_shell_task_downloads_over_https(self):
+    def test_no_shell_task_downloads(self):
         problems = []
         for f in files():
             rel = str(f.relative_to(ANSIBLE))
             for name, _text in shell_downloads(load(f), []):
-                problems.append(f"{rel}: {name!r} runs curl or wget against an https URL; "
+                problems.append(f"{rel}: {name!r} downloads with curl or wget; "
                                 "make it a get_url with a declared checksum")
         self.assertEqual(problems, [], "\n".join(problems))
 
@@ -269,13 +326,33 @@ class DownloadsDeclareChecksum(unittest.TestCase):
           ansible.builtin.raw: curl -fsSL https://example.org/i.sh | sh
         - name: local
           ansible.builtin.shell: curl -fsS http://127.0.0.1:9100/metrics
+        - name: metadata
+          ansible.builtin.shell: TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token)
+        - name: variable base
+          ansible.builtin.shell: |
+            base="{{ release_base }}/{{ tag }}"
+            curl -fsSL --retry 3 -o "$t/$asset" "$base/$asset"
+        - name: presigned
+          ansible.builtin.shell: curl -fsSL '{{ image_url }}' | gunzip | docker load
+        - name: through a proxy
+          ansible.builtin.shell: curl -x http://proxy:3128 -o /usr/local/bin/x "$URL"
+        - name: plain http to a file
+          ansible.builtin.shell: curl -o /usr/local/bin/x http://{{ mirror }}/x
+        - name: wget plain http
+          ansible.builtin.shell: wget http://$MIRROR/x
+        - name: stderr only
+          ansible.builtin.shell: curl -fsSLO https://example.org/x.tgz 2>/dev/null
+        - name: wget probe
+          ansible.builtin.shell: wget -qO- http://127.0.0.1:8080/health
         """)
         self.assertEqual([n for n, _t in shell_downloads(tasks, [])],
-                         ["key into gpg", "through a function", "wget argv", "raw download"])
+                         ["key into gpg", "through a function", "wget argv", "raw download",
+                          "variable base", "presigned", "through a proxy", "plain http to a file",
+                          "wget plain http", "stderr only"])
 
     def test_each_listed_download_still_exists(self):
         seen = {(str(f.relative_to(ANSIBLE)), name) for f, _doc, found in downloads() for name, _s, _v in found}
-        for key in VERIFIED_AFTER:
+        for key in list(VERIFIED_AFTER) + list(RUN_TIME_DIGEST):
             self.assertIn(key, seen, f"{key} is no longer a download here; remove it from its list")
 
     def test_the_playbooks_goatbuilder_runs_are_found(self):

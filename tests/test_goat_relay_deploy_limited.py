@@ -26,11 +26,26 @@ def relay_tasks():
 
 class LimitedToTheRelays(unittest.TestCase):
     def test_the_archive_load_runs_only_where_the_archive_play_ran(self):
-        loads = [t for t in relay_tasks() if "goat_relay_image_url" in str(t.get("ansible.builtin.shell") or t.get("shell") or "")]
+        loads = [t for t in relay_tasks() if "goat_relay_image_url" in str(t.get("block") or "")]
         self.assertEqual(len(loads), 1, "one task loads the archive")
         when = loads[0].get("when")
         when = " ".join(when) if isinstance(when, list) else str(when or "")
         self.assertIn("goat_relay_image_url is defined", when)
+
+    def test_the_archive_is_checked_against_the_digest_measured_before_upload(self):
+        plays = yaml.safe_load(pathlib.Path(PLAY).read_text(encoding="utf-8"))
+        local = next(p for p in plays if p.get("hosts") == "localhost")
+        stat = next(t for t in local["tasks"] if "ansible.builtin.stat" in t)["ansible.builtin.stat"]
+        self.assertEqual((stat.get("get_checksum"), stat.get("checksum_algorithm")), (True, "sha256"))
+        facts = [t["ansible.builtin.set_fact"] for t in local["tasks"] if "ansible.builtin.set_fact" in t]
+        self.assertIn("archive_stat.stat.checksum", str(facts))
+        block = next(t for t in relay_tasks() if "goat_relay_image_url" in str(t.get("block") or ""))["block"]
+        inner = next(t for t in block if "block" in t)
+        fetch = [t["ansible.builtin.get_url"] for t in inner["block"] if "ansible.builtin.get_url" in t]
+        self.assertIn("/var/tmp/goat-relay-image.tar.gz", str(inner["always"]))
+        self.assertEqual(len(fetch), 1)
+        self.assertEqual(fetch[0]["checksum"], "sha256:{{ hostvars['localhost'].goat_relay_image_sha256 }}")
+        self.assertNotIn("curl", str(block))
 
     def test_the_archive_play_is_the_only_localhost_play(self):
         plays = yaml.safe_load(pathlib.Path(PLAY).read_text(encoding="utf-8"))

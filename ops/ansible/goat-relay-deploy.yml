@@ -65,9 +65,13 @@
     # value is used (ansible_aws_ssm_bucket_name, written by the generators).
     ssm_bucket: "{{ lookup('env', 'SSM_BUCKET') or hostvars[groups['goat_relay_hosts'] | first]['ansible_aws_ssm_bucket_name'] }}"
   tasks:
+    # The archive's sha256, measured here before the upload: each relay checks
+    # the bytes it downloads against it.
     - name: verify image archive exists locally
       ansible.builtin.stat:
         path: "{{ goat_relay_image_archive }}"
+        get_checksum: true
+        checksum_algorithm: sha256
       register: archive_stat
       failed_when: not archive_stat.stat.exists
 
@@ -100,6 +104,7 @@
     - name: stash presigned URL for the deploy play
       ansible.builtin.set_fact:
         goat_relay_image_url: "{{ presigned.stdout }}"
+        goat_relay_image_sha256: "{{ archive_stat.stat.checksum }}"
 
 # =============================================================================
 # Phase 1 — host-side deploy (per-relay)
@@ -429,9 +434,9 @@
         - /etc/goat-relay/key.pem
       when: goat_relay_self_signed_cert | bool
 
-    # phase0 → phase1 image transport. Pull the local-built tarball via
-    # the 1h presigned URL, gunzip, and docker load. Mirrors tier-4b
-    # `goat-relay-tier4b.yml` Phase 1 → Phase 3 transport pattern.
+    # phase0 → phase1 image transport. Download the local-built tarball via
+    # the presigned URL, checked against the sha256 the archive play measured,
+    # then gunzip and docker load.
     - name: load goat-relay image from S3 presigned URL
       # Offline path only — `--skip-tags archive_load` skips this when pulling
       # from the GHCR registry tier (the goat-relay role pull handles it).
@@ -440,19 +445,37 @@
       # `goatbuilder deploy goat-relay` limits it, `-l goat_relay_hosts`) has no
       # presigned URL, and the role pulls the pinned image from the registry.
       when: hostvars['localhost'].goat_relay_image_url is defined
-      ansible.builtin.shell: |
-        set -euo pipefail
-        if docker image inspect '{{ goat_relay_image }}' >/dev/null 2>&1; then
-          echo "image-already-loaded"
-          exit 0
-        fi
-        curl -fsSL '{{ hostvars["localhost"].goat_relay_image_url }}' \
-          | gunzip \
-          | docker load
-      args:
-        executable: /bin/bash
-      register: image_load
-      changed_when: "'Loaded image' in (image_load.stdout | default(''))"
+      block:
+        - name: Is the goat-relay image already loaded
+          ansible.builtin.command: docker image inspect "{{ goat_relay_image }}"
+          register: image_present
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Download, check and load the goat-relay image archive
+          when: image_present.rc != 0
+          block:
+            - name: Download the goat-relay image archive from its presigned URL
+              ansible.builtin.get_url:
+                url: "{{ hostvars['localhost'].goat_relay_image_url }}"
+                dest: /var/tmp/goat-relay-image.tar.gz
+                checksum: "sha256:{{ hostvars['localhost'].goat_relay_image_sha256 }}"
+                mode: "0600"
+
+            - name: Load the goat-relay image archive
+              ansible.builtin.shell: |
+                set -euo pipefail
+                gunzip -c /var/tmp/goat-relay-image.tar.gz | docker load
+              args:
+                executable: /bin/bash
+              register: image_load
+              changed_when: "'Loaded image' in (image_load.stdout | default(''))"
+          always:
+            - name: Remove the downloaded goat-relay image archive
+              ansible.builtin.file:
+                path: /var/tmp/goat-relay-image.tar.gz
+                state: absent
 
   roles:
     # The role encodes the F-023 + F-027 invariant pair (modules-load.d

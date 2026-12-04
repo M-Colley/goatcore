@@ -51,7 +51,9 @@
           apt_bounded="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3"
           # shellcheck disable=SC2086 # the options are words
           apt-get $apt_bounded update -qq || true
-          apt-cache policy netbird 2>/dev/null | grep -q "{{ netbird_version }}"
+          # madison lists the versions the repositories offer (not dpkg's own
+          # record); the pin must be one of them exactly, so 0.75.1 is not 0.75.10.
+          apt-cache madison netbird 2>/dev/null | awk -F'|' '{gsub(/ /, "", $2); print $2}' | grep -qxF "{{ netbird_version }}"
       register: nb_pin_apt
       changed_when: false
       failed_when: false

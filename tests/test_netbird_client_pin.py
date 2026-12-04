@@ -56,7 +56,13 @@ STUBS = {
     # The apt repository's candidate: the pin unless the case names another
     # (none: the host has no netbird apt source, and the role takes the release .deb).
     "apt-cache": """\
-        printf 'netbird:\\n  Candidate: %s\\n' "$(cat "$NB_STATE/apt_candidate" 2>/dev/null || cat "$NB_STATE/candidate")"
+        v="$(cat "$NB_STATE/apt_candidate" 2>/dev/null || cat "$NB_STATE/candidate")"
+        [ -n "$v" ] || exit 0
+        case "$1" in
+          madison) printf '   netbird | %s | https://pkgs.example.org/debian stable/main amd64 Packages\\n' "$v" ;;
+          policy) printf 'netbird:\\n  Candidate: %s\\n  Version table:\\n     %s 500\\n' "$v" "$v" ;;
+        esac
+        exit 0
         """,
     "apt-mark": """\
         exit 0
@@ -210,6 +216,14 @@ class NetbirdClientPin(unittest.TestCase):
         self.assertIn(f"/debs/netbird_{PIN}_linux_amd64.deb", install[0])
         self.assertEqual((state / "dpkg").read_text(), PIN)
         self.assertEqual((state / "selection").read_text(), "hold")
+
+    def test_a_repository_with_only_a_longer_version_is_not_taken_for_the_pin(self):
+        # The pin is 0.75.1; the repository offers 0.75.10, which contains it.
+        r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate=PIN + "0")
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        install = [c for c in (state / "apt-args").read_text().splitlines() if " install " in f" {c} "]
+        self.assertEqual(len(install), 1, install)
+        self.assertIn(f"/debs/netbird_{PIN}_linux_amd64.deb", install[0])
 
     def test_a_release_deb_whose_bytes_differ_from_the_declared_digest_is_refused(self):
         r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="",
