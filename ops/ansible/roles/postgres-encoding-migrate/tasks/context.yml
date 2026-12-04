@@ -101,7 +101,10 @@
     # Every database the run reads may be one a store's login owns, so a session
     # starts with search_path pg_catalog, pg_temp and the SQL names spock.* and
     # public.* in full: names resolve only from pg_catalog.
-    _pem_psql: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp", -u, postgres, "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres]
+    _pem_psql: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", -u, postgres, "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres]
+    # A session as a login, never postgres: callers add -U <login> and -d. Used to
+    # write and read a table a login owns over that login's own connection.
+    _pem_psql_login: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_encoding_migrate_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1]
     # The database's own path, for writes the revocation guard's triggers see and
     # for installing the guard: its functions resolve names through that path.
     # Used only in a database postgres owns, checked before each use.

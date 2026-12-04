@@ -39,25 +39,57 @@ its own default row with a random id. That row is unused,
 since Hydra adopts the earliest row, but without the filter the table would
 show drift permanently on every goatnet that runs Ory on Spock.
 
+**A `where:` entry needs a peer user that is not a superuser.** Such an entry
+is read with a query on the table, so drift-watch reads it only as a peer
+user that is neither a superuser nor a member (directly or through other
+roles) of a superuser role; a catalog session asks first, for every entry.
+With postgres or another superuser as the peer user for that database, the
+entry is skipped with GB-544 on stderr and `spock_ace_drift_readable` 0 for its
+table pair; the other entries are compared and the run ends 0. Set a login that
+is not a superuser, with SELECT on the table, as the peer user for that database
+(for the default list, `hydra`), or drop the `where:`.
+
+**No peer user may be a member of a superuser role.** Every entry of a
+database whose peer user is a member of a superuser role, with or without a
+`where:`, is skipped with GB-544 in the same way. A superuser reads a
+whole-table entry with COPY.
+
 ## How the diff works
 
-For each (peer-A, peer-B, db, table):
+For each (peer-A, peer-B, db, table), each peer's table is read with
+
+```sql
+COPY public."<table>" TO STDOUT
+```
+
+one line per row, and counted and hashed by the script: the lines sorted, the
+md5 of each joined with `,`, and the md5 of that (empty for no rows). Both
+peers must run the same version of the script for their hashes to compare.
+An entry with `where:` is read with a query instead:
 
 ```sql
 SELECT
-  COUNT(*) AS row_count,
-  COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t::text)), '') AS table_hash
-FROM public."<table>" t
+  COUNT(*)::text || '|' ||
+  COALESCE(md5(string_agg(md5(format('%s', t)), ',' ORDER BY format('%s', t))), '')
+FROM public."<table>" t WHERE <where>
 ```
 
-Run on both peers, in a session that starts with
-`PGOPTIONS=-c search_path=pg_catalog,pg_temp`, so `count`, `md5` and `string_agg` are
-pg_catalog's whatever the database's owner put in `public` or set as its search_path. Compare:
+and only for a peer whose user is neither a superuser nor a member of one;
+otherwise the entry is skipped with GB-544 (above).
+
+Every session starts with `PGOPTIONS=-c search_path=pg_catalog,pg_temp
+-c restrict_nonsystem_relation_kind=view,foreign-table
+-c standard_conforming_strings=on -c role=none`: names resolve from pg_catalog
+whatever the database's owner put in `public` or set as its search_path, a view
+or foreign table in place of a table is refused, and the session sets role
+none. Compare:
 - If row counts differ → drift count = abs(count_a - count_b).
 - If row counts match but hashes differ → drift count = 1 (column-level divergence; F-003 LWW silent loss class).
 - If both match → drift count = 0.
 
-Output one line per (db, table_pair, site_pair) to the textfile collector. The script does not attempt to identify *which* rows differ — that's L3 reconciler scope per ADR 0823.
+Output one line per (db, table_pair, site_pair) to the textfile collector:
+`spock_ace_drift_rows`, and `spock_ace_drift_readable` (1 compared, 0 skipped
+with GB-544; a skipped pair has no `spock_ace_drift_rows`). The script does not attempt to identify *which* rows differ — that's L3 reconciler scope per ADR 0823.
 
 ## Platform-admin grants refused
 

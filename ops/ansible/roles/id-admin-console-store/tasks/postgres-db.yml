@@ -66,6 +66,12 @@
         mode: "0600"
       no_log: true
 
+    - name: id-admin-console-store | postgres — the server takes the session options its queries start with
+      ansible.builtin.include_tasks: "../../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: "{{ id_admin_console_db_container }}"
+        pgso_psql: [docker, exec, --env-file, "{{ idac_pg_env.path }}", "{{ id_admin_console_db_container }}", psql, -X, -U, postgres, -d, postgres]
+
     - name: id-admin-console-store | postgres — create the login role if missing
       ansible.builtin.command:
         argv:
@@ -175,11 +181,12 @@
           - docker
           - exec
           - -e
-          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
           - --env-file
           - "{{ idac_pg_env.path }}"
           - "{{ id_admin_console_db_container }}"
           - psql
+          - -X
           - -U
           - postgres
           - -d

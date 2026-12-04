@@ -322,8 +322,54 @@ is the way back.
    `spock-hub-directives` and `postgres-encoding-migrate`;
    `ops/ci/check-postgres-psql-search-path.py` refuses a psql run as postgres without
    the option unless its database is listed in `ops/ci/postgres-search-path-databases.yaml`
-   (databases postgres owns, each checked by the role that creates it), and
+   (databases postgres owns, each checked by the role that creates it, which also refuses
+   any relation or schema in it owned by a role that is not a superuser (built)), and
    `ops/ansible/tests/psql-search-path/` runs the commands in a login-owned database.
+   The same sessions start with `restrict_nonsystem_relation_kind=view,foreign-table`,
+   `standard_conforming_strings=on` and `role=none`; before the cutover gates, schema-floor
+   and spock-reseed read a store database's tables, a catalog check stops the run when the
+   database carries a database-wide `role` or `session_authorization` setting (GB-511)
+   (built); and each role checks first that its server
+   runs Postgres 16.4 or later (GB-498) (built). Beyond name lookup: the cutover count
+   gates count a name only when it is a plain table the store's login owns, and refuse
+   a view, including one put under that name while the count waits (built); the cutover
+   row gates, schema-floor's version read and spock-reseed's row counts and digests read
+   a table's rows with `COPY <table> TO STDOUT` and count, hash or take the highest
+   value from the lines on the controller (built); spock-reseed reads rows by key over
+   the table owner's own connection (built); `postgres-encoding-migrate`'s capture rows
+   and hash, key sets, foreign-key orphan check and row counts read each table with
+   `COPY <table> TO STDOUT` and count, hash or compare the lines on the host (the
+   orphan check compares text only for key types whose equal values have one text,
+   and counts every other foreign key with its own query over the owner's
+   connection), and its
+   reconcile reads and inserts a table's rows over the table owner's own connection,
+   and its phase-9 probe table is created, written and read over the database owner's
+   own connection (built); `spock-drift-watch` reads a watched table with `COPY` and hashes the lines
+   locally, and reads a table with a `where` only as a peer user that is neither a
+   superuser nor a member of a superuser role; it skips every entry of a database
+   whose peer user is a member of a superuser role, and a `where` entry for a
+   superuser, with GB-544 (built); `herd-audit-forward.sh` runs as the herd
+   database's own login and refuses postgres, any superuser and any member of a
+   superuser role (built); `postgres-encoding-migrate` passes table and column names as
+   psql variables, never inside SQL text, and its reconcile reads only plain tables
+   (built); `ops/scripts/state-store-census.sh` and `spock-reseed.py` pin every
+   database postgres does not own (built). Those commands turn a table's row into text
+   with `format('%s', <row>)`, which reads no cast (the check refuses a whole row cast to
+   text); `postgres-encoding-migrate`'s capture, counts and key sets, `spock-drift-watch`
+   and the seed comparison read tables in sessions that also start with
+   `restrict_nonsystem_relation_kind=view,foreign-table`, so a view or foreign table in
+   place of a table is refused; and phase 5 of `postgres-encoding-migrate` restores each
+   data and post-data entry that a role other than postgres owns over that role's own
+   connection (`files/pg-restore-owners.py`) (built).
+   `spock-reseed.py` reads a table's rows only under the table's lock, after checking it
+   is still the plain table it looked up, with the same owner and every column type in
+   pg_catalog (GB-499), and writes replayed rows over the table owner's own connection
+   (built).
+   The databases postgres owns keep their own path, guarded by an owner check on each
+   host before its own tasks. `spock-mesh-peering` also reads each peer's
+   `goat_revocation_kinds_report()` with that path, relying on the check the peer
+   made on its own run (built). Changing a database's owner takes a superuser, so
+   a login cannot make a postgres-owned database its own between the check and the read.
 3. Rehearsal on the dev goatnet: import, export, byte-compare table dumps.
 4. Cut over per goatnet: dev, preprod, prod, each after the previous has soaked. The
    pin moves through `ops/scripts/rc.sh`; the copy and the switch are one driver,

@@ -185,6 +185,25 @@ def argv_of(path: str, name: str, ctx: dict) -> list[str]:
     return [CONTAINER if a == "postgres-a" else a for a in argv]
 
 
+def shell_cmd(path: str, name: str, ctx: dict) -> str:
+    """A shell task's command, rendered; Ansible runs it with /bin/bash -c."""
+    t = task(path, name)
+    body = t.get("ansible.builtin.shell") or t.get("shell")
+    return render(body["cmd"] if isinstance(body, dict) else body, ctx)
+
+
+def session_fn(cmd: str) -> str:
+    """The one shell function a shell task opens every psql session through. A
+    task with a psql outside it, or with more than one such function, is refused."""
+    word = r"(?<![\w-])psql(?![\w-])"  # the command, not a container name that holds the word
+    fns = re.findall(r"^[ \t]*(q\(\) \{.*" + word + r".*\})[ \t]*$", cmd, re.M)
+    sessions = len(re.findall(word, cmd))
+    if len(fns) != 1 or sessions != 1:
+        raise ValueError(f"expected every psql session in one q() function, found {len(fns)} function(s) "
+                         f"and {sessions} psql")
+    return fns[0]
+
+
 def with_sql(argv: list[str], sql: str) -> list[str]:
     """The argv with its -c SQL argument replaced."""
     out = list(argv)
@@ -251,9 +270,11 @@ def main() -> int:
          {"operator_idp_pg_env": {"path": env_file}, "operator_idp_pg_container_name": CONTAINER,
           "operator_idp_pg_app_user": "postgres"}),
     ]
-    portal_vars = {"portal_db_container": CONTAINER, "portal_db_name": DB, "item": "vendors"}
-    console_vars = {"id_admin_console_db_container": CONTAINER, "item": {"db": DB, "table": "vendors"}}
-    show += [
+    portal_vars = {"portal_db_container": CONTAINER, "portal_db_name": DB, "portal_db_user": LOGIN, "item": "vendors"}
+    console_vars = {"id_admin_console_db_container": CONTAINER, "id_admin_console_db_user": LOGIN, "item": {"db": DB, "table": "vendors"}}
+    # The cutover row gates are shell tasks: every psql session in each one goes
+    # through its q() function, which is run with SHOW search_path.
+    show_shell = [
         ("ops/ansible/portal-postgres-cutover.yml", "gate | rows already in the target database",
          dict(portal_vars, gzpc_rows_sql="")),
         ("ops/ansible/portal-postgres-cutover.yml", "gate | vendors, topics and slots in Postgres now", portal_vars),
@@ -261,6 +282,14 @@ def main() -> int:
          {"id_admin_console_db_container": CONTAINER, "item": DB, "idcc_rows_sql": ""}),
         ("ops/ansible/id-console-postgres-cutover.yml", "gate | proposals and orgs in Postgres now", console_vars),
     ]
+    for path, name, ctx in show_shell:
+        try:
+            fn = session_fn(shell_cmd(path, name, ctx))
+            r = sh(["bash", "-c", fn + '\nq -tA -c "SHOW search_path"'])
+            got = shown_path(r)
+            say(r.returncode == 0 and got == WANT_PATH, f"{path}: {render(name, ctx)}", f"search_path {got!r}")
+        except Exception as e:  # noqa: BLE001 - a case that cannot run is a failure
+            say(False, f"{path}: {name}", str(e))
     for path, name, ctx in show:
         try:
             argv = argv_of(path, name, ctx)
@@ -288,7 +317,15 @@ def main() -> int:
             array = ENV.from_string(m.group(1)).render(_pem_c=CONTAINER)
             r = sh(["bash", "-c", array + f' && "${{P[@]}}" -d {DB} -c "SHOW search_path"'])
             say(shown_path(r) == WANT_PATH, f"{f.name}:{n}: P=(...)", f"search_path {shown_path(r)!r}")
-    say(arrays >= 8, "every psql array without a database was read", f"{arrays} read")
+        # the replicated-table listings: a psql command of their own over "$d"
+        text = f.read_text()
+        for m in re.finditer(r'oids=\$\((docker exec [^\n]*\\\n\s*psql [^\n]*-d "\$d" \\\n\s*)-c "[^"\n]*" </dev/null\)', text):
+            arrays += 1
+            n = text.count("\n", 0, m.start()) + 1
+            cmd = ENV.from_string(m.group(1)).render(_pem_c=CONTAINER)
+            r = sh(["bash", "-c", f'd={DB}; {cmd}-c "SHOW search_path"'])
+            say(shown_path(r) == WANT_PATH, f"{f.name}:{n}: the replicated-table listing", f"search_path {shown_path(r)!r}")
+    say(arrays >= 8, "every psql array and listing without a database was read", f"{arrays} read")
 
     print("the commands' own SQL: same result as in a plain database, no public object answered")
     gz = play_vars("ops/ansible/portal-postgres-cutover.yml")["gzpc_rows_sql"]
@@ -298,9 +335,6 @@ def main() -> int:
          {"portal_pg_env": {"path": env_file}, "portal_db_container": CONTAINER, "portal_db_name": DB}, None),
         ("ops/ansible/roles/spock-mesh-peering/tasks/schema-floor.yml",
          'spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer', base, None),
-        ("ops/ansible/portal-postgres-cutover.yml", "gate | rows already in the target database",
-         dict(portal_vars, gzpc_rows_sql=gz), None),
-        ("ops/ansible/portal-postgres-cutover.yml", "gate | vendors, topics and slots in Postgres now", portal_vars, None),
     ]:
         try:
             argv = argv_of(path, name, ctx)
@@ -310,6 +344,24 @@ def main() -> int:
             ok = got.returncode == 0 and got.stdout == ref.stdout and not seen
             say(ok, f"{path}: {render(name, ctx)}",
                 f"rc {got.returncode}, {got.stdout.strip()!r} vs {ref.stdout.strip()!r}, public objects answered: {seen}")
+        except Exception as e:  # noqa: BLE001
+            say(False, f"{path}: {name}", str(e))
+
+    # The cutover row gates, run whole as Ansible runs them (bash -c), in the
+    # login's database and in plain_db.
+    for path, name, ctx in [
+        ("ops/ansible/portal-postgres-cutover.yml", "gate | rows already in the target database",
+         dict(portal_vars, gzpc_rows_sql=gz)),
+        ("ops/ansible/portal-postgres-cutover.yml", "gate | vendors, topics and slots in Postgres now", portal_vars),
+    ]:
+        try:
+            got = sh(["bash", "-c", shell_cmd(path, name, ctx)])
+            ref = sh(["bash", "-c", shell_cmd(path, name, dict(ctx, portal_db_name="plain_db"))])
+            seen = lookups()
+            ok = got.returncode == 0 and ref.returncode == 0 and got.stdout.strip() != "" and got.stdout == ref.stdout and not seen
+            say(ok, f"{path}: {render(name, ctx)}",
+                f"rc {got.returncode}/{ref.returncode}, {got.stdout.strip()!r} vs {ref.stdout.strip()!r}, "
+                f"public objects answered: {seen}")
         except Exception as e:  # noqa: BLE001
             say(False, f"{path}: {name}", str(e))
 

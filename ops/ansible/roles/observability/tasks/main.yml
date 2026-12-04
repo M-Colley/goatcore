@@ -70,6 +70,12 @@
 # no remote PG connection needed. Idempotent: CREATE ROLE uses a DO block;
 # ALTER ROLE resets the password on every run (so rotation is just re-run).
 
+- name: The Postgres server takes the session options the spock grants start with
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+  vars:
+    pgso_server: postgres-a
+    pgso_psql: [docker, exec, -e, "PGPASSWORD={{ postgres_superuser_password }}", postgres-a, psql, -X, -U, postgres, -d, postgres]
+
 - name: Create 'monitoring' PG role if missing
   ansible.builtin.command:
     argv:
@@ -167,7 +173,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -e
       - "PGPASSWORD={{ postgres_superuser_password }}"
       - postgres-a

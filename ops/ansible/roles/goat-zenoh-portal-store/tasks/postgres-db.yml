@@ -84,6 +84,12 @@
         mode: "0600"
       no_log: true
 
+    - name: goat-zenoh-portal-store | postgres — the server takes the session options its queries start with
+      ansible.builtin.include_tasks: "../../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: "{{ portal_db_container }}"
+        pgso_psql: [docker, exec, --env-file, "{{ portal_pg_env.path }}", "{{ portal_db_container }}", psql, -X, -U, postgres, -d, postgres]
+
     - name: goat-zenoh-portal-store | postgres — create the login role if missing
       ansible.builtin.command:
         argv:
@@ -187,11 +193,12 @@
           - docker
           - exec
           - -e
-          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
           - --env-file
           - "{{ portal_pg_env.path }}"
           - "{{ portal_db_container }}"
           - psql
+          - -X
           - -U
           - postgres
           - -d

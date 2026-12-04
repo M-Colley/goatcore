@@ -27,18 +27,46 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      # A table's or column's name is chosen by whoever made it: it travels as
+      # an oid and psql variables, never inside SQL text.
+      # The list of replicated tables is read in a session of its own, without
+      # the restrict option (spock.tables is a view); Q reads the tables and
+      # refuses anything but a table. The list is taken before the loop, so a
+      # failed list stops the task.
+      # Each table's primary key columns (every column without one) are read
+      # with COPY <table> (<columns>) TO STDOUT, one line per row; the key set's
+      # hash is computed here, the same method on every member.
+      Q=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      K='import hashlib, json, sys
+      b = sys.stdin.buffer
+      t, pk = b.readline(), b.readline()
+      if not pk:
+          sys.exit(1)
+      t, pk = json.loads(t), json.loads(pk)
+      keys = sorted(b.read().split(b"\n")[:-1])
+      print(json.dumps({"db": sys.argv[1], "table": t, "pk": pk, "rows": len(keys),
+                        "hash": hashlib.md5(b"\n".join(keys)).hexdigest(),
+                        "keys": [k.decode("utf-8", "backslashreplace") for k in keys] if len(keys) <= 500 else None}))'
       for d in {{ pem_key_dbs | map('quote') | join(' ') }}; do
-        for t in $("${P[@]}" -d "$d" -c "SELECT DISTINCT quote_ident(nspname) || '.' || quote_ident(relname) FROM spock.tables WHERE set_name IS NOT NULL ORDER BY 1"); do
-          pk=$("${P[@]}" -d "$d" -c "SELECT coalesce(string_agg(format('t.%I', a.attname), ', ' ORDER BY k.ord), '')
-                FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
-                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-                WHERE i.indrelid = '$t'::regclass AND i.indisprimary")
-          if [ -n "$pk" ]; then expr="ROW($pk)::text"; else expr="t::text"; fi
-          "${P[@]}" -d "$d" -c "SELECT json_build_object('db', current_database(), 'table', '$t', 'pk', '$pk',
-                'rows', count(*), 'hash', md5(coalesce(string_agg(k, E'\n' ORDER BY k), '')),
-                'keys', CASE WHEN count(*) <= 500 THEN coalesce(json_agg(k ORDER BY k), '[]'::json) END)
-              FROM (SELECT $expr AS k FROM $t t) s"
+        oids=$(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} \
+          psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA -d "$d" \
+          -c "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname" </dev/null)
+        for oid in $oids; do
+          "${Q[@]}" -d "$d" -v oid="$oid" <<'SQL' | python3 -c "$K" "$d"
+      SELECT format('%I.%I', n.nspname, c.relname) AS t, c.relkind::text AS kind,
+             coalesce((SELECT string_agg(format('%I', a.attname), ', ' ORDER BY k.ord)
+                       FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
+                       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                       WHERE i.indrelid = c.oid AND i.indisprimary), '') AS pk
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = :'oid'::oid \gset
+      SELECT CASE WHEN :'kind' IN ('r', 'p') THEN 0
+                  ELSE pg_catalog.int4('integrity refuses ' || :'t' || ': relkind ' || :'kind' || ', not a table') END \g /dev/null
+      SELECT to_json(:'t'::text) \g
+      SELECT to_json(:'pk'::text) \g
+      SELECT format('COPY %I.%I %s TO STDOUT', n.nspname, c.relname, CASE WHEN :'pk' <> '' THEN '(' || :'pk' || ')' ELSE '' END)
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND (c.oid = :'oid'::oid OR c.oid IN (SELECT relid FROM pg_partition_tree(:'oid'::oid) WHERE isleaf)) \gexec
+      SQL
         done
       done
   register: _pem_keys_raw
@@ -87,22 +115,99 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      # The foreign keys come from the catalog. Each one's columns are read with
+      # COPY <table> (<columns>) TO STDOUT from the child and from the parent,
+      # and compared here: a child row whose key columns are all set and whose
+      # key is not among the parent's rows is an orphan. Text is compared only
+      # where two equal keys always have the same text: each child column and its
+      # parent column have one type, type modifier and collation, the type is
+      # int2, int4, int8, oid, uuid, bool, date, bytea, text or varchar, and the
+      # collation, if any, is deterministic. Every other foreign key (numeric,
+      # interval, float, a nondeterministic collation, a composite or domain
+      # type, differing types) is counted by its own query, which compares with
+      # the key's equality, over the connection of the role that owns both
+      # tables, or of the child's owner when postgres owns the parent; with other
+      # owners the check stops and says so.
+      P=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      F='import json, sys
+      x = json.loads(sys.argv[1])
+      parent = set(open(sys.argv[3], "rb").read().split(b"\n")[:-1])
+      x["rows"] = sum(1 for r in open(sys.argv[2], "rb").read().split(b"\n")[:-1]
+                      if b"\\N" not in r.split(b"\t") and r not in parent)
+      if x["rows"] > 0:
+          print(json.dumps(x))'
+      G='import json, sys
+      x = json.loads(sys.argv[1])
+      x["rows"] = int(sys.argv[2])
+      if x["rows"] > 0:
+          print(json.dumps(x))'
+      role() { printf '%s\n' "SELECT rolname FROM pg_roles WHERE oid = :'r'::oid;" | "${P[@]}" -d "$1" -v r="$2"; }
+      W=$(mktemp -d)
+      trap 'rm -rf "$W"' EXIT
       for db in $("${P[@]}" -d postgres -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1"); do
-        "${P[@]}" -d "$db" -c "SELECT json_build_object('db', x.db, 'constraint', x.conname, 'child', x.child, 'parent', x.parent, 'rows', x.n)
-          FROM (SELECT current_database() AS db, con.conname, con.conrelid::regclass::text AS child, con.confrelid::regclass::text AS parent,
-                       (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %s c WHERE %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s)',
-                          con.conrelid::regclass, cols.nn, con.confrelid::regclass, cols.j), false, true, '')))[1]::text::bigint AS n
-                FROM pg_constraint con
-                CROSS JOIN LATERAL (
-                  SELECT string_agg(format('c.%I IS NOT NULL', ca.attname), ' AND ') AS nn,
-                         string_agg(format('p.%I = c.%I', pa.attname, ca.attname), ' AND ') AS j
-                  FROM unnest(con.conkey, con.confkey) AS u(ck, fk)
-                  JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = u.ck
-                  JOIN pg_attribute pa ON pa.attrelid = con.confrelid AND pa.attnum = u.fk) cols
-                WHERE con.contype = 'f' AND con.conparentid = 0
-                  AND con.connamespace NOT IN (SELECT oid FROM pg_namespace WHERE nspname IN ('spock', 'pg_catalog', 'information_schema'))) x
-          WHERE x.n > 0"
+        "${P[@]}" -d "$db" -c "SELECT con.oid,
+                 NOT EXISTS (SELECT 1 FROM unnest(con.conkey, con.confkey) AS u(ck, fk)
+                             JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = u.ck
+                             JOIN pg_attribute pa ON pa.attrelid = con.confrelid AND pa.attnum = u.fk
+                             LEFT JOIN pg_collation cl ON cl.oid = ca.attcollation
+                             WHERE (ca.atttypid, ca.atttypmod, ca.attcollation) IS DISTINCT FROM (pa.atttypid, pa.atttypmod, pa.attcollation)
+                                OR ca.atttypid NOT IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype,
+                                                       'pg_catalog.oid'::regtype, 'pg_catalog.uuid'::regtype, 'pg_catalog.bool'::regtype,
+                                                       'pg_catalog.date'::regtype, 'pg_catalog.bytea'::regtype, 'pg_catalog.text'::regtype,
+                                                       'pg_catalog.varchar'::regtype)
+                                OR NOT coalesce(cl.collisdeterministic, true)),
+                 (SELECT relowner FROM pg_class WHERE oid = con.conrelid), (SELECT relowner FROM pg_class WHERE oid = con.confrelid),
+                 json_build_object('db', current_database(), 'constraint', con.conname,
+                                 'child', con.conrelid::regclass::text, 'parent', con.confrelid::regclass::text)
+          FROM pg_constraint con
+          WHERE con.contype = 'f' AND con.conparentid = 0
+            AND con.connamespace NOT IN (SELECT oid FROM pg_namespace WHERE nspname IN ('spock', 'pg_catalog', 'information_schema'))
+          ORDER BY 1" </dev/null > "$W/keys"
+        while IFS='|' read -r con same cown pown meta; do
+          if [ "$same" != t ]; then
+            co=$(role "$db" "$cown"); po=$(role "$db" "$pown")
+            if [ "$co" = "$po" ] || [ "$po" = postgres ]; then
+              if [ "$co" = postgres ]; then
+                R=("${P[@]}")
+              else
+                R=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U "$co" -tA)
+              fi
+              n=$("${R[@]}" -d "$db" -v con="$con" <<'SQL'
+      SELECT format('SELECT count(*) FROM %s c WHERE %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s)',
+                    con.conrelid::regclass, cols.nn, con.confrelid::regclass, cols.j)
+      FROM pg_constraint con
+      CROSS JOIN LATERAL (
+        SELECT string_agg(format('c.%I IS NOT NULL', ca.attname), ' AND ') AS nn,
+               string_agg(format('p.%I = c.%I', pa.attname, ca.attname), ' AND ') AS j
+        FROM unnest(con.conkey, con.confkey) AS u(ck, fk)
+        JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = u.ck
+        JOIN pg_attribute pa ON pa.attrelid = con.confrelid AND pa.attnum = u.fk) cols
+      WHERE con.oid = :'con'::oid \gexec
+      SQL
+              )
+              python3 -c "$G" "$meta" "$n" </dev/null
+            else
+              echo "integrity: $db: foreign key $meta: its keys are counted with the key's own equality, not compared as text (a type other than int2, int4, int8, oid, uuid, bool, date, bytea, text or varchar, a nondeterministic collation, or columns that differ in type, type modifier or collation), and the child (owner $co) and the parent (owner $po) have different owners; check that foreign key's rows by hand" >&2
+              exit 1
+            fi
+            continue
+          fi
+          for side in child parent; do
+            "${P[@]}" -d "$db" -v con="$con" -v side="$side" > "$W/$side" <<'SQL'
+      SELECT format('COPY %I.%I (%s) TO STDOUT', n.nspname, c.relname, k.cols)
+      FROM pg_constraint con
+      CROSS JOIN LATERAL (SELECT CASE WHEN :'side' = 'child' THEN con.conrelid ELSE con.confrelid END AS rel,
+                                 CASE WHEN :'side' = 'child' THEN con.conkey ELSE con.confkey END AS attnums) s
+      CROSS JOIN LATERAL (SELECT string_agg(format('%I', a.attname), ', ' ORDER BY u.ord) AS cols
+                          FROM unnest(s.attnums) WITH ORDINALITY u(attnum, ord)
+                          JOIN pg_attribute a ON a.attrelid = s.rel AND a.attnum = u.attnum) k
+      JOIN pg_class c ON c.relkind = 'r' AND (c.oid = s.rel OR c.oid IN (SELECT relid FROM pg_partition_tree(s.rel) WHERE isleaf))
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE con.oid = :'con'::oid \gexec
+      SQL
+          done
+          python3 -c "$F" "$meta" "$W/child" "$W/parent" </dev/null
+        done < "$W/keys"
       done
   register: _pem_orphans_raw
   changed_when: false

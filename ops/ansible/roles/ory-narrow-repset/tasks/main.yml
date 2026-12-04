@@ -105,6 +105,19 @@
   changed_when: false
   failed_when: ory_spock_db_owner.rc != 0 or (ory_spock_db_owner.stdout | trim) != 'postgres'
 
+# Postgres owning the database is not enough on its own: nothing in it (a table,
+# index, sequence, view or schema) may be owned by a role that is not a superuser
+# (pg_database_owner, which owns public, stands for postgres here).
+# The failure names each object and its owner.
+- name: "ory-narrow-repset | nothing in each database is owned by a login"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ ory_spock_postgres_container }}", psql, -X, -U, postgres, -d, "{{ item }}", -tAc,
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' ORDER BY 1"]
+  loop: "{{ ory_spock_databases }}"
+  register: ory_spock_db_objects
+  changed_when: false
+  failed_when: ory_spock_db_objects.rc != 0 or (ory_spock_db_objects.stdout | trim | length > 0)
+
 - name: "ory-narrow-repset | install + populate per database"
   ansible.builtin.include_tasks: per_db.yml
   loop: "{{ ory_spock_databases }}"

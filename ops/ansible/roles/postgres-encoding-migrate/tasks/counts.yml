@@ -8,14 +8,31 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
-      for db in $(cat {{ (_pem_rundir ~ '/databases.txt') | quote }} 2>/dev/null || "${P[@]}" -d postgres -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1"); do
-        "${P[@]}" -d "$db" -c "SELECT json_build_object('db', current_database(), 'tables', coalesce(json_object_agg(t, n), '{}'::json))
-          FROM (SELECT quote_ident(ns.nspname) || '.' || quote_ident(c.relname) AS t,
-                       (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', ns.nspname, c.relname), false, true, '')))[1]::text::bigint AS n
-                FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+      # The tables come from the catalog; each one's rows are counted from
+      # COPY <table> TO STDOUT, one line per row (a partitioned table's from its
+      # partitions). A table's name travels as an oid, never inside SQL text.
+      P=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      N='import json, sys
+      b = sys.stdin.buffer
+      t = b.readline()
+      if not t:
+          sys.exit(1)
+      t = json.loads(t)
+      print(json.dumps([t, len(b.read().split(b"\n")) - 1]))'
+      J='import json, sys
+      print(json.dumps({"db": sys.argv[1], "tables": dict(json.loads(x) for x in sys.stdin)}))'
+      for db in $(cat {{ (_pem_rundir ~ '/databases.txt') | quote }} 2>/dev/null || "${P[@]}" -d postgres -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1" </dev/null); do
+        oids=$("${P[@]}" -d "$db" -c "SELECT c.oid FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
                 WHERE c.relkind IN ('r', 'p') AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'spock')
-                  AND ns.nspname NOT LIKE 'pg_toast%' AND ns.nspname NOT LIKE 'pg_temp%') s"
+                  AND ns.nspname NOT LIKE 'pg_toast%' AND ns.nspname NOT LIKE 'pg_temp%' ORDER BY 1" </dev/null)
+        for oid in $oids; do
+          "${P[@]}" -d "$db" -v oid="$oid" <<'SQL' | python3 -c "$N"
+      SELECT to_json(format('%I.%I', n.nspname, c.relname)) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = :'oid'::oid;
+      SELECT format('COPY %I.%I TO STDOUT', n.nspname, c.relname)
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND (c.oid = :'oid'::oid OR c.oid IN (SELECT relid FROM pg_partition_tree(:'oid'::oid) WHERE isleaf)) \gexec
+      SQL
+        done | python3 -c "$J" "$db"
       done
   register: _pem_counts_raw
   changed_when: false

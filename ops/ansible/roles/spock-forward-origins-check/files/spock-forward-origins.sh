@@ -44,11 +44,23 @@ esac
 
 TAB="$(printf '\t')"
 
+# The session options above need Postgres 16.4 (server_version_num 160004) or later.
+pg_floor() { # pg_floor <server name> <psql command...>: read in the postgres database
+  local v
+  v="$("${@:2}" -d postgres -tAq -c "SELECT current_setting('server_version_num') || '|' || current_setting('server_version')" </dev/null)" \
+    || { echo "$0: cannot read the server version of $1" >&2; return 1; }
+  case "${v%%|*}" in ''|*[!0-9]*) echo "$0: cannot read the server version of $1" >&2; return 1 ;; esac
+  [ "${v%%|*}" -ge 160004 ] && return 0
+  echo "GB-498: the Postgres server $1 runs version ${v#*|} (server_version_num ${v%%|*}); this script's sessions start with restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later" >&2
+  return 1
+}
+pg_floor "$container" docker exec -u postgres "$container" psql -X -U postgres || exit 1
+
 # Every database is read, whoever owns it, so each session starts with
 # search_path pg_catalog, pg_temp and the SQL names spock.* in full: names
 # resolve only from pg_catalog.
 psql_() { # psql_ <db> <sql>
-  docker exec -u postgres -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' "$container" \
+  docker exec -u postgres -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' "$container" \
     psql -X -U postgres -d "$1" -v ON_ERROR_STOP=1 -tAq -F "$TAB" -c "$2"
 }
 

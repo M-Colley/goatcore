@@ -43,6 +43,12 @@ def query(sql: str, params: dict[str, str] | None = None, *,
     `ssh` runs the same command on that host (`ssh <host> sudo -n docker exec
     ...`) for a script run from an operator checkout, the Postgres-era
     equivalent of copying registry.db off the host."""
+    if user == "postgres":
+        # The registry's readers name its tables without a schema, which is
+        # safe only as the login that owns the database.
+        raise RegistryUnreadable(f"{container}/{db}: read as the registry's own login "
+                                 f"(portal_db_user), not as postgres")
+    # psql-search-path: not postgres — refused just above; the reader is the database's own login
     argv = ["docker", "exec", "-i",
             "-e", "PGOPTIONS=-c default_transaction_read_only=on",
             container, "psql", "-X", "-q", "-A", "-t",

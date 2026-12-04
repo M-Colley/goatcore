@@ -44,7 +44,7 @@
       - --env-file
       - "{{ portal_pg_env.path }}"
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - "{{ portal_db_container }}"
       - psql
       - -X

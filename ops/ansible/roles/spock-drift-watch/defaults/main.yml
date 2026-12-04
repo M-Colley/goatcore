@@ -27,7 +27,11 @@ spock_drift_watch_textfile_dir: /var/lib/node_exporter/textfile
 # Each peer needs `name`, `host`, `port`, `dbname`, `user`,
 # `password_env` (env var name holding the password). Credentials
 # live in /etc/spock-drift-watch.env and are referenced by env-var
-# name; the script reads them at run time.
+# name; the script reads them at run time. A table entry with `where`
+# (hydra.networks below) is read only as a peer user that is not a
+# superuser: with postgres or another superuser it is skipped with GB-544.
+# A peer user that is a member of a superuser role has every entry of its
+# database skipped with GB-544.
 spock_drift_watch_peers: []
 
 # Watched tables. Default reconcile-list matches §5 of
@@ -80,3 +84,4 @@ spock_drift_watch_enabled: true
 spock_drift_watch_packages:
   - postgresql-client
   - jq
+  - python3

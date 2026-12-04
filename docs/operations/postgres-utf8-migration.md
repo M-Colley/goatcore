@@ -107,7 +107,7 @@ is complete is a no-op.
 | 6 | standby | Every physical standby of the run (router_role B in a listed group, or a host of `postgres_encoding_migrate_standby_groups`) is rebuilt by `postgres-streaming-replication`'s standby side, forced: PGDATA wiped, `pg_basebackup` from its new primary. The primary's `synchronous_standby_names` (held back in phase 5) goes back. | a standby does not stay up; the primary does not stream to every standby it had in phase 1; a standby is not in recovery, does not read UTF8, or does not carry its new primary's system identifier |
 | 7 | pgbackrest | `stanza-create` in the empty repository; then the old `archive_mode` line back, restart, Postgres must stay up; then `check` and a full backup. | stanza-create, staying up, check or the backup fails on a primary (a standby's stanza result is reported) |
 | 8 | rewire | 8.0 installs the revocation guard and the hub directive ledger (`ops/postgres/spock/`) on every member, so no node's pass reads a peer that lacks them (a peer wired before they existed has none in its dump); 8.1 founders and 8.2 joiners run `spock-mesh-peering`; 8.3 starts kratos and hydra; 8.4 joiners, 8.5 founders, 8.6 joiners run `ory-narrow-repset` in the join order of `goatbuilder join-node` phase 13. Each node is wired only to the members it pulled from before, netbird and Ory separately (a node with no Ory subscription before the run gets none); dropped subscriptions are not created. Subscriptions use `synchronize_data false`; phase 3 proved the data identical. 8.7 compares the subscription set with phase 1's. | a subscription is missing, extra or not replicating |
-| 9 | finish | 9.1 in each replicated database, a probe table joins the replication set, each node writes a row of non-ASCII text, every node must hold its own row and one from each provider, intact; the table is removed. 9.2 starts every recorded container (re-creating through compose those removed in phase 5) and then the units. | a probe row does not arrive |
+| 9 | finish | 9.1 in each replicated database, a probe table joins the replication set, each node writes a row of non-ASCII text, every node must hold its own row and one from each provider, intact; the table is removed. The probe table is created, written, read and dropped over the database owner's own connection; postgres only adds it to and removes it from the replication set. The owner must be able to log in: for a database owned by a role without LOGIN, creating the probe table fails and the phase stops. 9.2 starts every recorded container (re-creating through compose those removed in phase 5) and then the units. | a probe row does not arrive; the database owner cannot log in |
 
 ## Peers that are gone
 
@@ -253,7 +253,16 @@ Phase 1 therefore refuses:
 
 - **foreign-key orphans**, always — per node, database, child table,
   constraint, parent table and row count. `accept_divergence` does not
-  change this.
+  change this. Keys are compared as the text of a `COPY` of each table's key
+  columns only where two equal keys always have the same text: child and
+  parent columns of one type, type modifier and collation, the type one of
+  int2, int4, int8, oid, uuid, bool, date, bytea, text or varchar, and a
+  deterministic collation. Every other foreign key (numeric, interval, float,
+  a nondeterministic collation, a composite or domain type, columns that
+  differ) is counted by its own query, with the key's equality, over the
+  connection of the role that owns both tables (or the child's owner when
+  postgres owns the parent). With other owners the phase stops and names
+  that foreign key, to be checked by hand.
 - **replicated tables whose key sets differ** between members, unless
   `accept_divergence=true` — per table, which member lacks how many keys
   (the first five keys listed).
@@ -272,6 +281,10 @@ replicated back out. It then runs the key-set and orphan checks again and
 reports them; it fails if a named table still differs. It refuses, writing
 nothing, when a key exists on two members with different content, a table
 has no primary key or more than 10000 rows, or a run is open past phase 1.
+A table that a role other than postgres owns is read and written over that
+owner's own connection, so its triggers, defaults and checks run as the owner;
+where the owner may not use Spock's repair mode, its insert fails and that
+table is left as it was.
 
 The writers stay up during reconcile. For Ory's `networks` that is safe: Ory
 writes that table only when it migrates its schema. For a table services

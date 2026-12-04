@@ -150,9 +150,50 @@ def now():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# A value never enters the SQL text. lit() and ident() leave a marker that
+# bind() turns into a psql variable: a \\set line before the SQL and :'name'
+# (psql quotes it as a literal, whatever standard_conforming_strings says) or
+# :"name" (an identifier) where the value is used.
+MARK = re.compile("\x01([LI])([0-9a-f]*)\x02")
+
+
 def lit(s):
-    """A SQL string literal."""
-    return "'" + str(s).replace("'", "''") + "'"
+    """A SQL string literal, bound as a psql variable."""
+    return "\x01L" + str(s).encode().hex() + "\x02"
+
+
+def ident(s):
+    """A SQL identifier, bound as a psql variable."""
+    return "\x01I" + str(s).encode().hex() + "\x02"
+
+
+def psql_set_value(v):
+    """`v` as a single-quoted psql meta-command argument."""
+    out = v.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return "'" + out + "'"
+
+
+def bind(sql):
+    """The \\set lines for every marker in `sql`, and `sql` with each marker
+    replaced by its variable."""
+    names, lines = {}, []
+
+    def var(m):
+        value = bytes.fromhex(m.group(2)).decode()
+        if value not in names:
+            names[value] = f"reseed_v{len(names)}"
+            lines.append(f"\\set {names[value]} {psql_set_value(value)}\n")
+        return (":'" if m.group(1) == "L" else ':"') + names[value] + ("'" if m.group(1) == "L" else '"')
+    body = MARK.sub(var, sql)
+    return "".join(lines) + body
+
+
+def shown(sql):
+    """`sql` with each marker shown as the literal or identifier it binds."""
+    def show(m):
+        value = bytes.fromhex(m.group(2)).decode()
+        return "'" + value.replace("'", "''") + "'" if m.group(1) == "L" else qi(value)
+    return MARK.sub(show, sql)
 
 
 def arr(items):
@@ -167,29 +208,198 @@ def redact(text):
     return re.sub(r"(://[^/@\s:]*):[^@\s]*@", r"\1:<removed>@", text)
 
 
+# A database that postgres does not own belongs to a login: that login sets the
+# database's search_path and owns its public schema. Every session in such a
+# database starts with this line, so names resolve only from pg_catalog and every
+# other name in the SQL carries its schema.
+CATALOG_PATH = "SET search_path = pg_catalog, pg_temp;\n"
+# Every session starts with these, whoever owns the database: it runs as the
+# user it connected as (role none, whatever role setting the database carries),
+# a string literal reads a backslash as itself, and the session reads no view or
+# foreign table outside the system catalogs.
+SESSION = ("SET ROLE NONE;\n"
+           "SET standard_conforming_strings = on;\n"
+           "SET restrict_nonsystem_relation_kind = 'view, foreign-table';\n")
+# restrict_nonsystem_relation_kind exists from Postgres 16.4.
+SESSION_FLOOR = 160004
+
+# A read of a table's rows takes the table's lock first, then checks in the same
+# transaction that the name still means the plain table first looked up, with the
+# same owner, and that each column's type (with a domain's base type, an array's
+# element type, a composite type's members and a range's subtype) is defined in
+# pg_catalog; otherwise it refuses (GB-499) before reading. Rows are read only as
+# pg_catalog.format('%s', ...) or row_to_json, which use the columns' own output
+# functions; with every type in pg_catalog no cast is defined by the table's owner.
+# The check holds the row of the table's schema in pg_namespace (FOR SHARE), so
+# the schema cannot be renamed until the read's transaction ends, and only then
+# looks the name up: with the table's own lock held, the name means the checked
+# table for every statement after it in that transaction.
+READ_CHECK = """CREATE FUNCTION pg_temp.reseed_check(rel text, want oid, owner name) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
+DECLARE r record; bad text; t regclass;
+BEGIN
+  PERFORM 1 FROM pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid WHERE c.oid = want FOR SHARE OF n;
+  t := to_regclass(rel);
+  SELECT c.oid, c.relkind::text AS kind, pg_get_userbyid(c.relowner) AS who INTO r FROM pg_class c WHERE c.oid = t;
+  IF r.oid IS DISTINCT FROM want OR r.kind IS DISTINCT FROM 'r' OR r.who IS DISTINCT FROM owner THEN
+    RAISE EXCEPTION 'GB-499: % is not the plain table owned by % that the rebuild looked up (relkind %, owner %)',
+      rel, owner, r.kind, r.who;
+  END IF;
+  WITH RECURSIVE ty(oid, col) AS (
+      SELECT a.atttypid, a.attname::text FROM pg_attribute a WHERE a.attrelid = t AND a.attnum > 0 AND NOT a.attisdropped
+    UNION
+      SELECT v.x, ty.col FROM ty JOIN pg_type y ON y.oid = ty.oid
+      CROSS JOIN LATERAL (SELECT y.typbasetype UNION ALL SELECT y.typelem
+                          UNION ALL SELECT g.rngsubtype FROM pg_range g WHERE g.rngtypid = y.oid OR g.rngmultitypid = y.oid
+                          UNION ALL SELECT m.atttypid FROM pg_attribute m
+                                    WHERE y.typrelid <> 0 AND m.attrelid = y.typrelid AND m.attnum > 0 AND NOT m.attisdropped) v(x)
+      WHERE v.x <> 0)
+  SELECT string_agg(DISTINCT format('%s (%s)', ty.col, format_type(ty.oid, NULL)), ', ') INTO bad
+    FROM ty JOIN pg_type y ON y.oid = ty.oid WHERE y.typnamespace <> 'pg_catalog'::regnamespace;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'GB-499: % has a column whose type is defined outside pg_catalog: %', t, bad;
+  END IF;
+END $f$;
+"""
+# Over the table owner's own connection the check holds no catalog row (the
+# owner may not lock one); the read runs with the owner's own rights.
+READ_CHECK_OWNER = "".join(line for line in READ_CHECK.splitlines(keepends=True) if "FOR SHARE OF n" not in line)
+assert READ_CHECK_OWNER != READ_CHECK
+
+
 class Side:
     """One Postgres, reached by a command that runs psql and reads SQL on stdin."""
 
     def __init__(self, name, prefix):
         self.name, self.prefix = name, shlex.split(prefix)
+        self.owners = {}
+        self.rels = {}
+        self.floor_checked = False
+        self.settings_checked = set()
+        self.users = {}
+        self.owner_side = False
 
-    def q(self, db, sql):
+    def check_floor(self):
+        """The server takes SESSION's options (16.4 or later), else GB-498."""
+        if self.floor_checked:
+            return
+        r = subprocess.run(self.prefix + ["-d", "postgres", "-tAXq"],
+                           input="SELECT current_setting('server_version_num') || '|' || current_setting('server_version');",
+                           capture_output=True, text=True, timeout=300)
+        num, _, ver = r.stdout.strip().partition("|")
+        if r.returncode != 0 or not num.isdigit():
+            err = redact(" ".join(r.stderr.split()))[-600:]
+            raise RuntimeError(f"{self.name}: reading the server version failed: {err or r.returncode}")
+        if int(num) < SESSION_FLOOR:
+            raise Refused("GB-498", f"the Postgres server at the {self.name} runs version {ver} (server_version_num {num}); "
+                                    "the rebuild's sessions start with restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later")
+        self.floor_checked = True
+
+    def as_user(self, user):
+        """The same server, over `user`'s own connection: the prefix's -U names
+        that user instead of postgres."""
+        if user == "postgres":
+            return self
+        p = list(self.prefix)
+        idx = [i for i, a in enumerate(p[:-1]) if a in ("-U", "--username") and p[i + 1] == "postgres"]
+        if len(idx) != 1:
+            raise RuntimeError(f"{self.name}: the connection command must give the user postgres with one -U, so the rebuild can connect as {user} instead")
+        p[idx[0] + 1] = user
+        if user not in self.users:
+            other = Side(f"{self.name} as {user}", "")
+            other.prefix, other.floor_checked = p, self.floor_checked
+            other.settings_checked, other.owner_side = self.settings_checked, True
+            self.users[user] = other
+        return self.users[user]
+
+    def rel(self, db, t):
+        """(oid, owner) of the table `t` names in `db`, looked up once."""
+        if (db, t) not in self.rels:
+            rows = self.q(db, f"SELECT c.oid::text, pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = to_regclass({lit(t)});")
+            if not rows or len(rows[0]) < 2:
+                raise RuntimeError(f"{self.name}: {db} {t}: no such table")
+            self.rels[(db, t)] = (rows[0][0], rows[0][1])
+        return self.rels[(db, t)]
+
+    def check_settings(self, db):
+        """GB-511 when `db` carries a database-wide role or session_authorization
+        setting; read in the catalog, once per database."""
+        if db in self.settings_checked:
+            return
+        rows = self._q("postgres", f"""SELECT u.c FROM pg_db_role_setting r CROSS JOIN LATERAL unnest(r.setconfig) AS u(c)
+WHERE r.setdatabase = (SELECT d.oid FROM pg_database d WHERE d.datname = {lit(db)})
+  AND (r.setrole = 0 OR r.setrole = (SELECT o.oid FROM pg_roles o WHERE o.rolname = session_user))
+  AND (u.c LIKE 'role=%' OR u.c LIKE 'session_authorization=%') ORDER BY 1;""")
+        found = [r[0] for r in rows if r and r[0]]
+        if found:
+            resets = "; ".join(f"ALTER DATABASE {qi(db)} RESET {n}" for n in sorted({c.split("=", 1)[0] for c in found}))
+            raise Refused("GB-511", f"the database {db} at the {self.name} carries {', '.join(found)}, a role setting "
+                                    "(pg_db_role_setting); goatcore never sets one. Check who set it, then, as the bootstrap "
+                                    f"role, {resets}, and run again")
+        self.settings_checked.add(db)
+
+    def read(self, db, t, sql, prelude="", raw=False):
+        """`sql` (reading `t`) in one transaction after `t`'s lock and READ_CHECK.
+        With raw, psql's output as it is (the check's own line goes nowhere)."""
+        self.check_settings(db)
+        oid, owner = self.rel(db, t)
+        check = READ_CHECK_OWNER if self.owner_side else READ_CHECK
+        return self.q(db, check + prelude + f"""BEGIN;
+LOCK TABLE ONLY {t} IN ACCESS SHARE MODE;
+SELECT pg_temp.reseed_check({lit(t)}, {lit(oid)}::oid, {lit(owner)}) \\g /dev/null
+{sql}
+COMMIT;
+""", raw=raw)
+
+    def read_copy(self, db, t):
+        """`t`'s rows as the lines of COPY's text format (one line per row; COPY
+        reads the table alone), read as read() reads."""
+        out = self.read(db, t, f"COPY {t} TO STDOUT;", raw=True)
+        return out.split("\n")[:-1] if out else []
+
+    def owner_read(self, db, t, sql, prelude=""):
+        """read(), over the connection of `t`'s owner: its row expressions run
+        as that owner. A table postgres owns is read as postgres."""
+        oid, owner = self.rel(db, t)
+        side = self.as_user(owner)
+        side.rels.setdefault((db, t), (oid, owner))
+        return side.read(db, t, sql, prelude)
+
+    def path_line(self, db):
+        """CATALOG_PATH for a database postgres does not own, else nothing."""
+        if db not in self.owners:
+            rows = self._q("postgres", CATALOG_PATH + f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = {lit(db)};")
+            self.owners[db] = rows[0][0] if rows and rows[0] else ""
+        return "" if self.owners[db] == "postgres" else CATALOG_PATH
+
+    def q(self, db, sql, raw=False):
+        return self._q(db, self.path_line(db) + sql, raw=raw)
+
+    def _q(self, db, sql, raw=False):
+        self.check_floor()
         # -z separates fields with a zero byte: no argument that a shell on the
         # way (ssh) would split or interpret.
         r = subprocess.run(self.prefix + ["-d", db, "-tAXqz", "-v", "ON_ERROR_STOP=1"],
-                           input=sql, capture_output=True, text=True, timeout=300)
+                           input=bind(SESSION + sql), capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             # psql's own error, without the SQL (it may carry a connection string).
             # psql's error lines, with any password in them removed.
             err = redact(" ".join(r.stderr.split()))[-600:]
+            m = re.search(r"GB-499: (.*?)(?: CONTEXT:|$)", err)
+            if m:
+                raise Refused("GB-499", f"{db}: {m.group(1)}")
             raise RuntimeError(f"{self.name}: psql in {db} failed: {err or r.returncode}")
+        if raw:
+            return r.stdout
         return [line.split("\0") for line in r.stdout.splitlines() if line != ""]
 
     def run(self, db, script):
         """A script that may have statements refused (ON_ERROR_ROLLBACK): its
         error lines, without passwords. A side that cannot be reached is not
         a refused statement: psql's exit 2 raises."""
-        r = subprocess.run(self.prefix + ["-d", db, "-tAXq"], input=script, capture_output=True, text=True, timeout=600)
+        self.check_floor()
+        r = subprocess.run(self.prefix + ["-d", db, "-tAXq"], input=bind(SESSION + self.path_line(db) + script),
+                           capture_output=True, text=True, timeout=600)
         if r.returncode == 2:
             err = redact(" ".join(r.stderr.split()))[-600:]
             raise RuntimeError(f"{self.name}: psql in {db} failed: {err}")
@@ -418,7 +628,7 @@ def plan_copy(node, site, d):
     differ = [t for t in tables if digest(node, db, t) != digest(site, db, t)]
     reach = referrers(fk_edges(node, db), differ)
     copy = sorted(t for t in reach if t in tables)
-    emptied = {t: int(node.one(db, f"SELECT count(*) FROM {t};") or 0) for t in sorted(reach - set(tables))}
+    emptied = {t: int(count_rows(node, db, t)) for t in sorted(reach - set(tables))}
     return {"copy": copy, "emptied": emptied, "same": sorted(set(tables) - set(copy))}
 
 
@@ -439,11 +649,12 @@ def classify(node, site, d):
         cols = pk_cols(node, db, t)
         if not cols:
             raise Refused("GB-390", f"{db} {t} has no primary key: the rebuild cannot tell which of its rows only the node holds, so it does not truncate it")
-        key = "ROW(" + ",".join(f"x.{qi(c)}" for c in cols) + ")::text"
-        mine = {r[0]: r[1:] for r in node.q(db, CTS + f"""SELECT {key}, md5(x::text), coalesce(c.roident::text, ''),
+        key = row_key(cols)
+        mine = {r[0]: r[1:] for r in node.owner_read(db, t, f"""SELECT {key}, {ROW_MD5}, coalesce(c.roident::text, ''),
                                                                 coalesce({newer}, false)::text
-                                                         FROM {t} x LEFT JOIN LATERAL pg_temp.cts(x.xmin) c ON true;""")}
-        theirs = {r[0]: r[1] for r in site.q(db, f"SELECT {key}, md5(x::text) FROM {t} x;")}
+                                                         FROM ONLY {t} x LEFT JOIN LATERAL pg_temp.cts(x.xmin) c ON true;""",
+                                                    prelude=CTS)}
+        theirs = {r[0]: r[1] for r in site.owner_read(db, t, f"SELECT {key}, {ROW_MD5} FROM ONLY {t} x;")}
         replay, review, replaced = [], [], []
         for k in sorted(mine):
             md5, ro, new = mine[k]
@@ -464,7 +675,7 @@ def classify(node, site, d):
         added = sorted(k for k in theirs if k not in mine)
         keep = replay + review
         if keep:
-            rows = {r[0]: json.loads(r[1]) for r in node.q(db, f"SELECT {key}, row_to_json(x)::text FROM {t} x WHERE {key} = ANY({arr([r['key'] for r in keep])});")}
+            rows = {r[0]: json.loads(r[1]) for r in node.owner_read(db, t, f"SELECT {key}, row_to_json(x)::text FROM ONLY {t} x WHERE {key} = ANY({arr([r['key'] for r in keep])});")}
             for r in keep:
                 r["row"] = rows.get(r["key"])
             out["site_only"][t] = {"key": cols, "replay": replay, "review": review}
@@ -792,9 +1003,9 @@ def copy_privileges(label, tables):
 
 def copy_role_sql(role, member, privileges, comment):
     """One transaction: the role, its privileges and the membership, or none."""
-    return "\n".join(["BEGIN;", f"CREATE ROLE {qi(role)} NOLOGIN;", f"COMMENT ON ROLE {qi(role)} IS {lit(comment)};"]
-                     + [f"GRANT {p} TO {qi(role)};" for p in privileges]
-                     + [f"GRANT {qi(role)} TO {qi(member)} WITH INHERIT TRUE, SET FALSE;", "COMMIT;"])
+    return "\n".join(["BEGIN;", f"CREATE ROLE {ident(role)} NOLOGIN;", f"COMMENT ON ROLE {ident(role)} IS {lit(comment)};"]
+                     + [f"GRANT {p} TO {ident(role)};" for p in privileges]
+                     + [f"GRANT {ident(role)} TO {ident(member)} WITH INHERIT TRUE, SET FALSE;", "COMMIT;"])
 
 
 def drop_copy_role(side, role):
@@ -805,7 +1016,7 @@ def drop_copy_role(side, role):
         return False
     oid = role.rsplit("_", 1)[1]
     db = side.one("postgres", f"SELECT datname FROM pg_database WHERE oid = {lit(oid)}::oid;") or "postgres"
-    side.q(db, f"BEGIN; DROP OWNED BY {qi(role)}; DROP ROLE {qi(role)}; COMMIT;")
+    side.q(db, f"BEGIN; DROP OWNED BY {ident(role)}; DROP ROLE {ident(role)}; COMMIT;")
     return True
 
 
@@ -901,7 +1112,7 @@ def emptied_by(node, db, d, copy):
     empties by its cascade, with their row counts."""
     tables = tables_of(node, db, d["founder_sub"]["sets"])
     reach = referrers(fk_edges(node, db), copy)
-    return {t: int(node.one(db, f"SELECT count(*) FROM {t};") or 0) for t in sorted(reach - set(tables))}
+    return {t: int(count_rows(node, db, t)) for t in sorted(reach - set(tables))}
 
 
 def marked_for_copy(side, db, sub, table):
@@ -1002,6 +1213,18 @@ def owner_copy_script_head(fsub, origin, marker):
     return "\n".join(lines) + "\n"
 
 
+def owner_copy_script_start(fsub, origin, marker):
+    """The node session's script up to its first COPY, with the session
+    options every session here starts with and each value bound."""
+    return bind(SESSION + owner_copy_script_head(fsub, origin, marker))
+
+
+def founder_copy_script(t):
+    """The founder session that streams the rows of `t` (schema-qualified,
+    quoted), with the session options every session here starts with."""
+    return SESSION + "SET search_path = pg_catalog, pg_temp;\n" + f"COPY (SELECT * FROM {t}) TO STDOUT;\n"
+
+
 def owner_copy_script_tail():
     return "COMMIT;\nSELECT pg_replication_origin_session_reset();\n"
 
@@ -1023,12 +1246,13 @@ def owner_copy(node, site, db, fsub, tables, marker):
     w = subprocess.Popen(node.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        w.stdin.write(owner_copy_script_head(fsub, origin, marker).encode())
+        w.stdin.write(owner_copy_script_start(fsub, origin, marker).encode())
         for t in tables:
             w.stdin.write(f"DELETE FROM {t};\nCOPY {t} FROM STDIN;\n".encode())
-            r = subprocess.Popen(site.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1",
-                                                "-c", f"COPY (SELECT * FROM {t}) TO STDOUT"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            r = subprocess.Popen(site.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            r.stdin.write(founder_copy_script(t).encode())
+            r.stdin.close()
             for chunk in iter(lambda: r.stdout.read(1 << 16), b""):
                 w.stdin.write(chunk)
             r.stdout.close()
@@ -1386,23 +1610,17 @@ def step_replay(node, site, peers, j, a):
             rows = entry["replay"]
             if not rows:
                 continue
-            key = "ROW(" + ",".join(f"x.{qi(c)}" for c in entry["key"]) + ")::text"
+            key = row_key(entry["key"])
             keys = [r["key"] for r in rows]
 
             def present():
-                return {r[0]: r[1] for r in node.q(db, f"SELECT {key}, md5(x::text) FROM {t} x WHERE {key} = ANY({arr(keys)});")}
+                return {r[0]: r[1] for r in node.owner_read(db, t, f"SELECT {key}, {ROW_MD5} FROM ONLY {t} x WHERE {key} = ANY({arr(keys)});")}
 
             have = present()
             todo = [r for r in rows if r["key"] not in have]
             errors = []
             if todo:
-                # Each row in its own statement: ON_ERROR_ROLLBACK keeps the
-                # rows that apply when one is refused, and the refusal's
-                # reason is kept with it.
-                script = "\\set ON_ERROR_ROLLBACK on\nBEGIN;\n" + "".join(
-                    f"INSERT INTO {t} OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_record(NULL::{t}, {lit(json.dumps(r['row']))}::json);\n"
-                    for r in todo) + "COMMIT;\n"
-                errors = node.run(db, script)
+                errors = replay_rows(node, db, t, todo)
                 have = present()
             for r in rows:
                 if have.get(r["key"]) == r["md5"]:
@@ -1426,8 +1644,38 @@ def step_replay(node, site, peers, j, a):
     return {"handback": hb, "applied": applied, "arrived": arrived, "not_applied": n_not, "review": n_rev}
 
 
+# A row's key and digest, from the columns' output functions alone (no cast).
+ROW_MD5 = "md5(pg_catalog.format('%s', x))"
+
+
+def row_key(cols):
+    return "pg_catalog.format('%s', ROW(" + ",".join(f"x.{ident(c)}" for c in cols) + "))"
+
+
+def count_rows(side, db, t):
+    """The number of `t`'s rows: the lines of a COPY of it, counted here."""
+    return len(side.read_copy(db, t))
+
+
 def digest(side, db, t):
-    return side.one(db, f"SELECT count(*) || ' ' || coalesce(md5(string_agg(md5(x::text), ',' ORDER BY md5(x::text))), '') FROM {t} x;")
+    """`t`'s row count and an md5 over its rows' COPY lines, each hashed and
+    sorted here: equal on two sides when they hold the same rows."""
+    lines = side.read_copy(db, t)
+    each = sorted(hashlib.md5(line.encode()).hexdigest() for line in lines)
+    return f"{len(lines)} {hashlib.md5(','.join(each).encode()).hexdigest() if each else ''}"
+
+
+def replay_rows(node, db, t, rows):
+    """Write `rows` (each with its exported 'row') into `t` again, each in its own
+    statement (ON_ERROR_ROLLBACK keeps the rows that apply when one is refused,
+    with its reason). The insert runs over the table owner's own connection, so
+    its triggers and constraints run as that owner; a table postgres owns is
+    written as postgres."""
+    _, owner = node.rel(db, t)
+    script = "\\set ON_ERROR_ROLLBACK on\nBEGIN;\n" + "".join(
+        f"INSERT INTO {t} OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_record(NULL::{t}, {lit(json.dumps(r['row']))}::json);\n"
+        for r in rows) + "COMMIT;\n"
+    return node.as_user(owner).run(db, script)
 
 
 def step_converged(node, site, peers, j, a):
@@ -1577,8 +1825,23 @@ RUN = {"lost": step_lost, "caught-up": step_caught_up, "export": step_export, "s
 
 
 def self_test():
-    assert lit("a'b") == "'a''b'"
-    assert arr(["default", "x'y"]) == "ARRAY['default','x''y']::text[]"
+    assert shown(lit("a'b")) == "'a''b'" and "a'b" not in lit("a'b")
+    assert shown(arr(["default", "x'y"])) == "ARRAY['default','x''y']::text[]"
+    # a bound value reaches psql as a \\set argument and is used as :'name' or :"name"
+    b = bind(f"SELECT {lit(chr(92) + chr(39) + ' x' + chr(10))}, {ident('a"b')}, {lit(chr(92) + chr(39) + ' x' + chr(10))};")
+    assert b == ("\\set reseed_v0 '\\\\'' x\\n'\n\\set reseed_v1 'a\"b'\n"
+                 "SELECT :'reseed_v0', :\"reseed_v1\", :'reseed_v0';"), b
+    # every session reads a backslash in a literal as itself and no non-system view
+    assert "standard_conforming_strings = on" in SESSION and "restrict_nonsystem_relation_kind" in SESSION
+    assert shown(row_key(["id", "x"])) == """pg_catalog.format('%s', ROW(x."id",x."x"))"""
+    owner_side = Side("node", "ssh goat@100.127.0.20 sudo docker exec -i postgres-a psql -U postgres").as_user("store")
+    assert owner_side.prefix[-2:] == ["-U", "store"], owner_side.prefix
+    assert Side("node", "docker exec -i c psql -U postgres").as_user("postgres").prefix[-1] == "postgres"
+    try:
+        Side("node", "docker exec -i c psql").as_user("store")
+        raise AssertionError("a connection command naming no user gave an owner connection")
+    except RuntimeError:
+        pass
     assert list(RUN) == list(STEPS)
     j = Journal(None)
     j.put("lost", ok=True, dbs=[{"db": "netbird"}])
@@ -1589,6 +1852,16 @@ def self_test():
     assert verdict({"direction": "in", "wal_status": "not read"}) == "not read"
     e = Refused("GB-345", "x")
     assert str(e) == "GB-345: x"
+    # A database carrying role and session_authorization settings: the refusal
+    # names both and the RESET for each.
+    gs = Side("node", "psql -U postgres")
+    gs._q = lambda db, sql, raw=False: [["role=l"], ["session_authorization=l"]]
+    try:
+        gs.check_settings("d")
+        raise AssertionError("no GB-511")
+    except Refused as err:
+        assert err.code == "GB-511" and "carries role=l, session_authorization=l," in err.line, err.line
+        assert 'ALTER DATABASE "d" RESET role; ALTER DATABASE "d" RESET session_authorization, and run again' in err.line, err.line
 
     class Fake:
         """A side whose only answer is the foreign keys of fk_order's query."""
@@ -1596,6 +1869,7 @@ def self_test():
             self.edges = edges
 
         def q(self, db, sql):
+            sql = shown(sql)
             return [list(x) for x in self.edges]
 
     # child -> parent, grandchild -> child: parents first, whatever the order given.
@@ -1656,6 +1930,7 @@ def self_test():
             self.roles, self.target = roles, target
 
         def one(self, db, sql):
+            sql = shown(sql)
             if "sub_target_if" in sql:
                 return self.target
             if "sub_origin_if" in sql:
@@ -1701,7 +1976,7 @@ def self_test():
         "INSERT, UPDATE ON TABLE spock.progress"]
     # The role, what it holds and the membership go in one transaction; the
     # member inherits, and cannot SET ROLE to it.
-    sql = copy_role_sql("spock_reseed_copy_x_1", "replicator", ["SELECT ON TABLE public.parent"], "it's for the copy").splitlines()
+    sql = shown(copy_role_sql("spock_reseed_copy_x_1", "replicator", ["SELECT ON TABLE public.parent"], "it's for the copy")).splitlines()
     assert sql == ["BEGIN;", 'CREATE ROLE "spock_reseed_copy_x_1" NOLOGIN;',
                    'COMMENT ON ROLE "spock_reseed_copy_x_1" IS \'it\'\'s for the copy\';',
                    'GRANT SELECT ON TABLE public.parent TO "spock_reseed_copy_x_1";',
@@ -1808,14 +2083,15 @@ def self_test():
     # truncates, not from a plan: audit, not replicated, references only x.
     class FakeSide:
         def q(self, db, sql):
+            sql = shown(sql)
             if "replication_set_table" in sql:
                 return [["a"], ["b"], ["x"]]
             if "pg_constraint" in sql:
                 return [["b", "a"], ["audit", "x"], ["sess", "a"]]
             raise AssertionError(sql)
 
-        def one(self, db, sql):
-            return {"audit": "5", "sess": "2"}[sql.split("FROM ")[1].rstrip(";")]
+        def read_copy(self, db, t):
+            return ["row"] * {"audit": 5, "sess": 2}[t]
     fd = {"founder_sub": {"sets": ["default"]}}
     assert emptied_by(FakeSide(), "kratos", fd, ["a", "b"]) == {"sess": 2}
     assert emptied_by(FakeSide(), "kratos", fd, ["a", "b", "x"]) == {"audit": 5, "sess": 2}
@@ -1827,6 +2103,7 @@ def self_test():
             self.sql = []
 
         def q(self, db, sql):
+            sql = shown(sql)
             self.sql.append(sql)
             if "pg_replication_slots" in sql:
                 return [["lost", "false", "false"]]
@@ -1835,6 +2112,7 @@ def self_test():
             return []
 
         def one(self, db, sql):
+            sql = shown(sql)
             self.sql.append(sql)
             return "1" if "count(*)" in sql else "host=founder dbname=kratos"
     told = []
@@ -1860,10 +2138,12 @@ def self_test():
             self.sql = []
 
         def q(self, db, sql):
+            sql = shown(sql)
             self.sql.append(sql)
             return []
 
         def one(self, db, sql):
+            sql = shown(sql)
             self.sql.append(sql)
             return ""
     stubs = {"quiet": lambda n, dbs: None, "stale_copy_roles": lambda side, prefix: [], "local_node": lambda side, db: "zagros_b",
@@ -1896,7 +2176,7 @@ def self_test():
                 # subscription's marker while that copy is under way.
                 swept = [" ".join(x.split()) for x in n_side.sql if "DELETE FROM public.goat_reseed_copy" in x]
                 assert len(swept) == 1, n_side.sql
-                assert all(f"s.sub_name = {lit(long_name)}" in x and "s.sub_enabled" in x for x in swept), swept
+                assert all(f"s.sub_name = {shown(lit(long_name))}" in x and "s.sub_enabled" in x for x in swept), swept
     finally:
         globals().update(saved)
     # A copy marker is kept only for the subscription from the founder this
@@ -1908,10 +2188,12 @@ def self_test():
             self.sql, self.rows = [], list(rows)
 
         def q(self, db, sql):
+            sql = shown(sql)
             self.sql.append((db, sql))
             return self.rows if "goat_reseed_copy" in sql else []
 
         def one(self, db, sql):
+            sql = shown(sql)
             self.sql.append((db, sql))
             return ""
     ms = MarkSide([["deleted", "sub_gone", "replicator", "2026-12-03 14:01:01+00"],
@@ -1967,15 +2249,20 @@ def self_test():
         assert "sub_enabled" not in swept["other"], swept
     finally:
         globals().update(saved)
-    head = owner_copy_script_head("sub_a_to_b", "spk_origin", True)
+    start = owner_copy_script_start("sub_a_to_b", "spk_origin", True)
+    assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
+    assert "\\set reseed_v0 'sub_a_to_b_copy'" in start and "SET application_name = :'reseed_v0';" in start, start
+    fcs = founder_copy_script('"public"."t"')
+    assert fcs.startswith(SESSION) and fcs.endswith('COPY (SELECT * FROM "public"."t") TO STDOUT;\n'), fcs
+    head = shown(owner_copy_script_head("sub_a_to_b", "spk_origin", True))
     assert head.startswith("\\set ON_ERROR_STOP on\nSET search_path = pg_catalog, pg_temp;\n"), head
     assert "SET application_name = 'sub_a_to_b_copy';" in head, head
     assert "pg_replication_origin_session_setup('spk_origin')" in head, head
     assert head.index("BEGIN;") < head.index("spock.repair_mode(true)") < head.index("session_replication_role = replica"), head
     assert "INSERT INTO public.goat_reseed_copy (sub_name, copy_user) VALUES ('sub_a_to_b', session_user)" in head, head
-    assert "goat_reseed_copy" not in owner_copy_script_head("sub_a_to_b", "spk_origin", False)
+    assert "goat_reseed_copy" not in shown(owner_copy_script_head("sub_a_to_b", "spk_origin", False))
     long_sub = "s" * 70
-    assert f"SET application_name = '{(long_sub + '_copy')[:63]}';" in owner_copy_script_head(long_sub, "o", False)
+    assert f"SET application_name = '{(long_sub + '_copy')[:63]}';" in shown(owner_copy_script_head(long_sub, "o", False))
     assert owner_copy_script_tail() == "COMMIT;\nSELECT pg_replication_origin_session_reset();\n"
     class WritersSide:
         def __init__(self, pending):

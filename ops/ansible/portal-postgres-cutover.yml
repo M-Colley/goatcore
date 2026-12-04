@@ -73,12 +73,14 @@
     gzpc_repo: "{{ playbook_dir | dirname | dirname }}"
     portal_cutover_backup_max_age_hours: 26
     gzpc_stamp: "{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
-    # Postgres-side row count of every registry table, one "table|rows" line
-    # each (query_to_xml runs the per-table count). The portal login owns the
-    # database, so every query into it starts with search_path pg_catalog,
-    # pg_temp and names anything outside pg_catalog in full.
+    # The registry tables, from the catalog; the row gates count each one from
+    # a COPY of its rows (COPY <table> TO STDOUT, one line per row) and print
+    # one "table|rows" line each. The portal login owns the database, so every
+    # session into it starts with search_path pg_catalog, pg_temp and role none
+    # and names anything outside pg_catalog in full; COPY reads only a plain
+    # table and refuses a view.
     gzpc_rows_sql: >-
-      SELECT table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text
+      SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations'
       ORDER BY 1
@@ -330,6 +332,16 @@
       changed_when: false
       tags: [phase0]
 
+    - name: "gate | the Postgres server takes the session options the gates start with"
+      ansible.builtin.include_tasks:
+        file: tasks/postgres-session-options-floor.yml
+        apply:
+          tags: [always]
+      vars:
+        pgso_server: "{{ portal_db_container }}"
+        pgso_psql: [docker, exec, "{{ portal_db_container }}", psql, -X, -U, postgres, -d, postgres]
+      tags: [always]
+
     - name: "gate | does the target database exist already"
       ansible.builtin.command:
         argv:
@@ -346,9 +358,29 @@
       when: not gzpc_imported
       tags: [phase0]
 
+    - name: "gate | no database-wide role setting in the target database"
+      ansible.builtin.include_tasks:
+        file: tasks/postgres-database-role-setting.yml
+        apply:
+          tags: [phase0]
+      vars:
+        pgrs_server: "{{ portal_db_container }}"
+        pgrs_psql: [docker, exec, "{{ portal_db_container }}", psql, -X, -U, postgres, -d, postgres]
+        pgrs_databases: ["{{ portal_db_name }}"]
+      tags: [phase0]
+
     - name: "gate | rows already in the target database"
-      ansible.builtin.command:
-        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          q() { docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ portal_db_container | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -d {{ portal_db_name | quote }} "$@"; }
+          tables=$(q -tA -c {{ gzpc_rows_sql | quote }}) || exit 1
+          while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            n=$(printf '%s\n' 'COPY public.:"t" TO STDOUT;' | q -v t="$t" | wc -l) || exit 1
+            printf '%s|%s\n' "$t" "$((n))"
+          done <<< "$tables"
       register: gzpc_pre_rows
       changed_when: false
       when:
@@ -397,9 +429,29 @@
       # zagros-dev). The role reads the group_vars value directly.
       tags: [phase1]
 
+    - name: "gate | no database-wide role setting after provisioning"
+      ansible.builtin.include_tasks:
+        file: tasks/postgres-database-role-setting.yml
+        apply:
+          tags: [phase1]
+      vars:
+        pgrs_server: "{{ portal_db_container }}"
+        pgrs_psql: [docker, exec, "{{ portal_db_container }}", psql, -X, -U, postgres, -d, postgres]
+        pgrs_databases: ["{{ portal_db_name }}"]
+      tags: [phase1]
+
     - name: "gate | rows in the target database after provisioning"
-      ansible.builtin.command:
-        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "{{ gzpc_rows_sql }}"]
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          q() { docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ portal_db_container | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -d {{ portal_db_name | quote }} "$@"; }
+          tables=$(q -tA -c {{ gzpc_rows_sql | quote }}) || exit 1
+          while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            n=$(printf '%s\n' 'COPY public.:"t" TO STDOUT;' | q -v t="$t" | wc -l) || exit 1
+            printf '%s|%s\n' "$t" "$((n))"
+          done <<< "$tables"
       register: gzpc_p1_rows
       changed_when: false
       failed_when: >-
@@ -746,12 +798,37 @@
       register: gzpc_report
       tags: [phase7]
 
+    - name: "gate | no database-wide role setting in the registry database"
+      ansible.builtin.include_tasks:
+        file: tasks/postgres-database-role-setting.yml
+        apply:
+          tags: [phase7]
+      vars:
+        pgrs_server: "{{ portal_db_container }}"
+        pgrs_psql: [docker, exec, "{{ portal_db_container }}", psql, -X, -U, postgres, -d, postgres]
+        pgrs_databases: ["{{ portal_db_name }}"]
+      tags: [phase7]
+
+    # Counted only when the name is a plain table the portal's login owns; anything
+    # else under that name is refused, not counted. The count is the number of
+    # lines a COPY of the table's rows gives (COPY <table> TO STDOUT reads that
+    # table alone and refuses a view, so a view put under the name while the
+    # count waits fails the task).
     - name: "gate | vendors, topics and slots in Postgres now"
-      ansible.builtin.command:
-        argv: ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp", "{{ portal_db_container }}", "psql", "-U", "postgres", "-d", "{{ portal_db_name }}", "-tAc", "SELECT count(*) FROM public.{{ item }}"]
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -o pipefail
+          q() { docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ portal_db_container | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -d {{ portal_db_name | quote }} "$@"; }
+          k=$(printf '%s\n' "SELECT CASE WHEN c.relkind = 'r' AND pg_get_userbyid(c.relowner) = :'o' THEN 'ok' ELSE 'refused: relkind ' || c.relkind::text || ' owned by ' || pg_get_userbyid(c.relowner) END FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = :'t';" \
+            | q -tA -v t={{ item | quote }} -v o={{ portal_db_user | quote }}) || exit 1
+          if [ "$k" != ok ]; then echo "${k:-refused: no table public.{{ item }}}"; exit 0; fi
+          n=$(printf '%s\n' 'COPY public.:"t" TO STDOUT;' | q -v t={{ item | quote }} | wc -l) || exit 1
+          echo "$((n))"
       loop: [vendors, topics, slots]
       register: gzpc_counts
       changed_when: false
+      failed_when: gzpc_counts.rc != 0 or not (gzpc_counts.stdout | trim is match('^[0-9]+$'))
       tags: [phase7]
 
     # The rows the portal could have written since the import are what moves a

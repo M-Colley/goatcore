@@ -691,6 +691,23 @@
       # The Spock node; a B standby's cluster is a copy of A's.
       when: (router_role | default('A')) == 'A'
 
+    # Postgres owning the database is not enough on its own: nothing in it (a table,
+    # index, sequence, view or schema) may be owned by a role that is not a superuser
+    # (pg_database_owner, which owns public, stands for postgres here).
+    # The failure names each object and its owner.
+    - name: "databases | nothing in NetBird's databases is owned by a login"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", postgres-a, psql, -X, -U, postgres, -d, "{{ item }}", -tAc,
+               "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' ORDER BY 1"]
+      loop:
+        - netbird
+        - netbird_idp
+        - netbird_events
+      when: (router_role | default('A')) == 'A'
+      register: _netbird_db_objects
+      changed_when: false
+      failed_when: _netbird_db_objects.rc != 0 or (_netbird_db_objects.stdout | trim | length > 0)
+
     - name: "encoding | read this node's cluster encoding"
       ansible.builtin.command:
         argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -tAc,

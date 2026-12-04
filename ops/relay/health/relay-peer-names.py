@@ -94,6 +94,25 @@ def log(m):
 _CARD_COLS = ["name", "id", "aff", "ip", "os", "host", "seen", "conn"]
 
 
+# The session options fetch_peers starts with need Postgres 16.4 or later.
+SESSION_FLOOR = 160004
+
+
+def check_floor():
+    """Stop with GB-498, naming the server and its version, below 16.4."""
+    out = subprocess.check_output(
+        ["docker", "exec", PG_C, "psql", "-X", "-U", PG_U, "-d", "postgres", "-tA", "-c",
+         "SELECT current_setting('server_version_num') || '|' || current_setting('server_version')"],
+        text=True, timeout=30,
+    ).strip()
+    num, _, ver = out.partition("|")
+    if not num.isdigit():
+        sys.exit(f"relay-peer-names: cannot read the server version of {PG_C}")
+    if int(num) < SESSION_FLOOR:
+        sys.exit(f"GB-498: the Postgres server {PG_C} runs version {ver} (server_version_num {num}); "
+                 "this script's sessions start with restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later")
+
+
 def fetch_peers():
     """Return {relay_hex_id: {name,id,aff,ip,os,host,seen,conn}} — the baseball-card
     fields for every peer with a pubkey. Affiliation is the peer's NetBird groups
@@ -104,14 +123,16 @@ def fetch_peers():
         "  FILTER (WHERE g.name IS NOT NULL AND g.name <> 'All'), ''), "
         "p.ip, COALESCE(NULLIF(p.meta_os_version,''), p.meta_os), p.meta_hostname, "
         "p.peer_status_last_seen, p.peer_status_connected "
-        "FROM peers p "
-        "LEFT JOIN group_peers gp ON gp.peer_id = p.id "
-        "LEFT JOIN groups g ON g.id = gp.group_id "
+        "FROM public.peers p "
+        "LEFT JOIN public.group_peers gp ON gp.peer_id = p.id "
+        "LEFT JOIN public.groups g ON g.id = gp.group_id "
         "WHERE p.\"key\" <> '' "
         "GROUP BY p.id;"
     )
     out = subprocess.check_output(
-        ["docker", "exec", PG_C, "psql", "-U", PG_U, "-d", PG_DB,
+        # PG_U defaults to postgres: names resolve only from pg_catalog.
+        ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", PG_C, "psql", "-X",
+         "-U", PG_U, "-d", PG_DB,
          "-t", "-A", "-F", "\t", "-c", sql],
         text=True, timeout=30,
     )
@@ -263,6 +284,7 @@ def _all_unread(cards, why, at):
 
 
 if __name__ == "__main__":
+    check_floor()
     names = fetch_peers()
     if not names:
         log("no peers resolved — refusing to publish an empty map")

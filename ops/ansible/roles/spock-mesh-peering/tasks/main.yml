@@ -58,6 +58,12 @@
       (.envrc.local; one cluster-wide value, the same for every site).
       Without it the subscription DSN fails authentication.
 
+- name: "spock-mesh | the Postgres server takes the session options its queries start with"
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+  vars:
+    pgso_server: "{{ spock_mesh_postgres_container }}"
+    pgso_psql: [docker, exec, -u, postgres, "{{ spock_mesh_postgres_container }}", psql, -X, -U, postgres, -d, postgres]
+
 - name: "spock-mesh | ensure local replicator role exists with cluster-shared password"
   # Idempotent: CREATE ... IF NOT EXISTS or ALTER on existing. Same
   # pattern as ops/ansible/roles/postgres-streaming-replication. Needed

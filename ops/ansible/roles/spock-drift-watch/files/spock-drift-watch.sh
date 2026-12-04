@@ -78,6 +78,10 @@ if ! command -v jq >/dev/null 2>&1; then
   echo "spock-drift-watch: jq not on PATH" >&2
   exit 1
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "spock-drift-watch: python3 not on PATH" >&2
+  exit 1
+fi
 
 TMP_OUT=$(mktemp -t spock-drift-XXXXXX.prom)
 trap 'rm -f "$TMP_OUT"' EXIT
@@ -86,6 +90,8 @@ emit() { printf '%s\n' "$*" >>"$TMP_OUT"; }
 
 emit "# HELP spock_ace_drift_rows Per-table-pair drift count (rows differing or count mismatch)."
 emit "# TYPE spock_ace_drift_rows gauge"
+emit "# HELP spock_ace_drift_readable 1 when the table pair was compared, 0 when an entry was skipped because a peer's user may not read it (GB-544)."
+emit "# TYPE spock_ace_drift_readable gauge"
 emit "# HELP spock_ace_drift_watch_last_run_seconds Unix epoch of last successful run."
 emit "# TYPE spock_ace_drift_watch_last_run_seconds gauge"
 emit "# HELP spock_ace_drift_watch_peers Number of peers configured (drift-watch is dormant when <2)."
@@ -152,16 +158,55 @@ fi
 # Helper: query one peer for (count, hash) on a (db, table). Resolves
 # password from the peer's named env var. 3-attempt retry on psql
 # error (network blips, brief postgres bounce). Echoes
-# "<count>|<hash>" or "ERR" on persistent failure.
+# "<count>|<hash>", "ERR" on persistent failure, or "REFUSED".
+#
+# The table is read with COPY public."<table>" TO STDOUT, one line per row,
+# and counted and hashed here: the lines sorted, each one's md5 joined with
+# ',', and the md5 of that (empty for no rows). Both peers must run the same
+# version for their hashes to compare. A catalog session first asks whether the
+# peer's user is a superuser, or a member (directly or through other roles) of a
+# superuser role. A `where` needs a query on the table, so it runs only for a
+# user that is neither; for a superuser (postgres or any other) or a member of
+# one, the entry is refused: GB-544 on stderr, "REFUSED". A whole-table entry is
+# read as a superuser or as a user that is neither, and refused the same way for
+# a member of a superuser role.
 peer_query() {
   local peer_json="$1" db="$2" table="$3" where="${4:-}"
-  local sql
+  local sql su peer_name user
   # Identifier interpolation: table comes from config (operator-controlled,
   # not user input), so direct interpolation is safe; we still use
   # quote_ident-equivalent defensive double-quoting.
-  sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t::text)), '') FROM public.\"${table//\"/\"\"}\" t${where:+ WHERE $where};"
+  su=$(peer_sql "$peer_json" "$db" "SELECT CASE WHEN r.rolsuper THEN 'superuser' WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles a WHERE a.rolsuper AND pg_catalog.pg_has_role(current_user, a.oid, 'MEMBER')) THEN 'member' ELSE 'f' END FROM pg_catalog.pg_roles r WHERE r.rolname = current_user;" catalog)
+  if [[ "$su" == ERR ]]; then
+    echo "ERR"
+    return
+  fi
+  if [[ "$su" != f && ( -n "$where" || "$su" != superuser ) ]]; then
+    peer_name=$(jq -r '.name' <<<"$peer_json")
+    user=$(jq -r '.user' <<<"$peer_json")
+    if [[ "$su" == superuser ]]; then
+      echo "spock-drift-watch: GB-544: ${peer_name}/${db}.${table}: the entry has a 'where', which is read with a query on the table, and this peer's user ${user} is a superuser; set a login that is not a superuser as the drift-watch peer user for ${db}, or drop the 'where' from the entry. The entry is skipped." >&2
+    else
+      echo "spock-drift-watch: GB-544: ${peer_name}/${db}.${table}: this peer's user ${user} is a member of a superuser role; set a login that is neither a superuser nor a member of one as the drift-watch peer user for ${db}. The entry is skipped." >&2
+    fi
+    echo "REFUSED"
+    return
+  fi
+  if [[ -n "$where" ]]; then
+    sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(format('%s', t)), ',' ORDER BY format('%s', t))), '') FROM public.\"${table//\"/\"\"}\" t WHERE $where;"
+    peer_sql "$peer_json" "$db" "$sql" table
+    return
+  fi
+  sql="COPY public.\"${table//\"/\"\"}\" TO STDOUT;"
+  peer_sql "$peer_json" "$db" "$sql" copy
+}
 
-  peer_sql "$peer_json" "$db" "$sql" catalog
+# The count and hash of COPY text on stdin, as "<count>|<hash>".
+copy_digest() {
+  python3 -c 'import hashlib, sys
+rows = sys.stdin.buffer.read().split(b"\n")[:-1]
+h = hashlib.md5(",".join(hashlib.md5(r).hexdigest() for r in sorted(rows)).encode()).hexdigest() if rows else ""
+print("%d|%s" % (len(rows), h), end="")'
 }
 
 # Helper: run one statement on one peer's database, with the peer's password
@@ -169,9 +214,14 @@ peer_query() {
 # With "catalog" as the fourth argument the session starts with search_path
 # pg_catalog, pg_temp, so names resolve only from pg_catalog: used for every
 # watched database, which is configuration and may be one a store's login owns;
-# the SQL names public.* and spock.* in full. Without it the database's own
-# path is used: only for the kratos and netbird reports below, whose functions
-# need it, in databases postgres owns.
+# the SQL names public.* and spock.* in full. With "table" or "copy" the session
+# also refuses to read a view or foreign table (restrict_nonsystem_relation_kind),
+# which a login could put in place of a watched table; "copy" echoes the
+# count and hash of the COPY text the statement writes. Each of these sessions
+# runs as the user it connects as, whatever role setting the database carries
+# (role=none). Without a fourth argument the database's own path is used: only
+# for the kratos and netbird reports below, whose functions need it, in
+# databases postgres owns.
 peer_sql() {
   local peer_json="$1" db="$2" sql="$3" path="${4:-}"
   local host port user password_env password
@@ -186,8 +236,16 @@ peer_sql() {
   fi
   local _attempt out
   for _attempt in 1 2 3; do
-    if [[ "$path" == catalog ]]; then
-      out=$(PGPASSWORD="$password" PGOPTIONS='-c search_path=pg_catalog,pg_temp' psql \
+    if [[ "$path" == copy ]]; then
+      out=$(PGPASSWORD="$password" PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' psql \
+              -h "$host" -p "$port" -U "$user" -d "$db" \
+              -X -A -t -q -c "$sql" 2>/dev/null | copy_digest)
+    elif [[ "$path" == table ]]; then
+      out=$(PGPASSWORD="$password" PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' psql \
+              -h "$host" -p "$port" -U "$user" -d "$db" \
+              -X -A -t -q -c "$sql" 2>/dev/null)
+    elif [[ "$path" == catalog ]]; then
+      out=$(PGPASSWORD="$password" PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' psql \
               -h "$host" -p "$port" -U "$user" -d "$db" \
               -X -A -t -q -c "$sql" 2>/dev/null)
     else
@@ -282,6 +340,13 @@ for ((i=0; i<${#PEERS_LIST[@]}; i++)); do
       a_out=$(peer_query "$a_json" "$db" "$table" "$where")
       b_out=$(peer_query "$b_json" "$db" "$table" "$where")
 
+      labels="site=\"${SPOCK_DRIFT_SITE}\",db=\"${db}\",table_pair=\"${pair}/${table}\""
+      if [[ "$a_out" == "REFUSED" || "$b_out" == "REFUSED" ]]; then
+        # A configuration the operator fixes (GB-544), reported on its own
+        # metric; not a failed query, so it does not fail the run.
+        emit "spock_ace_drift_readable{${labels}} 0"
+        continue
+      fi
       if [[ "$a_out" == "ERR" || "$b_out" == "ERR" ]]; then
         # Skip — keep going. Heartbeat still emits at end iff at
         # least one pair completed cleanly. Track failure for exit.
@@ -307,7 +372,8 @@ for ((i=0; i<${#PEERS_LIST[@]}; i++)); do
         drift=1
       fi
 
-      emit "spock_ace_drift_rows{site=\"${SPOCK_DRIFT_SITE}\",db=\"${db}\",table_pair=\"${pair}/${table}\"} ${drift}"
+      emit "spock_ace_drift_readable{${labels}} 1"
+      emit "spock_ace_drift_rows{${labels}} ${drift}"
     done
   done
 done

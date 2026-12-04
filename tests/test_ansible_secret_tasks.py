@@ -76,6 +76,7 @@ case "$all" in
   # pg_get_userbyid and pg_roles, so it is answered first.
   *'not_installer_owned='*) printf 'state=absent\nstate=site_a|\nmark=1\nnot_installer_owned=0\n' ;;
   *'token generate'*) echo 'Token: Ud4Ye-joinTokSynthetic' ;;
+  *server_version_num*) echo '160004|16.4' ;;
   *pg_is_in_recovery*) echo f ;;
   *"grep -q 'host all admit_audit'"*|*'grep -q host all admit_audit'*) exit 1 ;;
   *pg_get_userbyid*) echo '' ;;

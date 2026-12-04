@@ -34,7 +34,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -66,7 +66,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -103,7 +103,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -137,7 +137,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -171,6 +171,21 @@
   when: >-
     (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
     or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+
+# Postgres owning the database is not enough on its own: nothing in it (a table,
+# index, sequence, view or schema) may be owned by a role that is not a superuser
+# (pg_database_owner, which owns public, stands for postgres here).
+# The failure names each object and its owner.
+- name: "spock-mesh | [{{ spock_db.name }}] nothing in the database is owned by a login"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ spock_mesh_postgres_container }}", psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -tAc,
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' ORDER BY 1"]
+  when: >-
+    (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
+    or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+  register: spock_mesh_guard_db_objects
+  changed_when: false
+  failed_when: spock_mesh_guard_db_objects.rc != 0 or (spock_mesh_guard_db_objects.stdout | trim | length > 0)
 
 # Revocation guard (issue #1505, ADR 1193). Creates goat_revocations and the
 # capture/guard/re-apply triggers on the NetBird tables. Runs before the repset
@@ -238,7 +253,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -253,10 +268,11 @@
       - >-
         DO $$ BEGIN
           IF NOT EXISTS (
-            SELECT 1 FROM spock.tables
-            WHERE set_name = '{{ spock_db.repset.name }}'
-              AND nspname = 'public'
-              AND relname = '{{ item }}'
+            SELECT 1 FROM spock.replication_set_table r
+            JOIN spock.replication_set s ON s.set_id = r.set_id
+            JOIN spock.local_node n ON n.node_id = s.set_nodeid
+            WHERE s.set_name = '{{ spock_db.repset.name }}'
+              AND r.set_reloid = 'public.{{ item }}'::regclass
           ) THEN
             PERFORM spock.repset_add_table(
               set_name := '{{ spock_db.repset.name }}',
@@ -286,7 +302,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -314,7 +330,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -354,7 +370,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -389,7 +405,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -432,7 +448,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -477,7 +493,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -504,7 +520,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"

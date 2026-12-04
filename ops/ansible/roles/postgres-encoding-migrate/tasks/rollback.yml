@@ -162,6 +162,12 @@
 - name: "rollback | verify and close the run (verify)"
   when: pem_step == 'verify'
   block:
+    - name: "rollback | the Postgres server takes the session options the checks start with"
+      ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: "{{ _pem_c }}"
+        pgso_psql: "{{ _pem_psql + ['-d', 'postgres'] }}"
+
     - name: "rollback | subscriptions phase 1 dropped (down before the run, down after it)"
       ansible.builtin.set_fact:
         _pem_rb_dropped_re: >-
@@ -173,7 +179,7 @@
         executable: /bin/bash
         cmd: |
           set -euo pipefail
-          P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -U postgres -tA)
+          P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -U postgres -tA)
           for db in {{ _pem_pre.spock | default([]) | map(attribute='db') | map('quote') | join(' ') }}; do
             "${P[@]}" -d "$db" -c "SELECT s.subscription_name || ' ' || s.status FROM spock.sub_show_status() s ORDER BY 1" | sed "s/^/$db /"
           done

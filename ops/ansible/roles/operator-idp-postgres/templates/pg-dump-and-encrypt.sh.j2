@@ -36,7 +36,9 @@ OUTFILE="$DUMP_DIR/operator-idp-${TIMESTAMP}.sql.age"
 # script that drops + recreates each DB. The role-level password is
 # included in the script (CREATE ROLE ... PASSWORD ...) so a dump
 # fully restores cold.
-docker exec -i "$CONTAINER" \
+# Every session pg_dumpall opens runs as postgres (role none), whatever role
+# setting a database carries.
+docker exec -i -e 'PGOPTIONS=-c role=none' "$CONTAINER" \
   pg_dumpall -U postgres --clean --if-exists \
   | age --encrypt --recipient "$AGE_RECIPIENT" --output "$OUTFILE"
 

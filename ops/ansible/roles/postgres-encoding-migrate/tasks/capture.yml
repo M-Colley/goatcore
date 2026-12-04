@@ -45,13 +45,41 @@
     executable: /bin/bash
     cmd: |
       set -euo pipefail
-      P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      # A table's name is chosen by whoever made it: it travels as an oid and
+      # a psql variable, never inside SQL text.
+      # The list of replicated tables is read in a session of its own, without
+      # the restrict option (spock.tables is a view); Q reads the tables and
+      # refuses anything but a table. The list is taken before the loop, so a
+      # failed list stops the task.
+      # Each table is read with COPY <table> TO STDOUT, one line per row; the
+      # rows and hash are computed here: the hash is the md5 of the sorted md5s
+      # of the lines, the same method on every member.
+      Q=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+      H='import hashlib, json, sys
+      b = sys.stdin.buffer
+      t = b.readline()
+      if not t:
+          sys.exit(1)
+      t = json.loads(t)
+      rows = b.read().split(b"\n")[:-1]
+      h = hashlib.md5("".join(sorted(hashlib.md5(r).hexdigest() for r in rows)).encode()).hexdigest()
+      print(json.dumps({"db": sys.argv[1], "table": t, "rows": len(rows), "hash": h}))'
       for d in {{ _pem_pre.spock | default([]) | map(attribute='db') | map('quote') | join(' ') }}; do
-        for t in $("${P[@]}" -d "$d" -c "SELECT DISTINCT quote_ident(nspname) || '.' || quote_ident(relname) FROM spock.tables WHERE set_name IS NOT NULL ORDER BY 1"); do
-          "${P[@]}" -d "$d" -c "SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET extra_float_digits = 3;
-            SELECT json_build_object('db', current_database(), 'table', '$t', 'rows', count(*),
-                   'hash', md5(coalesce(string_agg(md5(x::text), '' ORDER BY md5(x::text)), '')))
-            FROM $t x"
+        oids=$(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} \
+          psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA -d "$d" \
+          -c "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname" </dev/null)
+        for oid in $oids; do
+          "${Q[@]}" -d "$d" -v oid="$oid" <<'SQL' | python3 -c "$H" "$d"
+      SET TimeZone = 'UTC'; SET DateStyle = 'ISO, YMD'; SET extra_float_digits = 3;
+      SELECT format('%I.%I', n.nspname, c.relname) AS t, c.relkind::text AS kind
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = :'oid'::oid \gset
+      SELECT CASE WHEN :'kind' IN ('r', 'p') THEN 0
+                  ELSE pg_catalog.int4('capture refuses ' || :'t' || ': relkind ' || :'kind' || ', not a table') END \g /dev/null
+      SELECT to_json(:'t'::text) \g
+      SELECT format('COPY %I.%I TO STDOUT', n.nspname, c.relname)
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND (c.oid = :'oid'::oid OR c.oid IN (SELECT relid FROM pg_partition_tree(:'oid'::oid) WHERE isleaf)) \gexec
+      SQL
         done
       done
   register: _pem_ident_raw
@@ -117,12 +145,13 @@
       set -euo pipefail
       umask 077
       C={{ _pem_c | quote }}; D={{ _pem_rundir | quote }}
-      docker exec -u postgres "$C" pg_dumpall -U postgres --globals-only > "$D/globals.sql.part"
+      O='PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none'
+      docker exec -e "$O" -u postgres "$C" pg_dumpall -U postgres --globals-only > "$D/globals.sql.part"
       mv "$D/globals.sql.part" "$D/globals.sql"
       docker exec -u postgres "$C" psql -X -U postgres -tA -d postgres \
         -c "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1" > "$D/databases.txt"
       while read -r db; do
-        docker exec -u postgres "$C" pg_dump -U postgres -Fc --create -d "$db" > "$D/db-$db.dump.part"
+        docker exec -e "$O" -u postgres "$C" pg_dump -U postgres -Fc --create -d "$db" > "$D/db-$db.dump.part"
         # The archive must read back: list its table of contents.
         docker exec -i -u postgres "$C" pg_restore -l < "$D/db-$db.dump.part" > /dev/null
         mv "$D/db-$db.dump.part" "$D/db-$db.dump"

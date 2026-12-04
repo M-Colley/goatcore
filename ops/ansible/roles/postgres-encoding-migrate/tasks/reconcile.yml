@@ -44,18 +44,50 @@
         executable: /bin/bash
         cmd: |
           set -euo pipefail
-          P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+          # The schema and table come from the operator's list and may be any
+          # name a login chose: they travel as psql variables, never inside SQL
+          # text. Only a plain table is read; anything else is refused. P (as
+          # postgres) reads the catalog: the table, its owner, its primary key.
+          # Its rows are read over the owner's own connection (R), or over P
+          # when postgres owns the table.
+          P=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
           for spec in {{ _pem_rec_specs | map('quote') | join(' ') }}; do
-            db=${spec%%.*}; rel=${spec#*.}
-            "${P[@]}" -d "$db" -c "SELECT json_build_object(
-                'spec', '$spec', 'rel', '$rel',
-                'spock', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'spock'),
-                'pk', (SELECT coalesce(json_agg(a.attname ORDER BY k.ord), '[]'::json)
-                       FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
-                       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-                       WHERE i.indrelid = '$rel'::regclass AND i.indisprimary),
-                'count', (SELECT count(*) FROM $rel),
-                'rows', (SELECT CASE WHEN count(*) <= 10000 THEN coalesce(json_agg(row_to_json(t)), '[]'::json) END FROM $rel t))"
+            db=${spec%%.*}; rest=${spec#*.}; schema=${rest%%.*}; table=${rest#*.}
+            out=$("${P[@]}" -d "$db" -v spec="$spec" -v s="$schema" -v r="$table" <<'SQL'
+          SELECT c.oid AS oid, format('%I.%I', n.nspname, c.relname) AS rel, c.relkind::text AS kind,
+                 pg_get_userbyid(c.relowner) AS owner
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = :'s' AND c.relname = :'r' \gset
+          SELECT CASE WHEN :'kind' = 'r' THEN 0
+                      ELSE pg_catalog.int4('reconcile refuses ' || :'rel' || ': relkind ' || :'kind' || ', not a plain table') END \g /dev/null
+          \echo :oid
+          SELECT :'owner';
+          SELECT json_build_object(
+              'spec', :'spec', 'rel', :'rel', 'owner', :'owner',
+              'spock', EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'spock'),
+              'pk', (SELECT coalesce(json_agg(a.attname ORDER BY k.ord), '[]'::json)
+                     FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
+                     JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                     WHERE i.indrelid = :'oid'::oid AND i.indisprimary));
+          SQL
+            )
+            oid=${out%%$'\n'*}; rest=${out#*$'\n'}; meta=${rest##*$'\n'}; owner=${rest%$'\n'*}
+            if [ "$owner" = postgres ]; then
+              R=("${P[@]}")
+            else
+              R=(docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U "$owner" -tA)
+            fi
+            data=$("${R[@]}" -d "$db" -v oid="$oid" <<'SQL'
+          SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relkind::text AS kind
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = :'oid'::oid \gset
+          SELECT CASE WHEN :'kind' = 'r' THEN 0
+                      ELSE pg_catalog.int4('reconcile refuses ' || :'rel' || ': relkind ' || :'kind' || ', not a plain table') END \g /dev/null
+          SELECT json_build_object(
+              'count', (SELECT count(*) FROM :rel),
+              'rows', (SELECT CASE WHEN count(*) <= 10000 THEN coalesce(json_agg(row_to_json(t)), '[]'::json) END FROM :rel t));
+          SQL
+            )
+            printf '%s, %s\n' "${meta%\}}" "${data#\{}"
           done
       register: _pem_rec_raw
       changed_when: false
@@ -102,7 +134,7 @@
             {%- set miss = [] -%}
             {%- for key, r in seen.items() if key not in have -%}{%- set _ = miss.append(r) -%}{%- endfor -%}
             {%- if miss -%}
-              {%- set _ = plan.insert.update({x.host: (plan.insert[x.host] | default([])) + [{'spec': spec, 'rel': x.e.rel, 'spock': x.e.spock, 'rows': miss}]}) -%}
+              {%- set _ = plan.insert.update({x.host: (plan.insert[x.host] | default([])) + [{'spec': spec, 'rel': x.e.rel, 'owner': x.e.owner, 'spock': x.e.spock, 'rows': miss}]}) -%}
             {%- endif -%}
           {%- endfor -%}
         {%- endif -%}
@@ -151,7 +183,7 @@
       changed_when: false
       failed_when: _pem_rec_owner.rc != 0 or (_pem_rec_owner.stdout | trim) != 'postgres'
 
-    - name: "reconcile | insert"
+    - name: "reconcile | insert into a table postgres owns"
       ansible.builtin.command:
         argv: "{{ _pem_psql_own + ['-d', item.spec.split('.')[0]] }}"
         stdin: |
@@ -160,7 +192,25 @@
           INSERT INTO {{ item.rel }} SELECT * FROM json_populate_recordset(NULL::{{ item.rel }}, $goatrows${{ item.rows | to_json }}$goatrows$);
           {% if item.spock %}SELECT spock.repair_mode(false);{% endif %}
           COMMIT;
-      loop: "{{ _pem_rec_plan.insert[inventory_hostname] }}"
+      loop: "{{ _pem_rec_plan.insert[inventory_hostname] | selectattr('owner', 'equalto', 'postgres') | list }}"
+      loop_control:
+        label: "{{ item.spec }}: {{ item.rows | length }} row(s)"
+      changed_when: true
+
+    # The rows go in over the table owner's own connection, with the
+    # database's own path: the owner's triggers, defaults and checks run as
+    # the owner.
+    - name: "reconcile | insert"
+      # psql-search-path: not postgres — the table's owner, read from the catalog at fetch; postgres-owned tables take the task above
+      ansible.builtin.command:
+        argv: [docker, exec, -i, -e, PGCLIENTENCODING=UTF8, "{{ _pem_c }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, "{{ item.owner }}", -d, "{{ item.spec.split('.')[0] }}"]
+        stdin: |
+          BEGIN;
+          {% if item.spock %}SELECT spock.repair_mode(true);{% endif %}
+          INSERT INTO {{ item.rel }} SELECT * FROM json_populate_recordset(NULL::{{ item.rel }}, $goatrows${{ item.rows | to_json }}$goatrows$);
+          {% if item.spock %}SELECT spock.repair_mode(false);{% endif %}
+          COMMIT;
+      loop: "{{ _pem_rec_plan.insert[inventory_hostname] | rejectattr('owner', 'equalto', 'postgres') | list }}"
       loop_control:
         label: "{{ item.spec }}: {{ item.rows | length }} row(s)"
       changed_when: true

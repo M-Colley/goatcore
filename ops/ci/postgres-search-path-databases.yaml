@@ -8,7 +8,8 @@
 # listed: each psql into it carries the option and schema-qualifies its SQL.
 #
 # A role that creates a listed database checks after creating it that postgres owns it,
-# and fails otherwise, so this list cannot go stale without a failed run.
+# and that no schema or relation in it is owned by a login, and fails otherwise, so this
+# list cannot go stale without a failed run.
 #
 # One cluster per Postgres server. `containers` are substrings of the docker exec container
 # argument (literal or the variable that names it); a container no cluster matches is
@@ -29,3 +30,23 @@ clusters:
     # (roles/operator-idp-postgres/templates/init-databases.sh.j2), so a psql run as postgres
     # into either carries the option.
     databases: {}
+
+# Files with a psql run as postgres that reads a pg_restore or pg_dump stream. The
+# stream sets its own search_path in each database it creates. Each entry names what
+# the file restores.
+restores:
+  ops/ansible/roles/postgres-encoding-migrate/tasks/reinit.yml: restores every database of the node it migrates, from the dumps capture.yml took.
+
+# Files with a psql run as postgres that lists an extension's own view (spock.tables).
+# The restrict option refuses a non-system view, so that listing runs in a session of
+# its own with the search_path, standard_conforming_strings and role=none options only,
+# and its output is read before any table is. Each entry gives the listing's exact SQL
+# (`sql`; the check accepts only a command whose one -c argument is that text, with
+# no -f or --file) and what the file lists (`why`).
+view_listings:
+  ops/ansible/roles/postgres-encoding-migrate/tasks/capture.yml:
+    sql: "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname"
+    why: lists the replicated tables from spock.tables.
+  ops/ansible/roles/postgres-encoding-migrate/tasks/integrity.yml:
+    sql: "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname"
+    why: lists the replicated tables from spock.tables.

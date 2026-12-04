@@ -41,6 +41,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case "$sql" in
+  *"current_setting('server_version_num')"*) echo '160004|16.4' ;;
   *"FROM goat_hub_directives_pending"*)
     [[ "$sql" == *"count(*)"* ]] && { echo 0; exit 0; }
     printf 'd-sever\tsever_site\tsite_b\t{}\thub\n'

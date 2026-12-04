@@ -1,0 +1,44 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-session-options-floor.yml: a role's psql sessions run as postgres in a
+# database another login owns start with
+#
+#   PGOPTIONS=-c search_path=pg_catalog,pg_temp
+#             -c restrict_nonsystem_relation_kind=view,foreign-table
+#             -c standard_conforming_strings=on -c role=none
+#
+# restrict_nonsystem_relation_kind exists from Postgres 16.4 (server_version_num
+# 160004). Include this before the role's first such session, so an older server
+# stops the run here with GB-498 naming the server and its version:
+#
+#   - name: <role> | the Postgres server takes the session options
+#     ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+#     vars:
+#       pgso_server: "{{ <the container's name> }}"
+#       pgso_psql: [docker, exec, "{{ <container> }}", psql, -X, -U, postgres, -d, postgres]
+#
+# pgso_psql is the role's own way into the server, ending in -d postgres; this
+# file adds the query. ops/ci/check-postgres-psql-search-path.py reads the role's
+# list like any other psql command.
+
+- name: "postgres session options | read the server version of {{ pgso_server }}"
+  ansible.builtin.command:
+    argv: "{{ pgso_psql + ['-tAc', \"SELECT current_setting('server_version_num') || '|' || current_setting('server_version')\"] }}"
+  register: pgso_version
+  changed_when: false
+  check_mode: false
+
+- name: "postgres session options | {{ pgso_server }} is Postgres 16.4 or later"
+  ansible.builtin.assert:
+    that:
+      - (pgso_version.stdout | trim).split('|')[0] is match('^[0-9]+$')
+      - ((pgso_version.stdout | trim).split('|')[0] | int) >= 160004
+    fail_msg: >-
+      GB-498: the Postgres server {{ pgso_server }} runs version
+      {{ (pgso_version.stdout | trim).split('|') | last }}
+      (server_version_num {{ (pgso_version.stdout | trim).split('|')[0] }}); the
+      queries this role runs as postgres start their sessions with
+      restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later.
+      Upgrade the server's image to a 16.4 or later release, then run again.
+    quiet: true

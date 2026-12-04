@@ -27,6 +27,12 @@
         mode: "0600"
       no_log: true
 
+    - name: The Postgres server takes the session options the grant starts with
+      ansible.builtin.include_tasks: "../../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: postgres-a
+        pgso_psql: [docker, exec, --env-file, "{{ admit_audit_pg_env.path }}", postgres-a, psql, -X, -U, postgres, -d, postgres]
+
     - name: Ask whether this host's postgres is a standby
       ansible.builtin.command:
         argv:
@@ -140,7 +146,7 @@
           - docker
           - exec
           - -e
-          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
           - --env-file
           - "{{ admit_audit_pg_env.path }}"
           - postgres-a

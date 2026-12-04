@@ -161,6 +161,12 @@ cat /var/lib/node_exporter/textfile/spock_ace_drift.prom \
 ```
 
 **Pass criteria:** every `spock_ace_drift_rows` line ends in `0`. Any non-zero value indicates row-level divergence on that table-pair.
+A `spock_ace_drift_readable` line ending in `0` is a table-pair that was not compared:
+its entry has a `where` and a peer's drift-watch user is a superuser, or a peer's
+drift-watch user is a member of a superuser role (GB-544 in
+`journalctl -u spock-drift-watch`). Set a login that is neither as that database's
+peer user, or drop the `where` where the user is a superuser, and run again
+before reading the pass criteria for that table.
 
 **Fallback path (drift-watch cron not yet installed):**
 

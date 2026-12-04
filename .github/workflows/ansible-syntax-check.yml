@@ -37,6 +37,10 @@ on:
       - 'ops/goatbuilder/targets/obs.yaml'
       # psql-search-path reads these.
       - 'ops/postgres/**'
+      - 'ops/scripts/**'
+      - 'ops/relay/**'
+      - 'ops/e2e/**'
+      - 'ops/goat-id-console/scripts/**'
       - 'ops/ci/check-postgres-psql-search-path.py'
       - 'ops/ci/postgres-search-path-databases.yaml'
       - '.github/workflows/ansible-syntax-check.yml'

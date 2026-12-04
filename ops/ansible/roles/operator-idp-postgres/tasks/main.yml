@@ -96,6 +96,12 @@
   until: pg_health.stdout | trim == "healthy"
   changed_when: false
 
+- name: The Postgres server takes the session options the smoke starts with
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+  vars:
+    pgso_server: "{{ operator_idp_pg_container_name }}"
+    pgso_psql: [docker, exec, -u, postgres, "{{ operator_idp_pg_container_name }}", psql, -X, -U, postgres, -d, postgres]
+
 - name: Smoke — the app user's password from a 0600 env file
   block:
     - name: Smoke — create the postgres env file (0600)
@@ -122,7 +128,7 @@
           - docker
           - exec
           - -e
-          - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
           - --env-file
           - "{{ operator_idp_pg_env.path }}"
           - "{{ operator_idp_pg_container_name }}"

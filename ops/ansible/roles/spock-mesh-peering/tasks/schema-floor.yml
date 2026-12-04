@@ -5,8 +5,9 @@
 # per-database.yml for a database that has a floor (loop var `spock_db`).
 # A site where the version cannot be read (no schema_migrations table, no
 # database, no container) is refused too. A store's login owns its database,
-# so the read starts with search_path pg_catalog, pg_temp and names the table
-# in full.
+# so the read starts with search_path pg_catalog, pg_temp and role none and
+# names the table in full, and the same session first stops with GB-511 when the
+# database carries a database-wide role setting.
 
 - name: "spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer"
   ansible.builtin.command:
@@ -14,7 +15,7 @@
       - docker
       - exec
       - -e
-      - PGOPTIONS=-c search_path=pg_catalog,pg_temp
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -23,8 +24,22 @@
       - postgres
       - -d
       - "{{ spock_db.name }}"
-      - -tAc
-      - "SELECT coalesce(max(version), 0) FROM public.schema_migrations"
+      - -v
+      - ON_ERROR_STOP=1
+      - -qtA
+      - -c
+      - >-
+        DO $$ DECLARE s text; f text; BEGIN
+        SELECT string_agg(u.c, ', ' ORDER BY u.c),
+        string_agg(DISTINCT format('ALTER DATABASE %I RESET %s', current_database(), split_part(u.c, '=', 1)), '; ')
+        INTO s, f FROM pg_db_role_setting r CROSS JOIN LATERAL unnest(r.setconfig) AS u(c)
+        WHERE r.setdatabase = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database())
+        AND (r.setrole = 0 OR r.setrole = (SELECT o.oid FROM pg_roles o WHERE o.rolname = session_user))
+        AND (u.c LIKE 'role=%' OR u.c LIKE 'session_authorization=%');
+        IF s IS NOT NULL THEN RAISE EXCEPTION 'GB-511: the database % carries %, a role setting (pg_db_role_setting); goatcore never sets one. Check who set it, then, as the bootstrap role, %, and run again.', current_database(), s, f; END IF;
+        END $$
+      - -c
+      - COPY public.schema_migrations (version) TO STDOUT
   register: spock_mesh_schema_floor_read
   changed_when: false
   failed_when: false
@@ -37,14 +52,19 @@
   ansible.builtin.assert:
     that:
       - item.rc == 0
-      - (item.stdout | trim) is match('^[0-9]+$')
-      - (item.stdout | trim | int) >= (spock_mesh_schema_floor[spock_db.name] | int)
+      - item.stdout_lines | reject('match', '^[0-9]+$') | list | length == 0
+      - spock_mesh_schema_floor_version | int >= (spock_mesh_schema_floor[spock_db.name] | int)
     fail_msg: >-
       {{ spock_db.name }} at {{ item.item.node_name }} ({{ item.item.inventory_hostname }}) is at schema
-      version {{ (item.stdout | trim) if item.rc == 0 else 'unknown (' ~ (item.stderr | default('') | trim) ~ ')' }};
+      version {{ spock_mesh_schema_floor_version if item.rc == 0 else 'unknown (' ~ (item.stderr | default('') | trim) ~ ')' }};
       it joins replication only at version {{ spock_mesh_schema_floor[spock_db.name] }} or later at every site.
       Upgrade that site's schema first.
     quiet: true
   loop: "{{ spock_mesh_schema_floor_read.results }}"
   loop_control:
     label: "[{{ spock_db.name }}] {{ item.item.node_name }}"
+  vars:
+    # The highest version among the COPY's lines, taken here; 0 for no rows.
+    spock_mesh_schema_floor_version: >-
+      {{ (item.stdout_lines | select('match', '^[0-9]+$') | map('int') | max)
+         if (item.stdout_lines | select('match', '^[0-9]+$') | list) else 0 }}
