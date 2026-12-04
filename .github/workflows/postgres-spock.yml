@@ -349,6 +349,33 @@ jobs:
           GUARD: ${{ matrix.guard }}
         run: ops/postgres/spock/tests/partition-revoke/run.sh
 
+  revoke-identity-role:
+    # goat_revoke_identity (revocation-guard/kratos.sql): the onboard-runner's
+    # role revokes an identity through the ledger and can do nothing else.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      - name: The revoker role revokes and can do nothing else
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/spock/tests/revoke-identity-role/run.sh
+
   exporter-every-database:
     # The mgmt host's postgres-exporter, run as docker-compose.obs.yml runs it,
     # counts a real Spock conflict in kratos as well as reading netbird: the
@@ -416,7 +443,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [smoke-test, revocation-rollout, partition-revoke, reproducible]
+    needs: [smoke-test, revocation-rollout, partition-revoke, revoke-identity-role, reproducible]
     permissions:
       contents: read
       packages: write

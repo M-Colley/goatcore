@@ -663,4 +663,63 @@ BEGIN
   RETURN NOT goat_revoked('kratos.identity.group', goat_group_subject(p_identity, p_group));
 END $$;
 
+-- The revoke an offboard makes, without a Kratos admin write (inventory C11).
+-- PATCH /admin/identities/{id} with state=inactive makes Kratos rewrite the
+-- identity's credential rows; made at two cut-off sites, the two rewrites
+-- collide on heal and Spock discards the whole transaction, the ledger row
+-- with it. goat_revoke_identity records the revocation in the ledger instead:
+-- the ledger's insert trigger sets the identity inactive here and ends its
+-- sessions, and the ledger row does the same at every other site. It only
+-- revokes; it cannot reinstate, read a row or change anything else.
+--
+-- It runs as goat_identity_revoke_owner, a role nobody logs in as, holding
+-- only the privileges the ledger's triggers need. goat_identity_revoker may
+-- call it and nothing else; it is NOLOGIN here, and the deployment gives it a
+-- login and a password (ory-narrow-repset) for the onboard-runner.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goat_identity_revoke_owner') THEN
+    CREATE ROLE goat_identity_revoke_owner NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goat_identity_revoker') THEN
+    CREATE ROLE goat_identity_revoker NOLOGIN;
+  END IF;
+END $$;
+ALTER ROLE goat_identity_revoke_owner NOLOGIN;
+GRANT USAGE ON SCHEMA public TO goat_identity_revoke_owner;
+GRANT SELECT, INSERT ON public.goat_revocations TO goat_identity_revoke_owner;
+GRANT SELECT, UPDATE ON public.identities TO goat_identity_revoke_owner;
+DO $$
+BEGIN
+  IF to_regclass('public.sessions') IS NOT NULL THEN
+    GRANT SELECT, DELETE ON public.sessions TO goat_identity_revoke_owner;
+  END IF;
+  IF to_regclass('public.goat_revocation_kinds_live') IS NOT NULL THEN
+    GRANT SELECT ON public.goat_revocation_kinds_live TO goat_identity_revoke_owner;
+  END IF;
+  -- The ledger's insert trigger puts the local apply in repair mode.
+  IF to_regnamespace('spock') IS NOT NULL THEN
+    GRANT USAGE ON SCHEMA spock TO goat_identity_revoke_owner;
+  END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_replication_origin_session_is_setup() TO goat_identity_revoke_owner;
+
+CREATE OR REPLACE FUNCTION goat_revoke_identity(p_identity uuid, p_actor text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF p_actor IS NULL OR btrim(p_actor) = '' OR length(p_actor) > 256 OR p_actor ~ '[\r\n]' THEN
+    RAISE EXCEPTION 'an attributed, single-line actor is required';
+  END IF;
+  PERFORM 1 FROM public.identities WHERE id = p_identity FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF NOT goat_revoked('kratos.identity', p_identity::text) THEN
+    PERFORM goat_revoke('kratos.identity', p_identity::text, p_actor);
+  END IF;
+  RETURN goat_revoked('kratos.identity', p_identity::text);
+END $$;
+ALTER FUNCTION goat_revoke_identity(uuid, text) OWNER TO goat_identity_revoke_owner;
+REVOKE ALL ON FUNCTION goat_revoke_identity(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION goat_revoke_identity(uuid, text) TO goat_identity_revoker;
+GRANT USAGE ON SCHEMA public TO goat_identity_revoker;
+
 COMMIT;
