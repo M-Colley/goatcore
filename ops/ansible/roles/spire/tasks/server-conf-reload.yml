@@ -30,30 +30,10 @@
 - name: spire | restart spire-server to load its current server.conf
   ansible.builtin.command:
     argv: [docker, restart, spire-server]
-  register: spire_server_restarted
   when:
     - not ansible_check_mode
     - >-
       (spire_server_conf_loaded.content is defined
        and (spire_server_conf_loaded.content | b64decode | trim) != spire_server_conf_now.stat.checksum)
       or (spire_server_conf_loaded.content is not defined and spire_server_conf is changed)
-  changed_when: true
-
-# The agent runs in the server's network namespace; a restarted server has a
-# new one, and the agent stays in the old one until it is restarted itself
-# (docs/design/spire-agent-server-link.md).
-- name: spire | whether the spire-agent container exists after the server restart
-  ansible.builtin.command:
-    argv: [docker, container, inspect, spire-agent]
-  register: spire_agent_after_restart
-  when: spire_server_restarted is changed
-  failed_when: false
-  changed_when: false
-
-- name: spire | restart spire-agent into the restarted server's network namespace
-  ansible.builtin.command:
-    argv: [docker, restart, spire-agent]
-  when:
-    - spire_server_restarted is changed
-    - spire_agent_after_restart.rc == 0
   changed_when: true

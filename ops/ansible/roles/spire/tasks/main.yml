@@ -395,11 +395,13 @@
 # Every compose call that reaches spire-server passes the bundle overlay, the
 # agent's too (its depends_on starts the server), so the server's config is the
 # same on each and compose never recreates it for a missing file.
-# The agent runs in the server's network namespace. `up -d spire-server` alone
-# can recreate the server and leave the agent in the removed container's
-# namespace, where it reaches nothing and cannot be restarted; once the agent
-# exists, it is named in the same `up`, so Compose recreates it after the
-# server (docs/design/spire-agent-server-link.md).
+# The agent runs in the server's network namespace. `up -d spire-server` can
+# recreate the server, and a server.conf reload restarts it, leaving the agent
+# in the old namespace. Once the server reports healthy, an `up` naming both
+# brings the agent into the server's namespace; an `up` naming the agent while
+# the server is not healthy would replace a running agent with one that never
+# starts, so a server that never reports healthy is refused instead
+# (docs/design/spire-agent-server-link.md).
 - name: spire | whether the spire-agent container exists
   ansible.builtin.command:
     argv: [docker, container, inspect, spire-agent]
@@ -413,7 +415,7 @@
     cmd: >-
       docker compose --env-file .env --env-file .env.spire
       -f docker-compose.yml -f docker-compose.spire.yml
-      -f docker-compose.spire-bundle.yml up -d spire-server{{ ' spire-agent' if spire_agent_container.rc == 0 else '' }}
+      -f docker-compose.spire-bundle.yml up -d spire-server
     chdir: "{{ spire_compose_dir }}"
   changed_when: true
 
@@ -422,14 +424,45 @@
 - name: spire | restart spire-server when server.conf changed since it was loaded
   ansible.builtin.import_tasks: server-conf-reload.yml
 
+# The wait reads the health Docker last recorded, not a fresh healthcheck:
+# the agent's depends_on (condition: service_healthy) gates on that recorded
+# status, which lags a recovered server by up to one healthcheck interval
+# (30 s). An up naming the agent while it still reads unhealthy replaces a
+# running agent with one left created.
 - name: spire | wait for spire-server healthcheck
   ansible.builtin.command:
-    cmd: "docker exec spire-server {{ spire_bin_dir }}/spire-server healthcheck"
+    cmd: "docker inspect -f {% raw %}'{{.State.Health.Status}}'{% endraw %} spire-server"
   register: spire_srv_health
-  retries: 10
-  delay: 6
-  until: spire_srv_health.rc == 0
+  retries: "{{ spire_server_health_retries | int }}"
+  delay: "{{ spire_server_health_delay_s | int }}"
+  until: spire_srv_health.rc == 0 and (spire_srv_health.stdout | trim) == 'healthy'
+  failed_when: false
   changed_when: false
+  # --check runs no command, so there is no status to wait for; the up
+  # tasks around it do not run either.
+  when: not ansible_check_mode
+
+- name: spire | refuse when spire-server never reports healthy
+  ansible.builtin.fail:
+    msg: >-
+      X-ANSIBLE-007 {{ inventory_hostname }}: Docker did not record spire-server
+      as healthy in {{ (spire_server_health_retries | int) + 1 }} checks
+      {{ spire_server_health_delay_s | int }} s apart (last answer:
+      {{ (spire_srv_health.stdout | default('') or spire_srv_health.stderr | default('') or ('exit ' ~ (spire_srv_health.rc | default('unknown')))) | trim }}).
+      spire-agent was left as it was. Read: docker logs --tail 50 spire-server
+  when:
+    - not ansible_check_mode
+    - spire_srv_health.rc != 0 or (spire_srv_health.stdout | trim) != 'healthy'
+
+- name: spire | up spire-agent with the healthy spire-server
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --env-file .env --env-file .env.spire
+      -f docker-compose.yml -f docker-compose.spire.yml
+      -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
+    chdir: "{{ spire_compose_dir }}"
+  when: spire_agent_container.rc == 0
+  changed_when: true
 
 # Only once the server answers on the file it loaded.
 - name: spire | record the server.conf the running spire-server loaded

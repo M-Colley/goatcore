@@ -57,7 +57,6 @@ ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | up spire-agen
 ops/ansible/roles/spire/tasks/main.yml :: spire | drop a retired partner's bundle from the SPIRE datastore
 ops/ansible/roles/spire/tasks/main.yml :: spire | export trust-bundle (CA) to host for the router to trust
 ops/ansible/roles/spire/tasks/main.yml :: spire | generate one-time join token (only when agent not yet attested)
-ops/ansible/roles/spire/tasks/main.yml :: spire | wait for spire-server healthcheck
 ops/ansible/roles/surface-visit/tasks/main.yml :: surface-visit | write a deploy marker through the door log
 ops/ansible/roles/tang-server/tasks/main.yml :: Generate Tang ECDH keys (only when the server has none)
 ops/ansible/roles/traefik-compression-metrics/tasks/main.yml :: traefik-compression-metrics | read back what was published
