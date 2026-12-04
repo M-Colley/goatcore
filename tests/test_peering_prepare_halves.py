@@ -232,5 +232,23 @@ class EdgeKeyDefaults(unittest.TestCase):
             self.assertEqual(render(task["vars"][mine]).lower(), render(defaults[var]).lower(), var)
 
 
+    def test_the_edge_half_names_the_peering_before_phase_9_renders_the_partner(self):
+        """Phase 2 runs before phase 9 renders goat_zenoh_edge_partner_id for the edge
+        group, so the edge's keys and its .peering file go to the peering goatbuilder
+        names (peering_prepare_peering): the directory phase 12's edge play reads."""
+        import jinja2
+        import yaml
+        play = yaml.safe_load(PLAY.read_text())[0]
+        task = next(t for t in play["tasks"] if "edge-keys.yml" in str(t.get("ansible.builtin.include_tasks", "")))
+        env = jinja2.Environment(autoescape=True)
+        ctx = {"peering_prepare_peering": "xab"}
+        render = lambda text: env.from_string(str(text)).render(**ctx)  # noqa: E731
+        self.assertEqual(render(task["vars"]["_ze_keys_partner"]), "xab")
+        self.assertEqual(render(task["vars"]["_ze_keys_dir"]), "/etc/goat-zenoh-edge-xab/tls")
+        # A rendered partner, when there is one, is what the edge uses.
+        ctx["goat_zenoh_edge_partner_id"] = "xab"
+        self.assertEqual(render(task["vars"]["_ze_keys_dir"]), "/etc/goat-zenoh-edge-xab/tls")
+
+
 if __name__ == "__main__":
     unittest.main()

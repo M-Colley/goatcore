@@ -57,8 +57,10 @@
         _ze_keys_certs:
           peering-outward: "{{ goat_zenoh_edge_outward_cert | default('') }}"
           peering-inward: "{{ goat_zenoh_edge_inward_cert | default('') }}"
-        _ze_keys_partner: "{{ goat_zenoh_edge_partner_id | default('') }}"
-        _ze_keys_dir: "{{ goat_zenoh_edge_cert_dir | default('/etc/goat-zenoh-edge-' ~ (goat_zenoh_edge_partner_id | default('')) ~ '/tls') }}"
+        # Phase 9 renders goat_zenoh_edge_partner_id for the edge group; before it, the
+        # partner is the peering goatbuilder names, so phase 12 finds these keys.
+        _ze_keys_partner: "{{ goat_zenoh_edge_partner_id | default(peering_prepare_peering | default(''), true) }}"
+        _ze_keys_dir: "{{ goat_zenoh_edge_cert_dir | default('/etc/goat-zenoh-edge-' ~ (goat_zenoh_edge_partner_id | default(peering_prepare_peering | default(''), true)) ~ '/tls') }}"
         _ze_keys_owner: "{{ goat_zenoh_edge_cert_owner | default('root') }}"
         _ze_keys_group: "{{ goat_zenoh_edge_cert_group | default('root') }}"
         goat_zenoh_edge_key_cns:
