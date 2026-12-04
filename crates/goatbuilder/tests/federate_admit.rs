@@ -1092,3 +1092,349 @@ fn an_admission_whose_restart_failed_is_restarted_by_the_next_run() {
         says(&again)
     );
 }
+
+/// `party`'s package as v2 announcing `next` as its next CA, signed again with
+/// the committed test seed.
+fn package_v2_next(party: &str, fp: &str, next: &str) -> Vec<u8> {
+    use base64::Engine;
+    use goat_federation::json::{canonical, parse_document, JVal};
+    let b = federate_world::resigned(party, fp);
+    let JVal::Obj(mut top) = parse_document(&b).unwrap().without_member("signature") else {
+        panic!()
+    };
+    for (k, v) in top.iter_mut() {
+        if k == "spec" {
+            *v = JVal::Str("federation-package/v2".into());
+        }
+        if let (true, JVal::Obj(id)) = (k == "identity", v) {
+            id.push(("ca_fingerprint_next".into(), JVal::Str(next.into())));
+        }
+    }
+    let hex = federate_world::seed_hex(party);
+    let seed: [u8; 32] = (0..32)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+        .collect::<Vec<u8>>()
+        .try_into()
+        .unwrap();
+    let sk = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let sig = ed25519_dalek::Signer::sign(&sk, canonical(&JVal::Obj(top.clone())).as_bytes());
+    top.push((
+        "signature".into(),
+        JVal::Str(base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())),
+    ));
+    canonical(&JVal::Obj(top)).into_bytes()
+}
+
+/// ADR 1242: a partner's CA set, once phase 5 confirms it and the agreement
+/// names it, is admitted as a set: their CA file holds one certificate per
+/// fingerprint the agreement names for them, and that file is what admission
+/// places for the edge. Until then (step P4) a confirmed next CA was trusted
+/// nowhere.
+#[test]
+fn a_confirmed_next_ca_set_is_admitted_with_one_certificate_per_fingerprint() {
+    let w = world();
+    let fp = sha256_hex(b"fake-ca-der");
+    let next = sha256_hex(b"fake-next-ca-der");
+    let pem = |d: &[u8]| {
+        format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            federate_world::b64(d)
+        )
+    };
+    std::fs::write(
+        w.work.join("theirs.canonical.json"),
+        package_v2_next("xab", &fp, &next),
+    )
+    .unwrap();
+    // Next CA first: the order in the file is not the order in the agreement.
+    let set = pem(b"fake-next-ca-der") + &pem(b"fake-ca-der");
+    std::fs::write(w.work.join("theirs-ca.pem"), &set).unwrap();
+    // The agreement as v2 composes it: their party names its next CA.
+    let ag = w.root.path().join("fake/agreement.json");
+    let text = std::fs::read_to_string(&ag)
+        .unwrap()
+        .replace("federation-agreement/v1", "federation-agreement/v2")
+        .replace(
+            &format!(r#""ca_fingerprint":"{fp}""#),
+            &format!(r#""ca_fingerprint":"{fp}","ca_fingerprint_next":"{next}""#),
+        );
+    std::fs::write(&ag, text).unwrap();
+    let digest = sha256_file(&ag);
+    let key = public_b64("xab");
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--to",
+        "9",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+        "--partner-ca-fingerprint",
+        &next,
+        "--agreement-digest",
+        &digest,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(
+        phases_run(&v),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        "{}",
+        says(&out)
+    );
+    let st = w.state();
+    assert!(
+        st["confirmations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "keys"
+                && c["values"]["partner_ca_fingerprint_next"] == next.as_str()),
+        "phase 5 confirmed their next CA: {st}"
+    );
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
+
+    let digest = reviewed_digest(&w, &plan);
+    let (out, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
+    assert_eq!(
+        std::fs::read_to_string(w.root.path().join("edge/partner-ca.pem")).unwrap(),
+        set,
+        "their CA set is placed for the edge as confirmed"
+    );
+}
+
+/// A CA this peering distrusted is not admitted, even in a set phase 5
+/// confirmed before the record named it.
+#[test]
+fn admission_refuses_a_set_naming_a_ca_this_peering_distrusted() {
+    let w = world();
+    let fp = sha256_hex(b"fake-ca-der");
+    let next = sha256_hex(b"fake-next-ca-der");
+    let pem = |d: &[u8]| {
+        format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            federate_world::b64(d)
+        )
+    };
+    std::fs::write(w.work.join("theirs.canonical.json"), package_v2_next("xab", &fp, &next)).unwrap();
+    std::fs::write(w.work.join("theirs-ca.pem"), pem(b"fake-ca-der") + &pem(b"fake-next-ca-der")).unwrap();
+    let ag = w.root.path().join("fake/agreement.json");
+    let text = std::fs::read_to_string(&ag)
+        .unwrap()
+        .replace("federation-agreement/v1", "federation-agreement/v2")
+        .replace(
+            &format!(r#""ca_fingerprint":"{fp}""#),
+            &format!(r#""ca_fingerprint":"{fp}","ca_fingerprint_next":"{next}""#),
+        );
+    std::fs::write(&ag, text).unwrap();
+    let digest = sha256_file(&ag);
+    let key = public_b64("xab");
+    // The record's place is an input of the plan, so every run is given it.
+    let rec = w.root.path().join("ca-state/xab-ca-rotation.json");
+    let run = |args: &[&str]| w.command(args).env("FED_CA_ROTATION_RECORD", &rec).output().unwrap();
+    let out = run(&[
+        "hello-ally", "--to", "9", "--partner-key", &key, "--partner-ca-fingerprint", &fp,
+        "--partner-ca-fingerprint", &next, "--agreement-digest", &digest,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    let out = run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
+    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
+    let reviewed = review.split("--approve-admission ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    // The record, outside the working folder, now names their next CA as distrusted.
+    std::fs::create_dir_all(rec.parent().unwrap()).unwrap();
+    std::fs::write(
+        &rec,
+        format!(
+            r#"{{"schema":"goatbuilder.ca-rotation/v1","stage":"retired","current":"{}","partner_retired":[{{"fingerprint":"{next}","at":"2026-11-15T00:00:00Z"}}]}}"#,
+            sha256_hex(b"our-ca-der")
+        ),
+    )
+    .unwrap();
+    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &reviewed]);
+    let t = says(&out);
+    assert!(!out.status.success(), "{t}");
+    assert!(t.contains("GB-319") && t.contains(&next), "{t}");
+    assert!(!w.root.path().join("edge/partner-ca.pem").exists(), "nothing is placed for the edge");
+}
+
+/// A partner package still waiting unconfirmed when the run reaches phase 14
+/// is named again in phase 14's summary: the last row of the run after the
+/// phase, and phase 14's journaled detail, so a run that reaches the end does
+/// not leave it buried in a middle row.
+#[test]
+fn a_package_still_waiting_at_phase_14_is_named_in_its_summary() {
+    let w = world();
+    let plan = ready(&w, true);
+    let digest = reviewed_digest(&w, &plan);
+    let (out, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
+    let fp = sha256_hex(b"fake-ca-der");
+    let new = federate_world::resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
+    std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
+    let waiting = sha256_hex(&new);
+    let (out, v) = w.run(&["test", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(phases_run(&v), [14], "{}", says(&out));
+    let checks = v["checks"].as_array().unwrap();
+    let banner = checks
+        .iter()
+        .position(|c| c["name"] == "phase" && c["detail"].as_str().unwrap_or("").starts_with("=== Phase 14 "))
+        .expect("phase 14 ran");
+    let last_warn = checks
+        .iter()
+        .rposition(|c| c["name"] == "warn")
+        .expect("a warning row");
+    assert!(last_warn > banner, "the warning comes after phase 14: {}", says(&out));
+    let d = checks[last_warn]["detail"].as_str().unwrap();
+    assert!(
+        d.contains("phase 14") && d.contains(&waiting) && d.contains("--accept-partner-package"),
+        "{d}"
+    );
+    assert!(
+        checks[last_warn + 1..].iter().all(|c| c["name"] == "journal"),
+        "it is the run's last row: {}",
+        says(&out)
+    );
+    let st = w.state();
+    let detail = st["phases"]["14"]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("waiting and not confirmed") && detail.contains(&waiting),
+        "phase 14's journaled summary names it: {}",
+        st["phases"]["14"]
+    );
+}
+
+/// A real CA certificate (rcgen) with this common name, as PEM.
+fn real_ca(cn: &str) -> String {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut p = rcgen::CertificateParams::new(vec![]).unwrap();
+    p.distinguished_name.push(rcgen::DnType::CommonName, cn);
+    p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    p.self_signed(&key).unwrap().pem()
+}
+
+fn der_of(pem: &str) -> Vec<u8> {
+    use base64::Engine;
+    let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    base64::engine::general_purpose::STANDARD.decode(b64).unwrap()
+}
+
+/// ADR 1242 decision 4: the admission summary names every
+/// certificate the placed partner CA file holds, in the file's order, each
+/// with its role, subject, fingerprint and validity; the approval binds to
+/// that list, so a file holding the set in another order (or anything else)
+/// is refused at placement and nothing is placed.
+#[test]
+fn the_review_names_every_certificate_placed_and_a_different_file_is_refused() {
+    let w = world();
+    let (cur, next) = (real_ca("xab current CA"), real_ca("xab next CA"));
+    let (fp, nfp) = (sha256_hex(&der_of(&cur)), sha256_hex(&der_of(&next)));
+    std::fs::write(w.work.join("theirs.canonical.json"), package_v2_next("xab", &fp, &nfp)).unwrap();
+    std::fs::write(w.work.join("theirs-ca.pem"), format!("{next}{cur}")).unwrap();
+    let ag = w.root.path().join("fake/agreement.json");
+    let old_fp = sha256_hex(b"fake-ca-der");
+    let text = std::fs::read_to_string(&ag)
+        .unwrap()
+        .replace("federation-agreement/v1", "federation-agreement/v2")
+        .replace(
+            &format!(r#""ca_fingerprint":"{old_fp}""#),
+            &format!(r#""ca_fingerprint":"{fp}","ca_fingerprint_next":"{nfp}""#),
+        );
+    std::fs::write(&ag, text).unwrap();
+    let agreement = sha256_file(&ag);
+    let key = public_b64("xab");
+    let (out, _) = w.run(&[
+        "hello-ally", "--to", "9", "--partner-key", &key,
+        "--partner-ca-fingerprint", &fp, "--partner-ca-fingerprint", &nfp,
+        "--agreement-digest", &agreement,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
+    let digest = reviewed_digest(&w, &plan);
+    let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
+    let (n, c) = (
+        review.find("xab next CA").expect("the next CA is named"),
+        review.find("xab current CA").expect("the current CA is named"),
+    );
+    assert!(n < c, "in the file's order: {review}");
+    // Each certificate's entry: from its "their CA <n> of 2" line to the next.
+    let at = |n: usize| review.find(&format!("their CA {n} of 2")).expect("an entry per certificate");
+    let (one, two) = (at(1), at(2));
+    let end = review[two..].find("our core").map(|i| two + i).unwrap_or(review.len());
+    let entries: Vec<String> = [&review[one..two], &review[two..end]]
+        .iter()
+        .map(|e| e.trim_start_matches("their CA ").replace(' ', "").to_lowercase())
+        .collect();
+    for (n, (role, f)) in [("next", &nfp), ("current", &fp)].into_iter().enumerate() {
+        let hex = f.trim_start_matches("sha256:");
+        let e = &entries[n];
+        assert!(
+            e.starts_with(&format!("{}of2,{role}", n + 1)) && e.contains(hex) && e.contains("valid"),
+            "entry {} is the {role} CA with its fingerprint and validity: {review}",
+            n + 1
+        );
+    }
+    assert!(review.contains("valid"), "{review}");
+    assert!(!review.contains("(the one the agreement names)"), "no single-CA wording: {review}");
+
+    // The same set in the other order: not what was reviewed, so refused.
+    std::fs::write(w.work.join("theirs-ca.pem"), format!("{cur}{next}")).unwrap();
+    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-194") && all.contains("something changed since it was approved"), "refused as not what was approved: {all}");
+    assert!(
+        !w.root.path().join("edge/partner-ca.pem").exists(),
+        "a file other than the one reviewed is not placed: {all}"
+    );
+}
+
+/// The edge's partner CA file is written from the certificates admission's
+/// check read, in standard form.
+#[test]
+fn the_edge_partner_ca_file_is_written_from_the_certificates_the_check_read() {
+    let w = world();
+    ready(&w, true);
+    let theirs = w.work.join("theirs-ca.pem");
+    let standard = std::fs::read_to_string(&theirs).unwrap();
+    assert!(!standard.contains('\r'), "the stand-in's file is in standard form: {standard}");
+    std::fs::write(&theirs, format!("\r\n{}", standard.replace('\n', "\r\n"))).unwrap();
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
+    let digest = reviewed_digest(&w, &plan);
+    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(
+        std::fs::read_to_string(w.root.path().join("edge/partner-ca.pem")).unwrap(),
+        standard,
+        "the partner CA file on the edge is the certificates read, in standard form"
+    );
+}

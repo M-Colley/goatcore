@@ -190,12 +190,17 @@ stops for the key check, it:
    it confirms our own host serves the package byte for byte and names it;
 2. uploads our CA certificate to `/v1/parties/<us>/ca`: from `FED_CA_CERT` (the CA phase 8 signs
    the peering leaves with), else the profile's
-   `ca-roots.pem`, only the certificate whose SHA-256 is our `identity.ca_fingerprint`;
+   `ca-roots.pem`, only the certificate whose SHA-256 is our `identity.ca_fingerprint`. When our
+   package (v2) announces a next CA (ADR 1242), the certificate whose SHA-256 is its
+   `identity.ca_fingerprint_next` goes with it, current first, from the same file or from
+   `FED_NEXT_CA_CERT` (`--next-ca`); without it no CA is uploaded, and the step names it;
 3. looks up `FED_COUNTERPARTY_ID`, fetches their package, checks digest and signatures, and
    places it where phase 6 reads it when nothing is there yet (a package signature that does
    not verify under the key in the keyring places nothing); fetches their CA, checks it
    against their `identity.ca_fingerprint`, and places it at `$FED_WORK/theirs-ca.pem` when
-   nothing is there yet;
+   nothing is there yet. On package v2 the CA set is placed: one certificate per fingerprint
+   the package names, its current CA and the next CA it announces (ADR 1242); a package
+   naming another set than the one phase 5 confirmed places nothing (GB-327);
 4. prints their verifying key and CA fingerprint in groups of four for the voice call, and a
    compatibility report from the two packages, one row per fact in §6.1, each PASS, WARN, FAIL or
    UNKNOWN with its fix.

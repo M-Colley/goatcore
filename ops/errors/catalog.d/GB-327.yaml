@@ -1,0 +1,15 @@
+code: GB-327
+tool: goatbuilder
+title: the partner's package names another CA set than the one phase 5 confirmed
+what: 'Phase 5''s directory step places the partner''s CA certificates as phase 5 confirmed them: their current CA and, on package v2, the next CA their package announces (ADR 1242). The package the directory serves names another set: its next CA changed, was added or was dropped (or its current CA changed) since the fingerprints were read aloud. That is a new phase 5 question, so nothing was placed or saved, and their CA file is left as it is. The step is advisory, so phase 5 goes on; the checks before each later phase refuse the changed package (GB-191).'
+causes:
+- the partner announced a next CA, or another one, after reading theirs aloud
+- the partner withdrew the next CA it announced
+- the directory serves an older or another package of the partner's
+fixes:
+- 'read their CA fingerprints aloud with them again, current and next, then: goatbuilder federate <partner> --from 5 --partner-key <key> --partner-ca-fingerprint <fp> --partner-ca-fingerprint <next fp>'
+- if the set changed during a CA rotation, follow the rotation's own steps (docs/design/federation-key-rotation.md)
+read: docs/design/federation-key-rotation.md
+exit: 0
+matches:
+- '^GB-327: '

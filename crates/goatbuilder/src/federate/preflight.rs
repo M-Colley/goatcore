@@ -457,6 +457,16 @@ fn from_deployment(
         ),
     };
     v.push(input("FED_CA_KEY_AGE", age_key, age_src));
+    // The peering's CA rotation record (ADR 1242), beside our CA state like the
+    // key above; it need not exist yet.
+    let (record, record_src) = match gv("goat_federation_ca_rotation_record") {
+        Some(r) => (Some(r), at("goat_federation_ca_rotation_record")),
+        None => (
+            Some(format!("{state}/{site}-ca/{with}-ca-rotation.json")),
+            format!("<deploy.state_dir>/{site}-ca/<partner>-ca-rotation.json"),
+        ),
+    };
+    v.push(input("FED_CA_ROTATION_RECORD", record, record_src));
     let home = crate::federate::runenv::var("HOME").unwrap_or_default();
     let (ident, ident_src) = match gv("goat_federation_age_identity") {
         Some(i) => (Some(i), at("goat_federation_age_identity")),
@@ -695,6 +705,25 @@ mod tests {
             assert_eq!(get(&v, n).value, None, "{n} was defaulted");
             assert!(!get(&v, n).source.is_empty(), "{n} names no source");
         }
+    }
+
+    /// The CA rotation record's place (ADR 1242 decision 5): beside our CA state,
+    /// `<deploy.state_dir>/<site>-ca/<partner>-ca-rotation.json`, whether or
+    /// not it exists yet, unless the edge group names another.
+    #[test]
+    fn the_ca_rotation_record_is_kept_beside_the_ca_state_unless_named() {
+        let repo = tempfile::tempdir().unwrap();
+        let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
+        let state = crate::settings::state_dir_abs(repo.path());
+        assert_eq!(
+            get(&v, "FED_CA_ROTATION_RECORD").value.as_deref(),
+            Some(format!("{state}/alpha-ca/xab-ca-rotation.json").as_str())
+        );
+        let g = repo.path().join("ops/ansible/group_vars/xab_edge");
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::write(g.join("federation.yml"), "goat_federation_ca_rotation_record: /srv/ca/xab.json\n").unwrap();
+        let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
+        assert_eq!(get(&v, "FED_CA_ROTATION_RECORD").value.as_deref(), Some("/srv/ca/xab.json"));
     }
 
     /// The deployment's own declarations supply the rest: group_vars, the

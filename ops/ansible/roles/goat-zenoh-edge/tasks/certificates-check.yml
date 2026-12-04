@@ -99,20 +99,23 @@
     _ze_certs_our_ca:
       content: "{{ (_ze_certs_our_ca_src if _ze_certs_our_ca_installs | bool else _ze_certs_our_ca_edge).content }}"
 
-# Only our CA's certificate goes to the edge: exactly one certificate, and a
-# source holding any private key (the CA's own, or anything else) is refused
-# before a byte is written.
-- name: edge certs | our CA's source is exactly one certificate
+# Only our CA's certificates go to the edge: certificates alone, and a source
+# holding any private key (the CA's own, or anything else) is refused before a
+# byte is written. Which certificates, one per CA the agreement names for us
+# and no other (ADR 1242 decision 4), is the check script's --our-ca-mode exact.
+- name: edge certs | our CA's source is certificates alone
   ansible.builtin.assert:
     that:
       - "'PRIVATE KEY' not in _ze_certs_our_ca_text"
-      - _ze_certs_our_ca_blocks == ['CERTIFICATE']
+      - _ze_certs_our_ca_blocks | length > 0
+      - _ze_certs_our_ca_blocks | unique == ['CERTIFICATE']
     fail_msg: >-
       {{ goat_zenoh_edge_our_ca_src }}
       {{ 'holds a private key' if 'PRIVATE KEY' in _ze_certs_our_ca_text
-         else 'is not exactly one certificate (it holds: ' ~ (_ze_certs_our_ca_blocks | join(', ') or 'no PEM block') ~ ')' }}.
-      Only our CA's certificate is installed on the edge, never its key: give
-      goat_zenoh_edge_our_ca_src that one certificate alone. Nothing was written.
+         else 'is not certificates alone (it holds: ' ~ (_ze_certs_our_ca_blocks | join(', ') or 'no PEM block') ~ ')' }}.
+      Only our CA's certificates are installed on the edge, never a key: give
+      goat_zenoh_edge_our_ca_src our CA's certificate alone, or, while the
+      agreement names our next CA, both. Nothing was written.
   vars:
     _ze_certs_our_ca_text: "{{ _ze_certs_our_ca.content | b64decode }}"
     _ze_certs_our_ca_blocks: "{{ _ze_certs_our_ca_text | regex_findall('-----BEGIN ([A-Z0-9 ]+)-----') }}"
@@ -145,6 +148,9 @@
       - "{{ goat_zenoh_edge_cert_min_valid_seconds }}"
       - --our-ca
       - "-"
+      - "--our-ca-name={{ '' if _ze_certs_our_ca_installs | bool else goat_zenoh_edge_our_ca_path }}"
+      - --our-ca-mode
+      - "{{ 'exact' if _ze_certs_our_ca_installs | bool else 'hand' }}"
   delegate_to: localhost
   become: false
   register: _ze_certs_check
@@ -332,9 +338,15 @@
     _ze_certs_sums: >-
       {{ _ze_certs_check.stdout_lines | select('match', '^checksums: ') | first
          | regex_replace('^checksums: ', '') | from_json }}
+    # The edge's CA files are written from the certificates the check read, in
+    # standard form.
+    _ze_certs_written: >-
+      {{ _ze_certs_check.stdout_lines | select('match', '^ca-files: ') | first
+         | regex_replace('^ca-files: ', '') | from_json }}
 
 # Keys on the edge, a two-driver peering's phase 12 installs its certificates once.
-# An installed leaf or partner CA whose bytes differ from the one checked is refused,
+# An installed leaf or partner CA whose bytes differ from the one checked (a CA file:
+# as written, in standard form) is refused,
 # as a rotation of a two-driver peering is: replacing installed certificates on a
 # two-driver edge is not built. The same bytes again change nothing.
 - name: edge certs | what is installed already (keys on the edge)
@@ -348,9 +360,9 @@
         {'src': goat_zenoh_edge_cert_src_dir ~ '/peering-inward.pem', 'dest': goat_zenoh_edge_inward_cert,
          'sum': _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-inward.pem']},
         {'src': goat_zenoh_edge_partner_ca_src, 'dest': goat_zenoh_edge_partner_ca_path,
-         'sum': _ze_certs_sums[goat_zenoh_edge_partner_ca_src]}]
+         'sum': _ze_certs_written['partner-ca.pem'] | hash('sha1')}]
        + ([{'src': goat_zenoh_edge_our_ca_src, 'dest': goat_zenoh_edge_our_ca_path,
-            'sum': _ze_certs_our_ca.content | b64decode | hash('sha1')}]
+            'sum': _ze_certs_written['our-ca.pem'] | hash('sha1')}]
           if _ze_certs_our_ca_installs | bool else []) }}
   loop_control:
     label: "{{ item.dest }}"
@@ -400,8 +412,8 @@
       peering-outward-key.pem: "{{ _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-outward-key.pem'] }}"
       peering-inward.pem: "{{ _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-inward.pem'] }}"
       peering-inward-key.pem: "{{ _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-inward-key.pem'] }}"
-      partner-ca.pem: "{{ _ze_certs_sums[goat_zenoh_edge_partner_ca_src] }}"
-      our-ca.pem: "{{ (_ze_certs_our_ca.content | b64decode | hash('sha1')) if _ze_certs_our_ca_installs | bool else '' }}"
+      partner-ca.pem: "{{ _ze_certs_written['partner-ca.pem'] | hash('sha1') }}"
+      our-ca.pem: "{{ (_ze_certs_written['our-ca.pem'] | hash('sha1')) if _ze_certs_our_ca_installs | bool else '' }}"
     _ze_certs_foreign: >-
       {%- set out = [] -%}
       {%- for f in _ze_certs_existing.files | default([]) -%}

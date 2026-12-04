@@ -218,7 +218,9 @@ Options:
           Phase 5: the partner's verifying key, as read aloud on the call
 
       --partner-ca-fingerprint <SHA256>
-          Phase 5: the partner's CA fingerprint, as read aloud on the call
+          Phase 5: the partner's CA fingerprint, as read aloud on the call. Give it once per CA
+          their package names: its current CA and, on package v2 during a planned rotation, the next
+          CA it announces (ADR 1242)
 
       --agreement-digest <SHA256>
           Phase 6: the agreement digest, as compared with the partner

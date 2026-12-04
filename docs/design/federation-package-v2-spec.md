@@ -15,10 +15,23 @@ unchanged, and v1 remains the version a party emits unless it selects v2.
 - Built in `goatbuilder federate`: a peering selects v2 with `peerings[].package: v2`
   (FED_PACKAGE_VERSION reaches the phases); phase 3 then emits v2 and phase 6 composes it. A v1
   peering's phases are unchanged.
+- Built in phase 5 (`crates/goatbuilder/src/federate/confirm.rs`): a partner whose v2 package
+  announces a next CA is confirmed with both fingerprints, `--partner-ca-fingerprint` given once
+  for each (any order), each read aloud, and their CA file holds exactly those certificates; the keys
+  confirmation records the set, and the checks before each later phase hold the set.
+- Built in admission (`crates/goatbuilder/src/federate/admit.rs`): their CA file must hold one
+  certificate per CA fingerprint the agreement names for them (the next CA read only from an
+  agreement/v2), in any order; that file is what admission places for the edge.
+- Built in the edge role (`roles/goat-zenoh-edge/files/check-peering-certs.py`): the partner CA
+  file installed holds one CA certificate per fingerprint the agreement names for the partner,
+  so the partner-facing listener trusts both CAs during the overlap.
+- Built in phase 5's directory step (`ops/federation/standup/directory.py`): the partner's CA
+  set is placed one certificate per fingerprint their package names; a package naming another
+  set than the one phase 5 confirmed is a new phase 5 question, and nothing is placed (GB-327).
 - Not built:
-  - a next CA in our package (phase 3 announces one only for the `rotate … ca` stage);
-  - carrying the CA set through phase 5, admission and the edge role, which read the current CA
-    only;
+  - a next CA in our package (phase 3 announces one only for the `rotate … ca` stage). The
+    directory step already uploads our next CA's certificate beside the current one when our
+    package names it (`FED_NEXT_CA_CERT`, `--next-ca`);
   - the `rotate … ca` stage;
   - v2 in the Go reference implementation;
   - v2 in the partner bundle.

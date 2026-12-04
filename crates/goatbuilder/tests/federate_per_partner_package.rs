@@ -178,3 +178,100 @@ fn one_environment_with_two_peerings_publishes_each_peerings_own_package() {
     assert_eq!(arg(&runs[0], "--work"), Some(first_work.as_str()));
     assert_eq!(arg(&runs[1], "--work"), Some(second_work.as_str()));
 }
+
+/// ADR 1242, the CA set: phase 5's directory step is told the CA set phase 5
+/// confirmed, `--confirmed-ca` once for each, so it places exactly that set
+/// and refuses a package naming another (tests/test_fed_directory.py). Before
+/// any confirmation nothing is passed; with values given in the run, those are
+/// the set; after, the set the keys confirmation recorded.
+#[test]
+fn the_directory_step_is_told_the_ca_set_phase_5_confirmed() {
+    let w = world();
+    stand_in_directory(&w);
+    let fp = federate_world::sha256_hex(b"fake-ca-der");
+    let key = federate_world::public_b64("xab");
+    let confirmed = |line: &str| -> Vec<String> {
+        let a: Vec<&str> = line.split(' ').collect();
+        a.windows(2)
+            .filter(|p| p[0] == "--confirmed-ca")
+            .map(|p| p[1].to_string())
+            .collect()
+    };
+    let run = |extra: &[&str]| {
+        let mut args = vec!["hello-ally"];
+        args.extend_from_slice(extra);
+        let mut c = w.command(&args);
+        c.env_remove("FED_NO_DIRECTORY")
+            .env("FED_DIRECTORY_URL", URL)
+            .env("FED_COUNTERPARTY_ID", "xab")
+            .env("FED_WORK", &w.work);
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}", says(&out));
+    };
+    run(&["--to", "5"]);
+    run(&[
+        "--from",
+        "5",
+        "--to",
+        "5",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
+    run(&["--from", "5", "--to", "5"]);
+    let runs = directory_runs(&w);
+    assert!(runs.len() >= 3, "{}", w.log());
+    assert!(
+        confirmed(&runs[0]).is_empty(),
+        "nothing confirmed yet: {}",
+        runs[0]
+    );
+    let with_values = runs
+        .iter()
+        .skip(1)
+        .find(|l| !confirmed(l).is_empty())
+        .expect("the run with values tells the directory step the set");
+    assert_eq!(confirmed(with_values), vec![fp.clone()], "{with_values}");
+    assert_eq!(
+        confirmed(runs.last().unwrap()),
+        vec![fp],
+        "after the keys confirmation, its recorded set: {}",
+        runs.last().unwrap()
+    );
+}
+
+/// ADR 1242: our next CA's certificate reaches the directory step as
+/// `--next-ca` when FED_NEXT_CA_CERT names it, so the step uploads it beside
+/// the current one; unset, nothing is passed.
+#[test]
+fn the_directory_step_is_given_our_next_ca_when_it_is_named() {
+    let w = world();
+    stand_in_directory(&w);
+    let next = w.root.path().join("next-ca.pem");
+    let run = |with_next: bool| {
+        let mut c = w.command(&["hello-ally", "--to", "5"]);
+        c.env_remove("FED_NO_DIRECTORY")
+            .env("FED_DIRECTORY_URL", URL)
+            .env("FED_COUNTERPARTY_ID", "xab")
+            .env("FED_WORK", &w.work);
+        if with_next {
+            c.env("FED_NEXT_CA_CERT", &next);
+        } else {
+            c.env_remove("FED_NEXT_CA_CERT");
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}", says(&out));
+    };
+    run(false);
+    run(true);
+    let runs = directory_runs(&w);
+    assert_eq!(runs.len(), 2, "{}", w.log());
+    assert_eq!(arg(&runs[0], "--next-ca"), None, "{}", runs[0]);
+    assert_eq!(
+        arg(&runs[1], "--next-ca"),
+        Some(next.to_str().unwrap()),
+        "{}",
+        runs[1]
+    );
+}

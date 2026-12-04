@@ -723,9 +723,11 @@ pub enum Cmd {
         /// Phase 5: the partner's verifying key, as read aloud on the call.
         #[arg(long, value_name = "BASE64")]
         partner_key: Option<String>,
-        /// Phase 5: the partner's CA fingerprint, as read aloud on the call.
+        /// Phase 5: the partner's CA fingerprint, as read aloud on the call. Give it once
+        /// per CA their package names: its current CA and, on package v2 during a planned
+        /// rotation, the next CA it announces (ADR 1242).
         #[arg(long, value_name = "SHA256")]
-        partner_ca_fingerprint: Option<String>,
+        partner_ca_fingerprint: Vec<String>,
         /// Phase 6: the agreement digest, as compared with the partner.
         #[arg(long, value_name = "SHA256")]
         agreement_digest: Option<String>,
@@ -2247,7 +2249,7 @@ fn main() {
                 Err(goat_errors::coded("GB-189", format!("`goatbuilder federate {with}` needs the partner: goatbuilder federate {with} <partner>")).into())
             } else if partner.is_some() && !matches!(with, "deploy" | "test" | "allocate") {
                 Err(goat_errors::coded("GB-189", format!("unexpected argument '{}': only a stage word (status, deploy, test) takes a partner after it, and `allocate` the one peering to allocate", partner.as_deref().unwrap_or_default())).into())
-            } else if (partner_key.is_some() || partner_ca_fingerprint.is_some() || agreement_digest.is_some() || place_pointer_package.is_some() || accept_partner_package.is_some()) && matches!(with, "deploy" | "test") {
+            } else if (partner_key.is_some() || !partner_ca_fingerprint.is_empty() || agreement_digest.is_some() || place_pointer_package.is_some() || accept_partner_package.is_some()) && matches!(with, "deploy" | "test") {
                 Err(goat_errors::coded("GB-189", format!("--partner-key, --partner-ca-fingerprint, --agreement-digest, --place-pointer-package and --accept-partner-package belong to phases 5 and 6 of `goatbuilder federate <partner>`, not to {with}")).into())
             } else if bilateral.is_some() && with != "test" {
                 Err(goat_errors::coded("GB-189", "--bilateral belongs to `goatbuilder federate test <partner>`: it runs phase 14 on a session both sides derive").into())
@@ -2257,7 +2259,7 @@ fn main() {
                 Err(goat_errors::coded("GB-189", "--approve-admission, --review-in-pr and --confirm are for phase 10, and deploy --from 11 starts after it").into())
             } else if (approve_admission.is_some() || *review_in_pr) && with != "deploy" {
                 Err(goat_errors::coded("GB-189", "--approve-admission and --review-in-pr belong to `goatbuilder federate deploy <partner>`: phase 10 is admitted by the command only from an approved plan").into())
-            } else if ((partner_key.is_some() || partner_ca_fingerprint.is_some() || place_pointer_package.is_some() || accept_partner_package.is_some()) && !(*from <= 5 && 5 <= *to)) || (agreement_digest.is_some() && !(*from <= 6 && 6 <= *to)) {
+            } else if ((partner_key.is_some() || !partner_ca_fingerprint.is_empty() || place_pointer_package.is_some() || accept_partner_package.is_some()) && !(*from <= 5 && 5 <= *to)) || (agreement_digest.is_some() && !(*from <= 6 && 6 <= *to)) {
                 Err(goat_errors::coded("GB-189", "--partner-key, --partner-ca-fingerprint, --place-pointer-package and --accept-partner-package are for phase 5 and --agreement-digest for phase 6; this run's --from/--to leave that phase out").into())
             } else if (plan.is_some() || approve_plan.is_some()) && with != "deploy" {
                 Err(goat_errors::coded("GB-189", "--plan and --approve-plan belong to `goatbuilder federate deploy <partner>`").into())

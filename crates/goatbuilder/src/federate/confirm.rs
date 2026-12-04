@@ -16,7 +16,7 @@
 //! given is recorded in the journal with how it was given.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 
@@ -110,6 +110,80 @@ pub fn pem_fingerprints(pem: &[u8]) -> Vec<String> {
     out
 }
 
+/// What every refusal of a CA file's form says.
+pub const STANDARD_FORM: &str = "a CA file holds only CERTIFICATE blocks in the standard form";
+
+/// The DER of every certificate in a CA file read for trust. The file holds
+/// only CERTIFICATE blocks in the standard form, with blank lines between them
+/// (CRLF line ends are accepted); anything else in it is refused, and so is a
+/// block that does not decode or is not closed: a file read for trust is the
+/// set its blocks are, or it is not used.
+pub fn pem_ders_strict(pem: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let text = String::from_utf8_lossy(pem);
+    let mut out = Vec::new();
+    let mut body: Option<String> = None;
+    for (n, raw) in text.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        match body.as_mut() {
+            None if line.trim().is_empty() => {}
+            None if line == BEGIN => body = Some(String::new()),
+            None if line == END => {
+                return Err(format!("line {} closes a certificate block never opened; {STANDARD_FORM}", n + 1))
+            }
+            None => return Err(format!("line {} is not part of a CERTIFICATE block; {STANDARD_FORM}", n + 1)),
+            Some(_) if line == BEGIN => {
+                return Err(format!("a certificate block opened before line {} is not closed; {STANDARD_FORM}", n + 1))
+            }
+            Some(b) if line == END => {
+                let der = base64::engine::general_purpose::STANDARD
+                    .decode(b.as_bytes())
+                    .map_err(|_| format!("the certificate block ending at line {} does not decode; {STANDARD_FORM}", n + 1))?;
+                if der.is_empty() {
+                    return Err(format!("the certificate block ending at line {} is empty; {STANDARD_FORM}", n + 1));
+                }
+                out.push(der);
+                body = None;
+            }
+            Some(b) if !line.is_empty() && line.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')) => {
+                b.push_str(line)
+            }
+            Some(_) => {
+                return Err(format!("line {} inside a certificate block is not base64, so the block does not decode; {STANDARD_FORM}", n + 1))
+            }
+        }
+    }
+    if body.is_some() {
+        return Err(format!("the last certificate block is not closed; {STANDARD_FORM}"));
+    }
+    Ok(out)
+}
+
+/// `sha256:<hex>` over DER for every certificate in a CA file read for trust
+/// (`pem_ders_strict`).
+pub fn pem_fingerprints_strict(pem: &[u8]) -> Result<Vec<String>, String> {
+    Ok(pem_ders_strict(pem)?.iter().map(|d| sha256(d)).collect())
+}
+
+/// The certificates a CA file holds, as `pem_ders_strict` read them, written
+/// again in standard form (64-column base64, LF line ends), in the file's order:
+/// the edge's CA files are written from the certificates the check read, in
+/// standard form.
+pub fn pem_reencoded(pem: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = String::new();
+    for der in pem_ders_strict(pem)? {
+        let b = base64::engine::general_purpose::STANDARD.encode(der);
+        out.push_str("-----BEGIN CERTIFICATE-----\n");
+        for chunk in b.as_bytes().chunks(64) {
+            out.push_str(std::str::from_utf8(chunk).unwrap_or_default());
+            out.push('\n');
+        }
+        out.push_str("-----END CERTIFICATE-----\n");
+    }
+    Ok(out.into_bytes())
+}
+
 /// Our verifying key, base64, from the Ed25519 seed that signs our package
 /// (FED_SIGNING_KEY: 64 hex characters or 32 bytes base64, as the directory
 /// step reads it).
@@ -179,7 +253,10 @@ pub struct Values {
     /// `--confirm`: ask at a terminal for what no flag gives.
     pub ask: bool,
     pub partner_key: Option<String>,
-    pub partner_ca_fingerprint: Option<String>,
+    /// `--partner-ca-fingerprint`, once per CA fingerprint the partner's
+    /// package names: its current CA and, on package v2 during a planned
+    /// rotation, its announced next CA (ADR 1242). Order does not matter.
+    pub partner_ca_fingerprint: Vec<String>,
     pub agreement_digest: Option<String>,
     /// `--place-pointer-package <digest>`: place the package their single
     /// pointer named, the one with this digest (see `pointer`).
@@ -195,7 +272,7 @@ impl Values {
     pub fn active(&self) -> bool {
         self.ask
             || self.partner_key.is_some()
-            || self.partner_ca_fingerprint.is_some()
+            || !self.partner_ca_fingerprint.is_empty()
             || self.agreement_digest.is_some()
             || self.pointer_package.is_some()
             || self.partner_package.is_some()
@@ -222,6 +299,102 @@ fn signed_by(package: &[u8], key: &str) -> Result<bool, String> {
     let vk = ed25519_dalek::VerifyingKey::from_bytes(&raw).map_err(|e| e.to_string())?;
     let sig = ed25519_dalek::Signature::from_bytes(&pkg.signature_bytes);
     Ok(ed25519_dalek::Verifier::verify(&vk, pkg.signing_input().as_bytes(), &sig).is_ok())
+}
+
+/// The CA rotation record a partner-side replacement is recorded in: its
+/// place (FED_CA_ROTATION_RECORD, outside the working folder) and the record
+/// there, if any. A message without its code when it cannot be used.
+fn replacement_record(paths: &Paths) -> std::result::Result<Option<(PathBuf, super::ca_rotation::Record)>, String> {
+    let strip = |e: anyhow::Error| format!("{e:#}").trim_start_matches("GB-319: ").to_string();
+    let Some(p) = paths.ca_rotation.as_ref() else {
+        return Err("no place is set for the peering's CA rotation record (FED_CA_ROTATION_RECORD), where a replaced CA set is recorded".into());
+    };
+    let p = super::ca_rotation::record_path(Path::new(""), "", "", Some(p), &paths.work).map_err(strip)?;
+    match super::ca_rotation::read(&p).map_err(strip)? {
+        Some(r) => Ok(Some((p, r))),
+        None => Ok(None),
+    }
+}
+
+/// The first CA of `set` the peering's CA rotation record names as
+/// distrusted (a CA this peering distrusted is never trusted again), read by
+/// phase 5 on its normal path and its fast path (`keys_unchanged`) and by
+/// admission. No place for the record, or no record there: none. A message without its code when the record cannot be read.
+pub(super) fn distrusted_in(paths: &Paths, set: &[String]) -> std::result::Result<Option<String>, String> {
+    if paths.ca_rotation.is_none() {
+        return Ok(None);
+    }
+    Ok(replacement_record(paths)?.and_then(|(_, r)| set.iter().find(|f| r.is_partner_retired(f)).cloned()))
+}
+
+/// Replace their CA file with the set phase 5 checked (`set`, the held
+/// file's bytes as read for the check): the record first (a run killed after
+/// it names what it was doing), then a copy of the old file kept aside
+/// (0600), then the checked bytes written beside their CA file, synced, and
+/// renamed over it in one step, so their CA file is always one whole set.
+/// The held file is removed last. Returns where the old file is kept.
+fn replace_their_ca(paths: &Paths, from: &[String], to: &[String], set: &[u8], held: &Path, our_fp: &str) -> anyhow::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let Some(place) = paths.ca_rotation.as_deref() else {
+        return Err(goat_errors::coded(
+            "GB-319",
+            format!("no place is set for the peering's CA rotation record (FED_CA_ROTATION_RECORD); {} was left as it is", paths.their_ca.display()),
+        )
+        .into());
+    };
+    let p = super::ca_rotation::record_path(Path::new(""), "", "", Some(place), &paths.work)?;
+    // A peering with no rotation of ours under way gets a record that says so.
+    let mut r = super::ca_rotation::read(&p)?.unwrap_or_else(|| super::ca_rotation::Record::new("retired", our_fp));
+    let at = super::state::now();
+    let stamp: String = at.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let mut kept = paths.their_ca.with_file_name(format!("theirs-ca.pem.replaced-{stamp}"));
+    let mut n = 1;
+    while kept.exists() {
+        n += 1;
+        kept = paths.their_ca.with_file_name(format!("theirs-ca.pem.replaced-{stamp}-{n}"));
+    }
+    r.replaced_partner_set(from, to, &kept.display().to_string(), &at);
+    super::ca_rotation::write(&p, &r)?;
+    let moved = |what: &str, e: std::io::Error| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-319",
+            format!("the CA rotation record {} names this replacement, but {what} failed ({e}); {} is as it was", p.display(), paths.their_ca.display()),
+        ))
+    };
+    let set = &pem_reencoded(set).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded("GB-319", format!("the confirmed set cannot be read again ({e}); {} is as it was", paths.their_ca.display())))
+    })?;
+    let mode = std::fs::metadata(&paths.their_ca).map(|m| m.permissions().mode() & 0o777).map_err(|e| moved("reading their CA file", e))?;
+    std::fs::copy(&paths.their_ca, &kept).map_err(|e| moved("keeping a copy of the old file", e))?;
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).map_err(|e| moved("making the kept copy 0600", e))?;
+    let staged = paths.their_ca.with_file_name("theirs-ca.pem.placing");
+    if let Err(e) = std::fs::remove_file(&staged) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(moved("clearing the staging file", e));
+        }
+    }
+    // Each step's io error reaches `moved`, which codes it GB-319.
+    let write = || {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&staged).and_then(|mut f| {
+            f.set_permissions(std::fs::Permissions::from_mode(mode))
+                .and_then(|()| f.write_all(set))
+                .and_then(|()| f.sync_all())
+        })
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&staged);
+        return Err(moved("staging the checked set", e));
+    }
+    if let Err(e) = std::fs::rename(&staged, &paths.their_ca) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(moved("placing the checked set", e));
+    }
+    // The rename lasts only once the folder holding it is synced.
+    sync_dir(&paths.their_ca).map_err(|e| moved("syncing the folder of their CA file", e))?;
+    // The set is placed; a held file left behind is the same set and is not read again.
+    let _ = std::fs::remove_file(held);
+    Ok(kept)
 }
 
 /// Phase 5, after the directory step: bind the partner's key and CA
@@ -324,16 +497,101 @@ pub fn exchange(
     } else {
         (unconfirmed_ca.clone(), true)
     };
+    // Their CA set: the current CA, and on package v2 the next CA they announce
+    // (ADR 1242). Each is a certificate in their CA file and each is read aloud.
+    let their_next = next_ca(&theirs);
+    let their_set: Vec<String> = std::iter::once(their_fp.clone()).chain(their_next.clone()).collect();
+    // Their set changed (ADR 1242 decisions 4 and 5): the directory step
+    // held the set it fetched beside their CA file, because it never replaces
+    // the file. Phase 5 places it only when this run's values confirm the
+    // package's set, keeping the old file aside and recording the replacement
+    // in the CA rotation record; any other combination is GB-319.
+    let held_path = paths.their_ca.with_file_name("theirs-ca.pem.replacement");
+    let same_set = |pem: &[u8]| {
+        let Ok(mut got) = pem_fingerprints_strict(pem) else { return false };
+        let mut want = their_set.clone();
+        got.sort();
+        want.sort();
+        got == want
+    };
+    match distrusted_in(paths, &their_set) {
+        Ok(None) => {}
+        Ok(Some(f)) => {
+            return fail(
+                "GB-319",
+                format!("their package names {f}, a CA this peering distrusted; it is never trusted again, and nothing was confirmed"),
+                "ask the partner for a set without it, read it aloud, and run phase 5 again",
+            )
+        }
+        Err(e) => return fail("GB-319", format!("{e}; nothing was confirmed"), "make the CA rotation record readable (FED_CA_ROTATION_RECORD), then run phase 5 again"),
+    }
+    let mut replacing: Option<(Vec<String>, Vec<u8>)> = None;
     match std::fs::read(&ca_file) {
-        Ok(pem) if pem_fingerprints(&pem).contains(&their_fp) => {}
-        Ok(_) => return fail(
-            "GB-191",
-            format!(
-                "no certificate in {} has their package's CA fingerprint {their_fp}",
-                ca_file.display()
-            ),
-            "do not use it; ask the partner which CA is current and place that certificate there",
-        ),
+        Ok(pem) if !ca_unconfirmed && !same_set(&pem) && held_path.exists() => {
+            let held = std::fs::read(&held_path).unwrap_or_default();
+            if !same_set(&held) {
+                return fail(
+                    "GB-319",
+                    format!("{} holds {}, not the CA set their package names ({}); nothing was moved", held_path.display(), pem_fingerprints(&held).join(", "), their_set.join(", ")),
+                    "run phase 5 again with the values read aloud; the directory step holds the set their package names",
+                );
+            }
+            // The directory step held the package's set because this run's
+            // flags named it; at a terminal it was given the set last
+            // confirmed, so a typed yes alone does not place a changed set.
+            if s.values.partner_ca_fingerprint.is_empty() {
+                return fail(
+                    "GB-319",
+                    format!("their package names another CA set ({}) than {} holds ({}); it is placed only with this run's --partner-ca-fingerprint for each CA, and nothing was moved", their_set.join(", "), paths.their_ca.display(), pem_fingerprints(&pem).join(", ")),
+                    "read their CA fingerprints aloud with them, then: goatbuilder federate <partner> --from 5 --partner-key <key> with --partner-ca-fingerprint <fp> once for each CA their package names",
+                );
+            }
+            let record = match replacement_record(paths) {
+                Ok(r) => r,
+                Err(e) => return fail("GB-319", format!("{e}; {} was left as it is, and nothing was moved", paths.their_ca.display()), "set FED_CA_ROTATION_RECORD outside the working folder (goatbuilder federate derives it beside the CA state), then run phase 5 again"),
+            };
+            if let Some(f) = record.as_ref().and_then(|(_, r)| their_set.iter().find(|f| r.is_partner_retired(f))) {
+                return fail(
+                    "GB-319",
+                    format!("their package names {f}, a CA this peering distrusted; it is never trusted again, and nothing was moved"),
+                    "ask the partner for a set without it, read it aloud, and run phase 5 again",
+                );
+            }
+            replacing = Some((pem_fingerprints(&pem), held));
+        }
+        Ok(pem) if same_set(&pem) => {}
+        Ok(pem) => {
+            let got = match pem_fingerprints_strict(&pem) {
+                Ok(g) => g,
+                Err(e) => return fail(
+                    "GB-191",
+                    format!("{} is not a file of certificates: {e}", ca_file.display()),
+                    "do not use it; ask the partner which CAs their package names and place each certificate there",
+                ),
+            };
+            let missing: Vec<String> = their_set
+                .iter()
+                .filter(|f| !got.contains(f))
+                .map(|f| if Some(f) == their_next.as_ref() { format!("{f} (the next CA it announces)") } else { f.clone() })
+                .collect();
+            let why = if !missing.is_empty() {
+                format!("no certificate in {} has their package's CA fingerprint {}", ca_file.display(), missing.join(" or "))
+            } else {
+                // A certificate the package does not name, or one held twice.
+                let mut extra: Vec<String> = Vec::new();
+                for (i, f) in got.iter().enumerate() {
+                    if (!their_set.contains(f) || got[..i].contains(f)) && !extra.contains(f) {
+                        extra.push(f.clone());
+                    }
+                }
+                format!("{} holds {}, beyond the CA set their package names ({})", ca_file.display(), extra.join(", "), their_set.join(", "))
+            };
+            return fail(
+                "GB-191",
+                why,
+                "do not use it; ask the partner which CAs their package names and place exactly those certificates there",
+            );
+        }
         Err(_) => {
             return stop(
                 format!(
@@ -348,40 +606,62 @@ pub fn exchange(
     let mut rows = Vec::new();
     if interactive {
         s.asker().say(&format!(
-            "\nPhase 5: read the keys aloud\n  On one call with {them}, read yours and listen to theirs. Each side reads\n  the other's back. A key that arrives inside their package proves nothing.\n\n  Yours ({us}):\n    verifying key:   {}\n    CA fingerprint:  {}\n  Theirs ({them}), from their package and the CA certificate that arrived:\n    CA fingerprint:  {}\n",
+            "\nPhase 5: read the keys aloud\n  On one call with {them}, read yours and listen to theirs. Each side reads\n  the other's back. A key that arrives inside their package proves nothing.\n\n  Yours ({us}):\n    verifying key:   {}\n    CA fingerprint:  {}\n{}  Theirs ({them}), from their package and the CA certificate that arrived:\n    CA fingerprint:  {}\n{}",
             groups(&our_key),
             groups(&our_fp),
-            groups(&their_fp)
+            next_ca(&ours).map(|n| format!("    next CA:         {}\n", groups(&n))).unwrap_or_default(),
+            groups(&their_fp),
+            their_next.as_ref().map(|n| format!("    next CA:         {}\n", groups(n))).unwrap_or_default()
         ));
     } else {
         rows.push(ok(
             "read-aloud",
             format!(
-                "read these to {them}: our verifying key {our_key}, our CA fingerprint {our_fp}"
+                "read these to {them}: our verifying key {our_key}, our CA fingerprint {our_fp}{}",
+                next_ca(&ours).map(|n| format!(", our next CA {n}")).unwrap_or_default()
             ),
         ));
     }
 
     // Their CA fingerprint: a flag's value must be theirs; at a terminal the
     // person says it is the one they heard.
-    let fp_how = match s.values.partner_ca_fingerprint.clone() {
-        Some(v) if prompt::same_value(&v, &their_fp) => "flag",
-        Some(v) => {
-            return fail(
-                "GB-191",
-                format!("--partner-ca-fingerprint {v} is not their package's CA fingerprint {their_fp}"),
-                "check the value read aloud with the partner; do not carry on with a fingerprint that differs",
-            )
+    let given = &s.values.partner_ca_fingerprint;
+    let fp_how = match given.is_empty() {
+        false => {
+            let mismatch = if replacing.is_some() { "GB-319" } else { "GB-191" };
+            if let Some(v) = given.iter().find(|v| !their_set.iter().any(|f| prompt::same_value(v, f))) {
+                return fail(
+                    mismatch,
+                    format!("--partner-ca-fingerprint {v} is not one of their package's CA fingerprints ({})", their_set.join(", ")),
+                    "check the value read aloud with the partner; do not carry on with a fingerprint that differs",
+                );
+            }
+            if let Some(f) = their_set.iter().find(|f| !given.iter().any(|v| prompt::same_value(v, f))) {
+                return fail(
+                    mismatch,
+                    format!("their package also names {f} as its next CA, and no --partner-ca-fingerprint gave it; each CA fingerprint is read aloud and given once"),
+                    "read their next CA's fingerprint aloud with the partner, then pass --partner-ca-fingerprint once for each",
+                );
+            }
+            "flag"
         }
-        None if interactive => {
-            let a = s.asker().ask(&format!("Did {them} read this CA fingerprint aloud? Type yes, or press Enter to stop:"));
+        true if interactive => {
+            let what = if their_next.is_some() { "both CA fingerprints" } else { "this CA fingerprint" };
+            let a = s.asker().ask(&format!("Did {them} read {what} aloud? Type yes, or press Enter to stop:"));
             if !prompt::is_yes(&a) {
                 return stop("their CA fingerprint was not confirmed; nothing was written", "run the same command again when you are ready");
             }
             "terminal"
         }
-        None => "",
+        true => "",
     };
+    if replacing.is_some() && fp_how.is_empty() {
+        return fail(
+            "GB-319",
+            format!("their package names the CA set {}, and {} holds another; it is replaced only when this run's values confirm the package's set, and none were given, so nothing was moved", their_set.join(", "), paths.their_ca.display()),
+            "read their CA fingerprints aloud with them, then run phase 5 with --partner-ca-fingerprint once for each CA their package names",
+        );
+    }
 
     // Their verifying key: given by flag, or typed as it is read aloud. It is
     // never offered from anything that arrived over the wire.
@@ -431,6 +711,15 @@ pub fn exchange(
         }
         Err(e) => return fail("GB-191", format!("their half ({}) is not a package whose signature can be checked: {e}", paths.counterparty.display()), "ask the partner to publish their package again"),
     }
+    if let Some((from, set)) = &replacing {
+        match replace_their_ca(paths, from, &their_set, set, &held_path, &our_fp) {
+            Ok(kept) => rows.push(ok(
+                "theirs-ca.pem",
+                format!("their CA set {} replaced {} as confirmed this run; the old file is kept at {}, and the replacement is recorded", their_set.join(", "), from.join(", "), kept.display()),
+            )),
+            Err(e) => return fail("GB-319", format!("{e}"), "run phase 5 again; the CA rotation record names what was done"),
+        }
+    }
     if let Err(e) = write_keyring(&paths.keyring, &[(&us, &our_key), (&them, &their_key)]) {
         return fail(
             "GB-184",
@@ -442,9 +731,7 @@ pub fn exchange(
     // bundle it held as `.unconfirmed`.
     if ca_unconfirmed || paths.work.join("theirs.spiffe-bundle.unconfirmed").exists() {
         let _ = rerun_directory();
-        let ok_now = std::fs::read(&paths.their_ca)
-            .map(|pem| pem_fingerprints(&pem).contains(&their_fp))
-            .unwrap_or(false);
+        let ok_now = std::fs::read(&paths.their_ca).map(|pem| same_set(&pem)).unwrap_or(false);
         if !ok_now {
             return fail(
                 "GB-191",
@@ -488,6 +775,8 @@ pub fn exchange(
         ])
         .into_iter()
         .chain(issued(&theirs_bytes).map(|d| ("partner_package_issued".to_string(), d)))
+        .chain(their_next.clone().map(|n| ("partner_ca_fingerprint_next".to_string(), n)))
+        .chain(next_ca(&ours).map(|n| ("our_ca_fingerprint_next".to_string(), n)))
         .collect(),
     );
     rows.push(ok("confirm", format!("keys confirmed ({how}): {them}'s verifying key verifies their half, and their CA fingerprint is the one read aloud; both keys written to {}", paths.keyring.display())));
@@ -943,9 +1232,51 @@ pub fn migrate(paths: &Paths, st: &mut State, run: &str) -> Option<Step> {
     })
 }
 
+/// The partner's CA set phase 5 confirmed, for the directory step to place
+/// (ADR 1242): the values given in this run, else the set the last keys
+/// confirmation recorded; empty before any. Each as `sha256:<hex>`, lower
+/// case, the way a package names it; a value that is not one is left out
+/// (phase 5 refuses it itself).
+pub fn confirmed_ca_set(values: &Values, st: Option<&State>) -> Vec<String> {
+    let norm = |v: &String| -> Option<String> {
+        let s: String = v.chars().filter(|c| !c.is_whitespace()).collect();
+        let hex = s.strip_prefix("sha256:").unwrap_or(&s).to_ascii_lowercase();
+        (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("sha256:{hex}"))
+    };
+    if !values.partner_ca_fingerprint.is_empty() {
+        return values.partner_ca_fingerprint.iter().filter_map(norm).collect();
+    }
+    let Some(keys) = st.and_then(|st| st.confirmations.iter().rev().find(|c| c.kind == "keys" && c.phase == 5)) else {
+        return Vec::new();
+    };
+    ["partner_ca_fingerprint", "partner_ca_fingerprint_next"]
+        .iter()
+        .filter_map(|k| keys.values.get(*k).and_then(norm))
+        .collect()
+}
+
 /// Whether the last keys confirmation holds for the partner's package `bytes`:
 /// the key the keyring binds and the package's CA fingerprint are the ones it
 /// names. `None` when no keys confirmation is journaled (keys bound by hand).
+/// The CA a package announces as its next, read only from a v2 package
+/// (`identity.ca_fingerprint_next`; ADR 1242). A v1 package's grammar has no
+/// such member, so a v1 package carrying one names no next CA.
+fn next_ca(pkg: &serde_json::Value) -> Option<String> {
+    (field(pkg, &["spec"]).as_deref() == Some("federation-package/v2"))
+        .then(|| field(pkg, &["identity", "ca_fingerprint_next"]))
+        .flatten()
+}
+
+/// Whether a recorded next-CA fingerprint and a package's agree: both absent,
+/// or the same value.
+fn same_next(recorded: Option<&String>, package: Option<&String>) -> bool {
+    match (recorded.filter(|v| !v.is_empty()), package) {
+        (None, None) => true,
+        (Some(a), Some(b)) => prompt::same_value(a, b),
+        _ => false,
+    }
+}
+
 fn partner_keys_hold(paths: &Paths, st: &State, bytes: &[u8]) -> Option<bool> {
     let keys = st.confirmations.iter().rev().find(|c| c.kind == "keys" && c.phase == 5)?;
     // With a keys confirmation journaled, a package that cannot be read for its
@@ -960,7 +1291,8 @@ fn partner_keys_hold(paths: &Paths, st: &State, bytes: &[u8]) -> Option<bool> {
     let got = |k: &str| keys.values.get(k).filter(|v| !v.is_empty());
     // The key exactly (base64); the fingerprint as hex (same_value).
     let key_same = matches!((got("partner_key"), keyring_key(&paths.keyring, &them)), (Some(a), Some(b)) if a.trim() == b.trim());
-    let fp_same = matches!((got("partner_ca_fingerprint"), field(&theirs, &["identity", "ca_fingerprint"])), (Some(a), Some(b)) if prompt::same_value(a, &b));
+    let fp_same = matches!((got("partner_ca_fingerprint"), field(&theirs, &["identity", "ca_fingerprint"])), (Some(a), Some(b)) if prompt::same_value(a, &b))
+        && same_next(keys.values.get("partner_ca_fingerprint_next"), next_ca(&theirs).as_ref());
     Some(key_same && fp_same)
 }
 
@@ -1045,6 +1377,12 @@ pub fn agreement_unchanged(paths: &Paths, st: &State) -> bool {
 /// the CA fingerprint the placed package carries, and our own verifying key
 /// and CA fingerprint as they are now. Then confirmation 1 is not asked
 /// again: the digest compared on the call was the new question.
+/// The CA fingerprints a partner's package names: its current CA and, on v2,
+/// the next CA it announces.
+fn fps_named(pkg: &serde_json::Value) -> Vec<String> {
+    field(pkg, &["identity", "ca_fingerprint"]).into_iter().chain(next_ca(pkg)).collect()
+}
+
 pub fn keys_unchanged(paths: &Paths, st: &State) -> bool {
     let Some(keys) = st
         .confirmations
@@ -1074,17 +1412,27 @@ pub fn keys_unchanged(paths: &Paths, st: &State) -> bool {
         ("our_ca_fingerprint", field(&ours, &["identity", "ca_fingerprint"])),
     ];
     let keys_same = exact.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if a.trim() == b.trim()));
-    let fps_same = hex.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if prompt::same_value(a, b)));
-    // And their CA certificate on disk carries exactly the fingerprint confirmed,
-    // as the normal path checks it: one certificate, that one.
+    let fps_same = hex.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if prompt::same_value(a, b)))
+        && same_next(keys.values.get("partner_ca_fingerprint_next"), next_ca(&theirs).as_ref())
+        && same_next(keys.values.get("our_ca_fingerprint_next"), next_ca(&ours).as_ref());
+    // And their CA certificate file carries exactly the set confirmed, as the
+    // normal path checks it: one certificate per fingerprint, those ones.
     let ca_same = match (got("partner_ca_fingerprint"), std::fs::read(&paths.their_ca)) {
         (Some(fp), Ok(pem)) => {
-            let fps = pem_fingerprints(&pem);
-            fps.len() == 1 && prompt::same_value(&fps[0], fp)
+            let Ok(fps) = pem_fingerprints_strict(&pem) else {
+                return false;
+            };
+            let mut want: Vec<&String> = vec![fp];
+            want.extend(got("partner_ca_fingerprint_next"));
+            fps.len() == want.len() && want.iter().all(|w| fps.iter().any(|f| prompt::same_value(f, w)))
         }
         _ => false,
     };
-    keys_same && fps_same && ca_same
+    // A CA the record names as distrusted ends the fast path; the normal path
+    // then refuses it by name. A record that cannot be read ends it too.
+    let set: Vec<String> = fps_named(&theirs);
+    let trusted = matches!(distrusted_in(paths, &set), Ok(None));
+    keys_same && fps_same && ca_same && trusted
 }
 
 /// Phase 5, before the keys: a new package from the partner under the key
@@ -1109,6 +1457,24 @@ fn declared_partner(st: &State) -> String {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| st.peering.clone())
+}
+
+/// A package of the partner's waiting at `theirs.incoming.json`, not the one
+/// held and not the one confirmed: a run that carries on from the confirmed
+/// package without asking about it says so, as a warning, since nothing is
+/// placed and the confirmed set still stands. `None` when nothing waits.
+pub fn incoming_waiting(paths: &Paths, st: &State) -> Option<String> {
+    let body = std::fs::read(paths.work.join(INCOMING)).ok()?;
+    let digest = sha256(&body);
+    if std::fs::read(&paths.counterparty).ok().is_some_and(|b| b == body)
+        || confirmed_package(st).is_some_and(|(d, _)| d == digest)
+    {
+        return None;
+    }
+    Some(format!(
+        "a package from {} is waiting and not confirmed ({digest}); run phase 5 with --accept-partner-package {digest} to confirm it",
+        declared_partner(st)
+    ))
 }
 
 pub fn incoming(paths: &Paths, s: &mut Surface, st: &mut State, run: &str) -> Option<Step> {
@@ -1628,7 +1994,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -1652,7 +2018,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some("sha256:00".into()),
+                partner_ca_fingerprint: vec!["sha256:00".into()],
                 ..Default::default()
             },
             &[],
@@ -1682,7 +2048,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some("not-a-key".into()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -1702,7 +2068,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some(wrong),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -1726,7 +2092,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -1878,7 +2244,7 @@ mod tests {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -2636,6 +3002,370 @@ mod tests {
         )
     }
 
+    // ---- ADR 1242 P4: a partner on package v2 that announces a next CA is
+    // ---- confirmed with both fingerprints, each read aloud.
+
+    /// `party`'s package as v2, announcing `next` as its next CA, signed by
+    /// `party`'s test seed.
+    fn package_v2_next(party: &str, fp: &str, next: &str) -> Vec<u8> {
+        use goat_federation::json::{canonical, parse_document, JVal};
+        let b = package(party, fp, None, party);
+        let JVal::Obj(mut top) = parse_document(&b).unwrap().without_member("signature") else { panic!() };
+        for (k, v) in top.iter_mut() {
+            if k == "spec" {
+                *v = JVal::Str("federation-package/v2".into());
+            }
+            if k == "identity" {
+                if let JVal::Obj(id) = v {
+                    id.push(("ca_fingerprint_next".into(), JVal::Str(next.into())));
+                }
+            }
+        }
+        let hex = seed_hex(party);
+        let seed: [u8; 32] = (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>().try_into().unwrap();
+        let sk = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let sig = ed25519_dalek::Signer::sign(&sk, canonical(&JVal::Obj(top.clone())).as_bytes());
+        top.push(("signature".into(), JVal::Str(base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()))));
+        canonical(&JVal::Obj(top)).into_bytes()
+    }
+
+    fn pems_of(ders: &[&[u8]]) -> String {
+        ders.iter().map(|d| format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64::engine::general_purpose::STANDARD.encode(d))).collect()
+    }
+
+    /// The world with xab on v2 announcing a next CA; their CA file holds
+    /// `ders`. Returns the world and the next CA's fingerprint.
+    fn world_v2_next(ders: &[&[u8]]) -> (World, String) {
+        let w = world();
+        let next = sha256(b"fake-next-ca-der");
+        std::fs::write(&w.paths.counterparty, package_v2_next("xab", &w.their_fp, &next)).unwrap();
+        std::fs::write(&w.paths.their_ca, pems_of(ders)).unwrap();
+        (w, next)
+    }
+
+    fn with_fps(w: &World, fps: &[&str]) -> Surface {
+        surface(
+            Values {
+                partner_key: Some(w.their_key.clone()),
+                partner_ca_fingerprint: fps.iter().map(|f| f.to_string()).collect(),
+                ..Default::default()
+            },
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_partner_announcing_a_next_ca_is_confirmed_with_both_fingerprints_in_any_order() {
+        for reversed in [false, true] {
+            let (w, next) = world_v2_next(&[b"fake-ca-der", b"fake-next-ca-der"]);
+            let mut st = State::new("xab");
+            let fps: Vec<&str> = if reversed { vec![&next, &w.their_fp] } else { vec![&w.their_fp, &next] };
+            let step = exchange(&w.paths, &mut with_fps(&w, &fps), &mut st, "r1", &|| true);
+            assert_eq!(code(&step), "continue", "{:?}", step.rows);
+            let c = st.confirmations.iter().rev().find(|c| c.kind == "keys").unwrap();
+            assert_eq!(c.values.get("partner_ca_fingerprint_next").map(String::as_str), Some(next.as_str()));
+            assert!(keys_unchanged(&w.paths, &st), "the set confirmed holds while nothing changes");
+        }
+    }
+
+    #[test]
+    fn a_partner_announcing_a_next_ca_is_refused_with_one_fingerprint() {
+        let (w, next) = world_v2_next(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true);
+        assert_eq!(code(&step), "GB-191");
+        let text: String = step.rows.iter().map(|r| r.detail.clone()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(&next), "names the next CA it was not given: {text}");
+        assert!(st.confirmations.is_empty());
+    }
+
+    #[test]
+    fn a_next_ca_whose_certificate_has_not_arrived_is_refused() {
+        let (w, next) = world_v2_next(&[b"fake-ca-der"]);
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_eq!(code(&step), "GB-191");
+        let text: String = step.rows.iter().map(|r| r.detail.clone()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(&next) && text.contains("no certificate"), "{text}");
+    }
+
+    // --- a partner's changed CA set, placed by phase 5 (ADR 1242 decisions 4 and 5) ---
+
+    /// The world with their CA file holding `on_disk` and the directory's
+    /// held set `held` beside it; the package names `pkg_next` as their next
+    /// CA (None: their package is v1 naming `pkg_current` alone). The CA
+    /// rotation record goes in a folder outside the working folder.
+    fn world_replacing(on_disk: &[&[u8]], held: &[&[u8]], pkg_current: &[u8], pkg_next: Option<&[u8]>) -> (World, tempfile::TempDir) {
+        let mut w = world();
+        let cur = sha256(pkg_current);
+        let pkg = match pkg_next {
+            Some(n) => package_v2_next("xab", &cur, &sha256(n)),
+            None => resigned("xab", &cur),
+        };
+        std::fs::write(&w.paths.counterparty, pkg).unwrap();
+        w.their_fp = cur;
+        std::fs::write(&w.paths.their_ca, pems_of(on_disk)).unwrap();
+        std::fs::write(w.paths.their_ca.with_file_name("theirs-ca.pem.replacement"), pems_of(held)).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        w.paths.ca_rotation = Some(state.path().join("xaa-ca/xab-ca-rotation.json"));
+        (w, state)
+    }
+
+    fn kept_aside(w: &World) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&w.paths.work)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|f| f.to_string_lossy().starts_with("theirs-ca.pem.replaced-")))
+            .collect()
+    }
+
+    #[test]
+    fn a_grown_partner_set_confirmed_this_run_replaces_their_ca_file_kept_aside_and_recorded() {
+        use std::os::unix::fs::PermissionsExt;
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let next = sha256(b"fake-next-ca-der");
+        let old = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_eq!(code(&step), "continue", "{:?}", step.rows);
+        assert_eq!(std::fs::read_to_string(&w.paths.their_ca).unwrap(), pems_of(&[b"fake-ca-der", b"fake-next-ca-der"]));
+        assert!(!w.paths.their_ca.with_file_name("theirs-ca.pem.replacement").exists(), "the held set is placed, not copied");
+        let aside = kept_aside(&w);
+        assert_eq!(aside.len(), 1, "the old file is kept aside once");
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), old);
+        assert_eq!(std::fs::metadata(&aside[0]).unwrap().permissions().mode() & 0o777, 0o600);
+        let r = super::super::ca_rotation::read(w.paths.ca_rotation.as_ref().unwrap()).unwrap().expect("a record");
+        let e = r.partner_replaced.last().expect("the replacement is recorded");
+        assert_eq!(e.from, vec![w.their_fp.clone()]);
+        assert_eq!(e.to, vec![w.their_fp.clone(), next.clone()]);
+        assert_eq!(e.kept_at, aside[0].display().to_string());
+        assert!(st.confirmations.iter().any(|c| c.kind == "keys"), "phase 5 confirms as usual");
+    }
+
+    /// A changed set is placed only with this run's --partner-ca-fingerprint
+    /// for each CA: at a terminal the directory step was given the set last
+    /// confirmed, so a typed yes alone places nothing, and the refusal names
+    /// the flags.
+    #[test]
+    fn a_changed_partner_set_is_not_placed_by_a_yes_at_a_terminal_alone() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut s = surface(
+            Values {
+                ask: true,
+                partner_key: Some(w.their_key.clone()),
+                ..Default::default()
+            },
+            &["yes"],
+        );
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut s, &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+        let text: String = step.rows.iter().map(|r| format!("{} {}", r.detail, r.fix.clone().unwrap_or_default())).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("--partner-ca-fingerprint"), "names the flags: {text}");
+    }
+
+    #[test]
+    fn a_shrunk_partner_set_confirmed_this_run_replaces_their_ca_file() {
+        // They retired their old CA: the package names the next CA alone.
+        let (w, _state) = world_replacing(&[b"fake-ca-der", b"fake-next-ca-der"], &[b"fake-next-ca-der"], b"fake-next-ca-der", None);
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true);
+        assert_eq!(code(&step), "continue", "{:?}", step.rows);
+        assert_eq!(std::fs::read_to_string(&w.paths.their_ca).unwrap(), pems_of(&[b"fake-next-ca-der"]));
+        assert_eq!(kept_aside(&w).len(), 1);
+    }
+
+    /// The bytes placed are the ones phase 5 checked: a held file written
+    /// again after the check is not what lands in their CA file.
+    #[test]
+    fn the_set_placed_is_the_set_checked_not_the_held_file_as_it_is_later() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let held = w.paths.their_ca.with_file_name("theirs-ca.pem.replacement");
+        let checked = pems_of(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        std::fs::write(&held, pems_of(&[b"fake-ca-der", b"another-ca-der"])).unwrap();
+        let from = vec![w.their_fp.clone()];
+        let to = vec![w.their_fp.clone(), sha256(b"fake-next-ca-der")];
+        replace_their_ca(&w.paths, &from, &to, checked.as_bytes(), &held, &sha256(b"our-ca-der")).unwrap();
+        assert_eq!(std::fs::read_to_string(&w.paths.their_ca).unwrap(), checked);
+        assert!(!held.exists(), "the held file is removed once the set is placed");
+    }
+
+    /// Their CA file is written from the certificates the check read, in
+    /// standard form.
+    #[test]
+    fn their_ca_file_is_written_from_the_certificates_the_check_read() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let held = w.paths.their_ca.with_file_name("theirs-ca.pem.replacement");
+        let standard = pems_of(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        let given = format!("\r\n{}", standard.replace('\n', "\r\n"));
+        std::fs::write(&held, &given).unwrap();
+        let from = vec![w.their_fp.clone()];
+        let to = vec![w.their_fp.clone(), sha256(b"fake-next-ca-der")];
+        replace_their_ca(&w.paths, &from, &to, given.as_bytes(), &held, &sha256(b"our-ca-der")).unwrap();
+        assert_eq!(std::fs::read_to_string(&w.paths.their_ca).unwrap(), standard);
+    }
+
+    /// Their CA file is replaced in one rename: a replacement that fails
+    /// leaves the old file where it was, whole.
+    #[test]
+    fn a_replacement_that_fails_leaves_their_ca_file_in_place() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let held = w.paths.their_ca.with_file_name("theirs-ca.pem.replacement");
+        // Nothing can be written where the new file is staged.
+        let staged = w.paths.their_ca.with_file_name("theirs-ca.pem.placing");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(staged.join("x"), b"x").unwrap();
+        std::fs::remove_file(&held).unwrap();
+        let checked = pems_of(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        let from = vec![w.their_fp.clone()];
+        let to = vec![w.their_fp.clone(), sha256(b"fake-next-ca-der")];
+        let e = replace_their_ca(&w.paths, &from, &to, checked.as_bytes(), &held, &sha256(b"our-ca-der")).unwrap_err();
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-319"), "{e:#}");
+        assert_eq!(std::fs::read(&w.paths.their_ca).unwrap(), before, "their CA file is where it was, whole");
+    }
+
+    /// With no place for the CA rotation record, nothing is written anywhere,
+    /// least of all relative to the current directory.
+    #[test]
+    fn a_replacement_with_no_place_for_the_record_writes_nothing() {
+        let (mut w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        w.paths.ca_rotation = None;
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let held = w.paths.their_ca.with_file_name("theirs-ca.pem.replacement");
+        let checked = pems_of(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        let from = vec![w.their_fp.clone()];
+        let to = vec![w.their_fp.clone(), sha256(b"fake-next-ca-der")];
+        let e = replace_their_ca(&w.paths, &from, &to, checked.as_bytes(), &held, &sha256(b"our-ca-der")).unwrap_err();
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-319"), "{e:#}");
+        assert_eq!(std::fs::read(&w.paths.their_ca).unwrap(), before);
+        assert!(kept_aside(&w).is_empty());
+        assert!(!std::path::Path::new("-ca").exists(), "nothing written relative to the current directory");
+    }
+
+    /// Any other combination is GB-319 and nothing moves.
+    fn assert_nothing_moved(w: &World, before: &[u8], step: &Step) {
+        assert_eq!(code(step), "GB-319", "{:?}", step.rows);
+        assert_eq!(std::fs::read(&w.paths.their_ca).unwrap(), before, "their CA file is unchanged");
+        assert!(w.paths.their_ca.with_file_name("theirs-ca.pem.replacement").exists(), "the held set stays held");
+        assert!(kept_aside(w).is_empty(), "nothing is kept aside");
+    }
+
+    #[test]
+    fn a_changed_partner_set_without_this_runs_values_moves_nothing() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+        assert!(st.confirmations.is_empty());
+    }
+
+    #[test]
+    fn a_changed_partner_set_with_values_that_differ_moves_nothing() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+    }
+
+    #[test]
+    fn a_changed_partner_set_naming_a_distrusted_ca_moves_nothing() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let next = sha256(b"fake-next-ca-der");
+        let mut r = super::super::ca_rotation::Record::new("retired", &sha256(b"our-ca-der"));
+        r.distrust_partner(&next, "2026-11-15T00:00:00Z");
+        super::super::ca_rotation::write(w.paths.ca_rotation.as_ref().unwrap(), &r).unwrap();
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+        let text: String = step.rows.iter().map(|r| r.detail.clone()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(&next), "names the distrusted CA: {text}");
+    }
+
+    #[test]
+    fn a_changed_partner_set_with_no_place_for_the_record_moves_nothing() {
+        let (mut w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        w.paths.ca_rotation = None;
+        let next = sha256(b"fake-next-ca-der");
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+    }
+
+    #[test]
+    fn a_held_set_other_than_the_packages_moves_nothing() {
+        let (w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"another-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        let next = sha256(b"fake-next-ca-der");
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+    }
+
+    #[test]
+    fn a_record_inside_the_working_folder_moves_nothing() {
+        let (mut w, _state) = world_replacing(&[b"fake-ca-der"], &[b"fake-ca-der", b"fake-next-ca-der"], b"fake-ca-der", Some(b"fake-next-ca-der"));
+        w.paths.ca_rotation = Some(w.paths.work.join("pki/xab-ca-rotation.json"));
+        let next = sha256(b"fake-next-ca-der");
+        let before = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true);
+        assert_nothing_moved(&w, &before, &step);
+    }
+
+    /// A v1 partner has one CA: a second fingerprint given is refused, and its
+    /// one fingerprint is confirmed.
+    #[test]
+    fn a_v1_partner_is_confirmed_with_its_one_fingerprint_only() {
+        let w = world();
+        let mut st = State::new("xab");
+        let other = sha256(b"fake-next-ca-der");
+        assert_eq!(code(&exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &other]), &mut st, "r1", &|| true)), "GB-191");
+        let mut st = State::new("xab");
+        assert_eq!(code(&exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true)), "continue");
+    }
+
+    /// The set confirmed is what compose checks: with the next CA's certificate
+    /// gone from their CA file, the keys no longer hold.
+    #[test]
+    fn keys_unchanged_holds_only_while_their_ca_file_carries_the_confirmed_set() {
+        let (w, next) = world_v2_next(&[b"fake-ca-der", b"fake-next-ca-der"]);
+        let mut st = State::new("xab");
+        assert_eq!(code(&exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp, &next]), &mut st, "r1", &|| true)), "continue");
+        std::fs::write(&w.paths.their_ca, pems_of(&[b"fake-ca-der"])).unwrap();
+        assert!(!keys_unchanged(&w.paths, &st));
+    }
+
+    /// The fast path that skips confirmation 1 vouches for what the normal
+    /// path checks: a block that is not a certificate, or a CA the record now
+    /// names as distrusted, ends it.
+    #[test]
+    fn keys_unchanged_fails_on_a_block_that_is_not_a_certificate_or_a_distrusted_ca() {
+        let mut w = world();
+        let state = tempfile::tempdir().unwrap();
+        let rec = state.path().join("xaa-ca/xab-ca-rotation.json");
+        w.paths.ca_rotation = Some(rec.clone());
+        let mut st = State::new("xab");
+        assert_eq!(code(&exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true)), "continue");
+        assert!(keys_unchanged(&w.paths, &st));
+        let good = std::fs::read(&w.paths.their_ca).unwrap();
+        let mut junk = good.clone();
+        junk.extend_from_slice(JUNK_BLOCK.as_bytes());
+        std::fs::write(&w.paths.their_ca, &junk).unwrap();
+        assert!(!keys_unchanged(&w.paths, &st), "a block that is not a certificate");
+        std::fs::write(&w.paths.their_ca, &good).unwrap();
+        let mut r = super::super::ca_rotation::Record::new("retired", &sha256(b"our-ca-der"));
+        r.distrust_partner(&w.their_fp, "2026-11-15T00:00:00Z");
+        super::super::ca_rotation::write(&rec, &r).unwrap();
+        assert!(!keys_unchanged(&w.paths, &st), "a CA the record distrusts");
+    }
+
     /// backout 1: the skip path vouches for what the normal path checks: their CA
     /// certificate on disk carries exactly the fingerprint confirmed.
     #[test]
@@ -2725,7 +3455,7 @@ xac=x"}"#[..]] {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -2738,7 +3468,7 @@ xac=x"}"#[..]] {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],
@@ -2747,6 +3477,61 @@ xac=x"}"#[..]] {
             code(&exchange(&w.paths, &mut s, &mut st, "r1", &|| true)),
             "GB-191"
         );
+    }
+
+    const JUNK_BLOCK: &str = "-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n";
+
+    /// Their CA file holds exactly the set their package names: a certificate
+    /// beyond it, or a certificate block that is not a certificate, is
+    /// refused, and nothing is confirmed.
+    #[test]
+    fn their_ca_file_holding_more_than_the_set_is_refused() {
+        for extra in [pems_of(&[b"fake-ca-der", b"extra-ca-der"]), format!("{}{JUNK_BLOCK}", pems_of(&[b"fake-ca-der"]))] {
+            let w = world();
+            std::fs::write(&w.paths.their_ca, &extra).unwrap();
+            let mut st = State::new("xab");
+            let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true);
+            assert_eq!(code(&step), "GB-191", "{extra}: {:?}", step.rows);
+            assert!(st.confirmations.is_empty(), "{extra}: confirmed");
+        }
+    }
+
+    /// After the directory step places their CA once their key is bound, the
+    /// file must hold exactly the set too.
+    #[test]
+    fn a_ca_placed_after_the_key_is_bound_must_hold_exactly_the_set() {
+        let w = world();
+        let unconfirmed = w.paths.their_ca.with_file_name("theirs-ca.pem.unconfirmed");
+        std::fs::rename(&w.paths.their_ca, &unconfirmed).unwrap();
+        let to = w.paths.their_ca.clone();
+        let place = move || std::fs::write(&to, pems_of(&[b"fake-ca-der", b"extra-ca-der"])).is_ok();
+        let mut st = State::new("xab");
+        let mut s = surface(
+            Values {
+                partner_key: Some(w.their_key.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
+                ..Default::default()
+            },
+            &[],
+        );
+        assert_eq!(code(&exchange(&w.paths, &mut s, &mut st, "r1", &place)), "GB-191");
+    }
+
+    /// A CA this peering distrusted is never trusted again: phase 5 refuses a
+    /// package naming it on every path, not only when it replaces a set.
+    #[test]
+    fn a_package_naming_a_distrusted_ca_is_refused_even_with_the_set_unchanged() {
+        let mut w = world();
+        let state = tempfile::tempdir().unwrap();
+        let rec = state.path().join("xaa-ca/xab-ca-rotation.json");
+        w.paths.ca_rotation = Some(rec.clone());
+        let mut r = super::super::ca_rotation::Record::new("retired", &sha256(b"our-ca-der"));
+        r.distrust_partner(&w.their_fp, "2026-11-15T00:00:00Z");
+        super::super::ca_rotation::write(&rec, &r).unwrap();
+        let mut st = State::new("xab");
+        let step = exchange(&w.paths, &mut with_fps(&w, &[&w.their_fp]), &mut st, "r1", &|| true);
+        assert_eq!(code(&step), "GB-319", "{:?}", step.rows);
+        assert!(st.confirmations.is_empty(), "nothing is confirmed");
     }
 
     #[test]
@@ -2761,7 +3546,7 @@ xac=x"}"#[..]] {
         let mut s = surface(
             Values {
                 partner_key: Some(w.their_key.clone()),
-                partner_ca_fingerprint: Some(w.their_fp.clone()),
+                partner_ca_fingerprint: vec![w.their_fp.clone()],
                 ..Default::default()
             },
             &[],

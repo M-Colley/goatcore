@@ -406,7 +406,8 @@ def main(argv=None):
         else:
             url = env.get("FED_DIRECTORY_URL", "")
             plain = re.compile(r"^[A-Za-z0-9._:/?=&%~+@-]*$")
-            values = [url, env.get("FED_COUNTERPARTY_ID", ""), env.get("FED_PACKAGE_URL", ""), env.get("FED_CA_CERT", "")]
+            values = [url, env.get("FED_COUNTERPARTY_ID", ""), env.get("FED_PACKAGE_URL", ""), env.get("FED_CA_CERT", ""),
+                      env.get("FED_NEXT_CA_CERT", "")]
             if not url:
                 missing.append(("FED_DIRECTORY_URL", f"goat_federation_directory_url in group_vars/{group}/ (https://"
                                 "<directory>) or environments[].peering_directory.url in goatbuilder.yaml, or "
@@ -417,8 +418,8 @@ def main(argv=None):
                 missing.append(("FED_COUNTERPARTY_ID", "the counterparty's sovereign_id; goatbuilder derives it "
                                 "from the peering's `with`"))
             elif not all(plain.match(v) for v in values):
-                bad("peering directory", "FED_DIRECTORY_URL, FED_PACKAGE_URL, FED_COUNTERPARTY_ID or "
-                    "FED_CA_CERT holds characters outside a plain URL", code="GB-147")
+                bad("peering directory", "FED_DIRECTORY_URL, FED_PACKAGE_URL, FED_COUNTERPARTY_ID, "
+                    "FED_CA_CERT or FED_NEXT_CA_CERT holds characters outside a plain URL", code="GB-147")
             else:
                 ok("peering directory", f"{url}, counterparty {env['FED_COUNTERPARTY_ID']}")
 

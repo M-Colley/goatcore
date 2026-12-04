@@ -1221,6 +1221,9 @@ export FED_LIVE_SCENARIO=""
 # ops/federation-smoke/test-fabric.sh
 export FED_NET=""
 
+# ops/federation/standup/directory.py
+export FED_NEXT_CA_CERT=""
+
 # ops/scripts/peering-standup.sh
 export FED_NO_DIRECTORY=""
 

@@ -146,17 +146,68 @@ else
   fail "replaced leaf: restarts=$(restarts)"
 fi
 
+# A file placed by hand names exactly the agreement's CAs for us, as the role's own file
+# does (ADR 1242 decision 4). A bundle naming our CA beside its root is refused; the
+# refusal names the file and says to supply our CA set only. Our CA named alone passes, even
+# when it is an intermediate.
 W="$(case_work intermediate)"
 leaf "$W/pki" peering-outward fed.xaa.xab.01 mid
 leaf "$W/pki" peering-inward fed.xab.xaa.01 mid
 printf '{"parties":[{"sovereign_id":"xaa","ca_fingerprint":"%s"},{"sovereign_id":"xab","ca_fingerprint":"%s"}]}\n' \
   "$(fp "$T/mid-ca.pem")" "$(fp "$T/theirs-ca.pem")" > "$W/agreement.json"
 cat "$T/mid-ca.pem" "$T/root-ca.pem" > "$T/edge/mid-bundle.pem"
-if play "$W" "$T/edge/mid/tls" -e "goat_zenoh_edge_our_ca_path=$T/edge/mid-bundle.pem"; then
-  pass "our CA named as an intermediate inside a bundle"
+expect_refusal "a hand-placed bundle naming our CA beside its root" "$W" "$T/edge/mid/tls" \
+  "$(fp "$T/root-ca.pem")" -e "goat_zenoh_edge_our_ca_path=$T/edge/mid-bundle.pem"
+if grep -qF "$T/edge/mid-bundle.pem" "$LOG" && grep -qF "supply our CA set only" "$LOG"; then
+  pass "the refusal names the bundle and says to supply our CA set only"
 else
-  fail "intermediate CA: the play failed"; grep -E 'refused' "$LOG" | head -4
+  fail "the bundle's refusal does not name the file or say to supply our CA set only"; grep -E 'refused' "$LOG" | head -4 || true
 fi
+cp "$T/mid-ca.pem" "$T/edge/mid-alone.pem"
+if play "$W" "$T/edge/mid-alone/tls" -e "goat_zenoh_edge_our_ca_path=$T/edge/mid-alone.pem"; then
+  pass "our CA, an intermediate, named alone in a hand-placed file"
+else
+  fail "our intermediate CA named alone: the play failed"; grep -E 'refused' "$LOG" | head -4
+fi
+cat "$T/mid-ca.pem" "$T/root-ca.pem" "$T/rogue-ca.pem" > "$T/edge/mid-bundle-rogue.pem"
+expect_refusal "a hand-placed bundle holding a CA outside our set's chain" "$W" "$T/edge/mid-rogue/tls" \
+  "$(fp "$T/rogue-ca.pem")" -e "goat_zenoh_edge_our_ca_path=$T/edge/mid-bundle-rogue.pem"
+cat "$T/ours-ca.pem" "$T/rogue-ca.pem" > "$T/edge/ours-rogue.pem"
+expect_refusal "a hand-placed file holding our CA and an unrelated CA" "$(case_work ours-rogue)" "$T/edge/ours-rogue/tls" \
+  "$(fp "$T/rogue-ca.pem")" -e "goat_zenoh_edge_our_ca_path=$T/edge/ours-rogue.pem"
+
+# An extra root is refused, as any certificate beyond our set is, also one that signs
+# the partner's CA directly or through an intermediate of the partner's.
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=test-theirs-mid-ca \
+  -keyout "$T/theirs-mid-ca-key.pem" -out "$T/theirs-mid.csr" 2>/dev/null
+openssl x509 -req -in "$T/theirs-mid.csr" -CA "$T/root-ca.pem" -CAkey "$T/root-ca-key.pem" -set_serial 0x1002 \
+  -days 30 -sha256 -extfile "$T/mid.ext" -out "$T/theirs-mid-ca.pem" 2>/dev/null
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=test-theirs-low-ca \
+  -keyout "$T/theirs-low-ca-key.pem" -out "$T/theirs-low.csr" 2>/dev/null
+openssl x509 -req -in "$T/theirs-low.csr" -CA "$T/theirs-mid-ca.pem" -CAkey "$T/theirs-mid-ca-key.pem" -set_serial 0x1003 \
+  -days 30 -sha256 -extfile "$T/mid.ext" -out "$T/theirs-low-ca.pem" 2>/dev/null
+for case in direct:theirs-mid through-intermediate:theirs-low; do
+  name="${case%%:*}"; partner="${case#*:}"
+  W="$(case_work "shared-root-$name")"
+  leaf "$W/pki" peering-outward fed.xaa.xab.01 mid
+  leaf "$W/pki" peering-inward fed.xab.xaa.01 mid
+  cp "$T/$partner-ca.pem" "$W/theirs-ca.pem"
+  printf '{"parties":[{"sovereign_id":"xaa","ca_fingerprint":"%s"},{"sovereign_id":"xab","ca_fingerprint":"%s"}]}\n' \
+    "$(fp "$T/mid-ca.pem")" "$(fp "$T/$partner-ca.pem")" > "$W/agreement.json"
+  expect_refusal "a hand-placed bundle whose root signs the partner's CA ($name)" "$W" "$T/edge/shared-root-$name/tls" \
+    "$(fp "$T/root-ca.pem")" -e "goat_zenoh_edge_our_ca_path=$T/edge/mid-bundle.pem"
+done
+
+# A CA of our set may not sign a CA of the partner's set.
+W="$(case_work root-ours)"
+leaf "$W/pki" peering-outward fed.xaa.xab.01 root
+leaf "$W/pki" peering-inward fed.xab.xaa.01 root
+cp "$T/theirs-mid-ca.pem" "$W/theirs-ca.pem"
+printf '{"parties":[{"sovereign_id":"xaa","ca_fingerprint":"%s"},{"sovereign_id":"xab","ca_fingerprint":"%s"}]}\n' \
+  "$(fp "$T/root-ca.pem")" "$(fp "$T/theirs-mid-ca.pem")" > "$W/agreement.json"
+cp "$T/root-ca.pem" "$T/edge/root-ours.pem"
+expect_refusal "our CA that also signs the partner's CA" "$W" "$T/edge/root-ours/tls" \
+  "also signs the partner's CA $(fp "$T/theirs-mid-ca.pem")" -e "goat_zenoh_edge_our_ca_path=$T/edge/root-ours.pem"
 
 # --- our CA, from the working directory -------------------------------------------
 # When goat_zenoh_edge_our_ca_path is the role's own <cert_dir>/our-ca.pem (its
@@ -184,6 +235,14 @@ no_ca_key() { # $1 cert dir: no file there is our CA's key, and only the two lea
   done
   return 0
 }
+
+W="$(case_work our-ca-crlf)"; sed 's/$/\r/' "$T/ours-ca.pem" > "$W/pki/our-ca.pem"
+D="$T/edge/ca-crlf/tls"
+if play_ca "$W" "$D" && cmp -s "$D/our-ca.pem" "$T/ours-ca.pem"; then
+  pass "our CA with CRLF line ends is installed in standard form"
+else
+  fail "our CA installed by the role is not the certificate read, in standard form"; grep -E 'refused' "$LOG" | head -4 || true
+fi
 
 W="$(case_work our-ca)"; cp "$T/ours-ca.pem" "$W/pki/our-ca.pem"
 D="$T/edge/ca/tls"
@@ -213,8 +272,8 @@ W="$(case_work our-ca-two-certs)"; cat "$T/ours-ca.pem" "$T/root-ca.pem" > "$W/p
 D="$T/edge/ca-two/tls"
 if play_ca "$W" "$D"; then
   fail "our CA source holding two certificates: the play passed"
-elif grep -qF "is not exactly one certificate" "$LOG" && [ ! -e "$D/our-ca.pem" ] && [ ! -e "$D/peering-outward.pem" ]; then
-  pass "our CA source holding two certificates: refused, nothing written"
+elif grep -qF "holds 2 certificates; it must hold exactly 1" "$LOG" && [ ! -e "$D/our-ca.pem" ] && [ ! -e "$D/peering-outward.pem" ]; then
+  pass "our CA source holding a certificate the agreement does not name for us: refused, nothing written"
 else
   fail "our CA source holding two certificates: wrong message or something written"; grep -E 'fatal' -A3 "$LOG" | head -6 || true
 fi
@@ -265,6 +324,138 @@ expect_refusal "partner CA with the wrong fingerprint" "$W" "$T/edge/x3/tls" "bu
 W="$(case_work two-certs)"
 cat "$T/theirs-ca.pem" "$T/rogue-ca.pem" > "$W/theirs-ca.pem"
 expect_refusal "partner CA file with two certificates" "$W" "$T/edge/x4/tls" "holds 2 certificates"
+
+# A CA file holds only CERTIFICATE blocks in the standard form.
+for form in text not-a-certificate undecodable; do
+  W="$(case_work "partner-blocks-$form")"
+  case "$form" in
+    text) { cat "$T/theirs-ca.pem"; echo "subject=CN=test-theirs-ca"; } > "$W/theirs-ca.pem" ;;
+    not-a-certificate) { cat "$T/theirs-ca.pem"; printf -- '-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----\n'; } > "$W/theirs-ca.pem" ;;
+    undecodable) { cat "$T/theirs-ca.pem"; printf -- '-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n'; } > "$W/theirs-ca.pem" ;;
+  esac
+  expect_refusal "partner CA file holding $form beside the certificate" "$W" "$T/edge/blocks-$form/tls" \
+    "a CA file holds only CERTIFICATE blocks in the standard form"
+done
+
+# The edge's CA files are written from the certificates the check read, in standard form.
+W="$(case_work partner-crlf)"
+sed 's/$/\r/' "$T/theirs-ca.pem" > "$W/theirs-ca.pem"
+if play "$W" "$T/edge/crlf/tls" && cmp -s "$T/edge/crlf/tls/partner-ca.pem" "$T/theirs-ca.pem"; then
+  pass "a partner CA file with CRLF line ends is written on the edge in standard form"
+else
+  fail "the partner CA file on the edge is not the certificate read, in standard form"; grep -E 'refused' "$LOG" | head -4 || true
+fi
+
+# A partner's CA set (ADR 1242): an agreement v2 that names their next CA beside
+# the current one has the edge install and trust both, one certificate per
+# fingerprint it names. A v1 agreement names one CA, whatever else it carries.
+ca theirs-next
+NEXT_FP="$(fp "$T/theirs-next-ca.pem")"
+next_agreement() { # $1 work dir, [$2 spec]: the agreement naming their next CA
+  printf '{"spec":"%s","parties":[{"sovereign_id":"xaa","ca_fingerprint":"%s"},{"sovereign_id":"xab","ca_fingerprint":"%s","ca_fingerprint_next":"%s"}]}\n' \
+    "${2:-federation-agreement/v2}" "$(fp "$T/ours-ca.pem")" "$(fp "$T/theirs-ca.pem")" "$NEXT_FP" > "$1/agreement.json"
+}
+mkdir -p "$T/next-leaves"
+leaf "$T/next-leaves" partner-next fed.xab.xaa.01 theirs-next
+leaf "$T/next-leaves" partner-current fed.xab.xaa.01 theirs
+leaf "$T/next-leaves" partner-rogue fed.xab.xaa.01 rogue
+W="$(case_work next-ca-set)"; next_agreement "$W"
+# The next CA first: the file's order is not the agreement's.
+cat "$T/theirs-next-ca.pem" "$T/theirs-ca.pem" > "$W/theirs-ca.pem"
+D="$T/edge/n3/tls"
+partner_trusts() { # $1 leaf: verifies against exactly the installed partner CA file
+  openssl verify -no-CAfile -no-CApath -partial_chain -trusted "$D/partner-ca.pem" -purpose sslclient "$1" >/dev/null 2>&1
+}
+if ! play "$W" "$D"; then
+  fail "a CA set the agreement names: the play failed"; grep -E 'refused|fatal' "$LOG" | head -4
+elif ! cmp -s "$D/partner-ca.pem" "$W/theirs-ca.pem"; then
+  fail "a CA set the agreement names: the installed partner CA file is not the checked set"
+elif ! partner_trusts "$T/next-leaves/partner-next.pem" || ! partner_trusts "$T/next-leaves/partner-current.pem"; then
+  fail "a CA set the agreement names: a certificate signed by their current or next CA is not trusted"
+elif partner_trusts "$T/next-leaves/partner-rogue.pem"; then
+  fail "a CA set the agreement names: a certificate another CA signed is trusted"
+else
+  pass "a CA set the agreement names is installed; certificates from both CAs are trusted, another CA's are not"
+fi
+W="$(case_work next-ca-alone)"; next_agreement "$W"
+cp "$T/theirs-next-ca.pem" "$W/theirs-ca.pem"
+expect_refusal "a CA set missing its current CA" "$W" "$T/edge/n1/tls" "holds 1 certificates; it must hold exactly 2"
+W="$(case_work next-ca-missing)"; next_agreement "$W"
+expect_refusal "a CA set missing its next CA" "$W" "$T/edge/n2/tls" "holds 1 certificates; it must hold exactly 2"
+W="$(case_work next-ca-rogue)"; next_agreement "$W"
+cat "$T/theirs-ca.pem" "$T/rogue-ca.pem" > "$W/theirs-ca.pem"
+expect_refusal "a CA set with another CA in place of the next" "$W" "$T/edge/n4/tls" "but the agreement names"
+W="$(case_work next-ca-twice)"; next_agreement "$W"
+cat "$T/theirs-ca.pem" "$T/theirs-ca.pem" > "$W/theirs-ca.pem"
+expect_refusal "a CA set holding the current CA twice" "$W" "$T/edge/n5/tls" "more than once"
+W="$(case_work next-ca-v1)"; next_agreement "$W" federation-agreement/v1
+cat "$T/theirs-ca.pem" "$T/theirs-next-ca.pem" > "$W/theirs-ca.pem"
+expect_refusal "a v1 agreement's next-CA member is not read" "$W" "$T/edge/n6/tls" "holds 2 certificates; it must hold exactly 1"
+
+# Our own CA set (ADR 1242 decision 4): an agreement v2 that names OUR next CA
+# beside the current one. Our CA file holds both; our leaves may chain to either.
+ca ours-next
+OUR_NEXT_FP="$(fp "$T/ours-next-ca.pem")"
+our_next_agreement() { # $1 work dir, [$2 our next fingerprint]
+  printf '{"spec":"federation-agreement/v2","parties":[{"sovereign_id":"xaa","ca_fingerprint":"%s","ca_fingerprint_next":"%s"},{"sovereign_id":"xab","ca_fingerprint":"%s"}]}\n' \
+    "$(fp "$T/ours-ca.pem")" "${2:-$OUR_NEXT_FP}" "$(fp "$T/theirs-ca.pem")" > "$1/agreement.json"
+}
+cat "$T/ours-ca.pem" "$T/ours-next-ca.pem" > "$T/edge/our-set.pem"
+
+W="$(case_work our-set-current)"; our_next_agreement "$W"
+if play "$W" "$T/edge/o1/tls" -e "goat_zenoh_edge_our_ca_path=$T/edge/our-set.pem" \
+   && grep -qF "chains to our CA $(fp "$T/ours-ca.pem")" "$LOG"; then
+  pass "our CA set: leaves under our current CA pass while the agreement names our next"
+else
+  fail "our CA set, current leaves: the play failed"; grep -E 'refused|fatal' "$LOG" | head -4
+fi
+
+W="$(case_work our-set-next)"; our_next_agreement "$W"
+leaf "$W/pki" peering-outward fed.xaa.xab.01 ours-next
+leaf "$W/pki" peering-inward fed.xab.xaa.01 ours-next
+if play "$W" "$T/edge/o2/tls" -e "goat_zenoh_edge_our_ca_path=$T/edge/our-set.pem" \
+   && grep -qF "chains to our CA $OUR_NEXT_FP" "$LOG"; then
+  pass "our CA set: leaves re-issued under our next CA pass, named as chaining to it"
+else
+  fail "our CA set, next leaves: the play failed"; grep -E 'refused|fatal' "$LOG" | head -4
+fi
+
+W="$(case_work our-set-file-missing-next)"; our_next_agreement "$W"
+expect_refusal "our CA file missing the next CA the agreement names for us" "$W" "$T/edge/o3/tls" \
+  "holds no certificate with the fingerprint the agreement names for us ($OUR_NEXT_FP)"
+
+W="$(case_work our-next-not-named)"
+leaf "$W/pki" peering-outward fed.xaa.xab.01 ours-next
+leaf "$W/pki" peering-inward fed.xab.xaa.01 ours-next
+expect_refusal "leaves under a CA the agreement does not name for us" "$W" "$T/edge/o4/tls" \
+  "does not chain to our CA" -e "goat_zenoh_edge_our_ca_path=$T/edge/our-set.pem"
+
+W="$(case_work our-file-holds-theirs)"
+cat "$T/ours-ca.pem" "$T/theirs-ca.pem" > "$T/edge/ours-and-theirs.pem"
+expect_refusal "our CA file holding the partner's CA" "$W" "$T/edge/o5/tls" \
+  "holds the partner's CA" -e "goat_zenoh_edge_our_ca_path=$T/edge/ours-and-theirs.pem"
+
+W="$(case_work sets-overlap)"; our_next_agreement "$W" "$(fp "$T/theirs-ca.pem")"
+expect_refusal "an agreement naming one CA in both parties' sets" "$W" "$T/edge/o6/tls" \
+  "in both parties' sets" -e "goat_zenoh_edge_our_ca_path=$T/edge/our-set.pem"
+
+W="$(case_work our-set-install)"; our_next_agreement "$W"; cp "$T/edge/our-set.pem" "$W/pki/our-ca.pem"
+D="$T/edge/o7/tls"
+if play_ca "$W" "$D" && cmp -s "$D/our-ca.pem" "$T/edge/our-set.pem"; then
+  pass "our CA set installed from the working directory: both certificates, as checked"
+else
+  fail "our CA set install: refused or not installed"; grep -E 'refused|fatal' -A2 "$LOG" | head -6
+fi
+
+W="$(case_work our-set-install-short)"; our_next_agreement "$W"; cp "$T/ours-ca.pem" "$W/pki/our-ca.pem"
+D="$T/edge/o8/tls"
+if play_ca "$W" "$D"; then
+  fail "our CA set install missing the next CA: the play passed"
+elif grep -qF "holds 1 certificates; it must hold exactly 2" "$LOG" && [ ! -e "$D/our-ca.pem" ]; then
+  pass "our CA set install missing the next CA: refused, nothing written"
+else
+  fail "our CA set install missing the next CA: wrong message or something written"; grep -E 'refused|fatal' "$LOG" | head -4
+fi
 
 W="$(case_work pinned-fingerprint)"
 expect_refusal "pinned fingerprint that differs from the agreement" "$W" "$T/edge/x5/tls" \
@@ -687,6 +878,20 @@ first_install_refusal() { # $1 label, $2 installed file to make differ
 first_install_refusal "keys on the edge: an installed leaf that differs is refused, first install only" leaf
 first_install_refusal "keys on the edge: an installed partner CA that differs is refused, first install only" ca
 first_install_refusal "keys on the edge: an installed our CA that differs is refused, first install only" ours
+
+# The edge's CA files are written in standard form, so a re-run from the same CA
+# files in another line form is the same install: nothing changes.
+D="$T/edge/keys-crlf/tls"; edge_keys_dir "$D"; W="$T/keys-work-crlf"; signed_for "$W" "$D"
+sed 's/$/\r/' "$T/theirs-ca.pem" > "$W/theirs-ca.pem"; sed 's/$/\r/' "$T/ours-ca.pem" > "$W/pki/our-ca.pem"
+if ! play "$W" "$D" -e goat_zenoh_edge_keys_on_edge=true -e "goat_zenoh_edge_our_ca_path=$D/our-ca.pem"; then
+  fail "keys on the edge: CA files with CRLF line ends: the first install failed"; tail -20 "$LOG"
+elif play "$W" "$D" -e goat_zenoh_edge_keys_on_edge=true -e "goat_zenoh_edge_our_ca_path=$D/our-ca.pem" \
+     && [ "$(changed)" = 0 ]; then
+  pass "keys on the edge: a re-run from CA files with CRLF line ends changes nothing"
+else
+  fail "keys on the edge: a re-run from CA files with CRLF line ends was refused or changed something (changed=$(changed))"
+  { grep -o -E 'GB-[0-9]+: [^"]{0,160}' "$LOG" | head -4 || true; }
+fi
 
 # The key's owner is the certificates' owner, as the one-driver install sets it.
 D="$T/edge/keys-owner/tls"; edge_keys_dir "$D"; W="$T/keys-work-owner"; signed_for "$W" "$D"

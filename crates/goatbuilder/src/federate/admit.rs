@@ -8,8 +8,9 @@
 //! with `roles/goat-zenoh/files/acl-assemble.py` (when the deployment
 //! assembles one), their CA certificate, and our core certificate and key.
 //! The summary shows the fragment as rendered, region by region, the
-//! certificates, and where each staged file goes. Approval binds to a digest
-//! over every staged file, the fragment, the agreement digest, the plan hash
+//! certificates (every one their CA file holds, in the file's order, with its
+//! role, subject, fingerprint and validity), and where each staged file goes.
+//! Approval binds to a digest over every staged file, that certificate list, the fragment, the agreement digest, the plan hash
 //! (in `deploy`) and the targets and restart route. A changed input is a
 //! different digest, so an old approval never carries over to it.
 //!
@@ -58,7 +59,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::confirm::{pem_fingerprints, sha256, Step, Verdict};
+use super::confirm::{pem_fingerprints, pem_fingerprints_strict, pem_reencoded, sha256, Step, Verdict};
 use super::prompt::{self, groups};
 use super::run::{Paths, Surface};
 use super::state::{digest, State};
@@ -597,6 +598,133 @@ fn fragment_text(fragment: &str) -> String {
 /// digest of what was placed (the approval digest without the plan).
 const PLACED: &str = "admission-placed";
 
+/// The CA fingerprints the agreement names for `party`: its current CA, then
+/// on an agreement v2 the next CA it announces (ADR 1242). v1's grammar has
+/// no next CA, so a member that says so in a v1 agreement is not read.
+pub(super) fn their_ca_set(party: &serde_json::Value, agreement: &serde_json::Value) -> Vec<String> {
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+    let v2 = s(agreement, "spec").as_deref() == Some("federation-agreement/v2");
+    std::iter::once(s(party, "ca_fingerprint").unwrap_or_default())
+        .chain(s(party, "ca_fingerprint_next").filter(|_| v2))
+        .collect()
+}
+
+/// Their CA file holds exactly one certificate per fingerprint in `set`, in
+/// any order: every certificate in it is trusted on the partner-facing
+/// listener, so one the agreement does not name is refused, not ignored.
+pub(super) fn check_their_ca(pem: &[u8], set: &[String]) -> Result<(), String> {
+    let got = pem_fingerprints_strict(pem)?;
+    let mut seen: Vec<&String> = Vec::new();
+    for f in &got {
+        if seen.contains(&f) {
+            return Err(format!("{f} is in it more than once"));
+        }
+        seen.push(f);
+    }
+    if let Some(f) = got.iter().find(|f| !set.contains(f)) {
+        return Err(format!("it holds {f}, which the agreement does not name"));
+    }
+    if let Some(f) = set.iter().find(|f| !got.contains(f)) {
+        return Err(format!("no certificate in it has {f}"));
+    }
+    Ok(())
+}
+
+/// One certificate of their CA file as the review names it, in the file's
+/// order: its role in the agreement's set, subject, fingerprint, validity.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct CaLine {
+    pub role: &'static str,
+    pub subject: String,
+    pub fingerprint: String,
+    pub validity: String,
+}
+
+/// Every certificate in `pem`, in the file's order, with its role in `set`
+/// (the first is the current CA, the second the next).
+pub(super) fn ca_list(pem: &[u8], set: &[String]) -> Vec<CaLine> {
+    let text = String::from_utf8_lossy(pem);
+    let mut blocks = Vec::new();
+    let mut cur: Option<String> = None;
+    for line in text.lines() {
+        let l = line.trim();
+        if l == "-----BEGIN CERTIFICATE-----" {
+            cur = Some(format!("{l}\n"));
+        } else if let Some(b) = cur.as_mut() {
+            b.push_str(l);
+            b.push('\n');
+            if l == "-----END CERTIFICATE-----" {
+                blocks.extend(cur.take());
+            }
+        }
+    }
+    blocks
+        .iter()
+        .map(|b| {
+            let fingerprint = pem_fingerprints(b.as_bytes()).into_iter().next().unwrap_or_default();
+            let role = match set.iter().position(|f| *f == fingerprint) {
+                Some(0) => "current",
+                Some(_) => "next",
+                None => "not in the agreement",
+            };
+            let (subject, validity) = cert_facts(b.as_bytes());
+            CaLine { role, subject, fingerprint, validity }
+        })
+        .collect()
+}
+
+/// The subject and the validity of one PEM certificate, as openssl reads them.
+fn cert_facts(pem: &[u8]) -> (String, String) {
+    use std::io::Write;
+    let child = crate::federate::runenv::command("openssl")
+        .args(["x509", "-noout", "-subject", "-startdate", "-enddate", "-nameopt", "RFC2253"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let out = child.and_then(|mut c| {
+        if let Some(mut i) = c.stdin.take() {
+            i.write_all(pem)?;
+        }
+        c.wait_with_output()
+    });
+    let Some(o) = out.ok().filter(|o| o.status.success()) else {
+        return ("not a readable certificate".into(), "unknown".into());
+    };
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap_or_default();
+    (get("subject="), format!("valid from {} until {}", get("notBefore="), get("notAfter=")))
+}
+
+/// The certificate section of the summary: one line per certificate, in the
+/// file's order.
+pub(super) fn review_lines(list: &[CaLine]) -> String {
+    list.iter()
+        .enumerate()
+        .map(|(n, l)| {
+            format!(
+                "    their CA {} of {}, {:<8} {}\n                     fingerprint {}\n                     {}\n",
+                n + 1,
+                list.len(),
+                l.role,
+                l.subject,
+                groups(&l.fingerprint),
+                l.validity
+            )
+        })
+        .collect()
+}
+
+/// The digest of the list as reviewed: role, subject, fingerprint and
+/// validity of each certificate, in the file's order.
+pub(super) fn list_digest(list: &[CaLine]) -> String {
+    let body: String = list
+        .iter()
+        .map(|l| format!("{}\t{}\t{}\t{}\n", l.role, l.subject, l.fingerprint, l.validity))
+        .collect();
+    sha256(body.as_bytes())
+}
+
 /// Phase 10 by the command: stage what our core will load, show it, take the
 /// approval bound to its digest, then place, dry-run, check slots, restart.
 /// An admission already placed and restarted, byte for byte, is not done
@@ -695,15 +823,41 @@ pub fn admit(
             "run phase 9 again",
         );
     };
-    // Their CA: exactly the one certificate the agreement names.
+    // Their CA set: one certificate per fingerprint the agreement names for
+    // them, the current CA and on v2 the next CA (ADR 1242).
     let their_ca = std::fs::read(&paths.their_ca).unwrap_or_default();
-    if pem_fingerprints(&their_ca) != [agreed_fp.clone()] {
+    let set = their_ca_set(&party, &ag);
+    if set.first().is_none_or(|f| f.is_empty() || *f != agreed_fp) {
         return fail(
             "GB-194",
-            format!("{} must hold exactly one certificate, the CA the agreement names for {them} ({agreed_fp})", paths.their_ca.display()),
-            "do not admit the edge; ask the partner which CA is current",
+            format!("{} names no CA fingerprint for {them}", paths.agreement.display()),
+            "run phase 6 again",
         );
     }
+    match super::confirm::distrusted_in(paths, &set) {
+        Ok(None) => {}
+        Ok(Some(f)) => {
+            return fail(
+                "GB-319",
+                format!("{} names {f} for {them}, a CA this peering distrusted; it is never trusted again, and nothing was placed", paths.agreement.display()),
+                "do not admit the edge; ask the partner for a set without it, and run from phase 5 again",
+            )
+        }
+        Err(e) => return fail("GB-319", format!("{e}; nothing was placed"), "make the CA rotation record readable (FED_CA_ROTATION_RECORD), then deploy again"),
+    }
+    if let Err(e) = check_their_ca(&their_ca, &set) {
+        return fail(
+            "GB-194",
+            format!("{} must hold exactly one certificate per CA the agreement names for {them} ({}): {e}", paths.their_ca.display(), set.join(", ")),
+            "do not admit the edge; ask the partner which CAs their package names, and place exactly those certificates",
+        );
+    }
+    // What is placed for the edge, digested and reviewed is the certificates the
+    // check read, in standard form.
+    let their_ca = match pem_reencoded(&their_ca) {
+        Ok(p) => p,
+        Err(e) => return fail("GB-194", format!("{}: {e}", paths.their_ca.display()), "do not admit the edge; ask the partner which CA is current"),
+    };
     let role = match role_core(repo, with, env) {
         Ok(r) => r,
         Err(e) => return fail("GB-236", e, "declare what it names, or set FED_CORE_PLAY or FED_CORE_RESTART, make a new plan, and deploy again"),
@@ -908,6 +1062,11 @@ pub fn admit(
         .collect();
     parts.push(("fragment".into(), fragment.clone().into_bytes()));
     parts.push(("partner-ca".into(), their_ca.clone()));
+    // The certificates as the summary names them: the approval binds to this
+    // list, so a file holding anything else, or the same set in another order,
+    // is not what was approved.
+    let their_list = ca_list(&their_ca, &set);
+    parts.push(("partner-ca-list".into(), list_digest(&their_list).into_bytes()));
     parts.push(("agreement".into(), agreement_digest.clone().into_bytes()));
     parts.push(("plan".into(), plan_hash.clone().into_bytes()));
     parts.push(("targets".into(), targets.into_bytes()));
@@ -945,8 +1104,8 @@ pub fn admit(
     // The summary a person approves.
     let mut sum = format!("What our core will admit for {them}\n\n  The access-control fragment, as rendered from the agreement:\n{}", fragment_text(&fragment));
     sum.push_str(&format!(
-        "\n  Certificates:\n    their CA         {} (the one the agreement names)\n    our core         {}\n\n  Staged in {} (compare each with what is in place before approving):\n",
-        groups(&agreed_fp),
+        "\n  Certificates, every one their CA file holds, in the file's order:\n{}    our core         {}\n\n  Staged in {} (compare each with what is in place before approving):\n",
+        review_lines(&their_list),
         cert_line(&core_pem),
         staged.display()
     ));
@@ -1287,5 +1446,120 @@ mod tests {
             d.path().join("no-such-record"),
         )];
         assert_eq!(restore(&gone).len(), 1);
+    }
+
+    // ---- ADR 1242 decision 4: admission places their CA set, one certificate per
+    // ---- fingerprint the agreement names for them.
+
+    fn pem(ders: &[&[u8]]) -> Vec<u8> {
+        use base64::Engine;
+        ders.iter()
+            .map(|d| format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64::engine::general_purpose::STANDARD.encode(d)))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    fn agreement(spec: &str, next: Option<&str>) -> serde_json::Value {
+        let mut them = serde_json::json!({"sovereign_id": "xab", "ca_fingerprint": sha256(b"cur")});
+        if let Some(n) = next {
+            them["ca_fingerprint_next"] = serde_json::Value::String(n.into());
+        }
+        serde_json::json!({"spec": spec, "parties": [{"sovereign_id": "xaa", "ca_fingerprint": sha256(b"ours")}, them]})
+    }
+
+    #[test]
+    fn their_ca_set_is_the_current_ca_and_on_v2_the_next() {
+        let next = sha256(b"next");
+        let v2 = agreement("federation-agreement/v2", Some(&next));
+        assert_eq!(their_ca_set(&v2["parties"][1], &v2), vec![sha256(b"cur"), next.clone()]);
+        let v2_one = agreement("federation-agreement/v2", None);
+        assert_eq!(their_ca_set(&v2_one["parties"][1], &v2_one), vec![sha256(b"cur")]);
+        // v1's grammar has no next CA: a member that says so is not read.
+        let v1 = agreement("federation-agreement/v1", Some(&next));
+        assert_eq!(their_ca_set(&v1["parties"][1], &v1), vec![sha256(b"cur")]);
+    }
+
+    #[test]
+    fn their_ca_file_holds_exactly_one_certificate_per_fingerprint_in_any_order() {
+        let set = vec![sha256(b"cur"), sha256(b"next")];
+        assert_eq!(check_their_ca(&pem(&[b"cur", b"next"]), &set), Ok(()));
+        assert_eq!(check_their_ca(&pem(&[b"next", b"cur"]), &set), Ok(()));
+        assert_eq!(check_their_ca(&pem(&[b"cur"]), &[sha256(b"cur")]), Ok(()));
+        let missing = check_their_ca(&pem(&[b"cur"]), &set).unwrap_err();
+        assert!(missing.contains(&sha256(b"next")), "{missing}");
+        let extra = check_their_ca(&pem(&[b"cur", b"next", b"other"]), &set).unwrap_err();
+        assert!(extra.contains(&sha256(b"other")), "{extra}");
+        let twice = check_their_ca(&pem(&[b"cur", b"cur", b"next"]), &set).unwrap_err();
+        assert!(twice.contains("more than once"), "{twice}");
+        assert!(check_their_ca(&pem(&[b"cur", b"next"]), &[sha256(b"cur")]).is_err(), "a next CA the agreement does not name is not placed");
+        assert!(check_their_ca(b"", &set).is_err());
+    }
+
+    /// A certificate block that does not decode is refused, not skipped: the
+    /// file would not be the set the review shows.
+    #[test]
+    fn their_ca_file_with_a_block_that_does_not_decode_is_refused() {
+        let set = vec![sha256(b"cur")];
+        let mut bad = pem(&[b"cur"]);
+        bad.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n");
+        let e = check_their_ca(&bad, &set).unwrap_err();
+        assert!(e.contains("does not decode"), "{e}");
+        let mut open = pem(&[b"cur"]);
+        open.extend_from_slice(b"-----BEGIN CERTIFICATE-----\nAAAA\n");
+        assert!(check_their_ca(&open, &set).is_err(), "an unterminated block is refused");
+    }
+
+    #[test]
+    fn their_ca_file_holds_only_certificate_blocks_in_the_standard_form() {
+        let set = vec![sha256(b"cur"), sha256(b"next")];
+        let one = String::from_utf8(pem(&[b"cur"])).unwrap();
+        let two = String::from_utf8(pem(&[b"next"])).unwrap();
+        for (what, bad) in [
+            ("text between blocks", format!("{one}subject=CN=next\n{two}")),
+            ("a block that is not a certificate", format!("{one}{two}-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----\n")),
+            ("an undecodable block", format!("{one}-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n{two}")),
+        ] {
+            let e = check_their_ca(bad.as_bytes(), &set).unwrap_err();
+            assert!(e.contains("a CA file holds only CERTIFICATE blocks in the standard form"), "{what}: {e}");
+        }
+        let crlf = format!("{one}{two}").replace('\n', "\r\n");
+        assert_eq!(check_their_ca(crlf.as_bytes(), &set), Ok(()), "CRLF line ends are the standard form too");
+    }
+
+    // ---- ADR 1242 decision 4: the summary names every
+    // ---- certificate the placed file holds, in the file's order.
+
+    fn ca(cn: &str) -> String {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut p = rcgen::CertificateParams::new(vec![]).unwrap();
+        p.distinguished_name.push(rcgen::DnType::CommonName, cn);
+        p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        p.not_before = time::OffsetDateTime::from_unix_timestamp(1_790_000_000).unwrap();
+        p.not_after = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+        p.self_signed(&key).unwrap().pem()
+    }
+
+    #[test]
+    fn the_review_lists_every_certificate_in_file_order_with_role_subject_fingerprint_and_validity() {
+        let (cur, next) = (ca("xab current CA"), ca("xab next CA"));
+        let fp = |pem: &str| pem_fingerprints(pem.as_bytes())[0].clone();
+        let set = vec![fp(&cur), fp(&next)];
+        // The next CA first in the file: the list follows the file, not the set.
+        let file = format!("{next}{cur}");
+        let list = ca_list(file.as_bytes(), &set);
+        assert_eq!(list.len(), 2, "{list:?}");
+        assert_eq!((list[0].role, list[1].role), ("next", "current"));
+        assert_eq!((list[0].fingerprint.as_str(), list[1].fingerprint.as_str()), (set[1].as_str(), set[0].as_str()));
+        assert!(list[0].subject.contains("xab next CA") && list[1].subject.contains("xab current CA"), "{list:?}");
+        for l in &list {
+            assert!(l.validity.contains("2026") && l.validity.contains("2027"), "{l:?}");
+        }
+        let text = review_lines(&list);
+        let (a, b) = (text.find("xab next CA").unwrap(), text.find("xab current CA").unwrap());
+        assert!(a < b, "in the file's order: {text}");
+        assert!(text.contains(&groups(&set[0])) && text.contains(&groups(&set[1])), "{text}");
+        // The list's digest moves with the file's order, so an approval of one
+        // order does not place the other.
+        assert_ne!(list_digest(&list), list_digest(&ca_list(format!("{cur}{next}").as_bytes(), &set)));
     }
 }

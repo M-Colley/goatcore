@@ -368,3 +368,38 @@ fn the_package_is_checked_before_each_phase_after_5_not_once_per_run() {
     assert!(says(&out).contains("GB-191") && says(&out).contains("phase 5"), "{}", says(&out));
     assert_eq!(phases_run(&v), [6], "{}", says(&out));
 }
+
+/// A package of the partner's waiting at `theirs.incoming.json`, not
+/// confirmed, does not stop a run that carries on from the confirmed one, and
+/// is not placed; but the run says so, naming its digest and the flag that
+/// confirms it, whether phase 5 runs or the run resumes past it.
+#[test]
+fn a_waiting_unconfirmed_partner_package_is_named_by_a_run_that_carries_on_without_it() {
+    let w = world();
+    let fp = sha256_hex(b"fake-ca-der");
+    let key = their_key();
+    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    assert!(out.status.success(), "{}", says(&out));
+    let digest = sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap());
+    let (out, _) = w.run(&["hello-ally", "--resume", "--agreement-digest", &digest, "--to", "6"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let theirs = w.work.join("theirs.canonical.json");
+    let held = std::fs::read(&theirs).unwrap();
+    let new = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
+    let waiting = sha256_hex(&new);
+    for args in [&["hello-ally", "--resume", "--to", "7"][..], &["hello-ally", "--from", "6", "--to", "7"][..]] {
+        let (out, v) = w.run(args);
+        assert!(out.status.success(), "{args:?}: {}", says(&out));
+        let warned: Vec<&str> = rows(&v, "warn");
+        assert!(
+            warned.iter().any(|d| d.contains("is waiting and not confirmed")
+                && d.contains(&waiting)
+                && d.contains(&format!("--accept-partner-package {waiting}"))),
+            "{args:?}: {}",
+            says(&out)
+        );
+        assert_eq!(std::fs::read(&theirs).unwrap(), held, "{args:?}: nothing placed");
+        assert!(w.work.join("theirs.incoming.json").exists(), "{args:?}: the waiting package is left as it is");
+    }
+}
