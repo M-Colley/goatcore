@@ -96,6 +96,9 @@ pub struct Surface {
     /// goat-peering-edge, which checks the staged leaf, sets the live pair aside
     /// once, switches and rolls back (rotation.rs, [`super::rotation::Ipsec`]).
     pub rotate_ipsec: Option<super::rotation::Ipsec>,
+    /// A signing key rotation: the previous seed, which phase 5's directory
+    /// step signs the hand-over with (FED_PREVIOUS_SIGNING_KEY, ADR 1289).
+    pub previous_signing_key: Option<std::path::PathBuf>,
 }
 
 impl Surface {

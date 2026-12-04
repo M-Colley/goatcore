@@ -1,0 +1,16 @@
+code: GB-495
+tool: goatbuilder
+title: our signing seed is shared with another peering
+what: '`goatbuilder federate rotate <partner> signing` rotates one peering''s seed (ADR 1289 decision 4). It resolves the seed of every peering in goatbuilder.yaml the way the run resolves FED_SIGNING_KEY for it, and another peering signs with the same seed, so rotating it would change the key those peerings present too; or another peering''s seed cannot be read, so whether it is the same cannot be told. The refusal names them. Nothing changed.'
+causes:
+- the peerings share secrets.federation.signing_key, or their edge groups name the same goat_federation_signing_key
+- the party publishes on a directory, which binds one key per party, so all its peerings sign with one seed
+- another peering's seed file is missing, unreadable, or not an Ed25519 seed
+fixes:
+- without a directory, give this peering a seed of its own (goat_federation_signing_key in its edge group), then rotate it
+- when another peering's seed cannot be read, make it readable or correct the goat_federation_signing_key its edge group names
+- on a directory with two or more peerings, wait for the decision on rotating a shared seed for every peering together
+read: docs/design/federation-key-rotation.md
+exit: 1
+matches:
+- '^`rotate [^ ]+ signing`: the peering\(s\) .* sign with the same seed'

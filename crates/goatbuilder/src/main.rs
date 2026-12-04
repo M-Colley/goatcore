@@ -2220,7 +2220,7 @@ fn main() {
                 // `rotate <partner> ca` with no stage only reads: it is not a mutation.
                 Err(goat_errors::coded("GB-008", "federate rotate is a mutation: pass --yes without a terminal (C10)").into())
             } else {
-                federate::rotation::rotate(&repo, &r.options(cli.mock.as_deref(), matches!(cli.output, OutputFormat::Table)), &r.key, r.partner_holds_ipsec_ca.as_deref(), r.retire.as_deref(), &r.ca_args())
+                federate::rotation::rotate(&repo, &r.options(cli.mock.as_deref(), matches!(cli.output, OutputFormat::Table)), &r.key, r.partner_holds_ipsec_ca.as_deref(), r.retire.as_deref(), r.new_seed.as_deref(), &r.ca_args())
             }
         }
         Cmd::Federate { verb: Some(stage), site, measure, .. } => {

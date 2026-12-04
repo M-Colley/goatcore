@@ -1534,7 +1534,7 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if ph.n == 5 {
                 let ca_set = confirm::confirmed_ca_set(&s.values, run.as_ref().map(|r| &r.state));
                 let directory_ran = if let Some(args) = directory_args(repo, &work, &ca_set) {
-                    let _ = runenv::command("python3").args(&args).current_dir(repo).status();
+                    let _ = runenv::command("python3").args(&args).envs(s.previous_signing_key.iter().map(|p| ("FED_PREVIOUS_SIGNING_KEY", p))).current_dir(repo).status();
                     checks.push(row("directory", "the directory step ran; it is advisory and its result changes no phase".into()));
                     true
                 } else {

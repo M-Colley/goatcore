@@ -2076,9 +2076,11 @@ pub enum Stage {
     Directory(super::directory::DirectoryArgs),
     /// Replace one key of a running peering and run the command again from
     /// the first phase it changes: `rotate <partner> leaves` (phases 8 to 14),
-    /// `rotate <partner> carrier` (phases 2 to 14), or on an ipsec-fips peering
-    /// `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). The other keys
-    /// are refused, each saying why (docs/design/federation-key-rotation.md).
+    /// `rotate <partner> carrier` or `transport` (phases 2 to 14),
+    /// `rotate <partner> signing --new-seed <file>` (phases 3 to 5, stopping at
+    /// confirmation 1 with our new key to read aloud), or on an ipsec-fips
+    /// peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). `ca`
+    /// runs in stages (docs/design/federation-key-rotation.md).
     #[command(name = super::rotation::VERB)]
     Rotate(super::rotation::RotateArgs),
     /// A two-driver peering's import of an edge result, as a hand-off object

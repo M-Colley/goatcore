@@ -43,9 +43,10 @@ Commands:
              is there, not uploaded by the party, or a route the directory's release does not serve.
              URL from --url or $FED_DIRECTORY_URL
   rotate     Replace one key of a running peering and run the command again from the first phase it
-             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` (phases
-             2 to 14), or on an ipsec-fips peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11
-             to 14). The other keys are refused, each saying why
+             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` or
+             `transport` (phases 2 to 14), `rotate <partner> signing --new-seed <file>` (phases 3 to
+             5, stopping at confirmation 1 with our new key to read aloud), or on an ipsec-fips
+             peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). `ca` runs in stages
              (docs/design/federation-key-rotation.md)
   import     A two-driver peering's import of an edge result, as a hand-off object names it: checked
              against the edge driver's confirm code, placed under the working directory and

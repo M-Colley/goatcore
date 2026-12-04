@@ -146,7 +146,7 @@ rot_one() { # $1 key, $2 side
   out="$RECORD/rot-$k-$s-rotate.out"
   if [ "$k" = leaves ]; then rot_keep_old_leaf "$s"; fi
   rc=0; ROT_KEY="$k" drive_rotate "$s" "$them" goatbuilder 0 0 > "$out" 2>&1 || rc=$?
-  why="$(grep -m1 -oE '(GB-189|GB-282|GB-298|GB-303|GB-309|GB-312|GB-317|GB-328)[^|]*' "$out" || true)"
+  why="$(grep -m1 -oE '(GB-189|GB-282|GB-298|GB-303|GB-309|GB-312|GB-317|GB-328|GB-495|GB-496)[^|]*' "$out" || true)"
   if [ "$rc" != 0 ] && [ -n "$why" ]; then
     # A refusal changes nothing: both sides' material is read again and compared with the
     # material before it, the edge's live carrier pair is shown, and no carrier key was set
