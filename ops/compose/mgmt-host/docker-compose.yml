@@ -423,6 +423,10 @@ services:
         reservations:
           memory: "${TRAEFIK_MEMORY_RESERVATION:-64M}"
     command:
+      # No release check and no usage report: neither reaches outside the goatnet
+      # (tests/test_traefik_no_update_check.py).
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
       - --providers.file.directory=/etc/traefik/dynamic
       - --providers.file.watch=true
       - --entrypoints.websecure.address=:443
