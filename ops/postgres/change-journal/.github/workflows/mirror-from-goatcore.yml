@@ -1,0 +1,55 @@
+# Runs only in the standalone repository USAREUR-AF/pg-change-journal, where this
+# directory is the repository root. In goatcore it sits under
+# ops/postgres/change-journal/.github/ and GitHub does not run it.
+#
+# Keeps the standalone repository's main equal to goatcore's
+# ops/postgres/change-journal/, history included. It reads the public goatcore
+# repository and writes only to this repository with this repository's own
+# workflow token; nothing outside this repository holds a credential for it.
+# The split carries this file, so every run keeps the workflow in place.
+name: mirror-from-goatcore
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-from-goatcore
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'USAREUR-AF/pg-change-journal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Clone goatcore (public, read-only)
+        run: git clone --quiet --filter=blob:none --no-checkout https://github.com/USAREUR-AF/goatcore.git goatcore
+
+      - name: Split ops/postgres/change-journal with its history
+        working-directory: goatcore
+        run: |
+          set -euo pipefail
+          git subtree split --prefix=ops/postgres/change-journal -b split origin/main >/dev/null
+          echo "split head: $(git rev-parse --short split)"
+
+      - name: Update this repository's main
+        working-directory: goatcore
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          current=$(git ls-remote "$remote" refs/heads/main | cut -f1)
+          if [ "$current" = "$(git rev-parse split)" ]; then
+            echo "main is already the split; nothing to do"
+            exit 0
+          fi
+          # The split is the history of goatcore's directory, so main follows it
+          # exactly; the lease refuses if main moved since it was read.
+          git push --force-with-lease="refs/heads/main:${current}" "$remote" split:refs/heads/main

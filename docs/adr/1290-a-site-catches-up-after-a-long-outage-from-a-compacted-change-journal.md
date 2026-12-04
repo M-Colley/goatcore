@@ -4,7 +4,7 @@
 |---|---|
 | Status | Proposed. Built as a prototype in the change that adds this record (`ops/postgres/change-journal/`, version 0.1.0); installed on no goatnet |
 | Date | 2026-12-04 |
-| Repo scope | goat core (`ops/postgres/change-journal/`, `.github/workflows/change-journal-mirror.yml`); mirror `USAREUR-AF/pg-change-journal` (private) |
+| Repo scope | goat core (`ops/postgres/change-journal/`); mirror `USAREUR-AF/pg-change-journal` (private) |
 | Supersedes | — |
 | Superseded by | — |
 | Related | [ADR 1165](1165-island-mode-multi-writer-every-site-admits.md) (island mode: every site writes, write classes), [ADR 1084](1084-block-64r-mgmt-repset-and-two-node-federation.md) (the replicated NetBird tables) |
@@ -79,15 +79,16 @@ archive timeout lengthens the window; it does not bound it.
   installs unchanged from goatcore or from its own repository. It is developed
   in goatcore and mirrored, history included, to the repository
   `USAREUR-AF/pg-change-journal`, which stays private until a separate operator
-  decision to publish it. On each push to goatcore `main` that touches the
-  component, the workflow `.github/workflows/change-journal-mirror.yml` runs
-  `git subtree split --prefix=ops/postgres/change-journal` and force-pushes the
-  result to the mirror's `main`. It authenticates with an SSH key whose public
-  half is a write deploy key on the mirror only, and whose private half is the
-  goatcore Actions secret `CHANGE_JOURNAL_MIRROR_KEY`. The workflow runs only on
-  push to `main`, with `contents: read`, and removes the key file in a step that
-  always runs. Publishing is then a change of the mirror's visibility, not a
-  move of the code.
+  decision to publish it. The mirror pulls; nothing outside it holds a credential
+  for it. The component carries `.github/workflows/mirror-from-goatcore.yml`,
+  which goatcore does not run (GitHub runs only a repository's top-level
+  `.github`) and which becomes the mirror's own workflow once the directory is
+  split out. In the mirror it runs hourly and on demand: it clones the public
+  goatcore, runs `git subtree split --prefix=ops/postgres/change-journal`, and
+  updates the mirror's `main` with the mirror's own workflow token
+  (`contents: write` on the mirror only). The first copy is placed once by hand;
+  every later run carries the workflow forward. Publishing is then a change of
+  the mirror's visibility, not a move of the code.
 
 ## Alternatives considered
 
