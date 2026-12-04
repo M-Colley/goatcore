@@ -235,12 +235,16 @@ jobs:
           portal-c1-grant-both-sides
           portal-c1-govern-nominate-both-sides
           portal-c2-slot-claim-both-sides
+          portal-c2-collect-once-both-sides
           portal-c2-machine-enroll-both-sides
           portal-c2-enrolment-owner-only
+          portal-c3-grant-revoke-both-sides
           portal-c4-probation-hold-both-sides
           portal-c5-affiliation-repair-hub-only
+          portal-x1-rotate-at-a-edit-at-b
           portal-x3-remove-last-admins-both-sides
           portal-x7-subject-edit-either-side
+          portal-x9-runtime-write-vs-rekey
 
   partition-harness-delay-console:
     runs-on: ubuntu-24.04
@@ -282,6 +286,7 @@ jobs:
           ops/postgres/spock/tests/partition-harness/run.sh
           console-c1-invite-mint-both-sides
           console-c1-negative-pair-both-sides
+          console-c1-reactivation-request-both-sides
           console-c2-claim-both-runners
           console-c2-decide-off-owner-refused
           console-c2-invite-edit-owner-only
