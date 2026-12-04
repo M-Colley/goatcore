@@ -1,0 +1,167 @@
+---
+# standup-bundle-sources.yml — the site bundle's package mirror as each host's first
+# package source for the run (docs/design/site-bundle.md section 5).
+#
+#   ansible-playbook -i inventory/mgmt-hosts.ini standup-bundle-sources.yml -e target=<site>_hosts -e standup_bundle=<bundle dir>
+#   ansible-playbook -i inventory/mgmt-hosts.ini standup-bundle-sources.yml -e target=<site>_hosts -e standup_bundle_state=absent
+#
+# present: the bundle's apt/ (goatbuilder bundle --ubuntu) is copied to
+# /var/lib/goat-site-bundle/apt and listed ahead of every other source, one stanza per
+# suite, signed by the archive key the OS ships. The host's own apt therefore checks the
+# copied InRelease and each .deb's digest exactly as it does against the internet, and
+# takes from the bundle each package it holds. The internet sources stay listed after
+# it. A bundle with no apt/ changes nothing. In an offline run (GOAT_DEPLOY_OFFLINE=1,
+# which goatbuilder --offline sets) the bundle is the only source: the host's own
+# sources are set aside for the run, renamed with .goat-bundle-off, which apt does not read.
+#
+# absent: the source and the copy are removed and any source set aside is put back, so
+# the host's sources are as they were before the run. apt re-reads them, except in an
+# offline run, which reaches nothing. Both standup and join-node run it after their last phase.
+#
+# Safe to re-run.
+- name: "standup: the site bundle's package mirror as the first apt source on {{ target | default('?') }} ({{ standup_bundle_state }})"
+  hosts: "{{ target | default('__no_target__') }}"
+  gather_facts: false
+  become: true
+  vars:
+    standup_bundle_state: present
+    standup_bundle_apt_dir: /var/lib/goat-site-bundle/apt
+    standup_bundle_apt_source: /etc/apt/sources.list.d/00-goat-site-bundle.sources
+    standup_bundle_apt_keyring: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    standup_bundle_only: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') == '1' }}"
+  tasks:
+    - name: target names one site's host-group, and the state is present or absent
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target | length > 0
+          - standup_bundle_state in ['present', 'absent']
+          - standup_bundle_state == 'absent' or (standup_bundle | default('') | length > 0)
+        fail_msg: "Pass -e target=<site>_hosts and either -e standup_bundle=<bundle dir> or -e standup_bundle_state=absent."
+      run_once: true
+
+    - name: the source and the copy are removed
+      when: standup_bundle_state == 'absent'
+      block:
+        - name: the bundle's apt source is removed
+          ansible.builtin.file:
+            path: "{{ standup_bundle_apt_source }}"
+            state: absent
+          register: standup_bundle_source_removed
+
+        - name: the bundle's package copy is removed
+          ansible.builtin.file:
+            path: "{{ standup_bundle_apt_dir | dirname }}"
+            state: absent
+
+        - name: the host's own sources an offline run set aside
+          ansible.builtin.find:
+            paths: [/etc/apt, /etc/apt/sources.list.d]
+            patterns: "*.goat-bundle-off"
+          register: standup_bundle_set_aside
+
+        - name: the host's own sources are put back
+          ansible.builtin.command:
+            argv: [mv, -n, "{{ item.path }}", "{{ item.path | regex_replace('[.]goat-bundle-off$', '') }}"]
+          loop: "{{ standup_bundle_set_aside.files }}"
+          register: standup_bundle_put_back
+          changed_when: true
+
+        - name: apt reads its own sources again
+          ansible.builtin.command:
+            argv: [apt-get, update]
+          # Offline, the restored sources are the internet's: the next online run's
+          # apt reads them, and this run fetches nothing.
+          when: (standup_bundle_source_removed.changed or standup_bundle_put_back.changed) and not (standup_bundle_only | bool)
+          changed_when: true
+
+    - name: the bundle's mirror is listed first
+      when: standup_bundle_state == 'present'
+      block:
+        - name: the package indexes the bundle holds (apt/dists/<suite>/<component>/binary-<arch>/Packages.xz)
+          ansible.builtin.find:
+            paths: "{{ standup_bundle }}/apt/dists"
+            patterns: Packages.xz
+            recurse: true
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: standup_bundle_indexes
+
+        - name: each suite the bundle mirrors (a run_once result reaches every host of the play)
+          ansible.builtin.set_fact:
+            standup_bundle_pairs: >-
+              {{ standup_bundle_indexes.files | map(attribute='path')
+                 | map('regex_replace', '^.*/dists/([^/]+)/([^/]+)/binary-[^/]+/Packages[.]xz$', '\1 \2')
+                 | unique | sort }}
+            standup_bundle_suites: >-
+              {{ standup_bundle_indexes.files | map(attribute='path')
+                 | map('regex_replace', '^.*/dists/([^/]+)/[^/]+/binary-[^/]+/Packages[.]xz$', '\1')
+                 | unique | sort }}
+
+        - name: the bundle has no package mirror; the hosts' sources are unchanged
+          ansible.builtin.debug:
+            msg: "{{ standup_bundle }} holds no apt/ package indexes: packages are fetched from the hosts' own sources"
+          run_once: true
+          when: standup_bundle_suites | length == 0
+
+        - name: the bundle's apt/, as one archive on this machine
+          ansible.builtin.command:
+            argv: [tar, -C, "{{ standup_bundle }}/apt", -cf, "{{ standup_bundle }}/apt.tar", .]
+          delegate_to: localhost
+          become: false
+          run_once: true
+          changed_when: false
+          when: standup_bundle_suites | length > 0
+
+        - name: the package copy's directory, readable by apt's own user
+          ansible.builtin.file:
+            path: "{{ standup_bundle_apt_dir }}"
+            state: directory
+            mode: "0755"
+          when: standup_bundle_suites | length > 0
+
+        - name: the bundle's apt/ on the host
+          ansible.builtin.unarchive:
+            src: "{{ standup_bundle }}/apt.tar"
+            dest: "{{ standup_bundle_apt_dir }}"
+            mode: "u=rwX,go=rX"
+          when: standup_bundle_suites | length > 0
+
+        - name: the bundle's mirror, listed ahead of every other source
+          ansible.builtin.copy:
+            dest: "{{ standup_bundle_apt_source }}"
+            mode: "0644"
+            content: |
+              # The site bundle's package mirror, for this run only: standup-bundle-sources.yml
+              # removes it after the run's last phase (docs/design/site-bundle.md section 5).
+              {% for suite in standup_bundle_suites %}
+              Types: deb
+              URIs: file:{{ standup_bundle_apt_dir }}
+              Suites: {{ suite }}
+              Components: {{ standup_bundle_pairs | select('match', suite ~ ' ') | map('regex_replace', '^[^ ]+ ', '') | join(' ') }}
+              Signed-By: {{ standup_bundle_apt_keyring }}
+
+              {% endfor %}
+          when: standup_bundle_suites | length > 0
+
+        - name: offline, the host's own sources
+          ansible.builtin.find:
+            paths: [/etc/apt/sources.list.d]
+            patterns: ["*.list", "*.sources"]
+            excludes: ["{{ standup_bundle_apt_source | basename }}"]
+          register: standup_bundle_own_sources
+          when: standup_bundle_suites | length > 0 and standup_bundle_only | bool
+
+        - name: offline, the host's own sources are set aside for the run (apt reads only the bundle)
+          ansible.builtin.command:
+            argv: [mv, -n, "{{ item }}", "{{ item }}.goat-bundle-off"]
+            removes: "{{ item }}"
+          loop: "{{ (standup_bundle_own_sources.files | default([]) | map(attribute='path') | list) + ['/etc/apt/sources.list'] }}"
+          when: standup_bundle_suites | length > 0 and standup_bundle_only | bool
+
+        - name: apt reads the bundle's indexes, checked against the archive's signature
+          ansible.builtin.command:
+            argv: [apt-get, update]
+          when: standup_bundle_suites | length > 0
+          changed_when: true

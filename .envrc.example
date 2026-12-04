@@ -1638,7 +1638,7 @@ export GOAT_DEPLOY_LADDER_SKIP=""
 # ops/scripts/deploy-component.sh
 export GOAT_DEPLOY_LOG_DIR=""
 
-# ops/ansible/roles/rollback-ledger/tasks/main.yml, ops/scripts/fresh-source.sh …
+# ops/ansible/roles/rollback-ledger/tasks/main.yml, ops/ansible/standup-bundle-sources.yml …
 export GOAT_DEPLOY_OFFLINE=""
 
 # ops/ansible/roles/isitup/tasks/rows-build.yml, ops/ansible/roles/rollback-ledger/tasks/main.yml

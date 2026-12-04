@@ -2702,6 +2702,13 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     } else {
         ev.insert(at, luks_row);
     }
+    // --bundle: the bundle's package mirror is the node's first apt source from
+    // before phase 5's first package (the site cache, LUKS, the baseline) until
+    // the plan's last step removes it (docs/design/site-bundle.md section 5).
+    if let Some(b) = o.bundle {
+        let first = ev.iter().position(|e| e.n == 5).expect("phase 5");
+        ev.insert(first, p(5, "A", "the site bundle's package mirror, the node's first apt source for the run (standup-bundle-sources.yml; an offline run reads only it)", format!("cd '{r}/ops/ansible' && {pre} {inv_before} standup-bundle-sources.yml -e target={group} -e standup_bundle={} -l {node}", sh_word(&b.display().to_string()))));
+    }
     if reach_declared {
         ev.last_mut().expect("phase 11").cmd = format!("cd '{r}/ops/ansible' && {pre} {inv_after} wireguard-kmod.yml -e target={group} -l {node}");
         let typed_file = target.inventory(site).unwrap_or_default();
@@ -2841,6 +2848,10 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     if let Some(b) = o.bundle {
         let at = ev.iter().position(|x| x.n == 13).unwrap_or(ev.len());
         ev.insert(at, p(13, "A", "the site bundle's images loaded on the node, then every pinned image it lacks pulled", format!("cd '{r}/ops/ansible' && {pre} {inv_after} standup-image-pull.yml -e target={group} -e standup_bundle={} -l {node}", sh_word(&b.display().to_string()))));
+    }
+    if o.bundle.is_some() {
+        let gate = ev.iter().rposition(|e| e.n == 15).unwrap_or(ev.len());
+        ev.insert(gate, p(14, "A", "the site bundle's package source removed from the node (its own apt sources, as before the run)", format!("cd '{r}/ops/ansible' && {pre} {inv_after} standup-bundle-sources.yml -e target={group} -e standup_bundle_state=absent -l {node}")));
     }
     Ok(ev)
 }
@@ -5312,6 +5323,31 @@ mod tests {
     }
 
     const LUKS_NODE: &str = "luks_installer_partitions:\n  - {name: root, device: /dev/nvme0n1p3, expected_vg: ubuntu-vg, unlock_class: tpm2, passphrase: \"{{ lookup('env', 'ZAGROS_B_CORE_A_LUKS_PASS') }}\"}\nluks_encrypted_lvs:\n  - {name: docker-data, vg: ubuntu-vg, mount_point: /opt/docker-data}\n";
+
+    /// Gate row C1: with a site bundle, its package mirror is the node's first
+    /// apt source, ahead of every phase-5 step that installs a package (the site
+    /// cache, LUKS, the baseline), and it is removed before the closing gate
+    /// (docs/design/site-bundle.md section 5). With no bundle, neither step.
+    #[test]
+    fn a_bundles_package_mirror_is_the_nodes_first_source_and_is_removed_before_the_gate() {
+        let t = joiner_checkout();
+        host_vars(&t, LUKS_NODE);
+        let b = Path::new("/bundles/site-bundle-zagros-b");
+        for class in ["core", "obs"] {
+            let group = if class == "core" { "zagros_b_hosts" } else { "zagros_b_obs_hosts" };
+            let ph = plan(t.path(), &Options { bundle: Some(b), ..opts("zagros-b", class, "zagros") }).unwrap();
+            let src = ph.iter().position(|p| p.cmd.contains(&format!("standup-bundle-sources.yml -e target={group} -e standup_bundle=/bundles/site-bundle-zagros-b -l node-x"))).unwrap_or_else(|| panic!("{class}: no bundle source"));
+            assert_eq!((ph[src].n, ph[src].kind), (5, "A"), "{class}");
+            for play in [" site-cache-client.yml ", " mgmt-host-luks.yml ", " mgmt-host-baseline.yml "] {
+                let at = ph.iter().position(|p| p.cmd.contains(play)).unwrap_or_else(|| panic!("{class}: no{play}"));
+                assert!(src < at, "{class}: {play} runs before the bundle source");
+            }
+            let gone = ph.iter().position(|p| p.cmd.contains(&format!("standup-bundle-sources.yml -e target={group} -e standup_bundle_state=absent -l node-x"))).unwrap_or_else(|| panic!("{class}: no removal"));
+            assert!(ph[gone + 1..].iter().all(|p| p.kind == "GATE"), "{class}: a step after the removal changes the node: {:?}", ph[gone + 1..].iter().map(|p| &p.label).collect::<Vec<_>>());
+            let none = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            assert!(!none.iter().any(|p| p.cmd.contains("standup-bundle-sources.yml")), "{class}: a run with no bundle lists its source");
+        }
+    }
 
     /// Gate rows I3 and C1: a node that declares LUKS entries is encrypted in
     /// phase 5, before the baseline installs Docker, so Docker's data-root is
