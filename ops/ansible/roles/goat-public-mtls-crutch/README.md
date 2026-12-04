@@ -28,7 +28,7 @@ substrate-as-code state per ADR 0843 §D5.
 | Stages the offline-CA root cert | mounted into the Traefik container at `crutch_offline_ca_root_path_host` |
 | Renders Traefik static + dynamic config | dynamic.yml carries the `crutch-mtls` TLS options + per-route map + `extract-client-cn` + `strip-inbound-goat-device-id` middlewares |
 | Renders the docker-compose stanza | host-network mode, Traefik 3.x, single container |
-| Renders the CRL refresh script + systemd timer | 5-min cadence; emits a Prometheus textfile metric |
+| Renders the CRL refresh script + systemd timer | 5-min cadence; installs, in the file the container mounts, only a current CRL from the issuer of client certificates with a higher CRL number; emits a Prometheus textfile metric. Traefik does not read the CRL: revocation is designed, not built (`docs/design/env-doors.md`) |
 | Brings up Traefik via `docker_compose_v2` | restart-unless-stopped |
 | **Post-deploy self-test** | no-client-cert handshake on TCP 443 MUST fail with a TLS alert; play fails-fast if the gate drifts |
 
