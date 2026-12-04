@@ -1662,6 +1662,11 @@ pub fn find(repo: &Path, core_group: &str) -> Result<Option<RoleCore>, String> {
 /// in clean absolute form, the form [`compose_form`] gives paths; and any
 /// other value holding whitespace, a control character, '=', a quote or a
 /// backslash.
+/// goat_leaf.py's `_HOME_LOOKUP`: the controller's home, as the play reads it.
+fn home_lookup() -> regex::Regex {
+    regex::Regex::new(r"\{\{\s*lookup\(\s*'env'\s*,\s*'HOME'\s*\)\s*\}\}").expect("regex")
+}
+
 fn plain_value(key: &str, v: &str) -> Result<(), String> {
     if v.contains("{%") || v.contains("{#") {
         return Err("holds a Jinja statement or comment ('{%' or '{#')".into());
@@ -2080,6 +2085,15 @@ impl RoleCore {
                 None => Ok(None),
                 Some(serde_json::Value::String(s)) => {
                     let s = s.replace("{{ site_id }}", &self.site_id);
+                    // The state root's declared form, `{{ lookup('env', 'HOME') }}/...`,
+                    // is rendered by goat_leaf itself (filter_plugins/goat_leaf.py,
+                    // _HOME_LOOKUP): the same pattern becomes `~`, which it expands.
+                    let s = match k {
+                        "goat_controller_state_dir" => {
+                            home_lookup().replace_all(&s, "~").into_owned()
+                        }
+                        _ => s,
+                    };
                     if s.is_empty() || s.contains("{{") {
                         Err(not(format!(
                             "takes {k} = '{s}', which is not a plain value"
@@ -3486,6 +3500,43 @@ mod tests {
                 "{cmd}"
             );
         }
+    }
+
+    /// group_vars/all.yml declares goat_controller_state_dir as
+    /// `{{ lookup('env', 'HOME') }}/.goat/state`; goat_leaf.py renders that form
+    /// itself, so the leaf path is read the same way. Any other template is
+    /// still refused (GB-236), not guessed.
+    #[test]
+    fn the_leaf_under_a_state_dir_in_the_controllers_home_is_read_as_goat_leaf_reads_it() {
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let plugin = std::fs::read_to_string(real.join("ops/ansible/filter_plugins/goat_leaf.py")).unwrap();
+        let r = checkout(&[INV, GV, ("ops/ansible/filter_plugins/goat_leaf.py", plugin.as_str())]);
+        let c = find(r.path(), "zagros_core").unwrap().unwrap();
+        set_test_inventory_list(Some(
+            serde_json::json!({"core_router": {"hosts": ["zagros-core"]}}),
+        ));
+        let state = |v: &str| {
+            set_test_host_vars(Some(Ok([(
+                "goat_controller_state_dir".to_string(),
+                serde_json::Value::String(v.to_string()),
+            )]
+            .into_iter()
+            .collect())));
+            c.leaf_path(r.path(), "zenoh_router_leaf_cert_path", "router-cert.pem")
+        };
+        let p = state("{{ lookup('env', 'HOME') }}/.goat/state").unwrap();
+        let shown = p.display().to_string();
+        assert!(
+            shown.ends_with("/.goat/state/zagros-leaves/router-cert.pem") && !shown.contains('~') && !shown.contains("{{"),
+            "{shown}"
+        );
+        let e = state("{{ goat_state_root }}/goat").unwrap_err();
+        assert!(
+            e.contains("GB-236") && e.contains("goat_controller_state_dir") && e.contains("goat_state_root"),
+            "{e}"
+        );
+        set_test_host_vars(None);
+        set_test_inventory_list(None);
     }
 
     #[test]
