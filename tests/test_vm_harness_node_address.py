@@ -132,6 +132,31 @@ class NodeAddress(unittest.TestCase):
         self.assertNotIn("UserKnownHostsFile=/dev/null", f)
 
 
+class RealDisk(unittest.TestCase):
+    """A real machine's disk is left as it is: its group declares the exclusion
+    (GB-481), so join-node does not manage it, and the record says so."""
+    src = SCRIPT.read_text()
+
+    def test_both_legs_declare_the_real_machines_disk_unmanaged(self):
+        for group in ("NJG", "TPG"):
+            self.assertIn(f'[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "${group}"; '
+                          f'else lab_disk_unencrypted "${group}"; fi', self.src)
+
+    def test_the_helper_declares_the_exclusion_and_records_it(self):
+        body = function(self.src, "real_disk_unmanaged")
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / "goatcore/ops/ansible/group_vars").mkdir(parents=True)
+            p = sh('on_laptop() { HOME=%s bash -c "$1"; }\nDECLS=()\nREAL=ubuntu@192.0.2.10\n%s'
+                   'real_disk_unmanaged zagros_network_jump_hosts && printf "%%s\\n" "${DECLS[@]}"\n' % (home, body))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            f = home / "goatcore/ops/ansible/group_vars/zagros_network_jump_hosts/zz-real-disk.yml"
+            self.assertEqual(yaml.safe_load(f.read_text()), {"luks_volumes_mgmt_host": []})
+            self.assertIn("not managed by this run", f.read_text())
+            self.assertIn("join-node is told not to manage it", p.stdout)
+            self.assertIn("real-node.txt", p.stdout)
+
+
 class TapDeclaration(unittest.TestCase):
     src = SCRIPT.read_text()
 
@@ -165,7 +190,7 @@ class TapDeclaration(unittest.TestCase):
         self.assertIn("ops/e2e/bench/tap-run.sh", real)
         for vm_only in ("tp_machine", "tp_silent", "TP_FEED", "tp_stop"):
             self.assertNotIn(vm_only, real)
-        self.assertIn('[ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$TPG"', leg)
+        self.assertIn('[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$TPG"; else lab_disk_unencrypted "$TPG"; fi', leg)
         self.assertIn('cat > host_vars/$TP.yml" < <(tap_decl)', leg)
 
 

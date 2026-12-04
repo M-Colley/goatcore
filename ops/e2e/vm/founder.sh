@@ -153,7 +153,7 @@
 # goat-lab-link runs the tap end, a tap device lan0, at every boot. The laptop's key is
 # added to USER's authorized keys there, and the machine is declared as USER, with the
 # small-computer family when its board is a Raspberry Pi and host-class otherwise; its
-# disk is declared as it is. LAB ONLY: the frames cross the network between the two
+# disk is left as it is, declared excluded (GB-481). LAB ONLY: frames cross the network between the two
 # unencrypted. A real tap's declaration takes its ports from FOUNDER_TAP_PORTS (one or
 # two names, two inline), its mode from FOUNDER_TAP_MODE (listen, the default, or
 # inline) and a watchdog module from FOUNDER_TAP_WATCHDOG_MODULE (none by default); its
@@ -682,6 +682,14 @@ lab_disk_unencrypted() {
   on_laptop "cd ~/goatcore/ops/ansible && mkdir -p group_vars/$1 && printf '%s\n' '# The lab machine'\''s disk: the cloud image is not encrypted (GB-481).' 'luks_volumes_mgmt_host: []' > group_vars/$1/zz-vm-disk.yml" || return 1
   DECLS+=("group_vars/$1/zz-vm-disk.yml: luks_volumes_mgmt_host: [], the lab machine's disk, as the goatlite declares its own: no LUKS volume (the lab's cloud image is not encrypted; GB-481)")
 }
+# real_disk_unmanaged <group>: the real machine's (--node-address) disk is left as it is,
+# whatever it holds: its group declares the exclusion as the lab's VMs do (GB-481), so
+# join-node does not manage it. The run measures the machine's enrolment, not its
+# encryption; the record names its root device (real-node.txt).
+real_disk_unmanaged() {
+  on_laptop "cd ~/goatcore/ops/ansible && mkdir -p group_vars/$1 && printf '%s\n' '# The real machine'\''s disk is not managed by this run: join-node leaves it as it is (GB-481).' 'luks_volumes_mgmt_host: []' > group_vars/$1/zz-real-disk.yml" || return 1
+  DECLS+=("group_vars/$1/zz-real-disk.yml: luks_volumes_mgmt_host: [], the real machine's disk ($REAL) left as it is: join-node is told not to manage it, whatever it holds; the run measures the machine's enrolment, not its encryption; its root device is in real-node.txt (GB-481)")
+}
 # class_acl <SUFFIX> <what the class is>: a class the goatlite's ACL does not carry, added
 # as a person adds one: the group in the goatlite's taxonomy block, and in its rule
 # intents PLATFORM-ADMIN reaching it on tcp 22, one way, which join-node requires before
@@ -1163,7 +1171,7 @@ EOF
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=$NJ_USER\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nplatform_family: $NJ_FAMILY\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_image: \"$GS_IMAGE\"\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
     DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION), the $NJ_FAMILY family and the connector's values")
     STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, which has no public build (ADR 1280 decision 5), so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
-    [ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$NJG" || STOPPED="declaring $NJG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$NJG"; else lab_disk_unencrypted "$NJG"; fi || STOPPED="declaring $NJG's disk"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 13 ]; then
         on_laptop "ssh -o BatchMode=yes $NJ_USER@$NJ_ADDR 'sudo sh -eu'" <<'SPIFFE' || { STOPPED="the SPIFFE stand-in on $NJ"; break; }
@@ -1541,7 +1549,7 @@ PY
     [ -n "$STOPPED" ] || sign_intent_script tp-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step tp-pins "goatbuilder -v --offline pins --yes && python3 ~/tp-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^goatrope_release: ops/ansible/group_vars/$TPG/pins.yml" || STOPPED="the pins and the signed intent with $TPG"
     DECLS+=("goatrope, the public pins' opt-in release row, listed under the goatnet's opt_in in lite-pins.yaml, the tap's group $TPG a member of $NET, its pins.yml (goatrope_release) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA by the goatlite render's own signing step")
-    [ -n "$STOPPED" ] || [ -n "$REAL" ] || lab_disk_unencrypted "$TPG" || STOPPED="declaring $TPG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$TPG"; else lab_disk_unencrypted "$TPG"; fi || STOPPED="declaring $TPG's disk"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "tp-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $TP --class network-tap --address $TP_ADDR --from $n --to $n" || { STOPPED="join-node --class network-tap phase $n"; break; }
     done
