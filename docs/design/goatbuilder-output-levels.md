@@ -5,11 +5,11 @@ the four levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the
 failure block, quiet's table, debug's setting names for the project settings
 and a run's inputs, the running line of a step that runs in the foreground,
 with its usual time and its task, `--progress json`'s events, steps that
-run side by side included, the `skipped` and `stopped` results, and the steps
-of `grow` and `image`, all unit- and fixture-tested, not measured on a host.
-**Designed, not built**: running lines for steps that run at the same time (in
-text, and `step-running` for them in JSON), and the read-only verbs' child
-processes at verbose and debug.
+run side by side included, the `skipped` and `stopped` results, the steps of
+`grow` and `image`, and the read-only verbs' child processes at verbose and
+debug, all unit- and fixture-tested, not measured on a host. **Designed, not
+built**: running lines for steps that run at the same time (in text, and
+`step-running` for them in JSON).
 Tracking issue: #1562.
 
 | Related | |
@@ -341,7 +341,17 @@ accept them too.
   child processes go through the runner outside a phase, as probes. At normal
   they print what they print today; at quiet their table keeps the verdict and
   the problems; at verbose and debug a probe's output and command show as for a
-  step.
+  step. **Built**: such a verb starts no run, so each child process it runs is
+  a probe outside a run. The verb's `output.log` keeps its command as
+  `[probe] $ <command>` and its captured output as `[probe] <line>`; verbose
+  prints the captured output, indented, and debug prints `  $ <command>` before
+  it. A command that streams its own output (`status` in the runner) keeps the
+  terminal as before. Every line is redacted; the caller gets the output
+  unchanged. Only these verbs' probes show: a dry run of a verb that drives
+  hosts also starts no run, and its probes stay off stderr at every level, so
+  `-o json` stdout and stderr together stay one JSON document (the parity
+  gates read them so). For the same reason a read-only verb run with `-o json`
+  or `-o yaml` writes its probes to its log alone, at every level.
 
 ### Not in scope
 
@@ -384,7 +394,7 @@ help, book, tutorial and tutor text.
    each step run in the background, and only events on stderr.
 5. The verbs without phases today: `grow` and `image` move to `runner::phase`,
    and the read-only verbs' child processes print as probes at verbose and debug.
-   **Built** for `grow` and `image`.
+   **Built** for `grow`, `image` and the read-only verbs' probes.
    (Quiet's table for every verb came with PR 2.)
 
 When a PR lands, the part of this record it builds moves from **designed** to

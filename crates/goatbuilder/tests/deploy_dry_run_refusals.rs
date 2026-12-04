@@ -389,3 +389,26 @@ fn an_edited_digest_in_an_assembled_tree_fails_the_dry_run() {
     both(&w, Some("x"), &["fresh-source", "intent"], &["GB-064", "GB-383"]);
     both_refuse_for_real(&w, Some("x"), &["GB-064"]);
 }
+
+/// The parity gate (ops/goatbuilder/parity-deploy.sh) reads `-o json deploy
+/// --dry-run`'s stdout and stderr together as one JSON document, at the verbose
+/// level its harness sets (ops/e2e/release-file.sh). A dry run is not a
+/// read-only verb: its probes (the fresh-source check's `git` reads) print
+/// nothing on stderr at verbose, and the default level prints the same.
+#[test]
+fn a_json_dry_run_prints_one_json_document_at_verbose_and_at_the_default_level() {
+    let w = World::new();
+    for level in [None, Some("verbose")] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
+        c.args(["-o", "json", "deploy", "-C"]).arg(&w.repo).args(["--env", "test_site", "--component", "widget", "--dry-run"]);
+        w.env(&mut c, Some("x"));
+        if let Some(l) = level {
+            c.env("GOATBUILDER_LEVEL", l);
+        }
+        let o = c.output().unwrap();
+        let all = text(&o);
+        let doc: Result<serde_json::Value, _> = serde_json::from_str(&all);
+        assert!(doc.is_ok(), "level {level:?}: stdout and stderr together are not one JSON document:\n{all}");
+        assert!(doc.unwrap()["checks"].is_array(), "level {level:?}: {all}");
+    }
+}
