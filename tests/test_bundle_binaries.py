@@ -11,6 +11,14 @@ Checked:
   - the site's variables select a download: with a netbird version and a goat
     release tag, netbird-client-pin and onboard-runner give their digests for
     the architecture;
+  - every row with a declared digest has a URL a bundle can fetch it from when
+    it is built: its rendered URL, or, where the role learns the URL at run time
+    (a mirror probe, a release API), `bundle_urls`, the addresses the role
+    itself would use, in its order (ADR 1279 decision 5);
+  - with the goatnet's release mirror (goat_release_mirror_base) in the site's
+    variables, the mirror is the first of those addresses;
+  - --group <name> reads the group's variables from the checkout's group_vars
+    (<name>.yml, then each file of <name>/), as Ansible would for its hosts;
   - every get_url the download gate walks is a row;
   - an architecture picks its own file and digest (chrony_exporter);
   - a get_url with no declared checksum stops the list, naming its file and
@@ -37,6 +45,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops/scripts/bundle-binaries.py"
 sys.path.insert(0, str(ROOT / "ops/scripts"))
 import ansible_downloads  # noqa: E402
+
+
+def yaml_load(rel):
+    import yaml
+    return yaml.safe_load((ROOT / rel).read_text())
 
 
 def rows(arch, *extra):
@@ -67,6 +80,46 @@ class BundleBinaries(unittest.TestCase):
                 if row["url"] is not None:
                     self.assertRegex(row["url"], r"^https://[^{}\s]+$", where)
                 self.assertIn(row["kind"], ("binary", "key", "deb"), where)
+
+    def test_every_declared_digest_has_a_url_the_bundle_can_fetch(self):
+        for arch, items in self.lists.items():
+            for row in items:
+                if row["check"] != "declared":
+                    continue
+                where = f"{arch} {row['file']} {row['task']!r} {row['item']!r}"
+                urls = [row["url"]] if row["url"] else row.get("bundle_urls") or []
+                self.assertTrue(urls, f"{where}: no URL a bundle can fetch it from")
+                for u in urls:
+                    self.assertRegex(u, r"^https://[^{}\s]+$", where)
+                if row["url"] is None and row["item"]:
+                    self.assertTrue(all(u.endswith("/" + row["item"]) for u in urls), where)
+
+    def test_the_goatnet_release_mirror_comes_first(self):
+        with tempfile.TemporaryDirectory() as d:
+            v = Path(d) / "vars.yml"
+            v.write_text('goat_release_mirror_base: "https://downloads.example.org"\n')
+            r = rows("amd64", "--vars", str(v))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = [x for x in json.loads(r.stdout) if x["file"] == "roles/goat-get/tasks/deploy.yml"
+                   and x["item"] == "goat-linux-amd64"]
+            self.assertEqual(len(got), 1, got)
+            tag = yaml_load("ops/ansible/roles/goat-get/defaults/main.yml")["goat_get_release_tag"]
+            self.assertEqual(got[0]["bundle_urls"][0], f"https://downloads.example.org/cli/{tag}/goat-linux-amd64")
+            self.assertTrue(got[0]["bundle_urls"][-1].startswith("https://github.com/"), got[0])
+
+    def test_a_group_s_variables_are_read_from_group_vars(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            subprocess.run(["cp", "-r", str(ROOT / "ops/ansible"), str(root / "ansible")], check=True)
+            (root / "ops").mkdir()
+            (root / "ansible").rename(root / "ops/ansible")
+            g = root / "ops/ansible/group_vars/pasture_hosts"
+            g.mkdir()
+            (g / "release.yml").write_text('goat_release_mirror_base: "https://downloads.example.org"\n')
+            r = rows("amd64", "--root", d, "--group", "pasture_hosts")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = [x for x in json.loads(r.stdout) if x["item"] == "goat-linux-amd64"]
+            self.assertTrue(got[0]["bundle_urls"][0].startswith("https://downloads.example.org/cli/"), got)
 
     def test_every_download_the_gate_walks_is_a_row(self):
         walked = set()

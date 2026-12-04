@@ -1,0 +1,14 @@
+code: GB-541
+tool: goatbuilder
+title: goatbuilder bundle could not fetch a download the roles declare
+what: "goatbuilder bundle fetches each file ops/scripts/bundle-binaries.py lists with a URL and a declared digest into the bundle's bin/. One of them could not be fetched (the server refused, answered with an HTTP error, or could not be reached), so the bundle is not finished and its manifest.json was not written."
+causes:
+  - "this machine cannot reach the URL: no internet, a firewall, or a proxy the command does not use"
+  - "the release the URL names was withdrawn or moved by its publisher"
+fixes:
+  - "check that this machine reaches the URL the message names, then run goatbuilder bundle again"
+  - "if the publisher moved the file, update the role's URL and its declared digest together, from the publisher's own checksums"
+read: docs/design/site-bundle.md
+exit: 1
+matches:
+  - "GB-541: "

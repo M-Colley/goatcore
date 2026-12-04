@@ -23,7 +23,8 @@ fn repo() -> PathBuf {
 const DECLARED: &str = "2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683";
 
 /// A goatlite checkout with a stand-in bundle-binaries.py: one download with a
-/// declared digest, one the site selects none of and, when `undigested`, one
+/// declared digest and a URL learned at run time (so `bundle` names it and
+/// fetches nothing), one the site selects none of and, when `undigested`, one
 /// verified after it (no declared digest).
 fn lite_checkout(undigested: bool) -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
@@ -41,10 +42,10 @@ fn lite_checkout(undigested: bool) -> tempfile::TempDir {
     let undigested_row = if undigested { r#" {"file": "roles/goat-get/tasks/main.yml", "task": "goat-get | fetch the release", "check": "verified-after", "sha256": null, "item": null, "url": "https://example.org/goat-get.tar.gz", "dest": "/opt/goat-get.tar.gz", "kind": "binary"},
 "# } else { "" };
     let rows = format!(
-        r#"[{{"file": "roles/docker-engine/tasks/main.yml", "task": "Add Docker apt signing key", "check": "declared", "sha256": "{DECLARED}", "item": null, "url": "https://download.docker.com/linux/ubuntu/gpg", "dest": "/etc/apt/keyrings/docker.asc", "kind": "key"}},
+        r#"[{{"file": "roles/docker-engine/tasks/main.yml", "task": "Add Docker apt signing key", "check": "declared", "sha256": "{DECLARED}", "item": null, "url": null, "dest": "/etc/apt/keyrings/docker.asc", "kind": "key"}},
 {undigested_row} {{"file": "roles/rathole/tasks/main.yml", "task": "rathole | download", "check": "unselected", "sha256": null, "item": null, "url": null, "dest": "/usr/local/bin/rathole", "kind": "binary"}}]"#
     );
-    std::fs::write(d.join("ops/scripts/bundle-binaries.py"), format!("import sys\nassert sys.argv[1:3] == ['--arch', 'amd64'], sys.argv\nprint('''{rows}''')\n")).unwrap();
+    std::fs::write(d.join("ops/scripts/bundle-binaries.py"), format!("import sys\nassert sys.argv[1:5] == ['--arch', 'amd64', '--group', 'pasture_hosts'], sys.argv\nprint('''{rows}''')\n")).unwrap();
     t
 }
 
@@ -78,7 +79,7 @@ fn fake_crane(dir: &Path) -> PathBuf {
     bin
 }
 
-/// The site's bundle, as `goatbuilder bundle` writes it today (images only).
+/// The site's bundle, as `goatbuilder bundle` writes it with no --ubuntu.
 fn built(t: &tempfile::TempDir) -> PathBuf {
     let path = format!("{}:{}", fake_crane(t.path()).display(), std::env::var("PATH").unwrap_or_default());
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))

@@ -1,0 +1,14 @@
+code: GB-542
+tool: goatbuilder
+title: goatbuilder bundle fetched a download whose digest is not the declared one
+what: "goatbuilder bundle checks each file it fetches into bin/ against the sha256 the checkout declares for it. The bytes fetched have another digest, so nothing was kept for that download and the bundle's manifest.json was not written."
+causes:
+  - "the publisher replaced the file at the same URL"
+  - "a mirror or proxy between this machine and the publisher served other bytes"
+fixes:
+  - "fetch the file again from the publisher and compare its sha256 with the one the message names"
+  - "change the role's declared digest only after the publisher's own checksums confirm the new file"
+read: docs/design/site-bundle.md
+exit: 1
+matches:
+  - "GB-542: "

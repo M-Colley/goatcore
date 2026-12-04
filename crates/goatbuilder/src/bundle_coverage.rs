@@ -6,11 +6,11 @@
 //! the manifest says it holds:
 //!
 //! - images: every digest the site's pins name is in the bundle's image layout;
-//! - binaries: every download `ops/scripts/bundle-binaries.py --arch <arch>`
-//!   lists with a declared digest is `bin/<sha256>`, and its bytes have that
-//!   digest (on a goatlite, `--preset lite`: what a goatlite runs); a
-//!   download with no declared digest cannot be carried, so it is missing (a
-//!   download the site selects none of is not needed);
+//! - binaries: every download `ops/scripts/bundle-binaries.py --arch <arch>
+//!   --group <site>_hosts` lists with a declared digest is `bin/<sha256>`, and
+//!   its bytes have that digest (on a goatlite, `--preset lite`: what a goatlite
+//!   runs); a download with no declared digest cannot be carried, so it is
+//!   missing (a download the site selects none of is not needed);
 //! - packages: each name of the declared set the bundle was built from
 //!   (`packages.txt`) is a mirrored `package` item whose file is in `apt/pool`;
 //!   a package the build left out (`not_in_bundle`), or a bundle with no
@@ -39,7 +39,7 @@ pub(crate) fn missing(repo: &Path, dir: &Path, site: &str) -> Result<Vec<String>
     }
 
     let arch = m["arch"].as_str().unwrap_or("amd64");
-    for row in binaries(repo, arch)? {
+    for row in binaries(repo, site, arch)? {
         let task = format!("{} ({})", row["task"].as_str().unwrap_or("?"), row["file"].as_str().unwrap_or("?"));
         match (row["check"].as_str(), row["sha256"].as_str()) {
             (Some("unselected"), _) => {}
@@ -103,12 +103,15 @@ pub(crate) fn check(repo: &Path, dir: &Path, site: &str) -> Result<()> {
 }
 
 /// Every download the roles declare, for one architecture, as
-/// ops/scripts/bundle-binaries.py lists them.
-fn binaries(repo: &Path, arch: &str) -> Result<Vec<serde_json::Value>> {
+/// ops/scripts/bundle-binaries.py lists them with the site's variables (the
+/// group_vars of its hosts' group). The bundle writer and this check read the
+/// same list.
+pub(crate) fn binaries(repo: &Path, site: &str, arch: &str) -> Result<Vec<serde_json::Value>> {
     let script = repo.join("ops/scripts/bundle-binaries.py");
+    let group = format!("{}_hosts", site.replace('-', "_"));
     // A goatlite needs only what a goatlite runs: a playbook it never runs is unselected.
     let preset: &[&str] = if crate::bundle::is_lite(repo) { &["--preset", "lite"] } else { &[] };
-    let o = Cmd::new("python3").arg(&script).args(["--arch", arch]).args(preset).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
+    let o = Cmd::new("python3").arg(&script).args(["--arch", arch, "--group", &group]).args(preset).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
     if !o.status.success() {
         return Err(goat_errors::coded("GB-244", format!("{} --arch {arch} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
     }

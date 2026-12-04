@@ -14,8 +14,11 @@ variables (--vars, a YAML mapping such as its group_vars), the file's set_fact
 entries, the play's and the block's vars and the facts of a host of the
 architecture. A looped task gives a row per item; where the loop is known only
 at run time, its items are the keys the declared digest map holds. A URL the
-role learns at run time (a release API, a mirror probe) is null: the digest is
-what the bundle checks the file against. A download the gate lists as verified
+role learns at run time (a release API, a mirror probe) is null, and
+"bundle_urls" lists the addresses the role itself would fetch it from, in its
+order (BUNDLE_URLS): the goatnet's release mirror, then the release's public
+GitHub asset URL. A mirror that is still the reserved example host is left
+out. The digest is what the bundle checks the file against. A download the gate lists as verified
 after it, or measured at run time, has no declared digest (sha256 null). A
 download whose digest the site's variables select none of (an empty version or
 tag) is "unselected", and so is every download in a role's task file that the
@@ -26,7 +29,11 @@ are the record crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json and
 those they import. A get_url with no declared checksum stops the list: it
 names the file and the task, prints nothing on standard output, and exits 1.
 
-Usage: bundle-binaries.py --arch amd64|arm64 [--vars <site vars.yml>] [--preset lite] [--root <checkout>]
+--group <name> reads that inventory group's variables from the checkout's
+group_vars (<name>.yml, then each file of <name>/ in name order), as Ansible
+does for its hosts; --vars, read after them, overrides them.
+
+Usage: bundle-binaries.py --arch amd64|arm64 [--group <name>] [--vars <site vars.yml>] [--preset lite] [--root <checkout>]
 """
 import argparse
 import json
@@ -55,6 +62,29 @@ COMMON_FACTS = {
 ARCH_COMMANDS = {"dpkg --print-architecture": {"amd64": "amd64", "arm64": "arm64"}}
 # Values every goatnet shares (ops/ansible/group_vars/all.yml), under the site's own.
 SHARED = {}
+# Where a role learns its URL at run time, the addresses it would use, in its
+# order: the release mirror leg (goat_release_mirror_base, cli/<tag>/<asset>)
+# when the role has one, then the release's asset on GitHub.
+GITHUB_ASSET = "https://github.com/{repo}/releases/download/{tag}/{asset}"
+BUNDLE_URLS = {
+    ("roles/goat-get/tasks/deploy.yml", "goat-get | download each release asset to the www dir"): [
+        "{{ goat_get_mirror_base }}/{{ goat_get_mirror_prefix }}/{{ item }}",
+        GITHUB_ASSET.format(repo="{{ goat_get_release_repo }}", tag="{{ goat_get_release_tag }}", asset="{{ item }}"),
+    ],
+    ("roles/goat-get/tasks/deploy.yml", "goat-get | sdk | download each SDK asset to the www/sdk dir"): [
+        GITHUB_ASSET.format(repo="{{ goat_get_sdk_release_repo }}", tag="{{ goat_get_sdk_release_tag }}", asset="{{ item }}"),
+    ],
+    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | download + verify the docs tarball"): [
+        "{{ goat_docs_mirror_base }}/{{ goat_docs_mirror_prefix }}/{{ goat_docs_asset }}",
+        GITHUB_ASSET.format(repo="{{ goat_docs_release_repo }}", tag="{{ goat_docs_release_tag }}", asset="{{ goat_docs_asset }}"),
+    ],
+    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | goatbuilder | download + verify the tarball"): [
+        GITHUB_ASSET.format(repo="{{ goat_docs_goatbuilder_release_repo }}", tag="{{ goat_docs_goatbuilder_release_tag }}",
+                            asset="{{ goat_docs_goatbuilder_asset }}"),
+    ],
+}
+# Reserved names (RFC 2606) never resolve: a mirror left at its example default is not set.
+RESERVED_HOST = re.compile(r"^https?://[^/]*\.(example|invalid|test)(:\d+)?(/|$)")
 DEB = re.compile(r"\.deb$")
 KEY = re.compile(r"(\.asc|\.gpg|/gpg)$|/keyrings/")
 
@@ -286,8 +316,19 @@ def rows(arch, site, plays=None):
                     dest = render(str(spec.get("dest", "")), c)
                 except jinja2.exceptions.TemplateError:
                     dest = str(spec.get("dest", ""))
-                out.append(dict(base, item=item, sha256=digest, url=url, dest=dest,
-                                kind=kind(url or str(item or ""), dest)))
+                row = dict(base, item=item, sha256=digest, url=url, dest=dest,
+                           kind=kind(url or str(item or ""), dest))
+                if url is None and key in BUNDLE_URLS:
+                    urls = []
+                    for t in BUNDLE_URLS[key]:
+                        try:
+                            u = render(t, c)
+                        except jinja2.exceptions.TemplateError:
+                            continue
+                        if "{{" not in u and not RESERVED_HOST.match(u) and u not in urls:
+                            urls.append(u)
+                    row["bundle_urls"] = urls
+                out.append(row)
     return out, problems
 
 
@@ -295,6 +336,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--arch", required=True, choices=sorted(FACTS))
     ap.add_argument("--vars", help="a YAML mapping of the site's variables (its group_vars)")
+    ap.add_argument("--group", help="an inventory group whose group_vars are the site's variables")
     ap.add_argument("--preset", choices=["lite"], help="only what a goatlite runs: a playbook no goatlite runs is unselected")
     ap.add_argument("--root", help="the goatcore checkout to read (default: this one)")
     a = ap.parse_args()
@@ -305,9 +347,14 @@ def main():
     if shared.exists():
         SHARED.update(dl.load(shared) or {})
     site = {}
+    if a.group:
+        g = dl.ANSIBLE / "group_vars"
+        for f in [g / f"{a.group}.yml", g / f"{a.group}.yaml"] + sorted((g / a.group).glob("*.y*ml")):
+            if f.is_file():
+                site.update(dl.load(f) or {})
     if a.vars:
         import yaml
-        site = yaml.safe_load(Path(a.vars).read_text()) or {}
+        site.update(yaml.safe_load(Path(a.vars).read_text()) or {})
     out, problems = rows(a.arch, site, lite_plays() if a.preset == "lite" else None)
     if problems:
         print("\n".join(problems), file=sys.stderr)

@@ -640,7 +640,8 @@ pub enum Cmd {
     /// the site's pins name, copied by digest with crane into one OCI layout, and
     /// a manifest of every item, for a stand-up that downloads nothing. With
     /// --ubuntu, a partial mirror of that release's archive holding the site's
-    /// packages and their dependencies. The binaries are not in it yet.
+    /// packages and their dependencies. Each file the roles download with a
+    /// declared digest, fetched into bin/<sha256> and checked.
     Bundle(BundleArgs),
     /// Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown
     /// into ops/goatbuilder/goatbuilder.yaml with the same values, the generated
