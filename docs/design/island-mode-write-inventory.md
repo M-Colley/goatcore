@@ -386,8 +386,10 @@ the five classes, or adds a rule the design does not yet state.
 | X15 | A counter on a shared row | N19: `accounts.network_serial` (bumped by every group, policy, nameserver and peer change and every enrolment; `IncrementNetworkSerial` `sql_store.go:3378`); `setup_keys.used_times` | Both sites increment from the same value and last-write-wins keeps one. The serial can then go backwards for peers at the other site, and the client ignores any network map whose serial is below the one it holds (NetBird `client/internal/engine.go`, `e.networkSerial > serial`); a map with an equal serial is taken. A one-off key can enrol a peer at each site | Designed, not built: (a) a BEFORE UPDATE trigger on `accounts`, enabled ALWAYS, keeps `network_serial` from going down at a site. Alone it does not converge: last-writer-wins drops an incoming update older than the local row without firing a trigger, so a site that wrote last with a lower serial keeps it, and the sites differ for good. (b) A table `goat_network_serial_served(site, account_id, serial)`, one row per site, written by each site only for itself, so its rows never conflict, in the `netbird_mgmt` set. (c) When another site's row lands, a trigger enabled ALWAYS raises the local `network_serial` to the highest any site served, under the replica role so the raise does not replicate; both sites end on that value. Open question: a write that arrives by replication does not make that site's management push network maps, so after heal a peer learns the other site's changes only at the next change its own management makes; what makes each site's management push after heal is not designed. Peers enrolled from one key above its `usage_limit`: a view over peers per setup key, feeding the resolution queue as `value_collisions` does for the console and portal stores; the NetBird store has no such view (designed, not built) |
 
 Measured by the partition harness (PR #2083), not covered by a rule above: Kratos rewrites an
-identity's credential rows with fresh ids on every admin write, so C41, C44, K4 and K11 at two
-cut-off sites never converge (F-590);
+identity's credential rows with fresh ids on every admin write, so C44, K4 and K11 at two
+cut-off sites never converge (F-590). C41, a create, converges by the hub's resolution of the
+class 4 collision: B's identity is deleted and A's is resaved, which writes A's credential rows
+again so they reach B (ADR 1205 D7, §11);
 N15 POSTed a missing warrant policy at each cut-off site (F-591). **Built** 2026-11-14:
 `netbird-acl-cutover.yml -e cut_off=true` only `PUT`s existing policy ids, and refuses with GB-295,
 before any write, a run that would create or delete a policy; the scenario models that mode.
@@ -668,6 +670,7 @@ and, for a one-site-only path, when its refusal scenario passes.
 | C38 | 1 | every site | `console-c1-invite-mint-both-sides`: built | `console-c1-invite-mint-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C39 | 4 | every site, a collision to the resolution queue | `console-c4-invite-token-both-sides`: built | `console-c4-invite-token-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C40 | 3 | every site | `console-c3-invite-revoke-vs-consume`: designed (the in-memory invite store has no Postgres table until C38's is built) | not measured in the partition harness job: designed | n/a |
+| C41 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 
 The portal and console paths (§3, §4) get the same three columns once their stores are at the
 multi-writer schema (gate rows I1, I2).
