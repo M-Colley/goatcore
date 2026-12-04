@@ -57,7 +57,7 @@ the record's `lab-arrangements.txt`, and `summary.json` lists them under `lab_ar
 
 | Arrangement | Why |
 |---|---|
-| The laptop serves its own clock on `10.88.0.1` udp 123 (`lab-sntp.py`), and `goatlite.yaml` declares `lite.time_sources: [10.88.0.1]` | A site with no route out reaches no public NTS server; it declares a time server on its LAN, and phase 5 stops with GB-514 without one ([universal-ntp-hygiene.md](../../../docs/design/universal-ntp-hygiene.md)). The laptop stands in for that server |
+| The laptop serves its own clock on `10.88.0.1` udp 123 (`lab-sntp.py`), and `goatlite.yaml` declares `lite.time_sources: [10.88.0.1]` and `lite.nts_sources: []` | A site with no route out reaches no public NTS server; it declares a time server on its LAN, and phase 5 stops with GB-514 without one ([universal-ntp-hygiene.md](../../../docs/design/universal-ntp-hygiene.md)). The laptop stands in for that server |
 | Phase 11's answer (`laptop-phase11.sh`, `phase11-answer.mjs`) | The product's phase 11 is a person's step |
 
 **The source of record.** By default `goatbuilder` fetches `origin` before it touches a

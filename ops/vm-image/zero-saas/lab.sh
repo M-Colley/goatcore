@@ -207,6 +207,7 @@ lite:
   admin: admin@example.org
   disk_encryption: false
   time_sources: [10.88.0.1]
+  nts_sources: []
 EOF
   on_laptop "echo '10.88.0.2 dashboard.$NAME.$zone auth.$NAME.$zone oauth2.$NAME.$zone portal.$NAME.$zone mgmt.$NAME.$zone netbird.$zone' | sudo tee -a /etc/hosts >/dev/null"
   to_laptop "$HERE/phase11-answer.mjs" "$HERE/laptop-phase11.sh" "$HERE/lab-sntp.py" lab@127.0.0.1:/tmp/

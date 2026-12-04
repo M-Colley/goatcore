@@ -85,6 +85,7 @@ class LabDeclaresIt(unittest.TestCase):
             cfg.write_text(yaml.safe_dump(doc))
             gv = yaml.safe_load(render.vars_yml(render.facts(render.load_config(cfg, "zsaas"))))
         self.assertEqual(gv["chrony_plain_ntp_sources"], [LAPTOP_LAN])
+        self.assertEqual(gv["chrony_nts_sources"], [], "no public NTS name for the box to look up")
 
     def test_the_time_server_answers_before_the_clock_starts(self):
         start = LAB_SH.find("lab-sntp.py " + LAPTOP_LAN)

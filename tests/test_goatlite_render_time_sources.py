@@ -55,5 +55,34 @@ class TimeSources(unittest.TestCase):
             render.load_config(config(time_sources="192.0.2.1"), "fixture")
 
 
+class NtsSources(unittest.TestCase):
+    """A box with no route out must not look up public NTS servers: every lookup is a
+    DNS question for an outside name. The site says which NTS servers it reads in
+    `lite.nts_sources`; with it absent the render keeps the public default."""
+
+    def test_absent_keeps_the_public_nts_servers(self):
+        self.assertEqual(len(group_vars()["chrony_nts_sources"]), 3)
+
+    def test_an_empty_list_renders_no_nts_server(self):
+        gv = group_vars(nts_sources=[], time_sources=["192.0.2.1"])
+        self.assertEqual(gv["chrony_nts_sources"], [])
+        self.assertEqual(gv["chrony_plain_ntp_sources"], ["192.0.2.1"])
+
+    def test_declared_nts_servers_are_rendered(self):
+        gv = group_vars(nts_sources=["nts.fixture.lan"])
+        self.assertEqual(gv["chrony_nts_sources"], ["nts.fixture.lan"])
+
+    def test_no_time_source_at_all_is_refused(self):
+        with self.assertRaisesRegex(render.Refuse, "lite.time_sources"):
+            render.load_config(config(nts_sources=[]), "fixture")
+
+    def test_a_value_that_is_not_a_host_is_refused(self):
+        for bad in ("nts.fixture.lan iburst", "", "https://nts.fixture.lan", 4460):
+            with self.assertRaisesRegex(render.Refuse, "lite.nts_sources entry", msg=repr(bad)):
+                render.load_config(config(nts_sources=[bad]), "fixture")
+        with self.assertRaisesRegex(render.Refuse, "lite.nts_sources must be a list"):
+            render.load_config(config(nts_sources="nts.fixture.lan"), "fixture")
+
+
 if __name__ == "__main__":
     unittest.main()
