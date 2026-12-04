@@ -180,14 +180,11 @@ func (r *Registry) RepairAffiliations(ctx context.Context, req AffiliationRepair
 				return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, mapSiteError(err))
 			}
 		} else {
-			updated, err := tx.ExecContext(ctx,
-				`UPDATE machine_grants SET affiliation = $1 WHERE custodian = $2 AND affiliation = $3`,
-				req.To, row.ID, row.Affiliation)
-			if err != nil {
-				return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, err)
-			}
-			if n, err = updated.RowsAffected(); err != nil {
-				return nil, fmt.Errorf("count affiliation repair rows: %w", err)
+			// A grant's affiliation is repaired at the hub only (schema
+			// version 12).
+			if err := tx.GetContext(ctx, &n, `SELECT portal_repair_grant_affiliation($1, $2, $3)`,
+				row.ID, row.Affiliation, req.To); err != nil {
+				return nil, fmt.Errorf("update affiliation repair %s: %w", row.Kind, mapSiteError(err))
 			}
 		}
 		if n != 1 {

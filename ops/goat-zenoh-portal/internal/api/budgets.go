@@ -172,6 +172,10 @@ func (s *Server) handlePutSlotLifecycle(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusNotFound, "notfound", "no such slot")
 			return
 		}
+		if errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, "validate", err.Error())
 		return
 	}

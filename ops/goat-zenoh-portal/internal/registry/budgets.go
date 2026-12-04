@@ -125,7 +125,7 @@ func (r *Registry) SetSlotLifecycleClass(ctx context.Context, slotID, class stri
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE slots SET lifecycle_class = $1 WHERE slot_id = $2`, class, slotID)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the slot (schema version 12)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
