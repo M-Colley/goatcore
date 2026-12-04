@@ -629,7 +629,7 @@ tp_expect() {
 tp_machine() {
   tp_on > "$R/tp-machine.txt" <<'TAP' || return 1
 dpkg-query -W -f '${Package} ${Status}\n' tcpdump ethtool
-printf 'loaded at boot: %s\n' "$(cat /etc/modules-load.d/goat-tap-watchdog.conf)"
+printf 'loaded at boot: %s\n' "$(systemctl is-enabled --quiet goat-tap-watchdog.service && sed -n 's/^ExecStart=.*modprobe -- //p' /etc/systemd/system/goat-tap-watchdog.service)"
 test -c /dev/watchdog0 && echo "watchdog device: /dev/watchdog0"
 TAP
   tp_expect "$R/tp-machine.txt" "tcpdump install ok installed" "ethtool install ok installed" "loaded at boot: i6300esb" "watchdog device: /dev/watchdog0"

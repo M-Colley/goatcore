@@ -113,7 +113,7 @@ tap_declare() {
 tap_machine() {
   vm_ssh 'sh -eu' <<'VM'
 dpkg-query -W -f '${Package} ${Status}\n' tcpdump ethtool
-printf 'loaded at boot: %s\n' "$(cat /etc/modules-load.d/goat-tap-watchdog.conf)"
+printf 'loaded at boot: %s\n' "$(systemctl is-enabled --quiet goat-tap-watchdog.service && sed -n 's/^ExecStart=.*modprobe -- //p' /etc/systemd/system/goat-tap-watchdog.service)"
 test -c /dev/watchdog0 && echo "watchdog device: /dev/watchdog0"
 VM
 }

@@ -92,13 +92,42 @@
         - (_tap_wd_file.stdout_lines | first | default('')) != '(builtin)'
       changed_when: true
 
+    # Ubuntu's kernel packages deny-list the watchdog drivers (/lib/modprobe.d/
+    # blacklist_linux_<kernel>.conf), and systemd-modules-load applies that list, so a
+    # module named in /etc/modules-load.d is not loaded at boot. modprobe given the
+    # module by name loads it regardless: a oneshot unit runs it early in every boot,
+    # before anything that needs the device.
     - name: network tap | load the declared watchdog module at every boot
       ansible.builtin.copy:
-        dest: /etc/modules-load.d/goat-tap-watchdog.conf
-        content: "{{ tap_watchdog_module }}\n"
+        dest: /etc/systemd/system/goat-tap-watchdog.service
+        content: |
+          [Unit]
+          Description=The network tap's declared hardware watchdog module ({{ tap_watchdog_module }})
+          DefaultDependencies=no
+          After=systemd-modules-load.service
+          Before=sysinit.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/sbin/modprobe -- {{ tap_watchdog_module }}
+
+          [Install]
+          WantedBy=sysinit.target
         owner: root
         group: root
         mode: "0644"
+
+    - name: network tap | the watchdog module's unit is enabled
+      ansible.builtin.systemd_service:
+        name: goat-tap-watchdog.service
+        enabled: true
+        daemon_reload: true
+
+    - name: network tap | no modules-load.d file for it, which the deny-list leaves unloaded
+      ansible.builtin.file:
+        path: /etc/modules-load.d/goat-tap-watchdog.conf
+        state: absent
 
 # goatrope's check needs the device; a tap with no goatrope pin installs no goatrope
 # (phase 13's declared skip), so its join does not wait for one.
