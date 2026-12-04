@@ -1,0 +1,14 @@
+code: GB-553
+tool: goatbuilder
+title: the peering agreement selected a transport this checkout has no play for
+what: "`goatbuilder federate` phase 11 opens the transport the signed agreement selected: wireguard with peering-wg.yml, ipsec-fips with peering-edge.yml. The agreement names another transport, or its transport could not be read, so phase 11 refuses and substitutes neither: a tunnel the two parties did not agree is not opened. The phases before 11 have run; no later phase ran."
+causes:
+  - "the two parties agreed a transport this goatcore checkout does not stand up"
+  - "the agreement's transport kind is missing or misspelled, so it could not be read"
+fixes:
+  - "agree wireguard or ipsec-fips with the partner, compose and sign the agreement again, then resume: goatbuilder federate <partner> --from 11"
+  - "or use a goatcore checkout that has a play for the agreed transport"
+read: docs/operations/sovereign-federation-runbook.md
+exit: 1
+matches:
+  - "REFUSED, no play for '.*' \\(GB-553\\)"

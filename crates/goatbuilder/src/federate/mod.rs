@@ -423,7 +423,7 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
         None => {
             let shown = if transport.is_empty() { "unknown".to_string() } else { transport.clone() };
             let unreadable = if transport.is_empty() { "<unreadable>".to_string() } else { transport.clone() };
-            ev.push(p(11, "GATE", &format!("open the transport — REFUSED, no play for '{shown}'"), format!(
+            ev.push(p(11, "GATE", &format!("open the transport — REFUSED, no play for '{shown}' (GB-553)"), format!(
                 "echo \"    The agreement selected transport '{unreadable}' and this repository\";\n     echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";\n     echo \"\";\n     echo \"    Do NOT substitute the other transport: a tunnel the two parties did not\";\n     echo \"    agree is exactly the drift between what was agreed and what got deployed\";\n     echo \"    that this flow exists to prevent.\";\n     false")));
         }
     }
@@ -2427,7 +2427,7 @@ mod tests {
         assert!(phases[1].starts_with("=== Phase 2 [A] prepare what the package measures"));
         assert!(phases[4].starts_with("=== Phase 5 [MANUAL] exchange through the directory"));
         assert!(phases[9].starts_with("=== Phase 10 [MANUAL] review what apply rendered"));
-        assert!(phases[10].starts_with("=== Phase 11 [GATE] open the transport — REFUSED, no play for 'unknown'"), "{}", phases[10]);
+        assert!(phases[10].starts_with("=== Phase 11 [GATE] open the transport — REFUSED, no play for 'unknown' (GB-553)"), "{}", phases[10]);
         assert!(phases[12].starts_with("=== Phase 13 [A] federate the SPIRE trust domains"));
         assert!(phases[13].starts_with("=== Phase 14 [GATE] acceptance"));
         let cmds: Vec<&str> = r.checks.iter().filter(|c| c.name == "cmd").map(|c| c.detail.as_str()).collect();
@@ -2467,10 +2467,11 @@ mod tests {
     }
 
     /// F-495: a transport with no play refuses and never substitutes one that has.
+    /// Its label carries GB-553, so the failed row the run prints is coded.
     #[test]
     fn an_unknown_transport_refuses_and_substitutes_nothing() {
         let (phases, cmd) = phase_11("quic");
-        assert_eq!(phases, ["=== Phase 11 [GATE] open the transport — REFUSED, no play for 'quic' ==="]);
+        assert_eq!(phases, ["=== Phase 11 [GATE] open the transport — REFUSED, no play for 'quic' (GB-553) ==="]);
         assert!(cmd.trim_end().ends_with("false"), "{cmd}");
     }
 

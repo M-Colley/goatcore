@@ -125,7 +125,7 @@ if [ -z "$IMAGES_OUT" ]; then
   rec an-undeclared-peering-is-refused --expect-in "declare it first (C1)" -- bash -c \
     "if '$GB' -C '$SRC' --mock '$FX' federate no-such-peer --dry-run 2>&1; then exit 1; fi"
   mkdir -p "$WORK/quic"; printf '{"transport":{"kind":"quic"}}' > "$WORK/quic/agreement.json"
-  rec an-unknown-transport-refuses-and-substitutes-nothing --expect-in "REFUSED, no play for 'quic'" --expect-in "Do NOT substitute" --expect-not-in "ansible-preflight" -- bash -c \
+  rec an-unknown-transport-refuses-and-substitutes-nothing --expect-in "REFUSED, no play for 'quic' (GB-553)" --expect-in "Do NOT substitute" --expect-not-in "ansible-preflight" -- bash -c \
     "'$GB' -C '$SRC' --mock '$FX' federate hello-ally --work '$WORK/quic' --from 11 --to 11 --dry-run 2>&1; FED_WORK='$WORK/quic' '$SRC/ops/scripts/peering-standup.sh' hello-ally --from 11 --to 11 2>&1 && exit 1; exit 0"
 fi
 

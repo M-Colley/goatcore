@@ -454,7 +454,7 @@ if [ -n "$TRANSPORT_PLAY" ]; then
   step 11 A "open the $TRANSPORT transport" \
     "$(play "$TRANSPORT_PLAY")"
 else
-  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}'" \
+  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}' (GB-553)" \
     "echo \"    The agreement selected transport '${TRANSPORT:-<unreadable>}' and this repository\";
      echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";
      echo \"\";
