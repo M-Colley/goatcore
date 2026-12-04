@@ -206,15 +206,29 @@ lite:
   ssh_user: ubuntu
   admin: admin@example.org
   disk_encryption: false
+  time_sources: [10.88.0.1]
 EOF
   on_laptop "echo '10.88.0.2 dashboard.$NAME.$zone auth.$NAME.$zone oauth2.$NAME.$zone portal.$NAME.$zone mgmt.$NAME.$zone netbird.$zone' | sudo tee -a /etc/hosts >/dev/null"
-  to_laptop "$HERE/phase11-answer.mjs" "$HERE/laptop-phase11.sh" lab@127.0.0.1:/tmp/
+  to_laptop "$HERE/phase11-answer.mjs" "$HERE/laptop-phase11.sh" "$HERE/lab-sntp.py" lab@127.0.0.1:/tmp/
 
   # The laptop's own housekeeping would reach outside for reasons of the laptop, not of
   # the goatnet: unattended upgrades, the apt timers, the MOTD news, the firmware-update
   # check, the snap store and the clock sync are stopped before the clock. The box is
   # left as the image built it.
   on_laptop "sudo systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer motd-news.timer fwupd-refresh.timer >/dev/null 2>&1; sudo systemctl mask --now snapd.service snapd.socket snapd.seeded.service systemd-timesyncd.service >/dev/null 2>&1; true"
+
+  # The box has no route out, so no public NTS server answers it: its goatlite.yaml
+  # declares a time server on its LAN (lite.time_sources), as a site with no route out
+  # does. The laptop stands in for that LAN time server, serving its own clock.
+  say "the lab's LAN time server: lab-sntp.py on 10.88.0.1 (lab only)"
+  on_laptop "sudo setsid -f python3 /tmp/lab-sntp.py 10.88.0.1 </dev/null >/tmp/lab-sntp.log 2>&1"
+  local up=""
+  for _ in $(seq 1 20); do
+    up="$(on_laptop "ss -Hlun" 2>/dev/null | grep -F '10.88.0.1:123' || true)"; [ -n "$up" ] && break; sleep 0.5
+  done
+  [ -n "$up" ] || die "the lab time server does not listen on 10.88.0.1:123"
+  echo "lab time server: the laptop serves its own clock on 10.88.0.1 udp 123 (lab-sntp.py); goatlite.yaml declares lite.time_sources [10.88.0.1]" \
+    > "$RECORD/lab-arrangements.txt"
 
   local rc=0 t0 t1
   # Every command on the laptop runs in a login shell, so the tutorial's environment
@@ -268,6 +282,8 @@ summary = {
     "clock_seconds": round(float(t1) - float(t0)),
     "commit": head, "laptop_checkout": laptop, "accel": accel,
     "outside_destinations": len(v["outside_packets"]), "outside_names": len(v["outside_names"]),
+    # What the lab stands in for, so a reader knows what the run did not measure.
+    "lab_arrangements": [l for l in open(f"{rec}/lab-arrangements.txt").read().splitlines() if l.strip()],
 }
 json.dump(summary, open(f"{rec}/summary.json", "w"), indent=2)
 print(json.dumps(summary, indent=2))

@@ -2,7 +2,8 @@
 
 **Lab only.** Nothing in this directory is part of `goatbuilder` or of any deployment.
 No product command calls these files. In particular, `phase11-answer.mjs` and
-`laptop-phase11.sh` stand in for the person at phase 11 in this lab and nowhere else.
+`laptop-phase11.sh` stand in for the person at phase 11 in this lab and nowhere else,
+and `lab-sntp.py` stands in for the site's LAN time server (below, "Lab arrangements").
 The product's phase 11 stays a person's step ([goatlite.md](../../../docs/design/goatlite.md) §5 row 6).
 
 ## What it measures
@@ -49,6 +50,16 @@ the apt timers, the MOTD news, the firmware-update check, snapd and the clock sy
 what the run does, not what the laptop's own Ubuntu does. The box is the goatlite image as
 built, and nothing on it is turned off for the lab.
 
+## Lab arrangements
+
+What the lab stands in for, so the run did not measure it. `lab.sh` writes each one to
+the record's `lab-arrangements.txt`, and `summary.json` lists them under `lab_arrangements`.
+
+| Arrangement | Why |
+|---|---|
+| The laptop serves its own clock on `10.88.0.1` udp 123 (`lab-sntp.py`), and `goatlite.yaml` declares `lite.time_sources: [10.88.0.1]` | A site with no route out reaches no public NTS server; it declares a time server on its LAN, and phase 5 stops with GB-514 without one ([universal-ntp-hygiene.md](../../../docs/design/universal-ntp-hygiene.md)). The laptop stands in for that server |
+| Phase 11's answer (`laptop-phase11.sh`, `phase11-answer.mjs`) | The product's phase 11 is a person's step |
+
 **The source of record.** By default `goatbuilder` fetches `origin` before it touches a
 host (contract C3, `ops/scripts/fresh-source.sh`), and a learner's `origin` is the
 published repository. With no route out that fetch fails, so the run passes
@@ -84,6 +95,7 @@ VMs.
 **The record** holds:
 
 - `summary.json` and `verdict.json`
+- `lab-arrangements.txt`
 - both pcaps
 - the standup, phase 11, verify and status logs. Every value shaped like a key or token is
   masked; the goatnet is a throwaway in any case.
