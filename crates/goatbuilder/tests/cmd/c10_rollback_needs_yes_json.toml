@@ -1,0 +1,17 @@
+# A coded refusal under -o json or -o yaml: the document goes to stdout, and the
+# human line on stderr still carries the code, as in table mode, so a log of
+# stderr alone names it (gate row C5).
+bin.name = "goatbuilder"
+args = ["-o", "json", "rollback", "-C", "../..", "netvis", "1"]
+status.code = 2
+stdout = """
+{
+...
+  \"code\": \"GB-008\",
+...
+}
+"""
+stderr = """
+goatbuilder: rollback is a mutation: pass --yes without a terminal (C10)
+  (GB-008 — goatbuilder explain GB-008)
+"""

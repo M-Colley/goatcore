@@ -76,6 +76,8 @@ const EXPECTED: &[(&str, &str)] = &[
     ("c10_grow_needs_yes", "GB-008"),
     ("c10_release_needs_yes", "GB-008"),
     ("c10_rollback_needs_yes", "GB-008"),
+    ("c10_rollback_needs_yes_json", "GB-008"),
+    ("c10_rollback_needs_yes_yaml", "GB-008"),
     ("c10_standup_needs_yes", "GB-008"),
     ("c4_deploy_mock_needs_ack", "GB-047"),
     ("c4_rollback_mock_needs_ack", "GB-047"),
