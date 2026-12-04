@@ -198,6 +198,11 @@ Options:
           checkout, and the sha256 the hand-off names. The run refuses a file that is not there or
           has another digest (GB-278)
 
+      --stop <STOP>
+          With --side edge at phase 11 or 13: the stop's own value, as the hand-off's command names
+          it. The edge's result carries it, and the controller imports only a result for the stop
+          that waits
+
       --plan <FILE>
           deploy: the plan to execute (default <work>/plan.json)
 

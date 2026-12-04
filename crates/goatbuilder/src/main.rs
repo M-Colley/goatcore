@@ -2243,8 +2243,8 @@ fn main() {
                         federate::federate_with(&repo, &o, &mut s)
                     })
                 }
-            } else if edge_run.expect_commit.is_some() || !edge_run.expect.is_empty() {
-                Err(goat_errors::coded("GB-189", "--expect-commit and --expect belong to the edge driver's run, `goatbuilder federate <partner> --side edge`").into())
+            } else if edge_run.expect_commit.is_some() || !edge_run.expect.is_empty() || edge_run.stop.is_some() {
+                Err(goat_errors::coded("GB-189", "--expect-commit, --expect and --stop belong to the edge driver's run, `goatbuilder federate <partner> --side edge`").into())
             } else if with == "status" {
                 let format = match cli.output {
                     OutputFormat::Table => federate::status::Format::Table,

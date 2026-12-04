@@ -2091,6 +2091,9 @@ fn stamped(h: &serde_json::Value, body: &str) -> String {
     let mut v: serde_json::Value = serde_json::from_str(body).unwrap();
     v["commit"] = h["commit"].clone();
     v["carried"] = serde_json::Value::String(carried_digest(h));
+    if let Some(s) = h.get("stop").filter(|s| !s.is_null()) {
+        v["stop"] = s.clone();
+    }
     v.to_string()
 }
 
@@ -2860,7 +2863,7 @@ fn acceptance_split(w: &World, deferred_rc: u8, edge_body: &str) {
     federate_world::exe(
         &w.repo.join("ops/federation/standup/acceptance.sh"),
         &format!(
-            "#!/bin/sh\nif [ -n \"$FED_ACCEPTANCE_TRACE\" ]; then echo \"acceptance deferred\" >> '{l}'; d=$(dirname \"$1\")/acceptance; mkdir -p \"$d\"; [ -e '{r}/no-ids' ] || cp '{ids}' \"$d/ids.json\"; exit {deferred_rc}; fi\nif [ -n \"$FED_EDGE_TRACE_FILE\" ]; then echo \"acceptance file $FED_EDGE_TRACE_FILE\" >> '{l}'; exit 0; fi\necho acceptance >> '{l}'\n",
+            "#!/bin/sh\nif [ -n \"$FED_ACCEPTANCE_TRACE\" ]; then echo \"acceptance deferred\" >> '{l}'; d=$(dirname \"$1\")/acceptance; mkdir -p \"$d\"; [ -e '{r}/no-ids' ] || cp '{ids}' \"$d/ids.json\"; exit {deferred_rc}; fi\nif [ -n \"$FED_EDGE_TRACE_FILE\" ]; then echo \"acceptance file $FED_EDGE_TRACE_FILE\" >> '{l}'; [ -e '{r}/fail-file-14' ] && exit 1; exit 0; fi\necho acceptance >> '{l}'\n",
             r = r.display(),
             ids = r.join("ids14.json").display(),
         ),
@@ -4082,4 +4085,250 @@ fn ipsec_ca_on_a_wireguard_phase_11_import_is_refused() {
     assert!(all.contains("GB-277") && all.contains("--ipsec-ca"), "{all}");
     assert!(!w.work.join("handoff/11/edge.json").exists(), "placed");
     assert_eq!(w.state(), journal, "the journal changed");
+}
+
+/// A world at phase 14's stop whose edge lines were run on the edge driver
+/// and imported here. Returns the stop's object.
+fn imported_at_14(w: &World) -> serde_json::Value {
+    let h = at_phase_14(w);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(w, &h, &edge_work);
+    let (out, v) = run_edge_command(w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/14/edge.json");
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    h
+}
+
+/// `--from 14` that must fire its half again and make a new stop, deciding
+/// nothing from an earlier stop's import. `reason`: the words the row that
+/// sets the import aside must carry, or None when no import is there to set
+/// aside (the run after a new stop).
+fn stops_again_at_14(w: &World, why: &str, reason: Option<&str>) {
+    w.clear_log();
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+    let all = says(&out);
+    set_aside_for(&all, 14, why, reason);
+    let log = w.log();
+    assert!(!log.lines().any(|l| l.starts_with("acceptance file")), "{why}: decided from an earlier stop's import: {log}");
+    assert!(out.status.success(), "{why}: {all}");
+    assert_eq!(log.lines().filter(|l| l.starts_with("acceptance")).collect::<Vec<_>>(), ["acceptance deferred"], "{why}: {log}");
+    assert_eq!(v["handoff"]["phase"], 14, "{why}: no new hand-off: {all}");
+    let st = w.state();
+    assert_eq!(st["phases"]["14"]["outcome"], "stopped", "{why}: {st}");
+    assert!(!st["phases"]["14"]["handoff_carried"].as_str().unwrap_or_default().is_empty(), "{why}: the new stop is not bound: {st}");
+}
+
+/// The row that sets phase `n`'s import aside carries `reason`; with None,
+/// no import was set aside.
+fn set_aside_for(all: &str, n: u32, why: &str, reason: Option<&str>) {
+    let head = format!("phase {n}'s edge result imported at ");
+    let rows: Vec<&str> = all.lines().filter(|l| l.contains(&head) && l.contains("is not used: ")).collect();
+    match reason {
+        Some(r) => assert!(rows.iter().any(|l| l.contains(r)), "{why}: no row setting the import aside with '{r}': {all}"),
+        None => assert!(rows.is_empty(), "{why}: an import was set aside: {all}"),
+    }
+}
+
+/// A new stop at phase 14 needs a new edge run and import: after phase 14
+/// passed, and after deciding from the edge's lines failed, `--from 14`
+/// fires its half again and stops, and the `--from 14` after that new stop
+/// still decides nothing from the earlier import.
+#[test]
+fn a_new_phase_14_stop_never_decides_from_an_earlier_stops_import() {
+    // After a pass.
+    let w = world();
+    imported_at_14(&w);
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    assert_eq!(w.state()["phases"]["14"]["outcome"], "passed", "{}", w.state());
+    stops_again_at_14(&w, "after a pass, the first run", Some("no longer the stop"));
+    stops_again_at_14(&w, "after a pass, the run after the new stop", None);
+    // After deciding from the edge's lines failed.
+    let w = world();
+    imported_at_14(&w);
+    std::fs::write(w.root.path().join("fail-file-14"), "").unwrap();
+    let (out, _) = w.run(&["hello-ally", "--as", "xaa", "--from", "14", "--to", "14"]);
+    assert!(!out.status.success(), "deciding was to fail: {}", says(&out));
+    assert_eq!(w.state()["phases"]["14"]["outcome"], "failed", "{}", w.state());
+    std::fs::remove_file(w.root.path().join("fail-file-14")).unwrap();
+    stops_again_at_14(&w, "after a failed decision, the first run", Some("no longer the stop"));
+    stops_again_at_14(&w, "after a failed decision, the run after the new stop", None);
+}
+
+/// An imported phase 14 file that is gone or changed on the controller, or
+/// whose ids file changed since the stop, does not hold the run at a stop
+/// it cannot leave: `--from 14` fires its half again and makes a new, bound
+/// hand-off.
+#[test]
+fn a_phase_14_import_that_is_gone_or_changed_gives_a_new_hand_off() {
+    for why in ["the imported file removed", "the imported file changed", "the ids file changed"] {
+        let w = world();
+        imported_at_14(&w);
+        let placed = w.work.join("handoff/14/edge.json");
+        match why {
+            "the imported file removed" => std::fs::remove_file(&placed).unwrap(),
+            "the imported file changed" => std::fs::write(&placed, "{}").unwrap(),
+            _ => std::fs::write(w.work.join("acceptance/ids.json"), IDS_14.replace("0a0b0c0d", "0a0b0c0e")).unwrap(),
+        }
+        let reason = match why {
+            "the imported file removed" => "cannot be read",
+            "the imported file changed" => "has changed since it was imported",
+            _ => "is not the ids file phase 14's stop carried",
+        };
+        stops_again_at_14(&w, why, Some(reason));
+        stops_again_at_14(&w, &format!("{why}, again"), None);
+    }
+}
+
+/// Each of phase 14's bindings is checked on its own: a checkout moved to
+/// another commit since the stop, and an ids file holding the same ids and
+/// window in other bytes, each set the import aside with its own reason.
+#[test]
+fn a_phase_14_import_is_not_used_at_another_commit_or_with_its_ids_file_rewritten() {
+    let w = world();
+    imported_at_14(&w);
+    federate_world::write(&w.repo.join("unrelated.txt"), "an unrelated change\n");
+    git(&w, &["add", "unrelated.txt"]);
+    git(&w, &["commit", "-q", "-m", "an unrelated change"]);
+    stops_again_at_14(&w, "another commit", Some("the checkout here is at commit"));
+
+    let w = world();
+    imported_at_14(&w);
+    let same: serde_json::Value = serde_json::from_str(IDS_14).unwrap();
+    let other_bytes = serde_json::to_string_pretty(&same).unwrap();
+    assert_ne!(other_bytes, IDS_14);
+    std::fs::write(w.work.join("acceptance/ids.json"), other_bytes).unwrap();
+    stops_again_at_14(&w, "the same ids in other bytes", Some("is not the ids file phase 14's stop carried"));
+}
+
+/// Phase 14's import answers probes fired before anything ran after its
+/// stop. Once an earlier phase is run again after that stop (here phase 13:
+/// a new stop, the edge's run, its import, then `--from 13 --to 14`),
+/// phase 14 decides nothing from that import: it fires its half again and
+/// makes a new stop.
+#[test]
+fn a_phase_14_import_is_not_used_once_an_earlier_phase_ran_after_its_stop() {
+    let w = world();
+    rendered_for_the_edge(&w);
+    plays_writing_phase_13(&w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true));
+    imported_at_14(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "13"]);
+    assert!(out.status.success(), "phase 13's stop: {}", says(&out));
+    let h = v["handoff"].clone();
+    assert_eq!(h["phase"], 13, "{}", says(&out));
+    let edge_work = w.root.path().join("edge-work-13");
+    carry_to(&w, &h, &edge_work);
+    let (out, ev) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "phase 13's edge run: {}", says(&out));
+    let written = edge_work.join("handoff/13/edge.json");
+    let code = ev["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, _) = w.run(&rest);
+    assert!(out.status.success(), "phase 13's import: {}", says(&out));
+
+    w.clear_log();
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "13", "--to", "14"]);
+    let all = says(&out);
+    let log = w.log();
+    assert!(!log.lines().any(|l| l.starts_with("acceptance file")), "decided from lines that predate phase 13's run: {log}");
+    assert!(out.status.success(), "{all}");
+    set_aside_for(&all, 14, "phase 13 ran after 14's stop", Some("phase 13 ran after phase 14's stop"));
+    assert_eq!(v["handoff"]["phase"], 14, "no new hand-off: {all}");
+    let st = w.state();
+    assert_eq!(st["phases"]["13"]["outcome"], "passed", "{st}");
+    assert_eq!(st["phases"]["14"]["outcome"], "stopped", "{st}");
+}
+
+/// A world at phase 11's or 13's stop. Returns the stop's object.
+fn at_stop(w: &World, n: u32) -> serde_json::Value {
+    match n {
+        11 => at_phase_11(w),
+        _ => at_phase_13(w, &phase_13_result("hello-ally", "edge", "192.0.2.10", true)),
+    }
+}
+
+/// Each stop at 11 and 13 carries a value of its own, `stop`: 32 hex digits,
+/// named by `--stop` in its command and journaled with the stop. A new stop,
+/// at the same commit and with the same carried files, has a new one. The
+/// edge driver's run of 11 or 13 without `--stop` is refused (GB-278).
+#[test]
+fn each_stop_at_11_and_13_carries_a_value_of_its_own() {
+    for n in [11u32, 13] {
+        let w = world();
+        let h = at_stop(&w, n);
+        let s = h["stop"].as_str().unwrap_or_else(|| panic!("{n}: no stop value: {h}")).to_string();
+        assert!(s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{n}: {s}");
+        let cmd = argv_of(&h, "command", "", "");
+        let at = cmd.iter().position(|a| a == "--stop").unwrap_or_else(|| panic!("{n}: no --stop in {cmd:?}"));
+        assert_eq!(cmd.get(at + 1), Some(&s), "{n}: {cmd:?}");
+        assert_eq!(w.state()["phases"][n.to_string()]["handoff_stop"], s.as_str(), "{n}: {}", w.state());
+        let p = n.to_string();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", &p, "--to", &p]);
+        assert!(out.status.success(), "{n}: {}", says(&out));
+        let s2 = v["handoff"]["stop"].as_str().unwrap_or_default().to_string();
+        assert!(!s2.is_empty() && s2 != s, "{n}: the new stop kept {s}: {s2}");
+        // The edge driver's run without --stop.
+        let h2 = v["handoff"].clone();
+        let edge_work = w.root.path().join("edge-work");
+        carry_to(&w, &h2, &edge_work);
+        let a = argv_of(&h2, "command", "", "");
+        let mut rest: Vec<String> = Vec::new();
+        let mut skip = 0;
+        for x in &a[2..] {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            if x == "--stop" {
+                skip = 1;
+                continue;
+            }
+            rest.push(x.clone());
+        }
+        rest.extend(["--work".to_string(), edge_work.display().to_string()]);
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        let (out, _) = w.run(&rest);
+        let all = says(&out);
+        assert!(!out.status.success() && all.contains("GB-278") && all.contains("--stop"), "{n}: {all}");
+    }
+}
+
+/// An edge result made for an earlier stop is not imported for a new one,
+/// even at the same commit and with the same carried files (GB-277): it
+/// names another stop. Nothing is placed, and the journal is unchanged.
+#[test]
+fn an_earlier_stops_edge_result_is_not_imported_for_a_new_stop() {
+    for n in [11u32, 13] {
+        let w = world();
+        let h = at_stop(&w, n);
+        let edge_work = w.root.path().join("edge-work");
+        carry_to(&w, &h, &edge_work);
+        let (out, v) = run_edge_command(&w, &h, &edge_work);
+        assert!(out.status.success(), "{n}: {}", says(&out));
+        let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+        let old = w.root.path().join(format!("old-{n}.json"));
+        std::fs::copy(edge_work.join(format!("handoff/{n}/edge.json")), &old).unwrap();
+        let p = n.to_string();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", &p, "--to", &p]);
+        assert!(out.status.success(), "{n}: {}", says(&out));
+        let h2 = v["handoff"].clone();
+        assert_eq!(h2["phase"], n, "{n}: no new stop: {}", says(&out));
+        assert_eq!(h2["commit"], h["commit"], "{n}");
+        assert_eq!(carried_digest(&h2), carried_digest(&h), "{n}");
+        let journal = w.state();
+        let a = argv_of(&h2, "import", old.to_str().unwrap(), &code);
+        let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+        let (out, _) = w.run(&rest);
+        let all = says(&out);
+        assert!(!out.status.success(), "{n}: an earlier stop's result was imported: {all}");
+        assert!(all.contains("GB-277"), "{n}: {all}");
+        assert!(!w.work.join(format!("handoff/{n}/edge.json")).exists(), "{n}: placed");
+        assert_eq!(w.state(), journal, "{n}: the journal changed");
+    }
 }
