@@ -1,0 +1,36 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# An agent-only SPIRE node (ADR 0412 Phase B, ADR 1164): a SPIRE agent on a
+# machine that runs no server and holds no CA, attesting to its own site's
+# server. join-node runs it for a network-jump machine, naming the server
+# (spire_agent_ca_holder) and the address the agent reaches it on
+# (spire_agent_server_address, the server's own spire_server_bind_address).
+# The trust bundle and the join token are read on the server over Ansible's
+# connection (roles/spire/tasks/agent-only.yml).
+#
+#   cd ops/ansible
+#   ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini \
+#     -i inventory/<site>-network-jump.ini spire-agent-deploy.yml \
+#     -e target=<site>_network_jump_hosts -l <machine> \
+#     -e spire_agent_ca_holder=<server> \
+#     -e 'spire_agent_server_address={{ hostvars["<server>"].spire_server_bind_address }}'
+
+- name: Deploy an agent-only SPIRE node
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: true
+  vars:
+    spire_agent_only: true
+
+  pre_tasks:
+    - name: The compose directory the agent's overlay is written to
+      ansible.builtin.file:
+        path: "{{ spire_compose_dir | default('/opt/mgmt-host') }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+  roles:
+    - spire

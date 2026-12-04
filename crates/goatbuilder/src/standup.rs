@@ -910,7 +910,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         // The label of the first entry for this kind of site; a type with none
         // for it says so, rather than building nothing in silence.
         let applying: Vec<_> = t.phases.iter().filter(|e| e.applies(s.joiner)).collect();
-        let label = applying.first().copied().unwrap_or(&t.phases[0]).text(&values);
+        let label = applying.iter().copied().chain(t.phases.iter()).find(|e| e.label.is_some()).map(|e| e.text(&values)).unwrap_or_default();
         let declared = gv_value(&gv, flag).unwrap_or_default();
         if declared != "True" && declared != "true" {
             let why = keys.absent_reason.as_ref().and_then(|k| gv_value(&gv, k)).filter(|w| !w.is_empty()).unwrap_or_else(|| "(none recorded — the phase-1 config gate refuses this; ADR 1183)".to_string());
@@ -935,6 +935,11 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
             continue;
         }
         for e in applying {
+            if let Some(b) = &e.builtin {
+                // A built-in standup may name is join-node's alone.
+                ev.push(Event::Skip { n: 14, kind: "A", label: format!("[{}] the built-in step {b}", t.name), lines: vec![format!("SKIPPED — join-node runs {b} when it finishes the machine; standup builds the type's plays only")] });
+                continue;
+            }
             match &e.skip {
                 Some(reason) => ev.push(Event::Skip { n: 14, kind: "A", label: e.text(&values), lines: vec![format!("SKIPPED — {}", values.render(reason))] }),
                 None => ev.push(p(14, "A", e.text(&values), values.command(&e.plays, r, pre, &inv_type, ""))),

@@ -21,6 +21,9 @@ inputs:
     refuse: [PENDING]
     why: "herd-connector has no public image: set herd_connector_image in group_vars to an image you supply, pinned by its index digest (the herd-connector role's README in goatstuff)"
 phases:
+  # An agent-only SPIRE node attesting to the site's own server (ADR 1164), on
+  # the path the site declares for the attestation port.
+  - builtin: site-spire-agent
   - label: "network-jump host (ADR 1131 — reach to switch, router and out-of-band gear)"
     plays:
       - {play: herd-connector-deploy.yml, args: "-e herd_connector_target_hosts={group} -e target={group}", from: USAREUR-AF/goatstuff}

@@ -1929,6 +1929,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [spire, agent-only] no rule of the live NetBird policy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire, agent-only] a SPIRE agent on node-x (spire-age..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
     },
     {
@@ -2139,6 +2149,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire, agent-only] no rule of the live NetBird policy lets zagros's network-jump peers reach mgmt-zagros-01-a's mesh address on tcp 8081: the site attests over its declared LAN address, so the mesh path's rule is gone (read-only, through zagros's management API with ZAGROS_NB_API_TOKEN; GB-491 names each rule at fault) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && '<repo>/ops/scripts/with-secrets' python3 ../scripts/spire-mesh-rule-check.py zagros --url https://zagros.example.org --token-env ZAGROS_NB_API_TOKEN --ca-site zagros --jump-group zagros_network_jump_hosts --server-host mgmt-zagros-01-a --inventory-dir inventory --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --port 8081 --absent"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire, agent-only] a SPIRE agent on node-x (spire-agent-deploy.yml), attesting to zagros's own SPIRE server on mgmt-zagros-01-a at the LAN address 192.0.2.20, the bundle pinned and the join token minted on mgmt-zagros-01-a over Ansible's connection (ADR 1164); it holds no CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-agent-deploy.yml -e target=zagros_network_jump_hosts -l node-x -e spire_agent_ca_holder=mgmt-zagros-01-a -e '{\"spire_agent_site_id\":\"zagros\"}' -e 'spire_agent_server_address={{ hostvars[\"mgmt-zagros-01-a\"].spire_server_bind_address }}' -e spire_agent_server_port=8081"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [network-jump] network-jump host (ADR 1131 — reach to switch, router and out-of-band gear) ==="
     },
     {
@@ -2265,6 +2295,41 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_ca_holder=mgmt-zagros-01-a  derived from inventory/mgmt-hosts.ini [zagros_hosts] by its one router_role A host, else its one host: the site's SPIRE server"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_port=8081  derived from spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/zagros_hosts, all), else the spire role's default by the host port the site's SPIRE server publishes its attestation port on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_address={{ hostvars[\"mgmt-zagros-01-a\"].spire_server_bind_address }}  derived from spire_agent_ca_holder (above) by the server's own spire_server_bind_address, which Ansible resolves for it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_api=https://zagros.example.org  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_token_var=ZAGROS_NB_API_TOKEN  derived from join_founder_site, else this site by <FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_addresses_inventory=inventory/mgmt-hosts-mesh.ini  default: where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_site_id=zagros  derived from site_id in group_vars/zagros_hosts, else the site by the site the CA holder's own site_id must be (an extra var that sets no host's site_id)"
     },
     {
       "name": "input",
@@ -4934,6 +4999,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [spire, agent-only] no rule of the live NetBird policy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire, agent-only] a SPIRE agent on node-x (spire-age..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
     },
     {
@@ -5144,6 +5219,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire, agent-only] no rule of the live NetBird policy lets zagros-b's network-jump peers reach mgmt-zagros-b-01-a's mesh address on tcp 8081: the site attests over its declared LAN address, so the mesh path's rule is gone (read-only, through zagros's management API with ZAGROS_NB_API_TOKEN; GB-491 names each rule at fault) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && '<repo>/ops/scripts/with-secrets' python3 ../scripts/spire-mesh-rule-check.py zagros-b --url https://zagros.example.org --token-env ZAGROS_NB_API_TOKEN --ca-site zagros --jump-group zagros_b_network_jump_hosts --server-host mgmt-zagros-b-01-a --inventory-dir inventory --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --port 8081 --absent"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire, agent-only] a SPIRE agent on node-x (spire-agent-deploy.yml), attesting to zagros-b's own SPIRE server on mgmt-zagros-b-01-a at the LAN address 192.0.2.20, the bundle pinned and the join token minted on mgmt-zagros-b-01-a over Ansible's connection (ADR 1164); it holds no CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-agent-deploy.yml -e target=zagros_b_network_jump_hosts -l node-x -e spire_agent_ca_holder=mgmt-zagros-b-01-a -e '{\"spire_agent_site_id\":\"zagros-b\"}' -e 'spire_agent_server_address={{ hostvars[\"mgmt-zagros-b-01-a\"].spire_server_bind_address }}' -e spire_agent_server_port=8081"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [network-jump] network-jump host (ADR 1131 — reach to switch, router and out-of-band gear) ==="
     },
     {
@@ -5300,6 +5395,41 @@
       "name": "input",
       "ok": true,
       "detail": "founder_rathole_play=site-rathole-client.yml  derived from join_founder_site (above) by <founder>-rathole-client.yml when it keeps one, else site-rathole-client.yml"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_ca_holder=mgmt-zagros-b-01-a  derived from inventory/mgmt-hosts.ini [zagros_b_hosts] by its one router_role A host, else its one host: the site's SPIRE server"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_port=8081  derived from spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/zagros_b_hosts, all), else the spire role's default by the host port the site's SPIRE server publishes its attestation port on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_address={{ hostvars[\"mgmt-zagros-b-01-a\"].spire_server_bind_address }}  derived from spire_agent_ca_holder (above) by the server's own spire_server_bind_address, which Ansible resolves for it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_api=https://zagros.example.org  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_token_var=ZAGROS_NB_API_TOKEN  derived from join_founder_site, else this site by <FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_addresses_inventory=inventory/mgmt-hosts-mesh.ini  default: where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_site_id=zagros-b  derived from site_id in group_vars/zagros_b_hosts, else the site by the site the CA holder's own site_id must be (an extra var that sets no host's site_id)"
     },
     {
       "name": "input",
@@ -7889,6 +8019,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [spire, agent-only] no rule of the live NetBird policy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire, agent-only] a SPIRE agent on node-x (spire-age..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
     },
     {
@@ -8099,6 +8239,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire, agent-only] no rule of the live NetBird policy lets zagros-c's network-jump peers reach mgmt-zagros-c-01-a's mesh address on tcp 8081: the site attests over its declared LAN address, so the mesh path's rule is gone (read-only, through zagros's management API with ZAGROS_NB_API_TOKEN; GB-491 names each rule at fault) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && '<repo>/ops/scripts/with-secrets' python3 ../scripts/spire-mesh-rule-check.py zagros-c --url https://zagros.example.org --token-env ZAGROS_NB_API_TOKEN --ca-site zagros --jump-group zagros_c_network_jump_hosts --server-host mgmt-zagros-c-01-a --inventory-dir inventory --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --port 8081 --absent"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire, agent-only] a SPIRE agent on node-x (spire-agent-deploy.yml), attesting to zagros-c's own SPIRE server on mgmt-zagros-c-01-a at the LAN address 192.0.2.20, the bundle pinned and the join token minted on mgmt-zagros-c-01-a over Ansible's connection (ADR 1164); it holds no CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-agent-deploy.yml -e target=zagros_c_network_jump_hosts -l node-x -e spire_agent_ca_holder=mgmt-zagros-c-01-a -e '{\"spire_agent_site_id\":\"zagros-c\"}' -e 'spire_agent_server_address={{ hostvars[\"mgmt-zagros-c-01-a\"].spire_server_bind_address }}' -e spire_agent_server_port=8081"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [network-jump] network-jump host (ADR 1131 — reach to switch, router and out-of-band gear) ==="
     },
     {
@@ -8255,6 +8415,41 @@
       "name": "input",
       "ok": true,
       "detail": "founder_rathole_play=site-rathole-client.yml  derived from join_founder_site (above) by <founder>-rathole-client.yml when it keeps one, else site-rathole-client.yml"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_ca_holder=mgmt-zagros-c-01-a  derived from inventory/mgmt-hosts.ini [zagros_c_hosts] by its one router_role A host, else its one host: the site's SPIRE server"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_port=8081  derived from spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/zagros_c_hosts, all), else the spire role's default by the host port the site's SPIRE server publishes its attestation port on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_address={{ hostvars[\"mgmt-zagros-c-01-a\"].spire_server_bind_address }}  derived from spire_agent_ca_holder (above) by the server's own spire_server_bind_address, which Ansible resolves for it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_api=https://zagros.example.org  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_token_var=ZAGROS_NB_API_TOKEN  derived from join_founder_site, else this site by <FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_addresses_inventory=inventory/mgmt-hosts-mesh.ini  default: where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_site_id=zagros-c  derived from site_id in group_vars/zagros_c_hosts, else the site by the site the CA holder's own site_id must be (an extra var that sets no host's site_id)"
     },
     {
       "name": "input",
@@ -10352,6 +10547,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [spire, agent-only] no rule of the live NetBird policy..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [spire, agent-only] a SPIRE agent on node-x (spire-age..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [network-jump] network-jump host (ADR 1131 - reach to ..."
     },
     {
@@ -10572,6 +10777,26 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 13 [GATE] [spire, agent-only] no rule of the live NetBird policy lets zagros's network-jump peers reach mgmt-zagros-01-a's mesh address on tcp 8081: the site attests over its declared LAN address, so the mesh path's rule is gone (read-only, through zagros's management API with ZAGROS_NB_API_TOKEN; GB-491 names each rule at fault) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && '<repo>/ops/scripts/with-secrets' python3 ../scripts/spire-mesh-rule-check.py zagros --url https://zagros.example.org --token-env ZAGROS_NB_API_TOKEN --ca-site zagros --jump-group zagros_network_jump_hosts --server-host mgmt-zagros-01-a --inventory-dir inventory --inventory inventory/mgmt-hosts.ini --inventory inventory/doors-groupvars.ini --port 8081 --absent"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [spire, agent-only] a SPIRE agent on node-x (spire-agent-deploy.yml), attesting to zagros's own SPIRE server on mgmt-zagros-01-a at the LAN address 192.0.2.20, the bundle pinned and the join token minted on mgmt-zagros-01-a over Ansible's connection (ADR 1164); it holds no CA ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini spire-agent-deploy.yml -e target=zagros_network_jump_hosts -l node-x -e spire_agent_ca_holder=mgmt-zagros-01-a -e '{\"spire_agent_site_id\":\"zagros\"}' -e 'spire_agent_server_address={{ hostvars[\"mgmt-zagros-01-a\"].spire_server_bind_address }}' -e spire_agent_server_port=8081"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 13 [A] [network-jump] network-jump host (ADR 1131 — reach to switch, router and out-of-band gear) ==="
     },
     {
@@ -10698,6 +10923,41 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_ca_holder=mgmt-zagros-01-a  derived from inventory/mgmt-hosts.ini [zagros_hosts] by its one router_role A host, else its one host: the site's SPIRE server"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_port=8081  derived from spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/zagros_hosts, all), else the spire role's default by the host port the site's SPIRE server publishes its attestation port on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_server_address={{ hostvars[\"mgmt-zagros-01-a\"].spire_server_bind_address }}  derived from spire_agent_ca_holder (above) by the server's own spire_server_bind_address, which Ansible resolves for it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_api=https://zagros.example.org  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_rule_token_var=ZAGROS_NB_API_TOKEN  derived from join_founder_site, else this site by <FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_mesh_addresses_inventory=inventory/mgmt-hosts-mesh.ini  default: where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_agent_site_id=zagros  derived from site_id in group_vars/zagros_hosts, else the site by the site the CA holder's own site_id must be (an extra var that sets no host's site_id)"
     },
     {
       "name": "input",
@@ -16153,6 +16413,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 14 [A] [network-jump] the built-in step site-spire-agent ==="
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "SKIPPED — join-node runs site-spire-agent when it finishes the machine; standup builds the type's plays only"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 14 [A] network-jump host (ADR 1131 — reach to switch, router and out-of-band gear) ==="
     },
     {
@@ -17320,6 +17590,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/zagros-breakglass-nodes.ini -i inventory/mgmt-hosts-mesh.ini breakglass-nodes.yml -e target=zagros_breakglass_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [A] [network-jump] the built-in step site-spire-agent ==="
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "SKIPPED — join-node runs site-spire-agent when it finishes the machine; standup builds the type's plays only"
     },
     {
       "name": "phase",
@@ -18667,6 +18947,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/zagros-breakglass-nodes.ini -i inventory/mgmt-hosts-mesh.ini breakglass-nodes.yml -e target=zagros_breakglass_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [A] [network-jump] the built-in step site-spire-agent ==="
+    },
+    {
+      "name": "note",
+      "ok": true,
+      "detail": "SKIPPED — join-node runs site-spire-agent when it finishes the machine; standup builds the type's plays only"
     },
     {
       "name": "phase",

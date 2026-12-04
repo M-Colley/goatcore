@@ -230,6 +230,10 @@
 - name: spire | the bundle endpoint on the host
   ansible.builtin.import_tasks: bundle-endpoint.yml
 
+# --- Where the attestation port is published (ADR 1164) --------------------
+- name: spire | the attestation port's address
+  ansible.builtin.import_tasks: server-bind.yml
+
 # --- Render config + env ---------------------------------------------------
 - name: spire | render server.conf
   ansible.builtin.template:

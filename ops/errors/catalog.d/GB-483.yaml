@@ -1,7 +1,7 @@
 code: GB-483
 tool: goatbuilder
 title: a second core node at a joining site would start a second SPIRE server
-what: "join-node builds a joining site's own SPIRE server at a core node (ADR 1164). A site runs one SPIRE server, so one CA in its trust domain; a second server at a site is ADR 1236's, proposed and not built. Another host of the site's group in inventory/mgmt-hosts.ini has router_role A (host_vars, its inventory line, the group's group_vars or group_vars/all, in that order), or this node's own router_role is set and is not A, so this node is not the host that runs the site's server. The message lists each host with its role. join-node refuses when it makes the plan, before any phase changes the machine."
+what: "join-node builds a joining site's own SPIRE server at a core node (ADR 1164). A site runs one SPIRE server, so one CA in its trust domain; a second server at a site is ADR 1236's, proposed and not built. Another host of the site's group in inventory/mgmt-hosts.ini has router_role A (host_vars, its inventory line, the group's group_vars or group_vars/all, in that order), or this node's own router_role is set and is not A, so this node is not the host that runs the site's server. The message lists each host with its role. A network-jump machine's SPIRE agent attests to the same server, so its plan is refused the same way when the site's group has no host with router_role A and more than one host, or more than one host with it. join-node refuses when it makes the plan, before any phase changes the machine."
 causes:
   - "join-node was run for the site's second core node, its streaming standby (router_role B)"
   - "the node's own router_role is set to another value, or two hosts of the group have router_role A"

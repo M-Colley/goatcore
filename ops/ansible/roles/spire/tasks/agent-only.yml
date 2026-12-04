@@ -36,14 +36,9 @@
       reachable by every mesh peer, and NOT the Docker service name, which only
       resolves on the server's own compose network.
 
-- name: spire agent-only | identify the CA holder for this goatnet
-  ansible.builtin.set_fact:
-    spire_ca_holder: >-
-      {{ (ansible_play_hosts_all
-          | map('extract', hostvars)
-          | selectattr('spire_enabled', 'defined')
-          | selectattr('spire_enabled')
-          | map(attribute='inventory_hostname') | list | first) | default('', true) }}
+# The CA holder this agent attests to (agent-ca-holder.yml, so a test runs it alone).
+- name: spire agent-only | the CA holder this agent attests to
+  ansible.builtin.import_tasks: agent-ca-holder.yml
 
 - name: spire agent-only | refuse without exactly one reachable CA holder in play
   ansible.builtin.assert:

@@ -269,6 +269,20 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             v.push(Input::new("mesh_dns_peer_replica_group", m.peer_group.clone(), Source::derived("join_founder_site (above)", "<founder, - as _>_hosts: its first host is the second replica")));
         }
     }
+    // Phase 13's agent-only SPIRE step, for a type that names it (ADR 1164).
+    let names_agent = crate::targets::load(repo).ok().and_then(|t| t.get(o.class).map(|t| t.phases.iter().any(|e| e.builtin.as_deref() == Some("site-spire-agent")))).unwrap_or(false);
+    if names_agent {
+        let site_group = format!("{}_hosts", site.replace('-', "_"));
+        if let Ok(a) = joinnode::spire_agent_values(repo, site, &site_group, &founder, o.node) {
+            v.push(Input::new("spire_agent_ca_holder", a.server.clone(), Source::derived(format!("inventory/mgmt-hosts.ini [{site_group}]"), "its one router_role A host, else its one host: the site's SPIRE server")));
+            v.push(Input::new("spire_agent_server_port", a.port.to_string(), Source::derived(format!("spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/{site_group}, all), else the spire role's default"), "the host port the site's SPIRE server publishes its attestation port on")));
+            v.push(Input::new("spire_agent_server_address", format!("{{{{ hostvars[\"{}\"].spire_server_bind_address }}}}", a.server), Source::derived("spire_agent_ca_holder (above)", "the server's own spire_server_bind_address, which Ansible resolves for it")));
+            v.push(Input::new("spire_mesh_rule_api", format!("https://{}", a.api), Source::derived("public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars", "https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)")));
+            v.push(Input::new("spire_mesh_rule_token_var", a.token, Source::derived("join_founder_site, else this site", "<FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13")));
+            v.push(Input::new("spire_mesh_addresses_inventory", "inventory/mgmt-hosts-mesh.ini", Source::default("where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport")));
+            v.push(Input::new("spire_agent_site_id", a.site_id.clone(), Source::derived(format!("site_id in group_vars/{site_group}, else the site"), "the site the CA holder's own site_id must be (an extra var that sets no host's site_id)")));
+        }
+    }
     if plain("intra_site_pair").as_deref() == Some("true") {
         v.push(Input::new("intra_site_pair", "true", at("intra_site_pair")));
     }
@@ -415,6 +429,18 @@ mod tests {
             vars.push_str("goatnet_founder: false\njoin_founder_site: zagros-a\nsite_dns_zone: zagros.example.org\ngrant_keyd_standby: true\n");
         }
         std::fs::write(gv.join("vars.yml"), vars).unwrap();
+        // The site's one host, and the LAN address its SPIRE server publishes
+        // its attestation port on, for a network-jump machine (GB-490).
+        std::fs::write(gv.join("spire.yml"), "spire_server_bind_address: 192.0.2.20\n").unwrap();
+        // The founder names its management, whose API that machine's SPIRE
+        // gate reads (GB-491).
+        for founder in ["zagros_hosts", "zagros_a_hosts", "zagros_b_hosts"] {
+            let f = root.join("ops/ansible/group_vars").join(founder);
+            std::fs::create_dir_all(&f).unwrap();
+            std::fs::write(f.join("mgmt.yml"), "public_mgmt_fqdn: netbird.zagros.example.org\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join("ops/ansible/inventory")).unwrap();
+        std::fs::write(root.join("ops/ansible/inventory/mgmt-hosts.ini"), "[zagros_b_hosts]\nmgmt-zagros-b-01\n").unwrap();
         // The site's leaf-cert manifest, which a joiner's certificate steps read.
         std::fs::create_dir_all(root.join("ops/enrollment/manifests")).unwrap();
         std::fs::write(root.join("ops/enrollment/manifests/zagros-b-certs.yaml"), "site_id: zagros-b\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n  - name: fabric-health\n    cn: fabric-health-trial-peer\n").unwrap();

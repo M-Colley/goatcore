@@ -72,6 +72,11 @@ fn zagros() -> tempfile::TempDir {
     for g in ["zagros_b", "zagros_c"] {
         write(d.join(format!("ops/ansible/group_vars/{g}_hosts/grant_keyd.yml")), "grant_keyd_standby: true\n");
     }
+    // Each site declares the LAN address its SPIRE server's attestation port is
+    // published on, which a network-jump machine's agent reaches (GB-490).
+    for g in ["zagros", "zagros_b", "zagros_c"] {
+        write(d.join(format!("ops/ansible/group_vars/{g}_hosts/spire.yml")), "spire_server_bind_address: 192.0.2.20\n");
+    }
     gv("zagros_d", &format!("goatnet_founder: true\nbreakglass_absent_reason: no second bearer\n{zone}"));
     // The obs type's input, which join-node refuses a machine without (GB-414).
     let scrape = "obs_scrape_targets:\n  - {name: core-a-node, addr: \"192.0.2.10:9100\", job: node_exporter}\n";
@@ -102,7 +107,7 @@ fn zagros() -> tempfile::TempDir {
     write(d.join("ops/dns/zagros/mesh-hosts"), "# zagros mesh DNS\n100.127.0.1 isitup.zagros.zagros.example.org\n");
     write(
         d.join("ops/ansible/inventory/mgmt-hosts.ini"),
-        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_obs_hosts]\nmgmt-zagros-01-obs\n[zagros_breakglass_hosts]\nzagros-bg-1\n[zagros_network_jump_hosts]\nzagros-nj-1\n",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_b_hosts]\nmgmt-zagros-b-01-a\n[zagros_c_hosts]\nmgmt-zagros-c-01-a\n[zagros_obs_hosts]\nmgmt-zagros-01-obs\n[zagros_breakglass_hosts]\nzagros-bg-1\n[zagros_network_jump_hosts]\nzagros-nj-1\n",
     );
     write(d.join("ops/ansible/inventory/mgmt-hosts-mesh.ini"), "[zagros_hosts]\nmgmt-zagros-01-a ansible_host=100.127.0.1\n");
     // One rescue class keeps an inventory of its own, the other does not.

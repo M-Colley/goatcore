@@ -28,6 +28,10 @@ fn checkout() -> tempfile::TempDir {
     );
     write(t.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
     write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_acme_hosts]\nacme-1\n");
+    // The LAN address the site's SPIRE server publishes its attestation port
+    // on, for a network-jump machine's agent (GB-490), and the founder's
+    // management API the gate before it reads (GB-491).
+    write(t.path(), "ops/ansible/group_vars/zagros_hosts/spire.yml", "spire_server_bind_address: 192.0.2.20\npublic_mgmt_fqdn: netbird.zagros.example.org\n");
     let scripts = t.path().join("ops/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"), scripts.join("inventory-hosts.py")).unwrap();

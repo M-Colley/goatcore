@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Reconcile the declarative registration entries (create-if-missing), parented
-# to this host's agent. Imported by main.yml.
+# to this host's agent, or to the agent of the host an entry names in
+# `parent_node` (a workload on an agent-only node, such as a site's network-jump
+# machine: its agent serves only entries parented to it). Imported by main.yml.
 
 - name: spire | check which registration entries exist under this host's agent
   # Filtered by parent AND spiffe id, the same pair the create below writes. A
@@ -19,7 +21,7 @@
       - entry
       - show
       - -parentID
-      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - "spiffe://{{ spire_trust_domain }}/{{ ('agent/' ~ item.parent_node) if (item.parent_node | default('') | length > 0) else spire_agent_node_path }}"
       - -spiffeID
       - "spiffe://{{ spire_trust_domain }}/{{ item.spiffe_id }}"
     chdir: "{{ spire_compose_dir }}"
@@ -44,7 +46,7 @@
       - entry
       - create
       - -parentID
-      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - "spiffe://{{ spire_trust_domain }}/{{ ('agent/' ~ item.item.parent_node) if (item.item.parent_node | default('') | length > 0) else spire_agent_node_path }}"
       - -spiffeID
       - "spiffe://{{ spire_trust_domain }}/{{ item.item.spiffe_id }}"
       - -selector

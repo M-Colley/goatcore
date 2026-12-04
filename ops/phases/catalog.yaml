@@ -1837,6 +1837,15 @@ phases:
     skipped on a joiner,
     whose state of record stays with the founder) and its monitoring stack.
     A breakglass or network-jump node gets its own play.
+    Before it, a network-jump machine gets an agent-only SPIRE node
+    (spire-agent-deploy.yml)
+    that attests to its site's own SPIRE server,
+    after a gate reads the live NetBird policy through the founder's management API
+    (spire-mesh-rule-check.py,
+    the two mesh addresses from inventory-hosts.py;
+    GB-491);
+    a site that declares no path to the server's attestation port is refused when the plan is made
+    (GB-490).
   why: >-
     The node is part of the site only once its class's services run and,
     for a joiner's core node,
@@ -1883,6 +1892,9 @@ phases:
     ops/scripts/spire-federation-effective-check.py,
     ops/ansible/spire-deploy.yml,
     ops/ansible/spire-server-check.yml,
+    ops/scripts/inventory-hosts.py,
+    ops/scripts/spire-mesh-rule-check.py,
+    ops/ansible/spire-agent-deploy.yml,
     ops/ansible/zenoh-deploy.yml,
     ops/ansible/lan-traefik-routes.yml,
     ops/goatbuilder/endstate/endstate.py,

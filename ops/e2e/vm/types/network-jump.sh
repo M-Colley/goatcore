@@ -38,6 +38,20 @@ type_tree() {
   # and the mesh inventory has no line for it, as no enrolment wrote one.
   printf '[%s]\n%s ansible_host=%s\n' "$GROUP" "$NODE" "$NODE" > "$clone/ops/ansible/inventory/$SITE-network-jump.ini"
   printf '[%s]\n' "$GROUP" > "$clone/ops/ansible/inventory/mgmt-hosts-mesh.ini"
+  # The site declares the LAN path its SPIRE server publishes the attestation
+  # port on, and its management (GB-490, GB-491), as a site with a
+  # network-jump machine must. This goatnet is one machine: no SPIRE server
+  # and no NetBird management run, so phase 13 stops at the SPIRE gate.
+  printf 'spire_server_bind_address: 192.0.2.10\npublic_mgmt_fqdn: netbird.zagros.example.org\n' \
+    > "$clone/ops/ansible/group_vars/${SITE}_hosts/spire.yml"
+}
+# type_play: the type's own play, by the command phase 13 runs it with, as the
+# plan prints it.
+type_play() {
+  local cmd
+  cmd="$("${JOIN[@]}" --dry-run --from 13 --to 13 2>&1 | sed -n 's/^ok  *cmd  *//p' | grep -F 'herd-connector-deploy.yml' | head -1)"
+  [ -n "$cmd" ] || { echo "the plan runs no herd-connector-deploy.yml in phase 13"; return 1; }
+  bash -c "$cmd"
 }
 
 spiffe_stand_in() {
@@ -50,7 +64,11 @@ VM
 
 type_cases() {
   step spiffe-stand-in 0 -- spiffe_stand_in
-  step phase-13 0 "Phase 13" "!fatal:" -- "${JOIN[@]}" --from 13 --to 13
+  # The SPIRE gate reads the live NetBird policy for every network-jump machine
+  # and the server, and this goatnet records no mesh address for them: phase 13
+  # stops there, undecided, before it changes the machine.
+  step phase-13-spire-gate 1 "Phase 13" "GB-491" "undecided" "!fatal:" -- "${JOIN[@]}" --from 13 --to 13
+  step type-play 0 "PLAY RECAP" "!fatal:" -- type_play
   step acceptance 0 "PASS  network-jump-connector-runs" -- acceptance "$CONNECTOR_ROW" "${ROW_VARS[@]}"
   # The rule broken by hand, on the machine: the row that asks it must fail.
   step connector-stopped-caught 1 "FAIL  network-jump-connector-runs" -- \
@@ -60,6 +78,7 @@ type_cases() {
     rows_with "$SSH_ROW" "nohup python3 -m http.server 8080 >/dev/null 2>&1 & sleep 2" "pkill -f \"http.server 8080\""
   step doctor-live "$LIVE_EXIT" "network-jump at $SITE" "${LIVE_SAYS[@]}" -- "${DOCTOR[@]}" --live
   not_run "network-jump-node-is-on-the-mesh: it reads the mesh, which needs phase 10"
+  not_run "the network-jump machine's SPIRE agent (spire-agent-deploy.yml): this goatnet has no SPIRE server and no NetBird management, so phase 13 stops at its gate (GB-491, undecided); the type's play then runs by phase 13's own command"
   not_run "the connector itself: herd-connector has no public image; the pause image stands in, so its registration with the console is not run"
 }
 

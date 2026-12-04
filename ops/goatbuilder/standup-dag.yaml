@@ -283,6 +283,11 @@ steps:
     label: "network-jump host"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: network-jump-spire-agent
+    phase: 14
+    label: "the built-in step site-spire-agent"
+    needs: []
+    why: "a SKIP line: join-node runs the network-jump machine's SPIRE agent step, standup builds the type's plays only"
   - id: cross-goatnet
     phase: 14
     label: "join the cross-goatnet surfaces"

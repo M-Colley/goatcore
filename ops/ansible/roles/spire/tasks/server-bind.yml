@@ -1,0 +1,27 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Where the SPIRE server publishes its attestation port (ADR 1164). Imported by
+# main.yml before anything is rendered or started, so a refused address is never
+# published. Allowed: loopback (the default; the co-located agent needs nothing
+# more); a LAN address the site declares in spire_server_bind_address, which an
+# agent-only node of the site shares with the server; or the server's own mesh
+# address, only with spire_server_bind_on_mesh, behind the one-way NetBird rule
+# from this site's network-jump peers alone to the server peer alone, tcp on the
+# port alone, which join-node checks against the live policy (GB-491).
+
+- name: spire | the attestation port is on loopback, a declared LAN address, or the mesh address by switch
+  ansible.builtin.assert:
+    that:
+      - (spire_server_bind_address | string | trim) is match('^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$')
+      - (spire_server_bind_address | string | trim) != '0.0.0.0'
+      - >-
+        (spire_server_bind_on_mesh | default(false) | bool)
+        == ((spire_server_bind_address | string | trim) == (mesh_ip_a | default('') | string | trim))
+    fail_msg: >-
+      spire: spire_server_bind_address is "{{ spire_server_bind_address }}",
+      mesh_ip_a is "{{ mesh_ip_a | default('unset') }}" and spire_server_bind_on_mesh
+      is {{ spire_server_bind_on_mesh | default(false) }}. The attestation port is
+      published on loopback, on a LAN address the site declares, or on the
+      server's own mesh address only when spire_server_bind_on_mesh is true (and
+      then on nothing else); never on every interface.

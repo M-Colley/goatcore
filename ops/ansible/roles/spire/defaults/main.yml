@@ -266,6 +266,23 @@ spire_agent_only: false
 # ONLY on the CA holder of a goatnet that has one, and set it to the internal
 # inter-node address the agent attests over — never a mesh address.
 spire_server_bind_address: "127.0.0.1"
+# The two ways a site's agent-only node (its network-jump machine) reaches the
+# attestation port (ADR 1164; tasks/server-bind.yml checks them before anything
+# is rendered): by default, a LAN address the site declares above, which the
+# node shares with the server; or, only when the site declares it here, the
+# server's own mesh address (mesh_ip_a), behind the one-way NetBird rule from
+# this site's network-jump peers alone to the server peer alone, tcp on that
+# port alone, which join-node checks against the live policy (GB-491). With
+# neither, join-node refuses a network-jump machine (GB-490). Never every
+# interface.
+spire_server_bind_on_mesh: false
+# The server an agent-only node attests to, named for it (join-node names its
+# site's server for a network-jump machine): another inventory host with this
+# host's site_id. Empty: the play's one spire_enabled host, as before.
+spire_agent_ca_holder: ""
+# The site of an agent-only node, as join-node names it: the CA holder's own
+# site_id must be it (tasks/agent-ca-holder.yml). Empty: the node's site_id.
+spire_agent_site_id: ""
 
 # Host-side port for the SPIRE server. The container always listens on 8081;
 # this is only where it lands on the host. Must move on any goatnet whose
