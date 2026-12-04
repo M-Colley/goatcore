@@ -3492,6 +3492,27 @@ export WORK_DIR=""
 # ops/enrollment/cmd/wg-cp0/audit.go
 export WORK_TRACK=""
 
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_CONNECTED=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_CONTAINER=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_DEGRADED=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_DEGRADE_SEGMENTS=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_DOCKER=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_QUERY_TIMEOUT=""
+
+# ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh
+export WRG_RECOVER_SEGMENTS=""
+
 # ops/rpi-base-image/01-flash.sh
 export WRITE_STARTED=""
 

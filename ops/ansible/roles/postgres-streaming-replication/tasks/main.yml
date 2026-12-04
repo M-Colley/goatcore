@@ -367,7 +367,7 @@
           # Managed by ops/ansible/roles/postgres-streaming-replication/.
           archive_mode = 'on'
           archive_command = 'pgbackrest --config=/etc/pgbackrest/pgbackrest.conf --stanza={{ site_id }}-netbird archive-push %p'
-          archive_timeout = '60s'
+          archive_timeout = '{{ postgres_archive_timeout_connected | default('1min') }}'
           primary_conninfo = 'application_name={{ postgres_standby_app_name }} user=replicator password={{ postgres_replicator_password }} host={{ postgres_primary_lan_ip }} port={{ postgres_primary_port }} sslmode=prefer'
           max_connections = {{ postgres_max_connections }}
         owner: "{{ postgres_spock_uid }}"
