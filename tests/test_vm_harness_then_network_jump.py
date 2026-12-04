@@ -38,6 +38,25 @@ class ThenNetworkJump(unittest.TestCase):
             self.assertEqual(p.returncode, rc, p.stderr)
             self.assertIn(says, p.stdout + p.stderr)
 
+    def test_the_founders_spire_server_is_bound_on_its_lan_address_before_the_standup(self):
+        """GB-490: the jump box's agent attests to the founder's server over the LAN they
+        share. The founder's own host_vars declare it, before the standup builds the
+        server; a joining site, which takes the founder's group_vars, keeps loopback."""
+        block = re.search(r'\nif \[ "\$THEN" = network-jump \]; then\n(.*?)\nfi\n', self.src, re.S)
+        self.assertIsNotNone(block, "the network-jump SPIRE bind declaration")
+        self.assertLess(block.start(), self.src.index("step founder-to-10 "), "declared before the standup")
+        for then, want in (("network-jump", True), ("obs", False)):
+            with tempfile.TemporaryDirectory() as home:
+                script = f'on_laptop() {{ bash -c "$1"; }}\nDECLS=()\nNET=zagros; THEN={then}\n' + block.group(0) + '\necho "${#DECLS[@]}"\n'
+                p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, env={"HOME": home, "PATH": "/usr/bin:/bin"})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                hv = Path(home) / "goatcore/ops/ansible/host_vars/mgmt-zagros-01.yml"
+                self.assertEqual(hv.exists(), want, then)
+                if want:
+                    self.assertEqual(yaml.safe_load(hv.read_text()), {"spire_server_bind_address": "10.88.0.2"})
+                    self.assertEqual(p.stdout.strip(), "1")
+        self.assertNotIn("spire_server_bind_address", self.src[:block.start()].split("zz-vm-founder.yml", 1)[-1].split("\nEOF\n", 1)[0], "not in the founder's group_vars")
+
     def test_the_pins_are_the_vm_types_and_the_declarations_parse(self):
         body = self.leg().splitlines()
         lines = [l.strip() for l in body if l.strip().startswith(("GS_REF=", "GS_IMAGE=", "case \"$GS_REF", "NJG="))]

@@ -783,6 +783,15 @@ on_laptop "mkdir -p ~/goatcore/ops/ansible/group_vars/${NET}_hosts && cat > ~/go
 mesh_enrollment_url: "https://netbird.$zone:443"
 netbird_version: "$NB_VERSION"
 EOF
+# With --then network-jump the jump box's SPIRE agent attests to the founder's SPIRE server
+# over the LAN they share (ADR 1164; join-node refuses otherwise, GB-490), so the server
+# publishes its attestation port on the founder's LAN address. The founder's host_vars
+# declare it, before the standup builds the server: a joining site, which takes the
+# founder's group_vars, keeps its own server on loopback.
+if [ "$THEN" = network-jump ]; then
+  on_laptop "mkdir -p ~/goatcore/ops/ansible/host_vars && printf 'spire_server_bind_address: 10.88.0.2\n' > ~/goatcore/ops/ansible/host_vars/mgmt-$NET-01.yml"
+  DECLS+=("the founder's SPIRE server publishes its attestation port on its LAN address 10.88.0.2, which the network-jump machine shares with it: spire_server_bind_address in host_vars/mgmt-$NET-01.yml, before the standup")
+fi
 if [ -n "${FOUNDER_HOOK:-}" ]; then FOUNDER_PORT="$PORT" FOUNDER_KEY="$WORK/laptop-key" $FOUNDER_HOOK || die "FOUNDER_HOOK"; fi
 step founder-to-10 "$TO10" || STOPPED="the founder did not reach phase 10"
 [ "$ANSWER11" = 1 ] || NOT_RUN+=("standup phases 11 to 15: phase 11 is a person's step, the declared stop")
