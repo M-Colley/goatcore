@@ -1725,6 +1725,9 @@ impl Converge<'_> {
         // durable sink is s3 (the role reads them with a default, so the
         // scan of its words does not find them).
         let says = |key: &str| crate::federate::preflight::group_var(repo, site_group, key).or_else(|| crate::federate::preflight::group_var(repo, "all", key));
+        if present.iter().any(|(name, _)| *name == "lan-coredns") {
+            lan_zone_file(repo, site, site_group, &says)?;
+        }
         let private = says("goat_docs_release_private").is_some_and(|v| v == "true");
         let s3 = present.iter().any(|(name, _)| *name == "goat-logship") && says("logship_durable_sink_mode").is_some_and(|v| v == "s3");
         let adjust = |needed: &mut std::collections::BTreeSet<String>| {
@@ -2868,6 +2871,43 @@ const PUBLISHERS: [(&str, &str); 9] = [
 /// joining site's core node (gate row I3, #725), in the order it runs them:
 /// the audit subscriber writes into MinIO. End-state catalog names.
 const SITE_STORAGE: [(&str, &str); 2] = [("minio", "minio-bootstrap.yml"), ("audit-subscriber", "audit-subscriber-deploy.yml")];
+
+/// The LAN zone a joining site's lan-coredns serves, as lan-coredns-deploy.yml
+/// reads it: `ops/dns/<site_id>/<lan_dns_zone, else <site_id>.lan>.hosts`,
+/// carrying the name its smoke test asks, `mgmt-<site_id>-01.<zone>`. Absent,
+/// or without that name, the play stops partway through phase 13, so the run
+/// is refused before any phase (GB-520). A site_id or zone given as a template
+/// is not resolved here; the play stays the judge of those.
+fn lan_zone_file(repo: &Path, site: &str, site_group: &str, says: &dyn Fn(&str) -> Option<String>) -> Result<()> {
+    let id = match says("site_id") {
+        Some(id) => id,
+        None if has_var(repo, site_group, "site_id") => return Ok(()),
+        None => site.to_string(),
+    };
+    let zone = match crate::federate::preflight::group_var(repo, site_group, "lan_dns_zone").or_else(|| crate::federate::preflight::group_var(repo, "all", "lan_dns_zone")) {
+        Some(z) => z,
+        None if has_var(repo, site_group, "lan_dns_zone") => return Ok(()),
+        None => format!("{id}.lan"),
+    };
+    let rel = format!("ops/dns/{id}/{zone}.hosts");
+    let name = format!("mgmt-{id}-01.{zone}");
+    let fix = format!("Write it in hosts-file form (address, then names), with {name} at the node's LAN address (lan_bind_ip), or turn lan_coredns_enabled off in group_vars/{site_group}/ (or declare lan-coredns absent at {site} in ops/pins/fleet-pins.yaml) with its reason");
+    let Ok(text) = std::fs::read_to_string(repo.join(&rel)) else {
+        return Err(goat_errors::coded("GB-520", format!("{site} declares its LAN DNS (lan-coredns), and {rel}, the zone lan-coredns-deploy.yml serves, is not in this checkout. {fix}")).into());
+    };
+    let carries = text.lines().map(|l| l.split('#').next().unwrap_or("")).any(|l| l.split_whitespace().skip(1).any(|n| n == name));
+    if !carries {
+        return Err(goat_errors::coded("GB-520", format!("{site} declares its LAN DNS (lan-coredns), and {rel} carries no {name}, the name the play's smoke test asks. {fix}")).into());
+    }
+    Ok(())
+}
+
+/// Whether a group's vars, or all's, set `key` at all, resolved or not (a template).
+fn has_var(repo: &Path, group: &str, key: &str) -> bool {
+    [group, "all"].iter().flat_map(|g| crate::federate::preflight::group_files(repo, g)).any(|f| {
+        std::fs::read_to_string(f).ok().and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok()).is_some_and(|d| d.get(key).is_some())
+    })
+}
 
 /// The site services join-node deploys at a joining site's core node that
 /// write no identity client and need nothing only the founder or the hub

@@ -932,6 +932,11 @@ for line in open(src).read().split("\n"):
 open(out, "w").write("\n".join(kept).rstrip("\n") + "\n\n# The joining site: what it says differently from the founder this was copied from.\n" + add)
 PY
     DECLS+=("the site's group_vars: the founder's, with the joining site's own facts (founder, site, the node's own address for its binds, sign-in at the founder's public address, the goatnet's CA for management, signal federation off with its reason)")
+    # Its LAN zone: the copied group_vars turn the site's LAN DNS on, and join-node
+    # builds it from the site's own ops/dns/<site>/<zone>.hosts (GB-520): the founder's
+    # names, and the name the play's smoke test asks at the node's own address.
+    on_laptop "cd ~/goatcore && mkdir -p ops/dns/$JSITE && f=ops/dns/$JSITE/$zone.hosts && { [ ! -f ops/dns/$NET/$zone.hosts ] || grep -v ' mgmt-$JSITE-01.$zone\$' ops/dns/$NET/$zone.hosts; printf '%s    mgmt-%s-01.%s\n' $NODE_ADDR $JSITE $zone; } > \$f && grep -c ' mgmt-$JSITE-01.$zone\$' \$f | grep -qx 1"
+    DECLS+=("the site's LAN zone ops/dns/$JSITE/$zone.hosts: the founder's zone file, with mgmt-$JSITE-01.$zone at $NODE_ADDR")
     # --then goat-processors: the runner publishes on this site's own router, which
     # grants a peer its own namespace by the seed-vendor rule (CN <vendor>-trial-peer
     # writes <vendor>/** and volatile/<vendor>/**). Declared before the core joins, so

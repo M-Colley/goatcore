@@ -141,7 +141,7 @@ pub fn group_var(repo: &Path, group: &str, key: &str) -> Option<String> {
 
 /// The files Ansible reads for a group's vars, in the order it merges them:
 /// group_vars/<group>.yml, then each file in group_vars/<group>/ by name.
-fn group_files(repo: &Path, group: &str) -> Vec<std::path::PathBuf> {
+pub(crate) fn group_files(repo: &Path, group: &str) -> Vec<std::path::PathBuf> {
     let gv = repo.join("ops/ansible/group_vars");
     let mut files = vec![
         gv.join(format!("{group}.yml")),

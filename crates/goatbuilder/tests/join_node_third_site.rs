@@ -1080,6 +1080,37 @@ fn declare_site_services_at_gamma(checkout: &Path, more: &str) {
     for role in ["lan-coredns", "goat-docs", "goat-logship"] {
         copy_tree(&r.join("ops/ansible/roles").join(role), &checkout.join("ops/ansible/roles").join(role));
     }
+    // The LAN zone the play serves, under the site's own directory, with the
+    // name its smoke test asks (lan-coredns-deploy.yml).
+    std::fs::create_dir_all(checkout.join("ops/dns/gamma")).unwrap();
+    std::fs::write(checkout.join(GAMMA_LAN_ZONE), "192.0.2.3    mgmt-gamma-01.gamma.lan\n").unwrap();
+}
+
+/// gamma's LAN zone file: ops/dns/<site_id>/<lan_dns_zone, else site_id.lan>.hosts.
+const GAMMA_LAN_ZONE: &str = "ops/dns/gamma/gamma.lan.hosts";
+
+/// Gate row I3: a joining site that declares its LAN DNS without the zone file
+/// the play serves (or with one that lacks the name its smoke test asks) is
+/// refused before any phase, naming the file and the name (GB-520), not left
+/// partway through phase 13 by the play's missing-file error.
+#[test]
+fn a_joiners_lan_dns_without_its_zone_file_is_refused_before_any_phase() {
+    for (what, zone) in [("no zone file", None), ("no smoke-test name", Some("192.0.2.3    other.gamma.lan\n"))] {
+        let s = site();
+        declare_site_services_at_gamma(&s.checkout, "");
+        match zone {
+            None => std::fs::remove_file(s.checkout.join(GAMMA_LAN_ZONE)).unwrap(),
+            Some(text) => std::fs::write(s.checkout.join(GAMMA_LAN_ZONE), text).unwrap(),
+        }
+        let (out, _) = join_node(&s, Some("2"));
+        assert!(!out.status.success(), "{what}: {}", says(&out));
+        let text = says(&out);
+        assert!(text.contains("GB-520"), "{what}: {text}");
+        assert!(text.contains(GAMMA_LAN_ZONE), "{what}: {text}");
+        assert!(text.contains("mgmt-gamma-01.gamma.lan"), "{what}: {text}");
+        let log = std::fs::read_to_string(&s.log).unwrap_or_default();
+        assert!(!log.lines().any(|l| l.starts_with("play ")), "{what}: a play ran before the refusal:\n{log}");
+    }
 }
 
 /// The switches gamma turns on for its site services, and each service's
