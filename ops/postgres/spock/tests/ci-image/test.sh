@@ -46,6 +46,7 @@ g add -A; g commit -qm pinned
 echo t > "$S/tests/t"; g add -A; g commit -qm tests
 
 check "unchanged inputs: changed=false" "[ \"\$('$S/ci-image.sh' changed)\" = changed=false ]"
+check "unchanged inputs: scope=published" "[ \"\$('$S/ci-image.sh' scope)\" = scope=published ]"
 : > "$DOCKER_LOG"; export GITHUB_OUTPUT="$T/out"; : > "$GITHUB_OUTPUT"
 check "unchanged inputs: load pulls by digest and tags it" \
   "[ \"\$('$S/ci-image.sh' load local:tag 2>/dev/null)\" = pulled=true ] && grep -qx 'pull $IMG' '$DOCKER_LOG' && grep -qx 'tag $IMG local:tag' '$DOCKER_LOG'"
@@ -61,6 +62,10 @@ check "a pull that keeps failing leaves the build to the job after three tries" 
 
 # overlay: the job's build failed (an outside package source down).
 echo 'new init' > "$S/init/c.sql"; echo a2 > "$S/conf/a"; g add -A; g commit -qm init-and-conf
+check "conf/ and init/ changed: scope=overlay" "[ \"\$('$S/ci-image.sh' scope)\" = scope=overlay ]"
+: > "$DOCKER_LOG"
+check "overlay-file writes the overlay's Dockerfile on the published digest, and touches no image" \
+  "'$S/ci-image.sh' overlay-file '$T/overlay.Dockerfile' 2>/dev/null && head -1 '$T/overlay.Dockerfile' | grep -qx 'FROM $IMG' && grep -qx 'COPY init/ /docker-entrypoint-initdb.d/' '$T/overlay.Dockerfile' && tail -1 '$T/overlay.Dockerfile' | grep -qx 'USER postgres' && [ ! -s '$DOCKER_LOG' ]"
 : > "$DOCKER_LOG"; : > "$BUILD_STDIN"; export GITHUB_OUTPUT="$T/out"; : > "$GITHUB_OUTPUT"
 rc=0
 # shellcheck disable=SC2034 # o is read in the check below, inside its eval
@@ -80,12 +85,20 @@ check "overlay with a revision label not the recorded commit fails" \
   "! LABEL=0000000 '$S/ci-image.sh' overlay local:tag > /dev/null 2>&1 && ! grep -q '^build' '$DOCKER_LOG'"
 echo c2 > "$S/build/c"; g add -A; g commit -qm build-changed
 : > "$DOCKER_LOG"
+check "build/ changed: scope=full" "[ \"\$('$S/ci-image.sh' scope)\" = scope=full ]"
+check "build/ changed: overlay-file refuses naming build/, and writes nothing" \
+  "! '$S/ci-image.sh' overlay-file '$T/refused.Dockerfile' 2>'$T/err' && grep -q 'build/' '$T/err' && [ ! -e '$T/refused.Dockerfile' ]"
 check "build/ changed: overlay fails naming build/, and pulls nothing" \
   "! '$S/ci-image.sh' overlay local:tag > /dev/null 2>'$T/err' && grep -q 'build/' '$T/err' && [ ! -s '$DOCKER_LOG' ]"
 echo c > "$S/build/c"; g add -A; g commit -qm build-back
 
 echo 'FROM scratch AS changed' > "$S/Dockerfile"; g add -A; g commit -qm changed
+# scope's result goes to GITHUB_OUTPUT too.
+export GITHUB_OUTPUT="$T/out"; : > "$GITHUB_OUTPUT"; "$S/ci-image.sh" scope > /dev/null || true
+check "scope's result goes to GITHUB_OUTPUT" "grep -qx scope=full '$GITHUB_OUTPUT'"
+unset GITHUB_OUTPUT
 : > "$DOCKER_LOG"
+check "Dockerfile changed: scope=full" "[ \"\$('$S/ci-image.sh' scope)\" = scope=full ]"
 check "Dockerfile changed: overlay fails naming the Dockerfile, and pulls nothing" \
   "! '$S/ci-image.sh' overlay local:tag > /dev/null 2>'$T/err' && grep -q 'Dockerfile' '$T/err' && ! grep -q 'build/' '$T/err' && [ ! -s '$DOCKER_LOG' ]"
 : > "$DOCKER_LOG"

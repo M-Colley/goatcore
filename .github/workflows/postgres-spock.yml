@@ -81,24 +81,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Nothing new to prove when the image's inputs are those of the published
       # image (ops/postgres/spock/ci-image.sh); main builds and publishes it.
-      - name: Have the image's inputs changed?
+      # A pull request that changes only conf/ or init/ builds, twice, the
+      # published image by digest with those files copied over it (the image
+      # ci-image.sh overlay makes): the layers it changes reproduce without the
+      # package sources. Every other change builds from the sources.
+      - name: Have the image's inputs changed, and which?
         id: img
-        run: ops/postgres/spock/ci-image.sh changed
+        run: ops/postgres/spock/ci-image.sh scope
       - name: Build twice
-        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
+        if: github.event_name != 'pull_request' || steps.img.outputs.scope != 'published'
+        env:
+          OVERLAY_ONLY: ${{ github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay' }}
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
+          file=()
+          if [ "$OVERLAY_ONLY" = true ]; then
+            ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/overlay.Dockerfile"
+            file=(-f "$RUNNER_TEMP/overlay.Dockerfile")
+          fi
           docker buildx create --name repro --driver docker-container >/dev/null
           for side in a b; do
             docker buildx build --builder repro --platform linux/amd64 --no-cache \
               --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
               --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
-              ops/postgres/spock
+              "${file[@]}" ops/postgres/spock
           done
       - name: Same layers from both builds
-        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
+        if: github.event_name != 'pull_request' || steps.img.outputs.scope != 'published'
         run: python3 ops/postgres/spock/tests/reproducible/compare.py "$RUNNER_TEMP/a.tar" "$RUNNER_TEMP/b.tar"
 
   smoke-test:
