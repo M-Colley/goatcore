@@ -30,9 +30,16 @@ permissions:
   issues: read
   pull-requests: write   # to remove a stale security-reviewed label and to add the community label
 
+# Runs for one pull request queue behind each other instead of cancelling.
+# Opening a pull request with a label fires `opened` and `labeled` a second
+# apart; a cancelled run stays on the head commit as a cancelled required
+# check and blocks the merge until someone reruns it. Queued, every run
+# finishes, and the last event's run, which reads the labels as they are
+# when it starts, is the last to report. A newer event still replaces a run
+# that has not started yet, so the queue never holds more than one.
 concurrency:
   group: contributor-trust-${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   contributor-trust:
