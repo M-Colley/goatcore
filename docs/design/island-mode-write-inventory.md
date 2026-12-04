@@ -7,8 +7,8 @@ it is safe only if every write is shaped so the merge after the link returns los
 design sorts writes into five classes, each with a rule. This document lists every place goat
 writes to the portal registry, the id console, NetBird management or Kratos/Hydra, gives each
 one class, names the schema change it needs and the partition-harness scenario that proves it.
-126 write paths fit as follows: 13 in class 1, 26 in class 2, 17 in class 3, 13 in class 4,
-21 in class 5, 5 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
+144 write paths fit as follows: 19 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
+24 in class 5, 6 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
 that break the model: 12 cover those 31 paths, and 3 more (X2, X4, X14) break paths that are
 otherwise in classes 2 and 3. Each shape has a rule that resolves it. §9 lists what the design
 doc states wrongly.
@@ -39,12 +39,12 @@ Counts per store:
 
 | Store | 1 | 2 | 3 | 4 | 5 | L | X | Total |
 |---|---|---|---|---|---|---|---|---|
-| Portal (§3) | 6 | 12 | 2 | 2 | 4 | 5 | 11 | 42 |
+| Portal (§3) | 12 | 18 | 3 | 3 | 7 | 6 | 11 | 60 |
 | Console (§4) | 4 | 12 | 9 | 9 | 3 | 0 | 10 | 47 |
 | NetBird, writes made by goat (§5) | 3 | 0 | 3 | 0 | 7 | 0 | 6 | 19 |
 | Kratos and Hydra, outside the console (§6) | 0 | 2 | 3 | 2 | 4 | 0 | 4 | 15 |
 | Scripts that write SQLite directly (§7) | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 |
-| **All** | **13** | **26** | **17** | **13** | **21** | **5** | **31** | **126** |
+| **All** | **19** | **32** | **18** | **14** | **24** | **6** | **31** | **144** |
 
 Eight more scripts open the SQLite files read-only (§7).
 
@@ -128,6 +128,35 @@ write on a row its range owner holds, not a class 1 insert.
 | P40 | Timer, `audittail.Tailer.Run` `internal/audittail/audittail.go:91` | `ApplyAuditObject` `progress.go:245` | `vendor_progress`, `audit_replay_cursor` | **L** | as P39 | — |
 | P41 | Every handler | `LogAuditEvent` `registry.go:1037` | `audit_events` | **L** | `portal_local` | — |
 | P42 | Org create and delete (`handlers.go:1462`, `:1278`, `:677`) | ACL `Render` `internal/acl/acl.go:113`, `RemoveVendor` `:218`, `AdminREST.AddStorage` `internal/acl/adminrest.go:142` | Router config file + `SIGHUP`; router admin space (not a store) | **5** | — (each site renders from its own registry) | `portal-c5-acl-render-after-heal` |
+
+### 3.3 Tables that registry versions 2 to 4 added
+
+`slot_leaves` (version 2, `internal/registry/leaves.go`) and the five carriage tables
+(versions 3 and 4, `internal/registry/carriage.go`) were made for one site. Their classes
+below are designed, not built; [island-mode-multi-writer.md](island-mode-multi-writer.md)
+§5.3 gives the schema each needs. Registry paths are under `internal/registry/`, handlers
+under `internal/api/`.
+
+| # | Trigger → handler | Registry call | Tables | Today | Class | Schema change | Scenario |
+|---|---|---|---|---|---|---|---|
+| P43 | Collect `collect.go:265`, onboard `handlers.go:700`, rotate `handlers.go:864`, machine enrolment `machine_enroll.go:354`, each through `mintSlotLeaf` `slot_leaf.go:30` | `RecordSlotLeaf` `leaves.go:200` | `slot_leaves` (`BIGINT` identity id) | Minted only at the site that owns the slot, which is why the reuse quarantine (`slotReusableSQL` `leaves.go:143`) holds with the table unreplicated | **1** | Text id made at the writing site; rows replicate, so the quarantine also holds at a site that later holds the slot's range | `portal-c1-leaf-quarantine-after-range-move` |
+| P44 | Collect and rotate (`BumpSlotGeneration` `leaves.go:159`), claim (`allocateSlot` `slots.go:281`), relink (`RelinkSlotIdentity` `slots.go:441`), revoke (`RevokeSlot` `slots.go:627`, `RevokeAssignedSlotListing` `slots.go:673`), `rr3p-reissue` (`ApplyReissue` `reissue.go:350`) | `supersedeLeaves` `leaves.go:185` | `slot_leaves.superseded_at` | Set once, from `NULL`, in the same transaction as the slot change | **2** | Rides with the slot write that owns it (P1, P7, P14); a trigger refuses any other change to a leaf row; a revoke off the owner is X2 | `portal-c1-leaf-quarantine-after-range-move` |
+| P45 | Start fills, versions 7 and 10 (`0007_start_fills_at_hub.sql:70`, `0010_slot_enrolment_owner_site.sql:210`) | `portal_start_normalize_custodians` | `slot_leaves.issued_for_custodian` | Runs only at the hub (`portal_at_hub()`) | **5** | — | `portal-c5-boot-migration-once` |
+| P46 | `portal rr3p-reissue --apply` `cmd/portal/main.go:671` | `RecordBundleLeaves` `leaves_backfill.go:109` | `slot_leaves` | Reads the onboarding tarballs on this site's disk | **5** | Run at the hub only | — |
+| P47 | `POST /api/carriage/pods` → `handleRegisterCarriagePod` `carriage.go:288` | `RegisterCarriagePod` `carriage.go:307` | `carriage_pods` (PK `pod_slot`) | Insert, or update `local_authority` | **2** | Owner = the site that owns the pod's slot (`portal_slot_owner`); `GP001` elsewhere | `portal-c2-carriage-generation-owner-only` |
+| P48 | `GET /api/carriage/pods/{pod_slot}/generation` → `handleCarriageGeneration` `carriage.go:785` | `IssueCarriageGeneration` `carriage.go:768` | `carriage_pods.generation`, `content_hash`, `issued_at` | A read that numbers a new generation at whichever site the pod reaches | **2** | Numbered only at the pod's owner site; another site serves the stored number when its own rendering has the stored hash, and otherwise answers 409 `not_owner_site` | `portal-c2-carriage-generation-owner-only` |
+| P49 | The same read, and `POST …/ledger` → `handleCarriageLedger` `carriage.go:896` | `RecordCarriagePull` `carriage.go:802`, `RecordCarriageLedger` `:813` | `carriage_pods.last_pulled_at`, `last_pulled_generation`, `last_ledger_at` | Counters on the replicated pod row | **L** | Move to `portal_local` (design §3.2) | — |
+| P50 | `POST /api/carriage/rules` → `createCarriageRule` `carriage.go:403`; a ratified allow `carriage.go:1186` | `CreateCarriageRule` `carriage.go:419` | `carriage_rules` (`cr_` + 16 random hex digits, `carriage.go:269`) | — | **1** | — | `portal-c1-carriage-rule-both-sides` |
+| P51 | An org rule: `CreateCarriageRule` with kind `org`, and the one `RegisterCarriagePod` writes `carriage.go:364` | as P47, P50 | `carriage_rules_one_org_rule` (one live org rule per `source_org`) | Partial unique index | **4** | `value_collisions` covers the partial index | `portal-c4-org-rule-both-sides` |
+| P52 | `POST /api/carriage/rules/{id}/accept` `carriage.go:495`; `…/extend` `:555`; a ratified extend `:1178` | `AcceptCarriageRule` `carriage.go:536`, `ExtendCarriageRule` `:556` | `carriage_rules.state`, `accepted_by`, `until` | `WHERE state = 'proposed'`, `WHERE state <> 'archived'` | **2** | `carriage_rules.owner_site`, the site that made the rule; `GP001` elsewhere | `portal-c2-carriage-rule-edit-owner-only` |
+| P53 | `POST /api/carriage/rules/{id}/revoke` `carriage.go:595`; a ratified revoke `:1208` | `RevokeCarriageRule` `carriage.go:585` | `carriage_rules.state`, `archive_reason` | Column write | **3** | Ledger row `portal.carriage_rule`; state read from a view, as `grants_effective` | `portal-c3-carriage-revoke-at-a-extend-at-b` |
+| P54 | `POST /api/carriage/rules/{id}/reactivate` `carriage.go:622` | `ReactivateCarriageRule` `carriage.go:610` (insert `:677`) | `carriage_rules` (new row, `reactivated_from`) | — | **1** | — (an org rule is P51) | `portal-c1-carriage-rule-both-sides` |
+| P55 | `GET /api/carriage/rules` and every rule change, through `ListCarriageRules` `carriage.go:484` | `ArchiveExpiredCarriageRules` `carriage.go:523` | `carriage_rules` | A read archives every rule past its end date, with `updated_at` = now | **5** | `updated_at` = the rule's end date, so every site writes the same row | `portal-c5-carriage-expiry-both-sides` |
+| P56 | Ratifying a pod's local revoke `carriage.go:1212` | `CreateCarriageExclusion` `carriage.go:950` | `carriage_rules` | — | **1** | — | `portal-c1-carriage-rule-both-sides` |
+| P57 | `PUT /api/carriage/sources/{slot}/org-rule` → `handleCarriageOptOut` `carriage.go:663` | `SetCarriageOptOut` `carriage.go:690` (insert or delete) | `carriage_opt_outs` (PK `source_slot`) | Hard delete to opt back in | **2** | Owner = the site that owns the source slot; the delete becomes a row state | `portal-c2-carriage-rule-edit-owner-only` |
+| P58 | Enrolling a keyless source → `enrollKeyless` `machine_enroll_carriage.go:88` | `RecordKeylessSource` `carriage.go:716` | `carriage_keyless` (PK = the slot just claimed) | Insert only | **1** | — (the key is a slot claimed from this site's range, P9) | `portal-c2-machine-enroll-both-sides` |
+| P59 | `POST /api/carriage/pods/{pod_slot}/ledger` → `handleCarriageLedger` `carriage.go:896` | `RecordLocalRule` `carriage.go:858` | `carriage_local_rules` (`lr_` + random hex; `UNIQUE (pod_slot, seq)`) | A line sent to two sites gets two ids | **1** | Id derived from `(pod_slot, seq)`; a different line at one `seq` is a collision in `value_collisions` | `portal-c1-ledger-line-both-sides` |
+| P60 | `POST /api/carriage/local-rules/{id}/ratify` `carriage.go:1144`, `…/lapse` `:1234`; lapses after a revoke `lapseLocalRulesCoveredBy` `:1037` | `DecideLocalRule` `carriage.go:979` | `carriage_local_rules.state`, `decided_*` | `WHERE state = 'pending'` | **2** | One insert-only decision row per line, unique on the line (as `data_access_decisions`); made at the pod's owner site | `portal-c2-local-rule-decide-owner-only` |
 
 ---
 
@@ -433,6 +462,15 @@ issued to two subjects.
 | `portal-x5-revoke-at-a-mint-at-b` | P11 | B's key and peer cut after heal |
 | `portal-x6-network-admin-remove-at-a-edit-at-b` | P12 | `network_admin` off at both sites |
 | `portal-x7-subject-edit-either-side` | P18, P20, P21, P23 | The org's edit accepted at the non-creating site |
+| `portal-c1-leaf-quarantine-after-range-move` | P43, P44 | A leaf minted at A for a slot in A's range; the hub moves the range to B; B does not hand the slot out until the leaf's `not_after` |
+| `portal-c2-carriage-generation-owner-only` | P47, P48 | Only the pod's owner site numbers a generation; the pod is never served a number lower than one it holds |
+| `portal-c1-carriage-rule-both-sides` | P50, P54, P56 | Both rules present |
+| `portal-c4-org-rule-both-sides` | P51 | The second org rule for one org is in `value_collisions` |
+| `portal-c2-carriage-rule-edit-owner-only` | P52, P57 | The non-owner accept, extend and opt-out are refused |
+| `portal-c3-carriage-revoke-at-a-extend-at-b` | P53 | Rule revoked at both sites after B's extend |
+| `portal-c5-carriage-expiry-both-sides` | P55 | Both sites archive the same rule; no row in `spock.resolutions` differs |
+| `portal-c1-ledger-line-both-sides` | P59 | One row for a line sent to both sites |
+| `portal-c2-local-rule-decide-owner-only` | P60 | The non-owner decision is refused |
 | `portal-x8-first-multipub-both-sides` | P28 | One pool handle |
 | `portal-x8-govern-reconcile-both-sides` | P38 | One nomination row |
 | `portal-x9-runtime-write-vs-rekey` | P34, P35 | Rekey survives B's runtime writes |

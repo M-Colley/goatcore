@@ -78,7 +78,7 @@ The store boundary in Go is clean: SQL lives only in `portal/internal/registry`,
 
 **Plain:** last-write-wins is safe when two sites never change the same row. Every write
 across the four stores is put in one of five classes, and each class has a rule that
-keeps sites apart or makes the merge order-free. The per-path assignment, 126 paths with
+keeps sites apart or makes the merge order-free. The per-path assignment, 144 paths with
 file:line, is [`island-mode-write-inventory.md`](island-mode-write-inventory.md).
 
 | # | Class | Rule | Portal | Console | NetBird | Kratos / Hydra |
@@ -376,7 +376,8 @@ restore.
 
 Not built in version 5: a class for the tables versions 2 to 4 added (`slot_leaves`, the
 carriage tables, `registry.TablesSince1`), which are in neither Go list and which the
-`spock-mesh-peering` list replicates as written at version 4;
+`spock-mesh-peering` list replicates as written at version 4 (their classes are designed
+in §5.3);
 the alias and govern-admin uniqueness as indexes (a unique index would refuse to build on
 an existing duplicate); class 3 for org offboarding, `network_admin` removal and
 govern-admin removal (P8, P12, P30); the X2 ledger row for a slot revoke: a revoke
@@ -501,6 +502,29 @@ while any site is below version 12 (`spock_mesh_schema_floor`).
     the registry's schema and then `pg_temp`, fixed when the migration runs. The triggers
     fire on this site's own writes and not inside Spock's apply, so the owner's change
     reaches every site.
+
+### 5.3 The tables versions 2 to 4 added: their classes
+
+Designed, not built. Versions 2 to 4 added a record of every leaf issued for a slot and the
+five carriage tables (ADR 1251). They were made for one site: `registry.TablesSince1`
+(`leaves.go:75`) holds them outside both Go lists, and the `spock-mesh-peering` list names
+them as written at version 4. The inventory classes each of their 18 write paths
+([island-mode-write-inventory.md](island-mode-write-inventory.md) §3.3, P43 to P60).
+They take one registry version, which moves them into `ReplicatedTables` or `LocalTables`
+and empties `TablesSince1`.
+
+| Table | Class | Schema and code, designed |
+|---|---|---|
+| `slot_leaves` | 1; `superseded_at` 2 | Text id made at the writing site; an existing row keeps its number as text. A trigger enabled `ALWAYS` refuses `DELETE` and every `UPDATE` except `superseded_at` from `NULL` and the hub's start fill of `issued_for_custodian` (version 7). The table replicates, so a site that later holds a slot's range sees every leaf still valid for it, and `slotReusableSQL` keeps that slot out of the free pool there too. |
+| `carriage_pods` | 2; three columns L | The owner is the site that owns the pod's slot (`portal_slot_owner`). Registration and the generation number are written only there (`GP001` elsewhere). A pod refuses a generation lower than one it holds ([pod-carriage-and-provenance.md](pod-carriage-and-provenance.md) §7.1), so numbers issued at two sites would let the site with the lower count fail to deliver a removal. At another site, `GET …/generation` serves the stored number when the content it renders has the stored hash, and otherwise answers 409 `not_owner_site`; the pod keeps its last generation and its local authority (§4 of that design). `last_pulled_at`, `last_pulled_generation` and `last_ledger_at` move to a per-site table in `portal_local`, so pod health is what this site saw. |
+| `carriage_rules` | 1, 2, 3, 4, 5 | A new rule keeps its random `cr_` id (class 1). `owner_site` is the site that made the rule; an accept or an extend is written only there (class 2; an empty value is the hub's). A revoke is a `goat_revocations` row of kind `portal.carriage_rule`, and the effective state is read from a view, as `grants_effective` (class 3). One live org rule per org stays a partial unique index, which `value_collisions` covers (class 4). The archive of an expired rule writes `updated_at` = the rule's end date, so two sites archiving one rule write the same row (class 5). |
+| `carriage_opt_outs` | 2 | The owner is the site that owns the source slot. Opting back in sets a column instead of deleting the row, so an opt-out and an opt-in made at two sites resolve on one row. |
+| `carriage_keyless` | 1 | No change: the key is a slot claimed from this site's range, and the row is never updated. |
+| `carriage_local_rules` | 1; decisions 2 | The id is derived from `(pod_slot, seq)`, so a ledger line sent to two sites is one row; a different line at one `seq` is a collision that `value_collisions` shows. An existing row keeps its random id. The decision (ratify or lapse) moves to an insert-only row unique on the line, as `data_access_decisions`, written at the pod's owner site; a lapse the portal records on receipt is written where the line arrived, and a second decision for one line is a collision. |
+
+Each class has its partition-harness case in inventory §10. `ops/ci/check-admin-repset-tables.py`
+then holds the replicated set to `spock_mesh_portal_registry_tables` with the version 4 note
+removed, and `spock_mesh_schema_floor` moves to the new version.
 
 ---
 
@@ -679,14 +703,17 @@ Status: built in code; no goatnet sets the list.
   - The onboard-runner reads and states the list; it writes through the console.
   - The portal refuses every request that is not a read (GET, HEAD, OPTIONS) away from
     the hub, whatever the list holds: none of its write classes is built for two writers
-    (§9.3), and it has no route table yet. Two reads still write the registry at any
+    (§9.3), and it has no route table yet. Three reads still write the registry at any
     site: a bundle download stamps its count and time on `vendors`
-    (`RecordBundleDownload`) and a carriage pull its time and generation on
-    `carriage_pods` (`RecordCarriagePull`). The registry is in no replication set, so
-    each lands only in that site's registry. They are the download counters of §3.2,
-    which move to the per-site `portal_local` before the registry joins a replication
-    set (§9.1 P3); until then a row they touch would replicate whole and could replace
-    another site's edit of that vendor or pod on heal.
+    (`RecordBundleDownload`); a carriage pull numbers the pod's generation and stamps
+    its time on `carriage_pods` (`IssueCarriageGeneration`, `RecordCarriagePull`); and a
+    list of carriage rules archives the rules past their end date
+    (`ArchiveExpiredCarriageRules`). The registry is in no replication set, so each lands
+    only in that site's registry. The counters are the download counters of §3.2, which
+    move to the per-site `portal_local` before the registry joins a replication set
+    (§9.1 P3); until then a row they touch would replicate whole and could replace another
+    site's edit of that vendor or pod on heal. The generation number and the archive take
+    the classes in §5.3.
 - **Paths the inventory marks with a shape rather than a class**, and the class the
   console gates them under until their own rule is built: an installer's report on an
   ssh key (X9) as class 2; a key reissue request and a parent edge (X3) as class 4; a
