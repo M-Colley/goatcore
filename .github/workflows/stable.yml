@@ -41,6 +41,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
           fetch-tags: true
 
       - name: fetch stable, if it exists yet
