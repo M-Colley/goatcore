@@ -7,18 +7,20 @@
 #
 # Driven by: SQL in the shape of the registry's CreateVendor
 # (ops/goat-zenoh-portal/internal/registry/registry.go), the write behind
-# POST /api/orgs, as reg_org in ../admin-stores.sh writes it. The prefix is the vendors
-# primary key, so on heal Spock keeps one row by last write and records the
-# other in spock.resolutions; the queue is the value_collisions view of design
-# §3.1.
+# POST /api/orgs, as reg_org in ../admin-stores.sh writes it (the org row holds
+# no API key from schema version 5). The vendors key is a random id and the
+# prefix is a secondary unique index, so on heal each site refuses the other's
+# row (23505 on vendors_prefix_key, logged in spock.exception_log) and keeps its
+# own: the sites hold different rows until the prefix is the key (design §3.1,
+# class 4: each secondary unique index becomes the primary key or is removed).
 
 V="h$(xid | cut -c1-9)"
-EXPECT="a portal_registry resolution vendors insert_exists:apply_remote 1
-b portal_registry resolution vendors insert_exists:keep_local 1"
+EXPECT="a portal_registry exception vendors INSERT:unique 1
+b portal_registry exception vendors INSERT:unique 1"
 
 register() { # register <site>   CreateVendor then ApproveVendor, as reg_org, with the site's own display name
-  reg "$1" "INSERT INTO vendors (prefix, api_key_hash, display_name, approved_at, approver, created_at)
-            VALUES ('$V', 'not-a-hash', 'registered at $1', $(now_s), 'partition-harness', $(now_s));"
+  reg "$1" "INSERT INTO vendors (prefix, display_name, approved_at, approver, created_at)
+            VALUES ('$V', 'registered at $1', $(now_s), 'partition-harness', $(now_s));"
 }
 write_a() { register a; }
 write_b() { sleep 1; register b; }

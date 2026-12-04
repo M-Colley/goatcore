@@ -5,16 +5,14 @@ portal-c2-vendor-edit-owner-only	design §3.1 class 2 not built for the portal (
 portal-c2-budget-edit-owner-only	design §3.1 class 2 not built for the portal (gate row I1): topic_budgets has no owner_site, so B's edit is accepted and last-write-wins keeps it at both sites
 portal-c2-decide-off-owner-refused	design §3.1 class 2 not built for the portal (gate row I1): probation has no owner_site, and the scenario decides the request with SQL rather than through the portal's decide path, where version 5's owner check is, so B's decisions are accepted and last-write-wins keeps them at both sites
 portal-c1-schema-upload-both-sides	design §3.1 class 1 and §5 B4 not built: topic_schemas.id is a per-site identity, so B refuses its upload while cut off with a duplicate key on an id A used, and the schema bytes are a file on the uploading site's disk, not in the row
-portal-c4-prefix-both-sides	design §3.1 class 4 not built: no value_collisions view in the portal registry; last-write-wins keeps one org's facts and the other's reach no queue
+portal-c4-prefix-both-sides	design §3.1 class 4 not built for orgs: vendors.prefix is a secondary unique index (the key is a random id), so on heal each site logs 23505 on vendors_prefix_key and keeps its own org row; the sites keep different org rows (drift-watch fails) until the prefix is the key
 portal-c2-custody-restamp-by-hub	design island-mode-multi-writer.md §5.2 version 10 builds the local half only: B's enrolment, made before it saw the hub's re-stamp, ships its whole row and wins last write wins per row; nothing at Spock's apply keeps the captured re-stamp
 portal-c2-restamp-after-reallocation	design island-mode-multi-writer.md §5.2 version 10 builds the local half only: the hub's later re-stamp of the old assignment ships A's whole row, the old assignment included, and wins last write wins per row over B's re-allocation
-portal-c4-alias-both-sides	design §3.1 class 4 not built for an alias: alias uniqueness is not an index at schema version 5 (design §5.1), so the two claims raise no collision and value_collisions lists none
 portal-c3-offboard-at-a-edit-at-b	design §3.1 class 3 not built for org offboarding: the portal ledger has no kind portal.vendor at schema version 5 (design §5.1), so the offboard has no ledger row
 portal-c5-slot-pool-init-once	inventory P36 not built: the portal bakes the slot pool at every site's boot, so a site started while cut off bakes its own copy and heal records insert_exists for every slot
 portal-x6-network-admin-remove-at-a-edit-at-b	inventory rule X6 not built for the portal: no ledger kind portal.network_admin
 portal-x8-first-multipub-both-sides	inventory rule X8 not built: the org's pool handle is random, not derived from the org
 portal-x8-govern-reconcile-both-sides	inventory rule X8 not built: the nomination id is random, not derived from the org and member
-portal-x3-quota-both-sides	inventory rule X3 not built for the portal: the machine quota is not a query in a value_collisions view
 portal-x5-revoke-at-a-mint-at-b	inventory rule X5 not built: no ledger kind netbird.subject
 portal-c5-acl-render-after-heal	inventory P42 not built for a cut: the portal renders the router config only on an org approval at that site, not after heal
 console-x3-parent-cycle-both-sides	inventory rule X3 not built for the console: org_parent_edges.id is a per-site identity, not a text id, and a parent cycle is not a query in a value_collisions view
