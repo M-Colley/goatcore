@@ -226,6 +226,9 @@ class ThenNetworkTap(unittest.TestCase):
             gb = Path(d, "bin/goatbuilder")
             gb.write_text("#!/bin/sh\nprintf '%s' " + repr(rows).replace("\\n", "\n") + "\n")
             gb.chmod(0o755)
+            # bash -lc reads the system profile, which may set PATH afresh; the login
+            # profile in HOME puts the stand-in first again, as a laptop's profile does.
+            Path(d, ".bash_profile").write_text(f"PATH={d}/bin:$PATH\n")
             script = (f'NET=zagros; TP=zagros-network-tap-1; FOUNDER_STEP_TIMEOUT=60\n'
                       f'on_laptop() {{ HOME={d} PATH={d}/bin:/usr/bin:/bin bash -c "$*"; }}\n'
                       f'run() {{ on_laptop "bash -lc \'cd ~/goatcore && timeout $FOUNDER_STEP_TIMEOUT $2\'"; }}\n'

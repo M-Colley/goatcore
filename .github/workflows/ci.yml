@@ -309,7 +309,8 @@ jobs:
   python-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
+    # ephemeral pool for trusted events, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
+    runs-on: ${{ vars.GOAT_CI_POOL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: read
@@ -317,6 +318,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
+      - name: tool cache at the path setup-python's builds are made for
+        # The Python builds setup-python installs find libpython by the path they
+        # were built for, /opt/hostedtoolcache. Installed elsewhere (a self-hosted
+        # runner's own tool cache), a subprocess a test starts without
+        # LD_LIBRARY_PATH loads the system's libpython and loses the job's
+        # packages, or starts not at all. On a GitHub-hosted runner this is
+        # already the tool cache, and the step changes nothing.
+        run: |
+          [ -w /opt/hostedtoolcache ] || sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/hostedtoolcache
+          echo "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -680,6 +691,10 @@ jobs:
         run: python3 ops/ci/check-ci-scripts-wired.py --self-test
       - name: every ops/ci script is run by something
         run: python3 ops/ci/check-ci-scripts-wired.py
+      - name: check-self-hosted-jobs --self-test
+        run: python3 ops/ci/check-self-hosted-jobs.py --self-test
+      - name: every self-hosted pool job keeps the pool rules
+        run: python3 ops/ci/check-self-hosted-jobs.py
       - name: check-workflow-discipline --self-test
         run: python3 ops/ci/check-workflow-discipline.py --self-test
       - name: every workflow keeps the CI discipline rules

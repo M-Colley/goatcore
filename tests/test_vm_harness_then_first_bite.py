@@ -188,6 +188,9 @@ class ThenFirstBite(unittest.TestCase):
                 gb = Path(d, "bin/goatbuilder")
                 gb.write_text(f"#!/bin/sh\ncat {d}/rows\nexit {rc}\n")
                 gb.chmod(0o755)
+                # bash -lc reads the system profile, which may set PATH afresh; the login
+                # profile in HOME puts the stand-in first again, as a laptop's profile does.
+                Path(d, ".bash_profile").write_text(f"PATH={d}/bin:$PATH\n")
                 a = (arg.replace("$NET", "zagros").replace("$BT_AMD64", amd64).replace("$BT", "zagros-first-bite-1")
                      .replace("/tmp/bt-doctor.txt", f"{d}/bt-doctor.txt"))
                 script = (f'on_laptop() {{ HOME={d} PATH={d}/bin:/usr/bin:/bin bash -c "$*"; }}\n'
