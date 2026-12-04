@@ -955,6 +955,9 @@ export FE2E_BURST_OVERFLOW=""
 export FE2E_CORE=""
 
 # ops/federation-e2e/lib/engine.sh
+export FE2E_CORE_IDENTITY=""
+
+# ops/federation-e2e/lib/engine.sh
 export FE2E_DENY_MIRROR=""
 
 # ops/federation-e2e/lib/engine.sh

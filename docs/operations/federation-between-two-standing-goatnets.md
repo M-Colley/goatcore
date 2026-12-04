@@ -179,7 +179,7 @@ two goatlites has not yet run to the end: treat it as a first run.
    |---|---|---|
    | 5 | type the verifying key the partner reads aloud; confirm they read their CA fingerprint | the key and fingerprint they read, not the ones the directory delivered. If their package is not in the directory yet, the run says so: run the same command again once they have run theirs |
    | 6 | is the agreement digest the same on both sides | read yours aloud; theirs must match digit for digit |
-   | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access fragment, certificates and files the summary lists. Typing `pr` writes the summary for review instead, and stops |
+   | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access rules, certificates and files the summary lists. On a goatlite core (the goat-zenoh role in `per-uuid-slot-pool` mode) the rules are the role's dry run of your core's configuration with the partner's entry, and the agreed fragment follows as what was agreed. Typing `pr` writes the summary for review instead, and stops |
 
    After phase 10 the run carries on through phase 14 by itself, and **phase 14 is reported as
    failed: this is expected.** Phase 14 can observe only your own side, so the checks that need

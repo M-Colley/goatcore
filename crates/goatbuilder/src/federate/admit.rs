@@ -14,6 +14,17 @@
 //! (in `deploy`) and the targets and restart route. A changed input is a
 //! different digest, so an old approval never carries over to it.
 //!
+//! A goat-zenoh role core in per-uuid-slot-pool mode, with FED_CORE_ACL_ORG
+//! unset, keeps no org fragment: the role renders its whole access control
+//! from its declarations (config.json5.j2), each partner's rules from
+//! `zenoh_sovereign_peerings`. There nothing is fetched, merged, assembled or
+//! placed for a fragment. Before approval the role's dry run runs with the
+//! staged `zenoh_sovereign_peerings` as extra variables, and its diff of the
+//! core configuration is what the summary shows as the rules our core will
+//! load (the agreement's fragment is shown as the agreed rules, not as what
+//! the core loads); the approval digest covers that diff, and the dry run
+//! after placing must change the configuration exactly as it did.
+//!
 //! On approval, in this order, stopping at the first failure:
 //!   1. place the staged files where the deployment names, each written
 //!      beside its target and renamed into place, keeping a backup per run in
@@ -266,7 +277,8 @@ pub(super) fn router_leaf_paths(
 pub(super) struct Core {
     /// The org fragment as a file on this machine (FED_CORE_ACL_ORG); `None`
     /// on a goat-zenoh role core, whose fragment is read and placed on the core
-    /// host at the role's goat_zenoh_acl_org_path.
+    /// host at the role's goat_zenoh_acl_org_path, or which keeps none
+    /// (per-uuid-slot-pool mode).
     pub(super) org: Option<PathBuf>,
     pub(super) seed: Option<PathBuf>,
     pub(super) out: Option<PathBuf>,
@@ -408,6 +420,434 @@ fn bash(repo: &Path, cmd: &str) -> Result<(), i32> {
         Ok(s) => Err(s.code().unwrap_or(1)),
         Err(_) => Err(127),
     }
+}
+
+/// [`bash`], with what the command prints kept and also passed to stderr.
+fn capture(repo: &Path, cmd: &str) -> Result<String, i32> {
+    use std::io::Write;
+    match crate::federate::runenv::command("bash")
+        .args(["-euo", "pipefail", "-c", cmd])
+        .current_dir(repo)
+        .stderr(std::process::Stdio::from(std::io::stderr()))
+        .output()
+    {
+        Ok(o) => {
+            let _ = std::io::stderr().write_all(&o.stdout);
+            if o.status.success() {
+                Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+            } else {
+                Err(o.status.code().unwrap_or(1))
+            }
+        }
+        Err(_) => Err(127),
+    }
+}
+
+/// What admission reads from a slot-pool role core's dry run.
+struct Rules {
+    /// The role's goat_zenoh_config_path, as the core machine resolves it.
+    cfg: String,
+    /// What the dry run changes in it, by entry.
+    changes: super::acl_entries::Changes,
+    /// Every certificate CN the staged and the declared lists give, with
+    /// its sovereign.
+    cns: BTreeMap<String, String>,
+    /// Whether the staged `zenoh_sovereign_peerings` differs from what the
+    /// group declares now: then the dry run must change this partner's entries.
+    list_changes: bool,
+}
+
+/// One read of a slot-pool role core's dry run: the live configuration
+/// fetched from the core host (`<dir>/role-live-<tag>.json5`), the role's
+/// dry run `cmd` (its diff of `cfg` kept in `<dir>/role-dry-run-<tag>.diff`),
+/// and what it changes, by entry ([`super::acl_entries::changes`]). Refused
+/// as well when it changes none of this partner's entries while the
+/// admission changes the list. "No change" holds only when the staged list is
+/// the declared one.
+#[allow(clippy::too_many_arguments)]
+fn read_rules(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    cfg: &str,
+    cmd: &str,
+    them: &str,
+    cns: &BTreeMap<String, String>,
+    list_changes: bool,
+    dir: &Path,
+    tag: &str,
+) -> Result<super::acl_entries::Changes, String> {
+    let live = dir.join(format!("role-live-{tag}.json5"));
+    let _ = std::fs::remove_file(&live);
+    capture(repo, &r.fetch_cmd(repo, cfg, &live)).map_err(|rc| {
+        format!("the live configuration {cfg} could not be read from the core host (exit {rc})")
+    })?;
+    let before = std::fs::read_to_string(&live)
+        .map_err(|e| format!("the live configuration fetched to {} cannot be read ({e})", live.display()))?;
+    let out = capture(repo, cmd).map_err(|rc| format!("the role's dry run failed (exit {rc})"))?;
+    let diff = super::admit_role::render_diff(&out, cfg)?;
+    let _ = std::fs::write(dir.join(format!("role-dry-run-{tag}.diff")), &diff);
+    let c = super::acl_entries::changes(&before, &diff, them, cns)?;
+    if c.partner_changed == 0 && list_changes {
+        return Err(format!(
+            "the dry run changes none of {them}'s entries in {cfg}, yet this admission changes {them}'s zenoh_sovereign_peerings entry, so what the core would load cannot be shown"
+        ));
+    }
+    Ok(c)
+}
+
+/// On a slot-pool role core, the rules it will load: the role's dry run with
+/// the staged peerings.yml's `zenoh_sovereign_peerings` as extra variables
+/// (`<dir>/role-dry-run-vars.json`, that list alone) and Ansible's diff size
+/// limit raised, read by entry ([`read_rules`]).
+fn role_rules(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    them: &str,
+    plan: &[(String, Vec<u8>, PathBuf)],
+    dir: &Path,
+) -> Result<Rules, Step> {
+    let cfg = r.resolved(repo, "goat_zenoh_config_path").map_err(|e| {
+        fail(
+            "GB-236",
+            e,
+            "declare goat_zenoh_config_path as a plain value for the core router",
+        )
+    })?;
+    let staged_text = plan
+        .iter()
+        .find(|(n, _, _)| n == "peerings.yml")
+        .map(|(_, b, _)| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    let declared_text =
+        std::fs::read_to_string(super::admit_role::peerings_file(repo, &r.group)).unwrap_or_default();
+    for (text, which) in [(&staged_text, "staged"), (&declared_text, "declared")] {
+        super::admit_role::check_peerings(text, them).map_err(|e| {
+            fail(
+                "GB-194",
+                format!("the {which} zenoh_sovereign_peerings of [{}] cannot be admitted on a slot-pool core: {e}", r.group),
+                "write every sovereign id as 2 to 16 of a-z, 0-9 and '-', and every CN with A-Z, a-z, 0-9, '.' and '-' only",
+            )
+        })?;
+    }
+    let list_of = |text: &str| {
+        serde_yaml::from_str::<serde_yaml::Value>(text)
+            .ok()
+            .and_then(|d| d.get("zenoh_sovereign_peerings").cloned())
+            .filter(|l| !l.is_null())
+            .unwrap_or_else(|| serde_yaml::Value::Sequence(Vec::new()))
+    };
+    let list = list_of(&staged_text);
+    let list_changes = list != list_of(&declared_text);
+    let mut cns: BTreeMap<String, String> = BTreeMap::new();
+    for (cn, s) in super::admit_role::peering_cns(&staged_text)
+        .into_iter()
+        .chain(super::admit_role::peering_cns(&declared_text))
+    {
+        if let Some(o) = cns.insert(cn.clone(), s.clone()).filter(|o| *o != s) {
+            return Err(fail(
+                "GB-194",
+                format!("the CN {cn} is given to both {o} and {s} in zenoh_sovereign_peerings of [{}]", r.group),
+                "give each sovereign its own CN",
+            ));
+        }
+    }
+    let vars = dir.join("role-dry-run-vars.json");
+    let body = serde_json::to_vec_pretty(&serde_json::json!({ "zenoh_sovereign_peerings": list }))
+        .map_err(|e| fail("GB-194", format!("the staged zenoh_sovereign_peerings cannot be written as extra variables ({e})"), "check the core router group's peerings.yml holds a plain list"))?;
+    std::fs::create_dir_all(dir)
+        .and_then(|_| write_private(&vars, &body, 0o600))
+        .map_err(|e| {
+            fail(
+                "GB-194",
+                format!("cannot write {}: {e}", vars.display()),
+                "check the working folder is writable",
+            )
+        })?;
+    let cmd = r.check_cmd_with_vars(repo, &vars);
+    let changes = read_rules(repo, r, &cfg, &cmd, them, &cns, list_changes, dir, "approved").map_err(|why| {
+        fail(
+            "GB-195",
+            format!("the core router's dry run before approval cannot be approved: {why}; nothing on the core changed"),
+            format!("run it by hand to read why: {cmd}"),
+        )
+    })?;
+    Ok(Rules {
+        cfg,
+        changes,
+        cns,
+        list_changes,
+    })
+}
+
+/// On a slot-pool role core, the CA bundle the router loads at the restart
+/// (`<goat_zenoh_tls_dir>/ca-root-cert.pem` as the core machine resolves it),
+/// read from the core host.
+struct Trust {
+    /// The bundle's path on the core host.
+    path: String,
+    /// Its certificates, (fingerprint, subject), in its order.
+    certs: Vec<(String, String)>,
+    /// The compose file the restart uses, on the core host, and its digest.
+    compose: String,
+    compose_sha: String,
+    compose_text: String,
+    /// The router's container, as the compose file names it.
+    container: String,
+    /// The TLS folder and the configuration the router's mounts bind.
+    tls: String,
+    cfg: String,
+}
+
+impl Trust {
+    /// The fingerprints, sorted: what the approval digest binds.
+    fn bound(&self) -> String {
+        let mut f: Vec<&str> = self.certs.iter().map(|(f, _)| f.as_str()).collect();
+        f.sort();
+        f.join("\n")
+    }
+}
+
+/// The certificates of `remote` on the core host, fetched to `local`.
+fn fetch_certs(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    remote: &str,
+    local: &Path,
+) -> Result<Vec<(String, String)>, String> {
+    let _ = std::fs::remove_file(local);
+    capture(repo, &r.fetch_cmd(repo, remote, local))
+        .map_err(|rc| format!("{remote} could not be read from the core host (exit {rc})"))?;
+    let pem = std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
+    super::admit_role::pem_certs(&pem).map_err(|e| format!("{remote} on the core host: {e}"))
+}
+
+/// Neither the configuration admission renders nor the TLS folder, nor
+/// anything in that folder, is a symbolic link on the core host: Ansible
+/// reads a link on the host, while the router resolves one inside its
+/// container, where another mount can put another file at its target.
+fn no_links(repo: &Path, r: &super::admit_role::RoleCore, cfg: &str, tls: &str) -> Result<(), String> {
+    for p in [cfg, tls] {
+        let out = capture(repo, &r.stat_cmd(repo, p))
+            .map_err(|rc| format!("{p} could not be read on the core host (exit {rc})"))?;
+        super::admit_role::not_a_link(&super::admit_role::module_result(&out)?, p)?;
+    }
+    let out = capture(repo, &r.links_cmd(repo, tls))
+        .map_err(|rc| format!("the symbolic links in {tls} on the core host could not be listed (exit {rc})"))?;
+    super::admit_role::no_links_found(&super::admit_role::module_result(&out)?, tls)
+}
+
+/// The compose file on the core host, fetched to `local`, is the one
+/// approved.
+fn compose_held(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    t: &Trust,
+    local: &Path,
+) -> Result<(), String> {
+    let _ = std::fs::remove_file(local);
+    capture(repo, &r.fetch_cmd(repo, &t.compose, local))
+        .map_err(|rc| format!("it could not be read (exit {rc})"))?;
+    let b = std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
+    if sha256(&b) == t.compose_sha {
+        Ok(())
+    } else {
+        Err(format!("it is {} now ({})", sha256(&b), local.display()))
+    }
+}
+
+/// The router leaf goes where the role reads it on the core machine
+/// (`zenoh_router_leaf_cert_path` and `_key_path` as `ansible-inventory --host`
+/// resolves them, host_vars included): a leaf placed anywhere else would not
+/// be the one the router loads.
+fn role_leaf_check(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    cert: Option<&Path>,
+    key: Option<&Path>,
+) -> Result<(), Step> {
+    for (var, file, placed, env) in [
+        ("zenoh_router_leaf_cert_path", "router-cert.pem", cert, "FED_CORE_CERT"),
+        ("zenoh_router_leaf_key_path", "router-key.pem", key, "FED_CORE_KEY"),
+    ] {
+        let want = r.leaf_path(repo, var, file).map_err(|e| {
+            fail("GB-236", e, format!("declare {var} as a plain path for the core router's machine"))
+        })?;
+        if placed != Some(want.as_path()) {
+            return Err(fail(
+                "GB-236",
+                format!(
+                    "our core router's goat-zenoh role declarations do not resolve (GB-236): admission would place the router leaf at {}, but the role reads it on [{}]'s machine at {} ({var} as ansible-inventory --host resolves it, host_vars included)",
+                    placed.map(|p| p.display().to_string()).unwrap_or_else(|| "no path".into()),
+                    r.group,
+                    want.display()
+                ),
+                format!("declare {var} once, for the core router's machine, or set {env} to that path, then run this again"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a core whose inventory sets the variable only admission's restart
+/// run passes, and one whose machine's variables cannot be read, so that
+/// whether it is set is not known. Run first, before anything else reads
+/// those variables.
+fn role_restart_var_check(repo: &Path, r: &super::admit_role::RoleCore) -> Result<(), Step> {
+    // Only admission's restart run asks for the restart: an inventory that
+    // sets the variable would restart the router on every run of the play.
+    let var = super::admit_role::ADMIT_RESTART_VAR;
+    let vars = r
+        .host(repo)
+        .ok_or_else(|| format!("the core router's group [{}] does not hold one machine", r.group))
+        .and_then(|h| r.host_vars(repo, &h));
+    match vars {
+        Err(e) => Err(fail(
+            "GB-236",
+            format!("whether our core router's inventory sets {var} is not known: its machine's variables cannot be read ({e}); nothing on the core changed"),
+            format!("make ansible-inventory --host read the core machine's variables, check {var} is not set in them, then run this admission again"),
+        )),
+        Ok(vars) if vars.contains_key(var) => Err(fail(
+            "GB-236",
+            format!("our core router's inventory sets {var} for [{}], which only admission's restart run passes; nothing on the core changed", r.group),
+            format!("remove {var} from the inventory's group_vars and host_vars, then run this admission again"),
+        )),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// Read the CA bundle the router loads at the restart, and refuse a trust
+/// root that `goat_zenoh_extra_ca_paths` names on the core but the bundle
+/// does not hold yet: admission never delivers trust roots, and the role's
+/// normal deploy appends them.
+fn role_trust(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    dir: &Path,
+    rendered: &str,
+    cfg: &str,
+) -> Result<Trust, Step> {
+    let tls = r.resolved(repo, "goat_zenoh_tls_dir").map_err(|e| {
+        fail("GB-236", e, "declare goat_zenoh_tls_dir as a plain value for the core router")
+    })?;
+    let tls = tls.trim_end_matches('/').to_string();
+    let path = format!("{tls}/ca-root-cert.pem");
+    // The bundle is the one the render names, and the render names no other.
+    let named = super::admit_role::rendered_root_ca(rendered).map_err(|e| {
+        fail(
+            "GB-195",
+            format!("the core router's dry run before approval cannot be approved: {e}; nothing on the core changed"),
+            "declare every trust root through the CA bundle the role delivers in a deploy of the core router, not in an endpoint or another key",
+        )
+    })?;
+    if named != path {
+        return Err(fail(
+            "GB-195",
+            format!("the core router's dry run before approval cannot be approved: the render makes the router load the CA bundle {named}, where the bundle the role delivers and admission binds is {path} (goat_zenoh_tls_dir); nothing on the core changed"),
+            "render root_ca_certificate from goat_zenoh_tls_dir, as the role's template does",
+        ));
+    }
+    // The compose file the restart's `docker compose up` uses: it decides
+    // what the router mounts, so its configuration mount must be the file
+    // admission renders and reads back, and its TLS mount the folder the
+    // bundle and the leaf are in.
+    let compose = r.resolved(repo, "goat_zenoh_compose_path").map_err(|e| {
+        fail("GB-236", e, "declare goat_zenoh_compose_path as a plain value for the core router")
+    })?;
+    let local = dir.join("compose-approved.yml");
+    let _ = std::fs::remove_file(&local);
+    let read = capture(repo, &r.fetch_cmd(repo, &compose, &local))
+        .map_err(|rc| format!("it could not be read from the core host (exit {rc})"))
+        .and_then(|_| std::fs::read(&local).map_err(|e| format!("{} cannot be read ({e})", local.display())));
+    let bytes = read.map_err(|e| {
+        fail(
+            "GB-195",
+            format!("the compose file {compose} the restart uses: {e}; nothing on the core changed"),
+            format!("deploy the core router with its play ({}) first, then run this admission again", r.play),
+        )
+    })?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let mounts = super::admit_role::compose_mounts(&text).map_err(|e| {
+        fail(
+            "GB-195",
+            format!("the compose file {compose} on [{}] cannot be read: {e}; nothing on the core changed", r.group),
+            format!("deploy the core router with its play ({}) first, then run this admission again", r.play),
+        )
+    })?;
+    // compose_mounts refuses paths Compose would clean, duplicate targets and
+    // nested mounts, so a target names at most one mount; one is required.
+    let src = |target: &str| match mounts.iter().filter(|(_, t)| t == target).collect::<Vec<_>>()[..] {
+        [(s, _)] => Some(s.clone()),
+        _ => None,
+    };
+    for (what, target, want) in [
+        ("configuration", "/etc/zenoh/config.json5", cfg.to_string()),
+        ("TLS folder", tls.as_str(), tls.clone()),
+    ] {
+        let got = src(target);
+        if got.as_deref() != Some(want.as_str()) {
+            return Err(fail(
+                "GB-195",
+                format!(
+                    "the compose file {compose} on [{}], which the restart uses, mounts the router's {what} at {target} from {}, but admission renders, reads and binds {want}; the restart would load other files than the ones approved; nothing on the core changed",
+                    r.group,
+                    got.unwrap_or_else(|| format!(
+                        "nowhere (its mounts: {})",
+                        mounts.iter().map(|(s, d)| format!("{s}:{d}")).collect::<Vec<_>>().join(", ")
+                    ))
+                ),
+                format!("deploy the core router with its play ({}) first, so the compose file is rendered from the declarations, then run this admission again", r.play),
+            ));
+        }
+    }
+    no_links(repo, r, cfg, &tls).map_err(|e| {
+        fail(
+            "GB-195",
+            format!("the files our core router loads cannot be bound: {e}; the router resolves a link inside its container, so it may load another file than the one admission reads; nothing on the core changed"),
+            format!("replace the link with the file it points to on [{}] (the role delivers regular files), then run this admission again", r.group),
+        )
+    })?;
+    let stack = r.resolved(repo, "zenoh_stack").map_err(|e| {
+        fail("GB-236", e, "declare zenoh_stack as a plain value for the core router")
+    })?;
+    let certs = fetch_certs(repo, r, &path, &dir.join("ca-bundle-approved.pem")).map_err(|e| {
+        fail(
+            "GB-195",
+            format!("the CA bundle our core router loads cannot be read: {e}; nothing on the core changed"),
+            format!("check {path} on [{}] holds the goatnet's CA certificates", r.group),
+        )
+    })?;
+    let extra = r.resolved_list(repo, "goat_zenoh_extra_ca_paths").map_err(|e| {
+        fail("GB-236", e, "declare goat_zenoh_extra_ca_paths as a list of plain paths")
+    })?;
+    for (i, x) in extra.iter().enumerate() {
+        let have = fetch_certs(repo, r, x, &dir.join(format!("extra-ca-{}.pem", i + 1))).map_err(|e| {
+            fail(
+                "GB-195",
+                format!("a trust root goat_zenoh_extra_ca_paths names cannot be read: {e}; nothing on the core changed"),
+                format!("deploy the core router with its play ({}) first, then run this admission again", r.play),
+            )
+        })?;
+        if let Some((f, s)) = have.iter().find(|(f, _)| !certs.iter().any(|(b, _)| b == f)) {
+            return Err(fail(
+                "GB-195",
+                format!(
+                    "the trust root {f} ({s}) in {x}, which goat_zenoh_extra_ca_paths names on [{}], is not in the CA bundle {path} the router loads; admission never delivers trust roots, so it is not admitted with this partner; nothing on the core changed",
+                    r.group
+                ),
+                format!("deploy the core router with its play ({}) first, which appends it to the bundle, then run this admission again", r.play),
+            ));
+        }
+    }
+    Ok(Trust {
+        path,
+        certs,
+        compose,
+        compose_sha: sha256(&bytes),
+        compose_text: String::from_utf8_lossy(&bytes).into_owned(),
+        container: format!("{stack}-router"),
+        tls,
+        cfg: cfg.to_string(),
+    })
 }
 
 /// Write a file only its owner can read (a key, or a staged copy of one).
@@ -879,10 +1319,42 @@ pub fn admit(
     // Stage everything the core will load, from bytes read once.
     let dir = paths.work.join("admission").join(run);
     let staged = dir.join("staged");
+    // On a goat-zenoh role core in per-uuid-slot-pool mode (FED_CORE_ACL_ORG
+    // unset), the role renders the whole access control from its own
+    // declarations (config.json5.j2), the partner's rules from
+    // zenoh_sovereign_peerings: there is no org fragment to fetch, merge,
+    // assemble or place, and the role's dry run shows the rules it admits.
+    // The mode as the core machines resolve it; when their variables cannot
+    // be read, the run says so (`inventory`) and the group's files decide.
+    let (role_mode, inventory_note) = core.role.as_ref().map(|r| r.mode(repo)).unwrap_or((false, None));
+    let slot_pool = core.org.is_none() && role_mode;
+    if let (true, Some(r)) = (slot_pool, &core.role) {
+        if core.seed.is_some() || core.out.is_some() {
+            return fail(
+                "GB-194",
+                format!("FED_CORE_ACL_SEED or FED_CORE_ACL_OUT is set, but [{}] runs the goat-zenoh role in per-uuid-slot-pool mode, which renders the whole core configuration from the role and keeps no org fragment to assemble", r.group),
+                "unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT",
+            );
+        }
+        // Counted as Ansible lists the group: host ranges and child groups;
+        // never from the inventory file's own lines.
+        let machines = match r.inventory_hosts(repo) {
+            Ok(h) => h.len(),
+            Err(e) => return fail(
+                "GB-236",
+                format!("our core router's goat-zenoh role declarations do not resolve (GB-236): the machines of [{}] in {} could not be listed ({e}), and admission counts them only as Ansible lists them", r.group, r.inventory),
+                format!("make ansible-inventory list the core router's inventory; run it by hand to read why: cd ops/ansible && ansible-inventory -i {} --playbook-dir . --list", r.inventory),
+            ),
+        };
+        if machines != 1 {
+            return fail("GB-236", format!("our core router's goat-zenoh role declarations do not resolve (GB-236): [{}] in {} holds {machines} machines, and admission shows and checks one machine's dry run", r.group, r.inventory), "keep one machine in the core router's group");
+        }
+    }
     // On a goat-zenoh role core the fragment lives on the core host, at the
     // role's goat_zenoh_acl_org_path: fetched here, merged, and placed back.
     let remote = match (&core.org, &core.role) {
         (Some(_), _) => None,
+        (None, Some(_)) if slot_pool => None,
         (None, Some(r)) => match r.role_value(repo, "goat_zenoh_acl_org_path") {
             Ok(p) if r.machines == 1 => Some((r.clone(), p)),
             Ok(_) => return fail("GB-236", format!("our core router's goat-zenoh role declarations do not resolve (GB-236): [{}] in {} holds {} machines, and admission places one org fragment", r.group, r.inventory, r.machines), "keep one machine in the core router's group, or set FED_CORE_ACL_ORG"),
@@ -891,37 +1363,43 @@ pub fn admit(
         (None, None) => unreachable!("from_env asks for FED_CORE_ACL_ORG without a role core"),
     };
     let fetched = dir.join("fetched").join("acl-org-fragment.json5");
-    let read = match (&core.org, &remote) {
-        (Some(org), _) => std::fs::read_to_string(org).map_err(|e| format!("cannot read our core's org fragment {} ({e})", org.display())),
-        (None, Some((r, path))) => {
-            let _ = std::fs::create_dir_all(fetched.parent().unwrap_or(&dir));
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    // The core's org fragment with this partner's block merged in; none on a
+    // slot-pool role core.
+    let merged: Option<String> = if slot_pool {
+        None
+    } else {
+        let read = match (&core.org, &remote) {
+            (Some(org), _) => std::fs::read_to_string(org).map_err(|e| format!("cannot read our core's org fragment {} ({e})", org.display())),
+            (None, Some((r, path))) => {
+                let _ = std::fs::create_dir_all(fetched.parent().unwrap_or(&dir));
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                }
+                let _ = std::fs::remove_file(&fetched);
+                let cmd = r.fetch_cmd(repo, path, &fetched);
+                match bash(repo, &cmd) {
+                    Ok(()) => std::fs::read_to_string(&fetched).map_err(|e| format!("the org fragment fetched from {path} on [{}] is not readable ({e})", r.group)),
+                    Err(rc) => Err(format!("cannot read our core's org fragment {path} on [{}] (exit {rc}): {cmd}", r.group)),
+                }
             }
-            let _ = std::fs::remove_file(&fetched);
-            let cmd = r.fetch_cmd(repo, path, &fetched);
-            match bash(repo, &cmd) {
-                Ok(()) => std::fs::read_to_string(&fetched).map_err(|e| format!("the org fragment fetched from {path} on [{}] is not readable ({e})", r.group)),
-                Err(rc) => Err(format!("cannot read our core's org fragment {path} on [{}] (exit {rc}): {cmd}", r.group)),
+            (None, None) => unreachable!(),
+        };
+        let existing = match read {
+            Ok(t) => t,
+            Err(e) => {
+                return fail(
+                    "GB-194",
+                    e,
+                    "check FED_CORE_ACL_ORG, or the core router's goat_zenoh_acl_org_path, names the org fragment our core is assembled from",
+                )
             }
+        };
+        match merge_org(&existing, &fragment, &them) {
+            Ok(m) => Some(m),
+            Err(e) => return fail("GB-194", format!("the fragment does not merge into the core's org fragment: {e}"), "check both files carry only the four ##ACL-ORG-REGION headers and whole BEGIN/END blocks"),
         }
-        (None, None) => unreachable!(),
-    };
-    let existing = match read {
-        Ok(t) => t,
-        Err(e) => {
-            return fail(
-                "GB-194",
-                e,
-                "check FED_CORE_ACL_ORG, or the core router's goat_zenoh_acl_org_path, names the org fragment our core is assembled from",
-            )
-        }
-    };
-    let merged = match merge_org(&existing, &fragment, &them) {
-        Ok(m) => m,
-        Err(e) => return fail("GB-194", format!("the fragment does not merge into the core's org fragment: {e}"), "check both files carry only the four ##ACL-ORG-REGION headers and whole BEGIN/END blocks"),
     };
     let core_pem = paths.pki.join("core.pem");
     let core_cert = std::fs::read(&core_pem).unwrap_or_default();
@@ -973,7 +1451,8 @@ pub fn admit(
     let mut plan: Vec<(String, Vec<u8>, PathBuf)> = core
         .org
         .iter()
-        .map(|org| ("acl-org-fragment.json5".to_string(), merged.clone().into_bytes(), org.clone()))
+        .zip(merged.iter())
+        .map(|(org, merged)| ("acl-org-fragment.json5".to_string(), merged.clone().into_bytes(), org.clone()))
         .collect();
     // The staging folder and its files are the owner's only: a key is staged.
     let write_staged = |name: &str, bytes: &[u8]| {
@@ -985,14 +1464,16 @@ pub fn admit(
         }
         write_private(&staged.join(name), bytes, 0o600)
     };
-    if let Err(e) = write_staged("acl-org-fragment.json5", merged.as_bytes()) {
-        return fail(
-            "GB-194",
-            format!("cannot stage in {}: {e}", staged.display()),
-            "check the working folder is writable",
-        );
+    if let Some(merged) = &merged {
+        if let Err(e) = write_staged("acl-org-fragment.json5", merged.as_bytes()) {
+            return fail(
+                "GB-194",
+                format!("cannot stage in {}: {e}", staged.display()),
+                "check the working folder is writable",
+            );
+        }
     }
-    if let (Some(seed), Some(out)) = (&core.seed, &core.out) {
+    if let (Some(seed), Some(out), false) = (&core.seed, &core.out, slot_pool) {
         let cfg = staged.join("core-config.json5");
         let assembled = crate::federate::runenv::command("python3")
             .arg(repo.join("ops/ansible/roles/goat-zenoh/files/acl-assemble.py"))
@@ -1074,7 +1555,6 @@ pub fn admit(
         .iter()
         .map(|(l, b)| (l.as_str(), b.as_slice()))
         .collect();
-    let digest = digest(&refs);
     // What is placed, without the plan it came from: a new plan of the same
     // admission places the same bytes in the same places.
     let placed_refs: Vec<(&str, &[u8])> =
@@ -1090,7 +1570,7 @@ pub fn admit(
         && plan.iter().all(|(_, bytes, to)| same(to, bytes))
         && remote
             .as_ref()
-            .is_none_or(|_| same(&fetched, merged.as_bytes()))
+            .is_none_or(|_| same(&fetched, merged.as_deref().unwrap_or_default().as_bytes()))
     {
         return Step {
             rows: vec![ok(
@@ -1101,8 +1581,114 @@ pub fn admit(
         };
     }
 
+    // On a slot-pool role core what the core loads is what the role renders,
+    // and the agreement's fragment is not it: the role's dry run, with this
+    // admission's zenoh_sovereign_peerings given as extra variables, before
+    // anything is placed. Its diff of the core configuration is the rules
+    // shown and approved, and the dry run after placing must show the same.
+    let rules: Option<Rules> = match (&core.role, slot_pool) {
+        (Some(r), true) => {
+            if let Err(f) = role_restart_var_check(repo, r) {
+                return f;
+            }
+            if let Err(f) = role_leaf_check(repo, r, core.cert.as_deref(), core.key.as_deref()) {
+                return f;
+            }
+            match role_rules(repo, r, &them, &plan, &dir) {
+                Ok(x) => Some(x),
+                Err(f) => return f,
+            }
+        }
+        _ => None,
+    };
+    // The CA bundle the router loads at the restart, bound by the approval.
+    let trust: Option<Trust> = match (&core.role, &rules) {
+        (Some(r), Some(rl)) => match role_trust(repo, r, &dir, &rl.changes.after, &rl.cfg) {
+            Ok(t) => Some(t),
+            Err(f) => return f,
+        },
+        _ => None,
+    };
+    // The approval binds the partner's entries and, by their digest, every
+    // other change the restart applies (a fresh render's churn, slots the
+    // portal assigned): another set of other changes needs another approval.
+    let other_sha = rules.as_ref().map(|rl| sha256(rl.changes.other_text().as_bytes()));
+    if let (Some(r), Some(o)) = (&rules, &other_sha) {
+        parts.push(("role-dry-run".into(), r.changes.bound.clone().into_bytes()));
+        parts.push(("role-other-changes".into(), o.clone().into_bytes()));
+    }
+    if let Some(t) = &trust {
+        parts.push(("ca-bundle".into(), t.bound().into_bytes()));
+        parts.push(("compose".into(), t.compose_sha.clone().into_bytes()));
+    }
+    let refs: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(l, b)| (l.as_str(), b.as_slice()))
+        .collect();
+    let digest = digest(&refs);
+
     // The summary a person approves.
-    let mut sum = format!("What our core will admit for {them}\n\n  The access-control fragment, as rendered from the agreement:\n{}", fragment_text(&fragment));
+    let mut sum = match (&rules, &core.role) {
+        (Some(rl), Some(r)) => {
+            let indent = |s: &str| s.lines().map(|l| format!("    {l}\n")).collect::<String>();
+            let others: String = rl
+                .changes
+                .other
+                .iter()
+                .map(|l| {
+                    let mut f = l.splitn(3, '\t');
+                    let (k, st) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    format!("    {k} ({st})\n")
+                })
+                .collect();
+            let entries: String = rl
+                .changes
+                .bound
+                .lines()
+                .map(|l| {
+                    let mut f = l.splitn(3, '\t');
+                    let (k, st, v) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                    format!("    {k} ({st}): {v}\n")
+                })
+                .collect();
+            format!(
+                "What our core will admit for {them}\n\n  The access-control rules our core will load for {them}. [{}] runs the goat-zenoh role in\n  {} mode: the role renders the whole access control from its declarations,\n  this partner's rules from its zenoh_sovereign_peerings entry (peerings.yml below), and\n  keeps no org fragment. The role's dry run with that entry changes {} of {them}'s entries\n  (its own rules, subjects, policies and stores, read by id and CN; the rules its policies\n  name; subjects that name no certificate CN, which match every certificate, and what their\n  policies link; and the access-control settings) in {}. The whole diff:\n{}\n  {them}'s entries as {} will hold them (bound by the approval):\n{}\n  Other changes in {}: {} entry(ies), applied by this restart, not this partner's\n  ({}, part of the approval digest: other changes than these need another approval;\n  checked again after placing and after the restart):\n{}\n  The agreement's access-control fragment (the rules agreed with the partner; this core\n  does not load it, it loads the rules above):\n{}",
+                r.group,
+                super::admit_role::SLOT_POOL,
+                rl.changes.partner_changed,
+                rl.cfg,
+                if rl.changes.hunks.is_empty() {
+                    format!("    (no change: {} already holds these rules)\n", rl.cfg)
+                } else {
+                    indent(&rl.changes.hunks.concat())
+                },
+                rl.cfg,
+                entries,
+                rl.cfg,
+                rl.changes.other.len(),
+                sha256(rl.changes.other_text().as_bytes()),
+                others,
+                fragment_text(&fragment)
+            )
+        }
+        _ => format!("What our core will admit for {them}\n\n  The access-control fragment, as rendered from the agreement:\n{}", fragment_text(&fragment)),
+    };
+    if let (Some(t), Some(r)) = (&trust, &core.role) {
+        sum.push_str(&format!(
+            "\n  The CA bundle our core loads at the restart, {} on [{}] (bound by the approval;\n  admission never delivers trust roots, and the bundle must be the same just before and\n  after the restart):\n",
+            t.path, r.group
+        ));
+        for (f, s) in &t.certs {
+            sum.push_str(&format!("    {f}  {s}\n"));
+        }
+        sum.push_str(&format!(
+            "\n  The compose file the restart uses, {} on [{}] (bound by the approval; it mounts\n  the configuration admission places at /etc/zenoh/config.json5 and the TLS folder\n  of the CA bundle above, with no other mount inside either; the same just before\n  and after the restart): {}\n",
+            t.compose, r.group, t.compose_sha
+        ));
+        for l in t.compose_text.lines() {
+            sum.push_str(&format!("    | {l}\n"));
+        }
+    }
     sum.push_str(&format!(
         "\n  Certificates, every one their CA file holds, in the file's order:\n{}    our core         {}\n\n  Staged in {} (compare each with what is in place before approving):\n",
         review_lines(&their_list),
@@ -1120,6 +1706,14 @@ pub fn admit(
         sum.push_str(&format!("  Plan:              {plan_hash}\n"));
     }
     sum.push_str(&format!("  Approval digest:   {digest}\n"));
+    // Shown for reading; the approval digest covers it.
+    if let Some(sha) = &other_sha {
+        sum.push_str(&format!("  Other changes:     {sha}\n"));
+    }
+
+    if let Some(n) = &inventory_note {
+        sum.push_str(&format!("\n  Note: {n}.\n"));
+    }
 
     // The decision.
     let interactive = s.values.ask && s.asker().interactive();
@@ -1186,10 +1780,11 @@ pub fn admit(
             ("plan".to_string(), plan_hash.clone()),
         ]),
     );
-    let mut rows = vec![ok(
+    let mut rows: Vec<Check> = inventory_note.iter().map(|n| ok("inventory", n.clone())).collect();
+    rows.extend(vec![ok(
         "confirm",
         format!("admission approved ({how}): {digest}"),
-    )];
+    )]);
 
     // The plan is read again and its inputs compared right before anything
     // is placed: approval at a terminal can wait.
@@ -1254,7 +1849,46 @@ pub fn admit(
         (None, Some(cmd)) => Some(cmd.to_string()),
         (None, None) => None,
     };
+    // What the core must hold after the restart: the render the dry run
+    // after placing read (the approved one until then).
+    let mut placed_after = rules.as_ref().map(|rl| rl.changes.after.clone()).unwrap_or_default();
     match dry {
+        // A slot-pool role core: the dry run now, with the entry placed, must
+        // change the core configuration exactly as the one approved did.
+        Some(_) if rules.is_some() => {
+            let rl = rules.as_ref().expect("checked");
+            let cfg = &rl.cfg;
+            let r = core.role.as_ref().expect("a slot-pool core is a role core");
+            let cmd = r.check_cmd_full_diff(repo);
+            let placed = read_rules(repo, r, cfg, &cmd, &them, &rl.cns, rl.list_changes, &dir, "placed");
+            if let Ok(c) = &placed {
+                placed_after = c.after.clone();
+            }
+            let why = match placed {
+                Err(why) => Some(why),
+                // The two parts of the approval digest the dry run gives:
+                // the partner's entries and the other changes' digest.
+                Ok(c) if c.bound != rl.changes.bound || Some(sha256(c.other_text().as_bytes())) != other_sha => Some(format!(
+                    "it changes {cfg} otherwise than the dry run that was approved ({}: {them}'s entries {}, other changes {} then and {} now; {} and {})",
+                    "the approval digest covers both",
+                    if c.bound == rl.changes.bound { "the same" } else { "differ" },
+                    other_sha.as_deref().unwrap_or(""),
+                    sha256(c.other_text().as_bytes()),
+                    dir.join("role-dry-run-approved.diff").display(),
+                    dir.join("role-dry-run-placed.diff").display()
+                )),
+                Ok(_) => None,
+            };
+            if let Some(why) = why {
+                let back = back_all(&backups);
+                return fail(
+                    "GB-195",
+                    format!("the core router's dry run with the admission placed: {why}; {back}"),
+                    format!("compare the two, then run it again to read and approve what the role renders now: {again}"),
+                );
+            }
+            rows.push(ok("dry-run", format!("the core router's dry run passed, changing {cfg} exactly as approved")));
+        }
         Some(cmd) => {
             if let Err(rc) = bash(repo, &cmd) {
                 let back = back_all(&backups);
@@ -1321,22 +1955,202 @@ pub fn admit(
             },
         )),
     }
-    // 4. restart
-    let restart = core
-        .play_cmd(repo, &paths.work, false)
-        .or_else(|| core.restart.clone())
-        .unwrap_or_default();
-    if let Err(rc) = bash(repo, &restart) {
-        return fail(
-            "GB-196",
-            format!("the core restart failed (exit {rc}); the new access control is in place but may not be loaded; what was there before is in {}", bdir.display()),
-            format!("read the play or command output, fix the cause, then run: {again} --approve-admission <the digest it shows>"),
-        );
+    // 4. restart. On a slot-pool role core the live configuration must still
+    // be the one the dry run after placing read.
+    if let (Some(rl), Some(r)) = (&rules, &core.role) {
+        let now = dir.join("role-live-restart.json5");
+        let _ = std::fs::remove_file(&now);
+        let read = capture(repo, &r.fetch_cmd(repo, &rl.cfg, &now))
+            .ok()
+            .and_then(|_| std::fs::read(&now).ok());
+        if read.is_none() || read != std::fs::read(dir.join("role-live-placed.json5")).ok() {
+            let back = back_all(&backups);
+            return fail(
+                "GB-195",
+                format!(
+                    "the live configuration {} on the core host is not the one the dry run after placing read ({} and {}); {back}",
+                    rl.cfg,
+                    dir.join("role-live-placed.json5").display(),
+                    now.display()
+                ),
+                format!("run it again to read and approve what the role renders now: {again}"),
+            );
+        }
     }
+    if let (Some(t), Some(r)) = (&trust, &core.role) {
+        if let Err(e) = no_links(repo, r, &t.cfg, &t.tls) {
+            let back = back_all(&backups);
+            return fail(
+                "GB-195",
+                format!("the files our core router loads cannot be bound: {e}; the router resolves a link inside its container, so it may load another file than the one approved; {back}"),
+                format!("replace the link with the file it points to, then run it again: {again}"),
+            );
+        }
+        let now = dir.join("ca-bundle-restart.pem");
+        match fetch_certs(repo, r, &t.path, &now) {
+            Ok(c) if c == t.certs => {}
+            got => {
+                let back = back_all(&backups);
+                return fail(
+                    "GB-195",
+                    format!(
+                        "the CA bundle {} on the core host is not the one approved ({}): {}; {back}",
+                        t.path,
+                        dir.join("ca-bundle-approved.pem").display(),
+                        match got {
+                            Ok(_) => format!("it holds other certificates now ({})", now.display()),
+                            Err(e) => e,
+                        }
+                    ),
+                    format!("find what changed it, then run it again to read and approve the bundle there now: {again}"),
+                );
+            }
+        }
+        if let Err(why) = compose_held(repo, r, t, &dir.join("compose-restart.yml")) {
+            let back = back_all(&backups);
+            return fail(
+                "GB-195",
+                format!("the compose file {} on the core host, which the restart uses, is not the one approved ({}): {why}; {back}", t.compose, dir.join("compose-approved.yml").display()),
+                format!("find what changed it, then run it again to read and approve the compose file there now: {again}"),
+            );
+        }
+    }
+    // The router container before the restart (none is fine: the restart
+    // creates it), so the one after can be told apart.
+    let before = match (&trust, &core.role) {
+        (Some(t), Some(r)) => capture(repo, &r.inspect_cmd(repo, &t.container))
+            .ok()
+            .and_then(|o| super::admit_role::docker_state(&o).ok()),
+        _ => None,
+    };
+    // A slot-pool role core restarts through the role's admission subset only.
+    let restart = match (&rules, &core.role, &core.play) {
+        (Some(_), Some(r), None) => Some(r.admit_restart_cmd(repo)),
+        _ => core.play_cmd(repo, &paths.work, false),
+    }
+    .or_else(|| core.restart.clone())
+    .unwrap_or_default();
+    let ran = if trust.is_some() {
+        capture(repo, &restart)
+    } else {
+        bash(repo, &restart).map(|_| String::new())
+    };
+    let ran = match ran {
+        Ok(o) => o,
+        Err(rc) => {
+            return fail(
+                "GB-196",
+                format!("the core restart failed (exit {rc}); the new access control is in place but may not be loaded; what was there before is in {}", bdir.display()),
+                format!("read the play or command output, fix the cause, then run: {again} --approve-admission <the digest it shows>"),
+            );
+        }
+    };
     rows.push(ok(
         "restart",
         format!("our core router restarted through {}", core.route()),
     ));
+    // On a slot-pool role core the router must have come up: the role's wait
+    // for it passed, and its container is a new one, running.
+    if let (Some(t), Some(r)) = (&trust, &core.role) {
+        // The restart's run re-renders for real: a task outside the render,
+        // the leaf and the restart (the compose file) must not have changed.
+        if let Err(tasks) = super::admit_role::restart_changes(&ran) {
+            return fail(
+                "GB-196",
+                format!("our core router restarted, but in the restart's own run {tasks} changed the core host, which the approval does not cover; the restart has happened and nothing was put back"),
+                format!("read the restart's output for what {tasks} changed on [{}], find what changed it after approval, then run: {again}", r.group),
+            );
+        }
+        let waited = super::admit_role::wait_passed(&ran, &r.host(repo).unwrap_or_default());
+        let after = capture(repo, &r.inspect_cmd(repo, &t.container))
+            .map_err(|rc| format!("docker inspect {} failed (exit {rc})", t.container))
+            .and_then(|o| super::admit_role::docker_state(&o));
+        let why = match (&after, waited.as_ref().err()) {
+            (Err(e), _) => Some(format!("its container {} cannot be read: {e}", t.container)),
+            (Ok((id, _, _)), _) if before.as_ref().is_some_and(|b| &b.0 == id) => Some(format!(
+                "its container {} was not recreated by the restart (still {id}, started {})",
+                t.container,
+                before.as_ref().map(|b| b.1.as_str()).unwrap_or("")
+            )),
+            (Ok((id, started, false)), _) => Some(format!("its new container {} ({id}, started {started}) is not running", t.container)),
+            (Ok(_), Some(e)) => Some(format!("the role's wait for it did not pass in the restart's run: {e}")),
+            (Ok(_), None) => None,
+        };
+        if let Some(why) = why {
+            return fail(
+                "GB-196",
+                format!("our core router did not come up on what was approved: {why}; the access control is placed and nothing was put back"),
+                format!("read the router's state on [{}] (docker ps, docker logs {}), fix the cause, then run: {again}", r.group, t.container),
+            );
+        }
+        if let Ok((id, started, _)) = &after {
+            rows.push(ok(
+                "router",
+                format!("the router container {} is a new one ({id}, started {started}), running, and the role's wait for it passed", t.container),
+            ));
+        }
+    }
+    // On a slot-pool role core, read what the router now holds.
+    if let (Some(rl), Some(r)) = (&rules, &core.role) {
+        let live = dir.join("role-live-after.json5");
+        let _ = std::fs::remove_file(&live);
+        let held = capture(repo, &r.fetch_cmd(repo, &rl.cfg, &live))
+            .map_err(|rc| format!("it could not be read from the core host (exit {rc})"))
+            .and_then(|_| std::fs::read_to_string(&live).map_err(|e| format!("{} cannot be read ({e})", live.display())))
+            .and_then(|text| {
+                super::acl_entries::held(&text, &placed_after, &rl.cns)
+                    .map_err(|e| format!("{e} differ from the render approved and read after placing"))
+            });
+        if let Err(why) = held {
+            return fail(
+                "GB-196",
+                format!(
+                    "our core router restarted, but the core does not hold what was approved: in {} on the core host, {why} ({}); the restart has happened and nothing was put back",
+                    rl.cfg,
+                    live.display()
+                ),
+                format!("compare {} with the approved dry run in {}, find what changed the core, then run: {again}", live.display(), dir.display()),
+            );
+        }
+        rows.push(ok(
+            "live",
+            format!("after the restart the core holds the render approved and read after placing, every entry, read from {} on the core host", rl.cfg),
+        ));
+    }
+    if let (Some(t), Some(r)) = (&trust, &core.role) {
+        let now = dir.join("ca-bundle-after.pem");
+        match fetch_certs(repo, r, &t.path, &now) {
+            Ok(c) if c == t.certs => rows.push(ok(
+                "trust",
+                format!("after the restart the CA bundle {} holds the {} certificate(s) approved", t.path, c.len()),
+            )),
+            got => {
+                return fail(
+                    "GB-196",
+                    format!(
+                        "our core router restarted, but the CA bundle {} it loads is not the one approved ({}): {}; the restart has happened and nothing was put back",
+                        t.path,
+                        dir.join("ca-bundle-approved.pem").display(),
+                        match got {
+                            Ok(_) => format!("it holds other certificates now ({})", now.display()),
+                            Err(e) => e,
+                        }
+                    ),
+                    format!("find what changed the bundle on the core, then run: {again}"),
+                );
+            }
+        }
+    }
+    if let (Some(t), Some(r)) = (&trust, &core.role) {
+        if let Err(why) = compose_held(repo, r, t, &dir.join("compose-after.yml")) {
+            return fail(
+                "GB-196",
+                format!("our core router restarted, but the compose file {} it was started from is not the one approved ({}): {why}; the restart has happened and nothing was put back", t.compose, dir.join("compose-approved.yml").display()),
+                format!("find what changed the compose file on the core, then run: {again}"),
+            );
+        }
+        rows.push(ok("compose", format!("the compose file {} is the one approved ({})", t.compose, t.compose_sha)));
+    }
     // Placed and restarted: a later run with the same bytes changes nothing.
     st.confirm(
         run,

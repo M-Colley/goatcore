@@ -25,7 +25,7 @@ use super::preflight::group_var;
 pub type Leaf = (PathBuf, String);
 
 /// `goat_leaf(<file>, <site>, <root>)` from this checkout's filter plugin.
-fn goat_leaf(repo: &Path, file: &str, site: &str, root: Option<&str>) -> Option<PathBuf> {
+pub fn goat_leaf(repo: &Path, file: &str, site: &str, root: Option<&str>) -> Option<PathBuf> {
     let plugins = repo.join("ops/ansible/filter_plugins");
     let out = crate::federate::runenv::command("python3")
         .arg("-I")

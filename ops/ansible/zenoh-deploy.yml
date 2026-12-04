@@ -72,6 +72,7 @@
     # router was published on the LAN address, where no mesh peer reaches it.
     # Network facts are read from the host on every run of this play.
     - name: Read the host's network facts afresh (the mesh interface may be minutes old)
+      tags: [zenoh-admit]
       ansible.builtin.setup:
         gather_subset: [network]
 

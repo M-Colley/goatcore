@@ -964,6 +964,37 @@ pub fn core_files(repo: &Path, t: &mut Target) -> Result<()> {
     else {
         return Ok(());
     };
+    // A slot-pool core of the role keeps no org fragment: none is read. The
+    // play reads the live configuration instead, at the path the core machine
+    // resolves, for any rule of the partner still in it (by its rule ids, and
+    // by the CN its entry declares, when one does).
+    if core.slot_pool(repo) {
+        let file = super::admit_role::peerings_file(repo, &core.group);
+        let declared = std::fs::read_to_string(&file).unwrap_or_default();
+        // Any entry's value the role renders raw stops the back-out (the
+        // role's run would render it); the refusal names the file, the
+        // entry and the field to correct.
+        super::admit_role::check_peerings(&declared, &t.partner).map_err(|e| {
+            refuse(format!(
+                "in {}: {e}; correct that field of that entry there, since the role renders it as written",
+                file.display()
+            ))
+        })?;
+        let cfg = core.resolved(repo, "goat_zenoh_config_path").map_err(refuse)?;
+        let cn = super::admit_role::declared_cn(repo, &core.group, &t.partner);
+        for (k, v) in [("goat_zenoh_config_path", Some(&cfg)), ("the partner's CN", cn.as_ref())] {
+            if let Some(v) = v.filter(|v| !plain(v)) {
+                return Err(refuse(format!("{k} '{v}' holds characters a plan line cannot carry safely")));
+            }
+        }
+        t.core_files
+            .push(("peering_backout_core_slot_pool", "true".into()));
+        t.core_files.push(("peering_backout_core_config", cfg));
+        if let Some(cn) = cn {
+            t.core_files.push(("peering_backout_core_partner_cn", cn));
+        }
+        return Ok(());
+    }
     for (var, key) in [
         ("peering_backout_core_seed", "goat_zenoh_acl_seed_path"),
         ("peering_backout_core_org", "goat_zenoh_acl_org_path"),
@@ -1252,6 +1283,34 @@ pub fn slot_recheck(repo: &Path, env: Option<&str>, run: bool) -> (String, bool,
 /// A role core the back-out takes a partner out of: the role, and either the
 /// rewritten `peerings.yml` with the command that drops the store, or why
 /// the entry is kept.
+/// On a goat-zenoh role core in per-uuid-slot-pool mode, which keeps no org
+/// fragment, the core admits the partner through its `zenoh_sovereign_peerings`
+/// entry alone. The row for it: in the file admission wrote it into, to
+/// remove (the back-out takes it out and runs the role's play); one the
+/// back-out cannot take out, or declared in another of the group's files, is
+/// kept and the back-out does not converge (GB-227). None when no file of
+/// the group lists the partner.
+fn slot_pool_rows(repo: &Path, role: &super::admit_role::RoleCore, partner: &str) -> Vec<Row> {
+    let shown = |f: &Path| f.strip_prefix(repo).unwrap_or(f).display().to_string();
+    let file = super::admit_role::peerings_file(repo, &role.group);
+    let resource = |f: &Path| format!("zenoh_sovereign_peerings[sovereign={partner}] in {}", shown(f));
+    let row = |f: &Path, action: &str, note: String| Row {
+        component: "core admission".into(),
+        resource: resource(f),
+        state: "present".into(),
+        action: action.into(),
+        note,
+    };
+    match super::admit_role::remove_peering(repo, &role.group, partner) {
+        Ok(Some(_)) => vec![row(&file, "remove", format!("per-uuid-slot-pool: the goat-zenoh role renders this core's whole access control, {partner}'s rules from this entry; it leaves the list and the role's play on [{}] restarts the router without it", role.group))],
+        Err(e) => vec![row(&file, "kept", e)],
+        Ok(None) => match super::admit_role::declaring_file(repo, &role.group, partner) {
+            Some(f) => vec![row(&f, "kept", format!("declared where admission does not write it: remove the entry from {} by review and run the role's play on [{}]", shown(&f), role.group))],
+            None => Vec::new(),
+        },
+    }
+}
+
 type RoleDrop = (
     super::admit_role::RoleCore,
     Result<(String, String), String>,
@@ -1274,7 +1333,7 @@ fn store_drop_cmd(
         "goat_zenoh_config_path",
         "zenoh_stack",
     ] {
-        let v = role.role_value(repo, key)?;
+        let v = role.resolved(repo, key)?;
         if !plain(&v) {
             return Err(format!(
                 "{key} '{v}' holds characters a plan line cannot carry safely (GB-236)"
@@ -1448,7 +1507,7 @@ pub fn backout_with(
         .and_then(|l| l.role.as_ref().map(|r| (l, r)))
     {
         if leaf.counts().1 > 0 {
-            let tls = role.role_value(repo, "goat_zenoh_tls_dir").map_err(|e| {
+            let tls = role.resolved(repo, "goat_zenoh_tls_dir").map_err(|e| {
                 anyhow::Error::from(goat_errors::coded(
                     "GB-221",
                     format!("the back-out cannot find where the role keeps our core's leaf on its host: {e} (GB-221)"),
@@ -1488,6 +1547,34 @@ pub fn backout_with(
                     Err(e) => Some((role, Err(e))),
                 }
             }),
+    };
+    // A slot-pool role core admits the partner through its
+    // zenoh_sovereign_peerings entry alone: the driver surveys that entry.
+    let slot_role = match &role_drop {
+        Some((role, _)) => Some(role.clone()),
+        None if driver.is_none() => super::admit::role_core(repo, &t.partner, |k| {
+            crate::federate::runenv::var(k).ok()
+        })
+        .ok()
+        .flatten(),
+        None => None,
+    }
+    .filter(|r| r.slot_pool(repo));
+    // What the driver surveys itself: the router leaf admission placed here,
+    // and on a slot-pool role core the partner's entry in the role's list.
+    let driver_record = || -> Option<HostRecord> {
+        if role_leaf.is_none() && slot_role.is_none() {
+            return None;
+        }
+        let mut rows = role_leaf.as_ref().map(|l| l.rows()).unwrap_or_default();
+        if let Some(r) = &slot_role {
+            rows.extend(slot_pool_rows(repo, r, &t.partner));
+        }
+        Some(HostRecord {
+            host: "driver".into(),
+            peering: t.partner.clone(),
+            rows,
+        })
     };
     let drop_cmd = |role: &super::admit_role::RoleCore, check: bool| {
         format!(
@@ -1620,13 +1707,7 @@ pub fn backout_with(
             &base.join("core/driver/survey"),
         )?);
     }
-    if let Some(leaf) = &role_leaf {
-        recs.push(HostRecord {
-            host: "driver".into(),
-            peering: t.partner.clone(),
-            rows: leaf.rows(),
-        });
-    }
+    recs.extend(driver_record());
     // No host answered, yet this working folder holds the peering's agreement:
     // the play matched no host (an inventory that does not name them), which
     // is not the same as nothing being deployed.
@@ -1693,11 +1774,15 @@ pub fn backout_with(
     let mut extra: Vec<(String, String)> = Vec::new();
     extra.push((
         "Core router".into(),
-        match &s.core_candidate {
-            Some(d) => format!(
+        match (&s.core_candidate, &slot_role, &role_drop) {
+            (Some(d), _, _) => format!(
                 "restarts on candidate {d} after the slot recheck: {slot_word} — {slot_said}"
             ),
-            None => "no restart: no block of this peering is spliced into the core".into(),
+            (None, Some(r), Some((_, Ok(_)))) => format!(
+                "restarts through the goat-zenoh role's play on [{}] once {} leaves zenoh_sovereign_peerings: in per-uuid-slot-pool mode the role renders the whole access control and keeps no org fragment",
+                r.group, t.partner
+            ),
+            _ => "no restart: no block of this peering is spliced into the core".into(),
         },
     ));
     extra.push((
@@ -2169,14 +2254,13 @@ pub fn backout_with(
             &base.join("core/driver/after"),
         )?);
     }
-    if let Some(leaf) = &role_leaf {
-        after.push(HostRecord {
-            host: "driver".into(),
-            peering: t.partner.clone(),
-            rows: leaf.rows(),
-        });
-    }
+    after.extend(driver_record());
     let left = summarize(&after, &t.partner);
+    // A resource the survey after could not read may still be there.
+    let unread: Vec<String> = after
+        .iter()
+        .flat_map(|r| r.rows.iter().filter(|w| w.state == "unknown").map(move |w| format!("{}: {}", r.host, w.resource)))
+        .collect();
     if !after_ok || left.to_remove > 0 {
         checks.push(row(
             "converged",
@@ -2186,6 +2270,18 @@ pub fn backout_with(
                 left.to_remove, t.partner
             ),
             Some(format!("goatbuilder federate backout {}", t.partner)),
+        ));
+        exit = EXIT_NOT_CONVERGED;
+    } else if !unread.is_empty() {
+        checks.push(row(
+            "converged",
+            false,
+            format!(
+                "the survey after the back-out could not read {} (GB-225): {} may still be there",
+                unread.join("; "),
+                t.partner
+            ),
+            Some(format!("read why on that host, then run goatbuilder federate backout {}", t.partner)),
         ));
         exit = EXIT_NOT_CONVERGED;
     } else if left.role_declared {
@@ -3034,6 +3130,24 @@ mod tests {
         peerings: Option<&str>,
         drop_fails: bool,
     ) -> (Vec<String>, PathBuf, PathBuf, Report, tempfile::TempDir) {
+        role_back_out_with(prior, peerings, drop_fails, &[])
+    }
+
+    thread_local! {
+        /// The row the core host's survey reports for its live configuration
+        /// (federation-absent.yml on a slot-pool core), every survey alike.
+        /// (before the role's deploy, after it).
+        static LIVE_ROW: std::cell::RefCell<Option<(&'static str, &'static str)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// As `role_back_out`, with more files of the role group's group_vars
+    /// (`(file name, text)` in group_vars/core_router/).
+    fn role_back_out_with(
+        prior: Option<&[u8]>,
+        peerings: Option<&str>,
+        drop_fails: bool,
+        more: &[(&str, &str)],
+    ) -> (Vec<String>, PathBuf, PathBuf, Report, tempfile::TempDir) {
         let d = tempfile::tempdir().unwrap();
         let (repo, work) = stand_in(d.path());
         let role = role_core_checkout();
@@ -3054,6 +3168,10 @@ mod tests {
                 text,
             )
             .unwrap();
+        }
+        for (name, text) in more {
+            std::fs::write(repo.join("ops/ansible/group_vars/core_router").join(name), text)
+                .unwrap();
         }
         let leaves = d.path().join("xaa-leaves");
         std::fs::create_dir_all(&leaves).unwrap();
@@ -3086,13 +3204,21 @@ mod tests {
         let w = work.clone();
         let ran = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let r2 = ran.clone();
+        let deployed = std::cell::Cell::new(false);
         let mut exec = move |_: &Path, cmd: &str| -> Result<bool> {
             r2.borrow_mut().push(cmd.to_string());
+            if cmd.contains("zenoh-deploy.yml") && !cmd.contains("--check") {
+                deployed.set(true);
+            }
             let survey = Path::new(&w).join("backout/survey");
             std::fs::create_dir_all(&survey).unwrap();
+            let rows = LIVE_ROW
+                .with(|l| *l.borrow())
+                .map(|(b, a)| if deployed.get() { a } else { b })
+                .unwrap_or("");
             std::fs::write(
                 survey.join("core-x.json"),
-                r#"{"host":"core-x","peering":"hello-ally","rows":[]}"#,
+                format!(r#"{{"host":"core-x","peering":"hello-ally","rows":[{rows}]}}"#),
             )
             .unwrap();
             Ok(!(drop_fails
@@ -3260,6 +3386,189 @@ mod tests {
             "zenoh_sovereign_peerings: []\n",
             "{:?}",
             r.checks
+        );
+    }
+
+    /// Issue 1921: a goat-zenoh role core in per-uuid-slot-pool mode keeps no
+    /// org fragment. The back-out reads none (the play is told the core is a
+    /// slot-pool core and writes one row), surveys the partner's entry in the
+    /// role's list, takes it out and runs the role's play, dry run then
+    /// deploy, which restarts the router without the partner, and converges.
+    #[test]
+    fn on_a_slot_pool_role_core_the_back_out_needs_no_org_fragment() {
+        let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
+        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n- sovereign: xab\n  cn: fed.xab.zagros.01\n";
+        let (ran, _c, _k, r, d) =
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
+        let plays: Vec<&String> = ran
+            .iter()
+            .filter(|c| c.contains("peering-backout.yml"))
+            .collect();
+        assert!(!plays.is_empty(), "{ran:?}");
+        for c in &plays {
+            assert!(
+                c.contains("-e peering_backout_core_slot_pool='true'")
+                    && !c.contains("peering_backout_core_org")
+                    && !c.contains("peering_backout_core_seed"),
+                "no org fragment is read on a slot-pool core: {c}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(
+                d.path()
+                    .join("repo/ops/ansible/group_vars/core_router/peerings.yml")
+            )
+            .unwrap(),
+            "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.zagros.01\n",
+            "{:?}",
+            r.checks
+        );
+        let role: Vec<&String> = ran
+            .iter()
+            .filter(|c| c.contains("zenoh-deploy.yml") && c.contains("goat_zenoh_drop_partner_store"))
+            .collect();
+        assert_eq!(role.len(), 2, "the role's dry run, then the deploy that restarts: {ran:?}");
+        assert!(role[0].contains("--check") && !role[1].contains("--check"), "{role:?}");
+        assert!(
+            r.checks.iter().any(|c| c.name == "resource"
+                && c.detail.contains("driver  core admission  zenoh_sovereign_peerings[sovereign=hello-ally] in ops/ansible/group_vars/core_router/peerings.yml  present  remove")),
+            "the survey shows the entry to remove: {:?}",
+            r.checks
+        );
+        assert!(
+            r.checks.iter().find(|c| c.name == "converged").unwrap().ok,
+            "{:?}",
+            r.checks
+        );
+        assert_eq!(r.exit, EXIT_OK, "{:?}", r.checks);
+
+        // The partner declared in another of the group's files, where
+        // admission does not write: kept, and the back-out does not converge.
+        let by_hand = [
+            mode[0],
+            (
+                "by-hand.yml",
+                "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n",
+            ),
+        ];
+        let (ran, _c, _k, r, _d) =
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), None, false, &by_hand);
+        assert!(
+            ran.iter().all(|c| !c.contains("goat_zenoh_drop_partner_store")),
+            "{ran:?}"
+        );
+        let row = r.checks.iter().find(|c| c.name == "converged").unwrap();
+        assert!(!row.ok && row.detail.contains("(GB-227)"), "{row:?}");
+        assert!(
+            r.checks.iter().any(|c| c.name == "resource"
+                && c.detail.contains("zenoh_sovereign_peerings[sovereign=hello-ally] in ops/ansible/group_vars/core_router/by-hand.yml  present  kept")),
+            "{:?}",
+            r.checks
+        );
+    }
+
+    /// Review finding: on a slot-pool core the play is told where the live
+    /// configuration is and the partner's CN, and the back-out converges only
+    /// when the core host reports no rule of the partner in it.
+    #[test]
+    fn a_slot_pool_back_out_converges_only_when_the_live_configuration_drops_the_partner() {
+        let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
+        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
+        let (ran, _c, _k, r, _d) =
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
+        let plays: Vec<&String> = ran.iter().filter(|c| c.contains("peering-backout.yml")).collect();
+        assert!(!plays.is_empty(), "{ran:?}");
+        for c in &plays {
+            assert!(
+                c.contains("-e peering_backout_core_config='/etc/xaa-zenoh/config.json5'")
+                    && c.contains("-e peering_backout_core_partner_cn='fed.hello-ally.zagros.01'"),
+                "{c}"
+            );
+        }
+        assert!(r.checks.iter().find(|c| c.name == "converged").unwrap().ok, "{:?}", r.checks);
+        // The router still loads the partner's rules after the role's run.
+        const PRESENT: &str = r#"{"component":"core admission","resource":"live configuration /etc/xaa-zenoh/config.json5","state":"present","action":"remove","note":"per-uuid-slot-pool: the router loads rules of hello-ally"}"#;
+        const UNKNOWN: &str = r#"{"component":"core admission","resource":"live configuration /etc/xaa-zenoh/config.json5","state":"unknown","action":"kept","note":"not readable"}"#;
+        // The router still loads the partner's rules after the role's run;
+        // or the survey after it cannot read the live configuration.
+        for after in [PRESENT, UNKNOWN] {
+            LIVE_ROW.with(|l| *l.borrow_mut() = Some((PRESENT, after)));
+            let (_ran, _c, _k, r, _d) =
+                role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
+            LIVE_ROW.with(|l| *l.borrow_mut() = None);
+            let row = r.checks.iter().find(|c| c.name == "converged").unwrap();
+            assert!(!row.ok && row.detail.contains("GB-225"), "{after}: {:?}", r.checks);
+            assert_ne!(r.exit, EXIT_OK, "{:?}", r.checks);
+        }
+    }
+
+    /// The back-out resolves the role's paths as admission does: the core
+    /// machine's variables from the inventory, else the role's defaults.
+    #[test]
+    fn the_back_out_takes_the_roles_paths_as_the_core_machine_resolves_them() {
+        let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
+        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
+        let vars: serde_json::Map<String, serde_json::Value> = [
+            ("zenoh_identity_model", "per-uuid-slot-pool"),
+            ("zenoh_stack", "zfab"),
+            ("goat_zenoh_storage_path", "/srv/zfab/rocksdb"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
+        .collect();
+        super::super::admit_role::set_test_host_vars(Some(Ok(vars)));
+        super::super::admit_role::set_test_inventory_list(Some(serde_json::json!({"core_router": {"hosts": ["xaa-core"]}})));
+        let (ran, _c, _k, r, _d) =
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
+        super::super::admit_role::set_test_host_vars(None);
+        super::super::admit_role::set_test_inventory_list(None);
+        let drop: Vec<&String> = ran.iter().filter(|c| c.contains("zenoh-drop-partner-store.yml")).collect();
+        assert_eq!(drop.len(), 1, "{ran:?} {:?}", r.checks);
+        for want in [
+            "-e goat_zenoh_storage_path='/srv/zfab/rocksdb'",
+            "-e goat_zenoh_config_path='/etc/zfab/config.json5'",
+            "-e zenoh_stack='zfab'",
+        ] {
+            assert!(drop[0].contains(want), "{want}: {}", drop[0]);
+        }
+        assert!(
+            ran.iter().any(|c| c.contains("peering-backout.yml") && c.contains("-e peering_backout_core_config='/etc/zfab/config.json5'")),
+            "{ran:?}"
+        );
+    }
+
+    /// A sovereign id or CN outside the grammar in the core's peerings stops
+    /// the slot-pool back-out before the play.
+    #[test]
+    fn a_bad_sovereign_id_in_the_peerings_stops_the_slot_pool_back_out() {
+        let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
+        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n- sovereign: Xac\n  cn: fed.xac.zagros.01\n";
+        let r = std::panic::catch_unwind(|| role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode));
+        let msg = match r {
+            Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
+            Ok((ran, _, _, r, _)) => format!("{ran:?} {:?}", r.checks),
+        };
+        assert!(msg.contains("'Xac'") && msg.contains("GB-221"), "{msg}");
+    }
+
+    /// A bad key expression in another partner's entry still stops the
+    /// back-out (the role renders it raw), and the refusal names the file,
+    /// the entry and the field to correct.
+    #[test]
+    fn a_bad_key_expression_in_another_entry_is_named_by_entry_and_field() {
+        let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
+        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n- sovereign: xac\n  cn: fed.xac.zagros.01\n  release_key_exprs: ['a b']\n";
+        let r = std::panic::catch_unwind(|| role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode));
+        let msg = match r {
+            Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
+            Ok((ran, _, _, r, _)) => format!("{ran:?} {:?}", r.checks),
+        };
+        assert!(
+            msg.contains("GB-221")
+                && msg.contains("sovereign xac")
+                && msg.contains("release_key_exprs")
+                && msg.contains("group_vars/core_router/peerings.yml"),
+            "{msg}"
         );
     }
 

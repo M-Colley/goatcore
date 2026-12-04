@@ -1434,6 +1434,57 @@ def twodriver_end_state_checks():
     check("is measured once the hand-offs run end to end" not in u, "twodrivers.sh: the killed-and-resumed step is still a fixed failure")
 
 
+def rest_relay_checks():
+    """The lab's REST relays (lib/engine.sh core_rest_relay) are stopped on every core host
+    of the run, and a pid file that names no running relay is neither killed nor taken for
+    one: RELAY_RUNNING, run here against a stand-in pid file and relay."""
+    with open(os.path.join(ROOT, "lib", "engine.sh"), encoding="utf-8") as fh:
+        e = fh.read()
+    m = re.search(r"^RELAY_RUNNING='(.*)'$", e, re.M)
+    check(m is not None, "relay: engine.sh defines no one-line RELAY_RUNNING")
+    fin = re.search(r"^final\(\) \{\n(.*?)\n\}", e, re.M | re.S)
+    check(fin is not None and "partner_list" not in fin.group(1) and "docker ps" not in fin.group(1)
+          and '"${HOSTS[@]}"' in fin.group(1) and "*-core)" in fin.group(1)
+          and "$RELAY_RUNNING" in fin.group(1),
+          "relay: final() does not stop the relay on each of this run's own core hosts (HOSTS) through RELAY_RUNNING")
+    # The loop itself, run with docker standing in: a lab beside this one under another
+    # prefix (fed-nh beside fed) is never touched.
+    if fin is not None:
+        with tempfile.TemporaryDirectory() as d:
+            write_text(os.path.join(d, "docker"), "#!/bin/sh\n[ \"$1\" = exec ] && echo \"$2\" >> \"%s/touched\"\n[ \"$1\" = ps ] && printf 'fed-xaa-core\\nfed-nh-xaa-core\\nfed-xaa-edge\\n'\nexit 0\n" % d)
+            os.chmod(os.path.join(d, "docker"), 0o755)
+            script = ("HP=fed; HOSTS=(fed-xaa-core fed-xaa-edge fed-xaa-ops fed-xab-core); KEEP=1; RELAY_RUNNING=true\n"
+                      "teardown() { :; }\nfinal() {\n" + fin.group(1) + "\n}\nfinal\n")
+            p = subprocess.run(["bash", "-c", script], env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]),
+                               capture_output=True, text=True)
+            got = read_text(os.path.join(d, "touched")).split() if os.path.exists(os.path.join(d, "touched")) else []
+            check(p.returncode == 0 and got == ["fed-xaa-core", "fed-xab-core"],
+                  f"relay: final() stopped relays on {got} (rc {p.returncode}), not on this run's own cores fed-xaa-core fed-xab-core")
+    start = re.search(r"^core_rest_relay\(\) \{.*?^\}", e, re.M | re.S)
+    check(start is not None and 'sh -c "$RELAY_RUNNING" && return 0' in start.group(0),
+          "relay: core_rest_relay does not check the pid file names a running relay")
+    if m is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        pidf, relay = os.path.join(d, "pid"), os.path.join(d, "relay.py")
+        write_text(relay, "import time\ntime.sleep(30)\n")
+        snip = m.group(1).replace("/run/fe2e-rest-relay.pid", pidf).replace("/usr/local/bin/fe2e-rest-relay.py", relay)
+        run = lambda: subprocess.run(["sh", "-c", snip], capture_output=True).returncode
+        proc = subprocess.Popen([sys.executable, relay])
+        try:
+            got = {}
+            for case, pid in (("relay", str(proc.pid)), ("other", str(os.getpid())), ("dead", "999999999"), ("empty", "")):
+                write_text(pidf, pid + "\n")
+                got[case] = run()
+            os.remove(pidf)
+            got["absent"] = run()
+        finally:
+            proc.kill()
+            proc.wait()
+        check(got["relay"] == 0 and all(got[k] != 0 for k in ("other", "dead", "empty", "absent")),
+              f"relay: RELAY_RUNNING judges the pid file wrongly: {got}")
+
+
 def acceptance_level_checks():
     """Phase 14's checks read goatbuilder's acceptance-counts line, which it prints at verbose.
     lib/engine.sh's accept_as and units/solo.sh's accept_solo run goatbuilder on the host with
@@ -1484,6 +1535,7 @@ rotate_refusal_checks()
 live_images_checks()
 live_clone_gc_checks()
 twodriver_end_state_checks()
+rest_relay_checks()
 acceptance_level_checks()
 for f in FAIL:
     print(f"FAIL {f}")

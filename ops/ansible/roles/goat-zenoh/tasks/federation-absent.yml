@@ -17,7 +17,18 @@
 #
 # A core configured by this role from zenoh_sovereign_peerings admits the partner as
 # sovereign-<partner> ids: that is the deployment's configuration and is reported, never
-# edited. A core with no seed/org split (slot-pool mode) cannot be proven and is refused.
+# edited. A core with no seed/org split (slot-pool mode) cannot be proven and is refused,
+# unless the driver says it is a slot-pool core of this role (below).
+#
+# peering_backout_core_slot_pool: true (goatbuilder federate backout sets it on a goat-zenoh
+# role core whose zenoh_identity_model is per-uuid-slot-pool): the role renders that core's
+# whole access control from its declarations and keeps no org fragment, so no fragment block
+# is spliced. This file reads the live configuration instead (peering_backout_core_config,
+# else goat_zenoh_config_path) and writes one row: present while any rule, subject or store
+# id of the partner, or the CN in peering_backout_core_partner_cn, is in it; unknown when it
+# cannot be read. The driver takes the partner out of zenoh_sovereign_peerings and runs the
+# role's play, which renders the configuration without the partner and restarts the router;
+# the survey after it must find the partner absent.
 #
 # peering_backout_core_by_driver: true (goatbuilder federate backout sets it when
 # admission placed the core's fragment from the driver, through FED_CORE_ACL_ORG,
@@ -116,8 +127,51 @@
             if (_declared | bool) else []) }}
   when: peering_backout_core_by_driver | default(false) | bool
 
+- name: core | absent | a slot-pool core of the role keeps no org fragment
+  when:
+    - not (peering_backout_core_by_driver | default(false) | bool)
+    - peering_backout_core_slot_pool | default(false) | bool
+  block:
+    - name: core | absent | the live configuration the role rendered
+      ansible.builtin.set_fact:
+        _pbs_live: "{{ peering_backout_core_config | default(goat_zenoh_config_path | default('/etc/' ~ (zenoh_stack | default((site_id | default('')) ~ '-zenoh')) ~ '/config.json5')) }}"
+
+    - name: core | absent | read the live configuration
+      ansible.builtin.slurp:
+        src: "{{ _pbs_live }}"
+      register: _pbs_raw
+      failed_when: false
+
+    # The partner is in the configuration the router loads while any of its rule,
+    # subject or store ids (sovereign-<id>, sovereign-<id>-w ..., sovereign_from_<id>)
+    # or the CN its entry declared is in it. The back-out converges only when none is.
+    - name: core | absent | record whether the partner's rules are still loaded
+      ansible.builtin.set_fact:
+        _pb_rows: >-
+          {%- set out = _pb_rows -%}
+          {%- set pid = peering_backout_id -%}
+          {%- set rid = pid | regex_escape -%}
+          {%- set cn = peering_backout_core_partner_cn | default('') -%}
+          {%- set pat = '"sovereign(-' ~ rid ~ '(-(w|r|rp-r|rp-w)(-interest)?|-republisher)?|_from_' ~ rid ~ ')"' -%}
+          {%- if _pbs_raw.content is not defined -%}
+          {%-   set _ = out.append({'component': 'core admission', 'resource': 'live configuration ' ~ _pbs_live, 'state': 'unknown', 'action': 'kept',
+                                    'note': 'not readable: ' ~ (_pbs_raw.msg | default('slurp failed')) ~ '; whether the router still loads the rules of ' ~ pid ~ ' is unknown'}) -%}
+          {%- else -%}
+          {%-   set c = _pbs_raw.content | b64decode -%}
+          {%-   if (c is search(pat)) or (cn | length > 0 and ('"' ~ cn ~ '"') in c) -%}
+          {%-     set _ = out.append({'component': 'core admission', 'resource': 'live configuration ' ~ _pbs_live, 'state': 'present', 'action': 'remove',
+                                      'note': 'per-uuid-slot-pool: the router loads rules of ' ~ pid ~ '; the driver takes its zenoh_sovereign_peerings entry out and runs the role play, which renders and restarts without them'}) -%}
+          {%-   else -%}
+          {%-     set _ = out.append({'component': 'core admission', 'resource': 'live configuration ' ~ _pbs_live, 'state': 'absent', 'action': 'none',
+                                      'note': 'per-uuid-slot-pool: no rule of ' ~ pid ~ ' in the configuration the router loads; no org fragment is kept on this core'}) -%}
+          {%-   endif -%}
+          {%- endif -%}
+          {{ out }}
+
 - name: core | absent | survey and back out the core here
-  when: not (peering_backout_core_by_driver | default(false) | bool)
+  when:
+    - not (peering_backout_core_by_driver | default(false) | bool)
+    - not (peering_backout_core_slot_pool | default(false) | bool)
   block:
     - name: core | absent | where the core keeps its configuration
       ansible.builtin.set_fact:

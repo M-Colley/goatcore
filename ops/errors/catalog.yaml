@@ -2731,10 +2731,16 @@ entries:
       - "two inventory groups both configure the goat-zenoh role"
       - "the core router group's group_vars declare no site_id and the group is not named <site>_hosts"
       - "no component in ops/pins/fleet-pins.yaml has the group's image variable as its var with a deploy play"
+      - "on a slot-pool role core: the core router's group holds more than one machine, or ansible-inventory --list could not list it (admission counts its machines only as Ansible lists them)"
+      - "on a slot-pool role core: the router leaf would be placed elsewhere than where the role reads it on the core machine (zenoh_router_leaf_cert_path or zenoh_router_leaf_key_path as ansible-inventory --host resolves them, host_vars included, or FED_CORE_CERT or FED_CORE_KEY set to another path), or goat_zenoh_tls_dir or goat_zenoh_extra_ca_paths is not a plain value or list of plain paths; a path admission reads or binds (goat_zenoh_config_path, goat_zenoh_tls_dir, goat_zenoh_compose_path, an item of goat_zenoh_extra_ca_paths) is not in clean absolute form (a space, '=', a '.' or '..' segment, '//' or a trailing '/'), or a value holds a Jinja statement or comment ({% or {#)"
+      - "on a slot-pool role core: the inventory sets goat_zenoh_admit_restart for the core machine (group_vars or host_vars; only admission's restart run passes it), or the core machine's variables cannot be read, so whether it is set is not known, or the fleet pins deploy the core router with a play other than zenoh-deploy.yml, the play admission's zenoh-admit subset is listed for"
     fixes:
       - "declare site_id in group_vars/<core router group>/"
       - "keep one inventory group per core router, or put the peering's core in the peering inventory with the same address"
       - "set FED_CORE_PLAY or FED_CORE_RESTART to name the route by hand"
+      - "on a slot-pool role core, keep one machine in the core router's group, and make ansible-inventory -i <inventory> --playbook-dir . --list run from ops/ansible"
+      - "on a slot-pool role core, declare the router leaf paths once for the core machine, or set FED_CORE_CERT and FED_CORE_KEY to the paths the message names"
+      - "on a slot-pool role core, remove goat_zenoh_admit_restart from the inventory's group_vars and host_vars"
     read: docs/design/goatbuilder.md
     matches:
       - "\\(GB-236\\)"
@@ -3419,10 +3425,14 @@ entries:
       - the files were rendered again after the summary was read
       - FED_CORE_ACL_ORG, FED_CORE_PLAY or FED_CORE_RESTART, or FED_SLOT_* is not set
       - their CA file holds more than the one certificate the agreement names
+      - FED_CORE_ACL_SEED or FED_CORE_ACL_OUT is set for a goat-zenoh role core in per-uuid-slot-pool mode, which renders its whole configuration from the role
+      - "on a slot-pool role core: a zenoh_sovereign_peerings entry has a sovereign id other than 2 to 16 of a-z, 0-9 and '-', a cn or republisher_cn with a character other than A-Z, a-z, 0-9, '.' and '-', a cn another entry also has, or a release_key_exprs, release_interest_key_exprs or republisher_release_key_exprs that is not a list of key expressions of printable ASCII without space, quote or backslash; or the role's dry run now shows other changes than the ones approved, which the approval digest covers with the partner's entries"
     fixes:
       - "compare the digest with the partner: goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest>"
       - "read the summary again and approve the digest it shows now"
       - "set the FED_CORE_* settings in the deployment's environment, or run without the admission flags so phase 10 stops, admit by hand, and run --from 11"
+      - "on a slot-pool role core, unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT"
+      - "on a slot-pool role core, correct the id, CN or key expression the message names in the core router group's peerings.yml, or read the summary again and approve the digest it shows when the other changes moved"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-194: "
@@ -3435,9 +3445,15 @@ entries:
     causes:
       - the assembled configuration does not pass the core's play in check mode
       - the slot list in the repository is behind the registry
+      - "on a goat-zenoh role core in per-uuid-slot-pool mode: the role's dry run before approval failed or cannot show the partner's rules (Ansible skipped the diff, the render was skipped, the diff names another file, the render changed with no diff, a hunk does not hold the lines its header counts, none of the partner's entries changes while its entry in the list does, another sovereign's entry or an entry whose owner is unclear changes, the render adds a subject with no certificate CN (it matches every certificate, so it changes what every sovereign can reach), or adds, removes or changes a policy linking one already live or a rule such a policy names, or changes access_control.enabled or default_permission, the diff changes lines but no parsed value, or the run reports a change in a task other than the render, the router leaf certificate and key and the restart handlers, each banner matched with its role (admission runs only the role's zenoh-admit tasks); nothing was placed), or the dry run after placing gives another approval digest (the entries the partner can reach, or the other changes), or the live configuration changed between that dry run and the restart; a dry run that fails after placing puts every placed file back"
+      - "on a slot-pool role core: the dry run's output holds an escape sequence (ansible runs with colour off), or a control character other than tab in a diff; the live or rendered configuration holds a character the router's JSON5 reader, Ansible's diff and goatbuilder could read differently (a carriage return, U+2028, U+2029, another control character or whitespace than tab, newline and space, an invisible format character, or anything but printable ASCII inside a string, written or by an escape), a duplicate key, a duplicate rule, subject or policy id, a rule or subject without an id, a word without quotes that is not a JSON5 value, a number outside JSON5's grammar (such as 007), or objects and arrays nested more than 64 levels deep"
+      - "on a slot-pool role core: the CA bundle the router loads (<goat_zenoh_tls_dir>/ca-root-cert.pem) cannot be read or holds no certificate, a trust root that goat_zenoh_extra_ca_paths names on the core is not in it yet (admission never delivers trust roots; nothing was placed), or it holds other certificates just before the restart than when it was approved (the placed files were put back); the render names a trust root besides that bundle (an endpoint's root_ca_certificate_file, _raw or _base64 option, or another key) or a root_ca_certificate elsewhere than goat_zenoh_tls_dir, or turns mTLS off (transport.link.tls.enable_mtls not true, or an endpoint's enable_mtls=false option), or listens on or dials an endpoint that is not tls/ or quic/ (such as tcp/ or ws/); the configuration, the TLS folder or anything in it is a symbolic link on the core host, before approval or just before the restart (the router resolves it inside its container; the placed files were put back if any); or the compose file the restart uses (goat_zenoh_compose_path) cannot be read, is not the role template's tree (a key at any depth the template does not write, such as entrypoint, configs, secrets, env_file, volumes_from, extends, include, a device request under deploy, or another label or ulimit; a value the template writes that differs, such as another command, healthcheck command or environment; a value the template fills that is not its variable's form, such as a port published on every interface, or that holds a quote or line break; one variable given two values; a $, also one written as a YAML escape; a ! (a YAML tag such as !!binary, which Compose decodes and then interpolates, or !reset); a YAML anchor, alias, merge key or explicit key in block or flow style, a YAML directive or a NUL; a volume mode other than ro or a fourth field, a relative volume source, a mount path not in the form Compose cleans it to (a . or .. segment, //, or a trailing /), two volumes with one target, or a volume inside another's target), does not mount the configuration and the TLS folder admission reads, or changed between approval and the restart (the placed files were put back)"
     fixes:
       - "run the dry run by hand to read why (the message prints it)"
       - "regenerate the slot list with ops/scripts/sync-slot-anchors.py, commit it, deploy the core, then run phase 10 again"
+      - "on a slot-pool role core, deploy the change to the trust roots, the compose file or the image through the role first, then run phase 10 again; declare a subject that matches every certificate, and what it reaches, through a deploy of the role, not an admission"
+      - "on a slot-pool role core, deploy the core router with its play (zenoh-deploy.yml) so the role appends the extra trust roots to the CA bundle, then run phase 10 again and approve the bundle it shows"
+      - "on a slot-pool role core, replace a symbolic link in the TLS folder, or a configuration or TLS folder that is one, with the file it points to (the role delivers regular files), then run phase 10 again"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-195: "
@@ -3446,11 +3462,17 @@ entries:
   - code: GB-196
     tool: goatbuilder
     title: the core restart failed after the admission was placed
-    what: "The new access control is in place on our core, and the restart through the deployment's play or command failed, so it may not be loaded."
+    what: "The new access control is in place on our core, and the restart through the deployment's play or command failed, so it may not be loaded. On a slot-pool role core the restart has also failed when it ran but did not end with the router running what was approved: the live configuration read after it is not, entry by entry, the render the dry run after placing read, the CA bundle or the compose file is not the one approved, the router did not come up, or the restart's own run changed a task the approval does not cover. The restart has happened and nothing was put back."
     causes:
       - the play or restart command failed (its output is above)
+      - "on a slot-pool role core: something else changed the core's configuration or the role's declarations between the dry run after placing and the restart (any entry, the partner's or another's, or the rest of the document; the portal's slot and carry subjects that reach no sovereign are not compared), or the live configuration could not be read after the restart"
+      - "on a slot-pool role core: the CA bundle the router loads, or the compose file it was started from, is not the one approved after the restart, or could not be read"
+      - "on a slot-pool role core: the router did not come up: its container was not recreated by the restart, is not running, or the role's wait for it did not end ok on the core machine (its retries aside)"
+      - "on a slot-pool role core: in the restart's own run, a task other than the render, the router leaf and the restart reported a change (such as the compose file's render): the approval does not cover it"
     fixes:
       - "fix the cause, then run the same stage again with --approve-admission <digest>"
+      - "on a slot-pool role core, compare role-live-after.json5 with the approved dry run in the admission run's folder (the message names both), find what changed the core, then run phase 10 again"
+      - "on a slot-pool role core whose router did not come up, read its state (docker ps, docker logs <zenoh_stack>-router), fix the cause, then run phase 10 again: admission restarts the router on every run"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-196: "
@@ -3654,9 +3676,10 @@ entries:
     causes:
       - two peerings were given the same interface, carrier or stack name in their group values
       - the core's live configuration was edited by hand after the last assemble
-      - the core keeps no seed/org split (slot-pool mode), so the admission cannot be located
+      - "on a slot-pool role core, a zenoh_sovereign_peerings entry has a sovereign id other than 2 to 16 of a-z, 0-9 and '-', a cn or republisher_cn with a character other than A-Z, a-z, 0-9, '.' and '-', or a key-expression list that is not a list of key expressions of printable ASCII without space, quote or backslash"
     fixes:
       - "read the REFUSED lines of goatbuilder federate backout <partner> --dry-run; give each peering its own names, or reconcile the core's live file with its seed and org fragment"
+      - "on a slot-pool role core, correct the field the message names (the sovereign's id, CN or key-expression list) in the core router group's peerings.yml file it names, in that sovereign's entry"
     read: docs/design/goatbuilder.md
     exit: 1
     matches:
@@ -3713,6 +3736,7 @@ entries:
     causes:
       - a host became unreachable during the removal
       - a unit or container would not stop
+      - the survey after the back-out could not read a resource (state unknown), such as a slot-pool core's live configuration
     fixes:
       - "goatbuilder federate backout <partner>"
     read: docs/design/goatbuilder.md

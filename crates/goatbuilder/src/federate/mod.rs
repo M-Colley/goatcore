@@ -67,6 +67,7 @@ pub mod hostfw;
 pub mod peering_files;
 mod admit;
 mod admit_leaf;
+mod acl_entries;
 mod admit_role;
 mod confirm;
 pub mod acceptance;
