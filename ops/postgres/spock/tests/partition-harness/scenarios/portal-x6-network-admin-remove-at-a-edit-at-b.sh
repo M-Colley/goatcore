@@ -9,8 +9,8 @@
 # Driven by: SQL in the shape of the registry's SetNetworkAdmin at A and
 # SetMachineQuota at B (ops/goat-zenoh-portal/internal/registry/machines.go),
 # the writes behind POST /api/machines/grant. The portal's own handler is not
-# exercised. With the design's ledger in portal_registry (goat_revoke, ledger
-# kind portal.network_admin), the removal also writes its ledger row.
+# exercised. At schema version 15 the removal's own trigger appends its
+# ledger row (kind portal.network_admin) after the row's change.
 
 C="h$(xid | cut -c1-9)"
 # Only B logs the conflict: A applies B's later row as it arrives.
@@ -21,9 +21,6 @@ seed() {
          VALUES ('$C', 2, 'harness-unit', 'site_a', 1, 'partition-harness', $(now_s), $(now_s));"
 }
 write_a() {
-  if [[ "$(reg a "SELECT to_regproc('goat_revoke') IS NOT NULL;")" == t ]]; then
-    reg a "SELECT goat_revoke('portal.network_admin', '$C', 'site_a');" > /dev/null
-  fi
   reg a "UPDATE machine_grants SET network_admin = 0, granted_by = 'site_a', updated_at = $(now_s) WHERE custodian = '$C';"
 }
 write_b() {
