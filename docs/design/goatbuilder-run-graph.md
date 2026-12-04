@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness. the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`). Not built: the drawing in the scripts avenue, the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `teardown` |
+| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness; the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`); the same drawing in the scripts avenue, printed by `goat-standup.sh` before phase 1 and drawn by `standup-dag.py --draw` from the script's own `--plan` pass, compared with `goatbuilder standup`'s by the standup parity gate. Not built: the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `teardown` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -215,7 +215,9 @@ Both avenues read the same file. The scripts avenue reads it through
 each with its needs, writes and serial reason) for `goat-standup.sh` to run
 with background jobs and `wait`, as it runs phase 12's waves now. The standup
 parity gate compares the two avenues' detailed drawings from `--dry-run`, byte
-for byte, in both modes.
+for byte, in both modes. Built: `standup-dag.py --draw` reads `goat-standup.sh`'s
+plan text and prints the drawing (`--graph main|detailed`, both modes), and the
+parity gate compares the detailed drawing in both modes. Not built: `--schedule`.
 
 ## What users read
 

@@ -1806,6 +1806,9 @@ export GOAT_SOURCE_REPO=""
 # ops/e2e/suites/goat/stack.sh
 export GOAT_STACK_PG=""
 
+# ops/scripts/goat-standup.sh
+export GOAT_STANDUP_NO_DRAWING=""
+
 # ops/scripts/standup-phase-run
 export GOAT_STANDUP_PHASE_LOADED=""
 

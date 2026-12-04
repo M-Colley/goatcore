@@ -137,7 +137,8 @@ if [ -f "$_keep_awake" ]; then . "$_keep_awake"; goat_keep_awake; fi
 
 SITE="${1:-}"; [ -n "$SITE" ] || { echo "usage: goat-standup.sh <site-id> [--plan] [--from N] [--to N]"; exit 1; }
 shift || true
-PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0; MODE=""; BUNDLE=""
+ARGS_IN=("$@")   # the arguments after the site, for the drawing's own --plan pass
+PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0; MODE=""; BUNDLE=""; GRAPH=""
 while [ $# -gt 0 ]; do case "$1" in
   --plan) PLAN=1; shift ;;
   --profile) PROFILE_OVERRIDE="$2"; shift 2 ;;
@@ -147,6 +148,7 @@ while [ $# -gt 0 ]; do case "$1" in
   --obs-only) OBS_ONLY=1; shift ;;
   --mode) MODE="${2:-}"; shift 2 ;;   # max-speed (the default) | sequential (docs/design/goatbuilder-run-graph.md)
   --parallel) PARALLEL=1; shift ;;   # kept for one release: --mode max-speed
+  --graph) GRAPH="${2:-}"; shift 2 ;;   # main | detailed: the drawing before the first step (detailed with --plan, main otherwise)
   --bundle) BUNDLE="${2:-}"; shift 2 ;;   # a site bundle (goatbuilder bundle): its images loaded before the pull
   --check) CHECK=1; shift ;;         # a goatlite runs phase 13 (acceptance) only when asked
   --offline) export GOAT_DEPLOY_OFFLINE=1; shift ;;   # an islanded site: judged against the cached trunk (C3)
@@ -161,6 +163,10 @@ case "$MODE" in
   sequential) [ "$PARALLEL" = 0 ] || { echo "goat-standup: --parallel is --mode max-speed; it cannot be given with --mode sequential"; exit 1; } ;;
   max-speed) PARALLEL=1 ;;
   *) echo "goat-standup: --mode is sequential or max-speed, not '$MODE'"; exit 1 ;;
+esac
+case "$GRAPH" in
+  ""|main|detailed) ;;
+  *) echo "goat-standup: --graph is main or detailed, not '$GRAPH'"; exit 1 ;;
 esac
 # --bundle: refused before phase 1 when it is not this site's bundle (GB-458),
 # as the binary refuses it.
@@ -835,6 +841,17 @@ run_obs_leg_fg() {  # --obs-only: the three legs, in order, foreground, phase-st
 
 echo "goat-standup: site=$SITE  group=$GROUP  profile=$PROFILE  obs=$( [ "$OBS" = 1 ] && echo "$OBS_GROUP (parallel leg)" || echo "none — $OBS_WHY" )  $( [ "$PLAN" = 1 ] && echo '(PLAN — nothing executes)')"
 if [ "$OBS_ONLY" = 1 ]; then FROM=1; TO=14; run_obs_leg_fg; echo; echo "obs leg complete for $SITE."; exit 0; fi
+# The run's graph as plain ASCII, before its first step: the same drawing
+# `goatbuilder standup` prints (docs/design/goatbuilder-run-graph.md), drawn by
+# standup-dag.py from this script's own --plan pass. Detailed with --plan, the
+# main stages otherwise, as the binary.
+if [ -z "${GOAT_STANDUP_NO_DRAWING:-}" ]; then
+  view="$GRAPH"; [ -n "$view" ] || { if [ "$PLAN" = 1 ]; then view=detailed; else view=main; fi; }
+  drawn_mode="sequential"; if [ "$PARALLEL" = 1 ]; then drawn_mode="max-speed"; fi
+  echo
+  GOAT_STANDUP_NO_DRAWING=1 "$0" "$SITE" ${ARGS_IN[@]+"${ARGS_IN[@]}"} --plan 2>&1 \
+    | python3 "$REPO/ops/goatbuilder/standup-dag.py" --draw --site "$SITE" --mode "$drawn_mode" --graph "$view" --from "$FROM" --to "$TO" || true
+fi
 
 # A run resumed after the operator step closes that step's open row first,
 # with the wall time the person took (ops/scripts/standup-timings-close.py).
