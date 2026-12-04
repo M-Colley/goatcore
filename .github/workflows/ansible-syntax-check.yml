@@ -134,11 +134,6 @@ jobs:
       - name: Each machine's LUKS entries carry their own passphrase (localhost only)
         run: python3 ops/ansible/tests/luks-passphrase/test_luks_passphrase.py
 
-      - name: Back out one peering of two on one edge, core and forwarder (localhost only)
-        run: |
-          python3 ops/federation/standup/test_backout_core.py
-          python3 ops/federation/standup/test_directory_withdraw.py
-          python3 ops/ansible/tests/peering-backout/test_peering_backout.py
       - name: Standby database, DNS and management guards (local fixtures only)
         run: |
           bash ops/ansible/roles/admit-audit/tests/pg-role-standby.sh
@@ -147,6 +142,7 @@ jobs:
 
       - name: The coordinated upgrade migrates each site's database in turn (task order and syntax)
         run: python3 ops/ansible/tests/coordinated-upgrade/test_coordinated_upgrade.py
+
       - name: Disk encryption runs before the baseline, checks its mount points first, starts what needs its mounts, and a rerun changes nothing (localhost only)
         run: |
           python3 ops/ansible/roles/luks-unlock/tests/test_carve_refuses_nonempty_mountpoint.py
@@ -154,18 +150,62 @@ jobs:
           python3 ops/ansible/roles/luks-unlock/tests/test_starts_mount_consumers.py
           python3 ops/ansible/tests/site-cache-client/test_site_cache_client_play.py
           python3 ops/ansible/tests/encrypt-before-baseline/test_encrypt_before_baseline.py
+
+  # The peering, Spock mesh and portal-store role tests: their own job, so
+  # neither job comes near its time limit. Same set-up as per-role-syntax-check.
+  peering-role-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install ansible collections used by roles
+        # Roles import modules from ansible.posix (sysctl, authorized_key,
+        # etc.), community.general (timezone, htpasswd, etc.), and
+        # community.docker (docker_image, docker_compose_v2 — panoscope,
+        # goat-zenoh-portal, airdefenders, isitup, …). Without these,
+        # ansible-playbook --syntax-check warns "No module named
+        # 'ansible_collections.<ns>.<col>'" and the syntax-check.sh
+        # scripts exit non-zero. Pin major versions to keep the gate
+        # stable; bump explicitly when a role takes a new module.
+        run: |
+          ansible-galaxy collection install \
+            'ansible.posix:>=1.5,<3.0' \
+            'community.general:>=8.0,<11.0' \
+            'community.docker:>=3.4,<5.0'
+          ansible-galaxy collection list | grep -E 'ansible\.posix|community\.general|community\.docker'
+
+      - name: Back out one peering of two on one edge, core and forwarder (localhost only)
+        run: |
+          python3 ops/federation/standup/test_backout_core.py
+          python3 ops/federation/standup/test_directory_withdraw.py
+          python3 ops/ansible/tests/peering-backout/test_peering_backout.py
+
       - name: Peering edge certificate installation (disposable CAs, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-certificates.sh
+
       - name: Peering WireGuard read-back prints only public keys and addresses (stand-in wg, localhost only)
         run: bash ops/ansible/roles/goat-peering-wg/tests/test-readback.sh
+
       - name: Peering SPIRE outbound listen address from the route (localhost only)
         run: bash ops/ansible/roles/goat-peering-spire/tests/test-outbound-listen.sh
+
       - name: Peering SPIRE bundle import keeps a newer bundle the server holds (stand-in docker)
         run: bash ops/ansible/roles/goat-peering-spire/tests/test-bundle-import.sh
+
       - name: Spock mesh expected-subscriptions textfiles from the declared peers (localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/test-expected-metrics.sh
+
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
+
       - name: Portal store records the hub in the registry database (throwaway Postgres container)
         run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/hub-record/run.sh
 
