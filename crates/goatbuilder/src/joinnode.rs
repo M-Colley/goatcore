@@ -3326,7 +3326,7 @@ fn not_run_line(service: &str, reason: &str) -> String {
 /// name for name. The health publishers are `PUBLISHERS`; the site's
 /// bootstrap play builds `BOOTSTRAP_BUILDS`. A test holds every name here to
 /// the catalog and every play to the repository.
-const BUILDERS: [(&str, &[&str]); 23] = [
+const BUILDERS: [(&str, &[&str]); 25] = [
     ("minio-bootstrap.yml", &["minio"]),
     ("portal-deploy.yml", &["portal"]),
     ("id-admin-console-deploy.yml", &["id-admin-console"]),
@@ -3348,6 +3348,11 @@ const BUILDERS: [(&str, &[&str]); 23] = [
     ("consistency-console-deploy.yml", &["consistency-console"]),
     ("relay-health-deploy.yml", &["relay-health"]),
     ("compliance-proxy-deploy.yml", &["compliance-proxy"]),
+    // A publisher's play also runs its rollup where the site turns it on
+    // (`node_net_health_rollup_enabled`, `consistency_health_rollup_enabled`);
+    // the model marks the rollup present only then.
+    ("node-net-health-deploy.yml", &["node-net-health-rollup"]),
+    ("consistency-health-deploy.yml", &["consistency-health-rollup"]),
     ("obs-host-bootstrap.yml", &["prometheus", "alertmanager", "grafana", "obs-exporters"]),
     // A single-host joiner's core node; Grafana too, unless the step turns it
     // off (built_by).

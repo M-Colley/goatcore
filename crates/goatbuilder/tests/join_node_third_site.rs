@@ -2338,3 +2338,50 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
     open.sort();
     assert!(open.is_empty(), "declared at gamma-core-1 and not built: {open:?}");
 }
+
+/// Gate row I3: a health publisher's play also deploys its rollup when the
+/// site turns the rollup on (`node_net_health_rollup_enabled`,
+/// `consistency_health_rollup_enabled`; the roles' `rollup reader` tasks).
+/// A rollup whose publisher's play ran is built by that run and is not named
+/// as unbuilt; one whose publisher's play did not run is still named. With
+/// the switches off, the model marks neither present and nothing is named.
+#[test]
+fn a_rollup_is_built_by_its_publishers_play() {
+    let rollups = [
+        ("node-net-health-rollup", "node-net-health-deploy.yml"),
+        ("consistency-health-rollup", "consistency-health-deploy.yml"),
+    ];
+    let named = |v: &serde_json::Value, svc: &str| {
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"] == "not-run")
+            .filter_map(|c| c["detail"].as_str())
+            .any(|d| d.starts_with(&format!("{svc} \u{2014} ")))
+    };
+
+    let off = site();
+    let (out, v) = join_node(&off, Some("2"));
+    assert!(out.status.success(), "{}", says(&out));
+    for (svc, _) in rollups {
+        assert!(!named(&v, svc), "{svc} is off at gamma and named: {v:#}");
+    }
+
+    let s = site();
+    let gv = s.checkout.join("ops/ansible/group_vars/gamma_hosts/vars.yml");
+    let mut text = std::fs::read_to_string(&gv).unwrap();
+    text.push_str("node_net_health_rollup_enabled: true\nconsistency_health_rollup_enabled: true\n");
+    std::fs::write(&gv, text).unwrap();
+    let (out, v) = join_node(&s, Some("2"));
+    assert!(out.status.success(), "{}", says(&out));
+    let log = std::fs::read_to_string(&s.log).unwrap();
+    let ran = |play: &str| {
+        log.lines()
+            .any(|l| l.starts_with("play ") && l.contains(&format!("{play} -e target=gamma_hosts -l gamma-core-1")))
+    };
+    assert!(ran("node-net-health-deploy.yml"), "gamma declares node-net-health:\n{log}");
+    for (svc, play) in rollups {
+        assert_eq!(named(&v, svc), !ran(play), "{svc}: its play ran = {}\n{v:#}", ran(play));
+    }
+}
