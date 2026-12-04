@@ -2849,6 +2849,13 @@ func (s *Server) adminTargetGate(action string, stepUp bool, next http.HandlerFu
 			return
 		}
 		actor := actorFromCtx(r.Context())
+		if ownerOnlyActions[action] {
+			if reason := s.identityOwnerRefusal(target); reason != "" {
+				s.emitAudit(r, actor, action, target, idp.Key, nil, nil, false, "refused", reason)
+				s.renderError(w, r, http.StatusConflict, reason)
+				return
+			}
+		}
 		if !s.targetAdminBearing7788(target) {
 			next(w, r)
 			return
@@ -2887,6 +2894,33 @@ func (s *Server) adminTargetGate(action string, stepUp bool, next http.HandlerFu
 		}
 		next(w, r)
 	}
+}
+
+// ownerOnlyActions are the adminTargetGate actions that hand over a way into
+// a person's login or change their credentials: ADR 1205 D6 makes them only
+// at the site that owns the identity. The take-down actions (revoke
+// sessions, disable, delete) are revocations, which any site may make.
+var ownerOnlyActions = map[string]bool{"mint_recovery_link": true, "reset_2fa": true}
+
+// identityOwnerRefusal is the refusal for an owner-only change of target made
+// at a site that does not own it, or "" where this console may make it: a
+// single-site console, or the site named by the identity's
+// metadata_admin.owner_site (none recorded = the hub). The Kratos store
+// refuses an administrator's recovery code or link there too
+// (ops/postgres/spock/hub-authority/kratos.sql).
+func (s *Server) identityOwnerRefusal(target *kratos.Identity) string {
+	site := s.Cfg.Site
+	if site.SingleSite() {
+		return ""
+	}
+	owner := target.OwnerSite()
+	if owner == "" {
+		owner = site.Hub
+	}
+	if owner == site.Site {
+		return ""
+	}
+	return "refused (" + codeNotOwner + "): site " + owner + " owns this identity; make this change there (ADR 1205 D6)"
 }
 
 // Refusal for creating or inviting an admin-bearing identity directly.

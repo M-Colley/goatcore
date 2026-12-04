@@ -48,7 +48,10 @@ type Identity struct {
 	// on whoami and is present on the admin-API identity the consent flow reads,
 	// so the JWT claim is unchanged. The authz accessors read it first and fall
 	// back to Traits during the backfill window.
-	MetadataPublic      map[string]interface{} `json:"metadata_public,omitempty"`
+	MetadataPublic map[string]interface{} `json:"metadata_public,omitempty"`
+	// MetadataAdmin is admin-only metadata. The console reads owner_site from
+	// it: the site that owns the identity (ADR 1205 D5, D6).
+	MetadataAdmin       map[string]interface{} `json:"metadata_admin,omitempty"`
 	VerifiableAddresses []VerifiableAddress    `json:"verifiable_addresses,omitempty"`
 	// Credentials is populated only when the caller passes include_credential
 	// on the list/get call (Kratos omits it otherwise). Kratos returns real
@@ -676,6 +679,13 @@ type RecoveryLink struct {
 	RecoveryLink string    `json:"recovery_link"`
 	RecoveryCode string    `json:"recovery_code"`
 	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+// OwnerSite is the identity's metadata_admin.owner_site (ADR 1205 D5), or
+// "" when none is recorded.
+func (i *Identity) OwnerSite() string {
+	v, _ := i.MetadataAdmin["owner_site"].(string)
+	return strings.TrimSpace(v)
 }
 
 // MintRecoveryLink returns the one-time URL (and code) the user opens to set

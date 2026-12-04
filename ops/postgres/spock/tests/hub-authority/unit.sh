@@ -371,6 +371,21 @@ check "three sites, a->c, at b: c's row after the transfer"           "$(from za
 check "three sites, a->c, at b: a's transfer row itself"              "$(from zagros_a_kratos '{"owner_site":"zagros_a"}' '{"owner_site":"zagros_c","owner_epoch":1}')" t
 check "three sites, c->a after a->c, at b: c's row at epoch 1"        "$(from zagros_c_kratos '{"owner_site":"zagros_a","owner_epoch":2}' '{"owner_site":"zagros_c","owner_epoch":1}')" f
 
+echo "== admin-issued recovery codes and links only at the owner (ADR 1205 D6)"
+q "CREATE TABLE IF NOT EXISTS identity_recovery_codes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identity_id uuid NOT NULL, code_type integer NOT NULL);
+   CREATE TABLE IF NOT EXISTS identity_recovery_tokens (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identity_id uuid, token_type integer NOT NULL);" >/dev/null
+docker exec -i "$C" psql -U postgres -d kratos -v ON_ERROR_STOP=1 -q \
+  -c "SET client_min_messages = warning;" -f - < "$GUARD"
+node zagros_b_kratos
+mk "$X" zagros_a
+check "non-owner: an admin recovery code"        "$(try "INSERT INTO identity_recovery_codes (identity_id, code_type) VALUES ('$X', 1);")" "refused: zagros_a: an admin-issued recovery code"
+check "non-owner: an admin recovery link token"  "$(try "INSERT INTO identity_recovery_tokens (identity_id, token_type) VALUES ('$X', 1);")" "refused: zagros_a: an admin-issued recovery link"
+check "non-owner: a self-service recovery code"  "$(try "INSERT INTO identity_recovery_codes (identity_id, code_type) VALUES ('$X', 2);")" allowed
+check "non-owner: a self-service recovery token" "$(try "INSERT INTO identity_recovery_tokens (identity_id, token_type) VALUES ('$X', 2);")" allowed
+mk "$X" zagros_b
+check "owner: an admin recovery code"            "$(try "INSERT INTO identity_recovery_codes (identity_id, code_type) VALUES ('$X', 1);")" allowed
+check "owner: an admin recovery link token"      "$(try "INSERT INTO identity_recovery_tokens (identity_id, token_type) VALUES ('$X', 1);")" allowed
+
 # The table copy of a reseed (ops/scripts/spock-reseed.py) writes through a
 # client backend the sync worker opens: application_name <sub>_copy, the
 # subscription's own role, an origin session set up, and no "spock apply"

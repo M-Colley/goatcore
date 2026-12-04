@@ -149,7 +149,10 @@ pub enum AdminCmd {
     /// puts a key in an operator's hands. Bring people on with
     /// `goat admin invite --env <goatnet>` and the three-stage candidate flow,
     /// then reconcile the roster with ops/scripts/sync-onboarded-manifests.py.
-    /// The refusal names the override if you genuinely need it.
+    /// The refusal names the override if you genuinely need it. Under that
+    /// override, a person whose identity already exists and records an owner
+    /// site gets no recovery link from this command, at the owner site too:
+    /// mint it from the owner site's id console (ADR 1286).
     ///
     /// Two implementations underneath, both fenced for enroll and both live for
     /// revoke: a native fast path (portal + NetBird API + Ory over SSH, seconds)
@@ -6793,6 +6796,25 @@ fn build_identity_body(
     serde_json::Value::Object(body).to_string()
 }
 
+/// Why the CLI mints no recovery link for an identity that already exists, or
+/// `None` when it may. An identity that records an owner site
+/// (`metadata_admin.owner_site`) belongs to that site, and only its
+/// administrators hand out a way in (ADR 1205 D6, ADR 1286); the CLI does not
+/// know which site it is talking to, so it leaves the link to the owner's id
+/// console. With no owner recorded (a single-site goatnet) it mints as before.
+fn existing_identity_mint_refusal(found: &serde_json::Value) -> Option<String> {
+    let owner = found
+        .get("metadata_admin")
+        .and_then(|m| m.get("owner_site"))
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(format!(
+        "site {owner} owns this identity: mint its recovery link from the id console at {owner} \
+         (Users, the person, Recovery link); no link was minted here"
+    ))
+}
+
 /// Mint a one-shot (15-min) Kratos recovery link so the operator can enrol a
 /// WebAuthn passkey. `POST /admin/recovery/link` over the same SSH hop.
 async fn mint_recovery_link(cfg: &OryEnvConfig, identity_id: &str) -> anyhow::Result<String> {
@@ -7039,10 +7061,14 @@ async fn provision_ory_native(
                 }
             }
         }
-        let recovery_link = if want_passkey {
-            Some(mint_recovery_link(&cfg, &id).await?)
-        } else {
-            None
+        let refusal = existing.as_ref().and_then(existing_identity_mint_refusal);
+        let recovery_link = match (want_passkey, refusal) {
+            (true, Some(why)) => {
+                eprintln!("note: Ory identity {id}: {why}");
+                None
+            }
+            (true, None) => Some(mint_recovery_link(&cfg, &id).await?),
+            (false, _) => None,
         };
         eprintln!(
             "note: Ory identity for {email} already exists on `{envname}` (id {id}) — create \
@@ -12680,6 +12706,26 @@ collab: { enabled: false }\n",
         MfOrg {
             short_tag: st.into(),
             display_name: dn.into(),
+        }
+    }
+
+    // ADR 1205 D6, ADR 1286: an identity that already exists and records an
+    // owner site gets no recovery link from the CLI, which cannot tell which
+    // site it is talking to; the owner's id console mints it. None recorded
+    // (a single-site goatnet) mints as before.
+    #[test]
+    fn existing_identity_with_an_owner_site_gets_no_link_from_the_cli() {
+        let owned = serde_json::json!({"id": "i-1", "metadata_admin": {"owner_site": "zagros_a"}});
+        let why = existing_identity_mint_refusal(&owned).expect("refused");
+        assert!(why.contains("zagros_a"), "{why}");
+        assert!(why.contains("id console"), "{why}");
+        for none in [
+            serde_json::json!({"id": "i-1"}),
+            serde_json::json!({"id": "i-1", "metadata_admin": null}),
+            serde_json::json!({"id": "i-1", "metadata_admin": {}}),
+            serde_json::json!({"id": "i-1", "metadata_admin": {"owner_site": "  "}}),
+        ] {
+            assert_eq!(existing_identity_mint_refusal(&none), None, "{none}");
         }
     }
 

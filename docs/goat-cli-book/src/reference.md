@@ -2487,7 +2487,7 @@ Compare the record against the directory the portal actually reads. Dry by defau
 
 REVOKE an operator / org by handle — the live offboarding path (ADR 1031).
 
-The ENROLL direction is RETIRED (July 2026, ADR 1062 cutover) and refuses. It minted every surface from a hand-authored manifest and wrote an out-of-band bundle carrying the person's private key; the live path never puts a key in an operator's hands. Bring people on with `goat admin invite --env <goatnet>` and the three-stage candidate flow, then reconcile the roster with ops/scripts/sync-onboarded-manifests.py. The refusal names the override if you genuinely need it.
+The ENROLL direction is RETIRED (July 2026, ADR 1062 cutover) and refuses. It minted every surface from a hand-authored manifest and wrote an out-of-band bundle carrying the person's private key; the live path never puts a key in an operator's hands. Bring people on with `goat admin invite --env <goatnet>` and the three-stage candidate flow, then reconcile the roster with ops/scripts/sync-onboarded-manifests.py. The refusal names the override if you genuinely need it. Under that override, a person whose identity already exists and records an owner site gets no recovery link from this command, at the owner site too: mint it from the owner site's id console (ADR 1286).
 
 Two implementations underneath, both fenced for enroll and both live for revoke: a native fast path (portal + NetBird API + Ory over SSH, seconds) which is the DEFAULT when the manifest is native-serviceable, and `ops/scripts/ansible-preflight.sh operator-onboard.yml` otherwise. `--native` / `--ansible` force one. Streams child output line-by-line; SIGINT propagates via the process group (tokio::process default).
 

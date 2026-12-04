@@ -350,6 +350,11 @@ func (s *Server) mintRecoveryForEmail(r *http.Request, email string) *kratos.Rec
 			if actor := actorFromCtx(r.Context()); actor.Email != "" && targetOutranksActor(actor, &ids[i]) {
 				return nil
 			}
+			// Nor for an identity another site owns (ADR 1205 D6): the
+			// owner's console mints it.
+			if s.identityOwnerRefusal(&ids[i]) != "" {
+				return nil
+			}
 			break
 		}
 	}

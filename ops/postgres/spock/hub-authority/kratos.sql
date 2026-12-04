@@ -689,3 +689,43 @@ BEGIN
     ALTER TABLE public.identity_credential_identifiers ENABLE ALWAYS TRIGGER goat_owner_receive_idents;
   END IF;
 END $$;
+
+-- ADR 1205 D6: an administrator signs a person in by a recovery code or link
+-- only at the identity's owner. Kratos marks a code or token an
+-- administrator issued (POST /admin/recovery/code, /admin/recovery/link)
+-- code_type / token_type 1; the person's own recovery (2) is allowed at any
+-- site. These tables are in no replication set (X13), so an ordinary
+-- trigger at the issuing site is the whole check.
+DO $$
+BEGIN
+  IF to_regclass('public.identity_recovery_codes') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.identity_recovery_codes')
+                   AND attname = 'code_type' AND NOT attisdropped) THEN
+    CREATE OR REPLACE FUNCTION goat_owner_recovery_code() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+    BEGIN
+      IF NEW.code_type = 1 THEN
+        PERFORM goat_owner_assert(NEW.identity_id, 'an admin-issued recovery code');
+      END IF;
+      RETURN NEW;
+    END $f$;
+    DROP TRIGGER IF EXISTS goat_owner_recovery_code ON public.identity_recovery_codes;
+    CREATE TRIGGER goat_owner_recovery_code BEFORE INSERT ON public.identity_recovery_codes
+      FOR EACH ROW EXECUTE FUNCTION goat_owner_recovery_code();
+  END IF;
+  IF to_regclass('public.identity_recovery_tokens') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.identity_recovery_tokens')
+                   AND attname = 'token_type' AND NOT attisdropped) THEN
+    CREATE OR REPLACE FUNCTION goat_owner_recovery_token() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+    BEGIN
+      IF NEW.token_type = 1 AND NEW.identity_id IS NOT NULL THEN
+        PERFORM goat_owner_assert(NEW.identity_id, 'an admin-issued recovery link');
+      END IF;
+      RETURN NEW;
+    END $f$;
+    DROP TRIGGER IF EXISTS goat_owner_recovery_token ON public.identity_recovery_tokens;
+    CREATE TRIGGER goat_owner_recovery_token BEFORE INSERT ON public.identity_recovery_tokens
+      FOR EACH ROW EXECUTE FUNCTION goat_owner_recovery_token();
+  END IF;
+END $$;
