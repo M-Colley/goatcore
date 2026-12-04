@@ -1,0 +1,48 @@
+---
+# peering-zenoh-core-checks.yml — the edge router's read-only checks against our
+# core router, run from the controller on two drivers.
+#
+#   Design:   docs/design/federation-two-drivers.md ("Phase 12")
+#   Role:     roles/goat-zenoh-edge/ (tasks/core-checks.yml)
+#
+# On a peering declared `drivers: two` the edge driver has no route to our core, so
+# the controller runs the two checks peering-zenoh-edge.yml makes against it
+# (key storage covered by the key-bundle grant; a receive store for each admitted
+# ingress scope) here, on <with>_core, before phase 12's stop. The grant is read
+# from what `goat federate apply` rendered for the edge group (fed_work,
+# fed_edge_group), the same files the edge play reads. The play writes nothing on
+# the core; on the controller it writes goat_zenoh_edge_core_checks_out: the
+# grant's digest and the sha256 of the core configuration it read. The stop passes
+# the grant digest to the edge play as goat_zenoh_edge_core_checked.
+#
+# Run (the driver passes these):
+#   ansible-playbook -i <inventory> --limit <with>_core peering-zenoh-core-checks.yml \
+#     -e fed_work=<work> -e fed_edge_group=<edge group> \
+#     -e goat_zenoh_edge_core_checks_out=<work>/handoff/12/core-checks.json
+
+- name: Peering edge router checks against our core router (read-only)
+  hosts: peering_cores
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Read what `goat federate apply` rendered for the edge group
+      ansible.builtin.include_tasks: tasks/peering-applied-vars.yml
+    - name: The record's path, the rendered values and one core host are named
+      ansible.builtin.assert:
+        that:
+          - goat_zenoh_edge_core_checks_out | default('', true) | length > 0
+          - fed_work | default('', true) | length > 0
+          - fed_edge_group | default('', true) | length > 0
+          - ansible_play_hosts_all | length == 1
+        fail_msg: >-
+          This play needs goat_zenoh_edge_core_checks_out (the file it writes,
+          <work>/handoff/12/core-checks.json), fed_work and fed_edge_group (where
+          the edge group's rendered values are), and exactly one core host (--limit
+          <with>_core); it was given {{ ansible_play_hosts_all | length }} host(s).
+          Nothing was written.
+        quiet: true
+  tasks:
+    - name: Check our core router against what the edge admits
+      ansible.builtin.include_role:
+        name: goat-zenoh-edge
+        tasks_from: core-checks.yml

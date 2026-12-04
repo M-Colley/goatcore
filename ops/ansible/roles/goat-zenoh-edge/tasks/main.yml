@@ -95,20 +95,10 @@
     success_msg: "key-bundle scope is per release set"
   when: goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
 
-- name: edge | find the core router the checks below read
-  ansible.builtin.include_tasks: find-core.yml
-  when: >-
-    goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
-    or (goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
-        and goat_zenoh_edge_ingress_scope_check | default(true) | bool)
-
-- name: edge | compare the core's key storage with the key-bundle grant
-  ansible.builtin.include_tasks: key-storage-check.yml
-  when: goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
-
-- name: edge | require a receive store on the core for each admitted ingress scope
-  ansible.builtin.include_tasks: ingress-storage-check.yml
-  when: goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
+# The read-only checks against our core router; on two drivers the controller runs
+# them before phase 12's stop and the edge skips them for that grant only.
+- name: edge | check our core router against what this edge admits
+  ansible.builtin.include_tasks: core-checks.yml
 
 # Before the first write: a refusal here leaves the edge as it was.
 - name: edge | check the peering certificates in the run's working directory

@@ -604,6 +604,49 @@ must not be called, once for each way of setting a value that Ansible honours, a
 of its two guards alone: no facts gathered, and `ansible_connection=local`). Not measured: the
 test environment's two-driver scenario has not run phase 13.
 
+### Phase 12: the edge router on the edge, its core checks from the controller
+
+**The role's half is built; goatbuilder's half is designed, not built.** Built: goat-zenoh-edge's
+`tasks/core-checks.yml` holds both checks, `main.yml` reaches the core only through it, the
+controller's play is `ops/ansible/peering-zenoh-core-checks.yml`, and the skip and the GB-550
+refusal are tested (`tests/test_zenoh_core_checked.py`, localhost with a stand-in `docker`). Not
+built: goatbuilder running that play before phase 12's stop, journaling its record, passing the
+digest in the stop's command, and running the checks again at `--from 12` (phase 12's hand-off).
+
+Phase 12's edge play, `peering-zenoh-edge.yml`, runs two read-only
+checks against our core router before it writes anything: that the core's key storage is covered
+by the key-bundle grant (goat-zenoh-edge's `tasks/key-storage-check.yml`) and that each admitted
+ingress scope has a receive store on the core (`tasks/ingress-storage-check.yml`). Both find the
+core router through `tasks/find-core.yml`, on the edge host or on the one host of
+`<partner>_core`, and read its configuration there. The edge driver has no route to the core, so
+on two drivers these checks run on the controller, which reaches the core, and the edge run uses
+their result:
+
+1. Before it makes phase 12's stop, the controller runs the checks alone: a play against
+   `<with>_core` that loads the edge group's applied values, as phase 11's and 13's plays do
+   (`ops/ansible/tasks/peering-applied-vars.yml`), and includes goat-zenoh-edge's checks with the
+   core router found on that host. It writes nothing on the core. It writes
+   `handoff/12/core-checks.json` in `<work>`: the digest of the grant values the checks read
+   (`goat_zenoh_edge_key_bundle_key_exprs`, `goat_zenoh_edge_ingress_key_exprs` and the two
+   scope-check switches, as canonical JSON) and the sha256 of the core configuration they read
+   (the text the read returned, without its final newline). The play needs `fed_work`,
+   `fed_edge_group` and exactly one core host, and a run given `goat_zenoh_edge_core_checked`
+   refuses and writes nothing: the record comes only from a run that read the core.
+   A check that fails is phase 12 failed, and no stop is made.
+2. The stop journals that file's digest beside its commit and carried set, and its `command`
+   passes the grant digest to the edge play as `goat_zenoh_edge_core_checked`.
+3. On the edge, goat-zenoh-edge computes the same digest from the values it was given. When it
+   equals `goat_zenoh_edge_core_checked`, the role skips `find-core.yml` and both checks and says
+   so with the digest; when it differs, the role refuses before its first write. Without
+   `goat_zenoh_edge_core_checked` the role runs the checks as today.
+4. `--from 12` runs the checks on the core again before the republisher. A grant digest or core
+   configuration that differs from the stop's sets the import aside and makes a new stop, as a
+   changed commit does.
+
+The edge's skip rests on the controller's checks: the digest binds them to the values the edge
+play uses, and the stop binds them to its commit and carried files. A grant the edge driver
+changes after the stop no longer matches and is refused.
+
 ### Each hand-off, filled in
 
 For a peering `xab` seen from `xaa`, with default working directories and an
