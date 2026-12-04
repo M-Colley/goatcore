@@ -3336,16 +3336,17 @@ entries:
   - code: GB-282
     tool: goatbuilder
     title: rotating our CA needs a decision before it can be built
-    what: "`goatbuilder federate rotate <partner> ca` would replace the CA that signs our peering leaves. In package v1 every check accepts exactly one CA per party, the one fingerprint our package carries (federation-package-spec.md §5.1), so the partner could not trust the new CA beside the old one while our leaves change over, and data would stop. The overlap of both CAs is decided (ADR 1242: our next CA is announced in package v2) and designed in the key-rotation design §4, but this goatbuilder does not build it yet. Nothing ran."
+    what: "`goatbuilder federate rotate <partner> ca <stage>` names one stage of our CA's rotation on this peering (ADR 1242): announce, switch, retire or gap, or distrust for a partner CA. The stage word given is not one of these, so nothing ran. With no stage word, `rotate <partner> ca` prints the rotation record's state and names the next stage, changing nothing. A goatbuilder before this one refused every `rotate <partner> ca` with this code because the CA overlap was not built. The title is kept from that release."
     causes:
-      - "`rotate <partner> ca` was asked for, and this goatbuilder does not yet build the CA overlap ADR 1242 decides"
+      - "`rotate <partner> ca` was given a stage word that does not exist (mistyped, or a stage of another rotation such as `leaves` or `transport`)"
+      - "an older goatbuilder, which did not build the CA rotation, was run"
     fixes:
-      - "rotate the leaves instead, under the same CA: goatbuilder federate rotate <partner> leaves"
-      - "read ADR 1242 and the key-rotation design §4 for the CA overlap a later goatbuilder builds"
+      - "goatbuilder federate rotate <partner> ca   (prints where the rotation stands and the next stage)"
+      - "goatbuilder federate rotate <partner> ca announce --next-ca <pem>   (starts a planned rotation on a package v2 peering; a v1 peering uses gap)"
     read: docs/design/federation-key-rotation.md
     exit: 1
     matches:
-      - "^`rotate [^ ]+ ca` (needs a decision first|is decided, not built)"
+      - "^`rotate [^ ]+ ca[^`]*` (needs a decision first|is decided, not built|names no stage of the CA rotation)"
 
   - code: GB-190
     tool: goatbuilder

@@ -45,6 +45,7 @@ use std::path::Path;
 pub mod backout;
 pub mod rotation;
 pub mod ca_rotation;
+pub mod ca_stages;
 
 use anyhow::Result;
 
@@ -724,7 +725,7 @@ pub(super) fn declares_two_drivers(repo: &Path, o: &Options) -> bool {
     })
 }
 
-fn config_path(repo: &Path, o: &Options) -> std::path::PathBuf {
+pub(super) fn config_path(repo: &Path, o: &Options) -> std::path::PathBuf {
     match o.mock {
         Some(m) => m.join("goatbuilder.yaml"),
         None => repo.join("ops/goatbuilder/goatbuilder.yaml"),

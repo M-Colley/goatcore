@@ -62,6 +62,10 @@ pub struct Record {
     /// A nonce, once per stage, so a resumed stage keeps its id.
     #[serde(default)]
     pub id: String,
+    /// When the record entered its stage (UTC, RFC 3339): a stage's phase 14
+    /// counts only after it.
+    #[serde(default)]
+    pub since: String,
     /// Our CA issuing our leaves now.
     pub current: String,
     /// Our next CA, during a rotation.
@@ -91,6 +95,7 @@ impl Record {
             schema: SCHEMA.into(),
             stage: stage.into(),
             id: String::new(),
+            since: super::state::now(),
             current: current.into(),
             next: None,
             next_cert_sha256: None,

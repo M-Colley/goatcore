@@ -50,15 +50,19 @@
 //! which removes the set-aside key. A peering whose agreement chose another
 //! transport has no IPsec leaf (GB-189).
 //!
-//! Refused: `signing` with GB-189, naming what is not built yet. `ca` with
-//! GB-282: our CA's rotation is decided (ADR 1242: the next CA announced in
-//! package v2, §4) and not built yet.
+//! Refused: `signing` with GB-189, naming what is not built yet.
+//!
+//! `ca` runs in stages (ADR 1242; `ca_stages.rs`): `rotate <partner> ca`
+//! prints where the rotation stands, an unknown stage word is GB-282, and a
+//! stage's preconditions are checked (GB-318, GB-319). The stages' runs are
+//! not built: a stage whose preconditions hold is refused with GB-189.
 
 use std::path::Path;
 
 use anyhow::Result;
 
 use super::run::Surface;
+pub use super::ca_stages::CaArgs;
 
 /// The stage word: `goatbuilder federate rotate <partner> <key>`. A peering
 /// can never be named this (config.rs RESERVED_PEERING_NAMES).
@@ -70,7 +74,7 @@ use super::{Options, Phase};
 pub struct RotateArgs {
     /// The partner whose peering's key is replaced (the peering name, as declared).
     pub partner: String,
-    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport.
+    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport; ca prints its rotation's state and checks a stage's preconditions.
     pub key: String,
     /// ipsec-ca only: the partner's attestation that it placed our new IPsec CA
     /// beside its current one: the sha256 fingerprint it read back from the file
@@ -84,6 +88,15 @@ pub struct RotateArgs {
     /// rotation is under way.
     #[arg(long, value_name = "ID")]
     pub retire: Option<String>,
+    /// For `ca` only, the stage: announce, switch, retire, gap or distrust.
+    /// Without it, `rotate <partner> ca` prints where the rotation stands.
+    pub stage: Option<String>,
+    /// `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone).
+    #[arg(long, value_name = "PEM")]
+    pub next_ca: Option<std::path::PathBuf>,
+    /// `ca gap`: the CA may be compromised; never overlapped, retired at once.
+    #[arg(long)]
+    pub compromised: bool,
     /// The environment the peering is declared on.
     #[arg(long)]
     pub env: Option<String>,
@@ -106,6 +119,15 @@ pub struct RotateArgs {
 }
 
 impl RotateArgs {
+    /// What `ca` takes after it.
+    pub fn ca_args(&self) -> CaArgs {
+        CaArgs {
+            stage: self.stage.clone(),
+            next_ca: self.next_ca.clone(),
+            compromised: self.compromised,
+        }
+    }
+
     pub fn options<'a>(&'a self, mock: Option<&'a Path>, table: bool) -> Options<'a> {
         Options {
             with: &self.partner,
@@ -128,8 +150,8 @@ pub enum Gate {
     Built,
     /// Refused with GB-189, with the reason.
     NotBuilt(&'static str),
-    /// Refused with GB-282: decided (ADR 1242), not built yet.
-    NeedsAdr,
+    /// Rotated in stages, each its own run (`ca_stages.rs`).
+    Stages,
 }
 
 /// The keys `rotate` names, and whether this build rotates each. A key moves
@@ -148,7 +170,7 @@ pub const KEYS: &[(&str, Gate)] = &[
             "the stage that keeps the previous seed for the directory hand-over, records the rotation and runs from phase 3 is not built, and the partner has to bind our new key on the call (confirmation 1)",
         ),
     ),
-    ("ca", Gate::NeedsAdr),
+    ("ca", Gate::Stages),
 ];
 
 /// A rotation of keys phase 2 makes, under way: its id, and the file that
@@ -693,15 +715,18 @@ pub fn leaves_run<'a>(o: &Options<'a>) -> (Options<'a>, Surface) {
 }
 
 /// `goatbuilder federate rotate <partner> <key>`. `readback` and `retire` are
-/// `--partner-holds-ipsec-ca` and `--retire`, which only the IPsec keys take.
+/// `--partner-holds-ipsec-ca` and `--retire`, which only the IPsec keys take;
+/// `ca` holds the CA rotation's stage and its flags, which only `ca` takes.
 pub fn rotate(
     repo: &Path,
     o: &Options,
     key: &str,
     readback: Option<&str>,
     retire: Option<&str>,
+    ca: &CaArgs,
 ) -> Result<crate::Report> {
     refused(o.with, key)?;
+    refused_stage(o.with, key, ca.stage.as_deref())?;
     if readback.is_some() && key != "ipsec-ca" {
         return Err(goat_errors::coded("GB-189", format!("--partner-holds-ipsec-ca belongs to `goatbuilder federate rotate {} ipsec-ca`, not to `rotate {} {key}`", o.with, o.with)).into());
     }
@@ -709,6 +734,7 @@ pub fn rotate(
         return Err(goat_errors::coded("GB-189", format!("--retire belongs to `goatbuilder federate rotate {} ipsec-leaf|ipsec-ca`, not to `rotate {} {key}`", o.with, o.with)).into());
     }
     match key {
+        "ca" => super::ca_stages::run(repo, o, ca),
         "ipsec-leaf" | "ipsec-ca" => {
             // Two drivers: refused before the rotation's record is written.
             if super::declares_two_drivers(repo, o) {
@@ -823,14 +849,7 @@ pub fn refused(partner: &str, key: &str) -> Result<()> {
             ),
         )
         .into()),
-        Some((k, Gate::NeedsAdr)) => Err(goat_errors::coded(
-            "GB-282",
-            format!(
-                "`rotate {partner} {k}` is decided, not built: rotating our CA needs both CAs trusted for an overlap, and ADR 1242 decides it (our next CA announced in package v2, where every check of v1 accepts the one CA fingerprint federation-package-spec.md §5.1 binds), but this goatbuilder does not build that overlap yet (docs/design/federation-key-rotation.md §4). This goatbuilder rotates {}",
-                built()
-            ),
-        )
-        .into()),
+        Some((_, Gate::Stages)) => Ok(()),
         None => Err(goat_errors::coded(
             "GB-189",
             format!(
@@ -839,6 +858,19 @@ pub fn refused(partner: &str, key: &str) -> Result<()> {
             ),
         )
         .into()),
+    }
+}
+
+/// A stage word is for `ca` alone; any other key given one is refused
+/// before anything runs.
+pub fn refused_stage(partner: &str, key: &str, stage: Option<&str>) -> Result<()> {
+    match stage {
+        Some(w) if key != "ca" => Err(goat_errors::coded(
+            "GB-189",
+            format!("`rotate {partner} {key}` takes no stage word ('{w}' given); only `rotate {partner} ca` runs in stages"),
+        )
+        .into()),
+        _ => Ok(()),
     }
 }
 
@@ -922,18 +954,16 @@ mod tests {
         );
     }
 
-    /// `ca` is decided (ADR 1242) and not built: GB-282 says so, and never
-    /// that the decision is still to be made.
+    /// `ca` runs in stages (ADR 1242): the key is taken, and its stage word
+    /// is read by ca_stages. Another key takes no stage word.
     #[test]
-    fn our_ca_is_refused_as_decided_and_not_built() {
-        let e = refused("xab", "ca").unwrap_err();
-        assert_eq!(code(&e), "GB-282");
-        let m = e.to_string();
-        assert!(
-            m.contains("is decided, not built") && m.contains("ADR 1242") && m.contains("§4"),
-            "{m}"
-        );
-        assert!(!m.contains("needs a decision") && !m.contains("comes before any code"), "{m}");
+    fn our_ca_is_rotated_in_stages_and_no_other_key_takes_a_stage_word() {
+        assert!(refused("xab", "ca").is_ok());
+        assert!(refused_stage("xab", "ca", Some("announce")).is_ok());
+        assert!(refused_stage("xab", "leaves", None).is_ok());
+        let e = refused_stage("xab", "leaves", Some("announce")).unwrap_err();
+        assert_eq!(code(&e), "GB-189");
+        assert!(e.to_string().contains("takes no stage word"), "{e}");
     }
 
     #[test]
@@ -1427,7 +1457,7 @@ mod tests {
     #[test]
     fn only_signing_and_ca_are_not_built_and_every_other_key_rotates() {
         let o = opts(1);
-        let e = rotate(Path::new("/nonexistent"), &o, "signing", None, None).unwrap_err();
+        let e = rotate(Path::new("/nonexistent"), &o, "signing", None, None, &CaArgs::default()).unwrap_err();
         assert_eq!(code(&e), "GB-189");
         assert!(e.to_string().contains("designed, not built"), "{e}");
         assert!(
@@ -1435,11 +1465,12 @@ mod tests {
                 .contains("This goatbuilder rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport"),
             "{e}"
         );
+        let ca = CaArgs { stage: Some("annouce".into()), ..Default::default() };
         assert_eq!(
-            code(&rotate(Path::new("/nonexistent"), &o, "ca", None, None).unwrap_err()),
+            code(&rotate(Path::new("/nonexistent"), &o, "ca", None, None, &ca).unwrap_err()),
             "GB-282"
         );
-        let e = rotate(Path::new("/nonexistent"), &o, "everything", None, None).unwrap_err();
+        let e = rotate(Path::new("/nonexistent"), &o, "everything", None, None, &CaArgs::default()).unwrap_err();
         assert_eq!(code(&e), "GB-189");
         assert!(
             e.to_string()

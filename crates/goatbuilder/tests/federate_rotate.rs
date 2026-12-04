@@ -42,7 +42,6 @@ fn a_key_this_build_does_not_rotate_is_refused_before_anything_runs() {
     let w = world();
     for (key, code, why) in [
         ("signing", "GB-189", "previous seed"),
-        ("ca", "GB-282", "is decided, not built: rotating our CA"),
         ("everything", "GB-189", "takes one of"),
     ] {
         let (out, _) = w.run(&["rotate", "hello-ally", key]);
@@ -55,6 +54,32 @@ fn a_key_this_build_does_not_rotate_is_refused_before_anything_runs() {
             "{key}: a run was journaled"
         );
     }
+}
+
+/// `rotate <partner> ca` runs in stages (ADR 1242). With no stage word it
+/// prints where the rotation stands and changes nothing; an unknown word is
+/// GB-282; a stage whose precondition fails is GB-318. Nothing runs, and no
+/// run is journaled.
+#[test]
+fn our_ca_rotation_prints_its_state_and_refuses_an_unknown_or_unready_stage() {
+    let w = world();
+    let (out, _) = w.run(&["rotate", "hello-ally", "ca"]);
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(t.contains("no rotation of our CA is under way"), "{t}");
+    for (args, code, why) in [
+        (vec!["rotate", "hello-ally", "ca", "annouce"], "GB-282", "names no stage of the CA rotation"),
+        (vec!["rotate", "hello-ally", "ca", "announce"], "GB-318", "--next-ca"),
+        (vec!["rotate", "hello-ally", "ca", "switch"], "GB-319", "CA rotation record"),
+        (vec!["rotate", "hello-ally", "leaves", "announce"], "GB-189", "takes no stage word"),
+    ] {
+        let (out, _) = w.run(&args);
+        let t = text(&out);
+        assert!(!out.status.success(), "{args:?}: {t}");
+        assert!(t.contains(code) && t.contains(why), "{args:?}: {t}");
+        assert!(w.log().is_empty(), "{args:?}: something ran: {}", w.log());
+    }
+    assert!(!w.work.join("state.json").exists(), "a run was journaled");
 }
 
 /// `rotate <partner> carrier` on a peering no forwarder relays is refused

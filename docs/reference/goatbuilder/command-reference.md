@@ -651,7 +651,8 @@ Replace one key of a running peering and run the command again from the first ph
 | Argument | Description |
 |---|---|
 | `<PARTNER>` | The partner whose peering's key is replaced (the peering name, as declared) |
-| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport |
+| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport; ca prints its rotation's state and checks a stage's preconditions |
+| `<STAGE>` | For `ca` only, the stage: announce, switch, retire, gap or distrust. Without it, `rotate <partner> ca` prints where the rotation stands |
 
 **Options**
 
@@ -659,6 +660,8 @@ Replace one key of a running peering and run the command again from the first ph
 |---|---|---|
 | `--partner-holds-ipsec-ca <PARTNER_HOLDS_IPSEC_CA>` | ipsec-ca only: the partner's attestation that it placed our new IPsec CA beside its current one: the sha256 fingerprint it read back from the file it placed. goatbuilder checks the fingerprint is our staged CA's; it cannot check the partner's edge |  |
 | `--retire <RETIRE>` | ipsec-leaf or ipsec-ca: run the retire step of this rotation id, which removes the set-aside key. Only once phase 14 passed here after the switch (check the partner's on the call), and only while no other rotation is under way |  |
+| `--next-ca <NEXT_CA>` | `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone) |  |
+| `--compromised` | `ca gap`: the CA may be compromised; never overlapped, retired at once |  |
 | `--env <ENV>` | The environment the peering is declared on |  |
 | `--as <AS_PARTY>` | Which party we are |  |
 | `--edge-group <EDGE_GROUP>` | The ansible group the edge runs in (default <partner>_edge) |  |
