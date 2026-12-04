@@ -726,6 +726,7 @@
   ],
   "flags": {
    "--edge-group": true,
+   "--ipsec-ca": true,
    "--sha256": true,
    "--work": true
   },
@@ -1059,6 +1060,41 @@
     "mesh",
     "door",
     "usb"
+   ]
+  }
+ },
+ "goatbuilder labels": {
+  "args": [
+   {
+    "name": "GROUP",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--group-vars": true,
+   "--inventory": true,
+   "--out": true,
+   "--paper": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--paper": [
+    "letter",
+    "a4",
+    "both"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },

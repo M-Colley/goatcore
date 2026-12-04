@@ -435,4 +435,5 @@ not_kept:
   release: reads git tags and the checkout's release records; a shallow CI clone differs from a full one, and there is no fixture for it yet
   fastlane: reads git refs and the checkout's pins; a shallow CI clone differs from a full one, and there is no fixture for it yet
   bundle: copies every image the site's pins name with crane, from the checkout's ops/pins/fleet-pins.yaml, which this repository declares for no deployment; there is no fixture for it yet
+  labels: writes a label sheet, one HTML file per paper size, to --out from an inventory group; it prints no -o json document
   secrets: prints no -o json document
