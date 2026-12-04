@@ -46,7 +46,15 @@ site-bundle-zagros-alpha-amd64/
 
 - **Images** are copied by digest from the pin table, the same list the image
   pre-pull reads today (`ops/scripts/standup-images.py --member <group>`).
-  One OCI layout stores each shared layer once.
+  One OCI layout stores each shared layer once. On a goatlite the list is
+  `standup-images.py --preset lite` (built): the pinned images, then every
+  digest-pinned image the roles of the goatlite's plays run that no pin governs
+  (a role default, `group_vars/all.yml`, a template's `default('...')`). The plays
+  are the record `crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json`,
+  which `crates/goatbuilder/tests/goatlite_plays_unchanged.rs` holds equal to the
+  standup plan on both profiles. Against an `image_registry`, a goat image that
+  only a role names is not moved to the registry by the renderer, so the list
+  leaves it out and names it on stderr; moving it in the renderer is not built.
 - **Packages** are the site's declared package set plus every dependency
   (section 4). The archive's signed `InRelease` and its `Packages` indexes are
   kept as they are, so the hosts' own `apt` checks the archive's signature and

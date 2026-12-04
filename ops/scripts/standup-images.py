@@ -13,8 +13,12 @@ non-image artifacts are left out, duplicates are printed once.
 
 `--preset lite` lists what ANY goatlite would run before one is rendered: the fleet
 table with the deviations ops/scripts/goatlite-render.py writes for a goatlite (the
-same function, lite_deviations). The prepared VM image (ops/vm-image/) and the
-local-registry recipe (ops/recipes/local-registry/) read this list.
+same function, lite_deviations), then the digest-pinned images the roles of the
+goatlite's plays run that no pin governs (a role default, group_vars/all.yml, a
+template's `default('...')`). The plays are the record
+crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json, which a goatbuilder test
+holds equal to the standup plan. The prepared VM image (ops/vm-image/), the site
+bundle and the local-registry recipe read this list.
 
 `{{ ghcr_org }}` in a pin is replaced by --ghcr-org (default: $GHCR_ORG, else the default
 ops/ansible/group_vars/all.yml sets for ghcr_org). A pin carrying any other template is
@@ -25,7 +29,9 @@ pulls its images inside its plays, as before.
 Exit: 0 listed (possibly empty); 2 a pin this script cannot resolve, or a bad table.
 """
 import argparse
+import glob
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -113,7 +119,149 @@ def lite_images(ghcr_org, image_registry=""):
         _resolved(cname, value, ghcr_org, out, bad)
     if bad:
         raise ValueError("a pin carries a template this script does not resolve: " + "; ".join(bad))
+    if not (os.path.isfile(LITE_PLAYS) and os.path.isdir(os.path.join(ANSIBLE, "roles"))):
+        return out  # a checkout of the pin tables alone: no plays to read roles from
+    governed = {spec.get("var") for cname, spec in components.items()
+                if spec and spec.get("var") and cname_listed(cname, spec, devs)}
+    for ref in role_images(governed, ghcr_org):
+        if image_registry and r.GOAT_IMAGE.match(ref):
+            # The renderer moves only pinned goat images to image_registry: this one
+            # a role names still comes from its own registry, so the list against
+            # image_registry does not claim it.
+            print("standup-images: %s is not moved to %s (a role names it, no pin governs it)"
+                  % (ref, image_registry), file=sys.stderr)
+            continue
+        if ref not in out:
+            out.append(ref)
     return out
+
+
+def cname_listed(cname, spec, devs):
+    """True when the pin table gives this component a value for a goatlite: the
+    table then governs its variable, and the roles' own value is never rendered."""
+    if spec.get("opt_in") is True:
+        return False
+    dev = devs.get(cname)
+    if dev is not None:
+        return dev[0] != "absent"
+    return spec.get("fleet") is not None
+
+
+ANSIBLE = os.path.join(REPO, "ops", "ansible")
+LITE_PLAYS = os.path.join(REPO, "crates", "goatbuilder", "tests", "fixtures", "goatlite-plays.golden.json")
+_ROLE_REF = re.compile(r"""(?:^\s*-?\s*role:|(?:include|import)_role:\s*\n\s+name:)\s*['"]?([\w.-]+)""", re.M)
+_PLAYBOOK_REF = re.compile(r"""import_playbook:\s*['"]?([\w./-]+\.yml)""")
+_TASKS_REF = re.compile(r"""(?:include|import)_tasks:\s*['"]?([\w./-]+\.yml)""")
+_IMAGE_EXPR = re.compile(r"""image:\s*['"]?\{\{\s*(\w+)\s*(?:\|\s*default\(\s*['"]([^'"]+)['"])?""")
+_SINGLE_VAR = re.compile(r"""^\{\{\s*(\w+)\s*\}\}$""")
+_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def lite_roles(ansible=ANSIBLE, plays_file=LITE_PLAYS):
+    """Every role the recorded goatlite plays can run (both profiles): roles named in
+    a play's `roles:`, an include/import_role, a role's meta dependencies and the
+    plays and task files those import. A role behind a `when:` is counted: the list
+    is what a goatlite may run, so it pre-pulls a little more rather than less."""
+    with open(plays_file, encoding="utf-8") as fh:
+        plays = json.load(fh)
+    roles, seen = set(), set()
+
+    def add_role(name):
+        rd = os.path.join(ansible, "roles", name or "")
+        if not name or name in roles or not os.path.isdir(rd):
+            return
+        roles.add(name)
+        for f in sorted(glob.glob(os.path.join(rd, "tasks", "**", "*.yml"), recursive=True)):
+            scan(_read(f))
+        meta = os.path.join(rd, "meta", "main.yml")
+        if os.path.isfile(meta):
+            for dep in (yaml.safe_load(_read(meta)) or {}).get("dependencies") or []:
+                add_role(dep if isinstance(dep, str) else (dep.get("role") or dep.get("name")))
+
+    def scan(text):
+        for m in _ROLE_REF.finditer(text):
+            add_role(m.group(1))
+
+    def add_play(name):
+        path = os.path.join(ansible, name)
+        if name in seen or not os.path.isfile(path):
+            return
+        seen.add(name)
+        text = _read(path)
+        for m in _PLAYBOOK_REF.finditer(text):
+            add_play(m.group(1))
+        for play in yaml.safe_load(text) or []:
+            for r in (play or {}).get("roles") or []:
+                add_role(r if isinstance(r, str) else (r.get("role") or r.get("name")))
+        scan(text)
+        for m in _TASKS_REF.finditer(text):
+            t = os.path.join(ansible, m.group(1))
+            if os.path.isfile(t):
+                scan(_read(t))
+
+    for name in sorted({p for names in plays.values() for p in names}):
+        add_play(name)
+    return sorted(roles)
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def role_images(governed, ghcr_org, ansible=ANSIBLE, plays_file=LITE_PLAYS):
+    """The digest-pinned images the goatlite plays' roles run whose variable no pin
+    governs: a role default, a group_vars/all.yml value, or a template's
+    `default('...')`, each `{{ var }}` followed to its value. An image left without a
+    digest, or naming a value only a site supplies, is not pre-pulled."""
+    allvars = yaml.safe_load(_read(os.path.join(ansible, "group_vars", "all.yml"))) or {}
+    roles = lite_roles(ansible, plays_file)
+    defaults = {}
+    for r in roles:
+        d = os.path.join(ansible, "roles", r, "defaults", "main.yml")
+        if os.path.isfile(d):
+            for k, v in (yaml.safe_load(_read(d)) or {}).items():
+                defaults.setdefault(k, v)
+
+    def value(var, depth=0):
+        if var in governed or depth > 5:
+            return None
+        v = defaults.get(var, allvars.get(var))
+        if not isinstance(v, str):
+            return None
+        m = _SINGLE_VAR.match(v.strip())
+        return value(m.group(1), depth + 1) if m else v
+
+    found = []
+
+    def take(v):
+        if not isinstance(v, str):
+            return
+        ref = v.replace("{{ ghcr_org }}", ghcr_org) if ghcr_org else v
+        if "{{" in ref or "{%" in ref or not _DIGEST.search(ref):
+            return
+        if ref not in found:
+            found.append(ref)
+
+    for k in sorted(defaults):
+        if k.endswith("_image"):
+            take(value(k))
+    for r in roles:
+        rd = os.path.join(ansible, "roles", r)
+        for f in sorted(glob.glob(os.path.join(rd, "**", "*"), recursive=True)):
+            if not os.path.isfile(f) or os.sep + "tests" + os.sep in f:
+                continue
+            try:
+                text = _read(f)
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in _IMAGE_EXPR.finditer(text):
+                var, literal = m.group(1), m.group(2)
+                if var in governed:
+                    continue
+                v = value(var)
+                take(v if v is not None else literal)
+    return found
 
 
 def main():
