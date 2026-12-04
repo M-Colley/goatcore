@@ -1637,9 +1637,10 @@ fn long_running(cmd: &Cmd) -> bool {
 
 /// The verbs that are not long-running but have steps of their own, framed by
 /// the runner and kept in a run record (goatbuilder-output-levels.md, "Where it
-/// applies"): a real `grow`'s hand-over.
+/// applies"): a real `grow`'s hand-over, and a real `image --step`. `image`
+/// without a step, with `--check` or `--dry-run`, only reads.
 fn has_steps_of_its_own(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::Grow { dry_run: false })
+    matches!(cmd, Cmd::Grow { dry_run: false } | Cmd::Image { step: Some(_), check: false, dry_run: false, .. })
 }
 
 /// A command line clap cannot parse: its own message, then the catalog code

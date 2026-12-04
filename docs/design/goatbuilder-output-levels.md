@@ -5,11 +5,11 @@ the four levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the
 failure block, quiet's table, debug's setting names for the project settings
 and a run's inputs, the running line of a step that runs in the foreground,
 with its usual time and its task, `--progress json`'s events, steps that
-run side by side included, the `skipped` and `stopped` results, and `grow`'s
-steps, all unit- and fixture-tested, not measured on a host. **Designed, not
-built**: running lines for steps that run at the same time (in text, and
-`step-running` for them in JSON), steps for `image`, and the read-only verbs'
-child processes at verbose and debug.
+run side by side included, the `skipped` and `stopped` results, and the steps
+of `grow` and `image`, all unit- and fixture-tested, not measured on a host.
+**Designed, not built**: running lines for steps that run at the same time (in
+text, and `step-running` for them in JSON), and the read-only verbs' child
+processes at verbose and debug.
 Tracking issue: #1562.
 
 | Related | |
@@ -327,7 +327,16 @@ accept them too.
   remove `goatlite.yaml`, and it writes a run record as the long-running verbs
   do; `--dry-run` writes none. A step done in this process, with no command,
   prints `ok: <what>` (`runner::done`); step 1 on a configuration an earlier run
-  wrote prints `skipped`. `image`'s steps are designed, not built.
+  wrote prints `skipped`. **Built** for `image`: a real `image --step` is one
+  of the builder's numbered steps, framed by the runner, and writes a run
+  record; without a step, with `--check` or with `--dry-run` it only reads and
+  writes none. A step whose proof already holds prints `skipped`; a person's
+  step (the boot, the encryption, the Tang binding) prints `stopped` with what
+  the person does. The builder's scripts that prompt are on
+  `crates/goatbuilder/tests/legibility-interactive.txt`, so they keep the
+  terminal at every level: `00-prerequisites.sh` asks with `read -p` on stderr,
+  and the scripts run on the Pi over `ssh -t` (02 to 05) prompt for `sudo`'s
+  password, and some with `read -p`, on `ssh`'s own output.
 - `preflight`, `doctor`, `status` and `validate` run checks, not steps. Their
   child processes go through the runner outside a phase, as probes. At normal
   they print what they print today; at quiet their table keeps the verdict and
@@ -375,7 +384,7 @@ help, book, tutorial and tutor text.
    each step run in the background, and only events on stderr.
 5. The verbs without phases today: `grow` and `image` move to `runner::phase`,
    and the read-only verbs' child processes print as probes at verbose and debug.
-   **Built** for `grow`.
+   **Built** for `grow` and `image`.
    (Quiet's table for every verb came with PR 2.)
 
 When a PR lands, the part of this record it builds moves from **designed** to

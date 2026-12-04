@@ -1829,6 +1829,24 @@ mod tests {
         assert_eq!(run.phases[0].exit, Some(0), "{:?}", run.phases);
     }
 
+    #[test]
+    fn the_image_builders_scripts_that_prompt_keep_the_terminal() {
+        // Over ssh -t the Pi's prompts (sudo's password, cryptsetup's passphrase,
+        // read -p) come back on ssh's own output; 00 asks with read -p on stderr.
+        for line in [
+            "bash ops/rpi-base-image/00-prerequisites.sh",
+            "ssh -t pi@zagros-bg-1 sudo bash /boot/firmware/02-clone-to-nvme.sh",
+            "ssh -t pi@zagros-bg-1 sudo bash /boot/firmware/03-prepare-encryption.sh",
+            "ssh -t pi@zagros-bg-1 sudo bash /boot/firmware/03b-headless-dropbear-unlock.sh",
+            "ssh -t pi@zagros-bg-1 sudo bash /boot/firmware/04-enroll-yubikey.sh",
+            "ssh -t pi@zagros-bg-1 sudo bash /boot/firmware/05-enable-fips.sh",
+        ] {
+            assert!(interactive(line).is_some(), "{line}");
+        }
+        // 01-flash.sh asks for root through sudo, which reads /dev/tty: it streams.
+        assert_eq!(interactive("bash ops/rpi-base-image/01-flash.sh /dev/sdb golden.img.xz"), None);
+    }
+
     fn frame_peek() -> String {
         SINK.lock().unwrap().as_ref().map(|p| std::fs::read_to_string(p).unwrap_or_default()).unwrap_or_default()
     }

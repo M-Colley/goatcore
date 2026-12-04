@@ -702,6 +702,9 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             }
         };
         if let Some(h) = held {
+            // The runner frames the step (goatbuilder-output-levels.md): it says so.
+            crate::runner::phase(step.number, step.name, "");
+            crate::runner::skipped("its proof already holds, so nothing ran");
             let mut checks = vec![row(step, &Verdict::Holds(h))];
             checks[0].detail = format!("{} (it already held, so nothing ran)", checks[0].detail);
             if let Some(n) = all.get(i + 1) {
@@ -734,6 +737,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         }
         match (step.place, command(repo, o, &g, step)) {
             (Place::Person, _) => {
+                crate::runner::stopped(step.number, step.name, &format!("a person, now: {}", step.directions));
                 return Ok(Report::new(
                     "image",
                     vec![Check { name: format!("step {} {}", step.number, step.name), ok: false, detail: format!("a person, now: {}. Then read its proof: {}", step.directions, the_command(o, name, true)), fix: None }],
@@ -742,6 +746,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             }
             (Place::Reads, _) => {}
             (_, Some(line)) => {
+                crate::runner::phase(step.number, step.name, "");
                 if !step.directions.is_empty() {
                     crate::progress::human(step.directions);
                 }

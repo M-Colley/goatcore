@@ -412,6 +412,56 @@ fn a_persons_step_prints_its_directions_only_once_the_step_before_holds() {
     assert!(code == 1 && out.contains("verify-image") && out.contains("--device"), "{out}");
 }
 
+/// Every run record under the run's HOME (`~/.goat/state/runs/<id>/run.json`).
+fn run_records(w: &World) -> Vec<String> {
+    let runs = w.root.path().join("home/.goat/state/runs");
+    let Ok(dirs) = std::fs::read_dir(&runs) else { return Vec::new() };
+    dirs.filter_map(|d| std::fs::read_to_string(d.ok()?.path().join("run.json")).ok()).collect()
+}
+
+/// A step that runs is a step the runner frames (goatbuilder-output-levels.md):
+/// its heading prints, and its script, which prompts, keeps the terminal
+/// (tests/legibility-interactive.txt), so the record says it was not captured.
+#[test]
+fn a_step_that_runs_prints_its_heading_and_its_script_keeps_the_terminal() {
+    let w = World::new();
+    let Some(m) = w.machine() else { return };
+    // A Pi on its first boot, from the card: the root is plain, on the SD card.
+    std::fs::write(m.join("bin/lsblk"), "#!/bin/sh\necho '{\"blockdevices\": [{\"name\": \"/dev/mmcblk0p2\", \"type\": \"part\", \"fstype\": \"ext4\", \"children\": [{\"name\": \"/dev/mmcblk0\", \"type\": \"disk\", \"fstype\": null}]}]}'\n").unwrap();
+    let (code, out) = w.run(&["--step", "clone", "--host", "pi@zagros-bg-1"], &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("Phase 02 \u{b7} clone"), "{out}");
+    let records = run_records(&w).join("\n");
+    assert!(records.contains("02-clone-to-nvme.sh") && records.contains("not captured (interactive)"), "{records}");
+}
+
+/// A step whose own proof holds has nothing to do: it says so, as a skipped step.
+#[test]
+fn a_step_whose_proof_already_holds_is_skipped() {
+    let w = World::new();
+    let Some(_) = w.machine() else { return };
+    let (_, out) = w.run(&["--step", "clone", "--host", "pi@zagros-bg-1"], &[]);
+    assert!(out.contains("Phase 02 \u{b7} clone"), "{out}");
+    assert!(out.contains("  skipped: its proof already holds"), "{out}");
+    assert!(!w.calls().contains("sudo bash"), "{}", w.calls());
+}
+
+/// A person's step ends the run on purpose: it says so, as a stopped step, with
+/// what the person does.
+#[test]
+fn a_persons_step_stops_the_run_and_says_what_to_do() {
+    let w = World::new();
+    let Some(m) = w.machine() else { return };
+    // Prepared for encryption (03 changed the next boot), not yet encrypted: the
+    // root is a plain partition on the NVMe drive.
+    std::fs::write(m.join("bin/findmnt"), "#!/bin/sh\necho /dev/nvme0n1p2\n").unwrap();
+    std::fs::write(m.join("bin/lsblk"), "#!/bin/sh\necho '{\"blockdevices\": [{\"name\": \"/dev/nvme0n1p2\", \"type\": \"part\", \"fstype\": \"ext4\", \"children\": [{\"name\": \"/dev/nvme0n1\", \"type\": \"disk\", \"fstype\": null}]}]}'\n").unwrap();
+    let (code, out) = w.run(&["--step", "encrypt", "--host", "pi@zagros-bg-1", "--unlock", "passphrase"], &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("Phase 03 \u{b7} encrypt"), "{out}");
+    assert!(out.contains("  stopped: a person, now: sudo reboot"), "{out}");
+}
+
 /// sudo asks once per card: a flash whose own read-back held needs no
 /// verify-image after it, so the step it names next is boot; and a read of
 /// every proof reads the card once, though two steps are proven by it.

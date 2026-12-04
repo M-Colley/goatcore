@@ -13,4 +13,12 @@
 #
 # The survey of 2026-11-12 found no child of a run that needs it: every prompt a
 # child shows reads /dev/tty or the inherited stdin (the design document lists
-# each one examined). The list is empty until a measured run shows otherwise.
+# each one examined). At the normal level a step's output is in its log only,
+# so a prompt the child writes to its stdout or stderr is not seen: the image
+# builder's scripts below.
+00-prerequisites.sh asks y/n questions with read -p, whose prompt goes to stderr
+02-clone-to-nvme.sh runs on the Pi over ssh -t: its sudo password prompt and its read -p choice come back on ssh's output
+03-prepare-encryption.sh runs on the Pi over ssh -t: its sudo password prompt comes back on ssh's output
+03b-headless-dropbear-unlock.sh runs on the Pi over ssh -t: its sudo password prompt comes back on ssh's output
+04-enroll-yubikey.sh runs on the Pi over ssh -t: its sudo password prompt and its read -p pause come back on ssh's output
+05-enable-fips.sh runs on the Pi over ssh -t: its sudo password prompt comes back on ssh's output
