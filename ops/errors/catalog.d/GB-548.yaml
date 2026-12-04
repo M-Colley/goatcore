@@ -1,0 +1,16 @@
+code: GB-548
+tool: goatbuilder
+title: an offline stand-up's site bundle lacks something the run needs
+what: "standup --offline --bundle fetches nothing from the internet, so every image, binary and package the run would download must be in the site bundle. Before phase 1 the run compared the bundle with this checkout: each image digest the site's pins name in the bundle's image layout, each download the roles declare with a digest under bin/<sha256> with those bytes, and the bundle's packages. It lists each item the bundle lacks, by kind and name. A download with no declared digest cannot be carried by any bundle and is listed too. The run was refused before phase 1, and nothing was changed."
+causes:
+  - "the bundle was built before a pin changed, so the new digest is not in it"
+  - "the bundle was built for another architecture, or by a goatbuilder that does not yet copy binaries or packages into it"
+  - "a file under bin/ was changed or swapped after the bundle was built"
+  - "a role downloads a file whose digest the repository does not declare"
+fixes:
+  - "build the site's bundle again from this checkout: goatbuilder bundle <env> --site <site> --arch <arch>, then run again with --bundle naming it"
+  - "or run online (without --offline): the run fetches what the bundle lacks and names each item it fetched"
+read: docs/design/site-bundle.md
+matches:
+  - "GB-548: "
+exit: 1

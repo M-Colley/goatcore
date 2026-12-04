@@ -2049,6 +2049,11 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     let events = if o.parallel { planned } else { sequential(planned) };
     if let Some(b) = o.bundle {
         crate::bundle::check_for(b, o.env, o.site)?;
+        // An offline run fetches nothing: the bundle covers it, or the run stops
+        // here, before phase 1, naming each item it lacks (GB-548).
+        if std::env::var("GOAT_DEPLOY_OFFLINE").is_ok_and(|v| v == "1") {
+            crate::bundle_coverage::check(repo, b, o.site)?;
+        }
     }
     // Every value the run uses, with its source (gate row F2): the run record
     // carries it, and a dry run prints it. A secret by its source only.
