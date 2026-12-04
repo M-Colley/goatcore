@@ -2,6 +2,8 @@
 # Rows C7, C8, C18. Class 2: changes to an owned record.
 # Pass beyond the common conditions (inventory §10): one runner claims the
 # proposal both sites hold; one setup key and one identity are minted for it.
+# A claim of that proposal asked at B, the site that does not own it, is
+# refused there (409 not_owner).
 #
 # Driven by: the real console and the real onboard-runner (../admin-stores.sh).
 # Before the cut, A's console admits one person (intake, sponsor approval,
@@ -23,7 +25,11 @@ EXPECT=""
 
 seed() { con_admit a "$SHARED" "$SHARED@example.org" > "$SCRATCH/shared.id"; }
 write_a() { con_admit a "$OWN_A" "$OWN_A@example.org" > /dev/null; runner_cycle a; }
-write_b() { con_admit b "$OWN_B" "$OWN_B@example.org" > /dev/null; runner_cycle b; }
+write_b() {
+  con_status b POST "/api/onboard/proposals/$(cat "$SCRATCH/shared.id")/claim" '{}' > "$SCRATCH/b.claim"
+  con_admit b "$OWN_B" "$OWN_B@example.org" > /dev/null
+  runner_cycle b
+}
 
 check() {
   local s h id claimers=0
@@ -33,6 +39,7 @@ check() {
     if grep 'msg=claimed' "$SCRATCH/runner-$s.log" | grep -q "id=$id"; then claimers=$((claimers + 1)); fi
   done
   expect_eq "runners that claimed $SHARED" "$claimers" 1
+  expect_eq "b: a claim of $SHARED asked off the owner site" "$(cat "$SCRATCH/b.claim")" "409 not_owner"
   for h in "$SHARED" "$OWN_A" "$OWN_B"; do
     for s in a b; do
       expect_eq "$s: setup keys named $h" "$(nb "$s" "SELECT count(*) FROM setup_keys WHERE name = '$h';")" 1
