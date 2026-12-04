@@ -2585,8 +2585,9 @@ fn targets_check(repo: &Path) -> Check {
 /// The refused `targets` row for an error of targets::load. It names the
 /// error's own code when the error carries one, and invents none when it does not.
 fn targets_refused(e: &anyhow::Error) -> Check {
+    let tag = format!("goatbuilder/v{}", env!("CARGO_PKG_VERSION"));
     let build = format!(
-        "when this checkout is newer than goatbuilder {}, build goatbuilder from it: cd crates && cargo build --release --locked -p goatbuilder",
+        "when this checkout is newer than goatbuilder {}, check out this release's own tag, whose files are in its format: git fetch origin tag {tag} && git checkout {tag}; or build goatbuilder from the checkout: cd crates && cargo build --release --locked -p goatbuilder",
         env!("CARGO_PKG_VERSION")
     );
     match e.downcast_ref::<goat_errors::Coded>() {
@@ -3615,6 +3616,11 @@ mod targets_tests {
         let c = targets_check(&t);
         assert!(!c.ok, "{c:?}");
         assert!(c.detail.contains("GB-374") && c.detail.contains(&format!("{standup:#}")), "{}", c.detail);
-        assert!(c.fix.as_deref().unwrap_or("").contains("cargo build --release --locked -p goatbuilder"), "{c:?}");
+        let fix = c.fix.as_deref().unwrap_or("");
+        assert!(fix.contains("cargo build --release --locked -p goatbuilder"), "{c:?}");
+        // A release binary's other way out: the checkout of its own release tag,
+        // whose files are in its own format.
+        let tag = format!("goatbuilder/v{}", env!("CARGO_PKG_VERSION"));
+        assert!(fix.contains(&format!("git fetch origin tag {tag} && git checkout {tag}")), "{fix}");
     }
 }
