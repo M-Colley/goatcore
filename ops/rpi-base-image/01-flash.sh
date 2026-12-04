@@ -48,7 +48,6 @@ GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-WHITE='\033[1;37m'
 BOLD='\033[1m'
 NC='\033[0m'
 
@@ -60,9 +59,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

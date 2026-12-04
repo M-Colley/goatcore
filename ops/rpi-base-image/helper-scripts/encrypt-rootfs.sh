@@ -52,7 +52,7 @@ fi
 
 echo ""
 echo "================================================"
-echo "  ODT | Root Filesystem Encryption"
+echo "  Root Filesystem Encryption"
 echo "================================================"
 echo ""
 if [ "$USE_PASSPHRASE" = "1" ]; then
