@@ -57,7 +57,7 @@ PINS="$REPO/ops/pins/fleet-pins.yaml"
 die() { echo "deploy-component: $*" >&2; exit 1; }
 note() { printf '    %s\n' "$*"; }
 COMP=""; GOATNET=""; ONLY_GROUP=""; DRY=0; VERIFY_ONLY=0; OFFLINE=0; PREFLIGHT_ONLY=0
-SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; NODE=""
+SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; PLAY_MODE=""; NODE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --goatnet) GOATNET="$2"; shift 2 ;;
@@ -68,6 +68,7 @@ while [ $# -gt 0 ]; do
     --preflight) PREFLIGHT_ONLY=1; shift ;;
     --offline) OFFLINE=1; shift ;;
     --release-rollback|--release-list|--release-status) RELEASE_MODE="${1#--release-}"; shift ;;
+    --play-rollback|--play-list|--play-status) PLAY_MODE="${1#--play-}"; shift ;;
     --skip-rung) SKIP_RUNG=1; shift ;;
     --reason)  SKIP_REASON="$2"; shift 2 ;;
     --ack)     SKIP_ACK="$2"; shift 2 ;;
@@ -155,7 +156,7 @@ fi
 # avenue of `goatbuilder preflight`'s prep phase (ADR 1201; the CLI is the richer,
 # supported path that also measures readiness and validates the rollback fact).
 # Informational here: it never fails the deploy. `--preflight` prints it and stops.
-if [ -z "$RELEASE_MODE" ]; then
+if [ -z "$RELEASE_MODE" ] && [ -z "$PLAY_MODE" ]; then
   echo "prep — rollout preflight ($COMP):"
   "$PY" "$HERE/rollout-preflight.py" "$COMP" --repo "$REPO" 2>&1 | sed 's/^/    /' || true
 fi
@@ -232,6 +233,12 @@ RELEASE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(
 if [ -n "$RELEASE_MODE" ] && [ "$RELEASE" = 0 ]; then die "$COMP is not a release component; use rollback.sh"; fi
 # A rollback or a read of a release component deploys nothing: no ladder, no secrets.
 if [ -n "$RELEASE_MODE" ]; then VERIFY_ONLY=1; fi
+# A play-rolled component (fleet-pins rollback_via: play): its rollback runs its own play.
+if [ -n "$PLAY_MODE" ]; then
+  [ "$("$PY" -c 'import sys, yaml; c = ((yaml.safe_load(open(sys.argv[1])) or {}).get("components") or {}).get(sys.argv[2]) or {}; print(c.get("rollback_via") or "")' "$REPO/ops/pins/fleet-pins.yaml" "$COMP")" = play ] \
+    || die "$COMP does not declare rollback_via: play in ops/pins/fleet-pins.yaml; use rollback.sh"
+  VERIFY_ONLY=1
+fi
 # A component whose playbook is named after neither its ledger nor itself
 # declares it: zenoh-router is deployed by zenoh-deploy.yml, while its ledger is
 # <site>-zenoh and its key is zenoh-router, so neither convention finds it.
@@ -363,7 +370,7 @@ fi
 # run runs it too: it reads the checkout and the trunk, never a host.
 # A release rollback (VERIFY_ONLY=1, RELEASE_MODE=rollback) runs it too, before
 # its door and play; it is never a dry run here.
-if [ "$VERIFY_ONLY" = 0 ] || { [ "$RELEASE_MODE" = rollback ] && [ "$DRY" = 0 ]; }; then
+if [ "$VERIFY_ONLY" = 0 ] || { { [ "$RELEASE_MODE" = rollback ] || [ "$PLAY_MODE" = rollback ]; } && [ "$DRY" = 0 ]; }; then
   if [ "$OFFLINE" = 1 ]; then export GOAT_DEPLOY_OFFLINE=1; fi
   if [ "$DRY" = 1 ]; then
     if ! "$HERE/fresh-source.sh" --repo "$REPO" >/dev/null; then
@@ -582,6 +589,131 @@ fi
 
 # --- run + verify per group ------------------------------------------------------
 LOGDIR="${GOAT_DEPLOY_LOG_DIR:-${TMPDIR:-/tmp}}"; TS="$(date -u +%Y%m%dT%H%M%SZ)"; RC=0; VERIFIED=0
+# --- a component whose rollback is its deploy play (fleet-pins rollback_via: play)
+# rollback.sh hands it here: each host's previous image (its newest ledger row's
+# prior_ref) is deployed through the component's own play, with
+# rollback_row_action=rollback, so it moves in the play's order and is verified
+# as a deploy is. goatbuilder rollback says the same words (src/play_rollback.rs).
+PLAY_NAME="$(basename "$PLAY")"
+play_short_py='
+def short(r):
+    r = str(r or "")
+    n = r.split("@")[0].rsplit("/", 1)[-1]
+    d = r.split("@", 1)[1] if "@" in r else ""
+    return n + "@" + d[:19] if d.startswith("sha256:") and len(d) > 19 else n
+def rows(text):
+    out = []
+    for l in text.splitlines():
+        if not l.strip(): continue
+        host = l.split()[0]
+        try: r = json.loads(l[l.index("{"):l.rindex("}") + 1])
+        except ValueError: r = None
+        out.append((host, l, r))
+    return out
+'
+if [ "$PLAY_MODE" = list ] || [ "$PLAY_MODE" = status ]; then
+  note "$COMP on $NAME: each host's newest ledger row (/var/lib/goat/$LEDGER/deploy-history.jsonl); a rollback deploys its prior_ref through $PLAY_NAME"
+  RC=0
+  for G in $MEMBERS; do
+    _rows="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && _rc=0 || _rc=$?
+    pl_rows="$_rows" pl_mode="$PLAY_MODE" pl_comp="$COMP" "$PY" -c "import json, os
+$play_short_py
+for host, l, r in rows(os.environ['pl_rows']):
+    if 'NO_LEDGER' in l or not isinstance(r, dict):
+        print('%s: no %s ledger' % (host, os.environ['pl_comp'])); continue
+    if os.environ['pl_mode'] == 'status':
+        print('%s: runs %s (%s %s)' % (host, short(r.get('ref')), r.get('action') or '', r.get('ts') or ''))
+    else:
+        print('%s: %s %s %s (prior %s)' % (host, r.get('ts') or '', r.get('action') or '', short(r.get('ref')), short(r.get('prior_ref'))))
+" | while IFS= read -r l; do note "$l"; done
+    if [ "$_rc" != 0 ]; then note "$G: ledger read FAILED (exit $_rc)"; RC=1; fi
+  done
+  exit $RC
+fi
+if [ "$PLAY_MODE" = rollback ]; then
+  note "rolling $COMP on $NAME back to each host's previous image, through $PLAY_NAME (its order and its verification)"
+  MOVED=0
+  # The ladder judges what is deployed; this goes back to what ran before.
+  export GOAT_LADDER_CHECKED=1
+  for G in $MEMBERS; do
+    _want="$(grep -E "^${VAR}:" "$REPO/ops/ansible/group_vars/$G/pins.yml" 2>/dev/null | sed -E 's/^[^:]+:[[:space:]]*"?//; s/"?[[:space:]]*$//' || true)"
+    if [ -z "$_want" ]; then
+      note "$G: no $VAR in its pins.yml — $COMP was never deployed here, nothing rolled back, skipping"; continue
+    fi
+    if [ "$DRY" = 1 ]; then
+      _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: "<prior_ref>", "rollback_row_action": "rollback"}))' "$VAR")"
+      note "$G: DRY: would read /var/lib/goat/$LEDGER/deploy-history.jsonl on $G, take the one prior_ref its hosts name, and run"
+      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G -e '$_vars')"
+      continue
+    fi
+    [ "$TRANSPORT_KIND" != door ] || open_door || true
+    BEFORE="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" \
+      || die "GB-554 $G: the ledgers could not be read, so the earlier image is not known; nothing moved"
+    # The one earlier image: every host's newest row a deploy (or a pending one),
+    # all naming the same prior_ref. Anything else is refused by name.
+    TARGET="$(pl_rows="$BEFORE" pl_comp="$COMP" pl_grp="$G" "$PY" -c "import json, os, sys
+$play_short_py
+comp, grp = os.environ['pl_comp'], os.environ['pl_grp']
+rs = [x for x in rows(os.environ['pl_rows'])]
+if not rs: sys.exit('%s: no host answered with a ledger row, so there is no earlier %s image to go back to' % (grp, comp))
+priors = set()
+for host, l, r in rs:
+    r = r if isinstance(r, dict) else {}
+    a, p = r.get('action') or '', r.get('prior_ref') or ''
+    if a == 'rollback': sys.exit('%s: its newest %s row is already a rollback (to %s); a second would go back to the image it left. Deploy the pin to go forward, or deploy the earlier pin you want' % (host, comp, short(r.get('ref'))))
+    if a not in ('deploy', 'pending'): sys.exit('%s: its newest %s ledger row is not a deploy (%s)' % (host, comp, l[:140]))
+    if not p or p == 'null': sys.exit('%s: its newest %s row names no prior_ref, so there is no earlier image recorded' % (host, comp))
+    priors.add(p)
+if len(priors) != 1:
+    sys.exit('%s: the hosts go back to different images (%s); a rollback moves a site to one. Deploy the earlier pin instead' % (grp, ', '.join('%s -> %s' % (h, short((r or {}).get('prior_ref'))) for h, l, r in rs)))
+print(priors.pop())
+" 2>&1)" || die "GB-554 $TARGET; nothing moved"
+    note "$G: back to $("$PY" -c "import json,sys
+$play_short_py
+print(short(sys.argv[1]))" "$TARGET")"
+    _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "rollback_row_action": "rollback"}))' "$VAR" "$TARGET")"
+    LOG="$LOGDIR/goat-rollback-$COMP-$G-$TS.log"
+    # shellcheck disable=SC2086 # INV is words; the names in it hold no space
+    ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
+        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" -e "$_vars" ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
+    RECAP="$(grep -A8 'PLAY RECAP' "$LOG" | grep -E 'ok=' || true)"
+    if [ -n "$RECAP" ]; then printf '%s\n' "$RECAP" | while IFS= read -r l; do note "$G: $l"; done; fi
+    if [ "$PLAY_RC" != 0 ] || [ -z "$RECAP" ]; then
+      note "$G: rollback FAILED: $(grep -E 'fatal:|REFUSE' "$LOG" | head -3 | cut -c1-300 | paste -sd'|' - | sed 's/|/ | /g') — log $LOG"; RC=1
+    fi
+    ROWS="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && LEDGER_RC=0 || LEDGER_RC=$?
+    INVENTORY="$( cd "$REPO/ops/ansible" && GOAT_AWS_MODE="$READONLY_AWS_MODE" ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- ansible-inventory $INV --list 2>/dev/null || echo '{}')"
+    _said="$(pl_rows="$ROWS" pl_before="$BEFORE" pl_want="$TARGET" pl_inv="$INVENTORY" pl_grp="$G" "$PY" -c "import json, os
+$play_short_py
+before, want, seen = set(os.environ['pl_before'].splitlines()), os.environ['pl_want'], set()
+for host, l, r in rows(os.environ['pl_rows']):
+    seen.add(host); r = r if isinstance(r, dict) else {}
+    if r.get('action') == 'rollback' and r.get('ref') == want and l not in before:
+        print('OK %s: rolled back: %s -> %s' % (host, short(r.get('prior_ref')), short(r.get('ref'))))
+    else:
+        print('NO %s: NOT rolled back — ledger tail: %s' % (host, (l.split('>>', 1)[1] if '>>' in l else l).strip()[:140]))
+try: inv = json.loads(os.environ['pl_inv'])
+except ValueError: inv = {}
+todo, done = [os.environ['pl_grp']], set()
+while todo:
+    g = todo.pop()
+    if g in done: continue
+    done.add(g); e = inv.get(g) or {}
+    todo += e.get('children') or []
+    for h in e.get('hosts') or []:
+        if h not in seen: seen.add(h); print('NO %s: NOT rolled back — no ledger row came back from this host' % h)
+")"
+    if [ -n "$_said" ]; then printf '%s\n' "$_said" | while IFS= read -r l; do note "${l#?? }"; done; fi
+    if printf '%s\n' "$_said" | grep -q '^NO '; then RC=1; fi
+    if [ "$LEDGER_RC" != 0 ]; then note "$G: ledger read FAILED (exit $LEDGER_RC)"; RC=1; fi
+    MOVED=$((MOVED + $(printf '%s\n' "$_said" | grep -c '^OK ' || true)))
+  done
+  if [ "$DRY" = 1 ]; then note "$COMP on $GOATNET: DRY: nothing was read or changed"; exit 0; fi
+  if [ "$MOVED" = 0 ] && [ "$RC" = 0 ]; then note "$COMP on $GOATNET: nothing was rolled back — no group had a host"; RC=1; fi
+  if [ "$RC" = 0 ]; then note "$COMP on $GOATNET: every host is on the image before, verified by $PLAY_NAME; the pin still names the one it left"
+  else note "$COMP on $GOATNET: NOT rolled back everywhere (see above)"; fi
+  exit $RC
+fi
 if [ "$RELEASE_MODE" = rollback ]; then
   note "rolling $COMP (artifact_type=release) to the previous file on every host of $NAME"
   MOVED=0

@@ -21,6 +21,11 @@ components:
     # data (an extension upgrade, a schema migration) is not this component's
     # pin and goes through its own path; the stanza below is the floor for it.
     rollback: pin-revert
+    # The revert runs through the deploy play, never a container flip: each
+    # host's previous image goes back in the play's order (a site's standbys and
+    # primary, by which way the limits move) and is verified as a deploy is
+    # (goatbuilder rollback / rollback.sh; src/play_rollback.rs).
+    rollback_via: play
     restore_from:
       pointer: pgBackRest stanza {{ site_id }}-netbird
       retention_days: 28

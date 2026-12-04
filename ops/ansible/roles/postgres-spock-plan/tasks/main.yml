@@ -1,0 +1,162 @@
+---
+# postgres-spock-plan: which wave this host moves in, and whether it may move now.
+#
+# A host's part in its site is read from Postgres itself (pg_is_in_recovery()),
+# never from router_role: after a failover the inventory's B is the primary.
+# A hot standby must hold the standby-sensitive limits at or above its
+# primary's, so when the pinned image raises them (or leaves them) the
+# standbys move first, and when it lowers them the primary moves first. A pin
+# that raises some and lowers others has no safe order and is refused.
+#
+# The site is every inventory host with this host's site_id that runs the
+# container. A host that must move before this one has to be on the pin
+# already or be in this run (it then moves in the earlier wave), so a run
+# narrowed with --limit cannot take the hosts out of order.
+
+- name: postgres-spock-plan | the pin is a digest
+  ansible.builtin.assert:
+    that:
+      - postgres_spock_image is match('^[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      postgres_spock_image must be a digest-pinned reference (registry/repo@sha256:...);
+      got '{{ postgres_spock_image }}'.
+
+- name: postgres-spock-plan | read this host
+  ansible.builtin.shell: "{{ lookup('ansible.builtin.template', 'read-host.sh.j2') }}"
+  args:
+    executable: /bin/bash
+  register: _pgp_self_raw
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-plan | a host without the container has nothing to move
+  when: (_pgp_self_raw.stdout | from_json).absent | default(false)
+  block:
+    - name: postgres-spock-plan | say so
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: no {{ postgres_spock_container }} container; skipped"
+    - name: postgres-spock-plan | end this host
+      ansible.builtin.meta: end_host
+
+- name: postgres-spock-plan | the other hosts of this site
+  ansible.builtin.set_fact:
+    _pgp_peers: >-
+      {{ groups['all']
+         | map('extract', hostvars)
+         | selectattr('site_id', 'defined')
+         | selectattr('site_id', 'equalto', site_id | default(None))
+         | map(attribute='inventory_hostname')
+         | reject('equalto', inventory_hostname)
+         | list }}
+
+- name: postgres-spock-plan | read them (a host that cannot be read stops the run)
+  ansible.builtin.shell: "{{ lookup('ansible.builtin.template', 'read-host.sh.j2', template_vars={'postgres_spock_container': hostvars[item].postgres_spock_container | default(postgres_spock_container)}) }}"
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ _pgp_peers }}"
+  register: _pgp_peer_raw
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-plan | the site, as Postgres reports it (this host)
+  ansible.builtin.set_fact:
+    _pgp_site: "{{ [{'name': inventory_hostname} | combine(_pgp_self_raw.stdout | from_json)] }}"
+
+- name: postgres-spock-plan | the site, as Postgres reports it (the others that run the container)
+  ansible.builtin.set_fact:
+    _pgp_site: "{{ _pgp_site + [{'name': item.item} | combine(item.stdout | from_json)] }}"
+  loop: "{{ _pgp_peer_raw.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ((item.stdout | from_json).absent | default(false))
+
+- name: postgres-spock-plan | pull the pin and read its limits
+  ansible.builtin.shell: |
+    set -euo pipefail
+    docker pull -q {{ postgres_spock_image | quote }} >/dev/null
+    docker run --rm --entrypoint cat {{ postgres_spock_image | quote }} {{ postgres_spock_conf_path | quote }}
+  args:
+    executable: /bin/bash
+  register: _pgp_conf
+  changed_when: false
+  failed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-plan | the pin can be pulled here
+  ansible.builtin.assert:
+    that:
+      - _pgp_conf.rc == 0
+      - _pgp_conf.stdout | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }} cannot pull {{ postgres_spock_image }} or read its
+      {{ postgres_spock_conf_path }}: {{ (_pgp_conf.stderr | default('') | trim) or ('exit ' ~ _pgp_conf.rc) }}.
+      Nothing moved. Check the digest is published for this host's architecture and the
+      registry is reachable from it.
+
+- name: postgres-spock-plan | the pin's limits
+  ansible.builtin.set_fact:
+    _pgs_image_limits: >-
+      {{ _pgs_image_limits | default({}) | combine({item: (_pgp_conf.stdout
+         | regex_search('(?m)^\s*' ~ item ~ '\s*=\s*([0-9]+)', '\1') | first | int)}) }}
+  loop: "{{ postgres_spock_limit_params }}"
+  when: _pgp_conf.stdout is regex('(?m)^\s*' ~ item ~ '\s*=\s*[0-9]+')
+
+- name: postgres-spock-plan | this host's place in its site
+  ansible.builtin.set_fact:
+    _pgs_is_standby: "{{ (_pgp_self_raw.stdout | from_json).recovery == 't' }}"
+    _pgs_site_primaries: "{{ _pgp_site | selectattr('recovery', 'equalto', 'f') | map(attribute='name') | reject('equalto', inventory_hostname) | list }}"
+    _pgs_site_standbys: "{{ _pgp_site | selectattr('recovery', 'equalto', 't') | map(attribute='name') | reject('equalto', inventory_hostname) | list }}"
+    _pgs_direction: >-
+      {%- set ns = namespace(lo=false, hi=false) -%}
+      {%- for h in _pgp_site | selectattr('recovery', 'equalto', 'f') -%}
+      {%- for p in postgres_spock_standby_params if p not in postgres_spock_site_set_params and p in _pgs_image_limits | default({}) and p in h.settings -%}
+      {%- if (_pgs_image_limits[p] | int) < (h.settings[p] | int) -%}{%- set ns.lo = true -%}
+      {%- elif (_pgs_image_limits[p] | int) > (h.settings[p] | int) -%}{%- set ns.hi = true -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ 'mixed' if (ns.lo and ns.hi) else ('lower' if ns.lo else 'raise') }}
+
+- name: postgres-spock-plan | the hosts that must move before this one
+  ansible.builtin.set_fact:
+    _pgp_before: >-
+      {{ (_pgp_site | selectattr('name', 'in', _pgs_site_standbys) | list)
+         if (not (_pgs_is_standby | bool) and _pgs_direction == 'raise')
+         else ((_pgp_site | selectattr('name', 'in', _pgs_site_primaries) | list)
+               if ((_pgs_is_standby | bool) and _pgs_direction == 'lower') else []) }}
+
+- name: postgres-spock-plan | report
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ 'standby' if _pgs_is_standby | bool else 'primary' }},
+      runs {{ (_pgp_self_raw.stdout | from_json).image }}; the pin {{ _pgs_direction }}s the
+      standby limits ({{ _pgs_image_limits | default({}) }}); moves after
+      [{{ _pgp_before | map(attribute='name') | join(', ') }}].
+
+- name: postgres-spock-plan | refuse what has no safe order, or a host whose turn has not come
+  ansible.builtin.assert:
+    that:
+      - _pgs_direction != 'mixed'
+      - >-
+        (_pgp_self_raw.stdout | from_json).image == postgres_spock_image
+        or (_pgp_before | rejectattr('image', 'equalto', postgres_spock_image)
+            | map(attribute='name') | reject('in', ansible_play_hosts_all) | list | length == 0)
+    fail_msg: >-
+      {{ inventory_hostname }} cannot move to {{ postgres_spock_image }} now.
+      {% if _pgs_direction == 'mixed' %}The pin raises some of the standby limits and lowers others
+      ({{ _pgs_image_limits }} against the primary's {{ _pgp_site | selectattr('recovery', 'equalto', 'f') | map(attribute='settings') | list }}),
+      so neither the standby nor the primary can go first: move the limits in two pins, one direction each.
+      {% else %}The pin {{ _pgs_direction }}s the standby limits, so
+      {{ (_pgp_before | rejectattr('image', 'equalto', postgres_spock_image) | map(attribute='name') | join(', ')) }}
+      must be on the pin first ({{ 'standbys before their primary' if _pgs_direction == 'raise' else 'the primary before its standbys' }}).
+      Run the deploy without --limit, or on {{ 'them' }} first.{% endif %}
+
+- name: postgres-spock-plan | this host's wave
+  ansible.builtin.set_fact:
+    _pgs_wave: >-
+      {{ (1 if _pgs_direction != 'lower' else 2) if (_pgs_is_standby | bool)
+         else (2 if _pgs_direction != 'lower' else 1) }}
+
+- name: postgres-spock-plan | join the wave
+  ansible.builtin.group_by:
+    key: "pgs_wave_{{ _pgs_wave | trim }}"

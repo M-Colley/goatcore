@@ -6,10 +6,12 @@
     set -euo pipefail
     q() { docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ postgres_spock_container | quote }} psql -X -q -At -U postgres "$@"; }
     img=$(docker inspect -f '{{ "{{" }}.Config.Image{{ "}}" }}' {{ postgres_spock_container | quote }})
-    lim="$(q -c 'show max_worker_processes')/$(q -c 'show max_replication_slots')/$(q -c 'show max_wal_senders')"
+    lim=$(q -c "select coalesce(json_object_agg(name, json_build_object('setting', setting::bigint, 'sourcefile', coalesce(sourcefile, ''), 'source', source)), '{}') from pg_settings where name in ({% for p in postgres_spock_limit_params %}'{{ p }}'{{ ', ' if not loop.last else '' }}{% endfor %})")
     if [ "$(q -c 'select pg_is_in_recovery()')" = t ]; then
       rcv=$(q -c 'select coalesce((select status from pg_stat_wal_receiver), $$none$$)')
-      printf '{"image":"%s","limits":"%s","standby_receiver":"%s"}\n' "$img" "$lim" "$rcv"
+      paused=$(q -c 'select pg_is_wal_replay_paused()')
+      lag=$(q -c 'select coalesce(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), 0)::bigint')
+      printf '{"image":"%s","settings":%s,"standby_receiver":"%s","replay_paused":"%s","replay_lag_bytes":%d}\n' "$img" "$lim" "$rcv" "$paused" "$lag"
       exit 0
     fi
     lost=$(q -c "select count(*) from pg_replication_slots where wal_status = 'lost'")
@@ -21,7 +23,7 @@
         pending=$((pending + $(q -d "$d" -c "select count(*) from spock.local_sync_status where sync_relname is not null and sync_status <> 'r'")))
       fi
     done
-    printf '{"image":"%s","limits":"%s","lost_slots":%d,"streaming_standbys":%d,"subs_not_replicating":%d,"copies_unfinished":%d}\n' \
+    printf '{"image":"%s","settings":%s,"lost_slots":%d,"streaming_standbys":%d,"subs_not_replicating":%d,"copies_unfinished":%d}\n' \
       "$img" "$lim" "$lost" "$streams" "$down" "$pending"
   args:
     executable: /bin/bash
@@ -29,17 +31,22 @@
   changed_when: false
   become: "{{ postgres_spock_become }}"
   # After the move, replication comes back on its own schedule (a standby
-  # reconnects, Spock workers restart): read again until the checks hold, up to
-  # postgres_spock_verify_timeout. The baseline read (before the move) reads once.
+  # reconnects and catches up, Spock workers restart): read again until what
+  # converges has converged, up to postgres_spock_verify_timeout. The baseline
+  # read (before the move) reads once. What does not converge with time (the
+  # limits) is asserted in verify.yml.
   until: >-
     not (_pgs_wait | default(false) | bool)
     or (_pgs_raw.rc == 0 and (_pgs_raw.stdout | from_json).image == postgres_spock_image
-             and (('standby_receiver' in (_pgs_raw.stdout | from_json) and (_pgs_raw.stdout | from_json).standby_receiver == 'streaming')
-                  or ('standby_receiver' not in (_pgs_raw.stdout | from_json)
-                      and ((_pgs_raw.stdout | from_json).lost_slots | int) <= (_pgs_base.lost_slots | default(0) | int)
-                      and ((_pgs_raw.stdout | from_json).subs_not_replicating | int) <= (_pgs_base.subs_not_replicating | default(0) | int)
-                      and ((_pgs_raw.stdout | from_json).copies_unfinished | int) == 0
-                      and ((_pgs_standbys | default([]) | length) == 0 or ((_pgs_raw.stdout | from_json).streaming_standbys | int) > 0))))
+        and (('standby_receiver' in (_pgs_raw.stdout | from_json)
+              and (_pgs_raw.stdout | from_json).standby_receiver == 'streaming'
+              and (_pgs_raw.stdout | from_json).replay_paused == 'f'
+              and ((_pgs_raw.stdout | from_json).replay_lag_bytes | int) <= (postgres_spock_max_replay_lag_bytes | int))
+             or ('standby_receiver' not in (_pgs_raw.stdout | from_json)
+                 and ((_pgs_raw.stdout | from_json).lost_slots | int) <= (_pgs_base.lost_slots | default(0) | int)
+                 and ((_pgs_raw.stdout | from_json).subs_not_replicating | int) <= (_pgs_base.subs_not_replicating | default(0) | int)
+                 and ((_pgs_raw.stdout | from_json).copies_unfinished | int) == 0
+                 and ((_pgs_site_standbys | default([]) | length) == 0 or ((_pgs_raw.stdout | from_json).streaming_standbys | int) > 0))))
   retries: "{{ ((postgres_spock_verify_timeout | int) / 5) | int if (_pgs_wait | default(false) | bool) else 0 }}"
   delay: 5
   failed_when: _pgs_raw.rc != 0

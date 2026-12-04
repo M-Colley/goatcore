@@ -1,0 +1,45 @@
+---
+# postgres-spock-plan — decide, before any host moves, which hosts of a run move
+# first, and refuse a host whose turn has not come. It writes nothing and moves
+# nothing, so a refusal leaves no ledger row behind.
+#
+# These defaults are the same names and values postgres-spock-image reads.
+
+# The pin. A digest, never a tag.
+postgres_spock_image: ""
+
+# The container the mgmt-host stack runs Postgres in.
+postgres_spock_container: postgres-a
+
+# Where the image keeps the configuration its limits come from.
+postgres_spock_conf_path: /etc/postgresql/postgresql.conf
+
+# The settings a hot standby must hold at or above its primary's
+# (PostgreSQL refuses or pauses replay otherwise). The order a site moves in is
+# decided by whether the pin raises or lowers these.
+postgres_spock_standby_params:
+  - max_connections
+  - max_prepared_transactions
+  - max_locks_per_transaction
+  - max_wal_senders
+  - max_worker_processes
+
+# Read too, so the moved host's values can be held to the image's.
+postgres_spock_limit_params:
+  - max_connections
+  - max_prepared_transactions
+  - max_locks_per_transaction
+  - max_wal_senders
+  - max_worker_processes
+  - max_replication_slots
+
+# Limits a site sets itself, not the image: postgres-streaming-replication puts
+# max_connections in postgresql.auto.conf on both sides of a pair (ALTER SYSTEM
+# on the primary, the standby's written auto.conf). They are left out of the
+# image's checks (no auto.conf override, equal to the image's) and of the order
+# decision; a standby is still held at or above its primary's for them.
+postgres_spock_site_set_params:
+  - max_connections
+
+# Privilege escalation for docker. Tests set false.
+postgres_spock_become: true

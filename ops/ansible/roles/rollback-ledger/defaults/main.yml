@@ -142,5 +142,7 @@ rollback_served_root: ""
 # What the row says once it is promoted: `deploy`, or `rollback` from a role
 # that switches a host back to what it ran before (release-file). A reader then
 # never takes a rollback for a deploy of the ref it left (which the row names
-# as its prior_ref). Handler mode only.
+# as its prior_ref). Read by the end-of-play handler and by tasks_from: promote
+# alike (a rollback run through a component's deploy play passes
+# -e rollback_row_action=rollback).
 rollback_row_action: deploy

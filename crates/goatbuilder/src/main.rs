@@ -46,6 +46,7 @@ mod labels;
 mod ladder;
 mod output;
 mod pins;
+mod play_rollback;
 mod preflight;
 mod progress;
 mod promote;

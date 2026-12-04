@@ -1,6 +1,7 @@
 ---
 # postgres-spock-image — move one site host's postgres-a to the pinned
-# postgres-spock image, and nothing else.
+# postgres-spock image, and nothing else. postgres-spock-plan runs first and
+# decides the order (postgres-spock-deploy.yml).
 #
 # The image is a value in the mgmt-host stack's env file. The mgmt-host play
 # rewrites that file with every image pin and converges the whole stack; this
@@ -16,20 +17,50 @@ postgres_spock_env_file: "{{ postgres_spock_compose_dir }}/.env"
 postgres_spock_service: postgres-a
 postgres_spock_container: postgres-a
 
-# Seconds to wait for the recreated container to report healthy.
+# Where the image keeps the configuration its limits come from (the same value
+# postgres-spock-plan reads): a limit Postgres reads from this file must equal
+# the image's.
+postgres_spock_conf_path: /etc/postgresql/postgresql.conf
+
+# The limits read and held after the move, and those a hot standby must hold at
+# or above its primary's (postgres-spock-plan carries the same two lists).
+postgres_spock_limit_params:
+  - max_connections
+  - max_prepared_transactions
+  - max_locks_per_transaction
+  - max_wal_senders
+  - max_worker_processes
+  - max_replication_slots
+postgres_spock_standby_params:
+  - max_connections
+  - max_prepared_transactions
+  - max_locks_per_transaction
+  - max_wal_senders
+  - max_worker_processes
+
+# Limits a site sets itself, not the image: postgres-streaming-replication puts
+# max_connections in postgresql.auto.conf on both sides of a pair (ALTER SYSTEM
+# on the primary, the standby's written auto.conf). They are left out of the
+# image's checks (no auto.conf override, equal to the image's) and of the order
+# decision; a standby is still held at or above its primary's for them.
+postgres_spock_site_set_params:
+  - max_connections
+
+# Seconds to wait for the recreated container to report healthy, and, when the
+# move fails, for the container brought back on the earlier image.
 postgres_spock_healthy_timeout: 180
+postgres_spock_rescue_timeout: 180
 
-# Seconds to let Spock reconnect before the replication checks are first read.
+# Seconds to let Spock reconnect before the replication checks are first read,
+# and the seconds the checks may take to hold after the move (a standby
+# reconnecting, Spock workers restarting) before the host is failed.
 postgres_spock_settle_seconds: 30
-
-# Seconds the checks may take to hold after the move (a standby reconnecting,
-# Spock workers restarting) before the host is failed.
 postgres_spock_verify_timeout: 180
 
-# A pair's primary is refused while its standby (router_role B at the same
-# site) still runs another image: the standby must never run lower limits
-# than its primary.
-postgres_spock_standby_first: true
+# The most WAL a standby may have received and not yet replayed when it is
+# verified, in bytes. A streaming standby whose replay is paused or stuck is
+# not a standby that will take over.
+postgres_spock_max_replay_lag_bytes: 67108864
 
 # Privilege escalation for the host's docker and the env file. Tests set false.
 postgres_spock_become: true

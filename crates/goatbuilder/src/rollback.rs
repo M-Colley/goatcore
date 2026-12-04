@@ -334,6 +334,9 @@ pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> 
     if let Some(c) = crate::release_deploy::component(repo, component) {
         return crate::release_deploy::rollback(repo, &c, site, crate::release_deploy::Mode::List);
     }
+    if let Some(c) = crate::play_rollback::component(repo, component) {
+        return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::List);
+    }
     let (hosts, _) = load_reached(repo, component, site)?;
     let mut checks = vec![line(format!("deploy history for {component} (newest first):"))];
     for h in &hosts {
@@ -366,6 +369,9 @@ pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> 
 pub fn status(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> {
     if let Some(c) = crate::release_deploy::component(repo, component) {
         return crate::release_deploy::rollback(repo, &c, site, crate::release_deploy::Mode::Status);
+    }
+    if let Some(c) = crate::play_rollback::component(repo, component) {
+        return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::Status);
     }
     let (hosts, _) = load_reached(repo, component, site)?;
     let m = artifact_meta(&hosts, component);
@@ -522,6 +528,13 @@ pub(crate) fn decide(repo: &Path, component: &str, n: u32, site: Option<&str>) -
     if let Some(s) = site {
         crate::converger::refuse_pull_agent(repo, s)?;
     }
+    if crate::play_rollback::component(repo, component).is_some() {
+        return Err(goat_errors::coded(
+            crate::play_rollback::CODE,
+            format!("{component} rolls back through its deploy play (fleet-pins rollback_via: play): a saved rollback plan of one is not built. Run goatbuilder rollback {component} --site <goatnet>"),
+        )
+        .into());
+    }
     if crate::release_deploy::component(repo, component).is_some() {
         return Err(goat_errors::coded(
             crate::release_deploy::NOT_BUILT,
@@ -546,6 +559,11 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
     // switches each host back to the file before.
     if let Some(c) = crate::release_deploy::component(repo, component) {
         return crate::release_deploy::rollback(repo, &c, site, crate::release_deploy::Mode::Roll { n, dry_run });
+    }
+    // A component whose rollback is its deploy play (fleet-pins rollback_via:
+    // play) goes back through that play, in its order, verified as a deploy is.
+    if let Some(c) = crate::play_rollback::component(repo, component) {
+        return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::Roll { n, dry_run });
     }
     if !(1..=7).contains(&n) {
         return Err(anyhow::Error::from(goat_errors::coded("GB-246", format!("N must be 1..7 (got: {n})"))));

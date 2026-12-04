@@ -392,7 +392,7 @@ fn goatnets(repo: &Path, component: &str) -> Vec<String> {
 
 /// The one goatnet a rollback is for: `--site`, or the only one the component
 /// is on. GB-055 when there are more.
-fn one_goatnet(repo: &Path, component: &str, site: Option<&str>) -> Result<String> {
+pub(crate) fn one_goatnet(repo: &Path, component: &str, site: Option<&str>) -> Result<String> {
     if let Some(s) = site {
         return Ok(s.replace('-', "_"));
     }

@@ -87,10 +87,11 @@ RELEASE_NETS="$("${GOATBUILDER_PYTHON:-python3}" - "$PINS_FILE" "$SERVICE" 2>/de
 import sys, yaml
 pins = yaml.safe_load(open(sys.argv[1])) or {}
 c = (pins.get("components") or {}).get(sys.argv[2]) or {}
-if c.get("artifact_type") == "release":
+kind = "release" if c.get("artifact_type") == "release" else ("play" if c.get("rollback_via") == "play" else "")
+if kind:
     dev = c.get("deviations") or {}
     absent = {k for k, v in dev.items() if isinstance(v, dict) and v.get("absent")}
-    print("release")
+    print(kind)
     for g, spec in sorted((pins.get("goatnets") or {}).items()):
         if c.get("opt_in") is True and sys.argv[2] not in ((spec or {}).get("opt_in") or []):
             continue
@@ -98,7 +99,12 @@ if c.get("artifact_type") == "release":
             print(g.replace("_", "-"))
 PY
 )"
-if [ "$(printf '%s\n' "$RELEASE_NETS" | head -1)" = release ]; then
+# A component whose rollback is its deploy play (fleet-pins rollback_via: play)
+# goes back the same way: deploy-component.sh deploys each host's previous image
+# (its newest ledger row's prior_ref) through that play, in the play's order and
+# with its verification, never a container flip.
+KIND="$(printf '%s\n' "$RELEASE_NETS" | head -1)"
+if [ "$KIND" = release ] || [ "$KIND" = play ]; then
   RARGS=()
   case "$MODE" in
     --list) RMODE=list ;;
@@ -106,6 +112,7 @@ if [ "$(printf '%s\n' "$RELEASE_NETS" | head -1)" = release ]; then
     --dry-run) RMODE=rollback; RARGS=(--dry-run) ;;
     *)
       [[ "$MODE" =~ ^[1-7]$ ]] || die "N must be 1..7 (got: $MODE)"
+      [ "$MODE" = 1 ] || [ "$KIND" = release ] || die "GB-554 $SERVICE rolls back through its deploy play to each host's previous image, 1 step, not $MODE. Deploy the earlier pin instead"
       [ "$MODE" = 1 ] || die "GB-379 $SERVICE is a release component (artifact_type: release): a host keeps the one file before the one in use, so it rolls back 1 step, not $MODE. Deploy the earlier pin instead"
       RMODE=rollback ;;
   esac
@@ -118,7 +125,7 @@ if [ "$(printf '%s\n' "$RELEASE_NETS" | head -1)" = release ]; then
     SITE="$NETS"
   fi
   if [ "${GOAT_DEPLOY_OFFLINE:-0}" = 1 ]; then RARGS+=(--offline); fi
-  exec "$(dirname "$0")/deploy-component.sh" "$SERVICE" --goatnet "${SITE//-/_}" "--release-$RMODE" ${RARGS[@]+"${RARGS[@]}"}
+  exec "$(dirname "$0")/deploy-component.sh" "$SERVICE" --goatnet "${SITE//-/_}" "--$KIND-$RMODE" ${RARGS[@]+"${RARGS[@]}"}
 fi
 
 ROLE_DIR="${REPO_ROOT}/ops/ansible/roles/${SERVICE}"

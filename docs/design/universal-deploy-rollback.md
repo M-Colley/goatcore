@@ -82,6 +82,14 @@ Additive over the 0859 jsonl: `image`/`action`/`via` retained for back-compat; `
 
 Status: WIP — gate: the live canary's rollback step passes through the door of a dev goatnet.
 
+**Through the deploy play — `rollback_via: play`.** A component whose fleet-pins row declares `rollback_via: play` is never flipped in place: its rollback is its own deploy play run with each host's previous image, so it moves in that play's order and is verified as a deploy is. `goatbuilder rollback <c> --site <goatnet>` (`src/play_rollback.rs`) and `ops/scripts/rollback.sh <c> 1 --site <goatnet>` (which hands it to `deploy-component.sh --play-rollback`) read each host's newest ledger row, take the one `prior_ref` the hosts of a group name, and run the play with that image and `rollback_row_action=rollback`; the ledger then reads `rollback`. One step only; hosts that would go back to different images, a host whose newest row is already a rollback, or a row with no `prior_ref` is refused before anything moves (GB-554). `--list`, `--status` and `--dry-run` go the same way. It needs no `deploy-history.yml` host map.
+
+| Component | Play | Why not a flip |
+|---|---|---|
+| postgres-spock | `postgres-spock-deploy.yml` | a pair's standby and primary must move in the order the image's limits allow (standbys first when they rise, the primary first when they fall), and each host's replication and limits are checked before the next |
+
+Tests: `play_rollback.rs` unit tests; `tests/deploy-component-group-scope.bats` (the script avenue's dispatch, dry run and GB-554); `ops/ansible/roles/postgres-spock-image/tests/run.sh` case 9 (a lower recorded as a rollback, in the order Postgres reports).
+
 ## CI coverage ratchet — fail-closed
 
 `ops/ci/check-rollback-coverage.sh` (mirrors `check-vendor-surface-ratchet.sh`): enumerate deploying roles (a role whose `tasks/` OR `handlers/` references a container-deploy primitive — `docker compose … up`, `--force-recreate`/`force_recreate`, the `docker_compose`/`docker_container` modules; README/`files/` prose is excluded, bare `restart` is not a deploy; unioned with roles that already carry a `deploy-history.yml`); for each, require `meta/main.yml` to depend on `rollback-ledger`. A deploying role without the dependency fails the build. A baseline allowlist carries the not-yet-migrated roles during Phase C and only shrinks — coverage can only grow. The existing `deploy-history-check.yml` (image-pin → in-repo ledger append) stays as-is; the two gates are complementary.

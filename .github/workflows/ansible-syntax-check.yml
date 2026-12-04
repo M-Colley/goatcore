@@ -125,7 +125,7 @@ jobs:
         timeout-minutes: 10
         run: bash ops/ansible/roles/pgbackrest/tests/wal-retention-governor/run.sh
 
-      - name: postgres-spock deploy moves a real pair, standby first, and stops on a bad pin (PostgreSQL 16 + Spock)
+      - name: postgres-spock deploy orders a real pair by its limits, verifies replay and limits, and rescues a failed start (PostgreSQL 16 + Spock)
         timeout-minutes: 15
         run: bash ops/ansible/roles/postgres-spock-image/tests/run.sh
 

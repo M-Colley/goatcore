@@ -62,11 +62,17 @@ components:
     artifact_type: release
     fleet: example/release-tool@v1.0.0@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
     deploy_playbook: widget-deploy.yml
+  play_rolled:
+    var: play_rolled_image
+    rollback_via: play
+    fleet: example/play-rolled@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
+    deploy_playbook: widget-deploy.yml
 YAML
   printf '%s\n' \
     'widget_image: "example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
     'release_tool_file: "example/release-tool@v1.0.0@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"' \
     'member_override_image: "example/member-override@sha256:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"' \
+    'play_rolled_image: "example/play-rolled@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
     > "$FIXTURE/ops/ansible/group_vars/valid_hosts/pins.yml"
   printf '%s\n' 'widget_image: "example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
     > "$FIXTURE/ops/ansible/group_vars/outside_hosts/pins.yml"
@@ -140,6 +146,44 @@ assert_no_operational_calls() {
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"widget is not a release component"* ]]
+  assert_no_operational_calls
+}
+
+@test "deploy-component's play modes are for a component whose rollback is its deploy play" {
+  run_deploy widget --goatnet test_site --play-rollback
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"widget does not declare rollback_via: play"* ]]
+  assert_no_operational_calls
+}
+
+@test "deploy-component --play-rollback --dry-run names the play, the ledger and the rollback vars, and reads nothing" {
+  run_deploy play_rolled --goatnet test_site --group valid_hosts --play-rollback --dry-run
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolling play_rolled on test-site back to each host's previous image, through widget-deploy.yml"* ]]
+  [[ "$output" == *"valid_hosts: DRY: would read /var/lib/goat/play_rolled/deploy-history.jsonl on valid_hosts, take the one prior_ref its hosts name"* ]]
+  [[ "$output" == *'{"play_rolled_image": "<prior_ref>", "rollback_row_action": "rollback"}'* ]]
+  [[ "$output" == *"play_rolled on test_site: DRY: nothing was read or changed"* ]]
+}
+
+@test "rollback.sh hands a play-rolled component to deploy-component.sh's play rollback" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled --dry-run --site test-site
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolling play_rolled on test-site back to each host's previous image, through widget-deploy.yml"* ]]
+  [[ "$output" == *"DRY: nothing was read or changed"* ]]
+}
+
+@test "rollback.sh refuses more than one step of a play-rolled component (GB-554)" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled 2 --site test-site
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"GB-554 play_rolled rolls back through its deploy play to each host's previous image, 1 step, not 2"* ]]
   assert_no_operational_calls
 }
 
