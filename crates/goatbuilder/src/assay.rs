@@ -376,7 +376,9 @@ pub fn grade(site: &str, rows: &[Row], with_rows: bool) -> Report {
     let mut checks = Vec::new();
     if with_rows {
         for r in rows {
-            let ok = matches!(r.status.as_str(), "PASS" | "N/A" | "SKIPPED");
+            // WARN: a failing `severity: warn` row, which run-acceptance.py records and
+            // does not count against the gate.
+            let ok = matches!(r.status.as_str(), "PASS" | "N/A" | "SKIPPED" | "WARN");
             checks.push(Check {
                 name: format!("{}:{}", r.layer, r.id),
                 ok,
@@ -427,6 +429,19 @@ mod tests {
         let b = r.checks.iter().find(|c| c.name == "fabric:b").unwrap();
         assert!(!b.ok);
         assert_eq!(b.fix.as_deref(), Some("goatbuilder assay zagros --only b"));
+    }
+
+    #[test]
+    fn a_warn_row_is_shown_and_keeps_exit_0() {
+        // run-acceptance.py records a failing `severity: warn` row as WARN: it does not
+        // fail the gate, so it does not fail the assay either.
+        let rows = parse(&[row("a", "PASS", "host"), row("w", "WARN", "identity")].join("\n"));
+        let r = grade("zagros", &rows, true);
+        assert_eq!(r.exit, 0);
+        assert!(r.ok);
+        let w = r.checks.iter().find(|c| c.name == "identity:w").unwrap();
+        assert!(w.ok);
+        assert!(w.detail.starts_with("WARN "));
     }
 
     #[test]

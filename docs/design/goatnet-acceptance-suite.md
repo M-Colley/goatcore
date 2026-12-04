@@ -205,6 +205,8 @@ probe type only when no existing one fits.
 capability flags + fleet-pins components + cloud-parity rows — decide which rows apply to
 which goatnet. A row whose `applies_when` is false renders N/A, not green.
 
+**Severity** (built): a row's `severity` is `gate` (the default) or `warn`. A failing `warn` row is recorded as WARN, listed with its evidence, and counted in its own column and on the GATE line; it does not fail the gate (`ops/validation/run-acceptance.py`, `warn_rows`) or `goatbuilder assay` (`crates/goatbuilder/src/assay.rs`). A failing `gate` row is FAIL and fails both. `tests/test_acceptance_severity_warn.py` holds this.
+
 ## Triggering — the deploy ledger is the event source
 
 ADR 1060 already gives every deploy a universal, CI-ratcheted ledger write (repo ledger +

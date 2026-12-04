@@ -371,7 +371,7 @@ def run(argv=None):
         results.append((f"coverage:{svc}", probes.Verdict(probes.UNKNOWN, coverage_detail(svc, blocking), "coverage"),
                         {"id": f"coverage:{svc}", "aspect": "coverage", "requires": sorted(present[svc])}))
 
-    return report(args, results)
+    return report(args, warn_rows(results))
 
 
 def present_services(path):
@@ -458,7 +458,7 @@ def layer_of(t):
 
 
 def print_by_layer(results):
-    order = ["PASS", "FAIL", "UNKNOWN", "SKIPPED", "N/A"]
+    order = ["PASS", "FAIL", "WARN", "UNKNOWN", "SKIPPED", "N/A"]
     table = {}
     for _, v, t in results:
         row = table.setdefault(layer_of(t), dict.fromkeys(order, 0))
@@ -575,6 +575,15 @@ def _flatten(obj):
         yield obj
 
 
+def warn_rows(results):
+    """A row with `severity: warn` that fails is recorded as WARN, which does not fail
+    the gate; any other failing row stays FAIL (goatnet-acceptance-suite.md, "severity:
+    gate | warn")."""
+    return [(vid, probes.Verdict(probes.WARN, v.evidence, v.probe), t)
+            if v.status == probes.FAIL and t.get("severity") == "warn" else (vid, v, t)
+            for vid, v, t in results]
+
+
 def report(args, results):
     counts = {}
     for _, v, _ in results:
@@ -582,9 +591,9 @@ def report(args, results):
     print(f"acceptance: env={args.env}  " + "  ".join(f"{k}={counts[k]}" for k in sorted(counts)))
     for vid, v, t in results:
         mark = {"PASS": "PASS ", "FAIL": "FAIL ", "UNKNOWN": "UNK  ",
-                "SKIPPED": "SKIP ", "N/A": "N/A  "}.get(v.status, v.status)
+                "SKIPPED": "SKIP ", "N/A": "N/A  ", "WARN": "WARN "}.get(v.status, v.status)
         line = f"  {mark} {vid:38s} {v.evidence[:90]}"
-        if v.status == "FAIL" and t.get("caught_would_have"):
+        if v.status in ("FAIL", "WARN") and t.get("caught_would_have"):
             line += f"\n         ↳ would have caught: {t['caught_would_have']}"
         print(line)
     if args.json_out:
@@ -629,6 +638,7 @@ def report(args, results):
               + (f" ({counts['SKIPPED']} SKIPPED)" if counts.get("SKIPPED") else ""))
         return 2
     print(f"\nGATE: {'PASS — no failures' if fails == 0 else f'FAIL — {fails} failing row(s)'}"
+          + (f"; {counts['WARN']} WARN (severity: warn rows that failed; they do not fail the gate)" if counts.get("WARN") else "")
           + (f"; {counts['UNKNOWN']} UNKNOWN to resolve on a live mesh run" if counts.get("UNKNOWN") else ""))
     return 1 if fails else 0
 

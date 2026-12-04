@@ -27,6 +27,7 @@ FAIL = "FAIL"
 UNKNOWN = "UNKNOWN"          # could not determine — never treat as green
 SKIPPED = "SKIPPED"          # dependency unmet
 NA = "N/A"                   # not applicable to this env
+WARN = "WARN"                # a `severity: warn` row that failed: recorded, not a gate failure
 
 
 @dataclass
