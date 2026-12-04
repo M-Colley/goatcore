@@ -229,6 +229,9 @@ services:
       kratos:
         condition: service_healthy
     environment:
+      # The image starts with `npm run serve`: no update check against the npm
+      # registry at each start (tests/test_npm_update_notifier_off.py).
+      NPM_CONFIG_UPDATE_NOTIFIER: "false"
       KRATOS_PUBLIC_URL: "http://kratos:4433"
       KRATOS_BROWSER_URL: "${SITE_FQDN_FOR_AUTH:?set SITE_FQDN_FOR_AUTH (https://auth.<site>.<zone>)}"
       KRATOS_ADMIN_URL: "http://kratos:4434"
