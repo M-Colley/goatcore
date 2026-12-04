@@ -295,15 +295,8 @@ class Record(unittest.TestCase):
             "      - name: Install PyYAML\n        run: python3 -I -m pip install pyyaml==6.0.2\n"
             "      - name: Coverage registry (no containers)\n"
             "        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true\n"
-            "      - name: Published image, when its inputs are unchanged\n        id: img\n"
-            "        run: ops/postgres/spock/ci-image.sh load postgres-spock:harness\n"
-            "      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069\n"
-            "        if: steps.img.outputs.pulled != 'true'\n"
-            "      - name: Build postgres-spock (native arch only)\n"
-            "        if: steps.img.outputs.pulled != 'true'\n"
-            "        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc\n"
-            "        with:\n          context: ops/postgres/spock\n          load: true\n"
-            "          tags: postgres-spock:harness\n"))
+            "      - name: The postgres-spock image\n"
+            "        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness\n"))
         wf = self.root / g3.WORKFLOW
         wf.write_text(wf.read_text() + "      - run: echo after\n")
         self.assertEqual(g3.compute()["1"], [])
@@ -315,15 +308,8 @@ class Record(unittest.TestCase):
         "      - name: Install PyYAML\n        run: python3 -I -m pip install pyyaml==6.0.2\n"
         "      - name: Coverage registry (no containers)\n"
         "        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true\n"
-        "      - name: Published image, when its inputs are unchanged\n        id: img\n"
-        "        run: ops/postgres/spock/ci-image.sh load postgres-spock:harness\n"
-        "      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069\n"
-        "        if: steps.img.outputs.pulled != 'true'\n"
-        "      - name: Build postgres-spock (native arch only)\n"
-        "        if: steps.img.outputs.pulled != 'true'\n"
-        "        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc\n"
-        "        with:\n          context: ops/postgres/spock\n          load: true\n"
-        "          tags: postgres-spock:harness\n")
+        "      - name: The postgres-spock image\n"
+        "        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness\n")
     REAL_ENV = "          IMAGE: postgres-spock:harness\n          HARNESS_MODE: delay\n          HARNESS_DELAY_SECONDS: '15'\n"
 
     def real_shape(self, pre=None, env=None):
@@ -341,20 +327,17 @@ class Record(unittest.TestCase):
         self.assertEqual(g3.compute()["1"], [])
         pre = self.REAL_PRE
         cases = {
-            "another build context": pre.replace("context: ops/postgres/spock", "context: elsewhere"),
-            "a build cache read": pre.replace("tags: postgres-spock:harness\n",
-                                              "tags: postgres-spock:harness\n          cache-from: type=gha,scope=postgres-spock\n"),
-            "a build cache write": pre.replace("tags: postgres-spock:harness\n",
-                                               "tags: postgres-spock:harness\n          cache-to: type=gha,scope=postgres-spock\n"),
-            "another tag": pre.replace("tags: postgres-spock:harness", "tags: other:harness"),
-            "load off": pre.replace("load: true", "load: false"),
-            "an input it does not have": pre.replace("load: true\n", "load: true\n          platforms: linux/arm64\n"),
+            "another tag": pre.replace("ensure postgres-spock:harness", "ensure other:harness"),
+            "the image step with a condition": pre.replace(
+                "        run: ops/postgres/spock/ci-image.sh ensure", "        if: always()\n        run: ops/postgres/spock/ci-image.sh ensure"),
+            "the image step with env": pre.replace(
+                "        run: ops/postgres/spock/ci-image.sh ensure", "        env:\n          DOCKER_BUILDKIT: '0'\n        run: ops/postgres/spock/ci-image.sh ensure"),
             "another python": pre.replace("python-version: '3.12'", "python-version: '3.11'"),
-            "the build without its condition": pre.replace(
-                "        if: steps.img.outputs.pulled != 'true'\n        uses: docker/build", "        uses: docker/build"),
-            "the build with another condition": pre.replace(
-                "        if: steps.img.outputs.pulled != 'true'\n        uses: docker/build",
-                "        if: always()\n        uses: docker/build"),
+            "a build the workflow pins, which may fail and go on": pre + (
+                "      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc\n"
+                "        continue-on-error: true\n"
+                "        with:\n          context: ops/postgres/spock\n          load: true\n"
+                "          tags: postgres-spock:harness\n"),
             "another commit of an action": pre.replace("3d3c42e5aac5ba805825da76410c181273ba90b1", "0" * 40),
             "a command with a condition": pre.replace(
                 "        run: python3 -I -m pip", "        if: always()\n        run: python3 -I -m pip"),

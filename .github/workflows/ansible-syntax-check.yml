@@ -248,24 +248,13 @@ jobs:
       - name: Each fixed command shows search_path pg_catalog,pg_temp in a login-owned database
         run: python3 ops/ansible/tests/psql-search-path/test_psql_search_path.py
 
-      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
-      # built here only when they changed or the pull failed.
-      - name: postgres-spock image for the spock-mesh-peering tasks
-        id: img
-        run: ops/postgres/spock/ci-image.sh load postgres-spock:psql-search-path
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.img.outputs.pulled != 'true'
-
-      - name: Build the postgres-spock image (native arch only)
-        if: steps.img.outputs.pulled != 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ops/postgres/spock
-          load: true
-          tags: postgres-spock:psql-search-path
-          cache-from: type=gha,scope=postgres-spock
-          cache-to: type=gha,mode=max,scope=postgres-spock,ignore-error=true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:psql-search-path
 
       - name: In a login-owned database, the names those commands use resolve only from pg_catalog
         env:

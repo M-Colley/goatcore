@@ -16,6 +16,13 @@
 #       tag> and prints pulled=true. Inputs changed, or the pull fails after
 #       three tries: prints pulled=false and the job builds the image itself.
 #       A revision label that is not the recorded commit fails (exit 1).
+#   ops/postgres/spock/ci-image.sh ensure <local tag>
+#       The one step a job runs for the image: load's published image while
+#       the inputs are unchanged; else a build from the sources (docker build,
+#       native arch, no build cache); else, when that build did not finish and
+#       only conf/ or init/ changed, overlay's image. Prints source=published,
+#       built or overlay (and overlay's overlay_id). A Dockerfile or build/
+#       change whose build did not finish fails (exit 1) naming it.
 #   ops/postgres/spock/ci-image.sh overlay <local tag>
 #       For a job whose own build failed (an outside package source down) when
 #       only conf/ or init/ changed: the Dockerfile copies those files in and
@@ -156,6 +163,22 @@ case "${1:-}" in
     docker tag "$image" "$tag"
     echo "ci-image: $tag is $image, built from $revision" >&2
     out pulled=true
+    ;;
+  ensure)
+    tag="${2:?usage: ci-image.sh ensure <local tag>}"
+    loaded="$(GITHUB_OUTPUT='' "$0" load "$tag")"
+    if [ "$loaded" = pulled=true ]; then
+      out source=published
+      exit 0
+    fi
+    if docker build -t "$tag" "$HERE" >&2; then
+      out source=built
+      exit 0
+    fi
+    echo "ci-image: the build from sources did not finish" >&2
+    overlaid="$(GITHUB_OUTPUT='' "$0" overlay "$tag")"
+    out source=overlay
+    out "$(printf '%s\n' "$overlaid" | grep '^overlay_id=')"
     ;;
   overlay)
     tag="${2:?usage: ci-image.sh overlay <local tag>}"
