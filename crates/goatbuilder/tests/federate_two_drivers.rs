@@ -222,8 +222,9 @@ fn side_edge_is_offered_and_refused_after_phase_1() {
         String::from_utf8_lossy(&help.stdout)
     );
     two_drivers(&w);
-    // Phases 1, 2, 3, 11, 13 and 14's edge runs are built; phase 12's is not.
-    let (out, _) = w.run(&["hello-ally", "--side", "edge", "--from", "12", "--to", "12"]);
+    // Every phase that needs the edge has its edge run; phase 5 needs only
+    // this machine, so the edge driver has no run of it.
+    let (out, _) = w.run(&["hello-ally", "--side", "edge", "--from", "5", "--to", "5"]);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(says(&out).contains("not built"), "{}", says(&out));
     assert!(says(&out).contains("GB-267"), "{}", says(&out));
@@ -290,55 +291,23 @@ fn phase_2_stops_with_the_contracts_hand_off_object() {
     );
 }
 
-/// At phase 12 the hand-off is not built (it carries files), so a two-driver
-/// run there is refused before acting, and no object is printed. Phases 11,
-/// 13 and 14's hand-offs are built (below).
+/// A run from 12 with no --to stops at 12 with its hand-off object: nothing
+/// of 12, 13 or 14 runs on the controller beyond phase 12's read-only checks
+/// against our core.
 #[test]
-fn a_two_driver_run_at_12_is_refused_with_no_object() {
-    let (from, acted) = ("12", "play peering-zenoh-edge.yml");
-    {
-        let w = world();
-        two_drivers(&w);
-        let (out, v) = w.run(&["hello-ally", "--from", from, "--to", from]);
-        let all = says(&out);
-        assert!(!out.status.success(), "--from {from}: {all}");
-        assert!(
-            v["handoff"].is_null(),
-            "--from {from} printed an object: {all}"
-        );
-        assert!(
-            all.contains("GB-267") && all.contains("not built"),
-            "--from {from}: {all}"
-        );
-        assert!(
-            all.contains(&format!("nothing of phase {from} ran")),
-            "--from {from}: {all}"
-        );
-        assert!(!all.contains("Nothing ran"), "--from {from}: {all}");
-        assert!(!w.log().contains(acted), "--from {from} acted: {}", w.log());
-        // Refused before the run began: no journal was written.
-        assert!(
-            !w.work.join("state.json").exists(),
-            "--from {from}: a journal was written"
-        );
-    }
-}
-
-/// A run from 12 with no --to meets 12, which needs the edge and whose
-/// hand-off is not built: it is refused before anything acts, and says so.
-#[test]
-fn a_two_driver_run_from_12_to_the_end_runs_nothing() {
+fn a_two_driver_run_from_12_to_the_end_stops_at_12() {
     let w = world();
+    rendered_for_the_edge(&w);
+    minted_for_the_edge(&w);
+    plays_writing_phase_12(&w, "{}");
     two_drivers(&w);
-    let (out, v) = w.run(&["hello-ally", "--from", "12"]);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12"]);
     let all = says(&out);
-    assert!(!out.status.success(), "{all}");
-    assert!(v["handoff"].is_null(), "{all}");
-    assert!(all.contains("GB-267"), "{all}");
-    assert!(all.contains("nothing of phase 12 ran"), "{all}");
-    assert!(!all.contains("Nothing ran"), "{all}");
-    assert_eq!(w.log(), "", "the run acted");
-    assert!(!w.work.join("state.json").exists(), "a journal was written");
+    assert!(out.status.success(), "{all}");
+    assert_eq!(v["handoff"]["phase"], 12, "{all}");
+    let log = w.log();
+    assert!(log.lines().filter(|l| l.starts_with("play ")).all(|l| is_core_checks_play(l, &w, "handoff/12/core-checks.json")), "the run acted beyond phase 12's core checks: {log}");
+    assert!(w.state()["phases"]["13"].is_null(), "phase 13 was journaled: {}", w.state());
 }
 
 /// Phases 1 to 9 with one driver (confirmation 1 by flag), then the peering
@@ -963,7 +932,7 @@ fn the_edge_driver_refuses_a_checkout_or_carried_file_not_the_controllers() {
     assert!(edge_work.join("handoff/1/edge.json").exists());
 }
 
-/// The edge driver's run is built for phases 1 to 3, 11, 13 and 14, one
+/// The edge driver's run is built for phases 1 to 3 and 11 to 14, one
 /// phase at a time, and only on a peering declared with two drivers.
 #[test]
 fn the_edge_driver_runs_phase_1_alone_and_only_for_two_drivers() {
@@ -976,9 +945,9 @@ fn the_edge_driver_runs_phase_1_alone_and_only_for_two_drivers() {
         "--side",
         "edge",
         "--from",
-        "12",
+        "5",
         "--to",
-        "12",
+        "5",
         "--expect-commit",
         &commit,
         "--work",
@@ -4330,5 +4299,603 @@ fn an_earlier_stops_edge_result_is_not_imported_for_a_new_stop() {
         assert!(all.contains("GB-277"), "{n}: {all}");
         assert!(!w.work.join(format!("handoff/{n}/edge.json")).exists(), "{n}: placed");
         assert_eq!(w.state(), journal, "{n}: the journal changed");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 12: the edge router. Ported from the held branch's tests ("test(federate):
+// phase 12 hands the edge router to the edge driver, carrying no key"), with
+// the result keyed per edge host, the import reading what each router
+// presents, and the hardening phase 13's hand-off established.
+// ---------------------------------------------------------------------------
+
+/// The refusal of a later stop that carries other certificates than the ones
+/// a running two-driver edge presents.
+const CHANGED_ON_A_RUNNING_EDGE: &str = "GB-549";
+
+/// A certificate PEM whose one block's bytes are `der`.
+/// A private key block around `b64` for a fixture, its header built in
+/// pieces so no tracked file holds the literal header the credential scan
+/// looks for (tests/build.bats).
+fn key_pem(b64: &str) -> String {
+    ["-----BEGIN ", "PRIVATE KEY-----\n", b64, "\n-----END ", "PRIVATE KEY-----\n"].concat()
+}
+
+fn pem_cert(der: &str) -> String {
+    use base64::Engine as _;
+    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64::engine::general_purpose::STANDARD.encode(der))
+}
+
+/// What phase 8 leaves on the controller for a two-driver peering: the two
+/// edge certificates it signed from phase 2's requests, our CA's certificate,
+/// and our core's own leaf with its key, which stay here; and the partner's
+/// CA from phase 5. No edge key is here: the edge made its own.
+fn minted_for_the_edge(w: &World) {
+    let pki = w.work.join("pki");
+    for (f, body) in [
+        ("peering-outward.pem", pem_cert("outward")),
+        ("peering-inward.pem", pem_cert("inward")),
+        ("our-ca.pem", pem_cert("our ca")),
+        ("core.pem", pem_cert("core")),
+        ("core-key.pem", key_pem("Y29yZSBrZXk=")),
+    ] {
+        federate_world::write(&pki.join(f), &body);
+    }
+    federate_world::write(&w.work.join("theirs-ca.pem"), &pem_cert("partner ca"));
+}
+
+/// One edge host's entry in phase 12's result: the router's stack and
+/// whether it runs, its configuration's sha256, the sha256 of the leaf the
+/// partner-facing listener presents in a TLS handshake (DER), and the sha256
+/// of the inward leaf and the partner CA files the configuration names.
+fn phase_12_entry(w: &World, running: bool, presented: &str) -> serde_json::Value {
+    serde_json::json!({
+        "stack": "goat-zenoh-edge-xab",
+        "running": running,
+        "config_sha256": "ab".repeat(32),
+        "presented": sha256_hex(presented.as_bytes()).trim_start_matches("sha256:"),
+        "certificates": {
+            "peering-inward": work_sha(w, "pki/peering-inward.pem"),
+            "partner-ca": work_sha(w, "theirs-ca.pem"),
+        },
+    })
+}
+
+/// Phase 12's edge result as the edge router play writes it on the driver,
+/// one entry for each edge host.
+fn phase_12_result(peering: &str, side: &str, hosts: &[(&str, serde_json::Value)]) -> String {
+    let hosts: serde_json::Map<String, serde_json::Value> = hosts.iter().map(|(h, e)| (h.to_string(), e.clone())).collect();
+    serde_json::json!({"schema": "goatbuilder.phase12-edge/v2", "peering": peering, "side": side, "hosts": hosts}).to_string()
+}
+
+/// The result of a healthy edge-1, presenting the outward leaf phase 8 signed.
+fn good_12(w: &World) -> String {
+    phase_12_result("hello-ally", "edge", &[("edge-1", phase_12_entry(w, true, "outward"))])
+}
+
+/// Stand-in plays that log their arguments; the one given
+/// `peering_edge_router_result=<file>` writes `<root>/phase12.json` there, as
+/// phase 12's edge router play does. While `<root>/fail-core-12` exists, the
+/// republisher fails.
+fn plays_writing_phase_12(w: &World, body: &str) {
+    let r = w.root.path();
+    federate_world::write(&r.join("phase12.json"), body);
+    federate_world::exe(
+        &w.repo.join("ops/scripts/ansible-preflight.sh"),
+        &format!(
+            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last args: $*\" >> '{log}'\n[ \"$last\" = peering-republisher.yml ] && [ -e '{fail}' ] && exit 2\n[ \"$last\" = peering-zenoh-core-checks.yml ] && [ -e '{fail_checks}' ] && exit 2\nfor a; do case $a in peering_edge_router_result=*) f=${{a#peering_edge_router_result=}}; f=${{f#\\'}}; f=${{f%\\'}}; mkdir -p \"$(dirname \"$f\")\"; cp '{body}' \"$f\";; goat_zenoh_edge_core_checks_out=*) f=${{a#goat_zenoh_edge_core_checks_out=}}; f=${{f#\\'}}; f=${{f%\\'}}; mkdir -p \"$(dirname \"$f\")\"; cp '{checks}' \"$f\";; esac; done\nexit 0\n",
+            log = w.log.display(),
+            fail = r.join("fail-core-12").display(),
+            fail_checks = r.join("fail-core-checks").display(),
+            body = r.join("phase12.json").display(),
+            checks = r.join("core-checks.json").display(),
+        ),
+    );
+    core_checks_find(w, &"ef".repeat(32));
+}
+
+/// The grant phase 12's core checks write in their record, as the edge play
+/// receives it.
+const CHECKED_GRANT: &str = "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+/// What phase 12's core checks find on our core from now on: the grant above
+/// and a core configuration with this digest.
+fn core_checks_find(w: &World, core_config: &str) {
+    federate_world::write(
+        &w.root.path().join("core-checks.json"),
+        &serde_json::json!({"schema": "goatbuilder.phase12-core-checks/v1", "grant": CHECKED_GRANT, "core_config": format!("sha256:{core_config}")}).to_string(),
+    );
+}
+
+/// The core checks play's line in the log: run from the controller, on our
+/// core group alone, with the edge group's applied values, writing its record.
+fn is_core_checks_play(line: &str, w: &World, out: &str) -> bool {
+    line.starts_with("play peering-zenoh-core-checks.yml")
+        && line.contains("--limit hello-ally_core")
+        && line.contains("fed_edge_group=hello-ally_edge")
+        && line.contains(&format!("fed_work={}", w.work.display()))
+        && line.contains(&format!("goat_zenoh_edge_core_checks_out={}", w.work.join(out).display()))
+}
+
+/// A two-driver world at phase 12's stop: rendered and minted files, the
+/// stand-in plays writing `body` (the healthy result when None), the checkout
+/// committed. Returns the stop's object.
+fn at_phase_12(w: &World, body: Option<&str>) -> serde_json::Value {
+    rendered_for_the_edge(w);
+    minted_for_the_edge(w);
+    let body = body.map(String::from).unwrap_or_else(|| good_12(w));
+    plays_writing_phase_12(w, &body);
+    two_drivers(w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    assert!(out.status.success(), "{}", says(&out));
+    v["handoff"].clone()
+}
+
+/// The edge driver runs the stop's command and the controller imports its
+/// result. Returns the import's output.
+fn edge_runs_and_imports_12(w: &World, h: &serde_json::Value) -> (std::process::Output, serde_json::Value) {
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(w, h, &edge_work);
+    let (out, v) = run_edge_command(w, h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/12/edge.json");
+    let code = v["handoff"]["confirm_code"].as_str().unwrap().to_string();
+    let a = argv_of(h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    w.run(&rest)
+}
+
+/// Phase 12's object: the edge router's play on the edge, carrying by sha256
+/// what phase 9 rendered for the edge group, the agreement, the two edge
+/// certificates phase 8 signed, our CA's certificate and the partner's CA,
+/// and never a key: the edge made its own two keys in phase 2, and our core's
+/// key stays here. `then` is `--from 12`, the republisher on our core.
+#[test]
+fn phase_12_stops_with_the_edge_router_hand_off_carrying_certificates_never_a_key() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    assert_eq!(h["phase"], 12, "{h}");
+    assert_eq!(h["run_on"], "edge");
+    assert_eq!(h["result"], "handoff/12/edge.json");
+    assert_eq!(h["then"], strings(&["goatbuilder", "federate", "hello-ally", "--from", "12", "--edge-group", "hello-ally_edge"]));
+    assert_eq!(h["import"], strings(&["goatbuilder", "federate", "import", "hello-ally", "12", "{result}", "--sha256", "{code}", "--edge-group", "hello-ally_edge"]));
+    let g = "applied/ops/ansible/group_vars/hello-ally_edge";
+    let carried: Vec<(String, String)> = h["carry"].as_array().unwrap().iter().map(|c| (c["file"].as_str().unwrap().to_string(), c["sha256"].as_str().unwrap().to_string())).collect();
+    let want: Vec<String> = vec![
+        format!("{g}/federation-xab-transport.yml"),
+        format!("{g}/federation-xab.yml"),
+        "agreement.json".into(),
+        "pki/peering-outward.pem".into(),
+        "pki/peering-inward.pem".into(),
+        "pki/our-ca.pem".into(),
+        "theirs-ca.pem".into(),
+        "handoff/12/core-checks.json".into(),
+    ];
+    assert_eq!(carried.iter().map(|c| c.0.clone()).collect::<Vec<_>>(), want, "{h}");
+    assert!(!h.to_string().contains("-key.pem"), "a key is carried: {h}");
+    let command: Vec<String> = argv_of(&h, "command", "", "");
+    for (file, sha) in &carried {
+        assert_eq!(*sha, work_sha(&w, file), "{file}");
+        assert!(command.windows(2).any(|p| p[0] == "--expect" && p[1] == format!("{file}={sha}")), "{command:?}");
+    }
+    assert!(command.windows(2).any(|p| p == ["--from", "12"]) && command.windows(2).any(|p| p == ["--to", "12"]), "{command:?}");
+    assert!(command.iter().any(|a| a == "--stop"), "phase 12's stop carries a value of its own: {command:?}");
+    let log = w.log();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    assert_eq!(plays.len(), 1, "the controller ran the core checks and nothing else: {log}");
+    assert!(is_core_checks_play(plays[0], &w, "handoff/12/core-checks.json"), "{log}");
+    let st = w.state();
+    assert_eq!(st["phases"]["12"]["outcome"], "stopped", "{st}");
+    assert!(st["phases"]["12"]["detail"].as_str().unwrap().starts_with("GB-265"), "{st}");
+    assert_eq!(st["phases"]["12"]["handoff_carried"], carried_digest(&h).as_str(), "{st}");
+}
+
+/// The edge driver runs phase 12's edge router play alone, told the edge
+/// holds its own keys, writing its result; never the republisher. The
+/// controller imports it, and `--from 12` runs the republisher on our core
+/// alone, which passes phase 12.
+#[test]
+fn the_edge_driver_runs_phase_12s_edge_router_and_the_controller_the_republisher() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    w.clear_log();
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    assert!(out.status.success(), "{}", says(&out));
+    let written = edge_work.join("handoff/12/edge.json");
+    let log = w.log();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    assert_eq!(plays.len(), 1, "the edge driver ran one play: {log}");
+    assert!(
+        plays[0].starts_with("play peering-zenoh-edge.yml")
+            && plays[0].contains("goat_zenoh_edge_keys_on_edge=true")
+            && plays[0].contains(&format!("peering_edge_router_result={}", written.display()))
+            && plays[0].contains("peering_edge_router_peering=hello-ally")
+            && plays[0].contains(&format!("fed_work={}", edge_work.display()))
+            && plays[0].contains(&format!("goat_zenoh_edge_core_checked={CHECKED_GRANT}"))
+            && !plays[0].contains("peering-republisher"),
+        "{log}"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&written).unwrap()).unwrap();
+    assert_eq!(doc["commit"], h["commit"], "{doc}");
+    assert_eq!(doc["carried"], carried_digest(&h).as_str(), "{doc}");
+    assert_eq!(doc["stop"], h["stop"], "{doc}");
+    let back = &v["handoff"];
+    assert_eq!(back["run_on"], "controller", "{}", says(&out));
+    assert_eq!(back["phase"], 12);
+    let bytes = std::fs::read(&written).unwrap();
+    let code = confirm_code(&bytes);
+    assert_eq!(back["confirm_code"], code.as_str());
+
+    let a = argv_of(&h, "import", written.to_str().unwrap(), &code);
+    let rest: Vec<&str> = a[2..].iter().map(String::as_str).collect();
+    let (out, v) = w.run(&rest);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    assert_eq!(v["exit"], 0, "{}", says(&out));
+    assert_eq!(std::fs::read(w.work.join("handoff/12/edge.json")).unwrap(), bytes);
+    assert_ne!(w.state()["phases"]["12"]["outcome"], "passed", "phase 12 passed before its core half: {}", w.state());
+
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--from", "12", "--to", "12"]);
+    assert!(out.status.success(), "then: {}", says(&out));
+    let log = w.log();
+    let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
+    assert_eq!(plays.len(), 2, "the controller ran the core checks again, then the republisher: {log}");
+    assert!(is_core_checks_play(plays[0], &w, "handoff/12/core-checks.again.json"), "{log}");
+    assert!(plays[1].starts_with("play peering-republisher.yml") && plays[1].contains("hello-ally_core") && !plays[1].contains("peering-zenoh-edge"), "{log}");
+    assert_eq!(w.state()["phases"]["12"]["outcome"], "passed", "{}", w.state());
+}
+
+/// What phase 12's import refuses, each with GB-277 and nothing placed or
+/// recorded: another peering's result, the core side's, a router that does
+/// not run, a listener that presents another leaf than the outward one phase
+/// 8 signed here, another inward leaf or partner CA, edge hosts that disagree,
+/// no edge host, a v1 result, and another phase's result.
+#[test]
+fn a_phase_12_edge_result_that_does_not_hold_is_not_imported() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let journal = w.state();
+    let mut other_inward = phase_12_entry(&w, true, "outward");
+    other_inward["certificates"]["peering-inward"] = serde_json::json!("cd".repeat(32));
+    let mut other_ca = phase_12_entry(&w, true, "outward");
+    other_ca["certificates"]["partner-ca"] = serde_json::json!("ef".repeat(32));
+    let mut no_config = phase_12_entry(&w, true, "outward");
+    no_config["config_sha256"] = serde_json::json!("");
+    for (why, body) in [
+        ("another peering", phase_12_result("hello-other", "edge", &[("edge-1", phase_12_entry(&w, true, "outward"))])),
+        ("the core side", phase_12_result("hello-ally", "core", &[("edge-1", phase_12_entry(&w, true, "outward"))])),
+        ("not running", phase_12_result("hello-ally", "edge", &[("edge-1", phase_12_entry(&w, false, "outward"))])),
+        ("presents another leaf", phase_12_result("hello-ally", "edge", &[("edge-1", phase_12_entry(&w, true, "inward"))])),
+        ("presents nothing", phase_12_result("hello-ally", "edge", &[("edge-1", phase_12_entry(&w, true, "").as_object().map(|o| { let mut o = o.clone(); o["presented"] = serde_json::json!(""); serde_json::Value::Object(o) }).unwrap())])),
+        ("another inward leaf", phase_12_result("hello-ally", "edge", &[("edge-1", other_inward)])),
+        ("another partner CA", phase_12_result("hello-ally", "edge", &[("edge-1", other_ca)])),
+        ("no configuration digest", phase_12_result("hello-ally", "edge", &[("edge-1", no_config)])),
+        ("edge hosts that disagree", phase_12_result("hello-ally", "edge", &[("edge-1", phase_12_entry(&w, true, "outward")), ("edge-2", phase_12_entry(&w, true, "inward"))])),
+        ("no edge host", phase_12_result("hello-ally", "edge", &[])),
+        ("a v1 result", good_12(&w).replace("phase12-edge/v2", "phase12-edge/v1")),
+        ("phase 11's result", phase_11_result("hello-ally", "edge", &[PARTNER_TRANSPORT_KEY])),
+    ] {
+        let body = stamped(&h, &body);
+        let f = w.root.path().join("bad-12.json");
+        std::fs::write(&f, &body).unwrap();
+        let (out, _) = w.run(&["import", "hello-ally", "12", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes()), "--edge-group", "hello-ally_edge"]);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains("GB-277"), "{why}: {all}");
+        assert!(!w.work.join("handoff/12/edge.json").exists(), "{why}: placed");
+        assert_eq!(w.state(), journal, "{why}: the journal changed");
+    }
+}
+
+/// Phase 12's result is held to its stop: the commit, the carried set and
+/// the stop's own value it names, and what this machine holds now. A result
+/// for another commit, carried set or stop, or one read after a carried file
+/// changed here, is GB-277, and nothing is placed or recorded.
+#[test]
+fn phase_12s_result_is_bound_to_the_commit_files_and_value_of_its_stop() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let journal = w.state();
+    let good = good_12(&w);
+    let with = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v: serde_json::Value = serde_json::from_str(&stamped(&h, &good)).unwrap();
+        f(&mut v);
+        v.to_string()
+    };
+    let import = |body: &str| {
+        let f = w.root.path().join("bound-12.json");
+        std::fs::write(&f, body).unwrap();
+        w.run(&["import", "hello-ally", "12", f.to_str().unwrap(), "--sha256", &confirm_code(body.as_bytes()), "--edge-group", "hello-ally_edge"])
+    };
+    for (why, body) in [
+        ("no commit, carried digest or stop", good.clone()),
+        ("another commit", with(&|v| v["commit"] = "0".repeat(40).into())),
+        ("another carried set", with(&|v| v["carried"] = "0".repeat(64).into())),
+        ("another stop", with(&|v| v["stop"] = "f".repeat(32).into())),
+    ] {
+        let (out, _) = import(&body);
+        let all = says(&out);
+        assert!(!out.status.success() && all.contains("GB-277"), "{why}: {all}");
+        assert!(!w.work.join("handoff/12/edge.json").exists(), "{why}: placed");
+        assert_eq!(w.state(), journal, "{why}: the journal changed");
+    }
+    federate_world::write(&w.work.join("pki/peering-outward.pem"), &pem_cert("signed again"));
+    let (out, _) = import(&stamped(&h, &good));
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-277"), "a carried certificate changed since the stop: {all}");
+    assert_eq!(w.state(), journal, "the journal changed");
+}
+
+/// An imported phase 12 result is used by `--from 12` only while phase 12 is
+/// the stop it was imported for and this machine still holds what it carried:
+/// an edge certificate signed again here since the import, or a pass on it
+/// already, makes a new hand-off and runs no play.
+#[test]
+fn an_imported_phase_12_result_is_used_only_for_the_stop_it_was_imported_for() {
+    for (why, after_pass) in [("a certificate signed again after the import", false), ("phase 12 passed, then a run again", true)] {
+        let w = world();
+        let old = at_phase_12(&w, None);
+        let (out, _) = edge_runs_and_imports_12(&w, &old);
+        assert!(out.status.success(), "{why}: the import: {}", says(&out));
+        if after_pass {
+            let (out, _) = w.run(&["hello-ally", "--from", "12", "--to", "12"]);
+            assert!(out.status.success(), "{why}: then: {}", says(&out));
+            assert_eq!(w.state()["phases"]["12"]["outcome"], "passed", "{why}: {}", w.state());
+        } else {
+            federate_world::write(&w.work.join("pki/peering-outward.pem"), &pem_cert("signed again"));
+        }
+        w.clear_log();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+        let all = says(&out);
+        let log = w.log();
+        assert!(log.lines().filter(|l| l.starts_with("play ")).all(|l| is_core_checks_play(l, &w, "handoff/12/core-checks.json")), "{why}: a play other than the core checks ran on the old result: {log}");
+        if after_pass {
+            // The same certificates as the running edge presents: a new stop.
+            assert!(out.status.success(), "{why}: {all}");
+            assert_eq!(v["handoff"]["phase"], 12, "{why}: no new hand-off: {all}");
+            assert_ne!(v["handoff"]["stop"], old["stop"], "{why}: the new stop has the old value");
+        } else {
+            // Another outward leaf than the running edge presents: refused (C2).
+            assert!(!out.status.success(), "{why}: {all}");
+            assert!(all.contains(CHANGED_ON_A_RUNNING_EDGE), "{why}: {all}");
+            assert!(v["handoff"].is_null(), "{why}: {all}");
+        }
+    }
+}
+
+/// A file phase 12 would carry as a certificate that holds a private key is
+/// never carried: no object, and nothing of phase 12 runs.
+#[test]
+fn a_private_key_where_phase_12_carries_a_certificate_is_never_carried() {
+    let w = world();
+    rendered_for_the_edge(&w);
+    minted_for_the_edge(&w);
+    federate_world::write(&w.work.join("pki/peering-inward.pem"), &format!("{}{}", pem_cert("inward"), key_pem("ZWRnZSBrZXk=")));
+    plays_writing_phase_12(&w, "{}");
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(v["handoff"].is_null(), "{all}");
+    assert!(all.contains("GB-344") && all.contains("pki/peering-inward.pem") && all.contains("a key is never carried"), "{all}");
+    assert!(!all.contains("ZWRnZSBrZXk="), "the key's contents were printed: {all}");
+    assert!(!w.log().contains("play "), "{}", w.log());
+}
+
+/// Without the edge certificates phase 8 signs, the controller has nothing
+/// to carry for phase 12: no object, and it says what is missing.
+#[test]
+fn phase_12_without_the_edge_certificates_hands_off_nothing() {
+    let w = world();
+    rendered_for_the_edge(&w);
+    plays_writing_phase_12(&w, "{}");
+    federate_world::write(&w.work.join("theirs-ca.pem"), &pem_cert("partner ca"));
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(v["handoff"].is_null(), "{all}");
+    assert!(all.contains("GB-344") && all.contains("pki/peering-outward.pem"), "{all}");
+    assert!(!w.log().contains("play "), "{}", w.log());
+}
+
+/// Before its play runs, the edge driver removes the result the play is to
+/// write; when the old result cannot be removed the run is refused (GB-184),
+/// no play runs and nothing is confirmed.
+#[test]
+fn the_edge_drivers_phase_12_refuses_when_its_old_result_cannot_be_removed() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let edge_work = w.root.path().join("edge-work");
+    carry_to(&w, &h, &edge_work);
+    std::fs::create_dir_all(edge_work.join("handoff/12/edge.json/left-behind")).unwrap();
+    w.clear_log();
+    let (out, v) = run_edge_command(&w, &h, &edge_work);
+    let all = says(&out);
+    assert!(!out.status.success() && all.contains("GB-184"), "{all}");
+    assert!(v["handoff"]["confirm_code"].is_null(), "a result was confirmed: {all}");
+    assert!(!w.log().contains("play "), "a play ran: {}", w.log());
+}
+
+/// An error at `--from 12` on an imported result (the republisher fails) runs
+/// no play the next time: it makes a new stop, bound to what is here now.
+#[test]
+fn a_failed_republisher_at_12_makes_a_new_stop_the_next_time() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let (out, _) = edge_runs_and_imports_12(&w, &h);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    std::fs::write(w.root.path().join("fail-core-12"), "").unwrap();
+    let (out, _) = w.run(&["hello-ally", "--from", "12", "--to", "12"]);
+    assert!(!out.status.success(), "the republisher was to fail: {}", says(&out));
+    assert_eq!(w.state()["phases"]["12"]["outcome"], "failed", "{}", w.state());
+    w.clear_log();
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let log = w.log();
+    assert!(log.lines().filter(|l| l.starts_with("play ")).all(|l| is_core_checks_play(l, &w, "handoff/12/core-checks.json")), "a play other than the core checks ran on the old import: {log}");
+    assert_eq!(v["handoff"]["phase"], 12, "{}", says(&out));
+    assert_ne!(v["handoff"]["stop"], h["stop"]);
+}
+
+/// Phase 12's checks against our core run from the controller, which reaches
+/// it, before the stop: one that fails is phase 12 failed, and no hand-off is
+/// given, so the edge never runs on an unchecked core.
+#[test]
+fn a_core_check_that_fails_at_12_gives_no_hand_off() {
+    let w = world();
+    rendered_for_the_edge(&w);
+    minted_for_the_edge(&w);
+    let body = good_12(&w);
+    plays_writing_phase_12(&w, &body);
+    two_drivers(&w);
+    std::fs::write(w.root.path().join("fail-core-checks"), "").unwrap();
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    assert!(!out.status.success(), "the core checks were to fail: {}", says(&out));
+    assert!(v["handoff"].is_null(), "a hand-off was given after a failed core check: {}", says(&out));
+    assert!(says(&out).contains("peering-zenoh-core-checks.yml"), "{}", says(&out));
+    assert_eq!(w.state()["phases"]["12"]["outcome"], "failed", "{}", w.state());
+    let log = w.log();
+    assert!(!log.contains("play peering-zenoh-edge.yml") && !log.contains("play peering-republisher.yml"), "{log}");
+}
+
+/// A record of the core checks that is not theirs (another schema, a grant
+/// that is not a sha256) is refused at the stop, with no hand-off: the edge's
+/// skip of its own checks rests on that grant.
+#[test]
+fn a_core_checks_record_that_does_not_hold_gives_no_hand_off() {
+    for (why, body) in [
+        ("another schema", serde_json::json!({"schema": "goatbuilder.phase12-core-checks/v0", "grant": CHECKED_GRANT, "core_config": ""})),
+        ("a grant that is not a sha256", serde_json::json!({"schema": "goatbuilder.phase12-core-checks/v1", "grant": "everything", "core_config": ""})),
+        ("no grant", serde_json::json!({"schema": "goatbuilder.phase12-core-checks/v1", "core_config": ""})),
+    ] {
+        let w = world();
+        rendered_for_the_edge(&w);
+        minted_for_the_edge(&w);
+        let b = good_12(&w);
+        plays_writing_phase_12(&w, &b);
+        federate_world::write(&w.root.path().join("core-checks.json"), &body.to_string());
+        two_drivers(&w);
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+        assert!(!out.status.success(), "{why}: {}", says(&out));
+        assert!(v["handoff"].is_null(), "{why}: {}", says(&out));
+        assert!(says(&out).contains("core-checks.json"), "{why}: {}", says(&out));
+    }
+}
+
+/// `--from 12` checks our core again before the republisher: a core whose
+/// configuration (or grant) differs from what the stop checked sets the import
+/// aside: the republisher does not run, and the next run makes a new stop.
+#[test]
+fn a_core_that_changed_since_the_stop_sets_phase_12s_import_aside() {
+    let w = world();
+    let h = at_phase_12(&w, None);
+    let (out, _) = edge_runs_and_imports_12(&w, &h);
+    assert!(out.status.success(), "the import: {}", says(&out));
+    core_checks_find(&w, &"12".repeat(32));
+    w.clear_log();
+    let (out, _) = w.run(&["hello-ally", "--from", "12", "--to", "12"]);
+    assert!(!out.status.success(), "a changed core was taken: {}", says(&out));
+    assert!(says(&out).contains("core-checks"), "{}", says(&out));
+    assert!(!w.log().contains("play peering-republisher.yml"), "the republisher ran on a changed core: {}", w.log());
+    assert_eq!(w.state()["phases"]["12"]["outcome"], "failed", "{}", w.state());
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(v["handoff"]["phase"], 12, "{}", says(&out));
+    assert_ne!(v["handoff"]["stop"], h["stop"]);
+}
+
+/// The outward leaf the first stop hands out is journaled as the one
+/// certificate the edge's listener will present: a peering-outward.pem that
+/// is a chain or holds a second block is refused at the stop (GB-344), so no
+/// hand-off goes out unjournaled.
+#[test]
+fn an_outward_leaf_that_is_not_one_certificate_gives_no_hand_off() {
+    let w = world();
+    rendered_for_the_edge(&w);
+    minted_for_the_edge(&w);
+    let body = good_12(&w);
+    plays_writing_phase_12(&w, &body);
+    federate_world::write(&w.work.join("pki/peering-outward.pem"), &format!("{}{}", pem_cert("outward"), pem_cert("a second block")));
+    two_drivers(&w);
+    let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+    let all = says(&out);
+    assert!(!out.status.success(), "{all}");
+    assert!(v["handoff"].is_null(), "a hand-off went out: {all}");
+    assert!(all.contains("GB-344") && all.contains("pki/peering-outward.pem"), "{all}");
+    assert!(w.state()["edge_handed"].is_null(), "{}", w.state());
+    assert!(!w.log().contains("play "), "a play ran: {}", w.log());
+}
+
+/// C2 before any import: the first phase 12 stop journals the certificates
+/// it hands out (state.json, edge_handed), so a later stop that would carry
+/// another outward or inward leaf, or another partner CA, is refused even
+/// when no result came back: the edge may run the first set already. The
+/// same certificates make a new stop as before.
+#[test]
+fn a_rerun_that_changes_a_certificate_after_the_first_stop_is_refused_without_an_import() {
+    for (why, file, body) in [
+        ("another outward leaf", "pki/peering-outward.pem", Some(pem_cert("outward again"))),
+        ("another inward leaf", "pki/peering-inward.pem", Some(pem_cert("inward again"))),
+        ("another partner CA", "theirs-ca.pem", Some(pem_cert("partner ca again"))),
+        ("the same certificates", "", None),
+    ] {
+        let w = world();
+        let old = at_phase_12(&w, None);
+        let st = w.state();
+        assert!(st["edge_handed"]["presented"].is_string(), "{why}: the first stop journaled nothing: {st}");
+        if let Some(body) = &body {
+            federate_world::write(&w.work.join(file), body);
+        }
+        std::fs::remove_dir_all(w.work.join("handoff/12")).ok();
+        w.clear_log();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+        let all = says(&out);
+        if body.is_some() {
+            assert!(!out.status.success(), "{why}: {all}");
+            assert!(all.contains(CHANGED_ON_A_RUNNING_EDGE), "{why}: {all}");
+            assert!(v["handoff"].is_null(), "{why}: {all}");
+            assert!(!w.log().contains("play "), "{why}: a play ran: {}", w.log());
+        } else {
+            assert!(out.status.success(), "{why}: {all}");
+            assert_eq!(v["handoff"]["phase"], 12, "{why}: {all}");
+            assert_ne!(v["handoff"]["stop"], old["stop"], "{why}");
+        }
+    }
+}
+
+/// C2: once an edge runs phase 12's certificates (its import journaled what
+/// each edge host presents), a later stop that would carry another outward
+/// or inward leaf, or another partner CA, is refused before any hand-off:
+/// a running router is not handed new trust by a re-run. The journal of what
+/// each edge host presents stays when the hand-off's files are deleted, so a
+/// delete does not open a reinstall.
+#[test]
+fn a_rerun_that_changes_a_leaf_or_the_partner_ca_on_a_running_edge_is_refused() {
+    for (why, file, body) in [
+        ("another outward leaf", "pki/peering-outward.pem", pem_cert("outward again")),
+        ("another inward leaf", "pki/peering-inward.pem", pem_cert("inward again")),
+        ("another partner CA", "theirs-ca.pem", pem_cert("partner ca again")),
+    ] {
+        let w = world();
+        let h = at_phase_12(&w, None);
+        let (out, _) = edge_runs_and_imports_12(&w, &h);
+        assert!(out.status.success(), "{why}: the import: {}", says(&out));
+        let (out, _) = w.run(&["hello-ally", "--from", "12", "--to", "12"]);
+        assert!(out.status.success(), "{why}: then: {}", says(&out));
+        let st = w.state();
+        assert!(st["edge_presented"]["edge-1"].is_object(), "{why}: nothing journaled of what edge-1 presents: {st}");
+        std::fs::remove_dir_all(w.work.join("handoff/12")).unwrap();
+        federate_world::write(&w.work.join(file), &body);
+        w.clear_log();
+        let (out, v) = w.run(&["hello-ally", "--as", "xaa", "--from", "12", "--to", "12"]);
+        let all = says(&out);
+        assert!(!out.status.success(), "{why}: {all}");
+        assert!(all.contains(CHANGED_ON_A_RUNNING_EDGE), "{why}: {all}");
+        assert!(v["handoff"].is_null(), "{why}: {all}");
+        assert!(!w.log().contains("play "), "{why}: {}", w.log());
+        assert_eq!(w.state()["edge_presented"], st["edge_presented"], "{why}: the journal of what the edge presents changed");
     }
 }

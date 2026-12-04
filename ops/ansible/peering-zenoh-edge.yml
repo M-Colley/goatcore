@@ -43,3 +43,56 @@
       ansible.builtin.include_tasks: tasks/peering-applied-vars.yml
   roles:
     - role: goat-zenoh-edge
+  post_tasks:
+    # Two drivers (drivers: two): the edge driver's phase 12 hands the controller what
+    # each edge host's router runs with; docs/design/federation-two-drivers.md.
+    - name: The edge result, this edge host's entry
+      ansible.builtin.include_tasks: tasks/peering-edge-router-result.yml
+      when: (peering_edge_router_result | default('')) | length > 0
+
+# Phase 12's edge result: every edge host's entry, written once on the driver, so edge
+# hosts that run with different certificates show as different entries and the import
+# refuses them. Every edge host the play was given counts (ansible_play_hosts_all), so
+# one that failed or could not be reached has no entry: it is named, and no result is
+# written.
+- name: The edge result, one entry for each edge host
+  hosts: peering_edges
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Write the edge result on the driver
+      when: (peering_edge_router_result | default('')) | length > 0
+      run_once: true
+      delegate_to: localhost
+      check_mode: false
+      block:
+        - name: Every edge host has its entry
+          ansible.builtin.assert:
+            that:
+              - _perr_missing | length == 0
+            fail_msg: >-
+              the edge hosts {{ _perr_missing | join(', ') }} wrote no phase 12 entry: the
+              edge result names every edge host, so none is written.
+            quiet: true
+          vars:
+            _perr_missing: >-
+              {{ ansible_play_hosts_all | map('extract', hostvars) | rejectattr('_perr_entry', 'defined')
+                 | map(attribute='inventory_hostname') | list }}
+
+        - name: The folder of the result, on the driver
+          ansible.builtin.file:
+            path: "{{ peering_edge_router_result | dirname }}"
+            state: directory
+            mode: "0755"
+
+        - name: Write every edge host's entry
+          ansible.builtin.copy:
+            content: >-
+              {{ {
+                'schema': 'goatbuilder.phase12-edge/v2',
+                'peering': peering_edge_router_peering,
+                'side': 'edge',
+                'hosts': dict(ansible_play_hosts_all | zip(ansible_play_hosts_all | map('extract', hostvars, '_perr_entry')))
+              } | to_nice_json }}
+            dest: "{{ peering_edge_router_result }}"
+            mode: "0644"

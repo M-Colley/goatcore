@@ -258,6 +258,23 @@ pub struct State {
     pub edge_key_record_len: Option<u64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edge_key_record_sha256: String,
+    /// What each edge host's router runs with, from the first phase 12 import
+    /// of a two-driver peering (docs/design/federation-two-drivers.md): by edge
+    /// host, the sha256 of the leaf its partner-facing listener presented
+    /// (`presented`, DER) and of the inward leaf and the partner CA files its
+    /// configuration names. A later phase 12 stop that would carry others is
+    /// refused: a running router is not handed new trust by a re-run. No phase
+    /// outcome and no hand-off file removes it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub edge_presented: BTreeMap<String, BTreeMap<String, String>>,
+    /// Two drivers: what the first phase 12 stop handed out, the sha256 of
+    /// the outward leaf's DER (`presented`) and of the inward leaf and partner
+    /// CA files. Until an import journals what the edge runs with
+    /// ([`Self::edge_presented`]), a later stop that would carry others is
+    /// refused: the edge may run the first set already. No phase outcome and
+    /// no hand-off file removes it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub edge_handed: BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -296,6 +313,8 @@ impl State {
             edge_key_record: String::new(),
             edge_key_record_len: None,
             edge_key_record_sha256: String::new(),
+            edge_presented: BTreeMap::new(),
+            edge_handed: BTreeMap::new(),
             extra: Extra::new(),
         }
     }

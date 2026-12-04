@@ -833,11 +833,10 @@ entries:
   - code: GB-267
     tool: goatbuilder
     title: this part of a two-driver peering is not built yet
-    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11, 13 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11, 13 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11, 13 or 14; a two-driver run that would reach phase 12, whose hand-off is designed and not built; a two-driver phase 11 whose agreement chose a transport no play stands up, or whose command is not its one transport play (peering-wg.yml for wireguard, peering-edge.yml for ipsec-fips); a two-driver phase 13 that is not its one play, peering-spire.yml; a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
+    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11, 12, 13 and 14, the phases that need the edge, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11, 12, 13 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11, 12, 13 or 14; a two-driver phase 11 whose agreement chose a transport no play stands up, or whose command is not its one transport play (peering-wg.yml for wireguard, peering-edge.yml for ipsec-fips); a two-driver phase 12 that is not its two plays, the edge router (peering-zenoh-edge.yml) then the republisher (peering-republisher.yml); a two-driver phase 13 that is not its one play, peering-spire.yml; a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
     causes:
-      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11, 13 or 14"
-      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11, 13 or 14"
-      - "a two-driver run that would reach phase 12 before any earlier hand-off, such as --from 12"
+      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11, 12, 13 or 14"
+      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11, 12, 13 or 14"
       - "a two-driver phase 11 whose agreement selects a transport with no play"
       - "goatbuilder federate rotate <partner> <key> on a two-driver peering"
       - "a two-driver run from phase 3 with FED_MEASURE=here"
@@ -5266,15 +5265,17 @@ entries:
   - code: GB-344
     tool: goatbuilder
     title: a two-driver hand-off has nothing to carry
-    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 or 13 carries to the edge driver every file that phase's play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), and, at phase 11, the agreement (<work>/agreement.json) and the partner's package. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11 or 13 ran, or phase 14's half fired and wrote no ids file."
+    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11, 12 or 13 carries to the edge driver every file that phase's play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/); at phase 11, the agreement (<work>/agreement.json) and the partner's package; at phase 12, the agreement, the two edge certificates phase 8 signed (<work>/pki/peering-outward.pem, peering-inward.pem), our CA's certificate (<work>/pki/our-ca.pem) and the partner's CA (<work>/theirs-ca.pem), never a key: a file there that holds a private key is refused the same way. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11, 12 or 13 ran, or phase 14's half fired and wrote no ids file."
     causes:
       - "phase 9 (apply) has not run in this working directory, or its output folder was removed"
       - "the partner's package (FED_COUNTERPARTY, else <work>/theirs.canonical.json) or the agreement was removed"
       - "phase 14's half (acceptance.sh with FED_ACCEPTANCE_TRACE=deferred) stopped before it wrote <work>/acceptance/ids.json"
+      - "phase 8 has not signed the edge's certificates here, the partner's CA (phase 5) was removed, or a file phase 12 carries as a certificate holds a private key"
     fixes:
       - "goatbuilder federate <peering> --from 9   (apply renders the edge group's files again), then run the same command again"
       - "put the partner's package or the agreement back where the refusal names it, then run the same command again"
       - "for phase 14: read its output above for why acceptance stopped, fix that, then goatbuilder federate <peering> --from 14"
+      - "for phase 12: goatbuilder federate <peering> --from 8 (the edge's certificates), or put theirs-ca.pem back from phase 5; never put a key where a certificate is carried"
     read: docs/design/federation-two-drivers.md
     matches:
       - "^GB-344: "
