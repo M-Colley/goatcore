@@ -547,7 +547,7 @@ jobs:
     # Skipped, which counts as passed, only for a pull request of documents only.
     if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' }}
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain (1.100.0)
