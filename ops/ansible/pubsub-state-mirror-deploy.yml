@@ -102,6 +102,9 @@
             # mc's last release, from its GitHub releases (dl.min.io no longer
             # serves it), for the host's architecture, checked against the
             # release's published sha256. A host's mc with other bytes is replaced.
+            # Known dependency: minio/mc is archived upstream, so this release is its
+            # last and gets no further fixes. It stays pinned for 1.0; replacing it
+            # with a maintained S3 client is tracked in issue #1998.
             - name: Install the host mc client at its pinned release
               vars:
                 pubsub_state_mc_release: RELEASE.2025-08-13T08-35-41Z
