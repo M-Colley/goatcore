@@ -275,6 +275,12 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             }
             checks.push(ok(&format!("env:{}", env.name), detail));
             checks.extend(pull_agent_check(env));
+            // federate's phase 12 deploys the edge with `docker compose` from this
+            // machine: an environment that declares a peering needs it here (GB-543).
+            let partners: Vec<&str> = cfg.peerings.iter().filter(|p| p.environment == env.name).map(|p| p.with.as_str()).collect();
+            if !partners.is_empty() {
+                checks.push(compose_row(&env.name, &partners, Cmd::new("docker").args(["compose", "version"]).output()));
+            }
             if env.converger != "pull-agent" {
                 checks.push(reach_check(repo, env));
             }
@@ -1543,6 +1549,31 @@ fn ansible_row(out: std::io::Result<std::process::Output>) -> Check {
             refused("tool:ansible-playbook", format!("ansible-playbook is on PATH but does not start: {last}"), FIX)
         }
         Err(e) => refused("tool:ansible-playbook", format!("ansible-playbook is on PATH but cannot run: {e}"), FIX),
+    }
+}
+
+/// `docker compose version` on this machine, for an environment that declares
+/// peerings with `partners`: `goatbuilder federate` phase 12 deploys the edge
+/// with `docker compose`, and `plan` refuses without it (GB-146). GB-543 says
+/// so here, before the run.
+fn compose_row(env: &str, partners: &[&str], out: std::io::Result<std::process::Output>) -> Check {
+    const FIX: &str = "install the docker compose plugin on this machine (Debian/Ubuntu: apt install docker-compose-plugin; macOS: Docker Desktop, or brew install docker-compose and link it into ~/.docker/cli-plugins), then: docker compose version";
+    let name = format!("env:{env}:docker-compose");
+    let why = format!("environment {env} declares peerings with {}, and goatbuilder federate phase 12 deploys the edge with docker compose from this machine", partners.join(", "));
+    match out {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout);
+            match text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                Some(v) => ok(&name, format!("{v} ({why})")),
+                None => refused(&name, format!("GB-543 docker compose version printed nothing: {why}"), FIX),
+            }
+        }
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
+            refused(&name, format!("GB-543 docker compose does not run here ({last}): {why}"), FIX)
+        }
+        Err(e) => refused(&name, format!("GB-543 no docker on this machine ({e}): {why}"), FIX),
     }
 }
 
@@ -2893,6 +2924,22 @@ mod tests {
         assert!(crash.fix.as_deref().unwrap_or("").contains("python@3.14"), "{crash:?}");
         let gone = ansible_row(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
         assert!(!gone.ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_peering_environment_needs_docker_compose_on_this_machine() {
+        let good = compose_row("zagros", &["hello-ally"], Ok(output(0, "Docker Compose version v2.29.1\n", "")));
+        assert!(good.ok && good.name == "env:zagros:docker-compose", "{good:?}");
+        assert!(good.detail.contains("Docker Compose version v2.29.1") && good.detail.contains("hello-ally"), "{good:?}");
+        let no_plugin = compose_row("zagros", &["hello-ally"], Ok(output(1, "", "docker: 'compose' is not a docker command.\n")));
+        assert!(!no_plugin.ok && no_plugin.detail.starts_with("GB-543 "), "{no_plugin:?}");
+        assert!(no_plugin.detail.contains("'compose' is not a docker command") && no_plugin.detail.contains("hello-ally"), "{no_plugin:?}");
+        assert!(no_plugin.fix.as_deref().unwrap_or("").contains("docker-compose-plugin"), "{no_plugin:?}");
+        let no_docker = compose_row("zagros", &["hello-ally"], Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
+        assert!(!no_docker.ok && no_docker.detail.starts_with("GB-543 ") && no_docker.detail.contains("no docker"), "{no_docker:?}");
+        let silent = compose_row("zagros", &["hello-ally"], Ok(output(0, "", "")));
+        assert!(!silent.ok && silent.detail.starts_with("GB-543 "), "{silent:?}");
     }
 
     #[test]

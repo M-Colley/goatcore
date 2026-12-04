@@ -79,7 +79,8 @@ two goatlites has not yet run to the end: treat it as a first run.
      (`DOCKER_HOST=ssh://<user>@<core>`); without the `docker` command, `plan` refuses
      (GB-138). The SSH user must also be in the core host's `docker` group.
    - **The docker compose plugin**, for phase 12; without it, `plan` refuses (GB-146).
-     `goatbuilder doctor --env <env>` does not check for it.
+     `goatbuilder doctor --env <env>` checks for it when the environment declares a peering
+     (row `env:<env>:docker-compose`, GB-543).
    - **The goat context that holds your profile.** `federate` reads the context named by
      `GOAT_CONTEXT`, else `current_context` in the profile's `config.toml`, else `default`.
      On a goatlite the founder's context is named after the goatnet
