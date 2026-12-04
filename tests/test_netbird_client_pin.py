@@ -25,10 +25,15 @@ Checked:
   - the reinstall may run for netbird_client_pin_install_seconds and the play
     waits that long: an install slower than the budget is ended ("Timeout
     exceeded") and fails the play, one inside it lands. The default budget is
-    minutes, for a first install over a slow archive or release download.
+    minutes, for a first install over a slow archive;
+  - a host whose apt repository lacks the pin installs the release .deb only
+    when its bytes match the digest the role declares for the version and
+    architecture; other bytes, or a version with no declared digest, fail the
+    play before the reinstall. The release is served from a local directory.
 
 Run: python3 -m pytest tests/test_netbird_client_pin.py
 """
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -52,17 +57,6 @@ STUBS = {
     # (none: the host has no netbird apt source, and the role takes the release .deb).
     "apt-cache": """\
         printf 'netbird:\\n  Candidate: %s\\n' "$(cat "$NB_STATE/apt_candidate" 2>/dev/null || cat "$NB_STATE/candidate")"
-        """,
-    # The release download: records its arguments; writes a .deb and a checksums
-    # file that names it, as GitHub's release does.
-    "curl": """\
-        echo "$*" >> "$NB_STATE/curl-args"
-        out=""; url=""
-        while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; http*) url="$1"; shift ;; *) shift ;; esac; done
-        case "$url" in
-          *.deb) printf 'a netbird package' > "$out" ;;
-          *checksums.txt) printf '%s  netbird_%s_linux_amd64.deb\\n' "$(printf 'a netbird package' | sha256sum | cut -d' ' -f1)" "$(cat "$NB_STATE/candidate")" > "$out" ;;
-        esac
         """,
     "apt-mark": """\
         exit 0
@@ -108,7 +102,8 @@ def require_ansible_playbook(case):
 
 class NetbirdClientPin(unittest.TestCase):
 
-    def run_role(self, binary, dpkg, apt_seconds=0, apt_rc=0, budget=None, apt_candidate=None):
+    def run_role(self, binary, dpkg, apt_seconds=0, apt_rc=0, budget=None, apt_candidate=None,
+                 release_body=b"a netbird package", declared_body=b"a netbird package", declared=None):
         """Run the role's tasks with the host's client at `binary` (running) and
         `dpkg` (registered). Returns (result, state directory)."""
         require_ansible_playbook(self)
@@ -134,9 +129,16 @@ class NetbirdClientPin(unittest.TestCase):
         defaults = yaml.safe_load((ROOT / "ops/ansible/roles/netbird-client-pin/defaults/main.yml").read_text())
         if budget is None:
             budget = defaults["netbird_client_pin_install_seconds"]
+        # The digest the role declares for the pin's amd64 .deb; none: no version declared.
+        if declared is None:
+            declared = ("{}" if declared_body is None
+                        else f"{{'{PIN}': {{amd64: '{hashlib.sha256(declared_body).hexdigest()}'}}}}")
         budget_line = (f"\n                netbird_client_pin_install_seconds: {budget}"
                        f"\n                netbird_client_pin_fetch_seconds: {defaults['netbird_client_pin_fetch_seconds']}"
-                       f"\n                netbird_client_pin_install_log: {d}/install.log")
+                       f"\n                netbird_client_pin_install_log: {d}/install.log"
+                       f"\n                netbird_client_pin_deb_dir: {d}/debs"
+                       f"\n                netbird_client_pin_release_base: {self.release(d, release_body)}"
+                       f"\n                netbird_client_pin_deb_sha256: {declared}")
         play.write_text(textwrap.dedent(f"""\
             - hosts: localhost
               connection: local
@@ -162,6 +164,13 @@ class NetbirdClientPin(unittest.TestCase):
         r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(play)],
                            cwd=d, env=env, capture_output=True, text=True, timeout=300)
         return r, state
+
+    def release(self, d, body):
+        """A release directory with the pin's amd64 .deb holding `body`, as a file:// base."""
+        rel = d / "release" / f"v{PIN}"
+        rel.mkdir(parents=True)
+        (rel / f"netbird_{PIN}_linux_amd64.deb").write_bytes(body)
+        return f"file://{d / 'release'}"
 
     def test_the_hold_waits_for_a_reinstall_still_configuring(self):
         # The binary reports the pin the moment it is unpacked; dpkg stays busy
@@ -193,16 +202,45 @@ class NetbirdClientPin(unittest.TestCase):
         self.assertIn("The job's result file: ", msg)
         self.assertEqual((state / "selection").read_text(), "install")
 
-    def test_a_host_with_no_apt_source_takes_the_release_deb_with_bounded_retried_fetches(self):
+    def test_a_host_with_no_apt_source_takes_the_checked_release_deb(self):
         r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="")
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
-        calls = (state / "curl-args").read_text().splitlines()
-        self.assertEqual(len(calls), 2, calls)
-        for c in calls:
-            for flag in ("--max-time 90", "--retry 3", "--connect-timeout 30"):
-                self.assertIn(flag, c)
+        install = [c for c in (state / "apt-args").read_text().splitlines() if " install " in f" {c} "]
+        self.assertEqual(len(install), 1, install)
+        self.assertIn(f"/debs/netbird_{PIN}_linux_amd64.deb", install[0])
         self.assertEqual((state / "dpkg").read_text(), PIN)
         self.assertEqual((state / "selection").read_text(), "hold")
+
+    def test_a_release_deb_whose_bytes_differ_from_the_declared_digest_is_refused(self):
+        r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="",
+                                 release_body=b"other bytes")
+        self.assertNotEqual(r.returncode, 0, r.stdout[-3000:])
+        self.assertIn("Download the release .deb of the pin", r.stdout)
+        self.assertNotIn(" install ", " ".join((state / "apt-args").read_text().splitlines()))
+        self.assertEqual((state / "dpkg").read_text(), "")
+
+    def test_an_architecture_with_no_declared_digest_is_refused_before_any_download(self):
+        r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="",
+                                 declared=f"{{'{PIN}': {{arm64: '{'0' * 64}'}}}}")
+        self.assertNotEqual(r.returncode, 0, r.stdout[-3000:])
+        self.assertIn("declares no digest for netbird_" + PIN + "_linux_amd64.deb", r.stdout)
+        self.assertNotIn("Download the release .deb of the pin", r.stdout)
+
+    def test_the_role_declares_a_digest_per_architecture_for_each_version(self):
+        import yaml
+        d = yaml.safe_load((ROOT / "ops/ansible/roles/netbird-client-pin/defaults/main.yml").read_text())
+        self.assertTrue(d["netbird_client_pin_deb_sha256"])
+        for version, by_arch in d["netbird_client_pin_deb_sha256"].items():
+            self.assertEqual(set(by_arch), {"amd64", "arm64"}, version)
+            for digest in by_arch.values():
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_a_version_with_no_declared_digest_is_refused_before_any_download(self):
+        r, state = self.run_role(binary="", dpkg="", budget=60, apt_candidate="",
+                                 declared_body=None)
+        self.assertNotEqual(r.returncode, 0, r.stdout[-3000:])
+        self.assertIn("declares no digest for netbird_" + PIN + "_linux_amd64.deb", r.stdout)
+        self.assertNotIn("Download the release .deb of the pin", r.stdout)
 
     def test_an_install_inside_its_budget_lands_and_is_held(self):
         # A first install (no client yet) that takes longer than the play's
@@ -219,6 +257,9 @@ class NetbirdClientPin(unittest.TestCase):
         update = [c for c in calls if c.rstrip().endswith("update -qq")]
         install = [c for c in calls if " install " in f" {c} "]
         self.assertEqual((len(update), len(install)), (1, 1), calls)
+        # The repository carries the pin: nothing is downloaded from the release.
+        self.assertIn(f"netbird={PIN}", install[0])
+        self.assertFalse(any(state.parent.glob("debs/*")))
         for c in update + install:
             for opt in ("Acquire::http::Timeout=30", "Acquire::https::Timeout=30", "Acquire::Retries=3"):
                 self.assertIn(opt, c)
@@ -230,8 +271,6 @@ class NetbirdClientPin(unittest.TestCase):
         tasks = TASKS.read_text()
         self.assertIn('async: "{{ netbird_client_pin_install_seconds | int }}"', tasks)
         self.assertIn("retries: \"{{ ((netbird_client_pin_install_seconds | int) / 5) | round(0, 'ceil') | int + 1 }}\"", tasks)
-        # Both fetches, each tried 4 times with its retry delay, fit inside the budget.
-        self.assertLessEqual(2 * 4 * (d["netbird_client_pin_fetch_seconds"] + 5), d["netbird_client_pin_install_seconds"])
 
 
 if __name__ == "__main__":

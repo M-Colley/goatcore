@@ -41,6 +41,74 @@
           {{ (nb_running.stdout | default('') | trim != netbird_version)
              or (nb_dpkg.stdout | default('') | trim != netbird_version) }}
 
+    # apt-get update runs here, before the reinstall: it does not touch the
+    # mesh, and its answer decides where the pinned package comes from.
+    - name: Does the netbird apt repository carry the pin
+      ansible.builtin.shell:
+        cmd: |
+          # apt waits on a stalled mirror with no limit of its own: each request
+          # is bounded and retried, so the update ends in bounded time.
+          apt_bounded="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3"
+          # shellcheck disable=SC2086 # the options are words
+          apt-get $apt_bounded update -qq || true
+          apt-cache policy netbird 2>/dev/null | grep -q "{{ netbird_version }}"
+      register: nb_pin_apt
+      changed_when: false
+      failed_when: false
+      when: nb_pin_reinstall | bool
+
+    # No apt candidate for the pin: a host enrolled from a hand-placed binary
+    # with no netbird apt source (F-306), or a repository that has moved past
+    # the pin. The release .deb is used instead, checked against the digest
+    # this role declares for the version and the architecture.
+    - name: Take the pin from the release .deb
+      ansible.builtin.set_fact:
+        nb_pin_from_release: "{{ (nb_pin_reinstall | bool) and nb_pin_apt.rc | default(1) != 0 }}"
+
+    - name: Read the host's Debian architecture (the release names each .deb by it)
+      when: nb_pin_from_release | bool
+      ansible.builtin.command: dpkg --print-architecture
+      register: nb_pin_dpkg_arch
+      changed_when: false
+
+    - name: Name the release .deb of the pin
+      when: nb_pin_from_release | bool
+      ansible.builtin.set_fact:
+        nb_pin_arch: "{{ nb_pin_dpkg_arch.stdout | trim }}"
+
+    - name: The release .deb of the pin has a declared digest
+      when: nb_pin_from_release | bool
+      ansible.builtin.assert:
+        that:
+          - netbird_version in netbird_client_pin_deb_sha256
+          - nb_pin_arch in netbird_client_pin_deb_sha256[netbird_version]
+        quiet: true
+        fail_msg: >-
+          netbird-client-pin: the apt repository has no netbird {{ netbird_version }}, and
+          netbird_client_pin_deb_sha256 declares no digest for netbird_{{ netbird_version }}_linux_{{ nb_pin_arch }}.deb.
+          Add the digest from the release's netbird_{{ netbird_version }}_checksums.txt to
+          netbird_client_pin_deb_sha256 in the role's defaults, or pin a version the repository carries.
+
+    - name: Ensure the release .deb directory exists
+      when: nb_pin_from_release | bool
+      ansible.builtin.file:
+        path: "{{ netbird_client_pin_deb_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the release .deb of the pin
+      when: nb_pin_from_release | bool
+      ansible.builtin.get_url:
+        url: "{{ netbird_client_pin_release_base }}/v{{ netbird_version }}/netbird_{{ netbird_version }}_linux_{{ nb_pin_arch }}.deb"
+        dest: "{{ netbird_client_pin_deb_dir }}/netbird_{{ netbird_version }}_linux_{{ nb_pin_arch }}.deb"
+        checksum: "sha256:{{ netbird_client_pin_deb_sha256[netbird_version][nb_pin_arch] }}"
+        timeout: "{{ netbird_client_pin_fetch_seconds | int }}"
+        mode: "0644"
+      register: nb_pin_deb
+      retries: 3
+      delay: 5
+      until: nb_pin_deb is succeeded
+
     - name: Reinstall pinned netbird {{ netbird_version }} + restart (async — the daemon bounce drops the mesh path this play rides on)
       ansible.builtin.shell:
         cmd: |
@@ -51,40 +119,17 @@
           mkdir -p "$(dirname "$log")"
           exec >"$log" 2>&1
           step() { echo "$(date -u +%H:%M:%S) netbird-client-pin: $*"; }
-          step "unhold, then apt-get update"
+          step "unhold"
           apt-mark unhold netbird >/dev/null 2>&1 || true
-          # apt waits on a stalled mirror with no limit of its own: each request
-          # is bounded and retried, so the update ends inside the job's budget.
           apt_bounded="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3"
+          {% if nb_pin_from_release | bool %}
+          step "apt-get install the checked release .deb"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "{{ netbird_client_pin_deb_dir }}/netbird_{{ netbird_version }}_linux_{{ nb_pin_arch }}.deb"
+          {% else %}
+          step "apt-get install netbird={{ netbird_version }} from the apt repository"
           # shellcheck disable=SC2086 # the options are words
-          apt-get $apt_bounded update -qq || true
-          if apt-cache policy netbird 2>/dev/null | grep -q "{{ netbird_version }}"; then
-            step "apt-get install netbird={{ netbird_version }} from the apt repository"
-            # shellcheck disable=SC2086 # the options are words
-            DEBIAN_FRONTEND=noninteractive apt-get $apt_bounded install -y --reinstall --allow-downgrades "netbird={{ netbird_version }}"
-          else
-            # No apt candidate for the pin: a host enrolled from a hand-placed
-            # binary with no netbird apt source (the zagros-prod Orins, F-306), or
-            # a repo that has moved past the pin. Take the release .deb instead,
-            # checksum-verified against the release's checksums file, so the
-            # pin still lands and dpkg owns the result.
-            arch="$(dpkg --print-architecture)"
-            tmp="$(mktemp -d)"; cd "$tmp"
-            base="https://github.com/netbirdio/netbird/releases/download/v{{ netbird_version }}"
-            # Each fetch is bounded and retried on a transient failure, so a
-            # stalled download ends inside the job's own time limit.
-            fetch() { curl -fsSL --connect-timeout 30 --max-time "{{ netbird_client_pin_fetch_seconds | int }}" --retry 3 --retry-delay 5 -o "$1" "$2"; }
-            step "fetch the release .deb for $arch"
-            fetch netbird.deb "$base/netbird_{{ netbird_version }}_linux_${arch}.deb"
-            step "fetch the release checksums"
-            fetch checksums.txt "$base/netbird_{{ netbird_version }}_checksums.txt"
-            want="$(grep " netbird_{{ netbird_version }}_linux_${arch}.deb$" checksums.txt | cut -d' ' -f1)"
-            [ -n "$want" ]
-            echo "$want  netbird.deb" | sha256sum -c - >/dev/null
-            step "apt-get install the verified release .deb"
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades "$tmp/netbird.deb"
-            cd /; rm -rf "$tmp"
-          fi
+          DEBIAN_FRONTEND=noninteractive apt-get $apt_bounded install -y --reinstall --allow-downgrades "netbird={{ netbird_version }}"
+          {% endif %}
           # A hand-placed /usr/local/bin/netbird sits ahead of /usr/bin on PATH and
           # in the unit's ExecStart; point it at the dpkg-owned binary so the
           # running daemon and `netbird version` are the pin, not the old copy.

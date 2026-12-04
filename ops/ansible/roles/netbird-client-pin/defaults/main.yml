@@ -14,10 +14,28 @@ netbird_version: ""
 # fresh host with a slow archive or a slow release download can take minutes.
 netbird_client_pin_install_seconds: 900
 
-# Each fetch of the release .deb or its checksums (a host with no netbird apt
-# source) may take this long, in seconds, and is retried 3 times on a transient
-# failure; all of it fits inside netbird_client_pin_install_seconds.
+# The download of the release .deb (a host with no netbird apt source) may take
+# this long, in seconds, and is retried 3 times on a failure.
 netbird_client_pin_fetch_seconds: 90
+
+# The digest of each release .deb, by netbird version and Debian architecture,
+# from the release's netbird_<version>_checksums.txt. A host whose apt repository
+# lacks the pin installs the release .deb, and only when its digest is declared
+# here; any other bytes fail the download. Pinning a new version for such a host:
+# add its two digests.
+netbird_client_pin_deb_sha256:
+  "0.71.4":
+    amd64: "6992904f23daaf9e94dde3e2fd7cce98e5b649da11499289156de63f5c398beb"
+    arm64: "54b5902e2485bf4032fdba2ace401baa8d29822a4738dbadb331cc575fa5b9a5"
+  "0.75.1":
+    amd64: "9a2c8351747e258c6fe8c7e707dc7e0cc7ae129e669ca40665c0f425f2587292"
+    arm64: "8041e9a095d70135d4405f1c0763f82159c463c3931e29f59e6e073e2cb92c3f"
+
+# NetBird's releases, each under v<version>/.
+netbird_client_pin_release_base: "https://github.com/netbirdio/netbird/releases/download"
+
+# Where the checked release .deb is kept on the host.
+netbird_client_pin_deb_dir: /var/cache/netbird-client-pin
 
 # The reinstall writes each step, with its time, here on the host; a reinstall
 # that does not finish prints its last lines.

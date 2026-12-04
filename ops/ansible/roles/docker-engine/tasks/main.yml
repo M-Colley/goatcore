@@ -27,16 +27,13 @@
   when: docker_present_probe.rc != 0
 
 - name: Add Docker apt signing key
-  args:
-    executable: /bin/bash
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      curl -fsSL https://download.docker.com/linux/{{ docker_engine_apt_distro }}/gpg \
-        | gpg --dearmor -o {{ docker_engine_apt_keyring }}
-      chmod a+r {{ docker_engine_apt_keyring }}
-    creates: "{{ docker_engine_apt_keyring }}"
-    executable: /bin/bash
+  ansible.builtin.get_url:
+    url: "https://download.docker.com/linux/{{ docker_engine_apt_distro }}/gpg"
+    dest: "{{ docker_engine_apt_keyring }}"
+    checksum: "sha256:{{ docker_engine_apt_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
   when: docker_present_probe.rc != 0
 
 - name: Add Docker apt source list

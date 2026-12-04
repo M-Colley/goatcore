@@ -18,7 +18,12 @@ crates/goatbuilder/src, ops/scripts/goat-standup.sh or ops/goatbuilder), either
   downloaded, and that task exists.
 
 A download whose checksum comes from a file fetched from the same place is not
-declared."""
+declared.
+
+A shell or command task that runs curl or wget against a literal https URL is a
+download the checks above cannot see, so it is refused: it becomes a get_url with
+a declared checksum. A curl or wget whose output goes to /dev/null is a probe,
+not a download."""
 import glob
 import re
 import unittest
@@ -40,6 +45,11 @@ VERIFIED_AFTER = {
     ("roles/goat-get/tasks/goatbuilder.yml", "goat-get | goatbuilder | fetch SHA256SUMS and its bundle to the controller"):
         "goat-get | goatbuilder | verify the signature over SHA256SUMS with goatbuilder's own verifier",
 }
+
+SHELL_MODULES = ("shell", "command", "raw", "ansible.builtin.shell", "ansible.builtin.command",
+                 "ansible.builtin.raw", "ansible.legacy.shell", "ansible.legacy.command")
+FETCHER = re.compile(r"(?<![\w.-])(curl|wget)(?![\w.-])")
+PROBE = re.compile(r"(-[a-zA-Z]*o|--output|-O|--output-document)[ =]?/dev/null|>\s*/dev/null|--spider")
 
 class Loader(yaml.SafeLoader):
     pass
@@ -155,6 +165,34 @@ def asserts_naming(node, var, out):
     return out
 
 
+def shell_text(spec):
+    if isinstance(spec, str):
+        return spec
+    if isinstance(spec, dict):
+        argv = spec.get("argv")
+        return " ".join(map(str, argv)) if isinstance(argv, list) else str(spec.get("cmd", ""))
+    return ""
+
+
+def shell_downloads(node, out):
+    """(task name, command text) for each shell or command task that runs curl or
+    wget against a literal https URL, except where every curl or wget is a probe."""
+    if isinstance(node, list):
+        for x in node:
+            shell_downloads(x, out)
+    elif isinstance(node, dict):
+        for m in SHELL_MODULES:
+            if m in node:
+                text = shell_text(node[m]) or str((node.get("args") or {}).get("cmd", ""))
+                joined = re.sub(r"\\\n", " ", text)
+                calls = [seg for seg in re.split(r"\n|;|&&|\|\||\|", joined) if FETCHER.search(seg)]
+                if "https://" in text and calls and not all(PROBE.search(c) for c in calls):
+                    out.append((node.get("name", "(unnamed)"), text))
+        for k in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            shell_downloads(node.get(k), out)
+    return out
+
+
 def downloads():
     for f in files():
         doc = load(f)
@@ -196,6 +234,44 @@ class DownloadsDeclareChecksum(unittest.TestCase):
                 if not (declared(value) or by_tag(value) and value == {}):
                     problems.append(f"{rel}: {name!r}: {var} is not declared as a digest, or a mapping of digests, in the play's vars or the role's defaults")
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_no_shell_task_downloads_over_https(self):
+        problems = []
+        for f in files():
+            rel = str(f.relative_to(ANSIBLE))
+            for name, _text in shell_downloads(load(f), []):
+                problems.append(f"{rel}: {name!r} runs curl or wget against an https URL; "
+                                "make it a get_url with a declared checksum")
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_the_rule_tells_a_download_from_a_probe(self):
+        tasks = yaml.safe_load("""
+        - name: key into gpg
+          ansible.builtin.shell: |
+            curl -fsSL https://example.org/gpg \\
+              | gpg --dearmor -o /etc/apt/keyrings/x.gpg
+        - name: through a function
+          ansible.builtin.shell:
+            cmd: |
+              base="https://example.org/r"
+              fetch() { curl -fsSL -o "$1" "$2"; }
+              fetch x.deb "$base/x.deb"
+        - name: wget argv
+          ansible.builtin.command:
+            argv: [wget, -q, -O, /tmp/x, https://example.org/x]
+        - name: probe
+          ansible.builtin.shell: curl -s -o /dev/null -w '%{http_code}' https://example.org/health
+        - name: probe, short flags
+          ansible.legacy.shell: curl -fso /dev/null https://example.org/health
+        - name: probe, redirected
+          ansible.builtin.shell: curl -fsS https://example.org/health >/dev/null
+        - name: raw download
+          ansible.builtin.raw: curl -fsSL https://example.org/i.sh | sh
+        - name: local
+          ansible.builtin.shell: curl -fsS http://127.0.0.1:9100/metrics
+        """)
+        self.assertEqual([n for n, _t in shell_downloads(tasks, [])],
+                         ["key into gpg", "through a function", "wget argv", "raw download"])
 
     def test_each_listed_download_still_exists(self):
         seen = {(str(f.relative_to(ANSIBLE)), name) for f, _doc, found in downloads() for name, _s, _v in found}

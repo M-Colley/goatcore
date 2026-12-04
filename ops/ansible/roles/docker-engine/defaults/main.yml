@@ -19,7 +19,11 @@ docker_engine_packages:
   - containerd.io
   - docker-buildx-plugin
   - docker-compose-plugin
-docker_engine_apt_keyring: /etc/apt/keyrings/docker.gpg
+# Docker's apt signing key, kept as downloaded (ASCII-armoured, so the file ends
+# in .asc for apt to read it). The digest is of that file, which is the same for
+# the ubuntu and the debian repository. A changed key fails the download, by design.
+docker_engine_apt_keyring: /etc/apt/keyrings/docker.asc
+docker_engine_apt_key_sha256: "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
 docker_engine_apt_sources_list: /etc/apt/sources.list.d/docker.list
 # Docker publishes one apt repository per distribution (download.docker.com/linux/<distro>).
 # The fact is "Ubuntu" or "Debian"; the repository path is the same word in lower case.
