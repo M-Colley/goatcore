@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-12-04). Decided by the program coordinator for the operator, under the operator's engineering delegation. Designed in [`federation-key-rotation.md`](../design/federation-key-rotation.md) §5; the stage and the partner's re-binding are built in later changes |
 | Date | 2026-12-03 |
 | Deciders | operator |
 | Repo scope | goat core (`crates/goatbuilder/src/federate/confirm.rs`, `crates/goatbuilder/src/federate/rotation.rs`, `ops/federation/standup/directory.py`, `docs/design/federation-key-rotation.md`) |
