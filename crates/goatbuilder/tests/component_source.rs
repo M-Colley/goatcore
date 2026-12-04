@@ -198,10 +198,25 @@ fn key(dir: &Path, name: &str) -> (PathBuf, String) {
     (at, public.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
 }
 
+/// Whether python3 imports PyYAML and jsonschema. A dry run that deploys a
+/// component renders its intent artifact against its schema, which needs both,
+/// and is refused without them (GB-383); CI installs them. Without them the test
+/// says what is missing and how to install it, then stops, as flows.rs does.
+fn render_deps() -> bool {
+    let ok = Command::new("python3").args(["-c", "import yaml, jsonschema"]).status().map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        eprintln!("skipped: the dry run renders the intent artifact, which needs python3 with PyYAML and jsonschema (pip install pyyaml jsonschema)");
+    }
+    ok
+}
+
 /// A component's play pinned by a signed tag, on both avenues: its signer's
 /// tag deploys, and another key's is refused before any host.
 #[test]
 fn a_signed_tag_pins_a_components_play_by_its_signer() {
+    if !render_deps() {
+        return;
+    }
     let w = World::new();
     let ((k, signer), (other, _)) = (key(&w.root.path().join("keys"), "release"), key(&w.root.path().join("keys"), "other"));
     let signed = |key: &Path, name: &str| git(&w.source, &["-c", "gpg.format=ssh", "-c", &format!("user.signingkey={}", key.display()), "tag", "-s", name, "-m", name]);
@@ -233,6 +248,9 @@ fn text(o: &Output) -> String {
 
 #[test]
 fn the_play_is_fetched_at_its_commit_and_run_with_goatcores_roles_first() {
+    if !render_deps() {
+        return;
+    }
     let w = World::new();
     let play = w.kept().join("deploy/example.yml");
     for o in w.both(&["--dry-run"]) {
