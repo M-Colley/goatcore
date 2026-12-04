@@ -408,7 +408,8 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
     // The posture is asked only where it decides phase 11: a declared founder
     // that is not also declared a joiner. A posture that cannot answer plans
     // the person's step (fails closed).
-    let phase11_mint = !joiner && gv_matches(&gv, "goatnet_founder", "true") && crate::secrets::store_declared(repo).is_some_and(|st| phase11_mints(&gv, &st));
+    let founder = declares_founder(&gv, lite);
+    let phase11_mint = !joiner && founder && crate::secrets::store_declared(repo).is_some_and(|st| phase11_mints(founder, &st));
     let join_founder_site = if joiner { gv_first(&gv, "join_founder_site") } else { String::new() };
     let join_founder_group = if join_founder_site.is_empty() { String::new() } else { format!("{}_hosts", join_founder_site.replace('-', "_")) };
     let acl_site = if joiner { join_founder_site.clone() } else { site.clone() };
@@ -469,11 +470,20 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
 /// it back from (ops/scripts/standup-bootstrap-token.py, ADR 1274).
 const PHASE11_STORES: &[&str] = &["env-file", "sops", "git-crypt", "1password"];
 
-/// Whether phase 11 is the run's own step: the site's group_vars declare
-/// `goatnet_founder: true` (unset is not enough; the step itself refuses it,
+/// Whether phase 11 is the run's own step: the site is declared a founder
+/// ([`declares_founder`]; unset is not enough, the step itself refuses it,
 /// GB-435) and the posture keeps a store copy (GB-436 otherwise).
-fn phase11_mints(gv: &Path, store: &str) -> bool {
-    gv_matches(gv, "goatnet_founder", "true") && PHASE11_STORES.contains(&store)
+fn phase11_mints(founder: bool, store: &str) -> bool {
+    founder && PHASE11_STORES.contains(&store)
+}
+
+/// Whether the site is declared a founder: its group_vars say
+/// `goatnet_founder: true`, or it is a goatlite whose group_vars phase 1 has not
+/// rendered yet. The render writes `goatnet_founder: true` for every goatlite
+/// (ops/scripts/goatlite-render.py), so the plan made before phase 1 is the plan
+/// the run carries out.
+fn declares_founder(gv: &Path, lite: bool) -> bool {
+    gv_matches(gv, "goatnet_founder", "true") || (lite && !gv.is_file())
 }
 
 /// Phase 11 on a founder whose posture keeps a store copy (ADR 1274): the
@@ -2051,7 +2061,8 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         if s.obs { format!("{} (parallel leg)", s.obs_group) } else { format!("none — {}", s.obs_why) },
         if o.dry_run { "(DRY RUN — nothing executes)" } else { "" }
     ))];
-    if !o.obs_only && !s.group_vars_exists {
+    // A goatlite's surface is not authored: phase 1 renders it from goatlite.yaml.
+    if !o.obs_only && !s.group_vars_exists && !s.lite {
         checks.push(Check { name: "banner".into(), ok: true, detail: format!("!! ops/ansible/group_vars/{} does not exist. This goatnet has no config surface yet, so nothing below can run. Author it first — it is a FILE INVENTORY (~30 files), not a single vars.yml: ops/scripts/standup-config-preflight.py {} --scaffold-plan; an inventory group [{}]; a cert manifest ops/enrollment/manifests/{}-certs.yaml (copy TEMPLATE-certs.yaml). Full pre-phase list: docs/operations/goatnet-standup.md §\"Before phase 1\".", s.group, s.group, s.group, s.site), fix: None });
     }
     // Fresh source (C3): once, before phase 1 touches a host. Every play then goes
@@ -2066,7 +2077,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         }
         // read_site asked the posture which store is in force on a declared
         // founder (its answer decides whether phase 11 mints, ADR 1274).
-        if !s.joiner && gv_matches(&repo.join("ops/ansible/group_vars").join(&s.group).join("vars.yml"), "goatnet_founder", "true") {
+        if !s.joiner && declares_founder(&repo.join("ops/ansible/group_vars").join(&s.group).join("vars.yml"), s.lite) {
             checks.push(row("probe-ran", crate::secrets::store_cmd(repo).line()));
         }
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
@@ -4284,8 +4295,17 @@ mod tests {
             ("goatnet_founder: false\n", "env-file", false),
         ] {
             std::fs::write(&gv, text).unwrap();
-            assert_eq!(phase11_mints(&gv, store), want, "{text:?} under {store}");
+            assert_eq!(phase11_mints(declares_founder(&gv, false), store), want, "{text:?} under {store}");
+            // A goatlite whose group_vars exist reads them like any site.
+            assert_eq!(phase11_mints(declares_founder(&gv, true), store), want, "lite: {text:?} under {store}");
         }
+        // A goatlite before phase 1 renders its group_vars: the render declares it
+        // the founder, so the plan made before phase 1 mints under a store copy.
+        let unrendered = t.path().join("absent/vars.yml");
+        assert!(declares_founder(&unrendered, true), "a goatlite's render writes goatnet_founder: true");
+        assert!(!declares_founder(&unrendered, false), "a site that is not lite has no founder declaration until one is written");
+        assert!(phase11_mints(declares_founder(&unrendered, true), "env-file"));
+        assert!(!phase11_mints(declares_founder(&unrendered, true), "openbao"));
         let o = Options { ack: "", env: "dev", site: "zagros", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
         for profile in ["lan", "internet"] {
             let mut s = test_site(false);
