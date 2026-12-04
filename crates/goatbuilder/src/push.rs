@@ -335,7 +335,7 @@ fn verify_phase(g: &str) {
 /// with `why` as its verdict, so `runs diff` sees it go from skipped to checked.
 fn skipped_verify(g: &str, why: &str) {
     verify_phase(g);
-    crate::runner::verdict(why);
+    crate::runner::skipped(why);
 }
 
 /// The mesh probe a deploy starts: what a dry run prints, and what runs.

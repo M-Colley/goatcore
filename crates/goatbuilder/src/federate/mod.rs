@@ -961,7 +961,10 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             }
         }
         if let Some(r) = run.as_mut().filter(|r| r.skips(ph)) {
-            checks.push(r.skipped(ph));
+            let skipped = r.skipped(ph);
+            crate::runner::phase(&ph.n.to_string(), &ph.label, purpose(ph.n));
+            crate::runner::skipped(&skipped.detail);
+            checks.push(skipped);
             continue;
         }
         checks.push(row("phase", format!("=== Phase {} [{}] {} ===", ph.n, ph.kind, ph.label)));
@@ -1559,6 +1562,7 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if let Some(r) = run.as_mut() {
                 r.end(ph, state::Outcome::Stopped, "waiting for the operator step");
             }
+            crate::runner::stopped(&ph.n.to_string(), &ph.label, &format!("an operator step: do it as the run's table shows, then re-run with --from {}", ph.n + 1));
             stopped = true;
             break;
         }

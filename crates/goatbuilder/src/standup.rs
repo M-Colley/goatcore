@@ -2156,6 +2156,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
                 }
                 if ph.kind == "MANUAL" {
                     checks.push(row("note", format!("^ OPERATOR STEP — run the above, then re-run with --from {}", ph.n + 1)));
+                    crate::runner::stopped(&ph.n.to_string(), &ph.label, &format!("an operator step: do it as the run's table shows, then re-run with --from {}", ph.n + 1));
                     // The person's work happens between this process and the
                     // next: an open row, closed by the run resumed after it.
                     record_stop(&s.state_dir, &timing_file, ph.n, &ph.label, "operator");

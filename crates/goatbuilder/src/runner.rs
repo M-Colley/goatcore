@@ -91,6 +91,9 @@ struct Phase {
     /// The graph node it runs, for a step that runs beside others under one
     /// phase id (phase 12's waves): its events carry it as `node`.
     node: Option<String>,
+    /// A result the verb gave it without a command (`skipped`, `stopped`), with
+    /// why: its `step-finish` carries these in place of one read from an exit.
+    ended: Option<(&'static str, String)>,
     /// When it opened, for its `step-finish` seconds.
     t0: Instant,
 }
@@ -166,6 +169,7 @@ const IN_BACKGROUND: &str = "started in the background; its end is not recorded"
 /// Close the open phase entry, if any: its end, its exit, its command count.
 fn close_phase(r: &mut Run) {
     let open = r.phase.as_ref().filter(|p| p.shown).map(|p| (p.node.clone(), p.t0));
+    let ended = r.phase.as_ref().and_then(|p| p.ended.clone());
     let failure = r.failure.take();
     let last_log = r.commands[r.phase_from..].iter().rev().find_map(|c| c.log.clone());
     let background = r.commands.len() > r.phase_from
@@ -194,14 +198,16 @@ fn close_phase(r: &mut Run) {
         // observability legs, the image pull) ends when the verb waits for it
         // (`background_done`), not when the next step opens.
         if let (Some((node, t0)), true) = (open, crate::progress::json()) {
-            if background {
+            if let Some((result, why)) = ended {
+                step_finish(Finish { step: &p.id, node: node.as_deref(), name: &p.name, t0, exit: None, commands: 0, result: Some(result), log: None, why: Some(vec![why]), codes: None, fix: None });
+            } else if background {
                 pending = Some(Pending { step: p.id.clone(), node, name: p.name.clone(), t0, log: last_log });
             } else {
                 let (why, codes, fix, log) = match failure {
                     Some(f) => (Some(f.why), Some(f.codes), f.fix, f.log.or(last_log)),
                     None => (None, None, None, last_log),
                 };
-                step_finish(Finish { step: &p.id, node: node.as_deref(), name: &p.name, t0, exit: p.exit, commands: p.commands, log, why, codes, fix });
+                step_finish(Finish { step: &p.id, node: node.as_deref(), name: &p.name, t0, exit: p.exit, commands: p.commands, result: None, log, why, codes, fix });
             }
         }
     }
@@ -230,6 +236,8 @@ struct Finish<'a> {
     t0: Instant,
     exit: Option<i32>,
     commands: usize,
+    /// The result the verb gave the step, when it gave one (`skipped`, `stopped`).
+    result: Option<&'static str>,
     log: Option<String>,
     why: Option<Vec<String>>,
     codes: Option<Vec<String>>,
@@ -239,7 +247,7 @@ struct Finish<'a> {
 /// The `step-finish` event of one step; a failed step is remembered as the one
 /// that stopped the run.
 fn step_finish(f: Finish) {
-    let result = step_result(f.exit, f.commands);
+    let result = f.result.unwrap_or_else(|| step_result(f.exit, f.commands));
     if result == "failed" {
         *FAILED_STEP.lock().unwrap_or_else(|e| e.into_inner()) = Some(f.step.to_string());
     }
@@ -285,7 +293,7 @@ pub fn background_done(log: &str, exit: Option<i32>) {
     } else {
         (None, None, None)
     };
-    step_finish(Finish { step: &w.step, node: w.node.as_deref(), name: &w.name, t0: w.t0, exit, commands: 1, log: Some(log.to_string()), why, codes, fix });
+    step_finish(Finish { step: &w.step, node: w.node.as_deref(), name: &w.name, t0: w.t0, exit, commands: 1, result: None, log: Some(log.to_string()), why, codes, fix });
 }
 
 /// The background steps the verb never waited for (the run stopped before it
@@ -478,6 +486,7 @@ fn open_phase(id: &str, name: &str, purpose: &str, node: Option<String>) {
             shown: false,
             usual: None,
             node,
+            ended: None,
             t0: Instant::now(),
         });
     }
@@ -490,6 +499,73 @@ pub fn verdict(text: &str) {
         if let Some(p) = r.phases.last_mut().filter(|p| p.ended.is_none()) {
             p.verdict = Some(text.to_string());
         }
+    }
+}
+
+/// The open step does not run: the plan holds it, and `why` says why. It
+/// prints its heading and `skipped: <why>`; under --progress json it ends with
+/// a `step-finish` whose result is `skipped`. The record keeps `why` as its
+/// verdict.
+pub fn skipped(why: &str) {
+    end_without_command("skipped", why);
+}
+
+/// Step `id`, named `name`, ends the run on purpose (the operator step): `why`
+/// says what the person does next. It prints its heading and `stopped: <why>`;
+/// under --progress json it ends with a `step-finish` whose result is
+/// `stopped`. It is not the run's failed step.
+pub fn stopped(id: &str, name: &str, why: &str) {
+    phase(id, name, "");
+    end_without_command("stopped", why);
+}
+
+/// The open step ends as `result` with `why`, having started no command.
+fn end_without_command(result: &'static str, why: &str) {
+    verdict(why);
+    let mut guard = lock_run();
+    let Some(r) = guard.as_mut() else { return };
+    if r.phase.is_none() {
+        return;
+    }
+    show_heading(r);
+    say_at(Level::Normal, &format!("  {result}: {why}"));
+    if let Some(p) = r.phase.as_mut() {
+        p.ended = Some((result, why.to_string()));
+    }
+    close_phase(r);
+    r.phase = None;
+}
+
+/// The open step's heading, once: the run's log path before the first one,
+/// then `Phase <id> · <name>` with its usual time, and its `step-start` event.
+fn show_heading(run: &mut Run) {
+    let Some(p) = run.phase.as_mut() else { return };
+    if p.shown {
+        return;
+    }
+    p.shown = true;
+    let purpose = if p.purpose.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", p.purpose)
+    };
+    if !run.log_shown {
+        run.log_shown = true;
+        if let Some(l) = crate::progress::log_path() {
+            say_at(Level::Normal, &format!("log {}", shown(&l)));
+        }
+    }
+    p.usual = run
+        .dir
+        .parent()
+        .and_then(|runs| crate::progress::usual_secs(runs, &run.verb, &p.id, &p.name));
+    let usual = p
+        .usual
+        .map(|u| format!("   (usually {})", crate::progress::human_secs(u)))
+        .unwrap_or_default();
+    say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}{usual}", p.id, p.name));
+    if crate::progress::json() {
+        event("step-start", serde_json::json!({"step": p.id, "node": p.node, "name": p.name, "usual_secs": p.usual}));
     }
 }
 
@@ -790,33 +866,8 @@ impl Cmd {
         };
         // A probe (a command outside any phase) is in the record and under -v
         // only; it prints a line of its own when it fails (`close`).
-        if let Some(p) = run.phase.as_mut() {
-            if !p.shown {
-                p.shown = true;
-                let purpose = if p.purpose.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", p.purpose)
-                };
-                if !run.log_shown {
-                    run.log_shown = true;
-                    if let Some(l) = crate::progress::log_path() {
-                        say_at(Level::Normal, &format!("log {}", shown(&l)));
-                    }
-                }
-                p.usual = run
-                    .dir
-                    .parent()
-                    .and_then(|runs| crate::progress::usual_secs(runs, &run.verb, &p.id, &p.name));
-                let usual = p
-                    .usual
-                    .map(|u| format!("   (usually {})", crate::progress::human_secs(u)))
-                    .unwrap_or_default();
-                say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}{usual}", p.id, p.name));
-                if crate::progress::json() {
-                    event("step-start", serde_json::json!({"step": p.id, "node": p.node, "name": p.name, "usual_secs": p.usual}));
-                }
-            }
+        if run.phase.is_some() {
+            show_heading(run);
             say_at(Level::Debug, &format!("  $ {line}   ({at})"));
         }
         // A stream the caller set is the caller's own: the runner neither copies
@@ -1647,6 +1698,85 @@ mod tests {
         assert_eq!(finishes[2]["step"], "observability-leg-stack", "{f}");
         assert_eq!(finishes[2]["result"], "not-waited", "{f}");
         assert_eq!(failed_step().as_deref(), Some("12"));
+    }
+
+    /// A step the plan holds that does not run prints its heading and
+    /// `skipped: <why>`, and the run's record keeps the reason as its verdict.
+    #[test]
+    fn a_skipped_step_says_so_and_why() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "deploy", vec![], None);
+        phase("verify:core", "every host of core names the declared ref", "");
+        skipped("--skip-verify was given");
+        let done = end().expect("the run");
+        let f = frame();
+        assert!(f.contains("Phase verify:core \u{b7} every host of core names the declared ref"), "{f}");
+        assert!(f.contains("  skipped: --skip-verify was given"), "{f}");
+        assert_eq!(done.phases[0].verdict.as_deref(), Some("--skip-verify was given"), "{:?}", done.phases);
+    }
+
+    /// Under --progress json a skipped step ends with a step-finish whose result
+    /// is `skipped`, with its reason in `why` and no exit.
+    #[test]
+    fn progress_json_a_skipped_step_finishes_skipped_with_why() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        crate::progress::set_json_in_test(Some(true));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "deploy", vec![], None);
+        phase("verify:core", "every host of core names the declared ref", "");
+        skipped("--skip-verify was given");
+        end();
+        crate::progress::set_json_in_test(None);
+        let f = frame();
+        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
+        let start = events.iter().find(|e| e["event"] == "step-start").unwrap_or_else(|| panic!("{f}"));
+        assert_eq!(start["step"], "verify:core", "{f}");
+        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        assert_eq!(finishes.len(), 1, "{f}");
+        assert_eq!(finishes[0]["result"], "skipped", "{f}");
+        assert_eq!(finishes[0]["why"], serde_json::json!(["--skip-verify was given"]), "{f}");
+        assert!(finishes[0].get("exit").is_none_or(|e| e.is_null()), "{f}");
+    }
+
+    /// A step that ends the run on purpose (the operator step) prints its heading
+    /// and `stopped: <why>`.
+    #[test]
+    fn a_stopped_step_says_so_and_why() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        stopped("11", "the operator step", "run the step above, then resume with --from 12");
+        end();
+        let f = frame();
+        assert!(f.contains("Phase 11 \u{b7} the operator step"), "{f}");
+        assert!(f.contains("  stopped: run the step above, then resume with --from 12"), "{f}");
+    }
+
+    /// Under --progress json a stopped step ends with a step-finish whose result
+    /// is `stopped`, with its reason in `why`; a stop on purpose is not a failure.
+    #[test]
+    fn progress_json_a_stopped_step_finishes_stopped_and_is_not_a_failure() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        crate::progress::set_json_in_test(Some(true));
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        stopped("11", "the operator step", "run the step above, then resume with --from 12");
+        end();
+        crate::progress::set_json_in_test(None);
+        let f = frame();
+        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
+        let start = events.iter().find(|e| e["event"] == "step-start").unwrap_or_else(|| panic!("{f}"));
+        assert_eq!((start["step"].as_str(), start["name"].as_str()), (Some("11"), Some("the operator step")), "{f}");
+        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        assert_eq!(finishes.len(), 1, "{f}");
+        assert_eq!(finishes[0]["result"], "stopped", "{f}");
+        assert_eq!(finishes[0]["why"], serde_json::json!(["run the step above, then resume with --from 12"]), "{f}");
+        assert_eq!(failed_step(), None, "a stop on purpose is not a failure");
     }
 
     fn frame_peek() -> String {

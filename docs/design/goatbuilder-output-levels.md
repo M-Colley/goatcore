@@ -4,11 +4,11 @@ Status: built in part, 2026-12-01. **Built** (the second to fourth PRs below):
 the four levels and `GOATBUILDER_LEVEL`, the run's log and its retention, the
 failure block, quiet's table, debug's setting names for the project settings
 and a run's inputs, the running line of a step that runs in the foreground,
-with its usual time and its task, and `--progress json`'s events, steps that
-run side by side included, all unit- and fixture-tested, not measured on a
-host. **Designed, not built**: running lines for steps that run at the same
-time (in text, and `step-running` for them in JSON), the `skipped` and
-`stopped` results, steps for `grow` and `image`, and the read-only verbs' child
+with its usual time and its task, `--progress json`'s events, steps that
+run side by side included, and the `skipped` and `stopped` results, all unit-
+and fixture-tested, not measured on a host. **Designed, not built**: running
+lines for steps that run at the same time (in text, and `step-running` for them
+in JSON), steps for `grow` and `image`, and the read-only verbs' child
 processes at verbose and debug.
 Tracking issue: #1562.
 
@@ -102,6 +102,11 @@ Phase 2 · baseline: host baseline, then LUKS on the data disk   (usually 7m50s)
   ends one that is waiting (C10), as today.
 - A step outside a phase (a probe: the fresh-source check, a `git` read) prints
   nothing when it passes, as today.
+- A step the plan holds that does not run prints its heading and
+  `skipped: <why>` (`deploy`'s verify step for a group it skips, a `federate`
+  phase unchanged since it passed). A step that ends the run on purpose prints
+  its heading and `stopped: <why>` (the operator step of `standup` and
+  `federate`). **Built**.
 
 **The running line.** While a step runs past 30 seconds, one line says it is
 alive:
@@ -277,7 +282,11 @@ Every event carries `schema` and `event`:
   running in the background when the run stopped, which the run did not wait
   for; its log has its end), `skipped` (a step the plan holds that did not run,
   with its reason in `why`) and `stopped` (a step that ends the run on purpose,
-  such as the operator step). `skipped` and `stopped` are designed, not built.
+  such as the operator step), each with its reason in `why` and no `exit`. A
+  `stopped` step is not the run's failed step. `skipped` and `stopped` are
+  **built**: `skipped` for `deploy`'s skipped verify steps and `federate`'s
+  phases unchanged since they passed, `stopped` for the operator step of
+  `standup` and `federate`.
 - Steps run side by side in max-speed: phase 12's waves, the observability
   legs and the image pull start in the background. Each step's `step-finish`
   comes when the run waits for that step, keyed to it, with its own time and
