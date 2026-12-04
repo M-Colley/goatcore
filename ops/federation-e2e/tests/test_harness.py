@@ -35,7 +35,10 @@
    key-rotation scenario, so a refusal can never mark a check the catalog does not hold.
    Before the first key turns, units/rotation.sh journals both sides' confirmations (phases
    5 and 6, with the partner's key, its CA fingerprint and our agreement's digest), as the
-   partner's step after a transport rotation does.
+   partner's step after a transport rotation does. Every file in units/rotation-keys.d/
+   is read in name order, none when the directory is empty or absent; a key whose file
+   defines rot_partner_step_<key> has that function run as the partner's step, in place
+   of the unit's own step or BLOCKED mark for that key.
 7. lib/hostfw.sh's edge values, rendered by roles/goat-host-firewall and read by
    lib/fwdeclared.py: the probe sessions' REST ports (PL_PORT to PL_PORT+2) are admitted
    from the docker host and from the ops host, the driver's address when FE2E_DRIVER is
@@ -974,6 +977,41 @@ def refused_marks_checks():
           "refused marks: rot_one still skips the second side's rotate once the first side was refused")
 
 
+def rotation_key_steps_checks():
+    """units/rotation.sh reads every units/rotation-keys.d/*.sh in name order (none when the
+    directory is absent or empty), and rot_one hands the partner's step for a key to
+    rot_partner_step_<key> when such a file defines it, with the rotating side, the
+    partner and the side's order; without it, the unit's own step or BLOCKED mark stands."""
+    load = 'eval "$(sed -n \'/^rot_load_key_steps()/,/^}/p\' units/rotation.sh)"; rot_load_key_steps; '
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "units"))
+        p = subprocess.run(["bash", "-c", "set -eu; " + load + "echo loaded"], cwd=ROOT,
+                           capture_output=True, text=True, env={**os.environ, "HERE": d})
+        check(p.returncode == 0 and p.stdout.strip() == "loaded",
+              f"key steps: an absent units/rotation-keys.d stops the unit: rc {p.returncode} {p.stderr.strip()}")
+        kd = os.path.join(d, "units", "rotation-keys.d")
+        os.makedirs(kd)
+        with open(os.path.join(kd, "b-second.sh"), "w") as f:
+            f.write('ORDER="${ORDER:-}b"\n')
+        with open(os.path.join(kd, "a-first.sh"), "w") as f:
+            f.write('ORDER="${ORDER:-}a"\nrot_partner_step_signing() { echo "step $*"; }\n')
+        with open(os.path.join(kd, "notes.txt"), "w") as f:
+            f.write("ORDER=x\n")
+        p = subprocess.run(["bash", "-c", "set -eu; " + load + 'echo "$ORDER"; declare -F rot_partner_step_signing'],
+                           cwd=ROOT, capture_output=True, text=True, env={**os.environ, "HERE": d})
+        check(p.returncode == 0 and p.stdout.split() == ["ab", "rot_partner_step_signing"],
+              f"key steps: units/rotation-keys.d/*.sh not read in name order, or a file not ending .sh read: {p.stdout!r} {p.stderr.strip()}")
+    src = open(os.path.join(ROOT, "units", "rotation.sh"), encoding="utf-8").read()
+    check(re.search(r"^rot_load_key_steps$", src, re.M) is not None,
+          "key steps: units/rotation.sh defines rot_load_key_steps but never calls it")
+    body = src.split("rot_one() {", 1)[1].split("\n}\n", 1)[0] if "rot_one() {" in src else ""
+    hook = 'if declare -F "rot_partner_step_$k" >/dev/null; then\n    "rot_partner_step_$k" "$s" "$them" "$ord"\n  else'
+    at = body.find(hook)
+    rest = body[at:] if at >= 0 else ""
+    check(at >= 0 and rest.find("partner-keyring-$ord\" BLOCKED") > 0 and rest.find('case "$k" in') > 0
+          and rest.find("signing) rot_die") > 0,
+          "key steps: rot_one does not run rot_partner_step_<key> in place of its own partner step and BLOCKED mark")
+
 def refused_changed_nothing_checks():
     """A refused rotation's proof that it changed nothing counts in the verdict: the catalog
     has refused-changed-nothing-<key>-<side> for every key, on the unit's own step, and a
@@ -1411,6 +1449,7 @@ gbrelease_checks()
 joinsite_checks()
 joinsite_lab_checks()
 refused_marks_checks()
+rotation_key_steps_checks()
 refused_changed_nothing_checks()
 rotate_refusal_checks()
 live_images_checks()

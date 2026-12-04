@@ -30,6 +30,20 @@ eval "$(declare -f unit_main | sed '1s/^unit_main /rot_peering_up /')"
 # shellcheck source=/dev/null
 . "$HERE/lib/flow.sh"
 
+# Per-key extensions: every units/rotation-keys.d/*.sh, read in name order. A file that
+# defines rot_partner_step_<key> runs the partner's step for that key (arguments: the
+# rotating side, the partner, the side's order first or second) in place of the unit's own
+# step or BLOCKED mark for it, in rot_one. No file is needed: without one, nothing changes.
+rot_load_key_steps() {
+  local f
+  for f in "$HERE"/units/rotation-keys.d/*.sh; do
+    [ -f "$f" ] || continue
+    # shellcheck source=/dev/null
+    . "$f"
+  done
+}
+rot_load_key_steps
+
 # FE2E_ROT_KEYS: a subset of the keys, in this order, for a run that measures some of them
 # (a key left out is not rotated and its checks are not recorded).
 ROT_KEYS="${FE2E_ROT_KEYS:-leaves carrier transport signing}"
@@ -189,45 +203,48 @@ sys.exit(1 if problems else 0)
 PY
   rot_all_material "$them" "$pa"
   rec "rot-partner-kept-$k-$s" -- diff "$pb" "$pa"
-  if [ "$k" = signing ]; then
-    # Our new verifying key in the partner's keyring is the partner's step (§5), not built yet.
-    local ord; ord="$([ "$s" = "$NATED" ] && echo first || echo second)"
-    mark "key-rotation.partner-keyring-$ord" BLOCKED "the partner's step that takes our new verifying key into its keyring waits on the operator's decision in docs/design/federation-key-rotation.md §5"
+  if declare -F "rot_partner_step_$k" >/dev/null; then
+    "rot_partner_step_$k" "$s" "$them" "$ord"
+  else
+    if [ "$k" = signing ]; then
+      # Our new verifying key in the partner's keyring is the partner's step (§5), not built yet.
+      mark "key-rotation.partner-keyring-$ord" BLOCKED "the partner's step that takes our new verifying key into its keyring waits on the operator's decision in docs/design/federation-key-rotation.md §5"
+    fi
+    case "$k" in
+      # LAB TRIAL (ADR 1229, local only): the partner's step after a transport rotation, as
+      # §5 and the K4 row give it: the partner's phase 5 takes our new package once its digest
+      # is confirmed (--accept-partner-package, the digest read from our side as on the call),
+      # and its phases to 14 run on it; its phase 11 replaces our peer key, and the tunnel
+      # comes back. The times bound the tunnel gap: our rotation ends, their step starts, the
+      # first handshake after it.
+      transport)
+        local d t0 pub fp ad
+        d="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/ours.canonical.json" | cut -d' ' -f1)"
+        # The lab binds the keyring by hand (lib/engine.sh), so no confirmation 1 is
+        # journaled on the partner's side: its phase 5 asks the keys with the package. The
+        # values are the ones the call would read: our verifying key and our CA fingerprint.
+        pub="$(cat "$WORK/$s/keys/signing.pub")"
+        fp="$(docker exec "$(drv_host "$s")" python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identity"]["ca_fingerprint"])' "/var/lib/goat-federation/$them/ours.canonical.json")"
+        # Nor is confirmation 2 journaled through the command: the agreement digest is
+        # passed too. The agreement carries no WireGuard key, so it is the one held now.
+        ad="$(docker exec "$(drv_host "$them")" sha256sum "/var/lib/goat-federation/$s/agreement.json" | cut -d' ' -f1)"
+        t0="$(date +%s.%N)"; printf '%s\tpartner-step-start\n' "$t0" >> "$RECORD/rot-$k-$s.times"
+        rec "rot-partner-step-$k-$s" -- bash -c "DRIVE_EXTRA='--accept-partner-package $d --partner-key $pub --partner-ca-fingerprint $fp --agreement-digest $ad' drive_x '$them' '$s' '$AVENUE' 5 14"
+        # drive_x stops at phase 10's hand-off; phase 11 is where the partner replaces our
+        # peer key. It stops at 13: phase 14 through drive has no acceptance surfaces, and
+        # the acceptance step below covers 14.
+        # rec.py starts its command as a program; drive is a function, exported to child
+        # shells by lib/engine.sh's export_helpers, so it runs through bash -c.
+        rec "rot-partner-step-from-11-$k-$s" -- bash -c "drive '$them' '$s' '$AVENUE' 11 13"
+        printf '%s\tpartner-step-end\n' "$(date +%s.%N)" >> "$RECORD/rot-$k-$s.times"
+        rec "rot-tunnel-back-$k-$s" -- bash -c \
+          "i=\$(iface '$s' '$them'); for _ in \$(seq 1 30); do t=\$(docker exec $HP-$s-edge wg show \$i latest-handshakes | cut -f2); [ \"\${t:-0}\" -gt '${t0%%.*}' ] 2>/dev/null && break; sleep 2; done
+           docker exec $HP-$s-edge wg show \$i latest-handshakes; printf 'first handshake after the partner step began: %s (step began %s)\\n' \"\${t:-none}\" '${t0%%.*}'
+           [ \"\${t:-0}\" -gt '${t0%%.*}' ] 2>/dev/null"
+        ;;
+      signing) rot_die "the partner's step after a $k rotation waits on the operator's decision in docs/design/federation-key-rotation.md §5" ;;
+    esac
   fi
-  case "$k" in
-    # LAB TRIAL (ADR 1229, local only): the partner's step after a transport rotation, as
-    # §5 and the K4 row give it: the partner's phase 5 takes our new package once its digest
-    # is confirmed (--accept-partner-package, the digest read from our side as on the call),
-    # and its phases to 14 run on it; its phase 11 replaces our peer key, and the tunnel
-    # comes back. The times bound the tunnel gap: our rotation ends, their step starts, the
-    # first handshake after it.
-    transport)
-      local d t0 pub fp ad
-      d="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/ours.canonical.json" | cut -d' ' -f1)"
-      # The lab binds the keyring by hand (lib/engine.sh), so no confirmation 1 is
-      # journaled on the partner's side: its phase 5 asks the keys with the package. The
-      # values are the ones the call would read: our verifying key and our CA fingerprint.
-      pub="$(cat "$WORK/$s/keys/signing.pub")"
-      fp="$(docker exec "$(drv_host "$s")" python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identity"]["ca_fingerprint"])' "/var/lib/goat-federation/$them/ours.canonical.json")"
-      # Nor is confirmation 2 journaled through the command: the agreement digest is
-      # passed too. The agreement carries no WireGuard key, so it is the one held now.
-      ad="$(docker exec "$(drv_host "$them")" sha256sum "/var/lib/goat-federation/$s/agreement.json" | cut -d' ' -f1)"
-      t0="$(date +%s.%N)"; printf '%s\tpartner-step-start\n' "$t0" >> "$RECORD/rot-$k-$s.times"
-      rec "rot-partner-step-$k-$s" -- bash -c "DRIVE_EXTRA='--accept-partner-package $d --partner-key $pub --partner-ca-fingerprint $fp --agreement-digest $ad' drive_x '$them' '$s' '$AVENUE' 5 14"
-      # drive_x stops at phase 10's hand-off; phase 11 is where the partner replaces our
-      # peer key. It stops at 13: phase 14 through drive has no acceptance surfaces, and
-      # the acceptance step below covers 14.
-      # rec.py starts its command as a program; drive is a function, exported to child
-      # shells by lib/engine.sh's export_helpers, so it runs through bash -c.
-      rec "rot-partner-step-from-11-$k-$s" -- bash -c "drive '$them' '$s' '$AVENUE' 11 13"
-      printf '%s\tpartner-step-end\n' "$(date +%s.%N)" >> "$RECORD/rot-$k-$s.times"
-      rec "rot-tunnel-back-$k-$s" -- bash -c \
-        "i=\$(iface '$s' '$them'); for _ in \$(seq 1 30); do t=\$(docker exec $HP-$s-edge wg show \$i latest-handshakes | cut -f2); [ \"\${t:-0}\" -gt '${t0%%.*}' ] 2>/dev/null && break; sleep 2; done
-         docker exec $HP-$s-edge wg show \$i latest-handshakes; printf 'first handshake after the partner step began: %s (step began %s)\\n' \"\${t:-none}\" '${t0%%.*}'
-         [ \"\${t:-0}\" -gt '${t0%%.*}' ] 2>/dev/null"
-      ;;
-    signing) rot_die "the partner's step after a $k rotation waits on the operator's decision in docs/design/federation-key-rotation.md §5" ;;
-  esac
   for x in "$s" "$them"; do
     rec "rot-acceptance-$k-$x" --expect-in "acceptance-counts:" --expect-in "skip=0" --expect-in "fail=0" \
       --expect-not-in "ACCEPTANCE FAILED" --expect-not-in "ACCEPTANCE INCOMPLETE" -- bash -c "accept_as '$x' '$(other "$x")' '$AVENUE'"
