@@ -27,8 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Clone goatcore (public, read-only)
-        run: git clone --quiet --filter=blob:none --no-checkout https://github.com/USAREUR-AF/goatcore.git goatcore
+      - name: Clone goatcore (public, read-only), checking out only this directory
+        run: |
+          set -euo pipefail
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/USAREUR-AF/goatcore.git goatcore
+          # git subtree split needs the directory in a working tree.
+          git -C goatcore sparse-checkout set --no-cone ops/postgres/change-journal
+          git -C goatcore checkout --quiet origin/main
 
       - name: Split ops/postgres/change-journal with its history
         working-directory: goatcore
