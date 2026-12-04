@@ -455,7 +455,7 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
         join_founder_site,
         join_founder_group,
         acl_site,
-        mgmt_fqdn: gv_first(&gv, "public_mgmt_fqdn"),
+        mgmt_fqdn: mgmt_fqdn(&gv, lite_cfg.as_ref().and_then(|c| c.lite.as_ref())),
         intra_pair: gv_matches(&gv, "intra_site_pair", "true"),
         fenced: gv_matches(&gv, "dashboard_oauth2_proxy_enabled", "true") || gv_matches(&gv, "netbird_dashboard_split_enabled", "true"),
         obs,
@@ -475,6 +475,24 @@ const PHASE11_STORES: &[&str] = &["env-file", "sops", "git-crypt", "1password"];
 /// GB-435) and the posture keeps a store copy (GB-436 otherwise).
 fn phase11_mints(founder: bool, store: &str) -> bool {
     founder && PHASE11_STORES.contains(&store)
+}
+
+/// The management API's name (public_mgmt_fqdn). A goatlite whose group_vars phase 1
+/// has not rendered yet gets the name the render writes, netbird.<zone>, the zone being
+/// lite.internet.zone when it is grown to the internet, else lite.zone or <name>.lan
+/// (ops/scripts/goatlite-render.py): the plan is made before phase 1, and phase 12 in
+/// the same run reaches the API at this name.
+fn mgmt_fqdn(gv: &Path, lite: Option<&config::Lite>) -> String {
+    match lite {
+        Some(l) if !gv.is_file() => {
+            let zone = match &l.internet {
+                Some(i) => i.zone.clone(),
+                None => l.zone.clone().filter(|z| !z.trim().is_empty()).unwrap_or_else(|| format!("{}.lan", l.name)),
+            };
+            format!("netbird.{}", zone.trim().to_lowercase().trim_end_matches('.'))
+        }
+        _ => gv_first(gv, "public_mgmt_fqdn"),
+    }
 }
 
 /// Whether the site is declared a founder: its group_vars say

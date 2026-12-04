@@ -1241,6 +1241,12 @@ mod tests {
         std::fs::create_dir_all(full_dir.join("ops/goatbuilder")).unwrap();
         let grown = grow(&lite_fixture(), None).unwrap();
         std::fs::write(full_dir.join("ops/goatbuilder/goatbuilder.yaml"), serde_yaml::to_string(&grown).unwrap()).unwrap();
+        // A goatlite grows after its first run, so the grown checkout carries what
+        // that run's phase 1 rendered. The plan reads the management name from it;
+        // the goatlite's first plan uses the name the render will write.
+        let gv = full_dir.join("ops/ansible/group_vars/pasture_hosts");
+        std::fs::create_dir_all(&gv).unwrap();
+        std::fs::write(gv.join("vars.yml"), "public_mgmt_fqdn: netbird.pasture.lan\n").unwrap();
 
         let lite_all = plan_steps(&lite_dir);
         let full = plan_steps(&full_dir);

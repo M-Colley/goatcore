@@ -107,3 +107,26 @@ fn the_first_plan_shows_phase_11_as_the_lite_run_does_it() {
         "{p11:?}"
     );
 }
+
+/// Phase 12's ACL play reaches the management API at the name phase 1 renders,
+/// public_mgmt_fqdn: netbird.<lite.zone> (ops/scripts/goatlite-render.py). The plan
+/// is made before phase 1 writes it, and phase 12 in that same run was given an
+/// empty host (`netbird_mgmt_url=https://`).
+#[test]
+fn the_first_plan_gives_phase_12_the_management_name_phase_1_renders() {
+    let rows = first_plan(true);
+    let urls: Vec<String> = rows
+        .iter()
+        .filter_map(|(_, d)| {
+            d.split_once("netbird_mgmt_url=")
+                .map(|x| x.1.split_whitespace().next().unwrap_or("").to_string())
+        })
+        .collect();
+    assert!(
+        !urls.is_empty(),
+        "phase 12 passes the management URL: {rows:?}"
+    );
+    for u in &urls {
+        assert_eq!(u, "https://netbird.pasture.lan", "{rows:?}");
+    }
+}
