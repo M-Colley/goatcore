@@ -1,12 +1,22 @@
-# Runs only in the standalone repository USAREUR-AF/pg-change-journal, where this
-# directory is the repository root. In goatcore it sits under
-# ops/postgres/change-journal/.github/ and GitHub does not run it.
+# The standalone repository USAREUR-AF/pg-change-journal runs this workflow from
+# its main branch. In goatcore it sits under
+# ops/postgres/change-journal/.github/ and GitHub does not run it there.
 #
-# Keeps the standalone repository's main equal to goatcore's
-# ops/postgres/change-journal/, history included. It reads the public goatcore
-# repository and writes only to this repository with this repository's own
-# workflow token; nothing outside this repository holds a credential for it.
-# The split carries this file, so every run keeps the workflow in place.
+# Keeps the standalone repository equal to goatcore's
+# ops/postgres/change-journal/ (ADR 1290, "Packaging and mirror"):
+#   goatcore-history  the directory's full history, split from goatcore and
+#                     pushed with a lease;
+#   main              the directory's tree, brought in by a pull request that
+#                     this workflow opens and merges once the organisation's
+#                     required checks pass (mirror/sync-main.py).
+# Both are written with a short-lived installation token of the GitHub App
+# goat-change-journal-mirror, installed on this repository only: its pull
+# requests trigger the required workflows, which a workflow's own token cannot.
+# The App's ID is the repository variable MIRROR_APP_ID and its private key the
+# repository secret MIRROR_APP_PRIVATE_KEY. goatcore is read anonymously.
+#
+# main carries this file too, so a change to it in goatcore reaches main
+# through the same pull request.
 name: mirror-from-goatcore
 
 on:
@@ -15,7 +25,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mirror-from-goatcore
@@ -27,6 +37,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: The App's credentials are configured
+        env:
+          APP_ID: ${{ vars.MIRROR_APP_ID }}
+          HAS_KEY: ${{ secrets.MIRROR_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$APP_ID" ] || [ "$HAS_KEY" != "true" ]; then
+            echo "::error::set the repository variable MIRROR_APP_ID and the secret MIRROR_APP_PRIVATE_KEY (the goat-change-journal-mirror App); nothing was synced"
+            exit 1
+          fi
+
+      - name: Mint the App's installation token (this repository, contents and workflows)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.MIRROR_APP_ID }}
+          private-key: ${{ secrets.MIRROR_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
       - name: Clone goatcore (public, read-only), checking out only this directory
         run: |
           set -euo pipefail
@@ -36,25 +65,39 @@ jobs:
           git -C goatcore checkout --quiet origin/main
 
       - name: Split ops/postgres/change-journal with its history
+        id: split
         working-directory: goatcore
         run: |
           set -euo pipefail
           git subtree split --prefix=ops/postgres/change-journal -b split origin/main >/dev/null
-          echo "split head: $(git rev-parse --short split)"
+          echo "goatcore=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+          echo "split head: $(git rev-parse --short split) from goatcore $(git rev-parse --short origin/main)"
 
-      - name: Update this repository's main
+      - name: Update goatcore-history
         working-directory: goatcore
         env:
-          TOKEN: ${{ github.token }}
+          TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          remote="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
-          current=$(git ls-remote "$remote" refs/heads/main | cut -f1)
+          # The token travels in a header, never in a URL.
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          remote="https://github.com/${REPO}.git"
+          current=$(git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote "$remote" refs/heads/goatcore-history | cut -f1)
           if [ "$current" = "$(git rev-parse split)" ]; then
-            echo "main is already the split; nothing to do"
-            exit 0
+            echo "goatcore-history is already the split; nothing to do"
+          else
+            # The lease refuses if the branch moved since it was read (an empty
+            # value means it must not exist yet).
+            git -c http.extraheader="AUTHORIZATION: basic $auth" push --force-with-lease="refs/heads/goatcore-history:${current}" "$remote" split:refs/heads/goatcore-history
+            echo "goatcore-history -> $(git rev-parse --short split)"
           fi
-          # The split is the history of goatcore's directory, so main follows it
-          # exactly; the lease refuses if main moved since it was read.
-          git push --force-with-lease="refs/heads/main:${current}" "$remote" split:refs/heads/main
+
+      - name: Bring main to the split's tree through a pull request
+        working-directory: goatcore
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          GOATCORE: ${{ steps.split.outputs.goatcore }}
+        run: python3 ops/postgres/change-journal/mirror/sync-main.py --repo "$REPO" --split split --goatcore-head "$GOATCORE"
