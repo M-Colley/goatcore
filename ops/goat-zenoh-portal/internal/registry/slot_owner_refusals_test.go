@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // refusedHere reports whether err is the store's refusal at a site that does
@@ -35,6 +36,7 @@ func refusedHere(err error) bool {
 
 func atSite(t *testing.T, r *registry.Registry, site string) {
 	t.Helper()
+	registrytest.RecordSite(t, r.DB(), site)
 	if err := r.SetSite(t.Context(), site); err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +557,7 @@ func TestEnrolmentGuardReadsTheStoredOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `CREATE TEMPORARY TABLE portal_enrolment_write (held boolean) ON COMMIT DROP`); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT goat_installer.enrolment_mark()`); err != nil {
 			t.Fatal(err)
 		}
 		_, err = tx.ExecContext(ctx, q, args...)

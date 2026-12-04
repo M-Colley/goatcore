@@ -7,6 +7,7 @@ package registry_test
 // site (no site name) runs them as before.
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
@@ -20,6 +21,28 @@ import (
 func legacyRows(t *testing.T, r *registry.Registry) string {
 	t.Helper()
 	ctx := t.Context()
+	// The rows predate the installer's record: take it away while they are
+	// written, and put it back after.
+	var installed bool
+	if err := r.DB().GetContext(ctx, &installed, `SELECT to_regclass('goat_installer.site') IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if installed {
+		var hub, epoch, site sql.NullString
+		if err := r.DB().QueryRowContext(ctx, `SELECT (SELECT site FROM goat_installer.hub), (SELECT epoch FROM goat_installer.hub),
+			(SELECT name FROM goat_installer.site)`).Scan(&hub, &epoch, &site); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.DB().ExecContext(ctx, `DELETE FROM goat_installer.hub; DELETE FROM goat_installer.site`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := r.DB().ExecContext(ctx, `INSERT INTO goat_installer.hub (site, epoch) SELECT $1, $2 WHERE $1::text IS NOT NULL`, hub, epoch); err != nil {
+				t.Fatal(err)
+			}
+			registrytest.RecordSite(t, r.DB(), site.String)
+		}()
+	}
 	if _, err := r.InitializeSlotPool(ctx, "start-fills-test", 4); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +108,7 @@ func TestStartFillsDoNotRunAwayFromTheHub(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
 	legacyRows(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +132,7 @@ func TestStartFillsRunAtTheHubOnceOnly(t *testing.T) {
 	r, _ := openWithHubEpoch(t, "site_a", testEpoch)
 	ctx := t.Context()
 	anchor := legacyRows(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +185,7 @@ func TestStartFillsWaitWhileTheSitesDisagreeOnTheHub(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
 	legacyRows(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +211,7 @@ func TestStartFillsLeaveStampsWithoutAnEpoch(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
 	anchor := legacyRows(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

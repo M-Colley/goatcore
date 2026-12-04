@@ -77,13 +77,35 @@ func mapSiteError(err error) error {
 // records one: every owner check would pass, at every site.
 var ErrSiteNameCleared = errors.New("this registry records a site name and none was given")
 
+// ErrSiteNotInstalled refuses a start whose GOAT_SITE is not the name the
+// installer records at this site (goat_installer.site, schema version 13), or
+// where the installer records the goatnet's hub but no name for this site.
+var ErrSiteNotInstalled = errors.New("GOAT_SITE is not the site name the installer records in this database")
+
 // SetSite records the name of the site this portal runs at (design §9.1 P5),
 // read from GOAT_SITE at start. The name is local to this site's database.
 // An empty name is a portal at one site only: every owner check passes. A
 // name once recorded is never cleared: an empty name at such a registry is
-// ErrSiteNameCleared.
+// ErrSiteNameCleared. Where the installer records this site's name, a
+// different name is ErrSiteNotInstalled; so is any name where the installer
+// records the hub but no site name.
 func (r *Registry) SetSite(ctx context.Context, site string) error {
 	site = strings.TrimSpace(site)
+	var rec struct {
+		Installed sql.NullString `db:"installed"`
+		Only      bool           `db:"only"`
+	}
+	if err := r.db.GetContext(ctx, &rec, `SELECT portal_installer_site() AS installed, portal_site_from_installer_only() AS only`); err != nil {
+		return fmt.Errorf("read the installer's site name: %w", err)
+	}
+	switch {
+	case rec.Installed.Valid && rec.Installed.String != site:
+		return fmt.Errorf("%w: GOAT_SITE=%q, the installer records %q; set GOAT_SITE=%s, or run the goat-zenoh-portal-store role with goatnet_site set to this site's name",
+			ErrSiteNotInstalled, site, rec.Installed.String, rec.Installed.String)
+	case !rec.Installed.Valid && rec.Only:
+		return fmt.Errorf("%w: the installer records the goatnet's hub here but no name for this site; run the goat-zenoh-portal-store role with goatnet_site set to this site's name",
+			ErrSiteNotInstalled)
+	}
 	if site == "" {
 		cur, err := r.Site(ctx)
 		if err != nil {

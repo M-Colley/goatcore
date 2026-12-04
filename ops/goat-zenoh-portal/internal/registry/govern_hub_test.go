@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 func nominate(t *testing.T, r *registry.Registry, org, identity string) string {
@@ -24,6 +25,7 @@ func nominate(t *testing.T, r *registry.Registry, org, identity string) string {
 func TestGovernAdminRemovalIsHubOnly(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +34,8 @@ func TestGovernAdminRemovalIsHubOnly(t *testing.T) {
 	}
 	g1 := nominate(t, r, "org-hub", "11111111-1111-4111-8111-111111111111")
 	g2 := nominate(t, r, "org-hub", "22222222-2222-4222-8222-222222222222")
+
+	registrytest.RecordSite(t, r.DB(), "site_b")
 
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
@@ -42,6 +46,8 @@ func TestGovernAdminRemovalIsHubOnly(t *testing.T) {
 	if got, _ := r.GetGovernAdmin(ctx, g1); got.Status != registry.GovernAdminActive {
 		t.Fatalf("site_b's refused removal changed the row: %+v", got)
 	}
+
+	registrytest.RecordSite(t, r.DB(), "site_a")
 
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 func TestASecondSitesHoldIsKept(t *testing.T) {
@@ -18,6 +19,7 @@ func TestASecondSitesHoldIsKept(t *testing.T) {
 	ctx := t.Context()
 	const ref = "ident-p31"
 	for _, site := range []string{"site_a", "site_b"} {
+		registrytest.RecordSite(t, r.DB(), site)
 		if err := r.SetSite(ctx, site); err != nil {
 			t.Fatal(err)
 		}

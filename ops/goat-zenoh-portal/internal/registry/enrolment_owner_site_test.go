@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // testEpoch is 128 bits of hex, as goat.hub_epoch must be.
@@ -27,6 +28,7 @@ func ownedSlot(t *testing.T, r *registry.Registry) registry.Slot {
 	if _, err := r.InitializeSlotPool(ctx, "owner-site-test", 4); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +43,7 @@ func ownedSlot(t *testing.T, r *registry.Registry) registry.Slot {
 			t.Fatal(err)
 		}
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +73,14 @@ func TestEnrolmentOnlyAtTheOwningSite(t *testing.T) {
 	r, _ := openWithHubEpoch(t, "site_a", testEpoch)
 	ctx := t.Context()
 	s := ownedSlot(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RecordMachineEnrollment(ctx, s.SlotID, "cust-hub", "SENSOR", "manual", "unit-x", nil); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("enrolment of site_b's slot at the hub: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +107,7 @@ func TestRestampOnlyAtTheHubOverridesTheOwner(t *testing.T) {
 	if err := r.RestampMachineCustody(ctx, s.SlotID, "cust-two", "SENSOR", "manual", "unit-x", nil, "op"); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("re-stamp at site_b: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +124,7 @@ func TestRestampOnlyAtTheHubOverridesTheOwner(t *testing.T) {
 		t.Fatalf("captured re-stamps = %d, %v; want 1", captured, err)
 	}
 	// Within this assignment the owner may not enrol again.
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +151,7 @@ func TestRestampNeedsTheHubEpoch(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
 	s := ownedSlot(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +167,7 @@ func TestCustodyEndsAtTheSiteThatEndsTheAnchor(t *testing.T) {
 	r, _ := openWithHubEpoch(t, "site_a", testEpoch)
 	ctx := t.Context()
 	s := ownedSlot(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +178,14 @@ func TestCustodyEndsAtTheSiteThatEndsTheAnchor(t *testing.T) {
 	if err := r.SetMachineGrant(ctx, custodian.SlotID, 5, "unit-x", "", "operator"); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RecordMachineEnrollment(ctx, s.SlotID, custodian.SlotID, "SENSOR", "manual", "unit-x", nil); err != nil {
 		t.Fatalf("site_b enrols its machine under site_a's custodian: %v", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

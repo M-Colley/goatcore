@@ -21,6 +21,7 @@ func TestHubRepairVerbs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	ctx := t.Context()
 	ranges, err := registry.ParseSlotRanges("site_a:0-1,site_b:2-3")
 	if err != nil {
@@ -29,6 +30,7 @@ func TestHubRepairVerbs(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // Migration step 3 finds the generation-0 slots whose index had an earlier
@@ -144,6 +145,7 @@ func TestReissue_onlyAtTheSlotsOwnerSite(t *testing.T) {
 	if err := r.SetHub(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +160,7 @@ func TestReissue_onlyAtTheSlotsOwnerSite(t *testing.T) {
 	if g := slotGeneration(t, r, a(0)); g != 0 {
 		t.Fatalf("site_b moved site_a's slot to generation %d", g)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

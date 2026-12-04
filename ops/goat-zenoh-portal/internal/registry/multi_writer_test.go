@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 func TestMigrationsAreNumberedInOrder(t *testing.T) {
@@ -134,6 +135,7 @@ func TestLegacyKeyDigestIsLearntLocally(t *testing.T) {
 func TestDecisionAtTheOwnerSiteOnly(t *testing.T) {
 	r := open(t)
 	ctx := t.Context()
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +152,7 @@ func TestDecisionAtTheOwnerSiteOnly(t *testing.T) {
 	}
 
 	// At another site: refused, and nothing minted.
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +168,7 @@ func TestDecisionAtTheOwnerSiteOnly(t *testing.T) {
 	}
 
 	// At the owner: once.
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +233,7 @@ func TestSlotRangesAndCollectOnce(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +241,7 @@ func TestSlotRangesAndCollectOnce(t *testing.T) {
 	if err != nil || s.Idx != 2 || s.AssignmentID == nil {
 		t.Fatalf("claim at site_b = %+v, %v; want idx 2 with an assignment", s, err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -341,6 +347,7 @@ func TestSiteNameIsLocalState(t *testing.T) {
 	r := open(t)
 	ctx := t.Context()
 	for _, site := range []string{"", "site_a", "site_a", "site_b"} {
+		registrytest.RecordSite(t, r.DB(), site)
 		if err := r.SetSite(ctx, site); err != nil {
 			t.Fatal(err)
 		}

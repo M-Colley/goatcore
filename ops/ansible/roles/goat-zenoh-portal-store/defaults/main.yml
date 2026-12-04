@@ -60,8 +60,9 @@ portal_db_port: 5432
 portal_db_user: portal
 portal_db_name: portal_registry
 # The record of the goatnet's hub the portal reads (installer/hub.sql),
-# installed into portal_db_name by tasks/postgres-db.yml; its row comes from
-# goatnet_hub_site and goatnet_hub_epoch.
+# installed into portal_db_name by tasks/postgres-db.yml; its rows come from
+# goatnet_hub_site and goatnet_hub_epoch, and this site's name from
+# goatnet_site.
 portal_hub_installer_sql: "{{ role_path }}/../../../goat-zenoh-portal/installer/hub.sql"
 # Same delivery as the spire and id console database passwords: the deployer's
 # environment, resolved per command from the secret store (ADR 1186; the

@@ -79,6 +79,7 @@ func hubAsSeenBy(t *testing.T, dsn string, session string) (hub, epoch string, r
 
 func TestHubSettingsDoNotMoveTheHub(t *testing.T) {
 	r, dsn := openWithHub(t, "site_a")
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(t.Context(), "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +151,7 @@ func TestHubEpochIsReadOnlyFromTheRecord(t *testing.T) {
 	}
 	defer func() { _ = r.Close() }()
 	s := ownedSlot(t, r)
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(t.Context(), "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -347,6 +349,7 @@ func TestHubOnlyWritesRefusedWithNoRecordedHub(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		registrytest.RecordSite(t, r.DB(), "site_a")
 		if err := r.SetSite(t.Context(), "site_a"); err != nil {
 			t.Fatal(err)
 		}

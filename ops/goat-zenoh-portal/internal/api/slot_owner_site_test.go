@@ -36,6 +36,7 @@ func TestSlotOwnerRefusalsAnswerNotOwnerSite(t *testing.T) {
 
 	at := func(site string) {
 		t.Helper()
+		registrytest.RecordSite(t, reg.DB(), site)
 		if err := reg.SetSite(ctx, site); err != nil {
 			t.Fatal(err)
 		}

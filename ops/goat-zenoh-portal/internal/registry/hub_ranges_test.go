@@ -30,7 +30,7 @@ func openWithHub(t *testing.T, hub string) (*registry.Registry, string) {
 }
 
 // openWithHubEpoch is openWithHub that also records the hub epoch ("" leaves
-// none).
+// none). The installer records the hub as this site's name too.
 func openWithHubEpoch(t *testing.T, hub, epoch string) (*registry.Registry, string) {
 	t.Helper()
 	dsn := registrytest.DSN(t)
@@ -40,6 +40,9 @@ func openWithHubEpoch(t *testing.T, hub, epoch string) (*registry.Registry, stri
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	// The database starts as the hub's own: the installer records the hub as
+	// this site, until a test moves it with RecordSite and SetSite.
+	registrytest.RecordSite(t, r.DB(), hub)
 	return r, dsn
 }
 
@@ -84,6 +87,7 @@ func TestSlotRangesAreWrittenOnlyAtTheHub(t *testing.T) {
 
 	// A portal at site_b never inserts: before the hub's ranges have
 	// arrived its declared list differs from what it holds, and it stops.
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +108,7 @@ func TestSlotRangesAreWrittenOnlyAtTheHub(t *testing.T) {
 	}
 
 	// The hub writes them, and the same list again is a no-op.
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +124,7 @@ func TestSlotRangesAreWrittenOnlyAtTheHub(t *testing.T) {
 
 	// site_b now holds the hub's ranges: the same list starts; an empty or a
 	// different one stops, naming both.
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +151,7 @@ func TestSlotRangesAreWrittenOnlyAtTheHub(t *testing.T) {
 func TestTheHubRefusesAnOverlappingRange(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +185,7 @@ func TestTheHubRefusesAnOverlappingRange(t *testing.T) {
 func TestTheHubKeepsEveryHeldRange(t *testing.T) {
 	r, _ := openWithHub(t, "site_a")
 	ctx := t.Context()
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +269,7 @@ func TestANamedSiteClaimsNothingWhileNoRangeIsStored(t *testing.T) {
 	if _, err := r.InitializeSlotPool(ctx, "salt", 6); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -268,12 +277,15 @@ func TestANamedSiteClaimsNothingWhileNoRangeIsStored(t *testing.T) {
 		t.Fatalf("site_b claimed with no range stored: slot %+v, err %v", s, err)
 	}
 
+	registrytest.RecordSite(t, r.DB(), "site_a")
+
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ApplySlotRanges(ctx, mustRanges(t, "site_a:0-1,site_b:2-3"), "site_a", "site_a"); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -284,12 +296,14 @@ func TestANamedSiteClaimsNothingWhileNoRangeIsStored(t *testing.T) {
 
 	// The hub removes the ranges to replace the list: until it writes the
 	// new one, site_b claims nothing.
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := openDSN(t, dsn).ExecContext(ctx, `DELETE FROM slot_ranges`); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}

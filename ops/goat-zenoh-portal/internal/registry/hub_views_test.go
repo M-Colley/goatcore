@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // putView writes site's row of portal_hub_views as a replicated row arrives.
@@ -41,6 +42,7 @@ func TestAPortalWhoseHubRecordsAnotherHubDoesNotStart(t *testing.T) {
 	r := open(t)
 	ctx := t.Context()
 	putView(t, r, "site_a", "site_c")
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +76,7 @@ func TestNoSiteOwnsAnOwnerlessRecordWhileTheHubsDiffer(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +100,7 @@ func TestNoSiteOwnsAnOwnerlessRecordWhileTheHubsDiffer(t *testing.T) {
 func TestASiteWritesOnlyItsOwnHubView(t *testing.T) {
 	r := open(t)
 	ctx := t.Context()
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +147,7 @@ func TestASlotTwoRangesHoldIsTheHubs(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +159,7 @@ func TestASlotTwoRangesHoldIsTheHubs(t *testing.T) {
 		t.Fatalf("site_a on a slot site_b's range also holds: %v, want ErrNotOwnerSite (the hub's)", err)
 	}
 	for _, site := range []string{"site_a", "site_b"} {
+		registrytest.RecordSite(t, r.DB(), site)
 		if err := r.SetSite(ctx, site); err != nil {
 			t.Fatal(err)
 		}
@@ -167,6 +173,7 @@ func TestASlotTwoRangesHoldIsTheHubs(t *testing.T) {
 			}
 		}
 	}
+	registrytest.RecordSite(t, r.DB(), "site_c")
 	if err := r.SetSite(ctx, "site_c"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +203,7 @@ func TestTheHubForgetsARetiredSitesHubView(t *testing.T) {
 	}
 	slot := registry.SlotAnchor("retired", 2) // outside every range: the hub's
 	putView(t, r, "site_c", "site_c")         // site_c, once the hub, now retired
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,6 +213,7 @@ func TestTheHubForgetsARetiredSitesHubView(t *testing.T) {
 	if err := r.ForgetHubView(ctx, "site_c"); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("site_b removing site_c's hub view: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +261,7 @@ func TestTheHubRemovesAnOverlappingRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	stray := registry.SlotRange{Site: "site_b", Lo: 1, Hi: 1}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +271,7 @@ func TestTheHubRemovesAnOverlappingRange(t *testing.T) {
 	if err := r.RemoveSlotRange(ctx, stray); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("site_b removing a range: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_c")
 	if err := r.SetSite(ctx, "site_c"); err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +304,7 @@ func TestNoSiteRemovesARangeWhileTheHubsDiffer(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
