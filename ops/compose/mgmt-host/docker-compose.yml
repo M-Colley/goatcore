@@ -293,6 +293,10 @@ services:
       signal-a:
         condition: service_started
     environment:
+      # Geolocation off: nothing in goatcore reads a peer's location, and at start
+      # the service downloads its databases from pkgs.netbird.io and exits when it
+      # cannot (tests/test_netbird_mgmt_geolocation_off.py).
+      NB_DISABLE_GEOLOCATION: "true"
       # Postgres superuser DSN — fine for Phase 1-2 pilot validation; production
       # would use a scoped `netbird` role (docs/design/ha-multi-site.md §5.5).
       # client_encoding=UTF8 is required: the pgedge image's initdb defaults to
