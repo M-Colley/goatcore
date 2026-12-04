@@ -48,11 +48,12 @@ jobs:
       # CI is not actually bringing containers up.
       SITE_NAME: ci
       POSTGRES_SUPERUSER_PASSWORD: ci-test-only
-      # The compose files name no image for postgres-a/-b or signal-a/-b; a
-      # deploy renders these two from the goatnet's pins. Any reference
-      # satisfies interpolation here.
+      # The compose files name no image for postgres-a/-b, signal-a/-b or
+      # mgmt-host-bootstrap; a deploy renders these three from the goatnet's
+      # pins. Any reference satisfies interpolation here.
       POSTGRES_SPOCK_IMAGE: ghcr.io/example/postgres-spock:sha-abc1234
       SIGNAL_SERVER_IMAGE: ghcr.io/example/signal-server:sha-abc1234
+      MGMT_HOST_BOOTSTRAP_IMAGE: ghcr.io/example/mgmt-host-bootstrap:sha-abc1234
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

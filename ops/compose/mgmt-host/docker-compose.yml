@@ -590,17 +590,12 @@ services:
   #
   # Source: ops/mgmt-host-bootstrap/. Tests at .github/workflows/mgmt-host-bootstrap.yml.
   #
-  # Image: a goatnet names its own in .env as MGMT_HOST_BOOTSTRAP_IMAGE,
-  # rendered by Ansible from its mgmt_host_bootstrap_image pin (the pin table
-  # for a listed goatnet, group_vars otherwise), as
-  # ghcr.io/<org>/mgmt-host-bootstrap:<tag>[@sha256:<digest>]. Pin discipline
-  # (ADR 0703) asks for a digest-pinned reference in production. The :latest
-  # fallback below is the public build, for ad-hoc invocation
-  # (`compose run --rm`) where no pin is set — never long-lived. The
-  # compose-lint pin-compat job (ops/ci/check-pin-compat.sh) flags any service
-  # whose in-file fallback is a tag-only ref; this one is on its allowlist.
+  # Image: MGMT_HOST_BOOTSTRAP_IMAGE in .env, rendered by Ansible from the
+  # mgmt_host_bootstrap_image pin (ops/pins/fleet-pins.yaml), a digest-pinned
+  # reference (ADR 0703). There is no fallback: unset, compose stops and names
+  # the variable (tests/test_mgmt_host_bootstrap_pinned.py).
   mgmt-host-bootstrap:
-    image: ${MGMT_HOST_BOOTSTRAP_IMAGE:-ghcr.io/usareur-af/mgmt-host-bootstrap:latest}
+    image: ${MGMT_HOST_BOOTSTRAP_IMAGE:?set MGMT_HOST_BOOTSTRAP_IMAGE in .env (the mgmt_host_bootstrap_image pin)}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:

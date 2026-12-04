@@ -228,10 +228,6 @@ check_postgres_spock() {
 # Any new entry to the allowlist needs a comment in the relevant compose
 # file naming this script and explaining why a tag-only default is OK.
 DIGEST_ALLOWLIST=(
-  # mgmt-host-bootstrap: rebuilt by CI on every main push, and run one-shot
-  # (`compose run --rm`), never long-lived. A goatnet names its own reference
-  # in .env. See the compose comment in ops/compose/mgmt-host/docker-compose.yml.
-  "ghcr.io/usareur-af/mgmt-host-bootstrap"
   # SPIRE server/agent (Phase-A overlay docker-compose.spire.yml):
   # upstream images, deploy-time-pinned by digest via the goatnet's pins
   # (SPIRE_SERVER_IMAGE/SPIRE_AGENT_IMAGE). In-tree default is a
