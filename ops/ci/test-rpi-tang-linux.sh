@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# ops/ci/test-rpi-tang-linux.sh — run ops/rpi-base-image/04-bind-tang.sh --device-only
-# against a real LUKS2 device (a loop device over a scratch file) and a real Tang
-# server (tangd on this machine, on a free local port), and read what it did.
+# ops/ci/test-rpi-tang-linux.sh — run the Pi's Tang step --device-only against a
+# real LUKS2 device (a loop device over a scratch file) and a real Tang server
+# (tangd on this machine, on a free local port), and read what it did. It runs
+# every check below once for each form of the step: ops/rpi-base-image/
+# 04-bind-tang.sh (Ubuntu 24.04) and ops/rpi-base-image/dracut/04-bind-tang.sh
+# (Ubuntu 26.04), which bind the device the same way.
 #
 #   1. Refusals, before the device changes: a URL that is not one, a thumbprint
 #      that is not one, and a thumbprint of another key (Clevis does not trust
@@ -41,7 +44,7 @@ if [ "${CI:-}" != true ] && [ "$i_am_ci" = 0 ]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-STEP_SCRIPT="$REPO_ROOT/ops/rpi-base-image/04-bind-tang.sh"
+STEP_SCRIPTS="$REPO_ROOT/ops/rpi-base-image/04-bind-tang.sh $REPO_ROOT/ops/rpi-base-image/dracut/04-bind-tang.sh"
 
 [ "$(uname -s)" = Linux ] || { echo "SKIP-NOT-POSSIBLE: Linux only" >&2; exit 2; }
 SUDO=""
@@ -98,10 +101,16 @@ start_server() {
     for _i in $(seq 1 50); do curl -fsS "$URL/adv" >/dev/null 2>&1 && return 0; sleep 0.1; done
     echo "FAIL: tangd did not answer at $URL" >&2; exit 2
 }
+printf 'the recovery passphrase\n' > "$WORK/pass"
+
+check_step() { # check_step <the step script>: every check, on a new device
+STEP_SCRIPT="$1"
+echo "== $STEP_SCRIPT"
+[ -f "$STEP_SCRIPT" ] || { fail "$STEP_SCRIPT is missing"; return 0; }
 start_server
 
 # A LUKS2 device with its passphrase in keyslot 0, as encrypt-rootfs.sh leaves the root.
-printf 'the recovery passphrase\n' > "$WORK/pass"
+rm -f "$WORK/disk.img"
 truncate -s 64M "$WORK/disk.img"
 LOOP="$($SUDO losetup --find --show "$WORK/disk.img")"
 $SUDO cryptsetup luksFormat --batch-mode --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$WORK/pass" "$LOOP"
@@ -146,6 +155,11 @@ refused "a binding to this URL with another key is refused, named by its keyslot
 kill -- "-$SERVER" 2>/dev/null || true; wait "$SERVER" 2>/dev/null || true; SERVER=""
 if $SUDO clevis luks unlock -d "$LOOP" -n "$MAP" 2>/dev/null; then fail "the device opened with the server stopped"; $SUDO cryptsetup close "$MAP" || true; else pass "with the server stopped, the binding opens nothing"; fi
 if $SUDO cryptsetup --test-passphrase open --type luks2 "$LOOP" --key-file "$WORK/pass"; then pass "the recovery passphrase still opens it"; else fail "the recovery passphrase no longer opens it"; fi
+$SUDO losetup -d "$LOOP" 2>/dev/null || true
+LOOP=""
+}
+
+for s in $STEP_SCRIPTS; do check_step "$s"; done
 
 echo "test-rpi-tang-linux: $FAILS failed"
 [ "$FAILS" = 0 ]

@@ -530,7 +530,8 @@ the proofs that need one say so.
 What each part supports today: the steps download and are written for
 **Ubuntu 24.04**. `doctor --target` accepts a Pi on 26.04, built some other way,
 and its `os` row says the steps install 24.04 only. 26.04 through these steps is
-not built.
+not built, except its Tang step, `dracut/04-bind-tang.sh`, which `goatbuilder
+image` does not run yet.
 
 ## Bench procedure: a Pi 5 from blank media to a verified machine
 
@@ -615,6 +616,7 @@ Each application repo lives separately and only adds its own binaries / configs 
 | `03b-headless-dropbear-unlock.sh` | Pi | Adopt-in-place companion to `03`: bakes `dropbear-initramfs` + static initramfs IP + NIC driver so a headless SSH-only Pi can be encrypted over the network; fail-closed verify of the loaded initramfs before you reboot |
 | `04-enroll-yubikey.sh` | Pi | Programs YubiKey slot 2 (HMAC), enrolls response into LUKS w/ pbkdf2, installs initramfs keyscript + hook |
 | `04-bind-tang.sh` | Pi | Binds the root to a Tang server (`http://<host>[:<port>]`) with Clevis, trusted by its key thumbprint alone (a binding to that URL with another key is refused, by its keyslot); converts that keyslot to PBKDF2-SHA256 with 600000 iterations through a pipe; checks the binding opens the root; writes the root's crypttab line with no keyscript (`rootfs <part> none luks,initramfs`, so cryptroot prompts and Clevis answers; a keyscript line, the YubiKey's, is refused: they are alternatives); adds `ip=:::::eth0:dhcp` to the kernel command line unless it or `initramfs.conf` already configures the network (03b's static `IP=`); checks the loaded initramfs holds clevis, its Tang pin and curl. The running system's netplan takes eth0 over from the initramfs at hand-off. The passphrase stays as the recovery. Tested against a real LUKS2 device and tangd in `ops/ci/test-rpi-tang-linux.sh` |
+| `dracut/04-bind-tang.sh` | Pi (Ubuntu 26.04) | The Tang step for 26.04, whose initramfs is dracut's: binds the root as `04-bind-tang.sh` does (the same code), then writes `/etc/dracut.conf.d/91-goat-tang.conf` (the `clevis` and `clevis-pin-tang` modules), rebuilds every installed kernel's initramfs with dracut, copies the newest with `flash-kernel`, reads clevis, its Tang pin, curl and `clevis-luks-askpass` back from `/boot/firmware/initrd.img`, and last adds `rd.neednet=1` and `ip=dhcp` (unless an `ip=` is there) to `cmdline.txt`. Needs the root named on the command line (`rd.luks.name=<UUID>=rootfs`) by the 26.04 encryption |
 | `05-enable-fips.sh` | Pi | OpenSSL FIPS provider build + activate, sshd algorithm restriction, optional dropbear purge |
 | `helper-scripts/encrypt-rootfs.sh` | Pi (initramfs) | Reencrypts rootfs in-place. Auto-detects USB keyfile (`.lek`) vs passphrase mode. Auto-resumes if the LUKS reencryption flag is left set. |
 | `helper-scripts/encrypt-rootfs-unlock.sh` | Pi (initramfs) | Manual unlock helper for first boot after encryption |
