@@ -63,9 +63,10 @@ goatbuilder status --env zagros --mock "$WORK"
 goatbuilder assay zagros --values ops/goatbuilder/fixtures/goatnet-from-scratch/02-first-federated-node/assay-values.yaml --plan
 ```
 
-**Checkpoint 1.** Your output matches
+**Checkpoint 1.** The output of both blocks above, the `diff` first and then the
+three commands, matches
 `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/02-first-federated-node.txt`
-apart from the milliseconds. Read it for three things:
+apart from the milliseconds. Read it for four things:
 
 - The difference adds one site (`role: joiner`, `joins: alpha`) and two
   components. That is the whole declaration.
