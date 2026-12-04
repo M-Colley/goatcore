@@ -8,7 +8,8 @@
 # (lib/flow.sh), with a reader on each receiving core that records each number's arrival
 # time (lib/samples.py), for the whole scenario. For each key in turn (leaves, carrier,
 # transport, signing), {A} rotates it and then {B}: the material is read before and after,
-# `goatbuilder federate rotate <partner> <key>` runs on the rotating side, and the checks of
+# `goatbuilder federate rotate <partner> <key>` runs on the rotating side (for the leaves,
+# followed by phase 10's admission and phases 11 to 13, as an operator does), and the checks of
 # §6 read what changed, what did not, what was retired, what a rerun of the ordinary command
 # does, and which numbers each reader missed during the key's step (samples-<key>). For the
 # leaves, "retired" is the exposure the design states: the old leaf, kept before the side
@@ -56,6 +57,9 @@ ROT_KEYS="${FE2E_ROT_KEYS:-leaves carrier transport signing}"
 # shellcheck disable=SC2016 # $DRIVE_EXTRA is written into drive_x's body, expanded when it runs
 eval "$(declare -f drive | sed '1s/^drive /drive_x /; s/\(goatbuilder -C \/opt\/goat --yes federate .*--to "\$to"\)$/\1 $DRIVE_EXTRA/')"
 export -f drive_x
+# Phase 10 of the leaves leg runs lib/engine.sh's review_and_admit in rec's child shell.
+export -f review_and_admit admit_by_role core_declare rec
+export ACL_ASSEMBLE REC
 # drive's environment for `goatbuilder federate rotate <partner> <key>` (ROT_KEY): the rotation
 # re-runs phases (8 for the leaves, 3 after a carrier or transport key), which read the same
 # values as the command does (FED_CA_CERT/KEY, FED_WORK, GOAT_CONTEXT, the signing key, the
@@ -208,6 +212,16 @@ sys.exit(1 if problems else 0)
 PY
   rot_all_material "$them" "$pa"
   rec "rot-partner-kept-$k-$s" -- diff "$pb" "$pa"
+  if [ "$k" = leaves ]; then
+    # The rotate stops at phase 10's operator step. The leaves leg goes on as an operator
+    # does: phase 10's admission on this side, the setup's review_and_admit, which places
+    # the new core leaf and restarts the router on it; then phases 11 to 13, where phase 12
+    # places the new edge and republisher leaves. The partner's edge trusts our CA, which a
+    # leaves rotation keeps, so the partner runs nothing. Both steps fall in this side's
+    # window. review_and_admit records its own steps through rec, so a failed one fails this.
+    rec "rot-admit-leaves-$s" -- bash -c "FAILS=0; review_and_admit '$s' '$them' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+    rec "rot-from-11-leaves-$s" -- bash -c "drive '$s' '$them' '$AVENUE' 11 13"
+  fi
   if declare -F "rot_partner_step_$k" >/dev/null; then
     "rot_partner_step_$k" "$s" "$them" "$ord"
   else
@@ -254,13 +268,17 @@ PY
     rec "rot-acceptance-$k-$x" --expect-in "acceptance-counts:" --expect-in "skip=0" --expect-in "fail=0" \
       --expect-not-in "ACCEPTANCE FAILED" --expect-not-in "ACCEPTANCE INCOMPLETE" -- bash -c "accept_as '$x' '$(other "$x")' '$AVENUE'"
   done
-  # The ordinary command again, from phase 1 with nothing changed: the resume skips 3, 6
-  # and 9 (and the stops at 5 and 10, unchanged since they passed), and nothing rotates.
+  # The ordinary command again, phases 1 to 13 with nothing changed: the resume skips 3, 6
+  # and 9 (and the stops at 5 and 10, unchanged since they passed), phase 13 runs (its
+  # heading printed, and no skip), and nothing rotates.
+  # It stops at 13: phase 14 through drive has no acceptance surfaces, and the acceptance
+  # steps above cover 14.
   local ro="$RECORD/rot-rerun-after-$k-$s.out"
   rec "rot-rerun-after-$k-$s" -- bash -c \
-    "drive '$s' '$them' '$AVENUE' 1 14 > '$ro' 2>&1; rc=\$?; tail -40 '$ro'
+    "drive '$s' '$them' '$AVENUE' 1 13 > '$ro' 2>&1; rc=\$?; tail -40 '$ro'
      [ \$rc = 0 ] || exit \$rc
      for n in 3 6 9; do grep -q \"phase \$n unchanged since it passed\" '$ro' || { echo \"phase \$n was not skipped\"; exit 1; }; done
+     grep -q 'Phase 13 ' '$ro' && ! grep -q 'phase 13 unchanged since it passed' '$ro' || { echo 'phase 13 did not run'; exit 1; }
      ! grep -qF -- '--rotate' '$ro' || { echo 'the ordinary command rotated something'; exit 1; }"
 }
 
@@ -417,15 +435,16 @@ for l in ("a2b", "b2a"):
 print(open(os.path.join(d, "rot-samples.json")).read().strip()); print("problems:", bad or "none")
 sys.exit(1 if bad else 0)
 PY
-  # Per key, at both readers: no number missing across the step, and for transport and
-  # carrier, whose step has a gap by design (§3), every number re-delivered after it.
+  # Per key, at both readers: no number missing across the step. Leaves, carrier and
+  # transport restart what carries the flow, so each rotating side may have one gap of
+  # 5 to 60 s inside its window, and nothing is lost outside it.
   for k in $ROT_KEYS; do
     case " $ROT_REFUSED " in *" $k "*) continue ;; esac
     local rots
     rots="$(awk -F'\t' '$2 == "side-start" { a[$3] = $1 } $2 == "side-end" && ($3 in a) { printf "--rotation %s %s ", a[$3], $1 }' "$RECORD/rot-$k.window")"
     rec "rot-samples-$k" -- bash -c \
       "lo=\$(cut -f1 '$RECORD/rot-$k.window' | sort -n | head -1); hi=\$(cut -f1 '$RECORD/rot-$k.window' | sort -n | tail -1)
-       python3 '$HERE/lib/samples.py' check --from \$lo --to \$hi $(case "$k" in transport|carrier) echo --gap ;; esac) $rots \
+       python3 '$HERE/lib/samples.py' check --from \$lo --to \$hi $(case "$k" in leaves|transport|carrier) echo --gap ;; esac) $rots \
          --sent '$RECORD/flow-a2b.sent' --arrived '$RECORD/flow-a2b.arrived' --sent '$RECORD/flow-b2a.sent' --arrived '$RECORD/flow-b2a.arrived'"
   done
   # Not decidable yet: how much may be lost across a rotation (the same question as B4's).

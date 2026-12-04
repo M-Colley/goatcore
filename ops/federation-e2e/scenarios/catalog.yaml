@@ -1293,7 +1293,7 @@ scenarios:
       FED_SIGNING_KEY), whose digest must change, and, as its own check (partner-keyring), its
       verifying key in the partner's keyring, which must change too; the partner's step for
       that waits on §5, and the check reads BLOCKED until it exists. After each rotation the
-      ordinary command from phase 1 skips 3, 6 and 9 and rotates nothing (rerun-after). A
+      ordinary command, phases 1 to 13, skips 3, 6 and 9 and rotates nothing (rerun-after). A
       rotation the goatbuilder under test refuses (GB-189, GB-282, GB-312, GB-317) is shown to change
       nothing: both sides' material is as before it and no carrier key was set aside
       (refused-changed-nothing); a rotation that runs marks that check NOT APPLICABLE. Once
@@ -1301,9 +1301,12 @@ scenarios:
       key in no peer list on the partner's interface, the old carrier key in none on the
       forwarder (old-retired); for leaves, the opposite: each side's old leaf, kept before it
       rotated, still opens a session to the far edge, and the seconds until its notAfter are
-      recorded as the exposure the design states (old-retired-leaves). Per key, no number is missing at either reader across the key's step, and
-      for transport and carrier, whose step has a gap by design, every number is re-delivered
-      after it, the gap named in seconds (samples-<key>). A key the goatbuilder under test
+      recorded as the exposure the design states (old-retired-leaves). For leaves, each side
+      then runs phase 10's admission and phases 11 to 13, as an operator does. Per key, no
+      number is missing at either reader across the key's step; for leaves, carrier and
+      transport, whose step restarts what carries the flow, each rotating side may have one
+      gap of 5 to 60 s inside its window, and nothing is lost outside it, each gap named in
+      seconds (samples-<key>). A key the goatbuilder under test
       refuses (GB-189, GB-282, GB-312 for a carrier whose forwarder is declared by hand, or GB-317 for a carrier on a side with no forwarder) has every check of its own marked BLOCKED with the refusal's
       words, and the next key goes on. The forced SPIRE CA rotation is not driven yet
       (spire-ca-rotation, BLOCKED).

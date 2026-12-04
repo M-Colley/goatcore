@@ -19,10 +19,12 @@ recorder and the check of §6's `samples-<key>` row.
         SENT is lib/flow.sh's flow-<label>.sent (<release time> TAB <key> TAB <HTTP code>),
         ARRIVED this recorder's file for the same flow. The step is the time window
         [T0, T1]. Every sample released inside the window counts, at every reader:
-          - a release the sending core did not accept (a code other than 2xx) fails;
+          - a release the sending core did not accept (a code other than 2xx) fails,
+            except as --gap below;
           - a number that never reached the reader is missing, and missing fails;
-          - with --gap (the transport and carrier keys, whose step has a gap by design,
-            §3), a late number passes, and so does a number lost inside a rotation's gap:
+          - with --gap (the leaves, carrier and transport keys, whose step restarts what
+            carries the flow, §3), a late number passes, and so does a number lost inside
+            a rotation's gap:
             a run of consecutive late or lost numbers at least GAP_MIN_S long, from the
             last number on time before it to the first on time after it. The fabric does
             not re-deliver what was released while the tunnel was down (measured in the
@@ -30,9 +32,11 @@ recorder and the check of §6's `samples-<key>` row.
             seconds and how many it lost. A run that lost numbers counts as a gap only
             when the flow recovers after it (an on-time number follows), it is no longer
             than GAP_MAX_S, and it lies inside a rotated side's window (--rotation, one
-            gap per window, and no more such runs than windows). A number lost outside a
-            gap fails: no rotation explains it. Each run refused as a gap is listed in
-            "not_gaps" with why.
+            gap per window, and no more such runs than windows). A release the sending
+            core refused inside a rotated side's window counts as a number lost there,
+            in its place in the release order, under the same rules ("refused_in_window").
+            A number lost outside a gap fails: no rotation explains it. Each run refused
+            as a gap is listed in "not_gaps" with why.
         A number is late when it arrived more than LATE_S seconds after its release.
         Prints one JSON object per flow and a last line "samples: PASS|FAIL <why>".
         Exits 0 on PASS, 1 on FAIL, 2 when an input cannot be read.
@@ -105,9 +109,15 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
         n = number(r[1])
         if n is not None and n not in arrivals:
             arrivals[n] = float(r[0])
-    refused = [n for n, _, code in released if not code.startswith("2")]
-    accepted = [(n, t) for n, t, code in released if code.startswith("2")]
-    missing = [n for n, _ in accepted if n not in arrivals]
+    # With --gap, a release the sending core refused inside a rotated side's window (the
+    # core restarting) is a number lost there: it stays in the release order as missing, and
+    # the gap rules below judge it with its neighbours. Any other refused release fails.
+    def in_window(t):
+        return any(lo <= t <= hi for lo, hi in rotations)
+    refused_in_window = [n for n, t, code in released if not code.startswith("2") and gap and in_window(t)]
+    refused = [n for n, t, code in released if not code.startswith("2") and n not in refused_in_window]
+    accepted = [(n, t) for n, t, code in released if code.startswith("2") or n in refused_in_window]
+    missing = [n for n, _ in accepted if n not in arrivals or n in refused_in_window]
     late = [n for n, t in accepted if n in arrivals and arrivals[n] - t > LATE_S]
     # The gap: from the last on-time number before the first late or missing one, to the
     # first on-time number after the last of them, by release time.
@@ -170,6 +180,7 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
     report = {"released": len(released), "refused_by_sender": refused, "arrived": len(accepted) - len(missing),
               "missing": missing, "late": late, "gap_s": gap_s}
     if gap:
+        report["refused_in_window"] = refused_in_window
         report["gaps"] = gaps
         report["lost_outside"] = lost_outside
         report["not_gaps"] = not_gaps
