@@ -214,9 +214,10 @@ def main():
             print(f"PASS {kind}: populated retry, exact rows and trigger modes, failed/missing load rollback, non-seed preservation", flush=True)
 
         # A normal initial seed with empty tables still works; use Hydra, whose
-        # fixture has no guard backfill. Non-default trigger modes survive too.
+        # fixture has no guard backfill, and empty each of its seed tables, the
+        # ledger included. Non-default trigger modes survive too.
         sql("hydra", """
-            DELETE FROM hydra_client; DELETE FROM hydra_jwk;
+            DELETE FROM hydra_client; DELETE FROM hydra_jwk; DELETE FROM goat_revocations;
             CREATE FUNCTION fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
             CREATE TRIGGER fixture_disabled BEFORE INSERT ON hydra_client FOR EACH ROW EXECUTE FUNCTION fixture_trigger();
             ALTER TABLE hydra_client DISABLE TRIGGER fixture_disabled;

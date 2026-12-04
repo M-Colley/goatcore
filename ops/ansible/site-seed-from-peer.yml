@@ -102,6 +102,7 @@
         tables:
           - hydra_client
           - hydra_jwk
+          - goat_revocations      # revocation ledger (ADR 1193)
 
   tasks:
     # The seed loads on one node only: the first of the play's hosts (the
@@ -266,7 +267,7 @@
                psql, -U, postgres, -d, "{{ item.1 }}", -v, ON_ERROR_STOP=1, -q]
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/revocation-guard/' ~ item.1 ~ '.sql') }}"
       delegate_to: "{{ item.0 }}"
-      loop: "{{ [peer_host, inventory_hostname] | product(['netbird', 'kratos']) | list }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(['netbird', 'kratos', 'hydra']) | list }}"
       loop_control:
         label: "{{ item.0 }} {{ item.1 }}"
       changed_when: true

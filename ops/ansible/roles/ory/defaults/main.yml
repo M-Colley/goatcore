@@ -29,10 +29,11 @@ ory_brand_name: "goat"
 # under the OLD code don't auto-re-run through the consent UI on
 # subsequent logins — Hydra short-circuits at the
 # "already-consented?" check. Revoking the stored session forces the
-# next login through the new code. Revoke is idempotent on Hydra's
-# side (returns 204 whether the session existed or not), so leaving
-# stale entries here is harmless after the affected users have
-# re-logged-in once.
+# next login through the new code. Hydra returns 204 whether the
+# session existed or not, but an entry left here deletes the user's new
+# consent on every run and, once the revocation guard's kind
+# hydra.consent is live, the user's consents at every other site:
+# remove each entry once it has run.
 #
 # Shape:
 #   ory_consent_revoke_subjects:

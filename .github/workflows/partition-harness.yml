@@ -187,6 +187,7 @@ jobs:
           netbird-x6-role-demote-at-a-login-at-b
           kratos-x6-group-remove-at-a-edit-at-b
           kratos-x11-session-revoke-reaches-b
+          hydra-x11-consent-revoke-reaches-b
           cross-x5-revoke-at-a-mint-at-b
           cross-c3-offboard-at-a-reissue-at-b
           cross-c3-hold-at-a-release-at-b

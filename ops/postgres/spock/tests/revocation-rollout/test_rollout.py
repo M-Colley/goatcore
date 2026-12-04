@@ -87,7 +87,7 @@ def main():
             time.sleep(0.25)
         raise AssertionError("fixture PostgreSQL never became ready")
 
-    guards = {kind: (GUARDS / (kind + ".sql")).read_text() for kind in ("netbird", "kratos")}
+    guards = {kind: (GUARDS / (kind + ".sql")).read_text() for kind in ("netbird", "kratos", "hydra")}
     try:
         if cluster:
             run = lambda *a: subprocess.run([str(Path(bindir) / a[0]), *a[1:]], text=True,
@@ -101,7 +101,7 @@ def main():
             start_container()
 
         for database in ("fixture_nb", "fixture_kr", "fixture_bad", "fixture_nb_peer", "fixture_kr_peer", "kratos",
-                         "fixture_nb_role", "fixture_kr_group", "fixture_kr_sess", "fixture_nb_subj", "fixture_nb_hold", "fixture_nb_hold_fk"):
+                         "fixture_nb_role", "fixture_kr_group", "fixture_kr_sess", "fixture_hy_consent", "fixture_nb_subj", "fixture_nb_hold", "fixture_nb_hold_fk"):
             sql("postgres", "CREATE DATABASE " + database + ";")
         sql("fixture_nb", """
             CREATE TABLE setup_keys(id text PRIMARY KEY, revoked boolean NOT NULL DEFAULT false);
@@ -1057,6 +1057,120 @@ def main():
         sql(S, guards["kratos"])
         check(S, "NOT goat_revocation_kind_live('kratos.sessions')", "a reinstall made the session kind live by itself")
         print("PASS the removal script takes the session kind out at a site and is idempotent; a reinstall stages it again",
+              flush=True)
+
+        # Consent ends (hydra.consent), on tables shaped as the pinned Hydra
+        # makes them: a flow per login and consent, its tokens referencing the
+        # flow's consent_challenge_id with ON DELETE CASCADE, a client whose
+        # delete cascades to its flows, times UTC without zone.
+        H = "fixture_hy_consent"
+        hy_events = lambda s: sql(H, "SELECT count(*) FROM goat_revocations WHERE kind='hydra.consent' "
+                                     f"AND subject_id='{s}' AND action='revoke';")
+        TOKENS = ("hydra_oauth2_access", "hydra_oauth2_refresh", "hydra_oauth2_code", "hydra_oauth2_oidc", "hydra_oauth2_pkce")
+        def consent(cid, subject, client="c1", state=6, requested="0 minutes", error="'{}'"):  # Hydra's '{}' when none
+            sql(H, f"INSERT INTO hydra_oauth2_flow(login_challenge, subject, client_id, state, requested_at, consent_challenge_id, consent_error) "
+                   f"VALUES ('l-{cid}', '{subject}', '{client}', {state}, "
+                   f"(clock_timestamp() AT TIME ZONE 'UTC') - interval '{requested}', '{cid}', {error});"
+                   + "".join(f"INSERT INTO {tb}(signature, request_id, challenge_id, subject, requested_at) "
+                             f"VALUES ('{tb}-{cid}', '{cid}', '{cid}', '{subject}', clock_timestamp() AT TIME ZONE 'UTC');" for tb in TOKENS))
+        held_flow = lambda cid: sql(H, f"SELECT count(*) FROM hydra_oauth2_flow WHERE consent_challenge_id='{cid}';") == "1"
+        held_tokens = lambda cid: sql(H, " + ".join(f"(SELECT count(*) FROM {tb} WHERE challenge_id='{cid}')" for tb in TOKENS).join(["SELECT ", ";"]))
+        revoke_all = lambda s: sql(H, f"""DELETE FROM hydra_oauth2_access WHERE request_id IN (SELECT consent_challenge_id FROM hydra_oauth2_flow WHERE subject='{s}');
+                                          DELETE FROM hydra_oauth2_refresh WHERE request_id IN (SELECT consent_challenge_id FROM hydra_oauth2_flow WHERE subject='{s}');
+                                          DELETE FROM hydra_oauth2_flow AS hydra_oauth2_flow WHERE consent_challenge_id  IN (SELECT consent_challenge_id FROM hydra_oauth2_flow
+                                                                                                        WHERE consent_challenge_id IS NOT NULL AND subject='{s}');""")
+        sql(H, "CREATE TABLE hydra_client(id text PRIMARY KEY);"
+               "CREATE TABLE hydra_oauth2_flow(login_challenge text PRIMARY KEY, subject text NOT NULL, "
+               "client_id text NOT NULL REFERENCES hydra_client(id) ON DELETE CASCADE, state integer NOT NULL, "
+               "requested_at timestamp NOT NULL, consent_challenge_id text UNIQUE, consent_error text);"
+               + "".join(f"CREATE TABLE {tb}(signature text PRIMARY KEY, request_id text NOT NULL, subject text NOT NULL, "
+                         f"challenge_id text REFERENCES hydra_oauth2_flow(consent_challenge_id) ON DELETE CASCADE, "
+                         f"requested_at timestamp NOT NULL);" for tb in TOKENS)
+               + "INSERT INTO hydra_client VALUES ('c1'), ('c2'), ('gone');")
+        sql(H, guards["hydra"])
+        check(H, "EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='goat_capture_consent')", "the consent capture was not installed")
+        consent("s-staged", "p")
+        revoke_all("p")
+        assert hy_events("p") == "0", "a staged consent kind was recorded before it was live"
+        print("PASS a staged consent kind records nothing until it is live", flush=True)
+
+        sql(H, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(H, "goat_revocation_kind_live('hydra.consent')", "the consent kind did not go live")
+        consent("p-1", "p"); consent("p-2", "p", client="c2"); consent("q-1", "q")
+        revoke_all("p")
+        assert hy_events("p") == "1", "a consent revoke of a subject was not recorded once"
+        assert held_flow("q-1") and hy_events("q") == "0", "another subject's consent or record was touched"
+        consent("q-old", "q", state=2, requested="2 days", error="'{\"error\":\"request_denied\"}'")
+        consent("q-granted-old", "q", state=5, requested="2 days")
+        # As the pinned Hydra's janitor flushes requests: one statement
+        # selects them by requested_at, a second deletes them by login_challenge.
+        old = sql(H, "SELECT string_agg(quote_literal(login_challenge), ',') FROM hydra_oauth2_flow "
+                     "WHERE requested_at < (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 day' AND state <> 6;")
+        sql(H, f"DELETE FROM hydra_oauth2_flow AS hydra_oauth2_flow WHERE login_challenge in ({old});")
+        assert held_flow("q-1"), "the janitor's flush ended a live consent"
+        assert hy_events("q") == "0", "the janitor's flush of unfinished or denied requests was recorded as a revoke"
+        consent("q-denied", "q", state=5, error="'{\"error\":\"access_denied\"}'"); consent("q-unfinished", "q", state=4)
+        sql(H, "DELETE FROM hydra_oauth2_flow AS hydra_oauth2_flow WHERE consent_challenge_id  IN ('q-denied', 'q-unfinished');")
+        assert hy_events("q") == "0", "a delete of a denied or unfinished consent was recorded as a revoke"
+        consent("g-1", "g", client="gone")
+        sql(H, "DELETE FROM hydra_client WHERE id='gone';")
+        assert hy_events("g") == "0", "a client delete's cascade was recorded as a consent revoke"
+        consent("c-1", "c"); consent("c-2", "c", client="c2")
+        sql(H, "DELETE FROM hydra_oauth2_flow AS hydra_oauth2_flow WHERE consent_challenge_id  IN (SELECT consent_challenge_id FROM hydra_oauth2_flow "
+               "WHERE consent_challenge_id IS NOT NULL AND subject='c' AND client_id='c2');")
+        assert hy_events("c") == "1", "a revoke for one client was not recorded for the subject"
+        assert held_flow("c-1") and held_tokens("c-1") == "5", \
+            "a revoke for one client ended the subject's consent for another client at the site that revoked"
+        print("PASS a consent revoke is recorded once per subject; the janitor's flush and a client delete's cascade are not; "
+              "at the revoking site only what Hydra deleted ends",
+              flush=True)
+
+        # Arrival from another site: every consent of the subject held here
+        # ends with its tokens, one given after the event's own time
+        # included; the tokens go by explicit delete, since a replicated
+        # apply runs with foreign-key cascades off.
+        consent("p-before", "p", requested="2 hours"); consent("p-cutoff", "p"); consent("p-ahead", "p", requested="-2 minutes")
+        sql(H, """SET session_replication_role=replica;
+                  INSERT INTO goat_revocations(kind,subject_id,action,at,actor,site)
+                  VALUES ('hydra.consent','p','revoke',now() - interval '1 hour','hydra','site-b');
+                  SET session_replication_role=origin;""")
+        for cid in ("p-before", "p-cutoff", "p-ahead"):
+            assert not held_flow(cid) and held_tokens(cid) == "0", f"a consent or token survived the arrival: {cid}"
+        assert held_flow("q-1") and held_tokens("q-1") == "5", "the arrival touched another subject"
+        assert hy_events("p") == "2", "the arrival recorded a new revoke"
+        # A later re-apply ends only consents given up to the latest revoke.
+        consent("p-old", "p", requested="3 hours"); consent("p-later", "p")
+        # The call's text names the flow table, as an operator's might: the
+        # re-apply's own deletes must still record nothing.
+        sql(H, "SELECT goat_revocation_sweep() WHERE NOT EXISTS (SELECT 1 FROM hydra_oauth2_flow WHERE false);")
+        assert not held_flow("p-old") and held_tokens("p-old") == "0", "a re-apply kept a consent given before the revoke"
+        assert held_flow("p-later"), "a re-apply ended a consent given after the revoke"
+        assert hy_events("p") == "2", "a re-apply recorded a new revoke"
+        print("PASS on arrival every consent and its tokens end; a re-apply ends only those given up to the revoke and records nothing",
+              flush=True)
+
+        sql(H, """CREATE OR REPLACE FUNCTION goat_revocation_apply(p_kind text, p_subject text) RETURNS integer
+                  LANGUAGE plpgsql AS $$ BEGIN RETURN 0; END $$;""")
+        check(H, "NOT goat_revocation_kind_live('hydra.consent')", "the consent kind stays live under an apply without it")
+        revoke_all("p")
+        assert hy_events("p") == "2", "a consent revoke was recorded under an apply without the kind"
+        sql(H, guards["hydra"])
+        sql(H, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(H, "goat_revocation_kind_live('hydra.consent')", "reinstalling the guard did not bring the consent kind back")
+        print("PASS an older apply installed over the guard turns the consent kind off", flush=True)
+
+        sql(H, (GUARDS / "hydra-consent-remove.sql").read_text())
+        check(H, "NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='goat_capture_consent')",
+              "the removal script left the consent capture")
+        check(H, "NOT EXISTS (SELECT 1 FROM goat_revocation_kinds_live WHERE kind='hydra.consent')",
+              "the removal script left the consent kind live")
+        consent("p-after-remove", "p")
+        revoke_all("p")
+        assert hy_events("p") == "2", "a consent revoke was recorded after the removal script"
+        sql(H, (GUARDS / "hydra-consent-remove.sql").read_text())
+        sql(H, guards["hydra"])
+        check(H, "NOT goat_revocation_kind_live('hydra.consent')", "a reinstall made the consent kind live by itself")
+        print("PASS the removal script takes the consent kind out at a site and is idempotent; a reinstall stages it again",
               flush=True)
 
         # Exercise the installed privileged helper, not a copied SQL snippet.

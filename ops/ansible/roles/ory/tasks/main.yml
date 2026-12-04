@@ -601,9 +601,11 @@
 # The operator names affected users in `ory_consent_revoke_subjects`
 # (default empty list). Each {subject, client} pair DELETEs that
 # user's stored consent session for that client via Hydra admin
-# loopback. Idempotent: Hydra returns 204 whether the session existed
-# or not, so leaving entries here is harmless once the affected user
-# has re-logged-in once.
+# loopback. Hydra returns 204 whether the session existed or not, but
+# an entry left here deletes the user's new consent for that client on
+# every run, and, once the Hydra revocation guard's kind hydra.consent is
+# live, ends the user's consents for every client at every other site
+# (revocation-guard/hydra.sql). Remove each entry once it has run.
 #
 # Companion to the standalone helper at ops/scripts/revoke-stale-consent.sh
 # — both hit the same Hydra admin endpoint. This task folds the helper
@@ -627,7 +629,8 @@
     msg: |
       Revoked {{ ory_consent_revoke_subjects | length }} consent session(s).
       Affected users' next login through the consent UI will write a fresh
-      stored session under the current kratos_selfservice_ui_image. Leaving
-      these entries in group_vars on subsequent runs is harmless (DELETE
-      against a non-existent session returns 404, treated as success).
+      stored session under the current kratos_selfservice_ui_image. Remove
+      these entries from group_vars now: on a later run each one deletes the
+      user's new consent again, and the consents the user holds at the
+      other sites.
   when: ory_consent_revoke_subjects | length > 0

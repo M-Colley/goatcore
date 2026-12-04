@@ -8,7 +8,7 @@
 # intra-site Spock for kratos+hydra is validated" — Pattern C IS
 # that validation), creates the `ory_narrow` repset, adds the
 # canonical inclusion list of 10 tables (plus the goat_revocations
-# ledger, ADR 1193), asserts no exclusion-list
+# ledger, ADR 1193, in each database), asserts no exclusion-list
 # table is a member, and wires per-DB subscriptions to peer sites'
 # `ory_narrow` repsets.
 #
@@ -91,6 +91,8 @@ ory_spock_inclusion_tables:
     - public.hydra_client
     - public.hydra_jwk
     - public.networks
+    # Not a Hydra table: the revocation ledger (ADR 1193).
+    - public.goat_revocations
 
 # Canonical exclusion list — explicitly NOT in the repset. The
 # pre-flight asserts none of these are repset members; if any are,
@@ -147,11 +149,13 @@ ory_spock_preflight_wait_seconds: 60
 
 # Revocation guard (issue #1505, ADR 1193): identities set inactive or deleted
 # cannot be made active again by a later write from another site, and each
-# site deletes its own sessions for a revoked identity. Hydra has no guard:
-# the goat revoke path does not revoke through Hydra rows.
+# site deletes its own sessions for a revoked identity. In the hydra database
+# a subject's consent revoke at one site ends the subject's consents and their
+# tokens at every site (inventory rule X11).
 ory_spock_revocation_guard: true
 ory_spock_revocation_guard_sql:
   kratos: "{{ role_path }}/../../../postgres/spock/revocation-guard/kratos.sql"
+  hydra: "{{ role_path }}/../../../postgres/spock/revocation-guard/hydra.sql"
 
 # Platform-admin ceiling (ADR 1205 D10): only the goatnet's hub makes a
 # platform admin. A PLATFORM-ADMIN grant in identities.metadata_public that a
