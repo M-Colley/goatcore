@@ -1009,6 +1009,16 @@
         rollback_artifact_type: image
         rollback_ref: "{{ netbird_mgmt_image }}"
       when: netbird_mgmt_image | default('') | length > 0
+    # postgres-a runs in this stack too, so a standup (which runs this play, not
+    # postgres-spock-deploy.yml) brings up the pinned postgres-spock image and
+    # records it the same way. Later image moves go through
+    # postgres-spock-deploy.yml, which writes to the same ledger.
+    - role: rollback-ledger
+      vars:
+        rollback_component: postgres-spock
+        rollback_artifact_type: image
+        rollback_ref: "{{ postgres_spock_image }}"
+      when: postgres_spock_image | default('') | length > 0
     - role: mgmt-host-bootstrap-wrapper
       tags: [bootstrap-wrapper]
 

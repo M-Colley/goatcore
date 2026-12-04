@@ -15,13 +15,19 @@ components:
     fleet: ghcr.io/{{ ghcr_org }}/netbird-mgmt@sha256:7174a067664d70758930a34ce2b63a11740d45c06bcfd88d1fbf430274f1b87d
   postgres-spock:
     owns_state: true
-    rollback: restore-required
+    # The image swap is a pin revert: postgres-spock-deploy.yml changes only
+    # POSTGRES_SPOCK_IMAGE and recreates postgres-a on its own data directory,
+    # and the previous pin is in each host's ledger. A change that alters the
+    # data (an extension upgrade, a schema migration) is not this component's
+    # pin and goes through its own path; the stanza below is the floor for it.
+    rollback: pin-revert
     restore_from:
       pointer: pgBackRest stanza {{ site_id }}-netbird
       retention_days: 28
     var: postgres_spock_image
     image_workflow: .github/workflows/postgres-spock.yml
-    ledger_component: null
+    deploy_playbook: postgres-spock-deploy.yml
+    ledger_component: postgres-spock
     fleet: ghcr.io/{{ ghcr_org }}/postgres-spock@sha256:038f12f0e5339b2722754c06273a2277fcc4e4e17056c8afd2f52f28ed16e56c
   signal-server:
     owns_state: false

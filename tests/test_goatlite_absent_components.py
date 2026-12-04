@@ -10,7 +10,9 @@ hardware read so for peer-health, pinned after the list was written.
 The plays a standup can run are the ones goat-standup.sh names (the script
 avenue, kept at parity with `goatbuilder standup` by the parity gates), with
 every play they import. A component that declares a deploy play no standup
-phase reaches, has a fleet row, and is not opt-in, must be in LITE_ABSENT.
+phase reaches, whose ledger no standup play writes either (a `rollback_component:`
+in one of those plays, as mgmt-host.yml writes postgres-spock's), has a fleet
+row, and is not opt-in, must be in LITE_ABSENT.
 This is an over-approximation of a goatlite's phases (it counts plays only an
 internet or multi-host site runs), so it misses a component deployed only on
 those; it never fails a component a goatlite does deploy.
@@ -52,6 +54,14 @@ def standup_plays():
     return seen
 
 
+def standup_ledgers(plays):
+    """The ledger components a standup play records itself (`rollback_component:` in its text)."""
+    names = set()
+    for name in plays:
+        names |= set(re.findall(r"rollback_component:\s*[\"']?([a-z0-9-]+)", (ANSIBLE / name).read_text()))
+    return names
+
+
 class GoatliteAbsentComponents(unittest.TestCase):
 
     def test_the_reader_sees_the_plays_it_must(self):
@@ -60,15 +70,18 @@ class GoatliteAbsentComponents(unittest.TestCase):
         for p in ("site-bootstrap.yml", "mgmt-host.yml", "zenoh-deploy.yml", "ory-deploy.yml"):
             self.assertIn(p, plays)
         self.assertIn("fabric-health", lite_absent())
+        # mgmt-host.yml records the two images its stack runs.
+        self.assertTrue({"netbird-mgmt", "postgres-spock"} <= standup_ledgers(plays))
 
     def test_a_component_no_standup_phase_deploys_is_absent_on_a_goatlite(self):
         plays, absent = standup_plays(), lite_absent()
+        recorded = standup_ledgers(plays)
         missing = []
         for name, spec in yaml.safe_load(PINS.read_text())["components"].items():
             play = spec.get("deploy_playbook")
             if not play or name in absent or spec.get("fleet") is None or spec.get("opt_in"):
                 continue
-            if play not in plays:
+            if play not in plays and (spec.get("ledger_component") or name) not in recorded:
                 missing.append(f"{name} ({play})")
         self.assertEqual(missing, [], "pinned, deployed by no standup phase, and not in goatlite-render.py's LITE_ABSENT")
 

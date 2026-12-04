@@ -1,0 +1,33 @@
+---
+# postgres-spock — move a goatnet's site hosts to the pinned postgres-spock
+# image: `-e target=<group>` like every fleet-standard deploy play
+# (deploy-component.sh postgres-spock --goatnet <goatnet>).
+#
+# Standbys first, one host at a time: the first play takes the hosts that
+# declare router_role B (a pair's streaming standby), the second the rest.
+# A primary whose standby is not already on the pin is refused by the role, so
+# a run limited to the primary cannot get the order wrong either. Each host is
+# verified before the next starts, and any_errors_fatal stops the run at the
+# first host that fails.
+
+- name: postgres-spock | standbys first
+  hosts: "{{ target | mandatory }}"
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: postgres-spock | move a standby
+      ansible.builtin.include_role:
+        name: postgres-spock-image
+      when: (router_role | default('A')) == 'B'
+
+- name: postgres-spock | then the rest
+  hosts: "{{ target | mandatory }}"
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: postgres-spock | move a primary or a single host
+      ansible.builtin.include_role:
+        name: postgres-spock-image
+      when: (router_role | default('A')) != 'B'

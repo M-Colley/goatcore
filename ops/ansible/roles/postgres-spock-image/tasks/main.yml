@@ -1,0 +1,166 @@
+---
+# postgres-spock-image: one host's postgres-a moves to the pinned image.
+# Order and gates: a digest pin; a pair's standby before its primary; the env
+# file backed up and only POSTGRES_SPOCK_IMAGE changed; postgres-a pulled and
+# recreated alone; replication verified before the ledger row is written. On
+# any failure after the env file changed, the file is restored and the run
+# stops with the rollback command.
+
+- name: postgres-spock-image | the pin is a digest
+  ansible.builtin.assert:
+    that:
+      - postgres_spock_image is match('^[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      postgres_spock_image must be a digest-pinned reference (registry/repo@sha256:...);
+      got '{{ postgres_spock_image }}'.
+
+- name: postgres-spock-image | does this host run postgres-a
+  ansible.builtin.command:
+    argv: [docker, ps, -a, --filter, "name=^{{ postgres_spock_container }}$", --format, "{{ '{{' }}.Names{{ '}}' }}"]
+  register: _pgs_present
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-image | a host without postgres-a has nothing to move
+  when: _pgs_present.stdout | trim != postgres_spock_container
+  block:
+    - name: postgres-spock-image | say so
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: no {{ postgres_spock_container }} container; skipped"
+    - name: postgres-spock-image | end this host
+      ansible.builtin.meta: end_host
+
+- name: postgres-spock-image | read the running image and whether this is a standby
+  ansible.builtin.shell: |
+    set -euo pipefail
+    img=$(docker inspect -f '{{ "{{" }}.Config.Image{{ "}}" }}' {{ postgres_spock_container | quote }})
+    rec=$(docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ postgres_spock_container | quote }} psql -X -q -At -U postgres -c 'select pg_is_in_recovery()')
+    echo "$img|$rec"
+  args:
+    executable: /bin/bash
+  register: _pgs_before
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-image | record what this host runs now
+  ansible.builtin.set_fact:
+    _pgs_old_image: "{{ _pgs_before.stdout.split('|')[0] }}"
+    _pgs_is_standby: "{{ _pgs_before.stdout.split('|')[1] == 't' }}"
+
+- name: postgres-spock-image | read the baseline (what is already down is not this move's doing)
+  ansible.builtin.import_tasks: state.yml
+
+- name: postgres-spock-image | keep the baseline
+  ansible.builtin.set_fact:
+    _pgs_base: "{{ _pgs_state }}"
+
+# A pair is a site with a declared standby: a host in the inventory with this
+# site_id and router_role B. intra_site_pair is not read here: a site can keep
+# the flag while it has no standby host, and then there is nothing to wait for.
+- name: postgres-spock-image | find this site's declared standby hosts
+  ansible.builtin.set_fact:
+    _pgs_standbys: >-
+      {{ groups['all']
+         | map('extract', hostvars)
+         | selectattr('site_id', 'defined')
+         | selectattr('site_id', 'equalto', site_id | default(None))
+         | selectattr('router_role', 'defined')
+         | selectattr('router_role', 'equalto', 'B')
+         | map(attribute='inventory_hostname') | list }}
+
+- name: postgres-spock-image | a pair's primary waits for its standby
+  when:
+    - postgres_spock_standby_first | bool
+    - not (_pgs_is_standby | bool)
+    - _pgs_standbys | length > 0
+  block:
+
+    - name: postgres-spock-image | read each standby's image
+      ansible.builtin.command:
+        argv: [docker, inspect, -f, "{{ '{{' }}.Config.Image{{ '}}' }}", "{{ hostvars[item].postgres_spock_container | default(postgres_spock_container) }}"]
+      delegate_to: "{{ item }}"
+      loop: "{{ _pgs_standbys }}"
+      register: _pgs_standby_images
+      changed_when: false
+      become: "{{ postgres_spock_become }}"
+
+    - name: postgres-spock-image | refuse while a standby runs another image
+      ansible.builtin.assert:
+        that:
+          - _pgs_standby_images.results | map(attribute='stdout') | select('ne', postgres_spock_image) | list | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} is a pair's primary (site {{ site_id }}). Its standby
+          ({{ _pgs_standbys | join(', ') }})
+          must run {{ postgres_spock_image }} first, so it never runs lower limits than its
+          primary. Deploy the standby first (a run without --limit does it in order).
+
+- name: postgres-spock-image | already on the pin
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: postgres-a already runs {{ postgres_spock_image }}"
+  when: _pgs_old_image == postgres_spock_image
+
+- name: postgres-spock-image | move to the pin
+  when: _pgs_old_image != postgres_spock_image
+  become: "{{ postgres_spock_become }}"
+  block:
+    - name: postgres-spock-image | back up the env file
+      ansible.builtin.copy:
+        src: "{{ postgres_spock_env_file }}"
+        dest: "{{ postgres_spock_env_file }}.bak-postgres-spock"
+        remote_src: true
+        mode: preserve
+
+    - name: postgres-spock-image | set POSTGRES_SPOCK_IMAGE only
+      ansible.builtin.lineinfile:
+        path: "{{ postgres_spock_env_file }}"
+        regexp: '^POSTGRES_SPOCK_IMAGE='
+        line: "POSTGRES_SPOCK_IMAGE={{ postgres_spock_image }}"
+
+    - name: postgres-spock-image | pull the pinned image
+      ansible.builtin.command:
+        argv: [docker, compose, pull, --quiet, "{{ postgres_spock_service }}"]
+        chdir: "{{ postgres_spock_compose_dir }}"
+      changed_when: true
+
+    - name: postgres-spock-image | recreate postgres-a alone
+      ansible.builtin.command:
+        argv: [docker, compose, up, -d, --no-deps, "{{ postgres_spock_service }}"]
+        chdir: "{{ postgres_spock_compose_dir }}"
+      changed_when: true
+
+    - name: postgres-spock-image | wait for postgres-a to report healthy
+      ansible.builtin.command:
+        argv: [docker, inspect, -f, "{{ '{{' }}.State.Health.Status{{ '}}' }}", "{{ postgres_spock_container }}"]
+      register: _pgs_health
+      until: _pgs_health.stdout == 'healthy'
+      retries: "{{ (postgres_spock_healthy_timeout | int / 5) | int }}"
+      delay: 5
+      changed_when: false
+
+  rescue:
+    - name: postgres-spock-image | restore the env file
+      ansible.builtin.copy:
+        src: "{{ postgres_spock_env_file }}.bak-postgres-spock"
+        dest: "{{ postgres_spock_env_file }}"
+        remote_src: true
+        mode: preserve
+
+    - name: postgres-spock-image | stop with the rollback command
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }}: postgres-a did not come up on {{ postgres_spock_image }}.
+          The env file is restored to {{ _pgs_old_image }}. Put postgres-a back with
+          `docker compose up -d --no-deps {{ postgres_spock_service }}` in {{ postgres_spock_compose_dir }},
+          or `ops/scripts/rollback.sh postgres-spock 1` (the previous pin from this host's ledger).
+          This host's ledger row stays `pending`.
+
+- name: postgres-spock-image | verify replication
+  ansible.builtin.import_tasks: verify.yml
+
+- name: postgres-spock-image | record the verified deploy in the host's ledger
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: postgres-spock
+    rollback_ref: "{{ postgres_spock_image }}"

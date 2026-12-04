@@ -1,0 +1,32 @@
+---
+# The checks that must hold on a host after its postgres-a moved, before the
+# next host: the limits as Postgres reads them, every Spock subscription and
+# table copy, no invalidated slot, and a pair's stream.
+
+- name: postgres-spock-image | let Spock reconnect
+  ansible.builtin.pause:
+    seconds: "{{ postgres_spock_settle_seconds }}"
+  when: _pgs_old_image != postgres_spock_image
+
+- name: postgres-spock-image | read the state after the move, until the checks hold
+  ansible.builtin.include_tasks: state.yml
+  vars:
+    _pgs_wait: true
+
+- name: postgres-spock-image | report
+  ansible.builtin.debug:
+    var: _pgs_state
+
+- name: postgres-spock-image | the checks hold
+  ansible.builtin.assert:
+    that:
+      - _pgs_state.image == postgres_spock_image
+      - "'standby_receiver' not in _pgs_state or _pgs_state.standby_receiver == 'streaming'"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.lost_slots | int) <= (_pgs_base.lost_slots | default(0) | int)"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.subs_not_replicating | int) <= (_pgs_base.subs_not_replicating | default(0) | int)"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.copies_unfinished | int) == 0"
+      - "'standby_receiver' in _pgs_state or (_pgs_standbys | default([]) | length) == 0 or (_pgs_state.streaming_standbys | int) > 0"
+    fail_msg: >-
+      {{ inventory_hostname }} failed verification after moving to {{ postgres_spock_image }}:
+      {{ _pgs_state }}. Stop the rollout here. Roll back with `ops/scripts/rollback.sh postgres-spock 1`
+      on this host (the previous pin, {{ _pgs_old_image }}, from its ledger); its ledger row stays `pending`.
