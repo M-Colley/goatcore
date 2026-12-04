@@ -1,0 +1,61 @@
+---
+# join-readiness.yml — join-node phase 0's read of every existing Spock site
+# the new site will replicate with (ops/scripts/join-readiness.py runs it).
+#
+# READ-ONLY: catalog views and spock functions on each site's primary
+# Postgres, nothing else; no user table is read. It never
+# reads a subscription's provider DSN (that column holds the replicator
+# password). The facts go to one JSON file on this machine, keyed by host:
+#   {"<host>": {"stdout": "<kind>|...", "unreachable": false, "msg": ""}}
+#
+# Vars (set by join-readiness.py):
+#   readiness_groups  comma-separated inventory groups of the peer sites
+#   readiness_out     the JSON file to write on this machine
+#   readiness_dbs     the databases whose Spock subscriptions are read
+- name: "join-readiness: read each peer site's replication state (read-only)"
+  hosts: "{{ readiness_groups | default('__no_peer_groups__') }}"
+  gather_facts: false
+  become: true
+  tasks:
+    - name: "join-readiness | read slots, origin states and subscriptions"
+      when: (router_role | default('A')) | upper == 'A'
+      ansible.builtin.shell: |
+        c={{ postgres_streaming_container | default('postgres-a') | quote }}
+        # Every session reads with a fixed, catalog-first search path, no
+        # non-system views or foreign tables, standard strings and no role a
+        # database owner could set: a database a login owns cannot steer it.
+        q() {
+          docker exec \
+            -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' \
+            "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$1" -AtF'|' -c "$2"
+        }
+        q postgres "SELECT 'max', setting FROM pg_settings WHERE name = 'max_replication_slots'"
+        q postgres "SELECT 'slots', count(*) FROM pg_replication_slots"
+        q postgres "SELECT 'lost', slot_name FROM pg_replication_slots WHERE wal_status = 'lost' AND NOT active"
+        q postgres "SELECT 'origins', count(*) FROM pg_replication_origin_status"
+        q postgres "SELECT 'orphan', local_id FROM pg_replication_origin_status WHERE external_id IS NULL"
+        {% for db in readiness_dbs %}
+        q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
+        {% endfor %}
+      register: readiness_read
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: "join-readiness | write the facts on this machine"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      ansible.builtin.copy:
+        dest: "{{ readiness_out }}"
+        mode: "0600"
+        content: |
+          {% set out = {} -%}
+          {% for h in ansible_play_hosts_all -%}
+          {% set r = hostvars[h].readiness_read | default({}) -%}
+          {% set _ = out.update({h: {'stdout': r.stdout | default(''),
+                                     'stderr': (r.stderr | default(''))[-600:],
+                                     'unreachable': r.unreachable | default(false),
+                                     'msg': r.msg | default('')}}) -%}
+          {% endfor -%}
+          {{ out | to_nice_json }}

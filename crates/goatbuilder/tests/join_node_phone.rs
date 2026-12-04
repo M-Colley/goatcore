@@ -445,6 +445,12 @@ fn site(prepared: bool) -> Site {
         &checkout.join("ops/scripts/fresh-source.sh"),
         &format!("#!/bin/sh\nprintf 'fresh-source %s\\n' \"$*\" >> '{l}'\necho {FRESH_TRUNK}\n"),
     );
+    // join-readiness.py is phase 0's read of the goatnet; the stand-in
+    // records it and finds the goatnet ready.
+    executable(
+        &checkout.join("ops/scripts/join-readiness.py"),
+        &format!("import sys\nopen('{l}', 'a').write('readiness ' + ' '.join(sys.argv[1:]) + '\\n')\nprint('join-readiness: the goatnet is ready to take ' + sys.argv[sys.argv.index('--node') + 1])\n"),
+    );
     executable(
         &checkout.join("ops/scripts/ansible-preflight.sh"),
         "#!/bin/sh\nexit 0\n",
@@ -705,7 +711,7 @@ fn a_phone_joins_over_usb_from_phase_1_to_15() {
     let (out, v) = join_phone(&s, &[]);
     let log = s.log();
     assert!(out.status.success(), "{}\nargv:\n{log}", says(&out));
-    assert_eq!(phases(&v), (1..=15).collect::<Vec<u64>>(), "{}", says(&out));
+    assert_eq!(phases(&v), (0..=15).collect::<Vec<u64>>(), "{}", says(&out));
     assert!(
         log.lines().any(|l| l == "adb get-state"),
         "phase 1 asked adb:\n{log}"
@@ -981,7 +987,7 @@ fn no_phone_on_the_cable_is_refused() {
     let (out, v) = join_phone(&s, &[]);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
-    assert_eq!(phases(&v), vec![1], "{all}");
+    assert_eq!(phases(&v), vec![0, 1], "{all}");
     assert!(
         all.contains("GB-314") && all.contains("allow USB debugging") && all.contains("--from 1"),
         "{all}"

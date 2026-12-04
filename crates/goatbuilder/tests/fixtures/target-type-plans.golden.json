@@ -38,6 +38,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -134,6 +139,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -600,6 +615,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
     },
     {
@@ -711,6 +731,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -1202,6 +1232,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
     },
     {
@@ -1303,6 +1338,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/zagros-breakglass-nodes.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -1789,6 +1834,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
     },
     {
@@ -1895,6 +1945,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -2396,6 +2456,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -2647,6 +2712,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -3495,6 +3570,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
     },
     {
@@ -3606,6 +3686,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -4122,6 +4212,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
     },
     {
@@ -4223,6 +4318,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -4734,6 +4839,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
     },
     {
@@ -4840,6 +4950,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -5366,6 +5486,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -5592,6 +5717,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -6390,6 +6525,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
     },
     {
@@ -6501,6 +6641,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -7017,6 +7167,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
     },
     {
@@ -7118,6 +7273,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -7629,6 +7794,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
     },
     {
@@ -7735,6 +7905,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -8251,6 +8431,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -8357,6 +8542,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini '"
     },
     {
       "name": "phase",
@@ -8823,6 +9018,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class obs: its enrolment's NetBird groups are not de..."
     },
     {
@@ -8944,6 +9144,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini '"
     },
     {
       "name": "phase",
@@ -9435,6 +9645,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class breakglass: its enrolment's NetBird groups are..."
     },
     {
@@ -9546,6 +9761,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/zagros-breakglass-nodes.ini -i inventory/doors-groupvars.ini '"
     },
     {
       "name": "phase",
@@ -10032,6 +10257,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class network-jump: its enrolment's NetBird groups a..."
     },
     {
@@ -10148,6 +10378,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini '"
     },
     {
       "name": "phase",
@@ -10644,6 +10884,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
     },
     {
@@ -10910,6 +11155,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-b-node-x-usb' --node node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -11772,6 +12027,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class simple-boundary: its enrolment's NetBird group..."
     },
     {
@@ -11873,6 +12133,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge simple-boundary --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -12349,6 +12619,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  --class simple-boundary: its enrolment's NetBird group..."
     },
     {
@@ -12450,6 +12725,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge simple-boundary --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -12956,6 +13241,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -13207,6 +13497,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' gamma --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -14080,6 +14380,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
     },
     {
@@ -14331,6 +14636,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-delta-node-x-usb' --node node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' delta --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",

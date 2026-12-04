@@ -577,8 +577,8 @@ pub enum Cmd {
         /// until it is enrolled, the goatnet's other hosts over the mesh.
         #[arg(long, default_value = "mesh", value_parser = ["mesh", "door", "usb"])]
         via: String,
-        /// Resume from this phase.
-        #[arg(long, default_value_t = 1)]
+        /// Resume from this phase. Phase 0, the read-only goatnet readiness check, runs first unless --from is 1 or later.
+        #[arg(long, default_value_t = 0)]
         from: u32,
         /// Stop after this phase.
         #[arg(long, default_value_t = 99)]

@@ -1,0 +1,12 @@
+code: GB-508
+tool: goatbuilder
+title: a site the new router dials declares no router endpoints of its own
+what: The new site's Zenoh router dials the endpoints in its goat_zenoh_connect_endpoints. goat-zenoh renders the router-peer ACL subject on a router only when that router's own goat_zenoh_connect_endpoints is non-empty, so a dialled site with none denies every peer router ('did not match any configured ACL subject') and no data crosses between the sites. Nothing was changed.
+causes:
+- the dialled site (often the founder) was built alone and never declared a peer router
+fixes:
+- 'declare the new site''s router endpoint in group_vars/<dialled>_hosts/zenoh.yml, then redeploy that router: zenoh-deploy.yml -e target=<dialled>_hosts -l <its host>'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-508: '

@@ -5,6 +5,10 @@
 //! docs/tutorials/02-first-federated-node.md walks through it. `--dry-run` prints every phase and
 //! command and runs nothing; `--from`/`--to` resume; every phase is idempotent.
 //!
+//!   0  GATE   the goatnet is ready to take this node (join-readiness.py, read-only:
+//!             secrets incl. every peer's replicator password, core-pair declarations,
+//!             the router leaf, room and dead replication state on every existing
+//!             Spock site, free disk here; GB-501 to GB-507). `--from 1` skips it
 //!   1  GATE   the node answers (over SSH at --address, or a phone over USB); stops only when it does not (GB-314)
 //!   2  T      seed-ssh-key.sh — key auth + NOPASSWD sudo, password from an env var;
 //!             skipped when `ssh -o BatchMode=yes <user>@<addr> sudo -n true` already
@@ -2058,7 +2062,21 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     } else {
         vec![p(2, "T", "seed the SSH key (key auth + NOPASSWD sudo; password from the env var, never the command line) — skipped when key auth and NOPASSWD sudo already work", format!("if ssh -o BatchMode=yes -o ConnectTimeout=10 {user_w}@{addr} sudo -n true; then echo {}; else '{r}/ops/scripts/with-secrets' '{r}/ops/scripts/seed-ssh-key.sh' {user_w}@{addr} {pass_var}; fi", sh_quote(&format!(">> {user}@{addr}: key auth and NOPASSWD sudo already work — seed skipped"))))]
     };
-    let mut ev = vec![reach];
+    // Phase 0 reads, before anything changes, what a run would otherwise
+    // stop on partway: the secrets its Spock and front-door plays look up
+    // (every peer's replicator password too), the core pair's declarations,
+    // the router leaf's mesh addresses, room and dead replication state on
+    // every existing Spock site, and this machine's free disk. Read-only
+    // (SELECTs over the run's own transport); GB-501 to GB-507.
+    let ready = p(0, "GATE", "the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507)", format!(
+        "cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '{r}/ops/scripts/join-readiness.py' {} --node {} --converge {} --state-dir {} --play {}",
+        sh_word(site),
+        sh_word(node),
+        sh_word(converge),
+        sh_quote(&crate::settings::state_dir_abs(repo)),
+        sh_quote(&format!("../scripts/with-aws {} -- ../scripts/ansible-preflight.sh {inv} ", sh_word(&aws))),
+    ));
+    let mut ev = vec![ready, reach];
     ev.extend(key);
     ev.extend([
         // Phases 3 and 7 run before enrolment: the mesh-address placeholder
@@ -2146,29 +2164,34 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     };
     if let Some(why) = refused_luks {
         if o.from <= 5 && o.to >= 5 {
-            ev.insert(0, p(o.from.max(1), "GATE", "the node's disk encryption is declared: a node of a family that encrypts with LUKS declares its entries, or its site the exclusion — refused before the node changes (GB-481)", format!("echo {} >&2; exit 1", sh_quote(&why))));
+            let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+            ev.insert(at, p(o.from.max(1), "GATE", "the node's disk encryption is declared: a node of a family that encrypts with LUKS declares its entries, or its site the exclusion — refused before the node changes (GB-481)", format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
     // GB-460: a class with its own group resolves the site facts its enrolment reads.
     if !refused {
         if let Some(why) = class_site_facts(repo, target, o)? {
-            ev.insert(0, p(o.from.max(1), "GATE", &format!("--class {} resolves the site facts its enrolment reads (netbird_version; its site, for the goatnet's root): refused before the node changes (GB-460)", o.class), format!("echo {} >&2; exit 1", sh_quote(&why))));
+            let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+            ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} resolves the site facts its enrolment reads (netbird_version; its site, for the goatnet's root): refused before the node changes (GB-460)", o.class), format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
     if let Some(Err(why)) = &declared_at {
         // At the run's first phase (after GB-430's, which is put before it), so a resume (--from 11) is refused before the node changes too.
         if o.from <= 14 && o.to >= 11 {
-            ev.insert(0, p(o.from.max(1), "GATE", &format!("--class {} is reached after enrolment at the address its site declares, and that address is not usable: refused before the node changes (GB-432)", o.class), format!("echo {} >&2; exit 1", sh_quote(why))));
+            let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+            ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} is reached after enrolment at the address its site declares, and that address is not usable: refused before the node changes (GB-432)", o.class), format!("echo {} >&2; exit 1", sh_quote(why))));
         }
     }
     if let Some(why) = &reach {
         if o.from <= 10 && o.to >= 10 {
-            ev.insert(0, p(o.from.max(1), "GATE", "the founder's ACL lets INFRA reach INFRA, which this joiner's replication needs: refused before the node changes (GB-442)", format!("echo {} >&2; exit 1", sh_quote(why))));
+            let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+            ev.insert(at, p(o.from.max(1), "GATE", "the founder's ACL lets INFRA reach INFRA, which this joiner's replication needs: refused before the node changes (GB-442)", format!("echo {} >&2; exit 1", sh_quote(why))));
         }
     }
     if refused && o.from <= 10 && o.to >= 10 {
         // At the run's first phase, so a resume (--from 4) is refused before the node changes too.
-        ev.insert(0, p(o.from.max(1), "GATE", &format!("--class {}: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes ({})", o.class, &refusal[..6]), format!("echo {} >&2; exit 1", sh_quote(&refusal))));
+        let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+        ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {}: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes ({})", o.class, &refusal[..6]), format!("echo {} >&2; exit 1", sh_quote(&refusal))));
     }
     ev.extend([
         p(4, "T", "quiet apt on the node (the baseline stalls on the dpkg lock otherwise; unmasked in phase 14)", format!("{node_ssh} 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'")),
@@ -2294,13 +2317,15 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // would run none of the relays its declaration asks for.
     if !unpinned_kids.is_empty() && o.from <= 13 && o.to >= 13 {
         let why = format!("GB-471: {node} declares sensors whose kid has no release pin for {group}: {}. A declared sensor's kid is installed from a pinned, signed release, and none is here. Nothing was changed.", unpinned_kids.join("; "));
-        ev.insert(0, p(o.from.max(1), "GATE", "a declared sensor's kid has no release pin: refused before the node changes (GB-471)", format!("echo {} >&2; exit 1", sh_quote(&why))));
+        let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+        ev.insert(at, p(o.from.max(1), "GATE", "a declared sensor's kid has no release pin: refused before the node changes (GB-471)", format!("echo {} >&2; exit 1", sh_quote(&why))));
         ev.push(p(13, "GATE", "a declared sensor's kid has no release pin (GB-471)", format!("echo {} >&2; exit 1", sh_quote(&why))));
     }
     // A core at the founder's site with no standby declared is refused at the
     // run's first phase too, so a run (or a resume) stops before the node changes.
     if o.from <= 13 && o.to >= 13 && ev.iter().any(|ph| ph.n == 13 && ph.cmd.contains("GB-440: ")) {
-        ev.insert(0, p(o.from.max(1), "GATE", &format!("a core joined to {site} is its streaming standby, which the site does not declare: refused before the node changes (GB-440)"), format!("echo {} >&2; exit 1", sh_quote(&standby_refusal(site, &site_group, node)))));
+        let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+        ev.insert(at, p(o.from.max(1), "GATE", &format!("a core joined to {site} is its streaming standby, which the site does not declare: refused before the node changes (GB-440)"), format!("echo {} >&2; exit 1", sh_quote(&standby_refusal(site, &site_group, node)))));
     }
     // The services its type lists, through deploy itself, on this machine alone.
     for c in &target.services {
@@ -3149,6 +3174,15 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
 
 #[cfg(test)]
 mod tests {
+    /// The plan from phase 1 on: what each of these tests reads as the
+    /// first phase is the first that touches the node; phase 0, the
+    /// read-only goatnet readiness check, comes before it in every plan.
+    fn plan1(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
+        let mut ph = plan(repo, o)?;
+        ph.retain(|p| p.n != 0);
+        Ok(ph)
+    }
+
     use super::*;
     use std::process::Command;
 
@@ -3319,20 +3353,20 @@ mod tests {
     #[test]
     fn only_a_core_node_enrols_with_the_founder_peers_groups() {
         let t = joiner_checkout();
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         assert!(ph.iter().any(|p| p.n == 10 && p.cmd.contains("-e mesh_enroll_groups_from_peer=true")));
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-430")));
-        let phone = plan(t.path(), &Options { via: "usb", ..opts("zagros-b", "phone", "zagros") }).unwrap();
+        let phone = plan1(t.path(), &Options { via: "usb", ..opts("zagros-b", "phone", "zagros") }).unwrap();
         assert!(phone.iter().any(|p| p.n == 10 && p.cmd.contains("-e mesh_enroll_groups_from_peer=true")), "a phone node takes core's groups");
         assert!(!phone.iter().any(|p| p.cmd.contains("GB-430")));
         // breakglass declares BREAKGLASS (ADR 1114). Where the site's taxonomy or
         // ACL lacks it, the run is refused at its first phase (GB-431).
         let acl = t.path().join("ops/ansible");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n").unwrap();
-        let gb431 = plan(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
+        let gb431 = plan1(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
         assert!(gb431[0].n == 1 && gb431[0].cmd.contains("GB-431: --class breakglass declares the NetBird groups BREAKGLASS") && gb431[0].cmd.contains("the taxonomy of zagros has no BREAKGLASS group"), "{}", gb431[0].cmd);
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: BREAKGLASS\n").unwrap();
-        let no_rule = plan(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
+        let no_rule = plan1(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
         assert!(no_rule[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching BREAKGLASS (action: accept"), "{}", no_rule[0].cmd);
         // Only a one-way accept rule from PLATFORM-ADMIN to the group counts:
         // on any port (ADR 1114 §2), or at least on SSH as a port string, the
@@ -3355,15 +3389,15 @@ mod tests {
             ("another scope's group (HOST:BREAKGLASS)", "{name: host, sources: [PLATFORM-ADMIN], destinations: ['HOST:BREAKGLASS'], protocol: all, action: accept, bidirectional: false}"),
         ] {
             matrix(rule);
-            let ph = plan(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
             assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431") && ph[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching BREAKGLASS (action: accept"), "{why}: {}", ph[0].cmd);
         }
         // SSH alone is enough: a tcp rule that lists port 22.
         matrix("{name: ssh, sources: [PLATFORM-ADMIN], destinations: [BREAKGLASS], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}");
-        let ph = plan(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         matrix("{name: in, sources: [PLATFORM-ADMIN], destinations: [BREAKGLASS], protocol: all, action: accept, bidirectional: false}");
-        let ph = plan(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "breakglass", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("breakglass enrols");
         // Named under the taxonomy's prefix, not the site's name upper-cased.
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-BREAKGLASS\"]}'"), "{}", p10.cmd);
@@ -3396,7 +3430,7 @@ mod tests {
         std::fs::write(&core_file, format!("{core_text}\nmesh_groups: [BREAKGLASS]\n")).unwrap();
         for class in ["core", "phone"] {
             let o = if class == "phone" { Options { via: "usb", ..opts("zagros-b", class, "zagros") } } else { opts("zagros-b", class, "zagros") };
-            let ph = match plan(t.path(), &o) { Ok(ph) => ph, Err(e) => panic!("{class}: {e:#}") };
+            let ph = match plan1(t.path(), &o) { Ok(ph) => ph, Err(e) => panic!("{class}: {e:#}") };
             if class == "core" {
                 assert!(ph[0].n == 1 && ph[0].kind == "GATE" && ph[0].cmd.contains("GB-431: --class core declares the NetBird groups BREAKGLASS, and a --class core node takes the groups of the founder"), "{}", ph[0].cmd);
                 assert!(ph.iter().any(|p| p.n == 10 && p.kind == "GATE" && p.cmd.contains("GB-431")));
@@ -3424,18 +3458,18 @@ mod tests {
         assert!(declared_group_problem(t.path(), "zagros", "breakglass", false, "BREAKGLASS").is_none());
         let mut judged = 0;
         for class in ["octo-pod"] {
-            let ph = match plan(t.path(), &opts("zagros-b", class, "zagros")) { Ok(ph) => ph, Err(_) => continue };
+            let ph = match plan1(t.path(), &opts("zagros-b", class, "zagros")) { Ok(ph) => ph, Err(_) => continue };
             judged += 1;
             assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer")), "{class}");
             assert!(ph[0].n == 1 && ph[0].kind == "GATE" && ph[0].cmd.contains("GB-430: join-node enrols a --class") && ph[0].cmd.ends_with("exit 1"), "{class}: {} {}", ph[0].label, ph[0].cmd);
             assert!(ph.iter().any(|p| p.n == 10 && p.kind == "GATE" && p.cmd.contains("GB-430")), "{class}");
             let mut early = opts("zagros-b", class, "zagros");
             early.to = 9;
-            let ph = plan(t.path(), &early).unwrap();
+            let ph = plan1(t.path(), &early).unwrap();
             assert!(!ph.iter().any(|p| p.n == 1 && p.cmd.contains("GB-430")), "{class}: a run that stops before enrolment is not refused at phase 1");
             let mut resume = opts("zagros-b", class, "zagros");
             resume.from = 5;
-            let ph = plan(t.path(), &resume).unwrap();
+            let ph = plan1(t.path(), &resume).unwrap();
             assert!(ph[0].n == 5 && ph[0].cmd.contains("GB-430"), "{class}: a resume from 5 is refused at 5, before the baseline");
         }
         assert!(judged > 0, "no class that declares no groups was planned");
@@ -3500,17 +3534,17 @@ mod tests {
         let t = joiner_checkout();
         let acl = t.path().join("ops/ansible");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: PLATFORM-ADMIN\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class obs declares the NetBird groups INFRA") && ph[0].cmd.contains("the taxonomy of zagros has no INFRA group"), "{}", ph[0].cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
         let matrix = |rule: &str| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
         // INFRA reaching PLATFORM-ADMIN is not the admin reaching the node.
         matrix("{name: out, sources: [INFRA], destinations: [PLATFORM-ADMIN], protocol: all, action: accept, bidirectional: false}");
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching INFRA"), "{}", ph[0].cmd);
         matrix("{name: in, sources: [PLATFORM-ADMIN], destinations: [INFRA], protocol: all, action: accept, bidirectional: false}");
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("obs enrols");
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-INFRA\"]}'"), "{}", p10.cmd);
@@ -3518,7 +3552,7 @@ mod tests {
         // At the founder's own site too, the same one group (an assembled tree
         // has the utility play a founder's obs node needs).
         std::fs::write(acl.join("utility-host-bootstrap.yml"), "---\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros", "obs", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("a founder site's obs node enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]") && !p10.cmd.contains("mesh_enroll_groups_from_peer"), "{}", p10.cmd);
     }
@@ -3571,13 +3605,13 @@ mod tests {
         let t = joiner_checkout();
         let acl = t.path().join("ops/ansible");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "federation-boundary", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "federation-boundary", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class federation-boundary declares the NetBird groups PEERING-EDGE") && ph[0].cmd.contains("the taxonomy of zagros has no PEERING-EDGE group"), "{}", ph[0].cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PEERING-EDGE\n    - suffix: PLATFORM-ADMIN\n").unwrap();
         std::fs::write(acl.join("netbird_acl_matrix.yml"), "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {name: shell, sources: [PLATFORM-ADMIN], destinations: [PEERING-EDGE], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}\n").unwrap();
         // Its group is its own, so it declares the site facts its enrolment reads (GB-460).
-        let ph = plan(t.path(), &opts("zagros-b", "federation-boundary", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "federation-boundary", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-460: node-x, a --class federation-boundary machine at zagros-b"), "{}", ph[0].cmd);
         for (site, g) in [("zagros-b", "zagros_b_federation_boundary_hosts"), ("zagros", "zagros_federation_boundary_hosts")] {
             let d = acl.join("group_vars").join(g);
@@ -3585,7 +3619,7 @@ mod tests {
             std::fs::write(d.join("vars.yml"), format!("netbird_version: \"0.75.1\"\nsite_id: {site}\n")).unwrap();
         }
         for site in ["zagros-b", "zagros"] {
-            let ph = plan(t.path(), &opts(site, "federation-boundary", "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts(site, "federation-boundary", "zagros")).unwrap();
             assert!(!ph.iter().any(|p| p.cmd.contains("GB-430") || p.cmd.contains("GB-431")), "{site}: phases 1 and 10 pass: {:#?}", ph.iter().filter(|p| p.n <= 10).map(|p| (&p.n, &p.cmd)).collect::<Vec<_>>());
             assert!(!ph.iter().any(|p| p.n == 1 && p.kind == "GATE" && p.cmd.ends_with("exit 1")), "{site}: no refusal at phase 1");
             let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).unwrap_or_else(|| panic!("{site}: a federation-boundary node enrols"));
@@ -3614,17 +3648,17 @@ mod tests {
             let t = joiner_checkout();
             let acl = t.path().join("ops/ansible");
             std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
-            let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
             assert!(ph[0].n == 1 && ph[0].cmd.contains(&format!("GB-431: --class {class} declares the NetBird groups {suffix}")) && ph[0].cmd.contains(&format!("the taxonomy of zagros has no {suffix} group")), "{class}: {}", ph[0].cmd);
             assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "{class}: nothing minted");
             std::fs::write(acl.join("netbird_acl_taxonomy.yml"), format!("netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: {suffix}\n    - suffix: PLATFORM-ADMIN\n")).unwrap();
             let matrix = |rule: String| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
             // A rule from the class to PLATFORM-ADMIN is not the admin reaching the node.
             matrix(format!("{{name: out, sources: [{suffix}], destinations: [PLATFORM-ADMIN], protocol: all, action: accept, bidirectional: false}}"));
-            let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
             assert!(ph[0].n == 1 && ph[0].cmd.contains(&format!("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching {suffix}")), "{class}: {}", ph[0].cmd);
             matrix(format!("{{name: ssh, sources: [PLATFORM-ADMIN], destinations: [{suffix}], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}}"));
-            let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
             assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{class}: {}", ph[0].cmd);
             let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).unwrap_or_else(|| panic!("{class} enrols"));
             assert!(p10.cmd.contains(&format!("-e '{{\"mesh_enroll_group_names\":[\"ZG-{suffix}\"]}}'")), "{class}: {}", p10.cmd);
@@ -3649,21 +3683,21 @@ mod tests {
         let t = joiner_checkout();
         let acl = t.path().join("ops/ansible");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains(&format!("GB-431: --class {class} declares the NetBird groups {suffix}")) && ph[0].cmd.contains(&format!("the taxonomy of zagros has no {suffix} group")), "{}", ph[0].cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), format!("netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: {suffix}\n    - suffix: PLATFORM-ADMIN\n")).unwrap();
         let matrix = |rule: String| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
         // A rule from the class to PLATFORM-ADMIN is not the admin reaching the node.
         matrix(format!("{{name: out, sources: [{suffix}], destinations: [PLATFORM-ADMIN], protocol: all, action: accept, bidirectional: false}}"));
-        let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains(&format!("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching {suffix}")), "{}", ph[0].cmd);
         // A bidirectional SSH rule would let the node open connections to admins' devices.
         matrix(format!("{{name: ssh, sources: [PLATFORM-ADMIN], destinations: [{suffix}], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: true}}"));
-        let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431"), "{}", ph[0].cmd);
         matrix(format!("{{name: ssh, sources: [PLATFORM-ADMIN], destinations: [{suffix}], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}}"));
-        let ph = plan(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", class, "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("vendor-gateway enrols");
         assert!(p10.cmd.contains(&format!("-e '{{\"mesh_enroll_group_names\":[\"ZG-{suffix}\"]}}'")), "{}", p10.cmd);
@@ -3694,7 +3728,7 @@ mod tests {
         let declare = |group: &str| {
             std::fs::write(overlay.join("acme-gauge.yaml"), format!("schema: goatbuilder-target/v1\ntype: acme-gauge\nfamilies: [host-class]\nmesh_groups: [{group}]\nphases:\n  - label: the gauge\n    skip: \"nothing to install here\"\n")).unwrap();
         };
-        let gate = || plan(t.path(), &opts("zagros-b", "acme-gauge", "zagros")).unwrap();
+        let gate = || plan1(t.path(), &opts("zagros-b", "acme-gauge", "zagros")).unwrap();
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n    - suffix: SENSOR-FEED\n    - suffix: FUSION\n").unwrap();
         let matrix = |rule: &str| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
         // A group of the site's own taxonomy, with no rule letting PLATFORM-ADMIN in: refused.
@@ -3748,14 +3782,14 @@ mod tests {
         let t = joiner_checkout();
         let acl = t.path().join("ops/ansible");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class goat-processors declares the NetBird groups FUSION") && ph[0].cmd.contains("the taxonomy of zagros has no FUSION group"), "{}", ph[0].cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: FUSION\n    - suffix: PLATFORM-ADMIN\n").unwrap();
         let matrix = |rule: &str| std::fs::write(acl.join("netbird_acl_matrix.yml"), format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {rule}\n")).unwrap();
         // A rule whose ports leave out SSH is not the admin reaching the node.
         matrix("{name: web, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"443\"], action: accept, bidirectional: false}");
-        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("no rule of the rule intents of zagros declares PLATFORM-ADMIN reaching FUSION"), "{}", ph[0].cmd);
         let admin = "{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}";
         // The admin reaching it is not enough: INFRA must reach it on tcp 22
@@ -3764,7 +3798,7 @@ mod tests {
         // drop rule and another tier reaching it do not count.
         for infra in ["", "\n    - {name: web, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"443\"], action: accept, bidirectional: false}", "\n    - {name: drop, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: drop, bidirectional: false}", "\n    - {name: dev, sources: [DEVELOPER], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}"] {
             matrix(&format!("{admin}{infra}"));
-            let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
             assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431: --class goat-processors declares the NetBird groups FUSION") && ph[0].cmd.contains("no rule of the rule intents of zagros lets INFRA reach FUSION on tcp 22"), "{infra}: {}", ph[0].cmd);
             assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
         }
@@ -3772,11 +3806,11 @@ mod tests {
         // INFRA the reach both ways or one), is the reach.
         for infra in ["{name: infra-ssh, sources: [INFRA], destinations: [FUSION], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}", "{name: infra-all, sources: [INFRA], destinations: [PLATFORM-ADMIN, FUSION], protocol: all, action: accept, bidirectional: true}"] {
             matrix(&format!("{admin}\n    - {infra}"));
-            let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+            let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
             assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{infra}: {}", ph[0].cmd);
             assert!(ph.iter().any(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")), "{infra}: enrols");
         }
-        let ph = plan(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("goat-processors enrols");
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-FUSION\"]}'"), "{}", p10.cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");
@@ -3920,12 +3954,12 @@ mod tests {
             "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules: []\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {name: in, sources: [PLATFORM-ADMIN], destinations: [INFRA], protocol: all, action: accept, bidirectional: false}\n",
         )
         .unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-431")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("obs enrols");
         assert!(p10.cmd.contains("[\"ZG-INFRA\"]"), "the last block's prefix: {}", p10.cmd);
         std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros: [unclosed\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         assert!(ph[0].n == 1 && ph[0].cmd.contains("GB-431") && ph[0].cmd.contains("ops/ansible/netbird_acl_taxonomy.yml is not readable YAML"), "{}", ph[0].cmd);
         assert!(!ph[0].cmd.contains("has no INFRA group"), "a broken file is not a missing group: {}", ph[0].cmd);
         assert!(!ph.iter().any(|p| p.cmd.contains("mesh-enroll-host.yml")), "nothing minted");
@@ -3942,22 +3976,22 @@ mod tests {
         let m = t.path().join("ops/ansible/netbird_acl_matrix.yml");
         let one_host = "netbird_acl_matrix:\n  zagros:\n    rules:\n      - name: infra to people\n        sources: [INFRA]\n        destinations: [PLATFORM-ADMIN]\n        protocol: all\n        action: accept\n";
         let refused = |ph: &Phase| ph.kind == "GATE" && ph.cmd.contains("GB-442: ops/ansible/netbird_acl_matrix.yml gives the founder zagros no rule") && ph.cmd.ends_with("exit 1");
-        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-442")), "no matrix in the checkout: nothing to judge");
+        assert!(!plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-442")), "no matrix in the checkout: nothing to judge");
         std::fs::write(&m, one_host).unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         assert!(ph[0].n == 1 && refused(&ph[0]), "phase 1 refuses: {}", ph[0].cmd);
         assert!(ph.iter().any(|p| p.n == 10 && refused(p)), "phase 10 is the refusal, not the enrolment");
         assert!(!ph.iter().any(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")), "no key is minted");
         let mut early = opts("zagros-b", "core", "zagros");
         early.to = 9;
-        assert!(!plan(t.path(), &early).unwrap().iter().any(|p| p.n < 10 && p.cmd.contains("GB-442")), "a run that stops before 10 is not refused");
+        assert!(!plan1(t.path(), &early).unwrap().iter().any(|p| p.n < 10 && p.cmd.contains("GB-442")), "a run that stops before 10 is not refused");
         let mut resume = opts("zagros-b", "core", "zagros");
         resume.from = 10;
-        let ph = plan(t.path(), &resume).unwrap();
+        let ph = plan1(t.path(), &resume).unwrap();
         assert!(ph[0].n == 10 && refused(&ph[0]), "a resume from 10 is refused first");
         let grown = format!("{one_host}      - name: infra to infra\n        sources: [INFRA]\n        destinations: [INFRA]\n        protocol: all\n        action: accept\n        bidirectional: true\n");
         std::fs::write(&m, grown).unwrap();
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-442")));
         assert!(ph.iter().any(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")));
     }
@@ -4007,10 +4041,32 @@ mod tests {
     /// first host for a joiner, the site's own for a founder), enrols the node,
     /// proves the kernel ACL plane, and records the mesh address, the core
     /// pair's for a core node and only the mesh inventory line for another class.
+    /// Phase 0 comes before phase 1 in every plan: a read-only GATE that
+    /// runs join-readiness.py for the site and node, over the run's own
+    /// transport, and names no site but the one given (its secrets come from
+    /// the site's configuration). Phases 1 to 15 keep their numbers.
+    #[test]
+    fn phase_0_reads_the_goatnet_before_phase_1_and_keeps_the_numbering() {
+        let t = joiner_checkout();
+        for (class, via) in [("core", "mesh"), ("core", "door"), ("obs", "mesh")] {
+            let ph = plan(t.path(), &Options { via, ..opts("zagros-b", class, "zagros") }).unwrap();
+            let first = &ph[0];
+            assert_eq!((first.n, first.kind), (0, "GATE"), "{class}/{via}: {}", first.label);
+            assert!(first.cmd.contains("/ops/scripts/join-readiness.py' zagros-b --node node-x --converge "), "{}", first.cmd);
+            assert!(first.cmd.contains("ansible-preflight.sh -i inventory/mgmt-hosts.ini"), "{}", first.cmd);
+            let over = if via == "door" { "inventory/doors-groupvars.ini" } else { "inventory/mgmt-hosts-mesh.ini" };
+            assert!(first.cmd.contains(over), "{via}: {}", first.cmd);
+            assert!(first.writes.is_empty(), "phase 0 writes nothing in the checkout");
+            assert_eq!(ph.iter().filter(|p| p.n == 0).count(), 1);
+            assert!(ph[1].n >= 1);
+            assert_eq!(ph.iter().map(|p| p.n).max(), Some(15));
+        }
+    }
+
     #[test]
     fn no_phase_is_manual_and_the_key_is_minted_where_it_is_used() {
         let t = joiner_checkout();
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let manual: Vec<u32> = ph.iter().filter(|p| p.kind == "MANUAL").map(|p| p.n).collect();
         assert_eq!(manual, Vec::<u32>::new(), "phase 1 checks the node answers; no phase stops for a person");
         assert_eq!((ph[0].n, ph[0].kind), (1, "GATE"));
@@ -4027,7 +4083,7 @@ mod tests {
         let p2 = ph.iter().find(|p| p.n == 2).unwrap();
         assert!(p2.cmd.contains("/ops/scripts/with-secrets' '") && p2.cmd.contains("seed-ssh-key.sh' "), "the password resolves through the injector: {}", p2.cmd);
         // An obs node records only its mesh inventory line.
-        let ph = plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         let rec = ph.iter().find(|p| p.n == 10 && p.kind == "T").unwrap();
         assert!(rec.cmd.contains(" --group zagros_b_obs_hosts --add-missing --no-mint"), "{}", rec.cmd);
         assert_eq!(rec.writes, vec!["ops/ansible/inventory/mgmt-hosts-mesh.ini".to_string()]);
@@ -4035,7 +4091,7 @@ mod tests {
         let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
         std::fs::create_dir_all(&gvf).unwrap();
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros", "core", "zagros")).unwrap();
         assert!(ph.iter().any(|p| p.cmd.contains("-e mesh_enroll_mint_group=zagros_hosts ")));
     }
 
@@ -4050,20 +4106,20 @@ mod tests {
         let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
         std::fs::create_dir_all(&gvf).unwrap();
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros", "core", "zagros")).unwrap();
         let refused = |ph: &Phase| ph.kind == "GATE" && ph.cmd.contains("GB-440: zagros is the founder") && ph.cmd.contains("intra_site_pair: true") && ph.cmd.contains("(group_vars/zagros_hosts)") && ph.cmd.ends_with("exit 1");
         assert!(ph[0].n == 1 && refused(&ph[0]), "phase 1 refuses: {} {}", ph[0].label, ph[0].cmd);
         assert!(ph.iter().any(|p| p.n == 13 && refused(p)), "phase 13's step is the refusal");
         assert!(!ph.iter().any(|p| p.cmd.contains("site-bootstrap.yml")), "site-bootstrap is never planned");
         let mut resume = opts("zagros", "core", "zagros");
         resume.from = 13;
-        let ph = plan(t.path(), &resume).unwrap();
+        let ph = plan1(t.path(), &resume).unwrap();
         assert!(ph[0].n == 13 && refused(&ph[0]), "a resume from 13 is refused first");
         let mut early = opts("zagros", "core", "zagros");
         early.to = 12;
-        assert!(!plan(t.path(), &early).unwrap().iter().any(|p| p.n < 13 && p.cmd.contains("GB-440")), "a run that stops before 13 is not refused");
+        assert!(!plan1(t.path(), &early).unwrap().iter().any(|p| p.n < 13 && p.cmd.contains("GB-440")), "a run that stops before 13 is not refused");
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\nintra_site_pair: true\n").unwrap();
-        let ph = plan(t.path(), &opts("zagros", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros", "core", "zagros")).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-440")));
         assert!(ph.iter().any(|p| p.n == 13 && p.label.starts_with("[core, founder site] site-bootstrap") && p.cmd.contains("site-bootstrap.yml")));
     }
@@ -4176,7 +4232,7 @@ mod tests {
     fn a_phone_node_is_prepared_checked_and_reached_over_usb_until_enrolled() {
         let t = joiner_checkout();
         let o = Options { via: "usb", ..opts("zagros-b", "phone", "zagros") };
-        let ph = plan(t.path(), &o).unwrap();
+        let ph = plan1(t.path(), &o).unwrap();
         let base = usb_base(t.path(), "zagros-b", "node-x");
         assert_eq!(ph.iter().filter(|p| p.kind == "MANUAL").count(), 0);
         assert!(ph[0].kind == "GATE" && ph[0].label.contains("the phone answers over USB") && ph[0].cmd.ends_with("/ops/scripts/join-node-reach.sh' usb"), "{}", ph[0].cmd);
@@ -4212,7 +4268,7 @@ mod tests {
         // Every other class and transport plans as before: no phone script, no USB file.
         for class in ["core", "obs"] {
             for via in ["mesh", "door"] {
-                let ph = plan(t.path(), &Options { via, ..opts("zagros-b", class, "zagros") }).unwrap();
+                let ph = plan1(t.path(), &Options { via, ..opts("zagros-b", class, "zagros") }).unwrap();
                 assert!(ph.iter().all(|p| !p.cmd.contains("phone-node-") && !p.cmd.contains("-usb.") && !p.cmd.contains("--class phone")), "{class} {via}");
             }
         }
@@ -4506,29 +4562,29 @@ mod tests {
     fn a_node_of_an_encrypting_family_with_no_luks_entry_is_refused_gb481() {
         let t = joiner_checkout();
         host_vars(&t, "platform_family: host-class\n");
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let gate = ph.iter().find(|p| p.cmd.contains("GB-481")).expect("a GB-481 refusal");
         assert_eq!((gate.n, gate.kind), (1, "GATE"), "at the run's first phase");
         assert!(gate.cmd.contains("GB-481: node-x is host-class") && gate.cmd.contains("luks_installer_partitions") && gate.cmd.contains("exit 1"), "{}", gate.cmd);
         assert!(ph.iter().position(|p| p.cmd.contains("GB-481")).unwrap() < ph.iter().position(|p| p.n == 4).unwrap());
         host_vars(&t, "platform_family: cloud\n");
-        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "a cloud machine");
+        assert!(!plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "a cloud machine");
         host_vars(&t, &format!("platform_family: host-class\n{LUKS_NODE}"));
-        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "declares its entries");
+        assert!(!plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "declares its entries");
         host_vars(&t, "platform_family: host-class\nluks_volumes_mgmt_host: []\n");
-        assert!(!plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "the declared exclusion");
+        assert!(!plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().any(|p| p.cmd.contains("GB-481")), "the declared exclusion");
         // A run resumed after phase 3 is refused at its first phase, before the
         // baseline puts Docker on unencrypted storage, as GB-460 and the others are.
         host_vars(&t, "platform_family: host-class\n");
         for from in [4, 5] {
-            let ph = plan(t.path(), &Options { from, ..opts("zagros-b", "core", "zagros") }).unwrap();
+            let ph = plan1(t.path(), &Options { from, ..opts("zagros-b", "core", "zagros") }).unwrap();
             assert!(ph[0].cmd.contains("GB-481") && ph[0].n == from && ph[0].kind == "GATE", "--from {from}: {} {}", ph[0].n, ph[0].cmd);
         }
         // A run that ends before phase 5 never reaches the encryption, and is not refused.
-        let ph = plan(t.path(), &Options { from: 1, to: 2, ..opts("zagros-b", "core", "zagros") }).unwrap();
+        let ph = plan1(t.path(), &Options { from: 1, to: 2, ..opts("zagros-b", "core", "zagros") }).unwrap();
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-481")), "--to 2");
         // The refusal names the keys and where they are documented.
-        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let ph = plan1(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let gate = ph.iter().find(|p| p.cmd.contains("GB-481")).unwrap();
         assert!(gate.cmd.contains("roles/luks-unlock/defaults/main.yml"), "{}", gate.cmd);
     }

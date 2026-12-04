@@ -247,6 +247,13 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
         &checkout.join("ops/scripts/join-site-secrets.py"),
         &format!("import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"),
     );
+    // join-readiness.py is phase 0's read of the goatnet (secrets, the core
+    // pair's declarations, every existing Spock site's room and dead state);
+    // the stand-in records it and finds the goatnet ready.
+    executable(
+        &checkout.join("ops/scripts/join-readiness.py"),
+        &format!("import sys\nopen('{l}', 'a').write('readiness ' + ' '.join(sys.argv[1:]) + '\\n')\nprint('join-readiness: the goatnet is ready to take ' + sys.argv[sys.argv.index('--node') + 1])\n"),
+    );
     executable(
         &checkout.join("ops/scripts/ansible-preflight.sh"),
         "#!/bin/sh\nexit 0\n",
@@ -478,7 +485,8 @@ fn resume_at(v: &serde_json::Value) -> Option<String> {
 #[test]
 fn a_third_site_that_declares_federation_off_joins_from_phase_1_to_15() {
     let s = site();
-    // One run, with no --from: phase 1 checks the node answers and goes on.
+    // One run, with no --from: phase 0 reads the goatnet (read-only), phase 1
+    // checks the node answers, and the run goes on.
     let (out, v) = join_node(&s, None);
     assert!(
         out.status.success(),
@@ -493,7 +501,7 @@ fn a_third_site_that_declares_federation_off_joins_from_phase_1_to_15() {
     seen.dedup();
     assert_eq!(
         seen,
-        (1..=15).collect::<Vec<u64>>(),
+        (0..=15).collect::<Vec<u64>>(),
         "every phase, once each, in order"
     );
     let log = std::fs::read_to_string(&s.log).unwrap();
@@ -674,7 +682,7 @@ fn from_phase_1_a_node_joins_with_no_operator_step_and_no_secret_in_any_argv() {
     );
     let mut seen = phases(&v);
     seen.dedup();
-    assert_eq!(seen, (1..=15).collect::<Vec<u64>>(), "{}", says(&out));
+    assert_eq!(seen, (0..=15).collect::<Vec<u64>>(), "{}", says(&out));
     // The node's mesh address is in the checkout, and the run says which files it wrote.
     let gv = std::fs::read_to_string(
         s.checkout
@@ -1258,7 +1266,7 @@ fn a_node_that_does_not_answer_stops_the_run_at_phase_1() {
     let (out, v) = join_node(&s, None);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
-    assert_eq!(phases(&v), vec![1], "{all}");
+    assert_eq!(phases(&v), vec![0, 1], "{all}");
     assert!(all.contains("GB-314") && all.contains("Connection timed out"), "{all}");
     assert!(all.contains("--address"), "the instruction names --address: {all}");
     assert!(all.contains("--from 1"), "{all}");
@@ -1280,7 +1288,7 @@ fn an_ssh_failure_with_no_words_names_its_case_at_phase_1() {
         let (out, v) = join_node(&s, None);
         let all = says(&out);
         assert!(!out.status.success(), "{flag}: {all}");
-        assert_eq!(phases(&v), vec![1], "{flag}: {all}");
+        assert_eq!(phases(&v), vec![0, 1], "{flag}: {all}");
         assert!(all.contains("GB-314") && all.contains(words), "{flag}: {all}");
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
         assert!(!log.lines().any(|l| l.starts_with("play ") || l.starts_with("sshpass")), "{flag}: something ran past phase 1:\n{log}");
@@ -1297,7 +1305,7 @@ fn a_jump_host_that_refuses_is_not_the_node_answering() {
     let (out, v) = join_node(&s, None);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
-    assert_eq!(phases(&v), vec![1], "{all}");
+    assert_eq!(phases(&v), vec![0, 1], "{all}");
     assert!(all.contains("GB-314"), "{all}");
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
     assert!(!log.lines().any(|l| l.starts_with("play ") || l.starts_with("sshpass")), "something ran past phase 1:\n{log}");
@@ -1314,7 +1322,7 @@ fn the_jetson_usb_bridge_address_is_refused_at_phase_1() {
         let (out, v) = join_node_with(&s, None, &["--address", address]);
         let all = says(&out);
         assert!(!out.status.success(), "{address}: {all}");
-        assert_eq!(phases(&v), vec![1], "{address}: {all}");
+        assert_eq!(phases(&v), vec![0, 1], "{address}: {all}");
         assert!(all.contains("GB-314") && all.contains("l4tbr0") && all.contains("--address"), "{address}: {all}");
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
         assert!(!log.lines().any(|l| l.starts_with("ssh ") && !l.starts_with("ssh -G")), "{address}: phase 1 connected:\n{log}");
@@ -1570,7 +1578,7 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
     assert_eq!(resume_at(&v), None, "an operator step: {}", says(&out));
     let mut seen = phases(&v);
     seen.dedup();
-    assert_eq!(seen, (1..=15).collect::<Vec<u64>>(), "{}", says(&out));
+    assert_eq!(seen, (0..=15).collect::<Vec<u64>>(), "{}", says(&out));
     let model = Command::new("python3")
         .arg(s.checkout.join("ops/goatbuilder/endstate/endstate.py"))
         .args(["model", "gamma", "--root"])

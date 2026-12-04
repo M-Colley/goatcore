@@ -59,7 +59,7 @@ def wave_levels(steps):
     return level
 
 
-def check(steps, waves=True):
+def check(steps, waves=True, first=1):
     ids = [s["id"] for s in steps]
     errs = []
     if len(ids) != len(set(ids)):
@@ -72,8 +72,8 @@ def check(steps, waves=True):
         if not s.get("why"):
             errs.append(f"{s['id']} has no why: every edge cites the dependency it encodes")
         ph = s.get("phase")
-        if not isinstance(ph, int) or not 1 <= ph <= 15:
-            errs.append(f"{s['id']} has no phase from 1 to 15 (standup has 14, join-node 15)")
+        if not isinstance(ph, int) or not first <= ph <= 15:
+            errs.append(f"{s['id']} has no phase from {first} to 15 (standup has 1 to 14, join-node 0 to 15)")
         leg = s.get("leg")
         if leg is not None:
             if leg not in LEGS:
@@ -139,7 +139,8 @@ def main(argv):
         rest = argv[argv.index("--check") + 1:]
         path = rest[0] if rest else DAG
         steps = load(path)
-        errs = check(steps, waves=verb_of(path) == "standup")
+        verb = verb_of(path)
+        errs = check(steps, waves=verb == "standup", first=0 if verb == "join-node" else 1)
         for e in errs:
             print(f"standup-dag: {e}", file=sys.stderr)
         print(f"standup-dag: {'ok' if not errs else 'FAIL'} ({len(steps)} steps)")

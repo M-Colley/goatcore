@@ -2,8 +2,9 @@
 bin.name = "goatbuilder"
 args = ["explain", "join-node"]
 stdout = """
-join-node: 15 phases. goatbuilder explain join-node <phase> answers for one, by number or id.
+join-node: 16 phases. goatbuilder explain join-node <phase> answers for one, by number or id.
 
+  0  ready              GATE                 the goatnet is ready to take this node
   1  reach              GATE                 the node answers
   2  seed-key           T + GATE             seed the SSH key
   3  repo-work          GATE + T             repo work first: group, inventory, pins, exclusions; then the node's clock; a joiner's secrets

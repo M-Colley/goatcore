@@ -1,0 +1,252 @@
+"""Tests for ops/scripts/join-readiness.py (join-node phase 0)."""
+import importlib.util
+import shutil
+import sys
+import tempfile
+import textwrap
+import unittest
+from collections import namedtuple
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("join_readiness", HERE / "join-readiness.py")
+jr = importlib.util.module_from_spec(spec)
+sys.modules["join_readiness"] = jr
+spec.loader.exec_module(jr)
+
+Usage = namedtuple("Usage", "total used free")
+PLENTY = lambda _p: Usage(0, 0, 50 * 1024 ** 3)  # noqa: E731
+
+INVENTORY = textwrap.dedent("""\
+    [alpha_hosts]
+    alpha-core ansible_host=192.0.2.10 router_role=A
+    [beta_hosts]
+    beta-core ansible_host=192.0.2.20 router_role=A
+    [gamma_hosts]
+    gamma-core-a ansible_host=192.0.2.30 router_role=A
+    gamma-core-b ansible_host=192.0.2.31 router_role=B
+    [delta_hosts]
+    """)
+
+GAMMA_VARS = textwrap.dedent("""\
+    site_id: gamma
+    participates_in_spock: true
+    goatnet_founder: false
+    join_founder_site: alpha
+    inter_site_spock_peers: [alpha, beta]
+    intra_site_pair: true
+    postgres_primary_app_name: core_a
+    postgres_standby_app_name: core_b
+    ory_spock_enabled: true
+    spock_mesh_databases:
+      - name: netbird
+    cloudflare_api_token: "{{ lookup('env', 'CLOUDFLARE_API_TOKEN_X') }}"
+    luks_enabled: true
+    luks_passphrase_envvar: "{{ site_id_upper }}_{{ router_role | upper }}_LUKS_PASS"
+    mesh_ip_a: "198.51.100.5"
+    mesh_ip_b: ""
+    """)
+
+MANIFEST = textwrap.dedent("""\
+    leaves:
+      - name: router
+        cn: goat-zenoh-router
+        sans:
+          - goat-zenoh-router
+          - 198.51.100.5
+          - 127.0.0.1
+    """)
+
+ENV = {
+    "GAMMA_REPLICATOR_PASS": "x", "ALPHA_REPLICATOR_PASS": "x", "BETA_REPLICATOR_PASS": "x",
+    "CLOUDFLARE_API_TOKEN_X": "x", "GAMMA_A_LUKS_PASS": "x",
+}
+
+HEALTHY = "max|32\nslots|6\norigins|6\nsub|netbird|sub_beta_to_alpha|replicating|beta\n"
+
+
+class Repo:
+    def __init__(self, gvars=GAMMA_VARS, manifest=MANIFEST):
+        self.dir = Path(tempfile.mkdtemp())
+        gv = self.dir / "ops/ansible/group_vars/gamma_hosts"
+        gv.mkdir(parents=True)
+        (gv / "vars.yml").write_text(gvars)
+        if manifest is not None:
+            m = self.dir / "ops/enrollment/manifests"
+            m.mkdir(parents=True)
+            (m / "gamma-certs.yaml").write_text(manifest)
+
+    def run(self, env=ENV, facts=None, usage=PLENTY, node="gamma-core-a"):
+        if facts is None:
+            facts = {"alpha-core": {"stdout": HEALTHY}, "beta-core": {"stdout": HEALTHY}}
+        return jr.evaluate(self.dir, "gamma", node, "core", env, self.dir / "state", facts, INVENTORY, usage)
+
+    def close(self):
+        shutil.rmtree(self.dir)
+
+
+def codes(res):
+    return [f.code for f in res.findings]
+
+
+class ReadinessTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+
+    def tearDown(self):
+        self.repo.close()
+
+    def test_a_ready_goatnet_passes(self):
+        res = self.repo.run()
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+
+    def test_a_peers_replicator_password_is_required(self):
+        env = dict(ENV)
+        del env["BETA_REPLICATOR_PASS"]
+        res = self.repo.run(env=env)
+        self.assertEqual(codes(res), ["GB-501"])
+        self.assertIn("BETA_REPLICATOR_PASS", res.findings[0].text)
+
+    def test_an_unresolved_reference_is_not_a_value(self):
+        env = dict(ENV, CLOUDFLARE_API_TOKEN_X="op://vault/item/field")
+        res = self.repo.run(env=env)
+        self.assertEqual(codes(res), ["GB-501"])
+        self.assertIn("with-secrets", res.findings[0].text)
+
+    def test_the_luks_variable_follows_the_nodes_router_role(self):
+        env = dict(ENV)
+        del env["GAMMA_A_LUKS_PASS"]
+        res = self.repo.run(env=env)
+        self.assertEqual(codes(res), ["GB-501"])
+        self.assertIn("GAMMA_A_LUKS_PASS", res.findings[0].text)
+
+    def test_a_core_pair_must_declare_its_app_names(self):
+        self.repo.close()
+        self.repo = Repo(gvars=GAMMA_VARS.replace("postgres_standby_app_name: core_b\n", ""))
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-502"])
+        self.assertIn("postgres_standby_app_name", res.findings[0].text)
+
+    def test_the_router_leaf_must_carry_a_declared_mesh_address(self):
+        self.repo.close()
+        self.repo = Repo(manifest=MANIFEST.replace("      - 198.51.100.5\n", "      - TBD_ROUTER_MESH_IP\n"))
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-503"])
+        self.assertIn("198.51.100.5", res.findings[0].text)
+        self.assertIn("TBD_ROUTER_MESH_IP", res.findings[0].text)
+        self.assertIn("mint-site-certs.sh gamma --only router", res.findings[0].text)
+
+    def test_tbd_before_enrolment_is_fine(self):
+        self.repo.close()
+        self.repo = Repo(gvars=GAMMA_VARS.replace('mesh_ip_a: "198.51.100.5"', 'mesh_ip_a: ""'), manifest=MANIFEST.replace("      - 198.51.100.5\n", "      - TBD_ROUTER_MESH_IP\n"))
+        self.assertEqual(codes(self.repo.run()), [])
+
+    def test_a_full_peer_is_refused_with_the_shipped_limit(self):
+        full = "max|10\nslots|9\norigins|8\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": full}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-504"])
+        self.assertIn("peer alpha", res.findings[0].text)
+        self.assertIn("ALTER SYSTEM SET max_replication_slots = 32", res.findings[0].text)
+
+    def test_room_already_taken_by_this_site_counts(self):
+        # A re-run: gamma's three subscriptions already exist on the peer.
+        st = "max|10\nslots|10\norigins|10\n" + "".join(f"sub|{d}|s_{d}|replicating|gamma_a{'' if d == 'netbird' else '_' + d}\n" for d in ("netbird", "kratos", "hydra"))
+        res = self.repo.run(facts={"alpha-core": {"stdout": st}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), [])
+
+    def test_dead_state_is_refused_with_the_sql(self):
+        st = HEALTHY + "lost|spk_netbird_old\nsub|kratos|ory_sub_delta_kratos_to_alpha_kratos|down|delta_kratos\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": st}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-505"])
+        t = res.findings[0].text
+        self.assertIn("pg_drop_replication_slot", t)
+        self.assertIn("spock.sub_drop('ory_sub_delta_kratos_to_alpha_kratos')", t)
+
+    def test_orphaned_origin_states_are_named_only_when_room_is_short(self):
+        roomy = HEALTHY + "orphan|7915\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": roomy}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), [])
+        self.assertTrue(any("7915" in l for l in res.ok))
+        tight = "max|10\nslots|4\norigins|9\norphan|7915\norphan|40417\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": tight}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-504"])
+        self.assertIn("40417", res.findings[0].text)
+
+    def test_a_replicating_provider_outside_the_inventory_is_left_alone(self):
+        st = HEALTHY + "sub|netbird|sub_remote_to_alpha|replicating|remote\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": st}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), [])
+
+    def test_an_unreadable_peer_is_refused(self):
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY}, "beta-core": {"unreachable": True, "msg": "timed out"}})
+        self.assertEqual(codes(res), ["GB-506"])
+        self.assertIn("timed out", res.findings[0].text)
+
+    def test_low_disk_is_refused(self):
+        res = self.repo.run(usage=lambda _p: Usage(0, 0, 1 * 1024 ** 3))
+        self.assertEqual(codes(res), ["GB-507"])
+
+    def test_a_non_core_node_skips_the_spock_checks(self):
+        res = jr.evaluate(self.repo.dir, "gamma", "gamma-obs", "obs", {}, self.repo.dir / "state", None, INVENTORY, PLENTY)
+        self.assertEqual(codes(res), [])
+
+    def test_provider_site_maps_pair_and_ory_nodes(self):
+        declared = {"alpha", "gamma"}
+        self.assertEqual(jr.provider_site("gamma_a_kratos", declared), "gamma")
+        self.assertEqual(jr.provider_site("alpha_hydra", declared), "alpha")
+        self.assertIsNone(jr.provider_site("delta", declared))
+
+    def test_inventory_ignores_empty_groups(self):
+        self.assertNotIn("delta", jr.declared_sites(jr.inventory_groups(INVENTORY)))
+
+    def _peer_vars(self, group, text):
+        d = self.repo.dir / "ops/ansible/group_vars" / group
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "zenoh.yml").write_text(text)
+
+    def test_a_dialled_site_without_router_endpoints_is_refused(self):
+        self._peer_vars("gamma_hosts", 'goat_zenoh_connect_endpoints:\n  - "tls/192.0.2.10:7447"\n')
+        self._peer_vars("alpha_hosts", "site_id: alpha\n")
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-508"])
+        self.assertIn("group_vars/alpha_hosts/zenoh.yml", res.findings[0].text)
+        self._peer_vars("alpha_hosts", 'site_id: alpha\ngoat_zenoh_connect_endpoints:\n  - "tls/192.0.2.30:7447"\n')
+        self.assertEqual(codes(self.repo.run()), [])
+
+    def test_a_joiner_does_not_take_identity_from_spire(self):
+        self._peer_vars("gamma_hosts", 'fabric_health_identity_source: "spire"\n')
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-509"])
+        self._peer_vars("gamma_hosts", 'fabric_health_identity_source: "static"\n')
+        self.assertEqual(codes(self.repo.run()), [])
+
+    def test_endpoint_host(self):
+        self.assertEqual(jr.endpoint_host("tls/192.0.2.1:7447"), "192.0.2.1")
+        self.assertEqual(jr.endpoint_host("tls/[2001:db8::1]:7447"), "2001:db8::1")
+        self.assertEqual(jr.endpoint_host("tcp/zenoh.alpha.example:7447#iface=wt0"), "zenoh.alpha.example")
+
+    def test_a_failed_read_says_why_and_never_a_credential(self):
+        err = "psql: error: unrecognized configuration parameter\npassword=hunter2 host=x user=replicator\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": "", "stderr": err}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-506"])
+        self.assertIn("unrecognized configuration parameter", res.findings[0].text)
+        self.assertNotIn("hunter2", res.findings[0].text)
+
+    def test_a_failed_subscription_read_is_not_no_subscriptions(self):
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY + "suberr|kratos\n"}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-506"])
+        self.assertIn("kratos", res.findings[0].text)
+
+    def test_a_failed_read_of_a_database_the_site_does_not_replicate_is_ignored(self):
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY + "suberr|other\n"}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), [])
+
+    def test_a_printed_sub_drop_doubles_its_quotes(self):
+        st = HEALTHY + "sub|netbird|it's_old|down|delta\n"
+        res = self.repo.run(facts={"alpha-core": {"stdout": st}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-505"])
+        self.assertIn("spock.sub_drop('it''s_old')", res.findings[0].text)
+
+
+if __name__ == "__main__":
+    unittest.main()

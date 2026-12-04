@@ -44,13 +44,19 @@ class Check(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ok (", r.stdout)
 
-    def test_join_nodes_graph_is_a_chain_of_its_15_phases(self):
+    def test_join_nodes_graph_is_a_chain_of_phase_0_then_its_15_phases(self):
+        # Phase 0, the read-only goatnet readiness check, heads the chain.
         f = ROOT / "ops/goatbuilder/join-node-dag.yaml"
         r = subprocess.run(["python3", str(TOOL), "--check", str(f)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         steps = yaml.safe_load(f.read_text())["steps"]
-        self.assertEqual([s["phase"] for s in steps], list(range(1, 16)))
-        self.assertEqual([s["needs"] for s in steps], [[]] + [[f"phase-{n}"] for n in range(1, 15)])
+        self.assertEqual([s["phase"] for s in steps], list(range(0, 16)))
+        self.assertEqual([s["needs"] for s in steps], [[]] + [[f"phase-{n}"] for n in range(0, 15)])
+
+    def test_standups_graph_has_no_phase_0(self):
+        def f(by, steps):
+            steps[0]["phase"] = 0
+        self.refused(changed(f), "has no phase from 1 to 15")
 
     def test_every_phase_has_nodes(self):
         self.assertEqual({s["phase"] for s in graph()}, set(range(1, 15)))

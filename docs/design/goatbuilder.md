@@ -492,6 +492,24 @@ Before this design, phases 8 and 10 were manual. A person minted a setup key, an
 - The test fails if that key, or any value the store holds, appears in a recorded argument list, in the run's log, or in its JSON report.
 - A separate case declares a reference store whose reference is not resolved, and expects the refusal in 6 before any phase contacts the node.
 
+### `join-node` phase 0: the goatnet is ready to take this node
+
+**Built** (`ops/scripts/join-readiness.py`, `ops/ansible/join-readiness.yml`, phase 0 of `crates/goatbuilder/src/joinnode.rs`). Phases 1 to 15 keep their numbers; phase 0 runs first unless `--from` is 1 or later. It changes nothing on any host and reads in seconds what a 15-phase run would otherwise stop on twenty to forty minutes in, partway through phase 13. Each problem is one line with its code and the exact fix.
+
+| Code | What phase 0 reads | Why a run would stop on it |
+|---|---|---|
+| GB-501 | every secret the run's Spock and front-door plays look up: the site's own and each existing peer site's `<SITE>_REPLICATOR_PASS`, the variable `cloudflare_api_token` reads, the node's LUKS passphrase variable | the peer's half of the Spock wiring runs on the peer with the peer's password; the play stops on the empty value |
+| GB-502 | a core pair (`intra_site_pair: true`) declares `postgres_primary_app_name` and `postgres_standby_app_name` | phase 6A's standby patch fails after a full base backup, its output hidden |
+| GB-503 | once a mesh address is declared, the router leaf in `ops/enrollment/manifests/<site>-certs.yaml` carries it and no `TBD_` | peers refuse the router's certificate on its mesh address |
+| GB-504 | free replication slots and origin states on each existing Spock site, one per replicated database the new site adds | its subscriptions sit `down`: all replication slots are in use |
+| GB-505 | dead replication state on each existing Spock site: lost inactive slots; subscriptions not replicating from a provider no inventory declares | they hold the room and apply workers the new site needs |
+| GB-506 | each existing Spock site's Postgres can be read over the run's own transport | phase 13 wires the new site to it and stops |
+| GB-507 | 2 GiB free on this machine where the run writes | Ansible stops with `No space left on device` |
+| GB-508 | every site the new router dials declares `goat_zenoh_connect_endpoints` of its own | goat-zenoh renders the router-peer ACL subject only when that list is non-empty; the dialled router denies the new one |
+| GB-509 | a joining site does not set `fabric_health_identity_source: spire` | a second site has no SPIRE agent; fabric-health crash-loops on the agent socket |
+
+The peer reads are SELECTs on each site's primary Postgres; they never read a subscription's provider DSN, which holds the replicator password, and they create no slot or origin. Peer sites are the site's `join_founder_site` and `inter_site_spock_peers`; secret names come from the site ids in the site's configuration. Designed, not built: phase 0 in `join-many`, which starts each node's run at phase 1.
+
 ### `federate`: which party we are in phases 7, 8, 9 and 14
 
 Phases 7 (verify), 8 (mint the peering leaves), 9 (apply) and 14 (acceptance) always name our party with `--as`. Given on the command line, `--as` is used as given. Without it, both avenues read our sovereign id by one rule (`our_id` in `crates/goatbuilder/src/federate/mod.rs`, `our_id` in `ops/scripts/peering-standup.sh`):

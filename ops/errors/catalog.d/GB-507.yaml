@@ -1,0 +1,12 @@
+code: GB-507
+tool: goatbuilder
+title: this machine has under 2 GiB free where the run writes
+what: Ansible writes its temporary modules, and join-node its logs and state, on this machine. Under 2 GiB free, a play stops with 'No space left on device' partway through a phase. Nothing was changed.
+causes:
+- assembled trees, clones, build output or caches filled the volume
+fixes:
+- df -h <state directory>; remove what you do not need, then run join-node again
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-507: '

@@ -113,7 +113,9 @@ fn a_declared_sensor_whose_kid_has_no_pin_is_refused_before_the_node_changes() {
     pin(t.path(), false);
     write(t.path(), "ops/ansible/host_vars/b-1.yml", &format!("platform_family: host-class\n{SENSOR}"));
     let (_, out) = run(t.path(), &JOIN);
-    let p = phases(&out);
+    // Phase 0, the read-only goatnet readiness check, comes first; the
+    // refusal is the first phase that would touch the node.
+    let p: Vec<_> = phases(&out).into_iter().filter(|x| !x.starts_with("=== Phase 0 ")).collect();
     assert!(p[0].starts_with("=== Phase 1 [GATE]") && p[0].contains("GB-471"), "{p:?}");
     assert!(out.contains(&format!("GB-471: b-1 declares sensors whose kid has no release pin for {GROUP}: {KID}")), "{out}");
     assert!(!p.iter().any(|x| x.contains("[A] [billie] kid")), "{p:?}");

@@ -293,7 +293,7 @@ One more machine of a class at a live site, declared → converged → verified:
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the node first in phase 13, whose plays then pull only what the bundle lacked. Refused before phase 1 when it is not this run's (GB-458) |  |
 | `--pass-var <PASS_VAR>` | The env var holding the node's first-login password (default <SITE>_NODE_PASS) |  |
 | `--via <VIA>` | How this machine reaches the goatnet's hosts: `mesh` (this machine is on its mesh) or `door` (through its env door; the plan opens it first). `usb`, with `--class phone`: the node over the Android debug bridge until it is enrolled, the goatnet's other hosts over the mesh | `mesh` |
-| `--from <FROM>` | Resume from this phase | `1` |
+| `--from <FROM>` | Resume from this phase. Phase 0, the read-only goatnet readiness check, runs first unless --from is 1 or later | `0` |
 | `--to <TO>` | Stop after this phase | `99` |
 | `--dry-run` | Print every phase and command; run nothing |  |
 | `--mode <MODE>` | How the steps run: sequential or max-speed. join-node's graph is a chain of its phases until its edges are proved, so both run today's order; the graph drawn before the first step says so |  |

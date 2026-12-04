@@ -1,0 +1,14 @@
+code: GB-505
+tool: goatbuilder
+title: an existing Spock site holds dead replication state
+what: 'The site named holds replication state nothing will use again: slots whose WAL is lost and that no subscriber uses, or subscriptions that are not replicating from a provider no inventory declares (a retired site), which retry without end and hold apply workers and origin states. A new site''s subscriptions then fail for want of room. Nothing was changed; the message names each item and the SQL that removes it.'
+causes:
+- a site was retired without dropping its subscriptions on the sites that stay
+- a subscriber fell behind past max_slot_wal_keep_size and its slot was invalidated
+fixes:
+- SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE wal_status = 'lost' AND NOT active;
+- 'in each named database: SELECT spock.sub_drop(''<subscription>'');'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-505: '

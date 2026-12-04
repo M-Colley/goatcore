@@ -419,7 +419,8 @@ fn a_network_jump_node_is_finished_at_its_declared_address() {
     // A rule that lets a peer reach the group refuses the run at phase 1, before the node changes (GB-431).
     write(t.path(), "ops/ansible/netbird_acl_matrix.yml", "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: adm, sources: [PLATFORM-ADMIN], destinations: [NETWORK-JUMP], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}\n");
     let (_, out) = run(t.path(), &join("network-jump", "nj-1", &["--dry-run"]));
-    let first = out.split("=== Phase ").nth(1).unwrap_or("");
+    // Phase 0 (the read-only goatnet check) comes first; the refusal is the first phase after it.
+    let first = out.split("=== Phase ").skip(1).find(|b| !b.starts_with("0 ")).unwrap_or("");
     assert!(first.starts_with("1 [GATE]") && first.contains("GB-431") && first.contains("let a peer reach NETWORK-JUMP (adm)"), "{out}");
     assert!(!out.split("=== Phase 10").nth(1).unwrap_or("").contains("mesh_enroll_group_names"), "nothing minted: {out}");
     // A break-glass node is still finished over the mesh.
@@ -439,7 +440,7 @@ fn a_first_bite_node_joins_first_bite_alone() {
     let t = checkout();
     let taxonomy = |extra: &str| write(t.path(), "ops/ansible/netbird_acl_taxonomy.yml", &format!("netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n{extra}"));
     let rule = |r: &str| write(t.path(), "ops/ansible/netbird_acl_matrix.yml", &format!("netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {r}\n"));
-    let first = |out: &str| out.split("=== Phase ").nth(1).unwrap_or("").to_string();
+    let first = |out: &str| out.split("=== Phase ").skip(1).find(|b| !b.starts_with("0 ")).unwrap_or("").to_string();
     let minted = |out: &str| out.split("=== Phase 10").nth(1).unwrap_or("").contains("mesh_enroll_group_names");
     let ssh = "{name: ssh, sources: [PLATFORM-ADMIN], destinations: [FIRST-BITE], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}";
 
@@ -542,7 +543,7 @@ fn a_network_jump_node_without_a_usable_declared_address_is_refused() {
         plan.push("--dry-run");
         let (rc, out) = run(root, &plan);
         // At phase 1, beside GB-430's refusal, before any later phase.
-        let blocks: Vec<&str> = out.split("=== Phase ").skip(1).collect();
+        let blocks: Vec<&str> = out.split("=== Phase ").skip(1).filter(|b| !b.starts_with("0 ")).collect();
         let at = blocks.iter().position(|b| b.contains("GB-432") && b.contains(says));
         assert!(rc == 0 && at.is_some_and(|i| blocks[..=i].iter().all(|b| b.starts_with("1 "))), "{says}: {rc} {out}");
         let mut resume = args.to_vec();

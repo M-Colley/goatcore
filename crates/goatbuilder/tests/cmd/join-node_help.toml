@@ -88,9 +88,10 @@ Options:
           [possible values: mesh, door, usb]
 
       --from <FROM>
-          Resume from this phase
+          Resume from this phase. Phase 0, the read-only goatnet readiness check, runs first unless
+          --from is 1 or later
           
-          [default: 1]
+          [default: 0]
 
   -v, --verbose...
           Show more while a command runs, on stderr: -v adds the full output of the tools underneath

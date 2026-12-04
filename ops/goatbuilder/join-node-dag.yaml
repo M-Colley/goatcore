@@ -9,11 +9,16 @@
 # `ops/goatbuilder/standup-dag.py --check ops/goatbuilder/join-node-dag.yaml`'s.
 verb: join-node
 steps:
+  - id: phase-0
+    phase: 0
+    label: ""
+    needs: []
+    why: "the first phase: it reads the goatnet, read-only, before anything changes"
   - id: phase-1
     phase: 1
     label: ""
-    needs: []
-    why: "the first phase"
+    needs: [phase-0]
+    why: "a run that phase 0 refuses touches no node"
   - id: phase-2
     phase: 2
     label: ""

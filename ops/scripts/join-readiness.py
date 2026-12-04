@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""join-readiness.py — join-node phase 0: the goatnet is ready to take this node.
+
+Read-only, and done in well under a minute: before join-node changes anything,
+it checks the inputs a 15-phase run reads and the state of every existing site
+the new site will replicate with. Each failure is printed as one line starting
+with its catalog code (``GB-49x: ...``) and the run stops before phase 1.
+
+What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
+
+  GB-501  every secret the run's Spock and front-door plays look up is set:
+          the site's own and every existing peer site's <SITE>_REPLICATOR_PASS
+          (the peer's half of the wiring runs on the peer, with the peer's
+          password), the variable the site's cloudflare_api_token reads, and
+          the node's LUKS passphrase variable when the site encrypts.
+  GB-502  a core pair (intra_site_pair) declares both streaming application
+          names, postgres_primary_app_name and postgres_standby_app_name.
+  GB-503  once a node's mesh address is declared, the router leaf in the
+          site's certificate manifest carries it and no TBD_ placeholder.
+  GB-504  each existing Spock site has room for the new site: free
+          replication slots and free replication-origin states, one per
+          replicated database, beyond what is already used.
+  GB-505  each existing Spock site holds no dead replication state: no lost
+          and inactive slot, no orphaned origin state, no subscription that is
+          not replicating from a provider no inventory declares (a retired
+          site).
+  GB-506  each existing Spock site's Postgres can be read at all.
+  GB-507  this machine has at least 2 GiB free where the run writes.
+  GB-508  every existing site the new site's Zenoh router dials declares
+          goat_zenoh_connect_endpoints of its own: goat-zenoh renders the
+          router-peer ACL subject only when that list is non-empty, so a site
+          with none denies every peer router and no peer data reaches it.
+  GB-509  a joining site does not take fabric-health's identity from SPIRE:
+          a second site has no SPIRE agent, and fabric-health would crash-loop
+          on the agent socket.
+
+Nothing here writes to a host: the play it runs (ops/ansible/join-readiness.yml)
+issues SELECTs only, and never reads a subscription's provider DSN (it holds
+the replicator password).
+
+Usage (join-node phase 0 runs it; by hand from ops/ansible):
+  python3 ../scripts/join-readiness.py <site> --node <node> --converge core \
+      --state-dir <dir> --play "<ansible-preflight prefix> <inventories>"
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+MIN_FREE_BYTES = 2 * 1024 ** 3
+SHIPPED_SLOTS = 32  # ops/postgres/spock/conf/postgresql.conf (#1039)
+ENV_RE = re.compile(r"""lookup\(\s*["']env["']\s*,\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\)""")
+UNRESOLVED_PREFIXES = ("op://", "bw://")
+
+
+@dataclass
+class Finding:
+    code: str
+    text: str
+
+
+@dataclass
+class Result:
+    ok: list[str] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+
+    def fail(self, code: str, text: str) -> None:
+        self.findings.append(Finding(code, text))
+
+
+# ---------------------------------------------------------------- reading
+
+
+def site_us(site: str) -> str:
+    return site.replace("-", "_")
+
+
+def upper(site: str) -> str:
+    return site_us(site).upper()
+
+
+def group_vars(repo: Path, group: str) -> dict:
+    """The group's variables, every file of group_vars/<group>/ merged (later files win)."""
+    d = repo / "ops/ansible/group_vars" / group
+    merged: dict = {}
+    files = sorted(d.glob("*.yml")) if d.is_dir() else []
+    single = repo / "ops/ansible/group_vars" / f"{group}.yml"
+    if single.is_file():
+        files.append(single)
+    for f in files:
+        try:
+            data = yaml.safe_load(f.read_text()) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict):
+            merged.update(data)
+    return merged
+
+
+def truthy(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("true", "yes", "1", "on")
+
+
+def inventory_groups(text: str) -> dict[str, list[tuple[str, dict]]]:
+    """`[group]` sections of an INI inventory and their host lines with their vars."""
+    groups: dict[str, list[tuple[str, dict]]] = {}
+    cur = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        m = re.match(r"^\[([^\]]+)\]$", line)
+        if m:
+            cur = m.group(1)
+            groups.setdefault(cur, [])
+            continue
+        if cur is None or ":" in cur:
+            continue
+        parts = shlex.split(line, comments=True)
+        if not parts:
+            continue
+        hv = {}
+        for p in parts[1:]:
+            if "=" in p:
+                k, v = p.split("=", 1)
+                hv[k] = v
+        groups[cur].append((parts[0], hv))
+    return groups
+
+
+def declared_sites(groups: dict[str, list[tuple[str, dict]]]) -> set[str]:
+    """Underscore site ids of every `<site>_hosts` group that still has a host."""
+    return {g[: -len("_hosts")] for g, hosts in groups.items() if g.endswith("_hosts") and hosts}
+
+
+def peer_sites(target_vars: dict) -> list[str]:
+    """The existing sites the new site replicates with: its founder and its declared peers."""
+    out: list[str] = []
+    founder = str(target_vars.get("join_founder_site") or "").strip()
+    if founder:
+        out.append(founder)
+    peers = target_vars.get("inter_site_spock_peers") or []
+    if isinstance(peers, str):
+        peers = [p.strip() for p in peers.split(",") if p.strip()]
+    for p in peers:
+        p = str(p).strip()
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def replicated_dbs(target_vars: dict) -> list[str]:
+    dbs = []
+    for d in target_vars.get("spock_mesh_databases") or [{"name": "netbird"}]:
+        name = d.get("name") if isinstance(d, dict) else str(d)
+        if name and name not in dbs:
+            dbs.append(name)
+    if truthy(target_vars.get("ory_spock_enabled", False)):
+        for d in ("kratos", "hydra"):
+            if d not in dbs:
+                dbs.append(d)
+    return dbs
+
+
+# ---------------------------------------------------------------- local checks
+
+
+def check_env(res: Result, site: str, spock: bool, peers: list[str], target_vars: dict, luks_var: str | None, env: dict) -> None:
+    names: list[tuple[str, str]] = [(f"{upper(site)}_REPLICATOR_PASS", f"{site}'s own Spock wiring")] if spock else []
+    names += [(f"{upper(p)}_REPLICATOR_PASS", f"peer {p}'s half of the wiring (it runs on {p})") for p in peers]
+    cf = target_vars.get("cloudflare_api_token")
+    if isinstance(cf, str):
+        names += [(n, "the front door's ACME DNS-01 token (cloudflare_api_token)") for n in ENV_RE.findall(cf)]
+    if luks_var:
+        names.append((luks_var, "the node's LUKS passphrase"))
+    missing, unresolved = [], []
+    for n, why in names:
+        v = env.get(n, "")
+        if not v:
+            missing.append((n, why))
+        elif v.startswith(UNRESOLVED_PREFIXES):
+            unresolved.append((n, why))
+    for n, why in missing:
+        res.fail("GB-501", f"{n} is not set: {why} looks it up and would stop partway through phase 13. Add its reference to the checkout's .envrc.local.d/*.refs and run goatbuilder under ops/scripts/with-secrets")
+    for n, why in unresolved:
+        res.fail("GB-501", f"{n} holds an unresolved reference, not a value: {why} would get the reference text. Run goatbuilder under ops/scripts/with-secrets")
+    if names and not missing and not unresolved:
+        res.ok.append(f"secrets: {len(names)} the run looks up are set ({', '.join(n for n, _ in names)})")
+
+
+def check_declarations(res: Result, repo: Path, site: str, target_vars: dict) -> None:
+    if truthy(target_vars.get("intra_site_pair", False)):
+        lack = [k for k in ("postgres_primary_app_name", "postgres_standby_app_name") if not str(target_vars.get(k) or "").strip()]
+        if lack:
+            res.fail("GB-502", f"{site} is a core pair (intra_site_pair: true) and does not declare {', '.join(lack)}: phase 6A's standby patch would fail after a full base backup. Declare both in group_vars/{site_us(site)}_hosts/vars.yml, e.g. postgres_primary_app_name: core_a and postgres_standby_app_name: core_b")
+        else:
+            res.ok.append("declarations: the core pair's streaming application names are declared")
+    manifest = repo / "ops/enrollment/manifests" / f"{site}-certs.yaml"
+    if not manifest.is_file():
+        return
+    try:
+        doc = yaml.safe_load(manifest.read_text()) or {}
+    except yaml.YAMLError:
+        return
+    router = next((l for l in doc.get("leaves") or [] if isinstance(l, dict) and l.get("name") == "router"), None)
+    if not router:
+        return
+    sans = [str(s) for s in router.get("sans") or []]
+    ips = {k: str(target_vars.get(k) or "").strip() for k in ("mesh_ip_a", "mesh_ip_b")}
+    declared = {k: v for k, v in ips.items() if v and "{{" not in v and not v.startswith("TBD")}
+    if not declared:
+        res.ok.append("certificates: no mesh address declared yet; the router leaf is checked once one is")
+        return
+    problems = [f"{k} {v}" for k, v in declared.items() if v not in sans]
+    tbd = [s for s in sans if s.startswith("TBD_")]
+    if problems or tbd:
+        what = []
+        if problems:
+            what.append(f"lacks {', '.join(problems)}")
+        if tbd:
+            what.append(f"still carries {', '.join(tbd)}")
+        res.fail("GB-503", f"the router leaf in ops/enrollment/manifests/{site}-certs.yaml {' and '.join(what)}: the router would serve a certificate peers refuse on its mesh address. Put each declared mesh address in the leaf's sans, move the old router-cert.pem/router-key.pem aside, then: ops/scripts/mint-site-certs.sh {site} --only router")
+    else:
+        res.ok.append("certificates: the router leaf carries every declared mesh address")
+
+
+def endpoint_host(ep: str) -> str:
+    """The host of a Zenoh endpoint such as tls/192.0.2.1:7447 or tls/[::1]:7447."""
+    rest = ep.split("/", 1)[-1].split("#", 1)[0].strip()
+    if rest.startswith("["):
+        return rest[1:].split("]", 1)[0]
+    return rest.rsplit(":", 1)[0]
+
+
+def check_zenoh_both_ways(res: Result, repo: Path, site: str, target_vars: dict, groups: dict) -> None:
+    eps = target_vars.get("goat_zenoh_connect_endpoints") or []
+    if isinstance(eps, str):
+        eps = [eps]
+    if not eps:
+        return
+    dialled: dict[str, list[str]] = {}
+    for g, hosts in groups.items():
+        if not g.endswith("_hosts") or not hosts or g == f"{site_us(site)}_hosts":
+            continue
+        gv = group_vars(repo, g)
+        sid = str(gv.get("site_id") or g[: -len("_hosts")].replace("_", "-"))
+        names = {str(gv.get(k) or "").strip() for k in ("mesh_ip_a", "mesh_ip_b")} | {hv.get("ansible_host", "") for _, hv in hosts}
+        names.discard("")
+        for ep in eps:
+            h = endpoint_host(str(ep))
+            if h in names or h.startswith(f"zenoh.{sid}."):
+                dialled.setdefault(g, []).append(str(ep))
+    bad = []
+    for g in sorted(dialled):
+        theirs = group_vars(repo, g).get("goat_zenoh_connect_endpoints") or []
+        if not theirs:
+            bad.append(g)
+    for g in bad:
+        res.fail("GB-508", f"{site}'s router dials {', '.join(dialled[g])} ({g}), and {g} declares no goat_zenoh_connect_endpoints: goat-zenoh renders the router-peer ACL subject only when that list is non-empty, so its router denies {site}'s ('did not match any configured ACL subject') and no data crosses. Declare {site}'s router endpoint in group_vars/{g}/zenoh.yml and redeploy that router: zenoh-deploy.yml -e target={g} -l <its host>")
+    if dialled and not bad:
+        res.ok.append(f"zenoh: every site {site}'s router dials declares router endpoints of its own ({', '.join(sorted(dialled))})")
+
+
+def check_identity_source(res: Result, site: str, target_vars: dict) -> None:
+    src = str(target_vars.get("fabric_health_identity_source") or "").strip().strip('"')
+    joiner = not truthy(target_vars.get("goatnet_founder", False))
+    if joiner and src == "spire":
+        res.fail("GB-509", f"{site} sets fabric_health_identity_source: spire, and a joining site has no SPIRE agent (a site's own SPIRE is designed, not built): fabric-health would crash-loop on /run/spire/sockets/agent.sock. Set fabric_health_identity_source: \"static\" in group_vars/{site_us(site)}_hosts/fabric-health.yml (phase 13 stages its leaf from the site's certificate manifest)")
+
+
+def check_disk(res: Result, state_dir: Path, usage=shutil.disk_usage) -> None:
+    probe = state_dir
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    free = usage(probe).free
+    if free < MIN_FREE_BYTES:
+        res.fail("GB-507", f"{free / 1024 ** 3:.1f} GiB free on the volume of {state_dir}, under 2 GiB: Ansible writes its temporary modules and the run its logs there and stops with 'No space left on device' partway through a phase. Free space (assembled trees, clones, build output), then re-run")
+    else:
+        res.ok.append(f"disk: {free / 1024 ** 3:.0f} GiB free where the run writes")
+
+
+# ---------------------------------------------------------------- peer state
+
+
+@dataclass
+class PeerState:
+    max_slots: int | None = None
+    slots: int = 0
+    lost: list[str] = field(default_factory=list)
+    origins: int = 0
+    orphans: list[str] = field(default_factory=list)
+    subs: list[tuple[str, str, str, str]] = field(default_factory=list)  # db, name, status, provider
+    suberr: list[str] = field(default_factory=list)  # databases whose subscriptions could not be read
+
+
+def parse_peer(stdout: str) -> PeerState:
+    """The tagged `kind|...` lines the readiness play prints for one site."""
+    st = PeerState()
+    for line in stdout.splitlines():
+        f = line.strip().split("|")
+        if not f or not f[0]:
+            continue
+        k = f[0]
+        try:
+            if k == "max" and len(f) > 1:
+                st.max_slots = int(f[1])
+            elif k == "slots" and len(f) > 1:
+                st.slots = int(f[1])
+            elif k == "lost" and len(f) > 1:
+                st.lost.append(f[1])
+            elif k == "origins" and len(f) > 1:
+                st.origins = int(f[1])
+            elif k == "orphan" and len(f) > 1:
+                st.orphans.append(f[1])
+            elif k == "suberr" and len(f) > 1:
+                st.suberr.append(f[1])
+            elif k == "sub" and len(f) > 4:
+                st.subs.append((f[1], f[2], f[3], f[4]))
+        except ValueError:
+            continue
+    return st
+
+
+def provider_site(node: str, declared: set[str]) -> str | None:
+    """The declared site a Spock node name belongs to, or None (not declared)."""
+    base = re.sub(r"_(kratos|hydra)$", "", node)
+    if base in declared:
+        return base
+    pair = re.sub(r"_[ab]$", "", base)
+    return pair if pair in declared else None
+
+
+def sql_literal(text: str) -> str:
+    """Text for inside a single-quoted SQL literal: each quote doubled."""
+    return str(text).replace("'", "''")
+
+
+def safe_tail(text: str) -> str:
+    """The last lines of a read's error output, with any line that could carry a credential dropped."""
+    keep = [l.strip() for l in str(text).splitlines() if l.strip() and not re.search(r"password|passwd|dsn|postgres(ql)?://|host=\S+ .*user=", l, re.I)]
+    return " / ".join(keep[-2:])[:300]
+
+
+def check_peer(res: Result, peer: str, st: PeerState | None, unreachable: str | None, target: str, dbs: list[str], declared: set[str], host: str) -> None:
+    if st is None or st.max_slots is None:
+        why = unreachable or "the play returned no Postgres state"
+        res.fail("GB-506", f"peer {peer} ({host}): its Postgres could not be read ({why}). Phase 13 wires this site to it; open the goatnet's door (ops/scripts/door-open.sh <env>) or fix its reach, then re-run")
+        return
+    unread = [d for d in st.suberr if d in dbs]
+    if unread:
+        res.fail("GB-506", f"peer {peer} ({host}): its Spock subscriptions in {', '.join(unread)} could not be read, so whether it holds dead replication state is unknown. Phase 13 wires {target} to it in that database; read spock.sub_show_status() there by hand, then re-run")
+        return
+    tgt = site_us(target)
+    already = sum(1 for _, _, _, prov in st.subs if provider_site(prov, declared) == tgt)
+    need = max(0, len(dbs) - already)
+    free_slots = st.max_slots - st.slots
+    free_origins = st.max_slots - st.origins
+    room_ok = free_slots >= need and free_origins >= need
+    orphan_note = ""
+    if st.orphans:
+        orphan_note = f"; {len(st.orphans)} orphaned origin state(s) (local id {', '.join(st.orphans)}: a dropped subscription left them, they survive a restart and count against the limit)"
+    if not room_ok:
+        raise_hint = f" Its limit is {st.max_slots}; the shipped image sets {SHIPPED_SLOTS}: ALTER SYSTEM SET max_replication_slots = {SHIPPED_SLOTS}; ALTER SYSTEM SET max_wal_senders = {SHIPPED_SLOTS}; then restart its Postgres." if st.max_slots < SHIPPED_SLOTS else ""
+        res.fail("GB-504", f"peer {peer} ({host}) has {free_slots} free replication slot(s) and {free_origins} free origin state(s) of {st.max_slots}; {target} needs {need} of each ({', '.join(dbs)}){orphan_note}. Its subscriptions would sit 'down' with 'all replication slots are in use'.{raise_hint}")
+    dead = []
+    if st.lost:
+        dead.append(f"{len(st.lost)} lost inactive slot(s) ({', '.join(st.lost)}): SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE wal_status = 'lost' AND NOT active;")
+    retired = [(db, name, status, prov) for db, name, status, prov in st.subs if provider_site(prov, declared) is None and status != "replicating"]
+    if retired:
+        lines = "; ".join(f"[{db}] SELECT spock.sub_drop('{sql_literal(name)}');" for db, name, _, _ in retired)
+        provs = sorted({prov for _, _, _, prov in retired})
+        dead.append(f"{len(retired)} subscription(s) not replicating from provider(s) no inventory declares ({', '.join(provs)}: a retired site), retrying and holding workers: {lines}")
+    if dead:
+        res.fail("GB-505", f"peer {peer} ({host}) holds dead replication state: " + " | ".join(dead))
+    if room_ok and not dead:
+        res.ok.append(f"peer {peer}: {free_slots} free slots, {free_origins} free origin states of {st.max_slots} (needs {need}); no dead replication state{orphan_note}")
+
+
+# ---------------------------------------------------------------- the play
+
+
+def run_play(play: str, groups: list[str], out: Path, dbs: list[str], cwd: Path) -> dict:
+    """Run the read-only readiness play over the peers' A hosts; its JSON facts, by host."""
+    extra = json.dumps({"readiness_groups": ",".join(groups), "readiness_out": str(out), "readiness_dbs": ["netbird", "kratos", "hydra"]})
+    cmd = f"{play} join-readiness.yml -e {shlex.quote(extra)}"
+    if out.exists():
+        out.unlink()
+    p = subprocess.run(["bash", "-c", cmd], cwd=cwd, capture_output=True, text=True, timeout=300)
+    if out.is_file():
+        return json.loads(out.read_text())
+    tail = (p.stdout + p.stderr).strip().splitlines()[-6:]
+    return {"_error": " / ".join(tail) or f"exit {p.returncode}"}
+
+
+# ---------------------------------------------------------------- main
+
+
+def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_dir: Path, facts: dict | None, inventory_text: str, usage=shutil.disk_usage) -> Result:
+    res = Result()
+    gvars = group_vars(repo, f"{site_us(site)}_hosts")
+    groups = inventory_groups(inventory_text)
+    declared = declared_sites(groups)
+    core = converge == "core"
+    spock = core and truthy(gvars.get("participates_in_spock", False))
+    peers = peer_sites(gvars) if spock else []
+    luks_var = None
+    if truthy(gvars.get("luks_enabled", False)):
+        role = next((hv.get("router_role", "") for hosts in groups.values() for h, hv in hosts if h == node), "")
+        tmpl = str(gvars.get("luks_passphrase_envvar") or "")
+        if tmpl and role:
+            luks_var = tmpl.replace("{{ site_id_upper }}", upper(site)).replace("{{ router_role | upper }}", role.upper())
+            if "{{" in luks_var:
+                luks_var = None
+    check_env(res, site, spock, peers, gvars if core else {}, luks_var, env)
+    if core:
+        check_declarations(res, repo, site, gvars)
+        check_zenoh_both_ways(res, repo, site, gvars, groups)
+        check_identity_source(res, site, gvars)
+    check_disk(res, state_dir, usage)
+    if spock:
+        dbs = replicated_dbs(gvars)
+        for peer in peers:
+            g = f"{site_us(peer)}_hosts"
+            hosts = [h for h, hv in groups.get(g, []) if hv.get("router_role", "A").upper() == "A"]
+            if not hosts:
+                res.fail("GB-506", f"peer {peer}: no host in the inventory group {g} (router_role A). Phase 13 wires {site} to it; declare it, or take it out of inter_site_spock_peers if it is retired")
+                continue
+            host = hosts[0]
+            if facts is None:
+                continue
+            f = facts.get(host) if isinstance(facts, dict) else None
+            if f is None:
+                check_peer(res, peer, None, facts.get("_error", "no facts returned for it") if isinstance(facts, dict) else None, site, dbs, declared, host)
+            elif f.get("unreachable"):
+                check_peer(res, peer, None, f"unreachable: {f.get('msg', '')}".strip(), site, dbs, declared, host)
+            else:
+                st = parse_peer(f.get("stdout", ""))
+                why = None if st.max_slots is not None else (safe_tail(f.get("stderr", "")) or "its Postgres returned no replication state")
+                check_peer(res, peer, st if st.max_slots is not None else None, why, site, dbs, declared, host)
+    return res
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="join-node phase 0: the goatnet is ready to take this node (read-only)")
+    ap.add_argument("site")
+    ap.add_argument("--node", required=True)
+    ap.add_argument("--converge", default="core")
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--play", help="the ansible-preflight prefix and inventories the run's plays use; omitted, the peers are not read")
+    ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]))
+    a = ap.parse_args(argv)
+    repo = Path(a.repo)
+    state_dir = Path(os.path.expanduser(a.state_dir))
+    inv_text = (repo / "ops/ansible/inventory/mgmt-hosts.ini").read_text() if (repo / "ops/ansible/inventory/mgmt-hosts.ini").is_file() else ""
+    facts = None
+    gvars = group_vars(repo, f"{site_us(a.site)}_hosts")
+    if a.play and a.converge == "core" and truthy(gvars.get("participates_in_spock", False)):
+        groups = inventory_groups(inv_text)
+        peer_groups = [f"{site_us(p)}_hosts" for p in peer_sites(gvars) if groups.get(f"{site_us(p)}_hosts")]
+        if peer_groups:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            facts = run_play(a.play, peer_groups, state_dir / f"join-readiness-{a.site}.json", replicated_dbs(gvars), repo / "ops/ansible")
+    res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text)
+    for line in res.ok:
+        print(f"ok    {line}")
+    for f in res.findings:
+        print(f"{f.code}: {f.text}")
+    if res.findings:
+        print(f"join-readiness: {len(res.findings)} problem(s); nothing has been changed on any host. Fix each, then re-run join-node (phase 0 runs again first).")
+        return 1
+    print(f"join-readiness: the goatnet is ready to take {a.node} ({len(res.ok)} checks)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

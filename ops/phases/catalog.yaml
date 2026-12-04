@@ -1276,6 +1276,53 @@ phases:
   failed_because: the obs leg `stack` failed
   then: read <state>/standup-<site>-obs-stack.log, fix it, re-run with --obs-only, then resume
 - verb: join-node
+  phase: 0
+  id: ready
+  kind: GATE
+  title: the goatnet is ready to take this node
+  what: >-
+    Before anything is done on the node or any host,
+    reads what a 15-phase run would otherwise stop on partway:
+    every secret the run's Spock and front-door plays look up is set
+    (the site's own and every existing peer site's <SITE>_REPLICATOR_PASS,
+    the variable cloudflare_api_token reads,
+    the node's LUKS passphrase variable);
+    a core pair declares postgres_primary_app_name and postgres_standby_app_name;
+    once a mesh address is declared, the router leaf in the site's certificate manifest carries it and no TBD_;
+    every site the new site's Zenoh router dials declares router endpoints of its own;
+    a joining site does not take fabric-health's identity from SPIRE;
+    and, on every existing Spock site (the founder and each declared peer),
+    over the run's own transport:
+    free replication slots and origin states for the new site,
+    no lost inactive slot,
+    and no subscription that is not replicating from a provider no inventory declares.
+    It also checks this machine has 2 GiB free where the run writes.
+    Each problem is one line with its code, GB-501 to GB-509, and the exact fix.
+  why: >-
+    Each of these stops a run partway through phase 13,
+    twenty to forty minutes in,
+    and is found in seconds by reading.
+    A goatnet carries state from sites built and retired before this one,
+    and the new site's wiring needs room and clean state on every site it replicates with.
+  changes: >-
+    Nothing on any host:
+    the read is SELECTs on each existing site's Postgres (ops/ansible/join-readiness.yml),
+    never a subscription's provider DSN.
+    It writes one JSON file of what it read to the state directory.
+  verify: >-
+    the phase prints `join-readiness: the goatnet is ready to take <node>`
+  runs: ops/scripts/join-readiness.py, ops/scripts/ansible-preflight.sh (the read-only ops/ansible/join-readiness.yml)
+  by_hand: >-
+    cd ops/ansible &&
+    python3 ../scripts/join-readiness.py <site> --node <node> --converge core --state-dir <state>
+    --play "<ansible-preflight prefix> <inventories>"
+  read: docs/design/goatbuilder.md
+  failed_because: an input the run needs is missing, or an existing site has no room or holds dead replication state
+  then: >-
+    apply the fix each GB-49x line names (goatbuilder explain GB-49x),
+    then run join-node again; phase 0 runs first.
+    --from 1 skips it.
+- verb: join-node
   phase: 1
   id: reach
   kind: GATE

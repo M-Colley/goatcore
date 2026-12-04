@@ -1,0 +1,14 @@
+code: GB-504
+tool: goatbuilder
+title: an existing Spock site has no room for the new site's replication
+what: The new site takes one replication slot on each existing site it subscribes to, and one replication-origin state on each site that subscribes to it, per replicated database (netbird, and kratos and hydra when Ory replicates). Both are bounded by that site's max_replication_slots. The site named has fewer free than the new site needs, so its subscriptions would sit 'down' with 'all replication slots are in use' or 'could not find free replication state slot'. Nothing was changed.
+causes:
+- the site runs an image whose postgresql.conf sets max_replication_slots = 10; the shipped configuration sets 32
+- lost slots or orphaned origin states from earlier sites fill the limit
+fixes:
+- 'on that site''s Postgres: ALTER SYSTEM SET max_replication_slots = 32; ALTER SYSTEM SET max_wal_senders = 32; then restart its Postgres container'
+- drop dead state first (GB-505), then run join-node again
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-504: '

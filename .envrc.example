@@ -65,7 +65,7 @@ export CLOUDFLARE_API_TOKEN=""  # SECRET
 # docs/operations/rapid-bringup-drill-runbook.md, ops/bootstrap/publish-containers.sh …
 export CLOUDFLARE_API_TOKEN_PROD=""  # SECRET
 
-# ops/scripts/test_standup_required_inputs.py
+# ops/scripts/test_join_readiness.py, ops/scripts/test_standup_required_inputs.py
 export CLOUDFLARE_API_TOKEN_X=""  # SECRET
 
 # ops/ansible/templates/traefik-acme/docker-compose.acme.yml.j2, ops/compose/relay-health-standalone/docker-compose.public.yml
