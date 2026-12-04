@@ -14,12 +14,33 @@
 # Metric names are as emitted by github.com/SuperQ/chrony_exporter v0.13.3
 # (see README.md of this role for the attribution to upstream collectors).
 
-- name: Smoketest — scrape local chrony_exporter /metrics
-  ansible.builtin.uri:
-    url: "http://{{ chrony_exporter_listen_addr }}/metrics"
-    return_content: true
-    status_code: 200
-  register: _smoketest_metrics
+# chrony_exporter leaves chrony_tracking_last_offset_seconds out of some
+# scrapes, so one scrape is not enough: read /metrics again, up to
+# chrony_smoketest_scrape_attempts times, until the offset line is there.
+- name: Smoketest — scrape local chrony_exporter /metrics until it reports the offset
+  block:
+    - name: Smoketest — scrape local chrony_exporter /metrics
+      ansible.builtin.uri:
+        url: "http://{{ chrony_exporter_listen_addr }}/metrics"
+        return_content: true
+        status_code: 200
+      register: _smoketest_metrics
+      until: >-
+        (_smoketest_metrics.content | default(''))
+        is regex('^chrony_tracking_last_offset_seconds\s', multiline=True)
+      retries: "{{ (chrony_smoketest_scrape_attempts | int) - 1 }}"
+      delay: "{{ chrony_smoketest_scrape_delay_s | int }}"
+  rescue:
+    - name: Smoketest — the exporter never reported the offset
+      ansible.builtin.fail:
+        msg: >-
+          NTP smoke-test FAILED on {{ inventory_hostname }}: chrony_exporter at
+          {{ chrony_exporter_listen_addr }} did not report
+          chrony_tracking_last_offset_seconds in
+          {{ chrony_smoketest_scrape_attempts }} scrapes,
+          {{ chrony_smoketest_scrape_delay_s }}s apart
+          (last answer: {{ ('HTTP ' ~ ansible_failed_result.status) if (ansible_failed_result.status | default(-1) | int) > 0
+          else (ansible_failed_result.msg | default('none')) }}).
 
 - name: Smoketest — extract chrony_tracking_last_offset_seconds
   ansible.builtin.set_fact:

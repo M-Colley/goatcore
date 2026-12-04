@@ -20,7 +20,7 @@ Debt retirement: `docs/design/ha-multi-site-validation.md` item 18 (chrony + NTS
 | Scrape job `chrony` in `ops/compose/mgmt-host/monitoring/prometheus.yml` reaches the exporter via `host.docker.internal:9123` (host-gateway alias in `docker-compose.obs.yml`) | `../../../compose/mgmt-host/` |
 | 5 alert rules | `ops/compose/mgmt-host/monitoring/rules/ntp.yml` (vega copy) + `ops/monitoring/prometheus/rules/ntp.yml` (skeleton) |
 | Preflight gate — refuses to proceed if no selected source OR offset > 200 ms | `tasks/preflight.yml` |
-| Smoke-test — offset < 100 ms and source_count > 0 via `chrony_exporter` metrics | `tasks/smoketest.yml` |
+| Smoke-test — offset < 100 ms and source_count > 0 via `chrony_exporter` metrics. The exporter leaves the offset out of some scrapes, so the test reads `/metrics` until the offset is there: up to `chrony_smoketest_scrape_attempts` scrapes (10), `chrony_smoketest_scrape_delay_s` apart (3 s), then fails naming the metric | `tasks/smoketest.yml` |
 | Reusable preflight import for any playbook | `ops/ansible/tasks/ntp-preflight.yml` |
 
 ## Alert rules → chrony_exporter metric mapping

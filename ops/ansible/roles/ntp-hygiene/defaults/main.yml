@@ -36,6 +36,11 @@ chrony_preflight_min_sources: 1 # must have >=1 selected source before we procee
 chrony_settle_retries: 30
 chrony_settle_delay: 2
 chrony_smoketest_offset_s: 0.1  # post-deploy smoke-test ceiling
+# The smoke test reads the exporter until it reports the offset: up to this
+# many scrapes, this many seconds apart (the exporter omits the offset line
+# from some scrapes).
+chrony_smoketest_scrape_attempts: 10
+chrony_smoketest_scrape_delay_s: 3
 
 # -- chrony_exporter ---------------------------------------------------------
 # Upstream: github.com/SuperQ/chrony_exporter — pinned binary install.
