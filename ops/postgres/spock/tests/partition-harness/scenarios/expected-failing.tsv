@@ -11,7 +11,6 @@ portal-c2-restamp-after-reallocation	design island-mode-multi-writer.md §5.2 ve
 portal-c4-alias-both-sides	design §3.1 class 4 not built for an alias: alias uniqueness is not an index at schema version 5 (design §5.1), so the two claims raise no collision and value_collisions lists none
 portal-c3-offboard-at-a-edit-at-b	design §3.1 class 3 not built for org offboarding: the portal ledger has no kind portal.vendor at schema version 5 (design §5.1), so the offboard has no ledger row
 portal-c5-slot-pool-init-once	inventory P36 not built: the portal bakes the slot pool at every site's boot, so a site started while cut off bakes its own copy and heal records insert_exists for every slot
-portal-c5-boot-migration-once	inventory P37 not built: the portal runs normalizeMachineCustodians at every site's boot, so two sites restarted while cut off both rewrite a legacy grant's key and heal logs each rewrite as an exception at the other site
 portal-x6-network-admin-remove-at-a-edit-at-b	inventory rule X6 not built for the portal: no ledger kind portal.network_admin
 portal-x8-first-multipub-both-sides	inventory rule X8 not built: the org's pool handle is random, not derived from the org
 portal-x8-govern-reconcile-both-sides	inventory rule X8 not built: the nomination id is random, not derived from the org and member
