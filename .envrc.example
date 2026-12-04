@@ -2784,6 +2784,9 @@ export PUTHIST=""
 # ops/identity/cac-test-pki/gen-test-card.sh, ops/identity/mtls-proxy-proof/run.sh
 export PYTHON=""
 
+# ops/tutorials/check.sh
+export PYTHONUSERBASE=""
+
 # ops/federation-e2e/lib/engine.sh, ops/federation-e2e/lib/unit.sh
 export RECORD=""
 

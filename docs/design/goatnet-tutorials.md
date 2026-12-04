@@ -133,7 +133,10 @@ the whole exchange.
    tutorial's "Rehearse it on the fixture" section exactly as written, from the
    repository root, and diffs the output against the worked example's
    checkpoint, after normalising milliseconds and scratch paths. A page that
-   drifted from the tool, or a tool that drifted from the page, fails. The
+   drifted from the tool, or a tool that drifted from the page, fails. Each
+   rehearsal runs with a home directory of the check's own that holds an age
+   identity, as a reader's laptop may, so a rehearsal whose output depends on
+   the reader's home also fails (built). The
    Rust tests `goatnet_from_scratch_*` hold the standup rehearsals (1 and 2) inside the
    crate, and the `federate` `--mock` test holds tutorial 3's against the same
    fixture.

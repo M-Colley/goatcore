@@ -114,19 +114,25 @@ phase runs — the "declare it first" check.
 The agreement that phase 6 composes decides the transport, and phase 11 reads
 that choice. So the dry run can show the transport phase the way a real plan
 does, place a one-line stand-in for the agreement first — a real run writes this
-file itself in phase 6.
+file itself in phase 6. The plan also names the inputs it finds on the laptop,
+such as an age identity under your home directory; the last command points
+`HOME` at an empty folder for this one run, so your plan is the recorded one.
+The work folder has a fixed name for the same reason: the plan wraps long
+lines, and a path of another length wraps them elsewhere.
 
 ```bash
 WORK=/tmp/goat-peering-rehearsal
 rm -rf "$WORK"; mkdir -p "$WORK"
 printf '{"transport":{"kind":"ipsec-fips"}}' > "$WORK/agreement.json"
-GOAT_BIN=goat goatbuilder -C . --mock ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node \
+HOME="$(mktemp -d)" GOAT_BIN=goat goatbuilder -C . --mock ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node \
   federate hello-ally --as zagros --work "$WORK" --dry-run
 ```
 
 **Checkpoint 1.** Your output matches
 `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/03-boundary-node.txt` line for
-line. Read it before moving on:
+line. The checkpoint is recorded with `goatbuilder` built from the same commit as this
+page (`ops/tutorials/check.sh`, on every pull request that changes `goatbuilder`
+or the tutorials), so use a checkout at your release's tag. Read it before moving on:
 
 - The fourteen phases run in the staged-delivery order: a fail-closed preflight
   (1), the federation interface and the bundle prepared so they can be measured
@@ -214,6 +220,25 @@ is the sovereign-federation runbook
    by the tunnel (cross-sovereign-federation.md §5.1).
    A partner who does not run one gives a one-sided claim, which is a decision to
    record.
+6. **What phase 1 runs on your laptop.** Phase 1
+   (`ops/federation/standup/preflight.py`) changes nothing on any machine, but
+   it runs three things from the laptop that drives the run:
+   - `docker compose version`, with the laptop's own `docker` client, because
+     phase 12 deploys the edge router with `docker compose`.
+     `FED_SKIP_LOCAL_DOCKER_CHECK=1` turns this check off.
+   - the laptop's `docker` client (`docker ps`, `docker inspect` and
+     `docker exec … cat`) against the core's daemon at `FED_ROUTER_DOCKER_HOST`,
+     which goatbuilder derives from the declaration, else at `DOCKER_HOST`; with
+     neither set, the local runtime (Docker or Podman). These read the core
+     router and its receive stores.
+   - a read-only Ansible play, `peering-preflight.yml`, on the edge and core
+     hosts, through `ops/scripts/with-aws`, which uses `aws-vault` when it is
+     installed. `GOAT_AWS_MODE=profile` uses `AWS_PROFILE` instead, and
+     `GOAT_AWS_MODE=none` runs the play with no AWS credentials at all.
+
+   `FED_PREFLIGHT_NO_LIVE=1` skips the last two, the live reads; each is
+   reported SKIP, not passed (`goatbuilder federate plan --no-live` sets it).
+   With `FED_PREFLIGHT_STRICT=1` a SKIP refuses the run.
 
 ## Run it on your hardware
 

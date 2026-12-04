@@ -43,8 +43,8 @@ The laptop can run Linux or macOS. ⚠️ Windows itself is not supported yet. W
 
 | Program                                                   | Used for                                                                                           |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `goatbuilder` | runs the standup from your laptop; built from the checkout in the next step |
-| `goat` | the client you use the goatnet with; built in the same step |
+| `goatbuilder` | runs the standup from your laptop; downloaded in the next step |
+| `goat` | the client you use the goatnet with; downloaded in the same step |
 | `netbird` | joins your laptop to the goatnet's mesh in section 6; install it from `https://docs.netbird.io/how-to/installation` |
 | `git`                                                   | the checkout                                                                                       |
 | `ssh`                                                   | reaching the box                                                                                   |
@@ -145,27 +145,22 @@ ssh ubuntu@192.0.2.50 true
 
 The last line must return without asking for a password. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
 
-### Get the checkout and build the two programs
+### Get the checkout and the two programs
 
-Get the checkout. Every later command runs from its root:
-
-```text
-git clone https://github.com/usareur-af/goatcore.git
-cd goatcore
-```
-
-Both programs are also published as releases on the repository's releases page. This tutorial builds them from the checkout with Rust instead, so the programs come from the same commit as the playbooks they run. The first build takes several minutes.
+Use the newest goatbuilder release, a checkout of this repository at that release's tag, and the goat release that tag serves to a goatnet's users (its `goat_get_release_tag`). A release reads the checkout's files in the format of its own release, so the checkout and the program match. The first line finds the tag. Lines 5 and 6 download each program and check it against its release's SHA-256 list; each prints a line ending in OK. Every later command runs from the root of the checkout:
 
 ```text
-(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)
-mkdir -p ~/.local/bin
-install -m 0755 crates/target/release/goatbuilder crates/target/release/goat ~/.local/bin/
+TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"
+git clone --branch "$TAG" https://github.com/usareur-af/goatcore.git && cd goatcore
+GOAT_TAG="$(sed -n 's/^goat_get_release_tag: "\(.*\)"$/\1/p' ops/ansible/roles/goat-get/defaults/main.yml)"
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"; ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"; REL=https://github.com/usareur-af/goatcore/releases/download
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goatbuilder "$REL/$TAG/goatbuilder-$OS-$ARCH" && curl -fsSL "$REL/$TAG/SHA256SUMS" | sed -n "s/ goatbuilder-$OS-$ARCH\$/ goatbuilder/p" | shasum -a 256 -c && chmod 0755 goatbuilder)
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goat "$REL/$GOAT_TAG/goat-$OS-$ARCH" && curl -fsSL "$REL/$GOAT_TAG/SHA256SUMS" | sed -n "s/ goat-$OS-$ARCH\$/ goat/p" | shasum -a 256 -c && chmod 0755 goat)
 export PATH="$HOME/.local/bin:$PATH"
-goatbuilder --version
-goat --version
+goatbuilder --version && goat --version
 ```
 
-The `export` line covers this terminal. If `--version` says "command not found" in a new terminal, add the same line to your shell profile, `~/.profile` on Ubuntu. On macOS the setup above already added it to `~/.zprofile`.
+The export line covers this terminal. If a new terminal says "command not found", add the same line to your shell profile (on Ubuntu, the .profile file in your home directory); on macOS the setup above already added it. To build both programs from the checkout with Rust instead, which the first time takes several minutes: `(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)`, then install the two programs from `crates/target/release/` into the same directory.
 
 ### Set up Python, Ansible and the browser
 

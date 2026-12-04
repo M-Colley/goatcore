@@ -10,7 +10,7 @@ laptop; then you run the same verbs against your own hardware.
 |---|---|
 | Audience | A platform admin standing up a goatnet for the first time |
 | Time | The rehearsal: ten minutes. The real run: a working day the first time; the target is one hour |
-| You need | A checkout of the goat repository on `main`, the `goatbuilder` binary (step 1), and for the real run the hardware and accounts in "Before the real run" |
+| You need | The `goatbuilder` binary and a checkout of the goat repository at the same release's tag (step 1), and for the real run the hardware and accounts in "Before the real run" |
 | You finish with | A founder site whose acceptance gate is green and whose every component is proven from the hosts' own records |
 | Next | [Tutorial 2 — the first federated node](02-first-federated-node.md) |
 
@@ -28,10 +28,26 @@ step below names it.
 
 ## 1. Get the binary
 
-Download it from the release page, or from `get.<site>/goatbuilder/` inside any
-goatnet that serves it, and verify before you run it:
+Use the newest `goatbuilder` release and a checkout at its tag,
+`goatbuilder/v<version>`: a release reads this repository's files in the format
+of its own release, and a `main` checkout newer than it can hold a file that
+format does not know (GB-374). The first line finds the newest tag:
 
 ```text
+TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"
+git clone --branch "$TAG" https://github.com/usareur-af/goatcore.git && cd goatcore
+```
+
+Download the binary from that release, or from `get.<site>/goatbuilder/` inside
+any goatnet that serves it, and verify it before you run it. Run these outside
+the checkout, so its tree stays clean; `<os>-<arch>` is `linux-amd64`,
+`linux-arm64` or `darwin-arm64`:
+
+```text
+REL="https://github.com/usareur-af/goatcore/releases/download/$TAG"
+curl -fsSLO "$REL/goatbuilder-<os>-<arch>"
+curl -fsSLO "$REL/SHA256SUMS"
+curl -fsSLO "$REL/SHA256SUMS.cosign-bundle"
 cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
   --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goatbuilder/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
@@ -40,7 +56,8 @@ install -m 0755 goatbuilder-<os>-<arch> ~/.local/bin/goatbuilder
 goatbuilder --version
 ```
 
-From source instead: `cd crates && cargo build --release -p goatbuilder`.
+`goatbuilder --version` prints the version in the tag. From source instead, in
+any checkout: `cd crates && cargo build --release --locked -p goatbuilder`.
 
 ## 2. Rehearse it on the fixture
 
@@ -101,7 +118,29 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 3. **The goatnet's entries.** The goatnet's row in `ops/pins/fleet-pins.yaml`,
    its rung in `ops/release/ladder.yaml`, and its door in
    `ops/ansible/inventory/doors.yaml` if your laptop will not sit on its mesh.
-   `ops/goatbuilder/goatbuilder.yaml` is generated from the first two.
+   `ops/goatbuilder/goatbuilder.yaml` is generated from the first two by
+   `python3 ops/goatbuilder/gen-config.py` (it needs PyYAML). It needs both:
+   a row under `goatnets:` in the pins that names the goatnet's inventory
+   groups, and a rung with `status: live` in the ladder. For a goatnet `zagros`
+   whose one site's group is `zagros_hosts`:
+
+   ```text
+   goatnets:
+     zagros:
+       members: [zagros_hosts]
+   ```
+
+   in `ops/pins/fleet-pins.yaml`, and
+
+   ```text
+   rungs:
+     - {name: zagros, goatnet: zagros, status: live}
+   ```
+
+   in `ops/release/ladder.yaml`. Without the rung the generator stops with
+   `ladder.yaml has no live rungs`. Then `goatbuilder validate` checks the
+   generated file. A complete example declaration of `zagros`, written as a
+   goatlite, is the `usareur-af/goatenv` repository.
 4. **Secrets.** The variables the plays template live in the team password
    store; your laptop holds references only, one `op://` line each, in
    `.envrc.local.d/<file>.refs`. `goatbuilder doctor` names every one it needs.

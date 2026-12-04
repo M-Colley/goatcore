@@ -57,13 +57,15 @@ On top of those, this repository provides two command-line tools: `goatbuilder` 
 
 ## Try it
 
-The fastest way to see goat is a rehearsal: `goatbuilder` stands up a complete example environment against a simulated set of machines, on your laptop, in seconds. Nothing touches a network. Download `goatbuilder` for Linux or macOS from the [releases](https://github.com/usareur-af/goatcore/releases) and run it from a clone of this repository:
+The fastest way to see goat is a rehearsal: `goatbuilder` stands up a complete example environment against a simulated set of machines, on your laptop, in seconds. Nothing touches a network. Use the newest `goatbuilder` release for Linux or macOS from the [releases](https://github.com/usareur-af/goatcore/releases) page, in a clone of this repository checked out at the same release's tag, `goatbuilder/v<version>`. The first line finds that tag:
 
 ```bash
-git clone https://github.com/usareur-af/goatcore && cd goatcore
+TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"
+git clone --branch "$TAG" https://github.com/usareur-af/goatcore && cd goatcore
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"; ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
-curl -fsSL -o goatbuilder "https://github.com/usareur-af/goatcore/releases/download/goatbuilder/v0.10.0/goatbuilder-$OS-$ARCH"
+curl -fsSL -o goatbuilder "https://github.com/usareur-af/goatcore/releases/download/$TAG/goatbuilder-$OS-$ARCH"
+curl -fsSL "https://github.com/usareur-af/goatcore/releases/download/$TAG/SHA256SUMS" | sed -n "s/ goatbuilder-$OS-$ARCH\$/ goatbuilder/p" | shasum -a 256 -c
 chmod +x goatbuilder
 
 WORK="$(mktemp -d)/zagros"
@@ -72,7 +74,7 @@ cp -R ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder "$WORK"
 ./goatbuilder status --env zagros --mock "$WORK"
 ```
 
-Each release lists a SHA-256 checksum per binary in `SHA256SUMS`, signed with cosign. To build it yourself instead, `cd crates && cargo build --release -p goatbuilder` puts it in `crates/target/release/`; the first build often takes half an hour. A release reads this repository's files in the format of its own release; a real run from a `main` checkout newer than the release can meet a file that format does not know (GB-374), so build `goatbuilder` from the checkout, as [goatlite](docs/tutorials/00-goatlite.md) does.
+`shasum` prints `goatbuilder: OK` when the binary is the one the release's `SHA256SUMS` lists. That list is signed with cosign; [Tutorial 1](docs/tutorials/01-new-goatnet.md#1-get-the-binary) shows how to check the signature. A release reads this repository's files in the format of its own release, so run it from a checkout of its own tag, as above: from a `main` checkout newer than the release, a real run can meet a file that format does not know (GB-374). To build `goatbuilder` yourself instead, from any checkout, `cd crates && cargo build --release --locked -p goatbuilder` puts it in `crates/target/release/`; the first build often takes half an hour.
 
 The example environment, `zagros`, has one site with two core machines, one monitoring machine and one recovery machine. [Tutorial 1](docs/tutorials/01-new-goatnet.md) explains each step and carries on to real hardware.
 

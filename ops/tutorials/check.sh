@@ -9,7 +9,9 @@
 # written (one shell, top to bottom, from the repository root, `goatbuilder`
 # resolved to the binary given), normalise what varies run to run (the
 # millisecond timing, the scratch directory), and compare the output with the
-# worked example's recorded checkpoint:
+# worked example's recorded checkpoint. Each rehearsal runs with a home
+# directory of its own that holds an age identity, as a reader's laptop may:
+# a rehearsal whose output depends on the reader's home fails.
 #
 #   ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/<tutorial>.txt
 #
@@ -70,7 +72,13 @@ for page in "$ROOT"/docs/tutorials/[0-9][0-9]-*.md; do
   # `goatbuilder` at the start of a command is the binary under test; the
   # reader's own copy is on PATH, ours may not be.
   shim="$scratch/bin"; mkdir -p "$shim"; ln -s "$GB" "$shim/goatbuilder"
-  out="$(cd "$ROOT" && PATH="$shim:$PATH" TMPDIR="$scratch" bash -euo pipefail -c "$script" 2>&1)" || {
+  # A reader's home holds files a rehearsal could pick up, such as an age
+  # identity; the checkpoint must not depend on them. The rehearsal runs with a
+  # home of its own that holds one, so a page that reads the reader's home fails
+  # here. Python keeps the packages installed for the real user.
+  home="$scratch/home"; mkdir -p "$home/.config/age"; : > "$home/.config/age/keys.txt"
+  pyuser="${PYTHONUSERBASE:-$HOME/.local}"
+  out="$(cd "$ROOT" && PATH="$shim:$PATH" TMPDIR="$scratch" HOME="$home" PYTHONUSERBASE="$pyuser" bash -euo pipefail -c "$script" 2>&1)" || {
     echo "FAIL  $name: the rehearsal exited non-zero"; echo "$out" | sed 's/^/      /' | tail -20; fail=1; rm -rf "$scratch"; continue; }
   norm="$(printf '%s\n' "$out" | sed -E -e "s#${scratch}[^ ]*#<scratch>#g" -e 's/ in [0-9]+ ms/ in <n> ms/g')"
   rm -rf "$scratch"
