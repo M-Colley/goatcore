@@ -1934,3 +1934,162 @@ def test_a_shrunk_ca_set_confirmed_this_run_is_held_for_phase_5(server, tmp_path
     assert rc == 0, out
     assert placed(work) == [fps["cur"], fps["next"]], "left as it is"
     assert replacement(work) == [fps["next"]], out
+
+
+# ---------------------------------------------------------------------------
+# ADR 1289: a package from the partner signed by their new key travels the incoming path.
+# ---------------------------------------------------------------------------
+
+def package_signed_by(tmp_path, seed_path, endpoint, name="xaa-rekeyed.json"):
+    """xaa's package for xab, re-signed by the seed in seed_path."""
+    pkg = {k: v for k, v in json.loads(XAA.read_bytes()).items() if k != "signature"}
+    pkg["transport_offer"] = dict(pkg["transport_offer"], endpoint=endpoint, proposed_link_subnet="169.254.10.0/31")
+    seed = d.load_seed(str(seed_path))
+    p = tmp_path / name
+    p.write_bytes(d.canonical(dict(pkg, signature=d.b64(d.sign(seed, d.canonical(pkg))))))
+    return p
+
+
+def rebound_partner(server, tmp_path):
+    """xaa publishes a package for xab under its old key, xab holds it, then xaa rotates its
+    signing key through the directory (the old key signs the hand-over) and publishes a new
+    package for xab under the new key. Returns (args for xab's run, work, held, new, new_pub, seed)."""
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(first)
+    xaa_work = tmp_path / "xaa-work"
+    xaa_work.mkdir()
+    rc, out = run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty",
+                  "--work", xaa_work)
+    assert rc == 0 and Server.entries["xaa"][1] == PUB["xaa"], out
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    seed = new_seed(tmp_path)
+    new_pub = d.b64(d.public_key(d.load_seed(str(seed))))
+    new = package_signed_by(tmp_path, seed, "192.0.2.10:51841").read_bytes()
+    publish.write_bytes(new)
+    rc, out = run("--url", server, "--ours", publish, "--key", seed, "--previous-key", KEY["xaa"],
+                  "--their-id", "xab", "--per-counterparty", "--work", xaa_work)
+    assert rc == 0 and Server.entries["xaa"][1] == new_pub, out
+    assert Server.signed["xaa/packages/xab"][0] == new_pub, out
+    args = ["--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+            "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty"]
+    return args, work, first, new, new_pub, seed
+
+
+@needs_ed25519
+def test_a_package_signed_by_the_partners_newly_bound_key_is_saved_as_incoming_with_the_new_key_and_not_placed(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert (work / "theirs.canonical.json").read_bytes() == first, "the package on disk is not replaced"
+    assert (work / "theirs.rekey.json").read_bytes() == new, out
+    assert (work / "theirs.rekey.json.key").read_text().strip() == new_pub, out
+    assert not (work / "theirs.incoming.json").exists(), "phase 5 reads incoming under the keyring key alone"
+    assert (tmp_path / "keys.txt").read_text() == f"xaa={PUB['xaa']}\n", "the keyring is not touched"
+    assert d.key_groups(new_pub) in out and d.sha256_of(new) in out, out
+    assert "--partner-key" in out and "--accept-partner-package" in out, out
+    assert "ADR 1289" in out or "new signing key" in out, out
+
+
+@needs_ed25519
+def test_once_the_new_key_is_bound_and_the_package_placed_the_saved_rekey_copy_goes(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    rc, out = run(*args)
+    assert (work / "theirs.rekey.json.key").exists(), out
+    (work / "theirs.canonical.json").write_bytes(new)
+    (tmp_path / "keys.txt").write_text(f"xaa={new_pub}\n")
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_package_under_the_bound_key_ends_a_saved_rebinding(server, tmp_path):
+    """A re-binding saved earlier is over once the partner serves a new package under the key we hold."""
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(first)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    (work / "theirs.rekey.json").write_bytes(first)
+    (work / "theirs.rekey.json.key").write_text(PUB["xab"] + "\n")
+    new = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51831", "169.254.10.0/31").read_bytes()
+    publish.write_bytes(new)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    rc, out = run("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+                  "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty")
+    assert rc == 0, out
+    assert (work / "theirs.incoming.json").read_bytes() == new, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_package_under_a_key_the_directory_does_not_bind_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    # A directory that serves a bound key other than the one that uploaded the slot.
+    Server.bound_override["xaa"] = PUB["xab"]
+    try:
+        rc, out = run(*args)
+    finally:
+        Server.bound_override.pop("xaa", None)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+    assert (work / "theirs.canonical.json").read_bytes() == first
+    assert "FAIL" in out and "slot signature" in out, out
+
+
+@needs_ed25519
+def test_an_upload_under_the_new_key_of_a_package_signed_by_another_key_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, seed = rebound_partner(server, tmp_path)
+    other = new_seed(tmp_path, "other")
+    forged = package_signed_by(tmp_path, other, "192.0.2.10:51851", "forged.json").read_bytes()
+    resource = "xaa/packages/xab"
+    s_ = d.load_seed(str(seed))
+    Server.hosted[resource] = forged
+    Server.signed[resource] = (new_pub, d.b64(d.sign(s_, d.request_statement("PUT", resource, forged, new_pub))))
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_rebound_package_for_another_party_or_issued_before_the_held_one_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, seed = rebound_partner(server, tmp_path)
+    held = json.loads(first)
+    older = {k: v for k, v in json.loads(new).items() if k != "signature"}
+    if held.get("issued"):
+        older["issued"] = "2000-01-01"
+        s_ = d.load_seed(str(seed))
+        body = d.canonical(dict(older, signature=d.b64(d.sign(s_, d.canonical(older)))))
+        resource = "xaa/packages/xab"
+        Server.hosted[resource] = body
+        Server.signed[resource] = (new_pub, d.b64(d.sign(s_, d.request_statement("PUT", resource, body, new_pub))))
+        rc, out = run(*args)
+        assert rc == 0, out
+        assert not (work / "theirs.rekey.json").exists(), out
+    # Their id on the command line is xaa; a run declaring another partner saves nothing.
+    other_args = list(args)
+    other_args[other_args.index("--their-id") + 1] = "xac"
+    rc, out = run(*other_args)
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_rebinding_leaves_a_package_waiting_under_the_bound_key_as_it_is(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    waiting = b'{"waiting": true}'
+    (work / "theirs.incoming.json").write_bytes(waiting)
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert (work / "theirs.incoming.json").read_bytes() == waiting, out
+    assert (work / "theirs.rekey.json").read_bytes() == new, out

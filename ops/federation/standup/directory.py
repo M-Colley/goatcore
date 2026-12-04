@@ -977,11 +977,36 @@ def lookup(url, sid: str, bound_key: str | None, timeout: float, report: "Report
     return pbody, pkg, True, dir_key
 
 
-def lookup_slot(url, sid: str, us: str, bound_key: str | None, timeout: float, report: "Report"):
+def rebound_package(dir_key, bound_key, headers, resource: str, body: bytes, sid: str):
+    """ADR 1289: the package `sid` uploaded for us when its upload and its own signature verify
+    under the key the directory now binds for them, which is not the key in the keyring: they
+    may have rotated their signing key. Returns the package, or None. The new key is bound only
+    on the call (phase 5); nothing here trusts it."""
+    if not dir_key or not bound_key or dir_key == bound_key or headers.get("x-saltlick-key", "") != dir_key:
+        return None
+    try:
+        pub = base64.b64decode(dir_key, validate=True)
+        if len(pub) != 32 or not verify(pub, request_statement("PUT", resource, body, dir_key),
+                                         base64.b64decode(headers.get("x-saltlick-signature", ""), validate=True)):
+            return None
+        pkg = json.loads(body)
+        if not isinstance(pkg, dict) or pkg.get("sovereign_id") != sid:
+            return None
+        ok = verify(pub, canonical({k: v for k, v in pkg.items() if k != "signature"}),
+                    base64.b64decode(pkg.get("signature", "")))
+    except (ValueError, RuntimeError, OSError):
+        return None
+    return pkg if ok else None
+
+
+def lookup_slot(url, sid: str, us: str, bound_key: str | None, timeout: float, report: "Report",
+                rebound: dict | None = None):
     """The package `sid` signed for us, from <directory>/v1/parties/<sid>/packages/<us>.
     Its upload signature names the slot, so under their key it shows they signed this
     package for us and not for another counterparty. Returns lookup()'s tuple, or None
-    when they host no package for us (the caller falls back to their pointer)."""
+    when they host no package for us (the caller falls back to their pointer). A package
+    that verifies only under the key the directory now binds for them (rebound_package) is
+    put in `rebound` (body, package, key) and not returned: it is not used here."""
     resource = counterparty_slot(sid, us)
     target = entry_url(url, sid) + "/packages/" + urllib.parse.quote(us, safe="")
     stop = (None, None, False, None)
@@ -1037,6 +1062,18 @@ def lookup_slot(url, sid: str, us: str, bound_key: str | None, timeout: float, r
         ok = False
     under = "the key you read back" if pub is not None else "the key the directory has bound for them"
     if not ok:
+        new = rebound_package(dir_key, bound_key, headers, resource, body, sid) if pub is not None else None
+        if new is not None and rebound is not None:
+            # Still a failure under the key read back: a directory serving a key of its own
+            # looks the same as a partner's new key. Only the call tells them apart.
+            report.add("FAIL", "slot signature",
+                       f"the package at {target} was not uploaded under the key you read back; it was uploaded and "
+                       f"signed under {key_groups(dir_key)}, the key the directory now binds for `{sid}`",
+                       f"it is not used. If `{sid}` has a new signing key, it is saved for phase 5 and bound only when "
+                       "they read it back on the call (ADR 1289); if they have not, the directory is serving a key of "
+                       "its own: tell the counterparty")
+            rebound.update(body=body, package=new, key=dir_key)
+            return None, None, False, dir_key
         report.add("FAIL", "slot signature", f"the package at {target} was not uploaded for `{resource}` under {under}",
                    "do not use it: it may be the package of another of their peerings; tell the counterparty")
         return None, None, False, dir_key
@@ -1143,6 +1180,12 @@ INCOMING = "theirs.incoming.json"
 # Beside INCOMING when the package came through their single pointer (no slot for us): it
 # may be the package of another of their peerings, and phase 5 says so.
 INCOMING_POINTER = INCOMING + ".pointer"
+# A package from the partner signed by the key the directory now binds for them, not the one
+# in the keyring (ADR 1289), and beside it that key. Its own name, never INCOMING: phase 5
+# reads INCOMING under the keyring key alone. It binds the new key only when a person gives
+# both the key and the digest on the call.
+REKEY = "theirs.rekey.json"
+REKEY_KEY = REKEY + ".key"
 
 
 def changed_members(a, b, at=""):
@@ -1175,8 +1218,22 @@ def _issued(package) -> str:
     return v
 
 
+
+def _rekey_warning(a, their_id: str, new_key: str, body: bytes, theirs: dict, on_disk: dict, saved: str,
+                   warnings: list):
+    changed = ", ".join(changed_members(on_disk, theirs)) or "(nothing but the signature)"
+    warnings.append(
+        f"`{their_id}` serves a new package signed by a NEW signing key, {key_groups(new_key)}, the key the "
+        f"directory now binds for them; it differs from {a.theirs} in {changed}. It is saved at {saved} and NOT "
+        f"placed, and the key you recorded is unchanged. On the call, read back their new key and the digest "
+        f"{sha256_of(body)}. A goatbuilder whose phase 5 takes a new signing key (ADR 1289) binds it only with "
+        f"both, --partner-key <their new key> and --accept-partner-package {sha256_of(body)}; an earlier one does "
+        f"not read {saved}. If `{their_id}` has not told you of a new key, do not bind it: the directory may be "
+        "serving a key of its own")
+
+
 def offer_new_package(a, their_id: str, bound_key, body: bytes, theirs: dict, on_disk: dict, warnings: list,
-                      via_their_pointer: bool = False):
+                      via_their_pointer: bool = False, new_key: str | None = None):
     """ADR 1229: a package from the partner that verifies under the key bound for them and
     differs from the one on disk is a new package (after they rotated their WireGuard key, for
     example). A signature says who signed a package, not which of two is current, so it is
@@ -1184,15 +1241,25 @@ def offer_new_package(a, their_id: str, bound_key, body: bytes, theirs: dict, on
     confirms its digest on the call (--accept-partner-package). One issued before the package on
     disk is a replay or a rollback and is not offered at all. Only with --per-counterparty
     (goatbuilder federate's default): without it, before their key is recorded, or without a
-    working folder, the file on disk is what composes and the run says so, as before."""
+    working folder, the file on disk is what composes and the run says so, as before.
+
+    ADR 1289: with new_key, the package was signed by the key the directory now binds for the
+    partner (rebound_package), and bound_key is that key. It is saved at <work>/theirs.rekey.json
+    (REKEY), with REKEY_KEY naming the key, and never as INCOMING, which phase 5 reads under
+    the keyring key alone. Phase 5 binds it only when a person gives both the key and the
+    digest on the call. A package under the bound key ends any re-binding saved before."""
     incoming = os.path.join(a.work, INCOMING) if a.work else None
     marker = os.path.join(a.work, INCOMING_POINTER) if a.work else None
+    rekey = [os.path.join(a.work, f) for f in (REKEY, REKEY_KEY)] if a.work else []
+    if new_key:
+        # A re-binding is saved under its own name and touches nothing of INCOMING's.
+        incoming, marker = rekey[0], None
     try:
         same = read_bytes(a.theirs) == body
     except OSError:
         return
     if same:
-        for f in (incoming, marker):
+        for f in [incoming, marker] + rekey:
             if f and os.path.isfile(f):
                 with contextlib.suppress(OSError):
                     os.remove(f)
@@ -1240,6 +1307,13 @@ def offer_new_package(a, their_id: str, bound_key, body: bytes, theirs: dict, on
         return
     try:
         _write(incoming, body, exclusive=False)
+        if new_key:
+            _write(rekey[1], (new_key + "\n").encode(), exclusive=False)
+            return _rekey_warning(a, their_id, new_key, body, theirs, on_disk, incoming, warnings)
+        # A package under the key we hold: any re-binding saved before is over.
+        for f in rekey:
+            if os.path.isfile(f):
+                os.remove(f)
         if via_their_pointer:
             _write(marker, b"", exclusive=False)
         elif os.path.isfile(marker):
@@ -1556,8 +1630,10 @@ def main(argv=None) -> int:
         keyring = read_keyring(a.keyring)
         found = None
         fallback = False  # the package came through their pointer after their slot for us was 404
+        rebound = {}  # a package for us under the key the directory now binds for them (ADR 1289)
         if a.per_counterparty:
-            found = lookup_slot(a.url, their_id, ours.get("sovereign_id", ""), keyring.get(their_id), a.timeout, checks)
+            found = lookup_slot(a.url, their_id, ours.get("sovereign_id", ""), keyring.get(their_id), a.timeout, checks,
+                                rebound)
             fallback = found is None
         if found is None:
             found = lookup(a.url, their_id, keyring.get(their_id), a.timeout, checks, strict=a.per_counterparty)
@@ -1608,6 +1684,9 @@ def main(argv=None) -> int:
                 f"`{their_id}`'s peerings. Confirm on the call that it is the package for this peering, then "
                 "re-run with FED_DIRECTORY_PLACE_POINTER_PACKAGE=1 (--place-pointer-package), or ask them to "
                 "publish a package for us")
+        if rebound and theirs_on_disk is not None:
+            offer_new_package(a, their_id, rebound["key"], rebound["body"], rebound["package"], theirs_on_disk,
+                              warnings, new_key=rebound["key"])
         if theirs is not None:
             if a.work and not hold:
                 try:
