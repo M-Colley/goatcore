@@ -3431,7 +3431,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's) by https://<that name>/api, the founder's management: the one writer"
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
     },
     {
       "name": "input",
@@ -6451,7 +6451,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's) by https://<that name>/api, the founder's management: the one writer"
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
     },
     {
       "name": "input",
@@ -12084,7 +12084,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's) by https://<that name>/api, the founder's management: the one writer"
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
     },
     {
       "name": "input",
@@ -14436,7 +14436,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's) by https://<that name>/api, the founder's management: the one writer"
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
     },
     {
       "name": "input",
@@ -15560,7 +15560,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's) by https://<that name>/api, the founder's management: the one writer"
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
     },
     {
       "name": "input",

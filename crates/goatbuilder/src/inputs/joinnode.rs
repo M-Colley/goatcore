@@ -264,7 +264,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             v.push(Input::new("mesh_dns_zone_dir_name", m.dir.clone(), zone_rule()));
             v.push(Input::new("mesh_coredns_smoke_test_name", m.first_name.clone(), zone_rule()));
             v.push(Input::new("netbird_nameserver_group_name", m.group_name.clone(), site_rule("<site>-mesh-dns, the site's own nameserver group (ADR 1235)")));
-            v.push(Input::new("netbird_api", m.api.clone(), Source::derived("public_mgmt_fqdn of the founder, else its site_dns_zone (else this site's)", "https://<that name>/api, the founder's management: the one writer")));
+            v.push(Input::new("netbird_api", m.api.clone(), Source::derived("public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars", "https://<that name>/api, the founder's management: the one writer")));
             v.push(Input::new("mesh_dns_api_token_var", m.token.clone(), Source::derived("join_founder_site (above)", "<FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13")));
             v.push(Input::new("mesh_dns_peer_replica_group", m.peer_group.clone(), Source::derived("join_founder_site (above)", "<founder, - as _>_hosts: its first host is the second replica")));
         }
@@ -433,7 +433,7 @@ mod tests {
         // its attestation port on, for a network-jump machine (GB-490).
         std::fs::write(gv.join("spire.yml"), "spire_server_bind_address: 192.0.2.20\n").unwrap();
         // The founder names its management, whose API that machine's SPIRE
-        // gate reads (GB-491).
+        // gate (GB-491) and a joiner's mesh DNS step (GB-497) read.
         for founder in ["zagros_hosts", "zagros_a_hosts", "zagros_b_hosts"] {
             let f = root.join("ops/ansible/group_vars").join(founder);
             std::fs::create_dir_all(&f).unwrap();

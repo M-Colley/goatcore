@@ -1275,11 +1275,15 @@ pub(crate) fn mesh_dns_values(repo: &Path, gv: &Path, site: &str, founder: &str)
     let Some((dir, first_name)) = zone_file(repo, &zone) else {
         return Err(goat_errors::coded("GB-280", format!("{site} has no mesh DNS zone to serve: no ops/dns/*/mesh-hosts carries {zone}. Generate it from the goatnet's registry (python3 ops/dns/generate-mesh-hosts.py, or --init <site_id> for a zone that has none yet) and commit it; without it the site, cut off from {founder}, resolves none of the goatnet's names")).into());
     };
-    // The founder's management: the name it declares for it (public_mgmt_fqdn),
-    // which on a LAN goatlite is netbird.<zone>, not the zone; the zone where it
-    // declares none (a site whose management is fronted at the zone's apex).
-    let api_host = Some(gv_first(&founder_gv, "public_mgmt_fqdn")).filter(|v| !v.is_empty() && !v.contains("{{"));
-    let api_zone = api_host.unwrap_or_else(|| if founder_zone.is_empty() { zone.clone() } else { founder_zone });
+    // The founder's management, as the founder's own group_vars name it: the
+    // name it declares for it (public_mgmt_fqdn), which on a LAN goatlite is
+    // netbird.<zone>, not the zone; else its zone (a site whose management is
+    // fronted at the zone's apex). The joining site's zone is never taken.
+    let founder_group = format!("{founder_us}_hosts");
+    let plain = |k: &str| group_value(repo, &founder_group, k).and_then(|v| v.as_str().map(|t| t.trim().to_string())).filter(|v| !v.is_empty() && !v.contains("{{"));
+    let Some(api_zone) = plain("public_mgmt_fqdn").or_else(|| plain("site_dns_zone")) else {
+        return Err(goat_errors::coded("GB-497", format!("{site}'s mesh DNS step registers its nameserver group through {founder}'s management API, and group_vars/{founder_group} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there (public_mgmt_fqdn: the name {founder}'s management answers at), then run again")).into());
+    };
     Ok(MeshDns {
         zone,
         dir,
@@ -4242,12 +4246,13 @@ mod tests {
     /// founder's management API, at the name the founder declares for its
     /// management (public_mgmt_fqdn): on a LAN goatlite that is netbird.<zone>,
     /// and the zone itself answers nothing. A founder that declares none is
-    /// reached at its zone's apex, as before.
+    /// reached at its zone's apex, as before. A founder that declares neither
+    /// is refused (GB-497): the joining site's zone is never taken for it.
     #[test]
     fn mesh_dns_writes_at_the_founders_declared_management_name() {
         let t = joiner_checkout();
         let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
-        std::fs::create_dir_all(&gvf).unwrap();
+        std::fs::remove_file(gvf.join("mgmt.yml")).unwrap();
         let api = |t: &tempfile::TempDir| mesh_dns_values(t.path(), &t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), "zagros-b", "zagros").unwrap().api;
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\nsite_dns_zone: zagros.example.org\nsite_enrollment_dns: \"netbird.zagros.example.org\"\n").unwrap();
         assert_eq!(api(&t), "https://zagros.example.org/api", "no management name declared: the zone's apex");
@@ -4255,6 +4260,21 @@ mod tests {
         assert_eq!(api(&t), "https://netbird.zagros.lan/api", "a LAN goatlite's management");
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\nsite_dns_zone: zagros.lan\npublic_mgmt_fqdn: \"{{ site_enrollment_dns }}\"\n").unwrap();
         assert_eq!(api(&t), "https://zagros.lan/api", "a templated name is not read as one");
+        // Read from any file of the founder's group_vars, as Ansible reads it.
+        std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
+        std::fs::write(gvf.join("mgmt.yml"), "public_mgmt_fqdn: netbird.zagros.lan\n").unwrap();
+        assert_eq!(api(&t), "https://netbird.zagros.lan/api", "a name in another file of the group");
+        // Neither declared by the founder: refused, though the joining site
+        // declares a zone of its own.
+        std::fs::remove_file(gvf.join("mgmt.yml")).unwrap();
+        let joiner = std::fs::read_to_string(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml")).unwrap();
+        assert!(joiner.contains("site_dns_zone: zagros.example.org"), "{joiner}");
+        let e = mesh_dns_values(t.path(), &t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), "zagros-b", "zagros").expect_err("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-497"), "{e}");
+        let m = e.to_string();
+        assert!(m.contains("group_vars/zagros_hosts") && m.contains("public_mgmt_fqdn") && m.contains("site_dns_zone") && !m.contains("zagros.example.org"), "{m}");
+        let Err(e) = plan(t.path(), &opts("zagros-b", "core", "zagros")) else { panic!("the plan is refused") };
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-497"), "{e}");
     }
 
 
@@ -4388,6 +4408,10 @@ mod tests {
             format!("goatnet_founder: false\njoin_founder_site: {founder}\nsite_enrollment_dns: e$(touch${{IFS}}{m})x\nsite_dns_zone: zagros.example.org\ngrant_keyd_standby: true\n"),
         )
         .unwrap();
+        // The founder's management name, hostile too (GB-497).
+        let fgv = repo.join("ops/ansible/group_vars").join(format!("{}_hosts", founder.replace('-', "_")));
+        std::fs::create_dir_all(&fgv).unwrap();
+        std::fs::write(fgv.join("mgmt.yml"), format!("public_mgmt_fqdn: \"n$(touch${{IFS}}{m})x\"\n")).unwrap();
         std::fs::create_dir_all(repo.join("ops/goatbuilder")).unwrap();
         std::fs::write(
             repo.join("ops/goatbuilder/goatbuilder.yaml"),
@@ -4703,7 +4727,7 @@ mod tests {
         std::fs::create_dir_all(t.path().join("ops/ansible/inventory")).unwrap();
         std::fs::write(t.path().join("ops/ansible/inventory/mgmt-hosts.ini"), "[zagros_b_hosts]\ncore-b\n[zagros_hosts]\ncore-a\n").unwrap();
         // The founder names its management, whose API a network-jump
-        // machine's SPIRE gate reads (GB-491).
+        // machine's SPIRE gate (GB-491) and the mesh DNS step (GB-497) read.
         std::fs::create_dir_all(gv.join("zagros_hosts")).unwrap();
         std::fs::write(gv.join("zagros_hosts/mgmt.yml"), "public_mgmt_fqdn: netbird.zagros.example.org\n").unwrap();
         // The site's leaf-cert manifest: the router and one service leaf.
@@ -5010,7 +5034,7 @@ mod tests {
         assert_eq!((ph[gate].n, ph[gate].kind, ph[dns].n, ph[dns].kind), (13, "GATE", 13, "A"));
         assert!(ph[gate].cmd.contains("with-secrets") && ph[gate].cmd.contains("ZAGROS_NB_API_TOKEN"), "{}", ph[gate].cmd);
         let c = &ph[dns].cmd;
-        for want in [" -l node-x ", "-e mesh_dns_zone_dir_name=zagros ", "-e netbird_nameserver_group_name=zagros-b-mesh-dns ", "-e netbird_api=https://zagros.example.org/api ", "-e netbird_api_token_envvar=ZAGROS_NB_API_TOKEN ", "-e mesh_dns_peer_replica_group=zagros_hosts"] {
+        for want in [" -l node-x ", "-e mesh_dns_zone_dir_name=zagros ", "-e netbird_nameserver_group_name=zagros-b-mesh-dns ", "-e netbird_api=https://netbird.zagros.example.org/api ", "-e netbird_api_token_envvar=ZAGROS_NB_API_TOKEN ", "-e mesh_dns_peer_replica_group=zagros_hosts"] {
             assert!(c.contains(want), "{want:?} in {c}");
         }
         // After mesh DNS, phase 13 holds only the single-host obs step.
