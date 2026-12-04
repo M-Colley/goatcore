@@ -328,6 +328,8 @@ jobs:
         run: |
           [ -w /opt/hostedtoolcache ] || sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/hostedtoolcache
           echo "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache" >> "$GITHUB_ENV"
+          # The machine the job ran on, for comparing runners' job times.
+          echo "machine: $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.0f", $2 / 1048576}' /proc/meminfo) GiB, $(awk -F': ' '/model name/ {print $2; exit}' /proc/cpuinfo)"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
