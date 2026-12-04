@@ -57,6 +57,13 @@ if [ "$HTTP_CODE" != "200" ]; then
   rm -f "$TARBALL"
   exit 1
 fi
+# The snapshot is live state, so no digest can be declared for it: the archive
+# must list whole before it is mirrored or extracted.
+if ! tar tzf "$TARBALL" >/dev/null; then
+  echo "ERROR: portal snapshot is not a whole gzip tar archive" >&2
+  rm -f "$TARBALL" "$WORKDIR/headers-$TS.txt"
+  exit 1
+fi
 CONTENT_HASH=$(grep -i '^X-Pubsub-Content-Sha256:' "$WORKDIR/headers-$TS.txt" | awk '{print $2}' | tr -d '\r\n')
 rm -f "$WORKDIR/headers-$TS.txt"
 

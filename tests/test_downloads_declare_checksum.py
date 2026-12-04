@@ -28,7 +28,18 @@ above cannot see, so it is refused: it becomes a get_url with a declared checksu
 Not refused: a probe (its output goes only to /dev/null, or --spider), and a
 read of plain http:// URLs through no proxy that writes no file (a local service
 or the instance metadata endpoint). A call with no literal URL (the URL comes
-from a variable or a shell parameter) counts as a download."""
+from a variable or a shell parameter) counts as a download.
+
+A role template (roles/*/templates/**/*.j2) is a script or a configuration a
+host runs later, so it cannot use get_url. A curl or wget in it that saves what
+it fetches to a file is refused, unless TEMPLATE_VERIFIED names the check the
+template runs on that file before using it. A probe, and a read into memory or
+a pipe, pass. The download pages goat-get serves (*.html.j2) are read by people,
+not run, and are not scanned.
+
+Outside this gate: playbooks goatbuilder does not run, such as
+goat-relay-tier4b.yml (a bench playbook run by hand)."""
+import glob
 import re
 import sys
 import unittest
@@ -50,6 +61,17 @@ FETCHER = re.compile(r"(?<![\w.-])(curl|wget)(?![\w.-])")
 URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"]+")
 STDOUT_TO_NULL = re.compile(r"(?<![0-9])>\s*/dev/null")
 PROXY = re.compile(r"(?:^|\s)(-x|--proxy|--preproxy)(?:[\s=]|$)")
+
+# (template under ops/ansible, the file a curl or wget in it saves to): the check
+# the template runs on that file before it uses it. Each is live data, so no
+# digest can be declared for it.
+TEMPLATE_VERIFIED = {
+    ("roles/goat-public-mtls-crutch/templates/crutch-crl-refresh.sh.j2", "${TMP_PATH}"):
+        '[ "${VERIFY}" = "verify OK" ] || refuse',
+    ("roles/pubsub-state-repo/templates/pubsub-state-mirror.sh.j2", "$TARBALL"):
+        'if ! tar tzf "$TARBALL" >/dev/null; then',
+}
+
 
 PICK = re.compile(r"\{\{\s*(\w+)(?:\[[^\]]+\])?\s*\}\}")
 
@@ -110,7 +132,7 @@ def outputs(call):
     argument ('-' is stdout). A short option cluster ending in o or O takes the
     rest of the cluster or the next word, so curl's -O (remote name) reads as a
     file too."""
-    words = [w.strip("'\"") for w in call.split()]
+    words = [w.strip("'\",[]") for w in call.split()]
     out = []
     for i, w in enumerate(words):
         nxt = words[i + 1] if i + 1 < len(words) else ""
@@ -125,20 +147,49 @@ def outputs(call):
     return out
 
 
+def saves_file(call):
+    """A curl or wget call that writes what it fetches to a file: an output other
+    than /dev/null or stdout; wget writes a file unless told otherwise."""
+    outs = outputs(call)
+    wget = FETCHER.search(call).group(1) == "wget"
+    return any(o not in ("/dev/null", "-") for o in outs) or (wget and not outs and "--spider" not in call)
+
+
 def is_download(call):
     """A curl or wget call that may land remote bytes: not a probe (output only to
     /dev/null, --spider, or stdout sent to /dev/null), and not a read of plain
     http:// URLs through no proxy, written to no file (a local service or the
     instance metadata endpoint). wget writes a file unless told otherwise."""
     outs = outputs(call)
-    wget = FETCHER.search(call).group(1) == "wget"
-    writes_file = any(o not in ("/dev/null", "-") for o in outs) or (wget and not outs and "--spider" not in call)
-    if writes_file:
+    if saves_file(call):
         return True
     if "/dev/null" in outs or "--spider" in call or STDOUT_TO_NULL.search(call):
         return False
     urls = URL.findall(call)
     return not (urls and all(u.startswith("http://") for u in urls) and not PROXY.search(call))
+
+
+def calls(text):
+    """Each curl or wget call in shell text, comment lines left out."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    joined = re.sub(r"\\\n", " ", text)
+    return [seg for seg in re.split(r"\n|;|&&|\|\||\|", joined) if FETCHER.search(seg)]
+
+
+def templates():
+    return sorted(Path(f) for f in glob.glob(str(ANSIBLE / "roles/*/templates/**/*.j2"), recursive=True)
+                  if not f.endswith(".html.j2"))
+
+
+def template_saves():
+    """(template under ops/ansible, the file each saving call writes to)."""
+    out = []
+    for f in templates():
+        for c in calls(f.read_text(errors="replace")):
+            if saves_file(c):
+                kept = [o for o in outputs(c) if o not in ("/dev/null", "-")]
+                out.append((str(f.relative_to(ANSIBLE)), kept[0] if kept else "(wget default)"))
+    return out
 
 
 def shell_downloads(node, out):
@@ -264,6 +315,37 @@ class DownloadsDeclareChecksum(unittest.TestCase):
                          ["key into gpg", "through a function", "wget argv", "raw download",
                           "variable base", "presigned", "through a proxy", "plain http to a file",
                           "wget plain http", "stderr only"])
+
+    def test_no_role_template_saves_a_fetched_file_unchecked(self):
+        problems = []
+        for rel, saved in template_saves():
+            check = TEMPLATE_VERIFIED.get((rel, saved))
+            if check is None:
+                problems.append(f"{rel}: a curl or wget saves what it fetches to {saved}; "
+                                "read it into memory, or check it and list the check in TEMPLATE_VERIFIED")
+            elif check not in (ANSIBLE / rel).read_text():
+                problems.append(f"{rel}: its check {check!r} is not in the template")
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_each_template_check_still_has_its_download(self):
+        seen = set(template_saves())
+        for key in TEMPLATE_VERIFIED:
+            self.assertIn(key, seen, f"{key} no longer saves a fetched file; remove it from TEMPLATE_VERIFIED")
+
+    def test_the_template_rule_tells_saving_from_reading(self):
+        script = """
+        # curl -o /tmp/commented https://example.org/x
+        curl -sf "http://127.0.0.1:$PORT/report" -o /dev/null
+        state="$(curl -fsS -m 8 "$ADMIN/@/*/router")"
+        curl -fsS "$URL" | python3 -
+        test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8088/"]
+        test: ["CMD", "wget", "-q", "--spider", "http://localhost:9000/health"]
+        curl -sS -o "$TARBALL" -w '%{http_code}' "$PORTAL_URL/api"
+        curl --fail --output "${TMP_PATH}" "${ENDPOINT}"
+        wget -q "$MIRROR/pkg.deb"
+        """
+        self.assertEqual([outputs(c) for c in calls(script) if saves_file(c)],
+                         [["$TARBALL"], ["${TMP_PATH}"], []])
 
     def test_each_listed_download_still_exists(self):
         seen = {(str(f.relative_to(ANSIBLE)), name) for f, _doc, found in downloads() for name, _s, _v in found}
