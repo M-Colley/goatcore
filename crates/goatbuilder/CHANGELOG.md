@@ -10,6 +10,85 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.13.0 — 2026-12-04
+
+### For someone deploying
+
+#### Added: standup --bundle and join-node --bundle install packages from the bundle
+
+With a site bundle that carries packages (`goatbuilder bundle --ubuntu`),
+`standup --bundle` and `join-node --bundle` copy the bundle's `apt/` to each
+host and list it as the first apt source before the first package is
+installed, so the hosts install from the bundle what it holds. The hosts' own
+apt still checks the archive's signature and each package's digest. In an
+offline run (`--offline`) the bundle is the only apt source. After the run's
+last step the source and the copy are removed and the hosts' own sources are
+as they were.
+
+#### Added: goatbuilder bundle --ubuntu <release> carries the site's packages
+
+`goatbuilder bundle <env> --site <site> --ubuntu 24.04` now adds a partial
+Ubuntu mirror to the site bundle: every package a stand-up or a join of that
+site can install, with all of its dependencies, resolved in the release's
+official container pinned by digest in `ops/goatbuilder/bundle-ubuntu.yaml`.
+The mirror keeps the archive's signed `InRelease` and its `Packages.xz`, so the
+hosts check each package against the archive's own key. `manifest.json` names
+each package with its sha256, and lists as not in the bundle each package the
+release does not carry, such as those from a third-party apt source. A release
+with no declared container stops with GB-539, and a run without docker with
+GB-540, before anything is written. Without `--ubuntu` the bundle carries no
+packages and its manifest says so.
+
+#### Fixed: an offline goatlite run with a bundle no longer asks for downloads a goatlite never makes
+
+`goatbuilder standup --offline --bundle` on a goatlite no longer refuses
+(GB-548) for the goatbuilder payload goat-get serves only when
+`goat_get_goatbuilder_enabled` is true, or for the relay image archive
+`goat-relay-deploy.yml` fetches: a goatlite runs neither. On a goatlite
+`ops/scripts/bundle-binaries.py` is run with `--preset lite`, which marks a
+playbook no goatlite runs as unselected. On every site, a role's task file
+included only under a condition the site's variables make false is unselected.
+
+#### Fixed: a goatlite's first standup gives phase 12 the management name phase 1 renders
+
+A goatlite's standup plans every phase before phase 1 renders its group_vars, so
+phase 12's ACL play was given `netbird_mgmt_url=https://` with no host when phases
+11 and 12 ran in one invocation, and failed with GB-331 until it was resumed with
+`--from 12`. The plan now uses the name the render writes, `netbird.<zone>`.
+
+#### Fixed: join-node counts a health rollup as built when its publisher's play ran
+
+`goatbuilder join-node` listed a joining site's `node-net-health-rollup` and
+`consistency-health-rollup` as declared with no join-node step to build them, even
+when phase 13 ran the play that builds them. A rollup is built by its publisher's
+play where the site turns it on (`node_net_health_rollup_enabled`,
+`consistency_health_rollup_enabled`), and join-node now reports it that way.
+
+#### Added: `goatbuilder federate rotate <partner> signing --new-seed <file>` rotates our signing key
+
+The command takes a new Ed25519 seed that the operator made by hand. It
+copies the current seed beside itself as `<seed>.previous-<id>` (0600),
+writes the new seed over it, and records the rotation in
+`<work>/rotation.json`. It then runs phases 3 to 5: phase 3 signs our package
+with the new seed, and phase 5 hands the key over to the directory with the
+previous seed. The run stops at confirmation 1 with our new key to read aloud.
+
+The command refuses, before anything changes:
+
+- a missing new seed, a file that is not a seed, or the current seed (GB-496);
+- a seed another peering also signs with, naming that peering (GB-495).
+
+A resumed run keeps the rotation's id. The partner takes our new key in their
+phase 5 with `--partner-key` and `--accept-partner-package` (ADR 1289).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
 ## 0.12.0 — 2026-12-04
 
 ### For someone deploying

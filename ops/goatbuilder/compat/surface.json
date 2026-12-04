@@ -865,14 +865,20 @@
    {
     "name": "KEY",
     "required": true
+   },
+   {
+    "name": "STAGE",
+    "required": true
    }
   ],
   "flags": {
    "--as": true,
+   "--compromised": false,
    "--dry-run": false,
    "--edge-group": true,
    "--env": true,
    "--from": true,
+   "--next-ca": true,
    "--partner-holds-ipsec-ca": true,
    "--retire": true,
    "--work": true
