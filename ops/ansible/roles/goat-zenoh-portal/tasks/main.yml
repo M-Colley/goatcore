@@ -751,8 +751,11 @@
   notify: restart goat-zenoh-portal
 
 - name: Pull portal image
-  community.docker.docker_compose_v2_pull:
-    project_src: "{{ portal_data_dir }}"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose"
+    chdir: "{{ portal_data_dir }}"
+    executable: python3
   changed_when: false
 
 # The image's CLI against the rendered command line, BEFORE anything restarts.

@@ -58,6 +58,11 @@ SITES = [
     ('ops/ansible/roles/grant-keyd/tasks/deploy.yml', 'grant-keyd | pull images', 'compose'),
     ('ops/ansible/roles/netbird-dashboard/tasks/main.yml', 'dashboard | pull image', 'compose'),
     ('ops/ansible/roles/admit-audit/tasks/deploy.yml', 'Pull admit-audit (the digest pin, or the OCI substrate of Block 75E)', 'image'),
+    ('ops/ansible/roles/minio/tasks/deploy.yml', 'Pull MinIO + mc images', 'compose'),
+    ('ops/ansible/roles/ory/tasks/main.yml', 'docker compose pull (Ory overlay images)', 'compose'),
+    ('ops/ansible/roles/goat-zenoh-portal/tasks/main.yml', 'Pull portal image', 'compose'),
+    ('ops/ansible/roles/goat-zenoh/tasks/main.yml', 'Pull zenoh image', 'image'),
+    ('ops/ansible/roles/observability/tasks/main.yml', 'docker compose pull (overlay)', 'compose'),
 ]
 
 

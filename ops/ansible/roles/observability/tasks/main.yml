@@ -292,16 +292,19 @@
        + (['node-exporter', 'postgres-exporter'] if (obs_exporters_enabled | default(true) | bool) else []) }}
 
 - name: docker compose pull (overlay)
-  ansible.builtin.command:
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
     cmd: >-
-      docker compose
+      {{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose
       -f docker-compose.yml
       {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
       -f docker-compose.obs.yml
       {% if minio_tls_enabled | default(false) | bool %}-f docker-compose.minio-tls.yml{% endif %}
-      pull {{ _obs_overlay_services | join(' ') }}
+      {{ _obs_overlay_services | join(' ') }}
     chdir: "{{ compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _obs_overlay_pull
+  changed_when: "'pulled: 0' not in _obs_overlay_pull.stdout"
   when: _obs_overlay_services | length > 0
 
 # F-312 RECURRENCE: same shape as admit-audit — an explicit -f set

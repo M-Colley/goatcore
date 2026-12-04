@@ -432,10 +432,13 @@
 # already checked postgres-a is up, and the migrations run as their own tasks
 # before the services start, so the dependency ordering is not needed here.
 - name: docker compose pull (Ory overlay images)
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml pull
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose -f docker-compose.yml -f docker-compose.ory.yml"
     chdir: "{{ ory_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _ory_pull
+  changed_when: "'pulled: 0' not in _ory_pull.stdout"
 
 # GHSA-9v3v: the consent image mints the JWT groups/aff claims. Refuse an
 # image that still forwards self-editable traits (pre-fix build), and refuse

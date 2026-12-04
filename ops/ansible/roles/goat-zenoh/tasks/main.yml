@@ -1062,8 +1062,10 @@
   # already installs (ansible.posix + community.general). The follow-on
   # `docker compose up -d` would pull on first run anyway; this is just
   # an explicit-pull step for operator visibility.
-  ansible.builtin.command:
-    cmd: "docker pull {{ zenoh_router_image }}"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} image {{ zenoh_router_image | quote }}"
+    executable: python3
   register: goat_zenoh_pull
   changed_when: "'Downloaded newer image' in goat_zenoh_pull.stdout or 'Pull complete' in goat_zenoh_pull.stdout"
 
