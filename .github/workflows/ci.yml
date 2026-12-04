@@ -689,6 +689,8 @@ jobs:
       - name: deps
         timeout-minutes: 5
         run: python3 -m pip install -q pyyaml jinja2
+      - name: every netbird client version pinned has both release digests in netbird-client-pin
+        run: python3 ops/ci/check-netbird-client-digests.py
       - name: check-ci-scripts-wired --self-test
         run: python3 ops/ci/check-ci-scripts-wired.py --self-test
       - name: every ops/ci script is run by something
