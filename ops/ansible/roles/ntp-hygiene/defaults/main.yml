@@ -36,9 +36,12 @@ chrony_smoketest_offset_s: 0.1  # post-deploy smoke-test ceiling
 
 # -- chrony_exporter ---------------------------------------------------------
 # Upstream: github.com/SuperQ/chrony_exporter — pinned binary install.
-# Bumping the version: update both fields; the role re-downloads
-# idempotently on checksum mismatch.
+# Bumping the version: update the version and the digest of each architecture's
+# tarball (the release's sha256sums.txt); the download fails on any other bytes.
 chrony_exporter_version: "0.13.3"
+chrony_exporter_sha256:
+  amd64: "cbb0d93b718bd62f4b13726771df94ed80c3f8a67a5813d3fbaefbcae514b33b"
+  arm64: "82941ba87e6477415ba5df336d4f88d943fe78f1a12c8d4af3eac157d543a741"
 # Bind all interfaces so the Prometheus container (in the docker
 # bridge network, connecting via host-gateway → 172.17.0.1) can reach
 # us. EC2 SG / host firewall blocks external 9123. The old 127.0.0.1

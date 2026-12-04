@@ -27,6 +27,9 @@
 # that needs an interactive login or an auth key, and neither belongs in a
 # declared fact. After a rebuild, `sudo tailscale up` is a manual step.
 breakglass_tailscale_installed: false
+# The digest of tailscale's archive key (stable/ubuntu/<release>.noarmor.gpg; the
+# same file for noble and jammy). A changed key fails the download, by design.
+breakglass_tailscale_keyring_sha256: "3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39"
 
 # -- 1. tailscale / netbird coexistence ---------------------------------------
 # Tailscale defaults to NetfilterMode=2 (full iptables management) and that

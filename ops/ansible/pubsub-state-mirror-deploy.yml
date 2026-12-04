@@ -99,12 +99,21 @@
                 fail_msg: "{{ pubsub_state_minio_root_user_envvar }} / {{ pubsub_state_minio_root_pass_envvar }} unset."
                 quiet: true
 
-            - name: Install host mc client (arm64) if absent
+            # mc's last release, from its GitHub releases (dl.min.io no longer
+            # serves it), for the host's architecture, checked against the
+            # release's published sha256. A host's mc with other bytes is replaced.
+            - name: Install the host mc client at its pinned release
+              vars:
+                pubsub_state_mc_release: RELEASE.2025-08-13T08-35-41Z
+                pubsub_state_mc_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] }}"
+                pubsub_state_mc_sha256:
+                  amd64: "01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891"
+                  arm64: "14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27c12c"
               ansible.builtin.get_url:
-                url: https://dl.min.io/client/mc/release/linux-arm64/mc
+                url: "https://github.com/minio/mc/releases/download/{{ pubsub_state_mc_release }}/mc.linux-{{ pubsub_state_mc_arch }}.{{ pubsub_state_mc_release }}"
                 dest: /usr/local/bin/mc
+                checksum: "sha256:{{ pubsub_state_mc_sha256[pubsub_state_mc_arch] }}"
                 mode: "0755"
-                force: false
 
             # mc's own directory: certs/CAs holds the site CA and nothing else,
             # and SSL_CERT_DIR names an empty directory (pubsub-state-repo

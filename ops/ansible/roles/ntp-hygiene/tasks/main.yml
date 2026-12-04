@@ -341,6 +341,7 @@
   ansible.builtin.get_url:
     url: "{{ chrony_exporter_url }}"
     dest: "{{ chrony_exporter_tar }}"
+    checksum: "sha256:{{ chrony_exporter_sha256[chrony_exporter_arch] }}"
     mode: "0644"
   when: >-
     chrony_exporter_installed.rc != 0

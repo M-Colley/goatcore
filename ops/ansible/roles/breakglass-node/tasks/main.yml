@@ -13,11 +13,15 @@
       ansible.builtin.get_url:
         url: "https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}.noarmor.gpg"
         dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        checksum: "sha256:{{ breakglass_tailscale_keyring_sha256 }}"
         mode: "0644"
 
+    # The source line tailscale publishes for the release, written here rather
+    # than downloaded: one line, and nothing to check.
     - name: breakglass-node | tailscale apt source
-      ansible.builtin.get_url:
-        url: "https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}.tailscale-keyring.list"
+      ansible.builtin.copy:
+        content: |
+          deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} main
         dest: /etc/apt/sources.list.d/tailscale.list
         mode: "0644"
 
