@@ -701,18 +701,22 @@
         # again, a few times; any other error (an unknown manifest, a refused
         # login, a compose file it cannot read) stops at the first try. The
         # last error is docker compose's own, which names the image.
+        # files/pull-needed.py asks the registry only about images the host
+        # does not already hold by digest.
         - name: Pull images
-          ansible.builtin.command:
-            cmd: docker compose pull
+          ansible.builtin.script:
+            cmd: pull-needed.py compose
             chdir: "{{ compose_dir }}"
+            executable: python3
           register: _pull
           retries: "{{ mgmt_host_pull_retries | default(4) }}"
           delay: "{{ mgmt_host_pull_delay | default(15) }}"
           until: >-
             _pull.rc == 0 or not
-            (_pull.stderr is search(mgmt_host_pull_network_errors, ignorecase=true))
+            (((_pull.stderr | default('')) ~ (_pull.stdout | default('')))
+             is search(mgmt_host_pull_network_errors, ignorecase=true))
           failed_when: _pull.rc != 0
-          changed_when: true
+          changed_when: "'pulled: 0' not in (_pull.stdout | default(''))"
 
         # F-312 / F-471: this one legitimately brings up
         # the WHOLE stack, so it cannot be service-scoped. Every compose file the

@@ -158,9 +158,11 @@
 # -- Pull image + bring up service -----------------------------------------
 
 - name: "dashboard | pull image"
-  ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.dashboard.yml pull dashboard
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose -f docker-compose.yml -f docker-compose.dashboard.yml dashboard"
     chdir: "{{ ory_compose_dir }}"
+    executable: python3
   changed_when: false
 
 - name: "dashboard | bring up service"

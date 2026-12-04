@@ -9,8 +9,10 @@ stops at the first try on any other error (an unknown manifest, a refused
 login, a compose file it cannot read). The last error is docker compose's own,
 which names the image.
 
-Lifts the play's "Pull images" task into a one-task playbook and runs it with
-ansible-playbook against a stand-in `docker` that answers from a script.
+Lifts the play's "Pull images" task into a one-task playbook beside a copy of
+the play's files/pull-needed.py, and runs it with ansible-playbook against a
+stand-in `docker` that answers from a script. The image is digest-pinned and not
+on the host, so the helper pulls it.
 """
 import os
 from pathlib import Path
@@ -23,6 +25,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAY = ROOT / "ops/ansible/mgmt-host.yml"
+HELPER = ROOT / "ops/ansible/files/pull-needed.py"
 IMAGE = "ghcr.io/usareur-af/signal-server@sha256:" + "0" * 64
 # docker compose pull's own lines for J20's failure and for an image that does not exist.
 TIMEOUT = (f'signal-server Error failed to resolve reference "{IMAGE}": failed to authorize: '
@@ -31,6 +34,11 @@ TIMEOUT = (f'signal-server Error failed to resolve reference "{IMAGE}": failed t
 UNKNOWN = f'signal-server Error manifest unknown: {IMAGE}'
 
 STUB = r'''#!/bin/sh
+# The project's config names one image, which the host does not hold.
+case "$*" in
+  "compose config --format json") printf '{"services":{"signal-server":{"image":"%s"}}}\n' "$STUB_IMAGE"; exit 0 ;;
+  "image inspect"*) exit 1 ;;
+esac
 # docker compose pull, answered by the next line of $STUB_PLAN: ok, or a message to fail with.
 n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_COUNT"
 line=$(sed -n "${n}p" "$STUB_PLAN"); [ -n "$line" ] || line=$(tail -n 1 "$STUB_PLAN")
@@ -66,7 +74,7 @@ def pull_task():
 class ThePullTaskRetries(unittest.TestCase):
     def test_the_task_keeps_its_retry(self):
         t = pull_task()
-        self.assertEqual(t["ansible.builtin.command"]["cmd"], "docker compose pull")
+        self.assertEqual(t["ansible.builtin.script"]["cmd"], "pull-needed.py compose")
         for k in ("register", "retries", "delay", "until", "failed_when"):
             self.assertIn(k, t)
         self.assertIn("mgmt_host_pull_network_errors", t["until"])
@@ -79,6 +87,8 @@ class ThePullRuns(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         (self.tmp / "bin").mkdir()
+        (self.tmp / "files").mkdir()
+        shutil.copy(HELPER, self.tmp / "files" / "pull-needed.py")
         docker = self.tmp / "bin/docker"
         docker.write_text(STUB)
         docker.chmod(0o755)
@@ -100,7 +110,7 @@ class ThePullRuns(unittest.TestCase):
         if count.exists():
             count.unlink()
         env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}",
-                   STUB_PLAN=str(self.tmp / "plan"), STUB_COUNT=str(count),
+                   STUB_PLAN=str(self.tmp / "plan"), STUB_COUNT=str(count), STUB_IMAGE=IMAGE,
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="0", ANSIBLE_INVENTORY_UNPARSED_WARNING="0")
         r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(self.tmp / "pb.yml")],

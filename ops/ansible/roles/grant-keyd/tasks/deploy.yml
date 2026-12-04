@@ -163,10 +163,13 @@
   no_log: true
 
 - name: grant-keyd | pull images
-  ansible.builtin.command:
-    cmd: "docker compose pull --ignore-pull-failures"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose --ignore-pull-failures"
     chdir: "{{ grant_keyd_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _grant_keyd_pull
+  changed_when: "'pulled: 0' not in _grant_keyd_pull.stdout"
 
 # Phase 1: start the spiffe-helper first so the SVID exists before grant-keyd
 # (and the self-member staging) needs it.

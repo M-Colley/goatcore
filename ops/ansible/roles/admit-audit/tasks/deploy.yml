@@ -225,8 +225,10 @@
 
 - name: Pull admit-audit (the digest pin, or the OCI substrate of Block 75E)
   when: (admit_audit_use_substrate | default(false)) or ('@' in admit_audit_image)
-  ansible.builtin.command:
-    cmd: docker pull {{ admit_audit_image }}
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} image {{ admit_audit_image | quote }}"
+    executable: python3
   register: admit_audit_pull
   changed_when: "'Downloaded newer image' in admit_audit_pull.stdout"
 

@@ -555,10 +555,13 @@
               {% endif %}
 
         - name: pull postgres-spock image
-          ansible.builtin.command:
-            cmd: docker compose pull postgres-a
+          # files/pull-needed.py: no registry question for a digest the host holds.
+          ansible.builtin.script:
+            cmd: pull-needed.py compose postgres-a
             chdir: "{{ compose_dir }}"
-          changed_when: true
+            executable: python3
+          register: _pg_pull
+          changed_when: "'pulled: 0' not in _pg_pull.stdout"
 
         - name: bring up postgres-a only (selective service start)
           # Critical: do NOT use `docker compose up -d` (no service arg). That

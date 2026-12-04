@@ -323,10 +323,13 @@
     mode: "0644"
 
 - name: consistency-aggregator | pull image
-  ansible.builtin.command:
-    cmd: "docker compose pull"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose"
     chdir: "{{ consistency_aggregator_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _consistency_aggregator_pull
+  changed_when: "'pulled: 0' not in _consistency_aggregator_pull.stdout"
 
 - name: consistency-aggregator | bring up (or refresh) the project
   ansible.builtin.command:
