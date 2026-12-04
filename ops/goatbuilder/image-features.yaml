@@ -12,4 +12,6 @@
 # is needed. Empty: no image knows standby yet.
 grant-keyd:
   standby:
-    images: []
+    images:
+      # grant-keyd-image.yml at 6a345361 (#1943): ghcr.io/usareur-af/grant-keyd:sha-6a34536
+      - "sha256:af6802b0ab6c1be45755abbf61652c84544f30792eefc719928ecf7c717a53bf"
