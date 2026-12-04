@@ -366,6 +366,11 @@ services:
       - "auth.${SITE_FQDN}:host-gateway"
       - "mgmt.${SITE_FQDN}:host-gateway"
       - "dashboard.${SITE_FQDN}:host-gateway"
+      # NetBird management asks pkgs.netbird.io for its latest release at start and
+      # every 30 minutes, with no switch to turn it off. 0.0.0.0 belongs to no
+      # network: the name resolves here, no question or connection leaves the
+      # goatnet, and the check fails at once (tests/test_netbird_mgmt_version_check_local.py).
+      - "pkgs.netbird.io:0.0.0.0"
 
   # traefik — TLS terminator at :443 for the mgmt-API (and future
   # dashboard / Ory / db-policy-engine / snitch collector at the same Orin).
