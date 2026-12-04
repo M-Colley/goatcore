@@ -98,7 +98,7 @@ services:
   # write cert+key+bundle into the shared `svid` volume grant-keyd reads. Runs
   # as the same nonroot UID as grant-keyd so the 0600 key it writes is readable.
   grant-keyd-spiffe-helper:
-    image: {{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1') }}
+    image: {{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:

@@ -31,7 +31,7 @@
 
 # Defaults (override per-site only when needed):
 mesh_coredns_dir: "{{ goat_host_opt_dir | default('/opt/goat') }}/dns"
-mesh_coredns_image: coredns/coredns:1.15.0
+mesh_coredns_image: "coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
 mesh_coredns_port: 5353
 # Where CoreDNS forwards a name that is not in the mesh zone: a list of
 # CoreDNS `forward` destinations (an address, address:port, or tls://address),

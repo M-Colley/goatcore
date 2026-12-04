@@ -20,8 +20,6 @@ ops/ansible/roles/goat-docs/defaults/main.yml goat_docs_image   # 2026-09-22 see
 ops/ansible/roles/goat-get/defaults/main.yml goat_get_image   # 2026-09-22 seed
 ops/ansible/roles/icam-keycloak-cac/defaults/main.yml icam_keycloak_cac_image   # 2026-09-22 seed
 ops/ansible/roles/icam-mtls-proxy/defaults/main.yml icam_mtls_proxy_nginx_image   # 2026-09-22 seed
-ops/ansible/roles/lan-coredns/defaults/main.yml lan_coredns_image   # 2026-09-22 seed
-ops/ansible/roles/mesh-coredns/defaults/main.yml mesh_coredns_image   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml netbirdio/dashboard:latest   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/hydra:v2.3.0   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/kratos-selfservice-ui-node:v1.3.1   # 2026-09-22 seed
@@ -34,8 +32,6 @@ ops/ansible/roles/obs-host/defaults/main.yml prometheus_image   # 2026-09-22 see
 ops/ansible/roles/operator-idp-hydra/defaults/main.yml operator_idp_hydra_image   # 2026-09-22 seed
 ops/ansible/roles/operator-idp-kratos/defaults/main.yml operator_idp_kratos_image   # 2026-09-22 seed
 ops/ansible/roles/operator-idp-postgres/defaults/main.yml operator_idp_pg_image   # 2026-09-22 seed
-ops/ansible/roles/ory/defaults/main.yml ory_hydra_image   # 2026-09-22 seed
-ops/ansible/roles/ory/defaults/main.yml ory_kratos_image   # 2026-09-22 seed
 ops/ansible/roles/otel-collector/defaults/main.yml otel_image   # 2026-09-22 seed
 ops/ansible/roles/postgres-streaming-replication/defaults/main.yml postgres_basebackup_client_image   # 2026-09-22 seed
 ops/bootstrap/first-boot/integration-test/Dockerfile ubuntu:24.04   # 2026-09-22 seed

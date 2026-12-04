@@ -1,7 +1,7 @@
 ---
 # Defaults for the `ory` role. Per-site overrides via group_vars or -e.
-ory_kratos_image: "oryd/kratos:v1.3.1"
-ory_hydra_image: "oryd/hydra:v2.3.0"
+ory_kratos_image: "oryd/kratos:v1.3.1@sha256:fe2428f103a6240c064b6ea77d3088610865c55fcebccb30355857eccdc25b4b"
+ory_hydra_image: "oryd/hydra:v2.3.0@sha256:b94007e19a1f7f78157e7f4ea340da8a55b5f104a0f1198755c256f38ef32b4b"
 # Patched consent UI per ADR 0857 — overlay-only image that forwards
 # Kratos `metadata_public.groups` (never traits, GHSA-9v3v) into the OIDC
 # JWT (patch 1), falls back to
