@@ -66,6 +66,8 @@ jobs:
       # The jobs below run the published image while its inputs are unchanged.
       - name: ci-image.sh pulls only while the image's inputs are unchanged
         run: ops/postgres/spock/tests/ci-image/test.sh
+      - name: The build job takes ensure for a conf/ or init/ change, the source build otherwise
+        run: python3 ops/postgres/spock/tests/ci-image/test_build_path.py
 
   reproducible:
     # Build the image twice from this commit with the settings
@@ -518,10 +520,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A pull request whose image inputs are unchanged builds nothing here: it
-      # would push nothing, and the published image is the same tree's.
-      - name: Have the image's inputs changed?
+      # would push nothing, and the published image is the same tree's. One that
+      # changes only conf/ or init/ runs ci-image.sh ensure: the source build adds
+      # nothing for those files, and ensure gives the published image with them
+      # copied over it when that build cannot reach its package sources. Any
+      # other change to the inputs takes the source build below. A push always
+      # does. (tests/ci-image/test_build_path.py holds these paths.)
+      - name: Have the image's inputs changed, and which?
         id: img
-        run: ops/postgres/spock/ci-image.sh changed
+        run: ops/postgres/spock/ci-image.sh scope
 
       # No setup-qemu — our Dockerfile has only COPY statements over a
       # multi-arch base. Buildx pulls pre-built per-arch layers and layers
@@ -548,9 +555,13 @@ jobs:
             type=match,pattern=postgres-spock/v(.*),group=1
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
+      - name: The image, when only conf/ or init/ changed
+        if: github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay'
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:build
+
       - name: Build and push
         id: build
-        if: github.event_name != 'pull_request' || steps.img.outputs.changed == 'true'
+        if: github.event_name != 'pull_request' || steps.img.outputs.scope == 'full'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
