@@ -197,29 +197,11 @@ jobs:
         uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
         with:
           components: clippy
-      - name: Cache cargo registry + git deps
-        if: env.FULL == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-goatbuilder-pr-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            cargo-goatbuilder-pr-
-      - name: Cache cargo build target
-        if: env.FULL == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: crates/target
-          key: target-goatbuilder-pr-${{ hashFiles('crates/Cargo.lock') }}
-          restore-keys: |
-            target-goatbuilder-pr-
-      # Documents only: the same caches, restored and never saved, so a short
-      # run never writes a partial build under the key the full run reads.
-      - name: Restore the cargo registry (documents only)
-        if: env.FULL != 'true'
+      # Restored and never saved: a pull request's save is 1.3 GB, can outlast
+      # the job's time limit after every test has passed, and is visible only to
+      # that pull request. goatbuilder-cache.yml saves both caches from main,
+      # where every pull request can read them.
+      - name: Restore the cargo registry + git deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -229,8 +211,7 @@ jobs:
           key: cargo-goatbuilder-pr-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
             cargo-goatbuilder-pr-
-      - name: Restore the cargo build target (documents only)
-        if: env.FULL != 'true'
+      - name: Restore the cargo build target
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: crates/target
