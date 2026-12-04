@@ -285,6 +285,9 @@ pub enum Cmd {
         /// Print the steps, what each runs and what proves it; run and read nothing
         #[arg(long)]
         dry_run: bool,
+        /// The Ubuntu release to build (24.04); needed when the model's builder builds more than one
+        #[arg(long)]
+        ubuntu: Option<String>,
     },
     /// Declared against recorded, per machine: converged, pending or unknown
     /// (C7, C8). Reads only. Exit 3 while any machine is not converged.
@@ -1925,9 +1928,9 @@ fn main() {
             let path = path.clone().unwrap_or_else(|| if !own.is_file() && lite.is_file() { lite } else { own });
             config::validate_report(&path)
         }
-        Cmd::Image { model, step, check, host, device, image, unlock, headless, dry_run } => image::run(
+        Cmd::Image { model, step, check, host, device, image, unlock, headless, dry_run, ubuntu } => image::run(
             &repo,
-            &image::Options { model, step: step.as_deref(), check: *check, host: host.as_deref(), device: device.as_deref(), image: image.as_deref(), unlock: *unlock, headless: *headless, dry_run: *dry_run },
+            &image::Options { model, step: step.as_deref(), check: *check, host: host.as_deref(), device: device.as_deref(), image: image.as_deref(), unlock: *unlock, headless: *headless, dry_run: *dry_run, ubuntu: ubuntu.as_deref() },
         ),
         Cmd::Doctor { site: Some(site), target: Some(target), node, live, .. } => doctor::target(&repo, target, site, node.as_deref(), *live),
         Cmd::Doctor { env, site, all, credentials, browser_tests, .. } => doctor::run(&repo, env.as_deref(), cli.frozen, *credentials, *browser_tests).map(|mut r| {

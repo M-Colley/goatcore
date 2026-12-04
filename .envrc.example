@@ -2025,6 +2025,9 @@ export ID_ADMIN_CONSOLE_PLATFORM=""
 # ops/rpi-base-image/00-prerequisites.sh
 export IMAGES_DIR=""
 
+# ops/rpi-base-image/00-prerequisites.sh
+export IMAGE_FILE=""
+
 # ops/bootstrap/publish-containers.sh, ops/bootstrap/publish-image.sh
 export IMAGE_MIRROR_BUCKET=""
 
@@ -2033,6 +2036,9 @@ export IMAGE_ORG=""
 
 # ops/rpi-base-image/00-prerequisites.sh
 export IMAGE_PATH=""
+
+# ops/rpi-base-image/00-prerequisites.sh
+export IMAGE_URL=""
 
 # ops/relay/health/relay-health-probe.sh
 export INGEST_DIR=""

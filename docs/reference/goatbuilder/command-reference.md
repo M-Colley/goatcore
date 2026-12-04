@@ -112,6 +112,7 @@ The model's own builder runs each step, or its directions are printed where a pe
 | `--unlock <UNLOCK>` | How the root unlocks at boot | `yubikey` |
 | `--headless` | Encrypt over SSH into the initramfs (03b), not at the console |  |
 | `--dry-run` | Print the steps, what each runs and what proves it; run and read nothing |  |
+| `--ubuntu <UBUNTU>` | The Ubuntu release to build (24.04); needed when the model's builder builds more than one |  |
 
 ## `goatbuilder status`
 

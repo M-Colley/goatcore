@@ -5117,7 +5117,7 @@ entries:
   - code: GB-411
     tool: goatbuilder
     title: goatbuilder image cannot build this model, or the builder has no such step
-    what: "`goatbuilder image <model>` runs a model's golden path when that model's builder is one goatbuilder wraps: today `ops/rpi-base-image/` for `rpi5`, read from the model's entry in its family's file under ops/goatbuilder/families/: its `builder` and its `os.golden_image` (file, sha256, url). The model is not there, its builder is another (a Karbon's or a Jetson's script, which goatbuilder does not run yet), its golden image entry is missing or malformed, or `--step` names a step the builder does not have. Nothing ran."
+    what: "`goatbuilder image <model>` runs a model's golden path when that model's builder is one goatbuilder wraps: today `ops/rpi-base-image/` for `rpi5`, read from the model's entry in its family's file under ops/goatbuilder/families/: its `builder` and its `os.golden_image` for the Ubuntu release built (file, sha256, url). The model is not there, its builder is another (a Karbon's or a Jetson's script, which goatbuilder does not run yet), the release's golden image entry is missing or malformed (a release the builder does not build is GB-536), or `--step` names a step the builder does not have. Nothing ran."
     causes:
       - "the model's name is misspelt, or it is a model of another builder"
       - "the model's golden_image entry was removed or changed by hand"

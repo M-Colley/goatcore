@@ -282,6 +282,24 @@ class Prerequisites(unittest.TestCase):
         ])
 
 
+    def test_the_image_is_the_one_goatbuilder_names_else_any_raspi_server_image(self):
+        # goatbuilder image passes the pin of the Ubuntu release it builds; by hand
+        # the script finds any raspi server image and downloads 24.04.
+        script = textwrap.dedent('''
+            eval "$(sed -n '/^image_pattern()/,/^}/p;/^image_download()/,/^}/p' "$1")"
+            image_pattern; image_download
+            IMAGE_FILE=ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz IMAGE_URL=https://cdimage.ubuntu.com/releases/26.04/release/
+            image_pattern; image_download
+        ''')
+        r = subprocess.run([BASH, "-c", script, "_", str(PREREQ)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [
+            "ubuntu-*-preinstalled-server-arm64+raspi.img.xz",
+            "ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz",
+            "ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz",
+            "ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz https://cdimage.ubuntu.com/releases/26.04/release/ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz",
+        ])
+
 ELEVATION_STUBS = {
     # sudo records each call; with STUB_SUDO_RUN it runs the command as "root".
     "sudo": """

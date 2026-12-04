@@ -564,9 +564,9 @@ pub(crate) struct ModelOs {
     pub image: String,
     /// Each Ubuntu release and its state on the model.
     pub ubuntu: BTreeMap<String, String>,
-    /// The image the model's builder writes, pinned (`goatbuilder image`).
+    /// The image the model's builder writes for each Ubuntu release, pinned (`goatbuilder image`).
     #[serde(default)]
-    pub golden_image: Option<GoldenImage>,
+    pub golden_image: BTreeMap<String, GoldenImage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

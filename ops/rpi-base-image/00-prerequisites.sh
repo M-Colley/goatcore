@@ -184,7 +184,17 @@ else                                                  DOWNLOAD_DIR="$HOME/Downlo
 fi
 ok "Image cache directory: $DOWNLOAD_DIR"
 
-IMAGE_PATTERN="ubuntu-*-preinstalled-server-arm64+raspi.img.xz"
+# goatbuilder image names the image pinned for the Ubuntu release it builds
+# (IMAGE_FILE, and IMAGE_URL, the directory it is downloaded from). Run by
+# hand, any raspi server image here is taken, and 24.04 is downloaded.
+image_pattern() {
+    if [ -n "${IMAGE_FILE:-}" ]; then echo "$IMAGE_FILE"; else echo "ubuntu-*-preinstalled-server-arm64+raspi.img.xz"; fi
+}
+image_download() {
+    local f="${IMAGE_FILE:-ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz}"
+    echo "$f ${IMAGE_URL:-https://cdimage.ubuntu.com/releases/24.04/release/}$f"
+}
+IMAGE_PATTERN=$(image_pattern)
 # Look in DOWNLOAD_DIR first, then in ~/Downloads as a fallback for legacy users
 EXISTING=$(find "$DOWNLOAD_DIR" "$HOME/Downloads" -maxdepth 1 -name "$IMAGE_PATTERN" -type f 2>/dev/null | head -1)
 
@@ -192,13 +202,13 @@ if [ -n "$EXISTING" ]; then
     ok "Found image: $(basename "$EXISTING")"
     IMAGE_PATH="$EXISTING"
 else
-    info "Downloading Ubuntu Server 24.04 ARM64 preinstalled image..."
-    IMAGE_URL="https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
-    IMAGE_PATH="$DOWNLOAD_DIR/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
+    read -r IMAGE_NAME IMAGE_FROM <<< "$(image_download)"
+    info "Downloading $IMAGE_NAME..."
+    IMAGE_PATH="$DOWNLOAD_DIR/$IMAGE_NAME"
 
     mkdir -p "$DOWNLOAD_DIR"
     if command -v curl &>/dev/null; then
-        curl -L --progress-bar -o "$IMAGE_PATH" "$IMAGE_URL"
+        curl -L --progress-bar -o "$IMAGE_PATH" "$IMAGE_FROM"
     else
         error "curl not found. Download manually from:"
         echo "  https://ubuntu.com/download/raspberry-pi"
