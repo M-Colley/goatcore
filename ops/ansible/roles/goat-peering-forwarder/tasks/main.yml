@@ -61,32 +61,8 @@
       | map(attribute='item') | join(', ') }} exists, so this host holds a peering
       edge's WireGuard configuration. The forwarder never holds a peering key.
 
-- name: peering-forwarder | list what is already in the config directory
-  ansible.builtin.find:
-    paths: "{{ peering_forwarder_config_dir }}"
-    file_type: any
-    hidden: true
-    recurse: true
-  register: _pf_existing
-
-- name: peering-forwarder | the names this role writes there, and no others
-  ansible.builtin.set_fact:
-    _pf_allowed_files: >-
-      {{ [peering_forwarder_nft_path]
-         + (_pf_peerings | map(attribute='interface') | map('regex_replace', '^(.*)$', peering_forwarder_config_dir ~ '/\1.key') | list)
-         + (_pf_peerings | map(attribute='interface') | map('regex_replace', '^(.*)$', peering_forwarder_config_dir ~ '/\1.env') | list) }}
-
 - name: peering-forwarder | refuse anything in the config directory this role did not put there
-  ansible.builtin.assert:
-    that:
-      - _pf_existing.files | map(attribute='path') | reject('in', _pf_allowed_files) | list | length == 0
-    fail_msg: >-
-      goat-peering-forwarder refuses: {{ peering_forwarder_config_dir }} holds
-      {{ _pf_existing.files | map(attribute='path') | reject('in', _pf_allowed_files) | list | join(', ') }}.
-      This role writes only one carrier key and one environment file per peering and
-      one nftables file. Anything else there may be a peering key, a CA, an SVID or a
-      fabric certificate, and a forwarder holds none of them. Remove it, or use
-      another host.
+  ansible.builtin.include_tasks: config-dir.yml
 
 # --- refusals: what the declaration has to say ----------------------------------
 

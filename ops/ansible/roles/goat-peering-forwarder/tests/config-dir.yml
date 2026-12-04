@@ -1,0 +1,13 @@
+---
+# Runs the forwarder's config directory check (tasks/config-dir.yml) on
+# localhost; goat-peering-wg's tests/test-rotation.sh runs it after a carrier
+# rotation.
+- name: goat-peering-forwarder config directory check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: What the config directory holds
+      ansible.builtin.include_tasks: ../tasks/config-dir.yml
