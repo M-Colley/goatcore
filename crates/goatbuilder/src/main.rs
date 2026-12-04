@@ -14,6 +14,7 @@
 mod ansible_yaml;
 #[cfg(test)]
 mod argv_secrets;
+mod authorized_keys;
 mod assay;
 mod awake;
 mod billie_machine;
@@ -288,6 +289,9 @@ pub enum Cmd {
         /// The Ubuntu release to build (24.04); needed when the model's builder builds more than one
         #[arg(long)]
         ubuntu: Option<String>,
+        // Its own function, so the command tree's one large function grows by a call, not an argument.
+        #[command(flatten)]
+        keys: image::KeyArgs,
     },
     /// Declared against recorded, per machine: converged, pending or unknown
     /// (C7, C8). Reads only. Exit 3 while any machine is not converged.
@@ -1938,9 +1942,9 @@ fn main() {
             let path = path.clone().unwrap_or_else(|| if !own.is_file() && lite.is_file() { lite } else { own });
             config::validate_report(&path)
         }
-        Cmd::Image { model, step, check, host, device, image, unlock, headless, dry_run, ubuntu } => image::run(
+        Cmd::Image { model, step, check, host, device, image, unlock, headless, dry_run, ubuntu, keys } => image::run(
             &repo,
-            &image::Options { model, step: step.as_deref(), check: *check, host: host.as_deref(), device: device.as_deref(), image: image.as_deref(), unlock: *unlock, headless: *headless, dry_run: *dry_run, ubuntu: ubuntu.as_deref() },
+            &image::Options { model, step: step.as_deref(), check: *check, host: host.as_deref(), device: device.as_deref(), image: image.as_deref(), unlock: *unlock, headless: *headless, dry_run: *dry_run, ubuntu: ubuntu.as_deref(), authorized_keys: &keys.authorized_key },
         ),
         Cmd::Doctor { site: Some(site), target: Some(target), node, live, .. } => doctor::target(&repo, target, site, node.as_deref(), *live),
         Cmd::Doctor { env, site, all, credentials, browser_tests, .. } => doctor::run(&repo, env.as_deref(), cli.frozen, *credentials, *browser_tests).map(|mut r| {
@@ -2455,11 +2459,19 @@ mod deprecation_tests {
     use super::Cli;
     use clap::CommandFactory;
 
+    /// The whole command tree parsed on a thread with the main thread's stack
+    /// (8 MiB): a test thread's 2 MiB default is too small for it in a debug build.
+    fn on_main_sized_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new().stack_size(8 << 20).spawn(f).unwrap().join().unwrap()
+    }
+
     fn warnings_for(list: &str, argv: &[&str]) -> Vec<String> {
-        let deps = crate::deprecation::parse(list).unwrap();
-        let m = Cli::command().try_get_matches_from(argv).unwrap();
-        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
-        crate::deprecation::warnings(&deps, &Cli::command(), &m, &argv, "0.7.0")
+        let (list, argv): (String, Vec<String>) = (list.to_string(), argv.iter().map(|s| s.to_string()).collect());
+        on_main_sized_stack(move || {
+            let deps = crate::deprecation::parse(&list).unwrap();
+            let m = Cli::command().try_get_matches_from(&argv).unwrap();
+            crate::deprecation::warnings(&deps, &Cli::command(), &m, &argv, "0.7.0")
+        })
     }
 
     const STATUS_COMPONENT: &str = "deprecations:\n  - {command: goatbuilder status, flag: --component, replacement: --only, deprecated_in: goatbuilder/v0.7.0}\n";
@@ -2476,10 +2488,12 @@ mod deprecation_tests {
     }
 
     fn used_for(list: &str, argv: &[&str]) -> Vec<crate::deprecation::Used> {
-        let deps = crate::deprecation::parse(list).unwrap();
-        let m = Cli::command().try_get_matches_from(argv).unwrap();
-        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
-        crate::deprecation::in_use(&deps, &Cli::command(), &m, &argv, "0.7.0")
+        let (list, argv): (String, Vec<String>) = (list.to_string(), argv.iter().map(|s| s.to_string()).collect());
+        on_main_sized_stack(move || {
+            let deps = crate::deprecation::parse(&list).unwrap();
+            let m = Cli::command().try_get_matches_from(&argv).unwrap();
+            crate::deprecation::in_use(&deps, &Cli::command(), &m, &argv, "0.7.0")
+        })
     }
 
     /// The run's document carries the deprecated items it used, under

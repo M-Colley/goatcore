@@ -507,6 +507,128 @@ class OneElevationPerStep(FlashTestCase):
         self.assertFalse(self.out.exists())
 
 
+def keygen(directory, name, comment):
+    """A throwaway public key line, made here by ssh-keygen (never a real key)."""
+    path = Path(directory) / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(path)],
+                   check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    return (path.parent / (name + ".pub")).read_text().strip()
+
+
+@unittest.skipIf(shutil.which("ssh-keygen") is None, "needs ssh-keygen")
+class AuthorizedKeyList(OneElevationPerStep):
+    """With AUTHORIZED_KEYS_FILE (goatbuilder image writes it), 01-flash.sh puts
+    every key of the list on the card's user-data and leaves the checkout's
+    user-data, placeholder and all, as it is."""
+
+    def setUp(self):
+        super().setUp()
+        self.k1 = keygen(self.tmp, "k1", "zagros-operator-one")
+        self.k2 = keygen(self.tmp, "k2", "zagros-operator-two")
+        self.keys = self.tmp / "authorized_keys"
+        self.keys.write_text("# the zagros operators\n%s\n\n%s\n" % (self.k1, self.k2))
+        self.got_keys = self.tmp / "got-keys"
+
+    def root_step(self, keys_file, **kw):
+        return self.fn('read_back() { echo "read_back $*" >> "$STUB_CALLS"; cp "$AUTHORIZED_KEYS_FILE" "$GOT_KEYS"; }\n'
+                       'as_root_main darwin /dev/disk4 "$IMG" 0',
+                       STUB_OS="Darwin", STUB_UID="0", STUB_DU_ROOT=MAC_ROOT, STUB_DU_DISK=MAC_SD, STUB_CALLS=str(self.calls),
+                       STUB_DD_OUT=str(self.out), BOOT_VOLUMES=str(self.vols), IMG=str(self.image),
+                       AUTHORIZED_KEYS_FILE=str(keys_file), GOT_KEYS=str(self.got_keys), TMPDIR=str(self.tmp), **kw)
+
+    def test_the_cards_user_data_holds_every_key_and_the_checkout_is_untouched(self):
+        checkout = (FLASH.parent / "cloud-init-configs/user-data").read_bytes()
+        r = self.root_step(self.keys)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        card = (self.vols / "system-boot" / "user-data").read_text()
+        self.assertNotIn("REPLACE_WITH_YOUR_PUBLIC_KEY", card)
+        items = [l.strip() for l in card.splitlines() if l.strip().startswith('- "ssh-')]
+        self.assertEqual(items, ['- "%s"' % self.k1, '- "%s"' % self.k2], card)
+        # Only the placeholder line changed.
+        want = checkout.decode().replace("      - REPLACE_WITH_YOUR_PUBLIC_KEY\n", '      - "%s"\n      - "%s"\n' % (self.k1, self.k2))
+        self.assertEqual(card, want)
+        self.assertEqual((FLASH.parent / "cloud-init-configs/user-data").read_bytes(), checkout, "the checkout's user-data is untouched")
+        # The read-back is held to the same list, from root's own copy.
+        self.assertEqual(self.got_keys.read_text().split("\n")[:2], [self.k1, self.k2])
+        self.assertEqual([p for p in self.tmp.iterdir() if p.name.startswith("authorized-keys.")], [], "root's copy is removed")
+
+    def test_a_duplicate_key_is_written_once(self):
+        self.keys.write_text("%s\n%s\n%s\n" % (self.k1, self.k1.rsplit(" ", 1)[0] + " another-comment", self.k2))
+        r = self.root_step(self.keys)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        card = (self.vols / "system-boot" / "user-data").read_text()
+        self.assertEqual(card.count(self.k1.split()[1]), 1, card)
+
+    def refused(self, text, line):
+        self.keys.write_text(text)
+        r = self.root_step(self.keys)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("%s:%d" % (self.keys, line), r.stderr)
+        self.assertFalse(self.out.exists(), "nothing is written")
+        self.assertFalse([l for l in self.lines() if l.startswith(("dd ", "read_back"))], self.lines())
+        return r
+
+    def test_a_line_that_is_not_exactly_one_public_key_is_refused_naming_its_line(self):
+        body = self.k1.split()[1]
+        r = self.refused('%s\ncommand="touch /tmp/x" ssh-ed25519 %s\n' % (self.k2, body), 2)
+        self.assertNotIn("touch", r.stdout + r.stderr, "the line itself is never printed")
+        self.refused("ssh-ed25519 not*base64 x\n", 1)
+        self.refused("ssh-dss AAAAB3NzaC1kc3MAAACBAP x\n", 1)
+        self.refused("%s %s\n" % (self.k1, self.k2), 1)
+
+    def test_a_comment_that_could_break_the_yaml_or_the_shell_is_refused(self):
+        typ, body = self.k1.split()[:2]
+        for comment in ('a"b', "x: y #z", "$(id)", "a\\b", "it's", "a`id`"):
+            self.refused("%s %s %s\n" % (typ, body, comment), 1)
+
+    def test_an_empty_list_or_a_missing_file_is_refused(self):
+        self.keys.write_text("# nothing but a comment\n\n")
+        r = self.root_step(self.keys)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no public key", r.stderr)
+        r = self.root_step(self.tmp / "no-such-file")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no-such-file", r.stderr)
+        self.assertFalse(self.out.exists())
+
+    def run_main_keys(self, os_name, disk, placeholder=True, **kw):
+        builder = self.tmp / "builder"
+        if not builder.exists():
+            shutil.copytree(FLASH.parent, builder)
+        script = 'source "$1"; SCRIPT_DIR="$2"; disk_refusal() { return 0; }; main "$3" "$4"'
+        return subprocess.run([BASH, "-c", script, "_", str(builder / "01-flash.sh"), str(builder), disk, str(self.image)],
+                              input="\n", capture_output=True, text=True, timeout=30,
+                              env=self.env(STUB_OS=os_name, STUB_CALLS=str(self.calls), STUB_DD_OUT=str(self.out),
+                                           BOOT_VOLUMES=str(self.vols), **kw))
+
+    def test_the_list_is_carried_into_the_one_root_process_and_the_placeholder_is_not_refused(self):
+        r = self.run_main_keys("Linux", "/dev/sdb", AUTHORIZED_KEYS_FILE=str(self.keys))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sudo = [l for l in self.lines() if l.startswith("sudo ")]
+        self.assertEqual(len(sudo), 1, self.lines())
+        self.assertIn("AUTHORIZED_KEYS_FILE=%s " % self.keys, sudo[0])
+        # Without a list the placeholder still stops a run, as before.
+        self.calls.unlink()
+        r = self.run_main_keys("Linux", "/dev/sdb")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("placeholder", r.stderr)
+        self.assertFalse([l for l in self.lines() if l.startswith("sudo ")], self.lines())
+
+    def test_a_bad_list_stops_before_sudo_is_asked(self):
+        self.keys.write_text("not a key\n")
+        r = self.run_main_keys("Linux", "/dev/sdb", AUTHORIZED_KEYS_FILE=str(self.keys))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("%s:1" % self.keys, r.stderr)
+        self.assertFalse([l for l in self.lines() if l.startswith("sudo ")], self.lines())
+
+    def test_a_dry_run_names_the_keys_it_would_write(self):
+        r = self.cli("--dry-run", "/dev/disk4", str(self.image), STUB_OS="Darwin", STUB_DU_ROOT=MAC_ROOT, STUB_DU_DISK=MAC_SD,
+                     STUB_CALLS=str(self.calls), AUTHORIZED_KEYS_FILE=str(self.keys))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("2 SSH public keys", r.stdout + r.stderr)
+        self.assertNotIn("still has the SSH key placeholder", r.stdout + r.stderr)
+
+
 class LinuxFlashTestStartsOnlyInCI(unittest.TestCase):
     """ops/ci/test-rpi-flash-linux.sh (sudo, a kernel module, a RAM disk) and
     ops/ci/test-rpi-tang-linux.sh (sudo, a loop device, LUKS): asked for its

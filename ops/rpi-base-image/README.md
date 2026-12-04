@@ -180,9 +180,28 @@ and runs that command only if you answer `y`.
 ### 2. Edit cloud-init configs
 
 ```bash
-vim cloud-init-configs/user-data          # verify SSH key
 vim cloud-init-configs/network-config     # set WiFi SSID + password (optional)
 ```
+
+The SSH keys the image lets in, as the `goatnet` user, come from a **key list**:
+a file of OpenSSH public key lines, one key a line (`<type> <base64> <comment>`,
+as `ssh-keygen` writes a `.pub` file), with blank lines and `#` comments
+allowed. Keep it in your deployment's overlay, for example
+`~/zagros-overlay/authorized_keys`, and name it for the flash:
+
+```bash
+AUTHORIZED_KEYS_FILE=~/zagros-overlay/authorized_keys ./01-flash.sh /dev/sdX <image>
+```
+
+`01-flash.sh` then writes every key of the list on the card's `user-data`, in
+place of the `REPLACE_WITH_YOUR_PUBLIC_KEY` line, and leaves this checkout's
+`user-data` as it is. A line that is not exactly one key (options before the
+key, an unknown type, a key that does not decode, a comment with a quote, `#`,
+`$` or other character outside letters, digits, spaces and `. _ - @ + = : , / ( )`)
+stops the run, naming the file and line. Without `AUTHORIZED_KEYS_FILE`, a run
+by hand works as before: `00-prerequisites.sh` offers to put your
+`~/.ssh/id_ed25519.pub` in this checkout's `user-data`, and `01-flash.sh`
+refuses a `user-data` that still has the placeholder.
 
 **Note:** Don't add MAC address matching in `network-config` — it ties the image to a specific Pi.
 
@@ -225,6 +244,10 @@ Then read the card back before it goes into the Pi:
 It writes nothing. It proves that the card's partition table and root partition
 are the image's, byte for byte, and that every file above is on the boot
 partition and is this checkout's, byte for byte, with a real key in `user-data`.
+With `AUTHORIZED_KEYS_FILE` set, `user-data` is held to this checkout's with the
+list in place of the placeholder, and its `ssh_authorized_keys` to exactly the
+listed keys: a listed key missing or a key not on the list fails, named by its
+type and comment (or fingerprint), never printed whole.
 It asks sudo once for the reads when you cannot read the disk yourself. On macOS
 it reads `/dev/rdiskN` in 4 MiB blocks, and sets aside what a Mac writes on a FAT
 volume it mounts (`.Spotlight-V100`, `.fseventsd`, `.Trashes`, `.TemporaryItems`,
@@ -455,12 +478,31 @@ then reads the result. The machine's proofs are what
 computer: the same collector (`ops/scripts/small-computer-endstate.py`, run as
 root, read-only) and the same rows.
 
+**It needs a key list.** `goatbuilder image rpi5` refuses its `prerequisites`,
+`flash`, `verify-image` and `boot` steps with **GB-515** when it has no list of
+the SSH public keys the image lets in. Name the list once for your shell:
+
+```bash
+export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys
+```
+
+The file holds OpenSSH public key lines, one key a line. Or give it on the
+command line with `--authorized-key FILE`, repeated to merge several files
+(the flags win over the variable; a key in two files is written once). The
+workstation's own `~/.ssh/id_ed25519.pub` is not added: put it in the list if
+it is to log in. goatbuilder checks every line (GB-516 names the file and line
+of one that is not exactly one key), writes the merged list to a private
+temporary file and hands it to `00-prerequisites.sh`, `01-flash.sh` and
+`01b-verify-image.sh` as `AUTHORIZED_KEYS_FILE`; the file is removed when the
+run ends. A read of every proof (no `--step`) and `--dry-run` need no list:
+the proofs that need one say so.
+
 | Step | Where | What runs | What proves it |
 |---|---|---|---|
-| `prerequisites` (00) | workstation | `00-prerequisites.sh` | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; `user-data` carries a key |
-| `flash` (01) | workstation | `01-flash.sh`, with `--device` | `01b-verify-image.sh` holds |
-| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` | `01b-verify-image.sh` holds |
-| `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished |
+| `prerequisites` (00) | workstation | `00-prerequisites.sh`, with the key list | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; the key list holds at least one key |
+| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list | `01b-verify-image.sh` holds, with the key list |
+| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
+| `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished, and the keys row: the login user's `~/.ssh/authorized_keys` holds every listed key (a key beside the list is reported, not failed) |
 | `clone` (02) | the Pi | `02-clone-to-nvme.sh` (its first pass applies the NVMe power fix and reboots: run the step again); then a person takes the SD card out | the root's disk is the NVMe, and the boot order is `0xf416`, which 02 sets once it has cloned. Whether the NVMe held an install before is not read: start from a blank one |
 | `prepare-encryption` (03) | the Pi | `03-prepare-encryption.sh` | the next boot's `cmdline.txt` boots `root=/dev/mapper/...` with `cryptdevice=`; cryptsetup in the initramfs |
 | `headless-unlock` (03b, with `--headless`) | a person | the `03b` command, printed with its values to fill | the initramfs runs dropbear |
@@ -507,7 +549,9 @@ REC=~/pi-bench-$(date -u +%Y%m%dT%H%MZ); mkdir -p "$REC"
 ```
 
 1. The plan, kept: `$GB -o json image rpi5 --dry-run > "$REC/00-plan.json"`
-2. Prerequisites: `$GB image rpi5 --step prerequisites`, then
+2. Prerequisites, with the key list named first
+   (`export GOATBUILDER_AUTHORIZED_KEYS=<your overlay>/authorized_keys`):
+   `$GB image rpi5 --step prerequisites`, then
    `$GB -o json image rpi5 --step prerequisites --check > "$REC/01-prerequisites.json"`
 3. Find the card: `lsblk -d -o NAME,SIZE,RM,TRAN,MODEL` (Linux) or
    `diskutil list` (macOS). Below it is `/dev/sdX`.
@@ -563,9 +607,9 @@ Each application repo lives separately and only adds its own binaries / configs 
 
 | Script | Runs On | Purpose |
 |--------|---------|---------|
-| `00-prerequisites.sh` | Workstation (macOS or Linux) | Checks for or installs tools, downloads Ubuntu image, injects SSH key into user-data |
-| `01-flash.sh` | Workstation (macOS or Linux) | Refuses unsafe targets, flashes image to SD card, copies all deployment scripts and `helper-scripts/` to boot partition |
-| `01b-verify-image.sh` | Workstation (macOS or Linux) | Reads the flashed card back: the image's partition table and root partition, this checkout's boot files, a key in user-data. Writes nothing |
+| `00-prerequisites.sh` | Workstation (macOS or Linux) | Checks for or installs tools, downloads Ubuntu image; run by hand without a key list, injects your SSH key into user-data |
+| `01-flash.sh` | Workstation (macOS or Linux) | Refuses unsafe targets, flashes image to SD card, copies all deployment scripts and `helper-scripts/` to boot partition; with `AUTHORIZED_KEYS_FILE`, writes the key list into the card's user-data |
+| `01b-verify-image.sh` | Workstation (macOS or Linux) | Reads the flashed card back: the image's partition table and root partition, this checkout's boot files, a key in user-data (with `AUTHORIZED_KEYS_FILE`, exactly the listed keys). Writes nothing |
 | `02-clone-to-nvme.sh` | Pi | Clones SD to NVMe, applies NVMe power-saving fix + IO timeout, sets boot order |
 | `03-prepare-encryption.sh` | Pi | Configures fstab, cmdline.txt, and initramfs hooks for LUKS unlock |
 | `03b-headless-dropbear-unlock.sh` | Pi | Adopt-in-place companion to `03`: bakes `dropbear-initramfs` + static initramfs IP + NIC driver so a headless SSH-only Pi can be encrypted over the network; fail-closed verify of the loaded initramfs before you reboot |

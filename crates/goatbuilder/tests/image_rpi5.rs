@@ -33,6 +33,24 @@ fn copy_dir(from: &Path, to: &Path) {
 struct World {
     root: tempfile::TempDir,
     machine: Option<tempfile::TempDir>,
+    /// The key the run's key list names (GOATBUILDER_AUTHORIZED_KEYS), made by ssh-keygen here.
+    key: String,
+}
+
+/// A throwaway public key line, made by ssh-keygen in `dir` (never a real key).
+fn keygen(dir: &Path, name: &str, comment: &str) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    let o = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"]).arg(&path).stdin(std::process::Stdio::null()).output().expect("ssh-keygen");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    std::fs::read_to_string(dir.join(format!("{name}.pub"))).unwrap().trim().to_string()
+}
+
+/// The checkout's user-data as 01-flash.sh writes it on the card from a key list.
+fn rendered(template: &str, keys: &[&str]) -> String {
+    let line = "      - REPLACE_WITH_YOUR_PUBLIC_KEY\n";
+    assert_eq!(template.matches(line).count(), 1);
+    template.replace(line, &keys.iter().map(|k| format!("      - \"{k}\"\n")).collect::<String>())
 }
 
 impl World {
@@ -59,7 +77,7 @@ host="$1"; shift
 [ "$host" = "pi@down" ] && { echo "ssh: connect to host down port 22: No route to host" >&2; exit 255; }
 case "$*" in
   "sudo -n python3 -")
-    SMALL_COMPUTER_ROOT="$GB_MACHINE/root" SMALL_COMPUTER_PATH="$GB_MACHINE/bin:/usr/sbin:/usr/bin:/sbin:/bin" python3 - \
+    SMALL_COMPUTER_ROOT="$GB_MACHINE/root" SMALL_COMPUTER_HOME=/home/goatnet SMALL_COMPUTER_PATH="$GB_MACHINE/bin:/usr/sbin:/usr/bin:/sbin:/bin" python3 - \
       | python3 -c 'import json, sys; f = json.load(sys.stdin); f["root_user"] = True; f["arch"] = "aarch64"; print(json.dumps(f))' ;;
   "sha256sum /boot/firmware/"*) sha256sum "$GB_CARD/${2#/boot/firmware/}" ;;
   "sudo bash /boot/firmware/"*) [ -z "${GB_ON_RUN:-}" ] || sh -c "$GB_ON_RUN"; exit "${GB_SCRIPT_EXIT:-0}" ;;
@@ -77,7 +95,15 @@ esac
             eprintln!("SKIP (not run, not a pass): no /usr/sbin/cryptsetup here, so the stand-in Pi cannot be made");
             None
         };
-        World { root, machine }
+        // The run's key list, and the Pi's goatnet user authorized for it.
+        let key = keygen(&r.join("keys"), "operator", "zagros-operator");
+        std::fs::write(r.join("keys/authorized_keys"), format!("# the zagros operators\n{key}\n")).unwrap();
+        if let Some(m) = &machine {
+            let m = m.path();
+            std::fs::create_dir_all(m.join("root/home/goatnet/.ssh")).unwrap();
+            std::fs::write(m.join("root/home/goatnet/.ssh/authorized_keys"), format!("{key}\n")).unwrap();
+        }
+        World { root, machine, key }
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
@@ -91,6 +117,7 @@ esac
             .env("GB_CALLS", r.join("calls"))
             .env("GB_CARD", r.join("card"))
             .env("GB_MACHINE", self.machine.as_ref().map(|m| m.path().to_path_buf()).unwrap_or_default())
+            .env("GOATBUILDER_AUTHORIZED_KEYS", r.join("keys/authorized_keys"))
             .env("PYTHONDONTWRITEBYTECODE", "1");
         for (k, v) in env {
             c.env(k, v);
@@ -193,13 +220,15 @@ fn the_golden_image_is_held_to_its_pin_and_user_data_to_a_key() {
     let got = String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap().to_string();
     let text = std::fs::read_to_string(&classes).unwrap().replace("790652faeb4f61ce7bb12f5cb61734595c61d3cd882915b8b5f9918106c80d37", &got);
     std::fs::write(&classes, text).unwrap();
-    let (_, out) = w.run(&["--step", "prerequisites", "--check", "--image", img.to_str().unwrap()], &[]);
-    assert!(row(&rows(&out), "step 00 prerequisites").2.contains("SSH key placeholder"), "{out}");
-    let ud = w.root.path().join("ops/rpi-base-image/cloud-init-configs/user-data");
-    std::fs::write(&ud, std::fs::read_to_string(&ud).unwrap().replace("REPLACE_WITH_YOUR_PUBLIC_KEY", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5TestKeyOnly test")).unwrap();
+    // No key list: the step is refused, naming both ways to give one.
+    let (code, out) = w.run(&["--step", "prerequisites", "--check", "--image", img.to_str().unwrap()], &[("GOATBUILDER_AUTHORIZED_KEYS", "")]);
+    assert!(code == 1 && out.contains("GB-515") && out.contains("--authorized-key FILE") && out.contains("GOATBUILDER_AUTHORIZED_KEYS"), "{out}");
+    // A key list: it holds, and the checkout's user-data keeps its placeholder.
     let (code, out) = w.run(&["--step", "prerequisites", "--check", "--image", img.to_str().unwrap()], &[]);
     let r = row(&rows(&out), "step 00 prerequisites").clone();
-    assert!(code == 0 && r.1 && r.2.starts_with("holds:") && r.2.contains("(Ubuntu 24.04, sha256 "), "{out}");
+    assert!(code == 0 && r.1 && r.2.starts_with("holds:") && r.2.contains("(Ubuntu 24.04, sha256 ") && r.2.contains("1 SSH public key"), "{out}");
+    let ud = w.root.path().join("ops/rpi-base-image/cloud-init-configs/user-data");
+    assert!(std::fs::read_to_string(&ud).unwrap().contains("REPLACE_WITH_YOUR_PUBLIC_KEY"));
 }
 
 #[test]
@@ -279,8 +308,9 @@ fn card(w: &World) -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     let r = w.root.path();
+    // The checkout keeps its placeholder; the card carries the run's key list.
     let ud = r.join("ops/rpi-base-image/cloud-init-configs/user-data");
-    std::fs::write(&ud, std::fs::read_to_string(&ud).unwrap().replace("REPLACE_WITH_YOUR_PUBLIC_KEY", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5TestKeyOnly test")).unwrap();
+    std::fs::write(r.join("card-user-data"), rendered(&std::fs::read_to_string(&ud).unwrap(), &[&w.key])).unwrap();
     let script = r#"set -eu
 cd "$1"; b=ops/rpi-base-image; export MTOOLS_SKIP_CHECK=1
 truncate -s 64M img
@@ -294,6 +324,7 @@ for p in "cloud-init-configs/user-data user-data" "cloud-init-configs/network-co
   set -- $p; if [ -f "$b/$1" ]; then mcopy -o -i sd.img@@1048576 "$b/$1" "::/$2"; fi
 done
 for f in "$b"/helper-scripts/*; do mcopy -o -i sd.img@@1048576 "$f" "::/helper-scripts/$(basename "$f")"; done
+mcopy -o -i sd.img@@1048576 card-user-data ::/user-data
 sha256sum img.xz | cut -d' ' -f1 > img.sha
 "#;
     let o = Command::new("bash").args(["-c", script, "card", r.to_str().unwrap()]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").output().unwrap();
@@ -497,4 +528,127 @@ fn verify_image_reads_the_card_once_a_run_and_a_failed_flash_proves_nothing() {
     let (code, out) = w.run(&["--step", "verify-image", "--device", d, "--image", i], &[]);
     assert!(code == 1 && out.contains("root partition"), "a failed flash proves nothing: {out}");
     assert_eq!(w.calls().matches("verify ").count(), 1, "one read of the card in the run: {}", w.calls());
+}
+
+/// The key list: `--authorized-key FILE`, repeatable, else the file
+/// GOATBUILDER_AUTHORIZED_KEYS names, else GB-515 for a step that needs it.
+/// 01-flash.sh is a stand-in that records the list goatbuilder hands it.
+fn recording_flash(w: &World) {
+    let b = w.root.path().join("ops/rpi-base-image");
+    std::fs::write(
+        b.join("01-flash.sh"),
+        "echo \"flash $*\" >> \"$GB_CALLS\"\nstat -c '%a' \"$AUTHORIZED_KEYS_FILE\" >> \"$GB_CALLS\"\necho \"keys-file $AUTHORIZED_KEYS_FILE\" >> \"$GB_CALLS\"\ncat \"$AUTHORIZED_KEYS_FILE\" > \"$GB_CALLS.keys\"\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_step_that_needs_the_key_list_is_refused_without_one_and_a_read_of_every_proof_is_not() {
+    let w = World::new();
+    recording_flash(&w);
+    let none = [("GOATBUILDER_AUTHORIZED_KEYS", "")];
+    for step in ["prerequisites", "flash", "verify-image", "boot"] {
+        let (code, out) = w.run(&["--step", step, "--device", "/dev/sdz", "--host", "pi@zagros-bg-1"], &none);
+        assert!(code == 1 && out.contains("GB-515") && out.contains("--authorized-key FILE") && out.contains("GOATBUILDER_AUTHORIZED_KEYS"), "{step}: {out}");
+    }
+    assert_eq!(w.calls(), "", "nothing ran");
+    // A read of every proof, and a plan, need no list: they say what is not read.
+    let (code, out) = w.run(&[], &none);
+    assert!(code == 3 && !out.contains("GB-515"), "{out}");
+    assert!(row(&rows(&out), "step 00 prerequisites").2.contains("GOATBUILDER_AUTHORIZED_KEYS"), "{out}");
+    let (code, out) = w.run(&["--dry-run"], &none);
+    assert!(code == 0 && !out.contains("GB-515"), "{out}");
+}
+
+#[test]
+fn the_key_list_comes_from_the_flags_else_the_variable_merged_and_without_duplicates() {
+    let w = World::new();
+    let Some((card, img)) = card(&w) else { return };
+    recording_flash(&w);
+    let (d, i) = (card.to_str().unwrap(), img.to_str().unwrap());
+    let r = w.root.path();
+    let k2 = keygen(&r.join("keys"), "second", "zagros-operator-two");
+    let k3 = keygen(&r.join("keys"), "third", "zagros-operator-three");
+    let body = |k: &str| k.split(' ').nth(1).unwrap().to_string();
+    // The variable alone.
+    let (code, out) = w.run(&["--step", "flash", "--device", d, "--image", i], &[]);
+    assert_eq!(code, 0, "{out}");
+    let got = std::fs::read_to_string(r.join("calls.keys")).unwrap();
+    assert!(got.contains(&body(&w.key)) && got.lines().count() == 1, "{got}");
+    // The flags beat the variable: two files, one key in both, each key once.
+    std::fs::write(r.join("keys/a"), format!("{k2}\n# a comment\n\n{k3}\n")).unwrap();
+    std::fs::write(r.join("keys/b"), format!("{}\n", k3.replace("zagros-operator-three", "same-key-other-comment"))).unwrap();
+    let (a, b) = (r.join("keys/a"), r.join("keys/b"));
+    let (code, out) = w.run(&["--step", "flash", "--device", d, "--image", i, "--authorized-key", a.to_str().unwrap(), "--authorized-key", b.to_str().unwrap()], &[]);
+    assert_eq!(code, 0, "{out}");
+    let got = std::fs::read_to_string(r.join("calls.keys")).unwrap();
+    assert_eq!(got, format!("{k2}\n{k3}\n"));
+    // A private file, removed once the step ends.
+    let calls = w.calls();
+    assert!(calls.lines().filter(|l| *l == "600").count() == 2, "{calls}");
+    let path = calls.lines().rev().find_map(|l| l.strip_prefix("keys-file ")).unwrap();
+    assert!(!Path::new(path).exists(), "{path} is left behind");
+}
+
+#[test]
+fn a_line_that_is_not_exactly_one_public_key_is_gb_516_naming_its_file_and_line() {
+    let w = World::new();
+    recording_flash(&w);
+    let r = w.root.path();
+    let k = &w.key;
+    let (typ, body) = (k.split(' ').next().unwrap(), k.split(' ').nth(1).unwrap());
+    for bad in [
+        format!("command=\"id\" {k}"),
+        format!("{typ} {body} it\"s: broken"),
+        format!("{typ} {body} #not: yaml"),
+        format!("{typ} {}", &body[..body.len() - 1]),
+        format!("{typ} AAAA{body}"),
+        format!("ssh-dss {body} old"),
+        format!("{k} {k}"),
+    ] {
+        let f = r.join("keys/bad");
+        std::fs::write(&f, format!("# zagros\n{bad}\n")).unwrap();
+        let (code, out) = w.run(&["--step", "flash", "--device", "/dev/sdz", "--authorized-key", f.to_str().unwrap()], &[]);
+        assert!(code == 1 && out.contains("GB-516") && out.contains(&format!("{}:2", f.display())), "{bad}: {out}");
+        assert!(!out.contains(body), "no whole key is printed: {out}");
+    }
+    // A file that cannot be read, and one with no key.
+    let (code, out) = w.run(&["--step", "flash", "--device", "/dev/sdz", "--authorized-key", "/nonexistent/zagros-keys"], &[]);
+    assert!(code == 1 && out.contains("GB-516") && out.contains("/nonexistent/zagros-keys"), "{out}");
+    std::fs::write(r.join("keys/empty"), "# nothing yet\n\n").unwrap();
+    let (code, out) = w.run(&["--step", "flash", "--device", "/dev/sdz", "--authorized-key", r.join("keys/empty").to_str().unwrap()], &[]);
+    assert!(code == 1 && out.contains("GB-516") && out.contains("no public key"), "{out}");
+    assert_eq!(w.calls(), "", "nothing ran");
+}
+
+#[test]
+fn the_card_is_held_to_exactly_the_key_list() {
+    let w = World::new();
+    let Some((card, img)) = card(&w) else { return };
+    let (d, i) = (card.to_str().unwrap(), img.to_str().unwrap());
+    let (code, out) = w.run(&["--step", "verify-image", "--check", "--device", d, "--image", i], &[]);
+    assert_eq!(code, 0, "{out}");
+    // A key on the list that the card does not authorize.
+    let k2 = keygen(&w.root.path().join("keys"), "second", "zagros-operator-two");
+    let f = w.root.path().join("keys/two");
+    std::fs::write(&f, format!("{}\n{k2}\n", w.key)).unwrap();
+    let (code, out) = w.run(&["--step", "verify-image", "--check", "--device", d, "--image", i, "--authorized-key", f.to_str().unwrap()], &[]);
+    let r = row(&rows(&out), "step 01b verify-image").clone();
+    assert!(code == 1 && !r.1 && r.2.contains("does not authorize the listed key ssh-ed25519 zagros-operator-two"), "{out}");
+}
+
+#[test]
+fn the_first_boot_fails_its_keys_row_naming_a_listed_key_the_pi_does_not_authorize() {
+    let w = World::new();
+    let Some(_) = w.machine() else { return };
+    let (code, out) = w.run(&["--step", "boot", "--check", "--host", "pi@zagros-bg-1"], &[]);
+    let r = row(&rows(&out), "step - boot").clone();
+    assert!(code == 0 && r.1 && r.2.contains("goatnet authorizes the 1 listed SSH public key"), "{out}");
+    let k2 = keygen(&w.root.path().join("keys"), "second", "zagros-operator-two");
+    let f = w.root.path().join("keys/two");
+    std::fs::write(&f, format!("{}\n{k2}\n", w.key)).unwrap();
+    let (code, out) = w.run(&["--step", "boot", "--check", "--host", "pi@zagros-bg-1", "--authorized-key", f.to_str().unwrap()], &[]);
+    let r = row(&rows(&out), "step - boot").clone();
+    assert!(code == 1 && !r.1 && r.2.contains("keys: goatnet does not authorize the listed key ssh-ed25519 zagros-operator-two"), "{out}");
+    assert!(!out.contains(k2.split(' ').nth(1).unwrap()), "no whole key is printed: {out}");
 }

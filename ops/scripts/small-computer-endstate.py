@@ -18,13 +18,15 @@ usage: small-computer-endstate.py
 
 Two variables are for tests, and are ignored when the script runs as root:
 SMALL_COMPUTER_ROOT is read in place of / for files (not for commands), and
-SMALL_COMPUTER_PATH replaces the fixed PATH the commands are found on. The
-commands get no other variable of the caller's.
+SMALL_COMPUTER_PATH replaces the fixed PATH the commands are found on, and
+SMALL_COMPUTER_HOME is the login user's home in place of the one the user
+database gives. The commands get no other variable of the caller's.
 """
 import base64
 import glob
 import json
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -325,6 +327,47 @@ def first_boot():
     return out
 
 
+KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+             "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com", "ssh-rsa")
+# The user the image's cloud-init makes (ops/rpi-base-image/cloud-init-configs/user-data).
+IMAGE_USER = "goatnet"
+
+
+def login_user():
+    """The user who logged in to run this (sudo's SUDO_USER), else the image's user."""
+    u = os.environ.get("SUDO_USER", "")
+    return u if re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", u) and u != "root" else IMAGE_USER
+
+
+def authorized_keys():
+    """The public keys ~/.ssh/authorized_keys of the login user lets in: type,
+    base64 key and comment of each, options before a key set aside. Public keys
+    only: the file holds nothing secret."""
+    user = login_user()
+    if TESTING and "SMALL_COMPUTER_HOME" in os.environ:
+        home = os.environ["SMALL_COMPUTER_HOME"]
+    else:
+        try:
+            home = pwd.getpwnam(user).pw_dir
+        except KeyError:
+            return {"error": "no user %s on this machine" % user}
+    path = os.path.join(home, ".ssh/authorized_keys")
+    text = read(path)
+    if failed(text):
+        return text
+    keys = []
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        # A key's options come before its type; the first word that is a type starts the key.
+        at = next((i for i, w in enumerate(words) if w in KEY_TYPES), None)
+        if at is None or at + 1 >= len(words):
+            continue
+        keys.append({"type": words[at], "key": words[at + 1], "comment": " ".join(words[at + 2:])})
+    return {"user": user, "file": path, "keys": keys}
+
+
 def boot_order():
     """The bootloader's BOOT_ORDER (Raspberry Pi EEPROM), when the tool is here."""
     out = run("rpi-eeprom-config")
@@ -357,6 +400,7 @@ def main():
         "sshd_match": sshd_match(),
         "boot_keyfiles": boot_keyfiles(),
         "first_boot": first_boot(),
+        "authorized_keys": authorized_keys(),
         "boot_order": boot_order(),
         "python": sys.version.split()[0],
         "root_user": os.geteuid() == 0,

@@ -17,6 +17,12 @@ set -euo pipefail
 #      top, .DS_Store and ._ files anywhere), and user-data names an SSH
 #      public key.
 #
+# With AUTHORIZED_KEYS_FILE set to a key list (as 01-flash.sh takes it), the
+# card's user-data is held to this checkout's with the list in place of its
+# placeholder, and its ssh_authorized_keys to exactly the listed keys: a listed
+# key missing, or a key that is not listed, fails. A list that is not one
+# public key a line cannot be checked against (exit 2).
+#
 # It writes nothing. Reading a card needs root: when you cannot read the disk
 # yourself, it runs itself again as root, once, so sudo asks one time for every
 # read (01-flash.sh runs it as root already, so a flash asks nothing more). A
@@ -102,6 +108,71 @@ entry() {
 WORK=""
 cleanup_work() { [ -z "$WORK" ] || rm -rf "$WORK"; }
 
+# card_keys <user-data>: every item of its ssh_authorized_keys lists, one a
+# line, without the quotes around it.
+card_keys() {
+    awk '
+        /^[ \t]*ssh_authorized_keys:[ \t]*$/ { inlist = 1; next }
+        inlist && /^[ \t]*(#.*)?$/ { next }
+        inlist && /^[ \t]*-[ \t]/ {
+            item = $0
+            sub(/^[ \t]*-[ \t]+/, "", item); sub(/[ \t]+$/, "", item)
+            if (item ~ /^".*"$/ || item ~ /^\047.*\047$/) item = substr(item, 2, length(item) - 2)
+            print item
+            next
+        }
+        { inlist = 0 }
+    ' "$1"
+}
+
+# key_label <type> <base64> <comment>: a key as a person can find it, never the
+# whole key: its type and comment, or its SHA-256 fingerprint without one.
+# A comment or key read off a card is printed only when it is in the key list's
+# safe characters: a card can carry anything, terminal escapes included.
+key_label() {
+    local fp="" safe='^[A-Za-z0-9 ._@+=:,/()-]+$' b64='^[A-Za-z0-9+/]+={0,2}$'
+    if [ -n "$3" ] && [[ "$3" =~ $safe ]]; then
+        printf '%s %s' "$1" "$3"
+        return
+    fi
+    if [[ "$2" =~ $b64 ]]; then
+        fp="$(printf '%s %s\n' "$1" "$2" | ssh-keygen -l -f - 2>/dev/null | awk '{print $2}')" || fp=""
+        case "$fp" in SHA256:*) printf '%s %s' "$1" "$fp"; return ;; esac
+        printf '%s key ending %s' "$1" "${2: -8}"
+        return
+    fi
+    printf '%s key that is not base64' "$1"
+}
+
+# check_card_keys <card user-data> <listed keys>: the card authorizes exactly the listed keys.
+check_card_keys() {
+    local ud="$1" listed="$2" line typ rest body comment bad_here=0
+    card_keys "$ud" > "$WORK/card.keys"
+    # "<type> <base64>" of each, to compare.
+    cut -d' ' -f1-2 "$listed" | sort -u > "$WORK/listed.pairs"
+    cut -d' ' -f1-2 "$WORK/card.keys" | sort -u > "$WORK/card.pairs"
+    while IFS= read -r line; do
+        typ="${line%% *}"; rest="${line#* }"; body="${rest%% *}"
+        comment=""; [ "$rest" = "$body" ] || comment="${rest#* }"
+        if ! grep -qxF -- "$typ $body" "$WORK/card.pairs"; then
+            bad "boot partition: user-data does not authorize the listed key $(key_label "$typ" "$body" "$comment") (flash again from this checkout with this key list)"
+            bad_here=1
+        fi
+    done < "$listed"
+    while IFS= read -r line; do
+        typ="${line%% *}"; rest="${line#* }"; body="${rest%% *}"
+        comment=""; [ "$rest" = "$body" ] || comment="${rest#* }"
+        if [ "$typ" = "$line" ] || ! key_type_known "$typ"; then
+            bad "boot partition: user-data has an ssh_authorized_keys item that is not a public key (flash again from this checkout with this key list)"
+            bad_here=1
+        elif ! grep -qxF -- "$typ $body" "$WORK/listed.pairs"; then
+            bad "boot partition: user-data authorizes a key that is not on the list: $(key_label "$typ" "$body" "$comment") (flash again from this checkout with this key list)"
+            bad_here=1
+        fi
+    done < "$WORK/card.keys"
+    [ "$bad_here" = 1 ] || ok "boot partition: user-data authorizes exactly the $(wc -l < "$listed" | tr -d '[:space:]') listed SSH public keys"
+}
+
 verify_image_main() {
     [ $# -eq 2 ] || { echo "Usage: $0 <disk> /path/to/ubuntu-image.img.xz"; exit 2; }
     DISK="$1"; IMAGE="$2"
@@ -119,17 +190,28 @@ verify_image_main() {
     done
     case "$IMAGE" in *.xz) command -v xz >/dev/null 2>&1 || die "xz is needed" ;; esac
     command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "sha256sum or shasum is needed"
+    # A key list is checked before anything asks for root.
+    if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+        case "$AUTHORIZED_KEYS_FILE" in /*) ;; *) AUTHORIZED_KEYS_FILE="$PWD/$AUTHORIZED_KEYS_FILE" ;; esac
+        load_keys "$AUTHORIZED_KEYS_FILE" /dev/null || die "the key list cannot be checked against"
+    fi
     if [ ! -r "$DISK" ]; then
         [ "$(id -u)" -eq 0 ] && die "$DISK cannot be read"
         info "Reading $DISK needs root: sudo asks once, for every read."
         local rc=0
-        as_root env NO_COLOR="${NO_COLOR:-}" bash "$SCRIPT_DIR/01b-verify-image.sh" "$DISK" "$IMAGE" || rc=$?
+        as_root env NO_COLOR="${NO_COLOR:-}" ${AUTHORIZED_KEYS_FILE:+"AUTHORIZED_KEYS_FILE=$AUTHORIZED_KEYS_FILE"} bash "$SCRIPT_DIR/01b-verify-image.sh" "$DISK" "$IMAGE" || rc=$?
         exit "$rc"
     fi
     MT="env MTOOLS_SKIP_CHECK=1"
 
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/verify-image.XXXXXX")"
     trap cleanup_work EXIT
+    # The list is read once, here; the card is held to what was read.
+    if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+        load_keys "$AUTHORIZED_KEYS_FILE" "$WORK/keys" || die "the key list cannot be checked against"
+        render_user_data "$SCRIPT_DIR/cloud-init-configs/user-data" "$WORK/keys" > "$WORK/user-data.want" || die "the card's user-data cannot be made from this checkout's"
+        RENDERED_USER_DATA="$WORK/user-data.want"
+    fi
 
     case "$IMAGE" in
         *.xz) xz -t "$IMAGE" 2>/dev/null || die "$IMAGE is not a whole xz file (a partial download?)" ;;
@@ -200,7 +282,7 @@ verify_image_main() {
     while read -r dst src; do
         if ! $MT mcopy -i "$card" "::/$dst" - > "$WORK/copy" 2>/dev/null; then
             bad "boot partition: $dst is missing"
-        elif [ "$(sha256 < "$WORK/copy")" = "$(sha256 < "$SCRIPT_DIR/$src")" ]; then
+        elif [ "$(sha256 < "$WORK/copy")" = "$(sha256 < "$(boot_source "$src")")" ]; then
             ok "boot partition: $dst is this checkout's $src"
         else
             bad "boot partition: $dst is not this checkout's $src (flash again from this checkout)"
@@ -228,6 +310,9 @@ verify_image_main() {
         bad "boot partition: user-data still has the SSH key placeholder, so no key can log in (run ./00-prerequisites.sh, then flash again)"
     elif ! grep -Eq '^[[:space:]]*-[[:space:]]*"?(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{20,}' "$WORK/user-data"; then
         bad "boot partition: user-data names no SSH public key, so no key can log in"
+    fi
+    if [ -n "$RENDERED_USER_DATA" ]; then
+        check_card_keys "$WORK/user-data" "$WORK/keys"
     fi
 
     if [ "$FAILED" -eq 0 ]; then

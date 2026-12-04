@@ -23,6 +23,7 @@ use std::process::Stdio;
 use anyhow::Result;
 use serde_json::Value;
 
+use crate::authorized_keys;
 use crate::runner::Cmd;
 use crate::small_computer;
 use crate::{Check, Report};
@@ -30,6 +31,8 @@ use crate::{Check, Report};
 const BUILDER: &str = "ops/rpi-base-image";
 /// The EEPROM boot order 02-clone-to-nvme.sh sets.
 const BOOT_ORDER: &str = "0xf416";
+/// The steps that write or check the keys the image lets in: they need a key list.
+const KEY_STEPS: &[&str] = &["prerequisites", "flash", "verify-image", "boot"];
 
 /// Where a step runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +61,7 @@ impl Place {
 /// What proves a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Proof {
-    /// The golden image is here with its pinned SHA-256, and user-data names a key.
+    /// The golden image is here with its pinned SHA-256, and there is a key list.
     Image,
     /// `01b-verify-image.sh` reads the card back and it holds.
     Card,
@@ -83,9 +86,9 @@ enum Proof {
 impl Proof {
     fn says(self) -> String {
         match self {
-            Proof::Image => "the golden image is here with its pinned SHA-256, and user-data carries an SSH key".into(),
-            Proof::Card => "01b-verify-image.sh reads the card back: the image's partition table and root partition, and this checkout's boot files".into(),
-            Proof::Reached => "the machine answers over SSH as the key's user, sudo works, and cloud-init's first boot finished".into(),
+            Proof::Image => "the golden image is here with its pinned SHA-256, and the key list holds at least one SSH public key".into(),
+            Proof::Card => "01b-verify-image.sh reads the card back: the image's partition table and root partition, this checkout's boot files, and user-data authorizing exactly the key list".into(),
+            Proof::Reached => "the machine answers over SSH as the key's user, sudo works, cloud-init's first boot finished, and the user authorizes every key of the list".into(),
             Proof::Cloned => format!("the root's disk is the model's, and the boot order is {BOOT_ORDER}, which 02 sets once it has cloned"),
             Proof::Prepared => "the next boot's command line (/boot/firmware/cmdline.txt) boots root=/dev/mapper/<name> with cryptdevice=, and the initramfs has cryptsetup".into(),
             Proof::Headless => "the initramfs the board boots runs dropbear".into(),
@@ -140,6 +143,24 @@ pub struct Options<'a> {
     pub dry_run: bool,
     /// The Ubuntu release to build (`--ubuntu`); none: the one release the model's builder builds.
     pub ubuntu: Option<&'a str>,
+    /// The key lists (`--authorized-key`); none: the one GOATBUILDER_AUTHORIZED_KEYS names.
+    pub authorized_keys: &'a [PathBuf],
+}
+
+/// `--authorized-key`, flattened into `goatbuilder image`.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct KeyArgs {
+    /// A file of OpenSSH public keys, one a line, that the image lets in as its user; repeatable,
+    /// merged. Without it: the file GOATBUILDER_AUTHORIZED_KEYS names. prerequisites, flash,
+    /// verify-image and boot need one (GB-515)
+    #[arg(long = "authorized-key", value_name = "FILE")]
+    pub authorized_key: Vec<PathBuf>,
+}
+
+/// The key list of a run, and the private file the builder's scripts read it from.
+struct Keys {
+    list: Vec<authorized_keys::Key>,
+    file: authorized_keys::ListFile,
 }
 
 /// The rpi5 builder's steps, in order, for this unlock and console.
@@ -357,12 +378,17 @@ enum Verdict {
 }
 
 /// The machine's rows, by name.
-fn rows(model: &str, d: &small_computer::Delivers, f: &Value) -> Vec<small_computer::Row> {
-    small_computer::judge(model, d, f)
+/// With a key list, the keys row as well.
+fn rows(model: &str, d: &small_computer::Delivers, f: &Value, k: Option<&Keys>) -> Vec<small_computer::Row> {
+    let mut r = small_computer::judge(model, d, f);
+    if let Some(k) = k {
+        r.push(small_computer::keys(f, &k.list));
+    }
+    r
 }
 
-fn of_rows(model: &str, d: &small_computer::Delivers, f: &Value, want: &[&str]) -> Verdict {
-    let all = rows(model, d, f);
+fn of_rows(model: &str, d: &small_computer::Delivers, f: &Value, want: &[&str], k: Option<&Keys>) -> Verdict {
+    let all = rows(model, d, f, k);
     let picked: Vec<&small_computer::Row> = all.iter().filter(|r| want.is_empty() || want.contains(&r.name)).collect();
     if let Some(w) = want.iter().find(|w| !all.iter().any(|r| r.name == **w)) {
         return Verdict::Unread(format!("the end state has no row '{w}'"));
@@ -394,18 +420,21 @@ fn pinned(repo: &Path, o: &Options, g: &Golden) -> std::result::Result<PathBuf, 
 }
 
 /// The card read back by 01b-verify-image.sh, which asks for root.
-fn read_card(repo: &Path, o: &Options, g: &Golden) -> Verdict {
+fn read_card(repo: &Path, o: &Options, g: &Golden, k: Option<&Keys>) -> Verdict {
     let Some(dev) = o.device else {
         return Verdict::Unread("needs --device <the card>".into());
+    };
+    let Some(k) = k else {
+        return Verdict::Unread(format!("the card is held to the key list, and there is none: {}", authorized_keys::how()));
     };
     // The card is held to the pinned image, never to whatever image is named.
     let img = match pinned(repo, o, g) {
         Ok(p) => p,
         Err(v) => return v,
     };
-    let out = Cmd::new("bash").arg(repo.join(BUILDER).join("01b-verify-image.sh")).arg(dev).arg(&img).stdin(Stdio::inherit()).output();
+    let out = Cmd::new("bash").arg(repo.join(BUILDER).join("01b-verify-image.sh")).arg(dev).arg(&img).env("AUTHORIZED_KEYS_FILE", &k.file.path).stdin(Stdio::inherit()).output();
     match out {
-        Ok(x) if x.status.code() == Some(0) => Verdict::Holds(format!("{dev} holds {} and this checkout's boot files", g.file)),
+        Ok(x) if x.status.code() == Some(0) => Verdict::Holds(format!("{dev} holds {}, this checkout's boot files, and user-data authorizing the {} keys of the list", g.file, k.list.len())),
         Ok(x) if x.status.code() == Some(1) => Verdict::Fails(plain(&String::from_utf8_lossy(&x.stderr)).lines().map(|l| l.trim().trim_start_matches("[FAIL] ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")),
         Ok(x) => Verdict::Unread(plain(&String::from_utf8_lossy(&x.stderr)).lines().last().unwrap_or("01b-verify-image.sh could not run").trim_start_matches("[error] ").to_string()),
         Err(e) => Verdict::Unread(format!("could not start bash: {e}")),
@@ -422,25 +451,29 @@ struct Read {
 
 /// Read one step's proof, with what is at hand.
 /// flash and verify-image are both proven by the one read of the card.
-fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::Delivers, step: &Step, read: &mut Read) -> Verdict {
+#[allow(clippy::too_many_arguments)]
+fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::Delivers, step: &Step, read: &mut Read, k: Option<&Keys>) -> Verdict {
     match step.proof {
         Proof::Image => {
-            let p = match pinned(repo, o, g) {
-                Ok(p) => p,
-                Err(v) => return v,
-            };
-            let ud = repo.join(BUILDER).join("cloud-init-configs/user-data");
-            match std::fs::read_to_string(&ud) {
-                Ok(t) if t.contains("REPLACE_WITH_YOUR_PUBLIC_KEY") => Verdict::Fails(format!("{} still has the SSH key placeholder: 00-prerequisites.sh puts your key there", ud.display())),
-                Ok(_) => Verdict::Holds(format!("{} (Ubuntu {}, sha256 {}), and user-data carries a key", p.display(), g.ubuntu, &g.sha256[..16])),
-                Err(e) => Verdict::Unread(format!("{}: {e}", ud.display())),
+            // The checkout's user-data keeps its placeholder: the card gets the key list.
+            let none = || format!("there is no key list: {}", authorized_keys::how());
+            match (pinned(repo, o, g), k) {
+                (Ok(p), Some(k)) => {
+                    let n = k.list.len();
+                    Verdict::Holds(format!("{} (Ubuntu {}, sha256 {}), and the key list holds {n} SSH public key{}", p.display(), g.ubuntu, &g.sha256[..16], if n == 1 { "" } else { "s" }))
+                }
+                (Ok(p), None) => Verdict::Unread(format!("{} (Ubuntu {}) is pinned; {}", p.display(), g.ubuntu, none())),
+                (Err(v), Some(_)) => v,
+                (Err(Verdict::Fails(w)), None) => Verdict::Fails(format!("{w}; and {}", none())),
+                (Err(Verdict::Unread(w)), None) => Verdict::Unread(format!("{w}; and {}", none())),
+                (Err(v), None) => v,
             }
         }
         Proof::Card => {
             if let Some(v) = &read.card {
                 return v.clone();
             }
-            let v = read_card(repo, o, g);
+            let v = read_card(repo, o, g, k);
             read.card = Some(v.clone());
             v
         }
@@ -452,7 +485,14 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                 Err(e) => return Verdict::Unread(e.clone()),
             };
             match p {
-                Proof::Reached => of_rows(model, d, &f, &["first boot"]),
+                Proof::Reached => match k {
+                    Some(_) => of_rows(model, d, &f, &["first boot", "keys"], k),
+                    // A step after boot reads boot's proof without a list: the keys are not compared.
+                    None => match of_rows(model, d, &f, &["first boot"], k) {
+                        Verdict::Holds(h) => Verdict::Holds(format!("{h}; the keys it lets in are not compared (no key list)")),
+                        v => v,
+                    },
+                },
                 Proof::Cloned => {
                     // 02 sets the boot order at the end of the pass that clones
                     // (its first pass applies the NVMe power fix and reboots).
@@ -495,20 +535,20 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                         Verdict::Fails("the initramfs has no dropbear".into())
                     }
                 }
-                Proof::Rows(want) => of_rows(model, d, &f, want),
-                Proof::Yubikey => match of_rows(model, d, &f, &["unlock"]) {
+                Proof::Rows(want) => of_rows(model, d, &f, want, k),
+                Proof::Yubikey => match of_rows(model, d, &f, &["unlock"], k) {
                     Verdict::Holds(h) if h.contains("yubikey-hmac") => Verdict::Holds(h),
                     Verdict::Holds(h) => Verdict::Fails(format!("the YubiKey is not one of the ways in: {h}")),
                     v => v,
                 },
-                Proof::Tang => match of_rows(model, d, &f, &["unlock", "primitives"]) {
+                Proof::Tang => match of_rows(model, d, &f, &["unlock", "primitives"], k) {
                     // The unlock row's ways in, each one whole: "tang" is the Clevis Tang
                     // binding (small_computer::unlock_paths), not a word inside another way.
-                    Verdict::Holds(h) if tang_is_a_way_in(&rows(model, d, &f)) => Verdict::Holds(h),
+                    Verdict::Holds(h) if tang_is_a_way_in(&rows(model, d, &f, k)) => Verdict::Holds(h),
                     Verdict::Holds(h) => Verdict::Fails(format!("Tang is not one of the ways in: {h}")),
                     v => v,
                 },
-                Proof::All => of_rows(model, d, &f, &[]),
+                Proof::All => of_rows(model, d, &f, &[], k),
                 Proof::Image | Proof::Card => unreachable!(),
             }
         }
@@ -532,8 +572,8 @@ fn command(repo: &Path, o: &Options, g: &Golden, step: &Step) -> Option<String> 
     let host = o.host.unwrap_or("<--host>");
     let local = repo.join(BUILDER).join(script).display().to_string();
     Some(match (step.place, step.name) {
-        (Place::Workstation, "prerequisites") => format!("IMAGE_FILE={} IMAGE_URL={} {local}", g.file, g.url),
-        (Place::Workstation, _) => format!("{local} {dev} {img}"),
+        (Place::Workstation, "prerequisites") => format!("IMAGE_FILE={} IMAGE_URL={} AUTHORIZED_KEYS_FILE=<the key list> {local}", g.file, g.url),
+        (Place::Workstation, _) => format!("AUTHORIZED_KEYS_FILE=<the key list> {local} {dev} {img}"),
         (Place::Machine, _) => format!("ssh -t {host} sudo bash /boot/firmware/{script}"),
         _ => return None,
     })
@@ -544,7 +584,7 @@ fn plan(repo: &Path, o: &Options, g: &Golden, all: &[Step]) -> Vec<Check> {
         .map(|s| {
             let does = match (s.place, command(repo, o, g, s)) {
                 (Place::Person, _) => format!("directions: {}", if s.directions.is_empty() { "the builder's" } else { s.directions }),
-                (Place::Reads, _) if s.proof == Proof::Card => "reads the card back with 01b-verify-image.sh <--device> <image>, and writes nothing".into(),
+                (Place::Reads, _) if s.proof == Proof::Card => "reads the card back with AUTHORIZED_KEYS_FILE=<the key list> 01b-verify-image.sh <--device> <image>, and writes nothing".into(),
                 (Place::Reads, _) => "reads the machine, and changes nothing".into(),
                 (_, Some(c)) => format!("runs: {c}{}", if s.directions.is_empty() { String::new() } else { format!(" ({})", s.directions) }),
                 (_, None) => String::new(),
@@ -587,6 +627,9 @@ fn the_command(o: &Options, step: &str, check: bool) -> String {
     if let Some(u) = o.ubuntu {
         c.push_str(&format!(" --ubuntu {}", quoted(u)));
     }
+    for f in o.authorized_keys {
+        c.push_str(&format!(" --authorized-key {}", quoted(&f.display().to_string())));
+    }
     c
 }
 
@@ -623,6 +666,23 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     if o.dry_run && o.step.is_none() {
         return Ok(Report::new("image", plan(repo, o, &g, &all), crate::EXIT_REFUSED));
     }
+    // The key list: read whenever one is given (a bad one is refused at once),
+    // and needed by the steps that write or check the keys. A read of every
+    // proof and a plan need none: they say what was not read without it.
+    let keys = match authorized_keys::sources(o.authorized_keys) {
+        Some(files) => {
+            let list = authorized_keys::load(&files)?;
+            let file = authorized_keys::ListFile::write(&list).map_err(|e| refused(step, format!("the key list could not be written to a private file: {e}")))?;
+            Some(Keys { list, file })
+        }
+        None => None,
+    };
+    if let Some(name) = o.step.filter(|n| KEY_STEPS.contains(n) && !o.dry_run) {
+        if keys.is_none() {
+            return Err(authorized_keys::missing(name));
+        }
+    }
+    let k = keys.as_ref();
     let Some(name) = o.step else {
         // Every proof that can be read, and the next step.
         let mut checks = Vec::new();
@@ -632,7 +692,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                 checks.push(Check { name: format!("step {} {}", s.number, s.name), ok: true, detail: "not checked: needs --host <user@address>".into(), fix: None });
                 continue;
             }
-            let v = prove(repo, o, &g, &model, &d, s, &mut read);
+            let v = prove(repo, o, &g, &model, &d, s, &mut read, k);
             if next.is_none() && !matches!(v, Verdict::Holds(_)) {
                 next = Some(s.name);
             }
@@ -696,7 +756,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         let held = if step.name == "flash" {
             None
         } else {
-            match prove(repo, o, &g, &model, &d, step, &mut read) {
+            match prove(repo, o, &g, &model, &d, step, &mut read, k) {
                 Verdict::Holds(h) => Some(h),
                 _ => None,
             }
@@ -715,7 +775,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         // The step before it, proven: for a person's step too, so its directions
         // are printed only when the machine is ready for them.
         if let Some(b) = before(&all, i) {
-            match prove(repo, o, &g, &model, &d, b, &mut read) {
+            match prove(repo, o, &g, &model, &d, b, &mut read, k) {
                 Verdict::Holds(_) => {}
                 Verdict::Fails(why) | Verdict::Unread(why) => {
                     return Err(refused(name, format!("the step before it, {} ({}), is not proven: {why}. Run: {}", b.name, b.number, the_command(o, b.name, true))));
@@ -759,6 +819,10 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                     _ => {
                         let mut c = Cmd::new("bash");
                         c.arg(repo.join(BUILDER).join(step.script.unwrap_or_default()));
+                        // The key list, for 00 (which then leaves user-data as it is) and 01 (which writes it on the card).
+                        if let Some(k) = k {
+                            c.env("AUTHORIZED_KEYS_FILE", &k.file.path);
+                        }
                         if step.name == "prerequisites" {
                             c.env("IMAGE_FILE", &g.file).env("IMAGE_URL", &g.url);
                         } else {
@@ -794,7 +858,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let v = if ran && step.name == "flash" {
         Verdict::Holds(format!("{} holds {} and this checkout's boot files (01-flash.sh read it back after writing it)", o.device.unwrap_or_default(), g.file))
     } else {
-        prove(repo, o, &g, &model, &d, step, &mut read)
+        prove(repo, o, &g, &model, &d, step, &mut read, k)
     };
     match v {
         // A system that ejects the card after writing it (macOS does) has nothing to read back.
@@ -846,7 +910,7 @@ mod tests {
     }
 
     fn opts(step: Option<&'static str>) -> Options<'static> {
-        Options { model: "rpi5", step, check: false, host: None, device: None, image: None, unlock: Unlock::Yubikey, headless: false, dry_run: false, ubuntu: None }
+        Options { model: "rpi5", step, check: false, host: None, device: None, image: None, unlock: Unlock::Yubikey, headless: false, dry_run: false, ubuntu: None, authorized_keys: &[] }
     }
 
     #[test]

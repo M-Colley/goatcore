@@ -39,12 +39,15 @@ def mcopy(card, src, dst):
                    env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
 
 
-@pytest.fixture
-def world(tmp_path):
+def make_world(tmp_path, card_keys=None):
+    """The builder, an image and a card flashed from it. With card_keys the
+    checkout keeps its placeholder and the card's user-data carries those keys,
+    as 01-flash.sh writes it from a key list; without, the checkout carries KEY."""
     builder = tmp_path / "rpi-base-image"
     shutil.copytree(BUILDER, builder)
     ud = builder / "cloud-init-configs/user-data"
-    ud.write_text(ud.read_text().replace("REPLACE_WITH_YOUR_PUBLIC_KEY", KEY))
+    if card_keys is None:
+        ud.write_text(ud.read_text().replace("REPLACE_WITH_YOUR_PUBLIC_KEY", KEY))
     raw = tmp_path / "ubuntu.img"
     with open(raw, "wb") as fh:
         fh.truncate(64 << 20)
@@ -69,13 +72,41 @@ def world(tmp_path):
     for src, dst in copy_list((builder / "01-flash.sh").read_text()):
         if (builder / src).exists():
             mcopy(card, builder / src, dst)
+    if card_keys is not None:
+        rendered = tmp_path / "card-user-data"
+        rendered.write_text(render(ud.read_text(), card_keys))
+        mcopy(card, rendered, "user-data")
     for f in sorted((builder / "helper-scripts").iterdir()):
         mcopy(card, f, "helper-scripts/" + f.name)
     return builder, card, image
 
 
-def verify(builder, card, image):
-    r = subprocess.run(["bash", str(builder / "01b-verify-image.sh"), str(card), str(image)], capture_output=True, text=True, timeout=120)
+@pytest.fixture
+def world(tmp_path):
+    return make_world(tmp_path)
+
+
+def render(template, keys):
+    """The checkout's user-data with its placeholder line replaced by one item a key."""
+    line = "      - REPLACE_WITH_YOUR_PUBLIC_KEY\n"
+    assert template.count(line) == 1
+    return template.replace(line, "".join('      - "%s"\n' % k for k in keys))
+
+
+def keygen(directory, name, comment):
+    """A throwaway public key line, made here by ssh-keygen (never a real key)."""
+    path = Path(directory) / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(path)],
+                   check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    return (path.parent / (name + ".pub")).read_text().strip()
+
+
+def verify(builder, card, image, keys_file=None):
+    env = dict(os.environ)
+    env.pop("AUTHORIZED_KEYS_FILE", None)
+    if keys_file is not None:
+        env["AUTHORIZED_KEYS_FILE"] = str(keys_file)
+    r = subprocess.run(["bash", str(builder / "01b-verify-image.sh"), str(card), str(image)], capture_output=True, text=True, timeout=120, env=env)
     return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
 
 
@@ -188,6 +219,54 @@ def test_a_user_data_with_no_key_fails(world):
     mcopy(card, ud, "user-data")
     rc, out = verify(builder, card, image)
     assert rc == 1 and "user-data names no SSH public key" in out, out
+
+
+needs_keygen = pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen")
+
+
+@needs_keygen
+def test_with_a_key_list_the_cards_keys_are_exactly_the_list(tmp_path):
+    k1, k2 = keygen(tmp_path, "k1", "zagros-operator-one"), keygen(tmp_path, "k2", "zagros-operator-two")
+    builder, card, image = make_world(tmp_path, [k1, k2])
+    keys = tmp_path / "authorized_keys"
+    keys.write_text("# zagros\n%s\n%s\n" % (k1, k2))
+    rc, out = verify(builder, card, image, keys)
+    assert rc == 0, out
+    assert "[ok] boot partition: user-data authorizes exactly the 2 listed SSH public keys" in out
+    assert k1.split()[1] not in out, "no whole key is printed"
+
+
+@needs_keygen
+def test_with_a_key_list_a_listed_key_missing_from_the_card_fails_naming_it(tmp_path):
+    k1, k2 = keygen(tmp_path, "k1", "zagros-operator-one"), keygen(tmp_path, "k2", "zagros-operator-two")
+    builder, card, image = make_world(tmp_path, [k1])
+    keys = tmp_path / "authorized_keys"
+    keys.write_text("%s\n%s\n" % (k1, k2))
+    rc, out = verify(builder, card, image, keys)
+    assert rc == 1, out
+    assert "[FAIL] boot partition: user-data does not authorize the listed key ssh-ed25519 zagros-operator-two (flash again" in out, out
+    assert k2.split()[1] not in out
+
+
+@needs_keygen
+def test_with_a_key_list_an_extra_key_on_the_card_fails(tmp_path):
+    k1, k2 = keygen(tmp_path, "k1", "zagros-operator-one"), keygen(tmp_path, "k2", "zagros-intruder")
+    builder, card, image = make_world(tmp_path, [k1, k2])
+    keys = tmp_path / "authorized_keys"
+    keys.write_text("%s\n" % k1)
+    rc, out = verify(builder, card, image, keys)
+    assert rc == 1, out
+    assert "[FAIL] boot partition: user-data authorizes a key that is not on the list: ssh-ed25519 zagros-intruder (flash again" in out, out
+
+
+@needs_keygen
+def test_with_a_key_list_that_is_not_one_key_a_line_it_cannot_run(tmp_path):
+    k1 = keygen(tmp_path, "k1", "zagros-operator-one")
+    builder, card, image = make_world(tmp_path, [k1])
+    keys = tmp_path / "authorized_keys"
+    keys.write_text('%s\nfrom="*" %s\n' % (k1, k1))
+    rc, out = verify(builder, card, image, keys)
+    assert rc == 2 and "%s:2" % keys in out, out
 
 
 def test_a_partition_is_not_a_card(world, tmp_path):

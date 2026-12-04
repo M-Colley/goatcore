@@ -522,6 +522,43 @@ pub(crate) fn judge(model: &str, d: &Delivers, f: &Value) -> Vec<Row> {
     out
 }
 
+/// The keys row: every key of the list the image was written with is one the
+/// login user's `~/.ssh/authorized_keys` lets in (`authorized_keys`, which the
+/// collector reports by type, key and comment). A listed key that is not there
+/// fails, named by its type and comment or fingerprint, never whole; a key
+/// beside the list is reported, not failed. Not part of `judge`: only `goatbuilder
+/// image` has a list to hold the machine to.
+pub(crate) fn keys(f: &Value, listed: &[crate::authorized_keys::Key]) -> Row {
+    let mut k = Found::default();
+    let mut good = String::new();
+    if let Some(a) = k.known("the login user's authorized_keys", &f["authorized_keys"]) {
+        let user = s(&a["user"]);
+        match a["keys"].as_array() {
+            None => k.unknown.push(format!("the collector listed no keys for {user}")),
+            Some(on) => {
+                let has = |kind: &str, body: &str| on.iter().any(|x| s(&x["type"]) == kind && s(&x["key"]) == body);
+                for key in listed {
+                    if !has(&key.kind, &key.body) {
+                        k.bad.push(format!("{user} does not authorize the listed key {}", key.label()));
+                    }
+                }
+                let beside = on.iter().filter(|x| !listed.iter().any(|key| s(&x["type"]) == key.kind && s(&x["key"]) == key.body)).count();
+                let n = listed.len();
+                good = format!(
+                    "{user} authorizes the {n} listed SSH public key{}{}",
+                    if n == 1 { "" } else { "s" },
+                    match beside {
+                        0 => String::new(),
+                        1 => ", and 1 key beside the list".into(),
+                        b => format!(", and {b} keys beside the list"),
+                    }
+                );
+            }
+        }
+    }
+    k.row("keys", good)
+}
+
 /// Read one machine over Ansible, as root.
 fn read(repo: &Path, inv: &[String], node: &str) -> Result<Value, String> {
     let mut args = inv.to_vec();
@@ -927,5 +964,51 @@ mod tests {
         assert_eq!(facts(ok).unwrap()["arch"], "aarch64");
         assert!(facts("pi-1 | UNREACHABLE! => {\n \"msg\": \"no route\"\n}").unwrap_err().contains("UNREACHABLE"));
         assert!(facts("").is_err());
+    }
+
+    /// A throwaway public key line, made by ssh-keygen here (never a real key).
+    fn keygen(dir: &Path, name: &str, comment: &str) -> String {
+        let o = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"]).arg(dir.join(name)).stdin(std::process::Stdio::null()).output().expect("ssh-keygen");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::read_to_string(dir.join(format!("{name}.pub"))).unwrap().trim().to_string()
+    }
+
+    #[test]
+    fn the_keys_row_fails_naming_a_listed_key_the_login_user_does_not_authorize() {
+        let t = tempfile::tempdir().unwrap();
+        let (k1, k2) = (keygen(t.path(), "k1", "zagros-operator-one"), keygen(t.path(), "k2", ""));
+        let f = t.path().join("list");
+        std::fs::write(&f, format!("{k1}\n{k2}\n")).unwrap();
+        let listed = crate::authorized_keys::load(&[f]).unwrap();
+        let on_pi = |keys: &[&str]| {
+            json!({"user": "goatnet", "file": "/home/goatnet/.ssh/authorized_keys", "keys": keys.iter().map(|k| {
+                let w: Vec<&str> = k.split(' ').collect();
+                json!({"type": w[0], "key": w[1], "comment": w.get(2).copied().unwrap_or("")})
+            }).collect::<Vec<_>>()})
+        };
+        let mut f = good();
+        f["authorized_keys"] = on_pi(&[&k1, &k2]);
+        let r = keys(&f, &listed);
+        assert!(r.ok && r.name == "keys" && r.detail.contains("goatnet authorizes the 2 listed SSH public keys"), "{r:?}");
+        // One listed key absent: named by its comment, or by its fingerprint when it has none.
+        f["authorized_keys"] = on_pi(&[&k2]);
+        let r = keys(&f, &listed);
+        assert!(!r.ok && r.detail.contains("goatnet does not authorize the listed key ssh-ed25519 zagros-operator-one"), "{r:?}");
+        f["authorized_keys"] = on_pi(&[&k1]);
+        let r = keys(&f, &listed);
+        assert!(!r.ok && r.detail.contains("ssh-ed25519 SHA256:"), "{r:?}");
+        assert!(!r.detail.contains(k2.split(' ').nth(1).unwrap()), "no whole key is printed: {r:?}");
+        // A key beside the list is reported, not failed: the Pi's owner may add one.
+        f["authorized_keys"] = on_pi(&[&k1, &k2, &keygen(t.path(), "k3", "zagros-spare")]);
+        let r = keys(&f, &listed);
+        assert!(r.ok && r.detail.contains("1 key beside the list"), "{r:?}");
+        // Not read is unknown, never a pass; an older collector reported nothing.
+        f["authorized_keys"] = json!({"error": "/home/goatnet/.ssh/authorized_keys: Permission denied"});
+        assert!(!keys(&f, &listed).ok);
+        f.as_object_mut().unwrap().remove("authorized_keys");
+        let r = keys(&f, &listed);
+        assert!(!r.ok && r.detail.starts_with("unknown:"), "{r:?}");
+        // The rows doctor reads are unchanged: judge adds no keys row.
+        assert!(!judge("rpi5", &rpi5(), &good()).iter().any(|r| r.name == "keys"));
     }
 }

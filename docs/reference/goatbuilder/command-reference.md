@@ -113,6 +113,7 @@ The model's own builder runs each step, or its directions are printed where a pe
 | `--headless` | Encrypt over SSH into the initramfs (03b), not at the console |  |
 | `--dry-run` | Print the steps, what each runs and what proves it; run and read nothing |  |
 | `--ubuntu <UBUNTU>` | The Ubuntu release to build (24.04); needed when the model's builder builds more than one |  |
+| `--authorized-key <AUTHORIZED_KEY>` | A file of OpenSSH public keys, one a line, that the image lets in as its user; repeatable, merged. Without it: the file GOATBUILDER_AUTHORIZED_KEYS names. prerequisites, flash, verify-image and boot need one (GB-515) |  |
 
 ## `goatbuilder status`
 

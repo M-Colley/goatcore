@@ -32,6 +32,9 @@ export ADMIT_AUDIT_PASSWORD=""  # SECRET
 # .github/workflows/docs-translation-gate.yml, ops/scripts/translate-ftl.py …
 export ANTHROPIC_API_KEY=""  # SECRET
 
+# ops/rpi-base-image/00-prerequisites.sh, ops/rpi-base-image/01-flash.sh …
+export AUTHORIZED_KEYS_FILE=""  # SECRET
+
 # ops/relay/health/serve.sh
 export AWS_ACCESS_KEY_ID=""  # SECRET
 
@@ -3112,6 +3115,9 @@ export SKIP_ACK=""
 export SKIP_REASON=""
 
 # ops/scripts/small-computer-endstate.py
+export SMALL_COMPUTER_HOME=""
+
+# ops/scripts/small-computer-endstate.py
 export SMALL_COMPUTER_PATH=""
 
 # ops/scripts/small-computer-endstate.py
@@ -3209,6 +3215,9 @@ export STUB_START_SLEEP=""
 
 # ops/relay/update-stun-config.sh
 export STUN_IPS=""
+
+# ops/scripts/small-computer-endstate.py
+export SUDO_USER=""
 
 # ops/netbird/netbird-boot-selfheal.sh
 export SUSTAINED_CHECKS=""

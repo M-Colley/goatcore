@@ -9,6 +9,10 @@ set -euo pipefail
 # image build. Checks for the required tools, downloads the Ubuntu image
 # and puts your SSH key into user-data.
 #
+# With AUTHORIZED_KEYS_FILE set (goatbuilder image sets it to its key list),
+# user-data is left as it is: 01-flash.sh writes the list's keys on the card,
+# and this machine's own key is not used.
+#
 # macOS: installs missing tools with Homebrew.
 # Linux: finds the tools that are missing, names the apt / dnf / pacman
 #        command that installs them, and runs it only if you answer y.
@@ -226,7 +230,9 @@ fi
 
 # --- Check SSH key ---
 step "Step 5: SSH key"
-if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
+if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+    ok "Key list: $AUTHORIZED_KEYS_FILE (01-flash.sh writes its keys on the card; user-data here keeps its placeholder)"
+elif [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
     ok "SSH key found: ~/.ssh/id_ed25519.pub"
     echo ""
     info "Your public key:"
@@ -252,7 +258,9 @@ step "Step 6: Configure cloud-init"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 USER_DATA="$SCRIPT_DIR/cloud-init-configs/user-data"
 
-if [ -f "$USER_DATA" ] && grep -q "REPLACE_WITH_YOUR_PUBLIC_KEY" "$USER_DATA"; then
+if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+    ok "user-data: the key list goes on the card, so this checkout's is left as it is"
+elif [ -f "$USER_DATA" ] && grep -q "REPLACE_WITH_YOUR_PUBLIC_KEY" "$USER_DATA"; then
     warn "user-data still has placeholder SSH key."
     echo ""
     read -rp "Auto-configure user-data with your SSH key? (y/n): " AUTOCONFIG
