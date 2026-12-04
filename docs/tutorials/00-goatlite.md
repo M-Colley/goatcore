@@ -143,7 +143,7 @@ ssh-copy-id ubuntu@192.0.2.50
 ssh ubuntu@192.0.2.50 true
 ```
 
-The last line must return without asking for a password. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
+The last line must return without asking for a password. A box that accepts only key logins, as most cloud images do, refuses the copy with Permission denied (publickey). On such a box, add the one line of your public key, the .pub file beside your key, to the authorized keys file (.ssh/authorized_keys) of the box's user through the provider's console or a session you already have, then run the last line. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
 
 ### Get the checkout and the two programs
 
@@ -258,7 +258,15 @@ The doctor reads your `goatlite.yaml`. With `--all` it prints every row; without
 
 ## 5. Stand it up
 
-**On your laptop:**
+**Make your laptop resolve the zone first.** Phase 11 reaches the goatnet's management service from your laptop by its name, so the laptop must resolve the goatnet's names before the standup. Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
+
+```text
+echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
+```
+
+The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+
+Then stand it up. **On your laptop:**
 
 ```text
 goatbuilder standup pasture
@@ -290,13 +298,7 @@ Phase 11 makes the one service token every later identity is minted from. On a g
 
 If phase 11 stops with a code from GB-435 to GB-439 instead (goatbuilder explain with that code says why), make the token by hand with the steps below, then resume with --from 12. A run whose secrets posture keeps no copy of the token prints these steps itself, with your names filled in.
 
-1. **Make your laptop resolve the zone.** Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
-
-   ```text
-   echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
-   ```
-
-   The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+1. **Make your laptop resolve the zone.** You did this at the start of section 5; the hosts-file line there covers the dashboard too.
 2. **Read your one-time password. On the box over SSH:**
 
    ```text
@@ -362,6 +364,8 @@ Create a profile for this goatnet and switch to it. The profile carries the goat
 netbird profile add pasture
 netbird profile select pasture
 ```
+
+A NetBird you have just installed is connected on its default profile, and the switch is refused while it is connected; if it is, disconnect it first with `sudo netbird down` and run the switch again.
 
 Enrol, naming the profile again so this command cannot touch any other:
 

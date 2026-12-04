@@ -21,9 +21,25 @@ so on a goatlite checkout they stop with GB-244. Grow it into a full configurati
 same box and with nothing stood up again ([goatlite-growth.md](../design/goatlite-growth.md) §6):
 
 1. Add `repo:` and `components:` to `goatlite.yaml`. A four-fact file has neither, and `grow`
-   refuses without them (GB-306). Take `components:` from
-   `ops/goatbuilder/fixtures/goatnet-from-scratch/00-goatlite/goatbuilder.yaml`, and write `repo:`
-   with your own repository's `source` and `image_namespace`.
+   refuses without them (GB-306). A goatlite runs goat's own released images, so `repo:` names
+   goat's release source, and each component is declared in the checkout's pins file. Add this
+   below the `lite:` block:
+
+   ```yaml
+   repo:
+     source: usareur-af/goatcore
+     image_namespace: ghcr.io/usareur-af
+   components:
+     netbird-mgmt: {declared_in: ops/pins/fleet-pins.yaml}
+     ory: {declared_in: ops/pins/fleet-pins.yaml}
+     zenoh-router: {declared_in: ops/pins/fleet-pins.yaml}
+     spire: {declared_in: ops/pins/fleet-pins.yaml}
+     portal: {declared_in: ops/pins/fleet-pins.yaml}
+     grant-keyd: {declared_in: ops/pins/fleet-pins.yaml}
+   ```
+
+   A goatnet that builds and publishes its own images names its own repository and registry
+   namespace instead.
 2. `goatbuilder grow --dry-run`, read it, then `goatbuilder grow`. It writes
    `ops/goatbuilder/goatbuilder.yaml` and removes `goatlite.yaml`; from then on every `standup`
    names `--site`.
