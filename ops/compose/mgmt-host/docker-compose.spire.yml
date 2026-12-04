@@ -13,7 +13,10 @@
 #
 # Invoke from /opt/mgmt-host with the base compose so the `mgmt` network +
 # postgres-a are in scope:
-#   docker compose -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
+#   docker compose --env-file .env --env-file .env.spire -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
+# (.env.spire carries SPIRE_DB_PASSWORD and the image pins; without it the
+# call stops on SPIRE_DB_PASSWORD. Run it once spire-server is healthy:
+# docs/design/spire-agent-server-link.md.)
 #
 # The role renders docker-compose.spire-bundle.yml beside it and passes it on
 # every call; left out, spire-server is recreated without its bundle port.
@@ -37,8 +40,9 @@ services:
     restart: unless-stopped
     command: ["-config", "/run/spire/config/server.conf", "-expandEnv"]
     # Node attestation port. DEFAULTS TO LOOPBACK so this file cannot widen
-    # exposure on any host that does not opt in: the co-located agent reaches
-    # the server over the compose network and needs no published port at all.
+    # exposure on any host that does not opt in: the co-located agent runs in
+    # the server's network namespace, reaches it at 127.0.0.1:8081 and needs
+    # no published port at all.
     # A goatnet with an AGENT-ONLY node (ADR 0412 Phase B) sets
     # SPIRE_SERVER_BIND to the address that node attests over — on a three-Orin
     # site the internal inter-node substrate (192.168.243.0/24), NEVER the mesh
@@ -78,9 +82,27 @@ services:
     container_name: spire-agent
     restart: unless-stopped
     command: ["-config", "/run/spire/config/agent.conf", "-expandEnv"]
+    # The agent runs in the server's network namespace and dials it at
+    # 127.0.0.1:8081 (agent.conf). Dialled by name, its gRPC resolver asks for
+    # the SRV record _grpclb._tcp.spire-server, which Docker's DNS forwards to
+    # the host's upstream resolver; an address asks no DNS question.
+    network_mode: "service:spire-server"
     depends_on:
       spire-server:
         condition: service_healthy
+        # `docker compose restart spire-server` restarts the agent with it,
+        # into the server's new network namespace. An `up` that recreates the
+        # server without naming the agent, and a restart by Docker, leave the
+        # agent in the old one; the spire role names both
+        # (docs/design/spire-agent-server-link.md).
+        restart: true
+    healthcheck:
+      # Tests the Workload API socket only; it does not see the server.
+      test: ["CMD", "/opt/spire/bin/spire-agent", "healthcheck", "-socketPath", "/run/spire/sockets/agent.sock"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     environment:
       # SPIRE_JOIN_TOKEN — one-time node-attestation token, rendered into
       # .env.spire by the `spire` role after `spire-server token generate`.
@@ -96,8 +118,6 @@ services:
       # Expose the Workload API socket on a host dir for sidecars in other
       # compose projects (fabric-health spiffe-helper) to mount.
       - "/run/spire/sockets:/run/spire/sockets"
-    networks:
-      - mgmt
 
 networks:
   mgmt:

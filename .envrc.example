@@ -2742,6 +2742,9 @@ export PROCESS_EXPORTER_MEMORY=""
 # ops/compose/goat-obs/docker-compose.yml
 export PROCESS_EXPORTER_MEMORY_RESERVATION=""
 
+# ops/compose/goat-obs/textfile-cron/goat-obs-textfile.sh
+export PROC_ROOT=""
+
 # ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
 export PROMETHEUS_MEMORY=""
 

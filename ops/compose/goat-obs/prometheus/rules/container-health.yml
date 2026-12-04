@@ -130,6 +130,36 @@ groups:
               docker inspect {{ $labels.name }} | jq '.[0].State.Health'
               docker logs --tail 80 {{ $labels.name }}
 
+      # A container started in another container's network namespace
+      # (network_mode service:/container:) that is no longer in it. A peer
+      # restarted by Docker, or recreated by Compose without its follower, has
+      # a new namespace; the follower stays in the old one with loopback only.
+      # The case it was written for:
+      # spire-agent, which dials spire-server at 127.0.0.1 and cannot reach it
+      # until it is restarted (docs/design/spire-agent-server-link.md).
+      - alert: ContainerNetnsDetached
+        expr: goat_container_netns_detached == 1
+        for: 10m
+        labels:
+          severity: warning
+          component: container-health
+        annotations:
+          summary: "container {{ $labels.name }} is no longer in {{ $labels.peer }}'s network namespace (10m+)"
+          description: |
+            {{ $labels.name }} was started in {{ $labels.peer }}'s network
+            namespace and is no longer in it: {{ $labels.peer }} was restarted
+            outside Compose, or recreated without {{ $labels.name }}, and
+            {{ $labels.name }} stayed in the old namespace with loopback only.
+            It reaches nothing, and its own healthcheck may still pass.
+            `docker restart` of it fails when the peer was recreated.
+            Bring both up together with the peer's compose project, and only
+            once the peer is healthy: an `up` while it is not healthy leaves
+            {{ $labels.name }} created and not running. For spire-agent, once
+            docker inspect -f '{{ "{{" }}.State.Health.Status{{ "}}" }}' spire-server
+            reports healthy: re-run the spire role, or on the host, in
+            spire_compose_dir (/opt/mgmt-host by default):
+              docker compose --env-file .env --env-file .env.spire -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
+
       # The publisher itself died — without this, the last-written
       # health state persists in the textfile forever and masks any
       # later wedge. Canary metric has existed since F-242; this is

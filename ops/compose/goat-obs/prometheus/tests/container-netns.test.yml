@@ -1,0 +1,54 @@
+# promtool unit test for ContainerNetnsDetached in container-health.yml.
+# Run:  promtool test rules ops/compose/goat-obs/prometheus/tests/container-netns.test.yml
+#
+# Scenario: spire-server is restarted by Docker's restart policy at t=0 and
+# spire-agent stays in the old network namespace (gauge 1) until someone
+# restarts it: the alert fires after 10m. A second follower is detached for
+# one publisher cycle only (5m, a restart Compose then repairs): quiet.
+# A follower in its peer's namespace (gauge 0): quiet.
+rule_files:
+  - ../rules/container-health.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'goat_container_netns_detached{cid="aaaaaaaaaaaa",name="spire-agent",peer="spire-server"}'
+        values: '1x20'
+      - series: 'goat_container_netns_detached{cid="bbbbbbbbbbbb",name="sidecar",peer="app"}'
+        values: '1x4 0x15'
+      - series: 'goat_container_netns_detached{cid="cccccccccccc",name="helper",peer="router"}'
+        values: '0x20'
+      - series: 'goat_obs_textfile_last_run_timestamp_seconds'
+        values: '0+60x20'
+
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ContainerNetnsDetached
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ContainerNetnsDetached
+        exp_alerts:
+          - exp_labels:
+              cid: aaaaaaaaaaaa
+              name: spire-agent
+              peer: spire-server
+              severity: warning
+              component: container-health
+            exp_annotations:
+              summary: "container spire-agent is no longer in spire-server's network namespace (10m+)"
+              description: |
+                spire-agent was started in spire-server's network
+                namespace and is no longer in it: spire-server was restarted
+                outside Compose, or recreated without spire-agent, and
+                spire-agent stayed in the old namespace with loopback only.
+                It reaches nothing, and its own healthcheck may still pass.
+                `docker restart` of it fails when the peer was recreated.
+                Bring both up together with the peer's compose project, and only
+                once the peer is healthy: an `up` while it is not healthy leaves
+                spire-agent created and not running. For spire-agent, once
+                docker inspect -f '{{.State.Health.Status}}' spire-server
+                reports healthy: re-run the spire role, or on the host, in
+                spire_compose_dir (/opt/mgmt-host by default):
+                  docker compose --env-file .env --env-file .env.spire -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
