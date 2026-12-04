@@ -14,6 +14,10 @@
 grafana_oidc_client_id: "grafana"
 grafana_oidc_client_name: "Grafana ({{ site_id }})"
 
+# Metadata written with the client and compared on each run; empty writes
+# none (grafana-oidc-client-at-hub.yml sets the site, surface and zone).
+grafana_oidc_client_metadata: {}
+
 # Issuer + redirect URI built from operator-IdP base. Issuer is rendered
 # by Hydra at oauth2.ops.<site> (the obs-traefik route for Hydra). The
 # Grafana redirect URI is dashboard.obs.<site> -- the new mesh hostname

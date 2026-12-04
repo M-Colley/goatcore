@@ -23,7 +23,8 @@
 #
 #   cd ops/ansible
 #   ansible-playbook -i <inventory> dashboard-oidc-client-at-hub.yml \
-#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts \
+#     -e expected_goatnet_hub=<the goatnet's hub, as join-node reads it>
 #
 # The client is written at the hub's admin writer, the one host of the hub's
 # group that runs Hydra and whose writes Spock replicates: the host whose
@@ -63,6 +64,35 @@
           site's group>, each a group with a host in this inventory. target is
           {{ target | default('unset') }}, joining_site_group is
           {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    # join-node reads the hub from the checkout's group_vars and passes it as
+    # expected_goatnet_hub. Ansible resolves goatnet_hub_site from every
+    # source it loads (group_vars and host_vars beside the playbook and beside
+    # each inventory, inventory variables): each host of the hub's group
+    # resolves it to that hub, and each host of the joining group that
+    # resolves it at all resolves it to that hub.
+    - name: Every host of both groups names the hub join-node expects
+      vars:
+        _expected: "{{ expected_goatnet_hub | default('') | string }}"
+        _hub_off: >-
+          {%- set off = [] -%}
+          {%- for h in (groups[target] + groups[joining_site_group]) | unique -%}
+          {%- set v = hostvars[h].goatnet_hub_site | default(none) -%}
+          {%- if v is none or (v | string) == '' -%}
+          {%- if h in groups[target] -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to nothing') -%}{%- endif -%}
+          {%- elif (v | string) != _expected -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to ' ~ v) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ off }}
+      ansible.builtin.assert:
+        that:
+          - _expected | length > 0
+          - _hub_off | length == 0
+        fail_msg: >-
+          {{ ('Pass -e expected_goatnet_hub=<the goatnet hub join-node read>.' if _expected | length == 0
+              else (_hub_off | join('; ') ~ '; join-node expects ' ~ _expected ~ '.')) }}
+          Every site group names the same hub; correct goatnet_hub_site where
+          these hosts take it from. Nothing was written.
         quiet: true
 
     - name: Find the hub's admin writer

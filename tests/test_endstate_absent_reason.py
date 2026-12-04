@@ -92,6 +92,29 @@ class AbsentReason(unittest.TestCase):
         self.assertEqual([sf["id"] for sf in s["surfaces"]], ["dashboard"])
         self.assertEqual(s["oidc_clients"], ["netbird-dashboard-zagros-b"])
 
+    def test_a_joiner_that_is_not_the_hub_expects_its_surfaces_clients_from_the_hub(self):
+        # join-node writes each OIDC-gated surface's client at the goatnet's
+        # hub under <surface>-<site_id> (site-oidc-client-at-hub.yml); the
+        # model expects that id there, never the founder path's.
+        on = ("site_id: zagros-b\nisitup_enabled: true\nconsistency_console_enabled: true\n"
+              "relay_health_enabled: true\ncompliance_proxy_enabled: true\n")
+        joiner = "goatnet_founder: false\njoin_founder_site: zagros\n" + on
+        want = {"isitup": ["isitup-zagros-b"], "consistency-console": ["consistency-console-zagros-b"],
+                "relay-health": ["relay-health-zagros-b"], "compliance-proxy": ["compliance-proxy-zagros-b"]}
+        for hub in ("goatnet_hub_site: zagros\n", ""):
+            with self.subTest(hub=hub):
+                m = model(joiner + hub)["services"]
+                self.assertEqual({k: m[k]["oidc_clients"] for k in want}, want)
+        # The hub, joined or founding, and a founder keep the ids standup writes.
+        founder_path = {"isitup": ["isitup"], "consistency-console": ["consistency-console"],
+                        "relay-health": ["oauth2-proxy-relay-health"], "compliance-proxy": []}
+        for vars_text in (joiner + "goatnet_hub_site: zagros_b\n",
+                          joiner + "intra_site_pair: true\ngoatnet_hub_site: zagros_b_a\n",
+                          on + "goatnet_hub_site: zagros\n", on):
+            with self.subTest(vars_text=vars_text):
+                m = model(vars_text)["services"]
+                self.assertEqual({k: m[k]["oidc_clients"] for k in founder_path}, founder_path)
+
     def test_a_joiner_without_the_read_only_flag_keeps_the_dashboard_gap(self):
         for flag in ("", "netbird_dashboard_read_only: false\n"):
             with self.subTest(flag=flag):

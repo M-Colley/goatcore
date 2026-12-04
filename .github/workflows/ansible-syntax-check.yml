@@ -294,6 +294,11 @@ jobs:
       - name: A joining site's Grafana client is written only at the hub (localhost only)
         run: python3 ops/ansible/tests/grafana-client-at-hub/test_grafana_client_at_hub.py
 
+      - name: A joining site's OIDC-gated surfaces take their clients from the hub (localhost only)
+        run: |
+          python3 ops/ansible/tests/site-oidc-client-at-hub/test_site_oidc_client_at_hub.py
+          python3 ops/ansible/tests/site-oidc-client-at-hub/test_surface_client_at_hub_switch.py
+
   # Its own job: per-role-syntax-check is near its limit.
   netbird-dashboard-read-only:
     runs-on: ubuntu-24.04

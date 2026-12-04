@@ -641,6 +641,10 @@
 # ---------------------------------------------------------------------------
 # 3. Hydra OIDC client (idempotent upsert by client_id; mirror id-console).
 #    Thor mode only — standalone (PHASE 1) has no Ory/Hydra and no gate.
+#    Not at a joining site whose client is written at the goatnet's hub
+#    (site-oidc-client-at-hub.yml; write inventory K15): `goatbuilder
+#    join-node` runs the play with relay_health_oidc_client_at_hub=true and
+#    relay_health_oauth2_proxy_oidc_client_id=relay-health-<site_id>.
 # ---------------------------------------------------------------------------
 - name: relay-health | Hydra admin reachable
   ansible.builtin.uri:
@@ -648,7 +652,9 @@
     status_code: 200
   retries: 5
   delay: 2
-  when: not (relay_health_standalone | bool)
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
 
 - name: relay-health | check OIDC client at Hydra
   ansible.builtin.uri:
@@ -656,10 +662,15 @@
     status_code: [200, 404]
     return_content: true
   register: relay_health_client_get
-  when: not (relay_health_standalone | bool)
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
 
 - name: relay-health | desired OIDC client config
-  when: not (relay_health_standalone | bool)
+  no_log: true
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
   ansible.builtin.set_fact:
     relay_health_client_config:
       client_id: "{{ relay_health_oauth2_proxy_oidc_client_id }}"
@@ -683,6 +694,7 @@
     status_code: 201
   when:
     - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
     - relay_health_client_get.status == 404
   no_log: true
 
@@ -695,6 +707,7 @@
     status_code: 200
   when:
     - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
     - relay_health_client_get.status == 200
   no_log: true
 

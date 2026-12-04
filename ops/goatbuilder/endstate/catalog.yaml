@@ -51,6 +51,10 @@
 #       surfaces: [<isitup_services id>] # the served names it owns: each must resolve
 #                                        # in the mesh zone and present a valid cert
 #       oidc_clients: [<hydra client id>]# registered in Hydra, redirect on its surface
+#       joiner_oidc_clients: [<id>]      # at a joining site that is not the hub, in place
+#                                        # of oidc_clients: the client join-node writes at
+#                                        # the hub for the site (site-oidc-client-at-hub.yml),
+#                                        # `<service>-{site}`
 #       spiffe: [<path>]                 # a SPIRE registration entry for spiffe://<td><path>
 #       assay: [<token>]                 # acceptance rows whose `requires` names a
 #                                        # token here are this service's functional checks
@@ -230,6 +234,7 @@ services:
     ledger: isitup
     surfaces: [netview, netview-response, peerview-peers, peerview-demand]
     oidc_clients: [isitup]
+    joiner_oidc_clients: ["isitup-{site}"]
 
   # --- identity and onboarding ---------------------------------------------
   id-admin-console:
@@ -361,6 +366,7 @@ services:
     ledger: consistency-console
     surfaces: [consistency]
     oidc_clients: [consistency-console]
+    joiner_oidc_clients: ["consistency-console-{site}"]
   consistency-aggregator:
     class: mgmt
     present: {pin: consistency-aggregator, var: consistency_aggregator_enabled}
@@ -445,6 +451,7 @@ services:
     containers: [aws-sigv4-proxy-compliance, oauth2-proxy-compliance]
     ledger: compliance-proxy
     surfaces: [compliance]
+    joiner_oidc_clients: ["compliance-proxy-{site}"]
   herd:
     home: goatstuff
     class: mgmt
@@ -466,6 +473,7 @@ services:
     containers: ["relay-health*", oauth2-proxy-relay-health]
     ledger: relay-health
     oidc_clients: [oauth2-proxy-relay-health]
+    joiner_oidc_clients: ["relay-health-{site}"]
 
   # --- downloads, docs, training and demo surfaces --------------------------
   goat-get:

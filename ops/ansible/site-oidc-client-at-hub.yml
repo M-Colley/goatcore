@@ -1,0 +1,170 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# site-oidc-client-at-hub.yml: write the OAuth2 client of one of a joining
+# site's OIDC-gated surfaces at the goatnet's hub.
+#
+# A Hydra client is a class 5 write that only the hub makes
+# (docs/design/island-mode-write-inventory.md, K15): it is declared once, at
+# the hub. A joining site that runs
+# isitup, the consistency console, relay-health or the compliance proxy
+# therefore gets that surface's client here, under the site's own id,
+# `<surface>-<site_id>`, with an https redirect URI on the site's own names
+# and the secret the surface's own play reads at that site.
+#
+# `goatbuilder join-node` runs this play in phase 13, once per surface, before
+# the surface's play runs on the joining site's node with its client at the
+# hub (<surface>_oidc_client_at_hub=true, the id <surface>-<site_id>):
+#
+#   cd ops/ansible
+#   ansible-playbook -i <inventory> site-oidc-client-at-hub.yml \
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts \
+#     -e site_oidc_surface=<isitup|consistency-console|relay-health|compliance-proxy> \
+#     -e joining_site_id=<the joining group's site_id> \
+#     -e expected_goatnet_hub=<the goatnet's hub, as join-node reads it>
+#
+# The surfaces, and what each client is built from, are the table in
+# roles/site-oidc-client-at-hub/defaults/main.yml. A surface not in it is
+# refused.
+#
+# The client is written at the hub's admin writer, the one host of the hub's
+# group that runs Hydra and makes the hub's admin writes: the host whose
+# router_role is admin_write_role (A unless moved), or the group's only host
+# when none declares a router_role (ADR 1084 §D3,
+# tasks/assert-admin-write-host.yml). Never the group's first host by
+# position. Which site is the hub is read from this inventory and its
+# group_vars (goatnet_hub_site, and the target's own site_id), never from the
+# joining site.
+#
+# The play checks the hub, the joining site and the client's values, and
+# refuses before any call to Hydra when a check fails. With
+# -e site_oidc_client_check_only=true it runs those checks, checks that the
+# hub answers, and ends before any call to Hydra: join-node runs it so in
+# phase 3, before the node changes.
+#
+# A leaving site's clients: removing <surface>-<site_id> at the hub is
+# designed, not built (docs/design/goatbuilder.md, join-node, "OIDC-gated
+# surfaces").
+
+- name: Check the hub and the joining site before any write
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Both groups have a host in the inventory
+      ansible.builtin.assert:
+        that:
+          - target is defined and (groups[target] | default([]) | length) > 0
+          - joining_site_group is defined and (groups[joining_site_group] | default([]) | length) > 0
+        fail_msg: >-
+          Pass -e target=<the hub's group> and -e joining_site_group=<the joining
+          site's group>, each a group with a host in this inventory. target is
+          {{ target | default('unset') }}, joining_site_group is
+          {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    # join-node reads the hub from the checkout's group_vars and passes it as
+    # expected_goatnet_hub. Ansible resolves goatnet_hub_site from every
+    # source it loads (group_vars and host_vars beside the playbook and beside
+    # each inventory, inventory variables): each host of the hub's group
+    # resolves it to that hub, and each host of the joining group that
+    # resolves it at all resolves it to that hub.
+    - name: Every host of both groups names the hub join-node expects
+      vars:
+        _expected: "{{ expected_goatnet_hub | default('') | string }}"
+        _hub_off: >-
+          {%- set off = [] -%}
+          {%- for h in (groups[target] + groups[joining_site_group]) | unique -%}
+          {%- set v = hostvars[h].goatnet_hub_site | default(none) -%}
+          {%- if v is none or (v | string) == '' -%}
+          {%- if h in groups[target] -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to nothing') -%}{%- endif -%}
+          {%- elif (v | string) != _expected -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to ' ~ v) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ off }}
+      ansible.builtin.assert:
+        that:
+          - _expected | length > 0
+          - _hub_off | length == 0
+        fail_msg: >-
+          {{ ('Pass -e expected_goatnet_hub=<the goatnet hub join-node read>.' if _expected | length == 0
+              else (_hub_off | join('; ') ~ '; join-node expects ' ~ _expected ~ '.')) }}
+          Every site group names the same hub; correct goatnet_hub_site where
+          these hosts take it from. Nothing was written.
+        quiet: true
+
+    - name: Find the hub's admin writer
+      ansible.builtin.set_fact:
+        _hub_writers: >-
+          {%- set declared = groups[target] | select('in', hostvars) | map('extract', hostvars) | selectattr('router_role', 'defined') | list -%}
+          {%- if declared | length == 0 -%}
+          {{ groups[target] if (groups[target] | length) == 1 else [] }}
+          {%- else -%}
+          {%- set w = [] -%}
+          {%- for h in groups[target] -%}
+          {%- if (hostvars[h].router_role | default('') | string) == (hostvars[h].admin_write_role | default('A') | string) -%}{%- set _ = w.append(h) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ w }}
+          {%- endif -%}
+
+    - name: The hub's group has one admin writer
+      ansible.builtin.assert:
+        that:
+          - _hub_writers | length == 1
+        fail_msg: >-
+          {{ target }} has no single admin writer to write the client at: the host
+          whose router_role is its admin_write_role (A unless moved), or the
+          group's only host when none declares a router_role (ADR 1084 §D3).
+          {{ _hub_writers | length }} of {{ groups[target] | join(', ') }} qualify.
+          Declare router_role for each host of the hub's group in the inventory.
+        quiet: true
+
+    - name: Name the hub's admin writer for the write below
+      ansible.builtin.add_host:
+        name: "{{ _hub_writers[0] }}"
+        groups: site_oidc_client_hub_writer
+      changed_when: false
+
+- name: Write the joining site's surface OAuth2 client at the hub's Hydra
+  hosts: site_oidc_client_hub_writer
+  gather_facts: false
+  become: false
+
+  vars:
+    admin_write_surface: "a joining site's OAuth2 client for {{ site_oidc_surface | default('') }} (Hydra, class 5)"
+    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+
+  pre_tasks:
+    # A hard failure, never the guard's skip: a skipped host would end this
+    # play with no client written, and the surface would then start with a
+    # sign-in that fails.
+    - name: This host is the hub's admin writer
+      ansible.builtin.assert:
+        that:
+          - >-
+            (router_role is defined and (router_role | string) == (admin_write_role | default('A') | string))
+            or (router_role is not defined and (groups[target] | length) == 1)
+        fail_msg: >-
+          {{ inventory_hostname }} is not the admin writer of {{ target }}
+          (router_role {{ router_role | default('undeclared') }}, admin_write_role
+          {{ admin_write_role | default('A') }}): a Hydra client is written only there.
+        quiet: true
+
+    - name: "Guard — admin writes are single-homed (ADR 1084 §D3)"
+      ansible.builtin.include_tasks: tasks/assert-admin-write-host.yml
+
+    - name: This is the goatnet's hub
+      ansible.builtin.assert:
+        that:
+          - (goatnet_hub_site | default('') | length) > 0
+          - _this_node == goatnet_hub_site
+        fail_msg: >-
+          A Hydra client is written only at the goatnet's hub (ADR 1205; write
+          inventory K15). {{ target }} is Spock node {{ _this_node }}, and the
+          goatnet's hub (goatnet_hub_site) is
+          {{ goatnet_hub_site | default('undeclared') }}.
+        quiet: true
+
+  roles:
+    # Every check on the surface, the joining site, its redirect URI and its
+    # secret, then (unless check only) the write.
+    - role: site-oidc-client-at-hub

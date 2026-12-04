@@ -1334,16 +1334,18 @@ fn mesh_dns(ev: &mut Vec<Phase>, repo: &Path, gv: &Path, site: &str, founder: &s
 /// its zone; without that, the step is skipped and says what to declare.
 ///
 /// Grafana's OAuth2 client is a Hydra client, a write only the goatnet's hub
-/// makes, which replicates to every site (write inventory K15). So the client,
+/// makes (write inventory K15). So the client,
 /// under the site's own id `grafana-<site_id>`, is written first at the hub's
 /// Hydra (`grafana-oidc-client-at-hub.yml`, on the group whose Spock node name
 /// is `goatnet_hub_site`), and `obs.yml` then runs with Grafana on and writes
 /// no client of its own. Grafana's two credentials are required in phase 3
 /// (GB-472). When the site turns Grafana off (`grafana_enabled: false`) it is
-/// not built; when the goatnet names no hub, or no group of the inventory is
-/// the hub, Grafana is left off and the run names it as not built.
+/// not built; when no group names a hub, Grafana is left off and the run
+/// names it as not built. The hub is [`goatnet_hub`]'s: every site group
+/// names the same hub, and join-node refuses an inventory that disagrees
+/// (GB-513).
 fn single_host_obs(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
-    let Converge { repo, r, gv, site_group, upper, pre, inv, .. } = *cx;
+    let Converge { r, gv, site_group, upper, pre, inv, .. } = *cx;
     let (site, node) = (cx.o.site, cx.o.node);
     if gv_matches(gv, "has_obs_host", "true") {
         return Ok(());
@@ -1360,11 +1362,7 @@ fn single_host_obs(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
         ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: {site} has no obs host of its own, and turns Grafana off (grafana_enabled: false). Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e grafana_enabled=false {pg}")));
         return Ok(());
     }
-    let hub = match targets::load(repo)?.get(cx.o.class) {
-        Some(t) => targets::value_of(repo, t, site, node, "goatnet_hub_site")?,
-        None => None,
-    };
-    let Some((hub, hub_group)) = hub.and_then(|h| hub_group(repo, &h).map(|g| (h, g))) else {
+    let Some((hub, hub_group)) = goatnet_hub(cx, "Grafana's OAuth2 client")? else {
         ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager and the obs exporters on the core node (obs.yml), limited to the node: {site} has no obs host of its own. Grafana is left off: its OAuth2 client is written at the goatnet's hub, and the goatnet names no hub (goatnet_hub_site) that a group of the inventory is. Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e grafana_enabled=false {pg}")));
         return Ok(());
     };
@@ -1376,14 +1374,11 @@ fn single_host_obs(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
         let cmd = format!("'{r}/ops/scripts/with-secrets' '{r}/ops/scripts/require-secret.sh' GB-472 {} {} {min}", sh_word(env), sh_quote(&what));
         ev.insert(at + i, Phase { n: 3, kind: "GATE", label: format!("[obs, single-host] {env} resolves under the secrets posture, at least {min} characters, before the node changes: {what}"), cmd, writes: Vec::new() });
     }
-    if hub_group == site_group {
-        // The hub's own client keeps the id standup gives it, so a node joined
-        // at the hub leaves Grafana on the client it already has.
-        ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager, the obs exporters and Grafana on the core node (obs.yml), limited to the node: {site} has no obs host of its own, and is the goatnet's hub ({hub}), so the play writes Grafana's OAuth2 client at the site's own Hydra, under the id standup gives it (grafana). Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} {pg}")));
-        return Ok(());
-    }
     let id = "-e 'obs_grafana_oidc_client_id=grafana-{{ site_id }}'";
-    ev.push(p("A", format!("[obs, single-host] {site}'s Grafana OAuth2 client, grafana-<site_id>, written at the goatnet's hub ({hub}, {hub_group}'s Hydra; grafana-oidc-client-at-hub.yml): a Hydra client is a write only the hub makes, and it replicates to {site}'s Hydra"), format!("cd '{r}/ops/ansible' && {pre} {inv} grafana-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group}")));
+    // The site_id the joining group's own group_vars declare: the hub play
+    // refuses a host of the group that resolves another.
+    let joining_id = crate::federate::preflight::group_var(cx.repo, site_group, "site_id").unwrap_or_else(|| site.to_string());
+    ev.push(p("A", format!("[obs, single-host] {site}'s Grafana OAuth2 client, grafana-<site_id>, written at the goatnet's hub ({hub}, {hub_group}'s Hydra; grafana-oidc-client-at-hub.yml)"), format!("cd '{r}/ops/ansible' && {pre} {inv} grafana-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group} -e joining_site_id={} -e expected_goatnet_hub={}", sh_word(&joining_id), sh_word(&hub))));
     ev.push(p("A", format!("[obs, single-host] Prometheus, Alertmanager, the obs exporters and Grafana on the core node (obs.yml), limited to the node: {site} has no obs host of its own. Grafana logs in with the client the hub holds; the play writes none. Needs {upper}_POSTGRES_EXPORTER_PASS"), format!("{obs} -e obs_grafana_oidc_client_at_hub=true {id} {pg}")));
     Ok(())
 }
@@ -1424,16 +1419,12 @@ fn read_only_dashboard(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
     if !declared {
         return Ok(());
     }
-    let targets = targets::load(repo)?;
-    let Some(t) = targets.get(cx.o.class) else { return Ok(()) };
-    let hub = targets::value_of(repo, t, site, node, "goatnet_hub_site")?;
-    let hub_at = hub.as_deref().and_then(|h| hub_group(repo, h));
+    // The hub as the surfaces and Grafana take it: every site group names
+    // the same one, and the joining site is not it (GB-513).
+    let at_hub = goatnet_hub(cx, "the read-only NetBird dashboard's client")?;
     let mut missing = Vec::new();
-    match (&hub, &hub_at) {
-        (_, Some(g)) if g == site_group => missing.push(format!("a hub other than {site}: {site} is the goatnet's hub ({}), and the hub runs the full dashboard", hub.as_deref().unwrap_or(""))),
-        (_, Some(_)) => {}
-        (Some(h), None) => missing.push(format!("a hub that a group of the inventory is: goatnet_hub_site is {h}, and no <site_id>_hosts group is that Spock node")),
-        (None, None) => missing.push("the goatnet's hub (goatnet_hub_site, in the goatnet's group_vars)".to_string()),
+    if at_hub.is_none() {
+        missing.push("the goatnet's hub (goatnet_hub_site, in the goatnet's group_vars)".to_string());
     }
     // The audience is the site's own group's; one from group_vars/all is not.
     // Whether another site's host holds the same one is the hub play's to judge,
@@ -1449,7 +1440,8 @@ fn read_only_dashboard(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
     if !missing.is_empty() {
         return Err(goat_errors::coded("GB-476", format!("group_vars/{site_group}/ sets netbird_dashboard_read_only, and the read-only dashboard's client is written at the goatnet's hub: {node} lacks {}. Declare {}, or turn netbird_dashboard_read_only off at {site}. Nothing on the node was changed", missing.join("; "), if missing.len() == 1 { "it" } else { "them" })).into());
     }
-    let (Some(hub), Some(hub_group)) = (hub, hub_at) else { return Ok(()) };
+    let Some((hub, hub_group)) = at_hub else { return Ok(()) };
+    let hub_word = sh_word(&hub);
     // The hub play's own checks, read-only, before the node changes: the hub
     // answers, has one admin writer, and holds no other site's audience or
     // site_id. The play ends after them, before any Hydra call; only this
@@ -1459,13 +1451,13 @@ fn read_only_dashboard(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
         n: 3,
         kind: "GATE",
         label: format!("[read-only dashboard] the hub's checks for {site}'s dashboard client, read-only, before the node changes (dashboard-oidc-client-at-hub.yml, check only): the hub ({hub}, {hub_group}) answers and has one admin writer, and no other site's host declares {site}'s site_id or management audience. Nothing is written"),
-        cmd: format!("cd '{r}/ops/ansible' && {{ {pre} {inv} dashboard-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group} -e dashboard_oidc_client_check_only=true || {{ echo 'GB-476: the hub refused the checks for the read-only dashboard client of {site} (above), or did not answer. Nothing on the node was changed'; exit 1; }}; }}"),
+        cmd: format!("cd '{r}/ops/ansible' && {{ {pre} {inv} dashboard-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group} -e expected_goatnet_hub={hub_word} -e dashboard_oidc_client_check_only=true || {{ echo 'GB-476: the hub refused the checks for the read-only dashboard client of {site} (above), or did not answer. Nothing on the node was changed'; exit 1; }}; }}"),
         writes: Vec::new(),
     });
     let p = |label: String, cmd: String| Phase { n: 13, kind: "A", label, cmd, writes: Vec::new() };
     ev.push(p(
-        format!("[read-only dashboard] {site}'s NetBird dashboard client, netbird-dashboard-<site_id>, a public client with {site}'s management audience, written at the goatnet's hub ({hub}, {hub_group}'s Hydra; dashboard-oidc-client-at-hub.yml): a Hydra client is a write only the hub makes, and it replicates to {site}'s Hydra"),
-        format!("cd '{r}/ops/ansible' && {pre} {inv} dashboard-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group} -e dashboard_oidc_client_check_only=false"),
+        format!("[read-only dashboard] {site}'s NetBird dashboard client, netbird-dashboard-<site_id>, a public client with {site}'s management audience, written at the goatnet's hub ({hub}, {hub_group}'s Hydra; dashboard-oidc-client-at-hub.yml)"),
+        format!("cd '{r}/ops/ansible' && {pre} {inv} dashboard-oidc-client-at-hub.yml -e target={hub_group} -e joining_site_group={site_group} -e expected_goatnet_hub={hub_word} -e dashboard_oidc_client_check_only=false"),
     ));
     ev.push(p(
         "[read-only dashboard] the NetBird dashboard on the core node (dashboard-deploy.yml), limited to the node, read-only: it reaches management only through the read-only route, and signs in with the client the hub holds; the play writes none and reads no secret".to_string(),
@@ -1492,6 +1484,173 @@ fn hub_group(repo: &Path, hub: &str) -> Option<String> {
         .collect();
     found.sort();
     (found.len() == 1).then(|| found.remove(0))
+}
+
+/// The goatnet's hub, for a joining site's clients written at the hub (its
+/// OIDC-gated surfaces and Grafana): every site group names the same hub;
+/// join-node refuses an inventory that disagrees (GB-513, naming each file
+/// and its value). `Ok(None)` when nothing names a hub; the caller says what
+/// that leaves undone. `Some((hub, hub's group))` otherwise.
+fn goatnet_hub(cx: &Converge, what: &str) -> Result<Option<(String, String)>> {
+    let Converge { repo, site_group, founder_group, .. } = *cx;
+    let (site, node) = (cx.o.site, cx.o.node);
+    let key = "goatnet_hub_site";
+    let refuse = |why: String| -> anyhow::Error {
+        goat_errors::coded("GB-513", format!("join-node writes {what} for {site} at the goatnet's hub, and every site group names the same hub; join-node refuses an inventory that disagrees: {why}. Correct {key} in the files named here. Nothing on the node was changed")).into()
+    };
+    let at = |g: &str| if g == "all" { "group_vars/all".to_string() } else { format!("group_vars/{g}/") };
+    // A value as written: (its text, whether it is a plain literal). A tagged
+    // value (`!vault`) or a list or mapping is not a literal.
+    let shown = |v: &serde_yaml::Value| -> Option<(String, bool)> {
+        match v {
+            serde_yaml::Value::String(v) => Some((v.trim().to_string(), true)),
+            serde_yaml::Value::Bool(b) => Some((b.to_string(), true)),
+            serde_yaml::Value::Number(n) => Some((n.to_string(), true)),
+            serde_yaml::Value::Null => None,
+            serde_yaml::Value::Tagged(t) => Some((format!("a !{} value", t.tag.to_string().trim_start_matches('!')), false)),
+            _ => Some(("a list or mapping".to_string(), false)),
+        }
+        .filter(|(v, _)| !v.is_empty())
+    };
+    // A group's value; a file of its group_vars join-node cannot read refuses.
+    let unread = |e: String| {
+        if e.ends_with(crate::ansible_yaml::VAULT_ENCRYPTED) {
+            refuse(format!("{e}; join-node reads {key} only as a literal in an unencrypted file"))
+        } else {
+            refuse(format!("{e}, so whether it names a hub cannot be read"))
+        }
+    };
+    let raw = |g: &str| -> Result<Option<(String, bool)>> {
+        let m = crate::ansible_yaml::group_vars(repo, g).map_err(unread)?;
+        Ok(m.get(key).and_then(shown))
+    };
+    let exists = |g: &str| {
+        let base = repo.join("ops/ansible/group_vars");
+        ["", ".yml", ".yaml", ".json"].iter().any(|ext| base.join(format!("{g}{ext}")).exists())
+    };
+    let founder_says_joiner = || crate::ansible_yaml::group_vars(repo, founder_group).ok().and_then(|m| m.get("goatnet_founder").cloned()).is_some_and(|v| !ansible_bool(&v));
+    let founder_fault = if founder_group.is_empty() {
+        Some(format!("group_vars/{site_group}/ names no join_founder_site, so the founder's group is not known"))
+    } else if founder_group == site_group {
+        Some(format!("the founder's group (join_founder_site) is {site}'s own group, {site_group}"))
+    } else if !exists(founder_group) {
+        Some(format!("the founder's group {founder_group} (join_founder_site) has no group_vars"))
+    } else if founder_says_joiner() {
+        Some(format!("the founder's group {founder_group} (join_founder_site) declares goatnet_founder: false"))
+    } else {
+        None
+    };
+    // Who names a hub: group_vars/all and the founder's group (the hub's
+    // source), the joining site, and every other site group.
+    #[derive(PartialEq, Clone, Copy)]
+    enum Who {
+        Source,
+        Joiner,
+        Other,
+    }
+    let founder_ok = founder_fault.is_none();
+    let who = |g: &str| {
+        if g == "all" || (founder_ok && g == founder_group) {
+            Some(Who::Source)
+        } else if g == site_group {
+            Some(Who::Joiner)
+        } else if g != founder_group {
+            Some(Who::Other)
+        } else {
+            None
+        }
+    };
+    // The inventory files the run passes (`-i`), in its order.
+    let files: Vec<String> = {
+        let words: Vec<&str> = cx.inv.split_whitespace().collect();
+        words.windows(2).filter(|w| w[0] == "-i").map(|w| w[1].trim_matches(['\'', '"']).to_string()).collect()
+    };
+    // Every group the run's inventory defines, with group_vars counted for
+    // those only (a group_vars entry no inventory group has, such as
+    // `_examples`, is not read by Ansible).
+    let texts = targets::ini_texts(repo, &files).map_err(|e| refuse(format!("{e}, so whether it names a hub cannot be read")))?;
+    let mut groups = targets::ini_groups(&texts);
+    groups.insert("all".to_string());
+    groups.insert("ungrouped".to_string());
+    let mut order: Vec<String> = vec!["all".to_string(), founder_group.to_string(), site_group.to_string()];
+    order.extend(groups.iter().filter(|g| *g != "all" && *g != founder_group && *g != site_group).cloned());
+    let mut said: Vec<(Who, String, String, bool)> = Vec::new();
+    for g in order.iter().filter(|g| !g.is_empty() && groups.contains(*g)) {
+        if let (Some(w), Some((v, lit))) = (who(g), raw(g)?) {
+            said.push((w, at(g), v, lit));
+        }
+    }
+    // Only group_vars/all and the founder's group_vars beside the playbook
+    // are the hub's source; an inventory's own variables, and the group_vars
+    // beside an inventory, must agree with it.
+    let not_source = |w: Who| if w == Who::Source { Who::Other } else { w };
+    for (g, v, file) in targets::ini_group_values(&texts, key) {
+        if let Some(w) = who(&g).filter(|_| !v.is_empty()) {
+            said.push((not_source(w), format!("{file} [{g}:vars]"), v, true));
+        }
+    }
+    let shown_rel = |rel: &str| rel.strip_prefix("ops/ansible/").unwrap_or(rel).to_string();
+    let last_set = |files: Vec<(String, serde_yaml::Mapping)>| files.into_iter().rev().find_map(|(rel, m)| m.get(key).and_then(shown).map(|(v, lit)| (shown_rel(&rel), v, lit)));
+    let mut beside: Vec<String> = Vec::new();
+    for f in &files {
+        let d = std::path::Path::new(f).parent().map(|p| p.display().to_string()).unwrap_or_default();
+        if !d.is_empty() && !beside.contains(&d) {
+            beside.push(d);
+        }
+    }
+    for d in &beside {
+        for g in order.iter().filter(|g| !g.is_empty() && groups.contains(*g)) {
+            let Some(w) = who(g) else { continue };
+            if let Some((file, v, lit)) = last_set(crate::ansible_yaml::vars_by_file(repo, &format!("{d}/group_vars"), g).map_err(unread)?) {
+                said.push((not_source(w), file, v, lit));
+            }
+        }
+        if let Some((file, v, lit)) = last_set(crate::ansible_yaml::vars_by_file(repo, &format!("{d}/host_vars"), node).map_err(unread)?) {
+            said.push((Who::Joiner, file, v, lit));
+        }
+    }
+    // The node's own values: its host_vars, and its line in each inventory.
+    for (rel, m) in crate::ansible_yaml::vars_by_file(repo, "host_vars", node).map_err(unread)? {
+        if let Some((v, lit)) = m.get(key).and_then(shown) {
+            said.push((Who::Joiner, rel.strip_prefix("ops/ansible/").unwrap_or(&rel).to_string(), v, lit));
+        }
+    }
+    for (v, file) in targets::ini_host_values(&texts, node, key) {
+        if !v.is_empty() {
+            said.push((Who::Joiner, file, v, true));
+        }
+    }
+    if let Some((_, file, v, _)) = said.iter().find(|(_, _, v, lit)| !lit || v.contains("{{") || v.contains("{%")) {
+        return Err(refuse(format!("{file} sets {key} to {v}, which is not a plain value; it must be a literal site name")));
+    }
+    let says = |v: &[&(Who, String, String, bool)]| v.iter().map(|(_, w, h, _)| format!("{w} says {h}")).collect::<Vec<_>>().join(", ");
+    let source: Vec<&(Who, String, String, bool)> = said.iter().filter(|(w, ..)| *w == Who::Source).collect();
+    let rest: Vec<&(Who, String, String, bool)> = said.iter().filter(|(w, ..)| *w != Who::Source).collect();
+    let Some(hub) = source.first().map(|(_, _, h, _)| h.clone()) else {
+        if said.is_empty() {
+            return Ok(None);
+        }
+        let fault = founder_fault.map(|f| format!(" ({f})")).unwrap_or_default();
+        let at_founder = if founder_group.is_empty() { "the founder's group".to_string() } else { at(founder_group) };
+        return Err(refuse(format!("the hub is named by {} or {at_founder}{fault}, and neither names one; {}", at("all"), says(&rest))));
+    };
+    if source.iter().any(|(_, _, h, _)| *h != hub) {
+        return Err(refuse(says(&source)));
+    }
+    if let Some(f) = founder_fault {
+        return Err(refuse(format!("{}, and {f}", says(&source))));
+    }
+    let wrong: Vec<&(Who, String, String, bool)> = rest.into_iter().filter(|(_, _, h, _)| *h != hub).collect();
+    if !wrong.is_empty() {
+        return Err(refuse(format!("{}, and {}", says(&source), says(&wrong))));
+    }
+    let Some(hub_at) = hub_group(repo, &hub) else {
+        return Err(refuse(format!("{} names {hub}, and no <site_id>_hosts group of the inventory is that Spock node", says(&source))));
+    };
+    if hub_at == site_group {
+        return Err(refuse(format!("{key} names {hub}, which is {site}'s own group ({site_group})")));
+    }
+    Ok(Some((hub, hub_at)))
 }
 
 /// What phase 13's built-in steps work with: the steps of a type file whose
@@ -1690,6 +1849,7 @@ impl Converge<'_> {
         }
         self.site_storage(ev, &l)?;
         self.site_services(ev)?;
+        self.oidc_surfaces(ev)?;
         self.admin_surfaces(ev)
     }
 
@@ -1741,6 +1901,90 @@ impl Converge<'_> {
         self.require_credentials(ev, &present, &site_service_ledger, &adjust, ("GB-512", "the site's services", "[site services]"))?;
         for (name, play) in present {
             ev.push(p13("A", &format!("[site services] {name} ({play}), limited to the node: the end-state model marks it present at {site}"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}")));
+        }
+        Ok(())
+    }
+
+    /// The site's OIDC-gated surfaces (gate row I3): isitup, the consistency
+    /// console, relay-health and the compliance proxy (`OIDC_SURFACES`), each
+    /// only when the end-state model marks it present on this node with no
+    /// gap, after the site's services and before its admin surfaces. Each
+    /// surface's OAuth2 client is a Hydra client, a write only the goatnet's
+    /// hub makes (write inventory K15): it is
+    /// written first at the hub's Hydra under `<surface>-<site_id>`
+    /// (`site-oidc-client-at-hub.yml`, on the group whose Spock node name is
+    /// `goatnet_hub_site`), then the surface's play runs on the node with its
+    /// client at the hub and that id. The hub is [`goatnet_hub`]'s: every site
+    /// group names the same hub, and join-node refuses an inventory that
+    /// disagrees. The run is refused before any phase (GB-513) when no group
+    /// names a hub, the inventory disagrees on it, or the checkout has no play
+    /// for a surface.
+    /// In phase 3, before the node changes, each credential the plays read is
+    /// required by name (the compliance proxy's fixed names always), and the
+    /// hub play's own checks run check only (GB-513). A model that was not
+    /// read deploys none; the publishers' SKIP line already says why.
+    fn oidc_surfaces(&self, ev: &mut Vec<Phase>) -> Result<()> {
+        let Converge { repo, r, site_group, pre, inv, .. } = *self;
+        let (site, node) = (self.o.site, self.o.node);
+        let Ok(services) = model_services(repo, site) else { return Ok(()) };
+        let on = |s: &serde_json::Value| s.get("hosts").and_then(|h| h.as_array()).is_some_and(|h| h.iter().any(|n| n.as_str() == Some(node)));
+        let placed = services.values().any(on);
+        let here = |s: &serde_json::Value| if placed { on(s) } else { s.get("class").and_then(|c| c.as_str()) == Some("mgmt") };
+        let built = |s: &serde_json::Value| s.get("present") == Some(&serde_json::Value::Bool(true)) && s.get("gap").is_none_or(serde_json::Value::is_null) && here(s);
+        let surfaces: Vec<(&str, &str, &str, &str)> = OIDC_SURFACES.iter().copied().filter(|(name, ..)| services.get(*name).is_some_and(built)).collect();
+        if surfaces.is_empty() {
+            return Ok(());
+        }
+        let names = surfaces.iter().map(|(name, ..)| *name).collect::<Vec<_>>().join(", ");
+        let mut absent: Vec<String> = surfaces.iter().filter(|(_, play, ..)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play, ..)| format!("{name} (ops/ansible/{play})")).collect();
+        if !repo.join("ops/ansible").join(OIDC_HUB_PLAY).is_file() {
+            absent.push(format!("the hub's client step (ops/ansible/{OIDC_HUB_PLAY})"));
+        }
+        if !absent.is_empty() {
+            return Err(goat_errors::coded("GB-513", format!("the end-state model marks {names} present at {site}, and this checkout has no play for {}: join-node deploys each OIDC-gated surface the site declares, its client written at the goatnet's hub. Bring the play into the checkout, or turn the surface's switch off in group_vars/{site_group}/ with its reason. Nothing on the node was changed", absent.join(", "))).into());
+        }
+        if targets::load(repo)?.get(self.o.class).is_none() {
+            return Ok(());
+        }
+        let Some((hub, hub_at)) = goatnet_hub(self, &format!("the OAuth2 clients of {names}"))? else {
+            return Err(goat_errors::coded("GB-513", format!("the end-state model marks {names} present at {site}, and each one's OAuth2 client is written at the goatnet's hub: {node} lacks the goatnet's hub (goatnet_hub_site, in group_vars/all or the founder's group). Declare it, or turn the surface's switch off in group_vars/{site_group}/ with its reason. Nothing on the node was changed")).into());
+        };
+        let present: Vec<(&str, &str)> = surfaces.iter().map(|(name, play, ..)| (*name, *play)).collect();
+        let compliance = present.iter().any(|(name, _)| *name == "compliance-proxy");
+        let adjust = |needed: &mut std::collections::BTreeSet<String>| {
+            // ansible-preflight.sh sets the deploy's source tree on every
+            // play (the rollback ledger and isitup record it): not a credential.
+            needed.retain(|env| env != "GOAT_DEPLOY_SOURCE_TREE");
+            // compliance-proxy-deploy.yml reads these by fixed name in its
+            // own vars, which the scan of the group_vars does not see.
+            if compliance {
+                needed.extend(COMPLIANCE_PROXY_ENV.iter().map(|e| e.to_string()));
+            }
+        };
+        self.require_credentials(ev, &present, &oidc_ledger, &adjust, ("GB-513", "the site's OIDC-gated surfaces", "[OIDC surfaces]"))?;
+        let hub_args = |name: &str| format!("{OIDC_HUB_PLAY} -e target={hub_at} -e joining_site_group={site_group} -e site_oidc_surface={name}");
+        // The site_id the joining group's own group_vars declare: the hub play
+        // refuses a host of the group that resolves another.
+        let joining_id = format!(" -e joining_site_id={} -e expected_goatnet_hub={}", sh_word(&crate::federate::preflight::group_var(repo, site_group, "site_id").unwrap_or_else(|| site.to_string())), sh_word(&hub));
+        // The hub play's own checks, read-only, after the credential gates
+        // and before the node changes: the surface, the redirect URI, the
+        // secret, the hub and its one admin writer. The play ends before any
+        // call to Hydra; only this invocation sets the switch true.
+        let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+        for (i, (name, ..)) in surfaces.iter().enumerate() {
+            let refused = sh_quote(&format!("GB-513: the hub refused the checks for the {name} client of {site} (above), or did not answer. Nothing on the node was changed"));
+            ev.insert(at + i, Phase {
+                n: 3,
+                kind: "GATE",
+                label: format!("[OIDC surfaces, hub checks] {site}'s {name} client, read-only, before the node changes ({OIDC_HUB_PLAY}, check only): the hub ({hub}, {hub_at}) answers and has one admin writer, the redirect URI is https on {site}'s own names, and the client secret is resolved. Nothing is written"),
+                cmd: format!("cd '{r}/ops/ansible' && {{ {pre} {inv} {} -e site_oidc_client_check_only=true{joining_id} || {{ echo {refused}; exit 1; }}; }}", hub_args(name)),
+                writes: Vec::new(),
+            });
+        }
+        for (name, play, switch, id) in surfaces {
+            ev.push(p13("A", &format!("[OIDC surfaces] {site}'s {name} OAuth2 client, {name}-<site_id>, written at the goatnet's hub ({hub}, {hub_at}'s Hydra; {OIDC_HUB_PLAY})"), format!("cd '{r}/ops/ansible' && {pre} {inv} {} -e site_oidc_client_check_only=false{joining_id}", hub_args(name))));
+            let switch = if switch.is_empty() { String::new() } else { format!(" -e {switch}=true") };
+            ev.push(p13("A", &format!("[OIDC surfaces] {name} ({play}), limited to the node: the end-state model marks it present at {site}; it signs in with the client the hub holds, and the play writes none"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{switch} -e '{id}={name}-{{{{ site_id }}}}'")));
         }
         Ok(())
     }
@@ -2924,6 +3168,42 @@ fn site_service_ledger(name: &str) -> &'static str {
     }
 }
 
+/// The OIDC-gated surfaces join-node deploys at a joining site's core node
+/// (gate row I3), in the order it runs them: the end-state name, the play,
+/// the switch that leaves the play's client step to the hub (none for the
+/// compliance proxy, whose play writes no client), and the variable the play
+/// takes the client id from. Each one's client is written at the hub first
+/// (`OIDC_HUB_PLAY`).
+const OIDC_SURFACES: [(&str, &str, &str, &str); 4] = [
+    ("isitup", "isitup-deploy.yml", "isitup_oidc_client_at_hub", "isitup_oidc_client_id"),
+    ("consistency-console", "consistency-console-deploy.yml", "consistency_console_oidc_client_at_hub", "consistency_console_oauth2_proxy_client_id"),
+    ("relay-health", "relay-health-deploy.yml", "relay_health_oidc_client_at_hub", "relay_health_oauth2_proxy_oidc_client_id"),
+    ("compliance-proxy", "compliance-proxy-deploy.yml", "", "compliance_proxy_oidc_client_id"),
+];
+
+/// The play that writes an OIDC-gated surface's client at the goatnet's hub.
+const OIDC_HUB_PLAY: &str = "site-oidc-client-at-hub.yml";
+
+/// What compliance-proxy-deploy.yml reads from the environment by fixed name.
+const COMPLIANCE_PROXY_ENV: [&str; 6] = [
+    "COMPLIANCE_PROXY_OIDC_CLIENT_SECRET",
+    "COMPLIANCE_PROXY_COOKIE_SECRET",
+    "COMPLIANCE_FUNCTION_URL_HOST",
+    "COMPLIANCE_FUNCTION_URL_REGION",
+    "COMPLIANCE_INVOKE_AWS_ACCESS_KEY_ID",
+    "COMPLIANCE_INVOKE_AWS_SECRET_ACCESS_KEY",
+];
+
+/// An OIDC-gated surface's ledger name, as the end-state catalog gives it.
+fn oidc_ledger(name: &str) -> &'static str {
+    match name {
+        "isitup" => "isitup",
+        "consistency-console" => "consistency-console",
+        "relay-health" => "relay-health",
+        _ => "compliance-proxy",
+    }
+}
+
 /// The admin surfaces join-node deploys at a joining site's core node once the
 /// goatnet opens a write class (gate rows I3, I4), in the order it runs them:
 /// the portal and the id console before the onboard-runner, which works for
@@ -3008,7 +3288,7 @@ fn not_run_line(service: &str, reason: &str) -> String {
 /// name for name. The health publishers are `PUBLISHERS`; the site's
 /// bootstrap play builds `BOOTSTRAP_BUILDS`. A test holds every name here to
 /// the catalog and every play to the repository.
-const BUILDERS: [(&str, &[&str]); 19] = [
+const BUILDERS: [(&str, &[&str]); 23] = [
     ("minio-bootstrap.yml", &["minio"]),
     ("portal-deploy.yml", &["portal"]),
     ("id-admin-console-deploy.yml", &["id-admin-console"]),
@@ -3026,6 +3306,10 @@ const BUILDERS: [(&str, &[&str]); 19] = [
     ("lan-coredns-deploy.yml", &["lan-coredns"]),
     ("goat-docs-deploy.yml", &["goat-docs"]),
     ("goat-logship-deploy.yml", &["goat-logship"]),
+    ("isitup-deploy.yml", &["isitup"]),
+    ("consistency-console-deploy.yml", &["consistency-console"]),
+    ("relay-health-deploy.yml", &["relay-health"]),
+    ("compliance-proxy-deploy.yml", &["compliance-proxy"]),
     ("obs-host-bootstrap.yml", &["prometheus", "alertmanager", "grafana", "obs-exporters"]),
     // A single-host joiner's core node; Grafana too, unless the step turns it
     // off (built_by).
@@ -6229,9 +6513,11 @@ mod tests {
     /// that hub, the core run writes the site's client, `grafana-<site_id>`,
     /// at the hub's Hydra, then runs `obs.yml` with Grafana on and no client
     /// write of its own; Grafana counts as built, and its two credentials are
-    /// required in phase 3 (GB-472). A hub no group is leaves Grafana off and
-    /// named; a site that is the hub writes the client at its own Hydra; a
-    /// site that turns Grafana off gets no client and names nothing.
+    /// required in phase 3 (GB-472). Every site group names the same hub;
+    /// join-node refuses an inventory that disagrees (GB-513): a hub no group
+    /// is, the joining site as the hub, or a joining site whose hub differs
+    /// from group_vars/all's. No group naming a hub leaves Grafana off and
+    /// named; a site that turns Grafana off gets no client and names nothing.
     #[test]
     fn a_single_host_joiners_grafana_takes_its_client_from_the_hub() {
         let t = joiner_checkout();
@@ -6257,12 +6543,15 @@ mod tests {
             ph.iter().filter(|p| p.n == 13 && p.label.starts_with("[obs, single-host]")).collect()
         }
 
-        // The hub is zagros: the client at its Hydra, then obs.yml with Grafana on.
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\n")).unwrap();
+        // The hub is zagros, named in group_vars/all: the client at its
+        // Hydra, then obs.yml with Grafana on.
+        let all = gvd.join("all.yml");
+        std::fs::write(&gv, &text).unwrap();
+        std::fs::write(&all, "goatnet_hub_site: zagros\n").unwrap();
         let ph = plan(t.path(), &o).unwrap();
         let steps = obs_steps(&ph);
         assert_eq!(steps.len(), 2, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
-        assert!(steps[0].cmd.ends_with("grafana-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts"), "{}", steps[0].cmd);
+        assert!(steps[0].cmd.ends_with("grafana-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e joining_site_id=zagros-b -e expected_goatnet_hub=zagros"), "{}", steps[0].cmd);
         assert!(steps[0].label.contains("hub (zagros"), "{}", steps[0].label);
         assert!(steps[1].cmd.contains("obs.yml -e target=zagros_b_hosts -l node-x -e obs_grafana_oidc_client_at_hub=true -e 'obs_grafana_oidc_client_id=grafana-{{ site_id }}'"), "{}", steps[1].cmd);
         assert!(!steps[1].cmd.contains("grafana_enabled=false"), "{}", steps[1].cmd);
@@ -6278,8 +6567,43 @@ mod tests {
         }
         assert!(not_run_rows(t.path(), &o).iter().all(|d| !d.starts_with("grafana ")), "{:#?}", not_run_rows(t.path(), &o));
 
-        // A hub no group of the inventory is: Grafana off and named, no client, no gate.
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: elsewhere\n")).unwrap();
+        let refused = |why: &str| {
+            let Err(e) = plan(t.path(), &o) else { panic!("{why}: the plan is refused") };
+            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-513"), "{why}: {e}");
+            let e = e.to_string();
+            assert!(e.contains("every site group names the same hub; join-node refuses an inventory that disagrees"), "{why}: {e}");
+            e
+        };
+        // A hub no group of the inventory is: refused.
+        std::fs::write(&all, "goatnet_hub_site: elsewhere\n").unwrap();
+        refused("no group is the hub");
+
+        // An intra-site pair hub is named <site>_a; a plain site of that id is not it.
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\nintra_site_pair: true\n").unwrap();
+        std::fs::write(&all, "goatnet_hub_site: zagros_a\n").unwrap();
+        assert!(obs_steps(&plan(t.path(), &o).unwrap())[0].cmd.contains("target=zagros_hosts"));
+        std::fs::write(&all, "goatnet_hub_site: zagros\n").unwrap();
+        refused("zagros is not the pair's node name");
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+
+        // group_vars/all names the joining site, or the joining site names
+        // itself alone: refused.
+        std::fs::write(&all, "goatnet_hub_site: zagros_b\n").unwrap();
+        assert!(refused("all names the joiner").contains("zagros-b's own group (zagros_b_hosts)"));
+        std::fs::remove_file(&all).unwrap();
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros_b\n")).unwrap();
+        assert!(refused("the joiner names itself").contains("group_vars/zagros_b_hosts/ says zagros_b"));
+        // The joining site names another hub than group_vars/all: refused.
+        std::fs::write(&all, "goatnet_hub_site: zagros\n").unwrap();
+        assert!(refused("the joiner disagrees").contains("group_vars/all says zagros, and group_vars/zagros_b_hosts/ says zagros_b"));
+        // The founder's group alone names the hub, and the joiner agrees.
+        std::fs::remove_file(&all).unwrap();
+        std::fs::write(gvd.join("zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\n")).unwrap();
+        assert_eq!(obs_steps(&plan(t.path(), &o).unwrap()).len(), 2);
+        std::fs::remove_file(gvd.join("zagros_hosts/hub.yml")).unwrap();
+        std::fs::write(&gv, &text).unwrap();
+        // No group names a hub: Grafana off and named, no client, no gate.
         let ph = plan(t.path(), &o).unwrap();
         let steps = obs_steps(&ph);
         assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
@@ -6288,26 +6612,9 @@ mod tests {
         assert!(!ph.iter().any(|p| p.label.contains("GRAFANA_OIDC_CLIENT_SECRET")));
         assert_eq!(not_run_rows(t.path(), &o), vec![i3("grafana")]);
 
-        // An intra-site pair hub is named <site>_a; a plain site of that id is not it.
-        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\nintra_site_pair: true\n").unwrap();
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros_a\n")).unwrap();
-        assert!(obs_steps(&plan(t.path(), &o).unwrap())[0].cmd.contains("target=zagros_hosts"));
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\n")).unwrap();
-        assert_eq!(obs_steps(&plan(t.path(), &o).unwrap()).len(), 1, "zagros is not the pair's node name");
-        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
-
-        // The joining site is the hub: obs.yml writes its own client, at its own
-        // Hydra, under the id standup gives the hub's Grafana (`grafana`), so a
-        // node joined there does not move Grafana to a second client.
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros_b\n")).unwrap();
-        let ph = plan(t.path(), &o).unwrap();
-        let steps = obs_steps(&ph);
-        assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
-        assert!(!steps[0].cmd.contains("obs_grafana_oidc_client_at_hub") && !steps[0].cmd.contains("grafana_enabled=false") && !steps[0].cmd.contains("obs_grafana_oidc_client_id"), "{}", steps[0].cmd);
-        assert!(steps[0].label.contains("under the id standup gives it (grafana)"), "{}", steps[0].label);
-
         // Grafana turned off at the site: no client, no gate.
-        std::fs::write(&gv, format!("{text}goatnet_hub_site: zagros\ngrafana_enabled: false\n")).unwrap();
+        std::fs::write(&all, "goatnet_hub_site: zagros\n").unwrap();
+        std::fs::write(&gv, format!("{text}grafana_enabled: false\n")).unwrap();
         let ph = plan(t.path(), &o).unwrap();
         let steps = obs_steps(&ph);
         assert_eq!(steps.len(), 1, "{:#?}", steps.iter().map(|p| &p.label).collect::<Vec<_>>());
@@ -6335,6 +6642,8 @@ mod tests {
         // No zone for the founder: its SPIRE trust domain is not read, so SPIRE
         // federation (D2, judged elsewhere) is not judged here.
         std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        // The hub, as the founder's group names it.
+        std::fs::write(gvd.join("zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
         fake_model(t.path(), r#"{"netbird-dashboard": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": null}}"#);
         let o = opts("zagros-b", "core", "zagros");
         fn steps(ph: &[Phase]) -> Vec<&Phase> {
@@ -6347,7 +6656,7 @@ mod tests {
         let ph = plan(t.path(), &o).unwrap();
         let st = steps(&ph);
         assert_eq!(st.len(), 2, "{:#?}", st.iter().map(|p| &p.label).collect::<Vec<_>>());
-        assert!(st[0].cmd.ends_with("dashboard-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e dashboard_oidc_client_check_only=false"), "{}", st[0].cmd);
+        assert!(st[0].cmd.ends_with("dashboard-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e expected_goatnet_hub=zagros -e dashboard_oidc_client_check_only=false"), "{}", st[0].cmd);
         assert!(st[0].label.contains("hub (zagros") && st[0].label.contains("netbird-dashboard-<site_id>"), "{}", st[0].label);
         assert!(
             st[1].cmd.contains("dashboard-deploy.yml -e target=zagros_b_hosts -l node-x -e netbird_dashboard_read_only=true -e netbird_dashboard_oidc_client_at_hub=true -e 'netbird_dashboard_oidc_client_id=netbird-dashboard-{{ site_id }}' -e 'netbird_dashboard_oidc_audience={{ auth_audience }}'"),
@@ -6361,7 +6670,7 @@ mod tests {
         // phase 13 passes the switch false, whatever group_vars say.
         let check = ph.iter().find(|p| p.n == 3 && p.label.starts_with("[read-only dashboard]")).expect("phase 3 runs the hub's checks");
         assert_eq!(check.kind, "GATE");
-        assert!(check.cmd.contains("dashboard-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e dashboard_oidc_client_check_only=true ||"), "{}", check.cmd);
+        assert!(check.cmd.contains("dashboard-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e expected_goatnet_hub=zagros -e dashboard_oidc_client_check_only=true ||"), "{}", check.cmd);
         assert!(check.cmd.contains("echo 'GB-476: "), "{}", check.cmd);
         assert_eq!(ph.iter().filter(|p| p.cmd.contains("dashboard_oidc_client_check_only=true")).count(), 1);
 
@@ -6373,13 +6682,12 @@ mod tests {
         }
         // As Ansible reads the group's vars: a second file of the group, a key the
         // file repeats (the last wins), and group_vars/all.yml under the group.
-        // A repeated key that turns the switch on reaches the hub lookup, which
-        // reads the file strictly and refuses it: never silently off.
+        // A repeated key keeps its last value.
         let all_yml = gvd.join("all.yml");
         let second = gvd.join("zagros_b_hosts/dashboard.yml");
         for (vars, second_file, all_file, want) in [
             (format!("{base}auth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n"), "netbird_dashboard_read_only: true\n", "", Some(2)),
-            (format!("{base}netbird_dashboard_read_only: false\nauth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\nnetbird_dashboard_read_only: true\n"), "", "", None),
+            (format!("{base}netbird_dashboard_read_only: false\nauth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\nnetbird_dashboard_read_only: true\n"), "", "", Some(2)),
             (format!("{base}netbird_dashboard_read_only: true\nauth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\nnetbird_dashboard_read_only: false\n"), "", "", Some(0)),
             (format!("{base}auth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n"), "", "netbird_dashboard_read_only: true\n", Some(2)),
             (format!("{base}netbird_dashboard_read_only: false\nauth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n"), "", "netbird_dashboard_read_only: true\n", Some(0)),
@@ -6402,17 +6710,17 @@ mod tests {
         // another group declares too is the hub's phase-3 check's to refuse.
         let all = gvd.join("all");
         std::fs::create_dir_all(&all).unwrap();
-        for (vars, all_vars, hub_vars, what) in [
-            (format!("{ro}goatnet_hub_site: elsewhere\n"), "", "", "goatnet_hub_site"),
-            (format!("{base}netbird_dashboard_read_only: true\ngoatnet_hub_site: zagros\n"), "", "", "auth_audience"),
-            (format!("{ro}goatnet_hub_site: zagros_b\n"), "", "", "is the goatnet's hub"),
-            (format!("{base}netbird_dashboard_read_only: true\ngoatnet_hub_site: zagros\n"), "auth_audience: zagros-b-mgmt\n", "", "auth_audience"),
+        for (vars, all_vars, hub_vars, what, code) in [
+            (format!("{ro}goatnet_hub_site: elsewhere\n"), "", "", "goatnet_hub_site", "GB-513"),
+            (format!("{base}netbird_dashboard_read_only: true\ngoatnet_hub_site: zagros\n"), "", "", "auth_audience", "GB-476"),
+            (format!("{ro}goatnet_hub_site: zagros_b\n"), "", "", "group_vars/zagros_b_hosts/ says zagros_b", "GB-513"),
+            (format!("{base}netbird_dashboard_read_only: true\ngoatnet_hub_site: zagros\n"), "auth_audience: zagros-b-mgmt\n", "", "auth_audience", "GB-476"),
         ] {
             std::fs::write(&gv, &vars).unwrap();
             std::fs::write(all.join("zz-audience.yml"), all_vars).unwrap();
             std::fs::write(gvd.join("zagros_hosts/vars.yml"), format!("site_id: zagros\n{hub_vars}")).unwrap();
             let Err(err) = plan(t.path(), &o) else { panic!("{what}: the plan was made") };
-            assert_eq!(err.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-476"), "{what}: {err}");
+            assert_eq!(err.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some(code), "{what}: {err}");
             let err = err.to_string();
             assert!(err.contains(what) && err.contains("Nothing on the node was changed"), "{what}: {err}");
         }
@@ -6423,6 +6731,46 @@ mod tests {
         // Without the flag: no step; the model's gap names it.
         std::fs::write(&gv, format!("{base}auth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n")).unwrap();
         assert!(steps(&plan(t.path(), &o).unwrap()).is_empty());
+    }
+
+    /// The read-only dashboard's client takes its hub as the OIDC surfaces and
+    /// Grafana do: every site group names the same hub, the joining site
+    /// never names itself, and each run of the hub play is told that hub.
+    #[test]
+    fn a_read_only_dashboard_takes_the_hub_every_site_group_names() {
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        let gv = gvd.join("zagros_b_hosts/vars.yml");
+        let ro = format!("{}site_id: zagros-b\nnetbird_dashboard_read_only: true\nauth_audience: zagros-b-mgmt\n", std::fs::read_to_string(&gv).unwrap());
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        fake_model(t.path(), r#"{"netbird-dashboard": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": null}}"#);
+        let o = opts("zagros-b", "core", "zagros");
+        let refused = |why: &str, words: &[&str]| {
+            let Err(e) = plan(t.path(), &o) else { panic!("{why}: the plan was made") };
+            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-513"), "{why}: {e}");
+            let e = e.to_string();
+            assert!(e.contains("every site group names the same hub; join-node refuses an inventory that disagrees"), "{why}: {e}");
+            for w in words {
+                assert!(e.contains(w), "{why}: {w} not in {e}");
+            }
+        };
+        // Consistent: the founder's group and the joining site name zagros.
+        std::fs::write(gvd.join("zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        std::fs::write(&gv, format!("{ro}goatnet_hub_site: zagros\n")).unwrap();
+        let ph = plan(t.path(), &o).unwrap();
+        let runs: Vec<&Phase> = ph.iter().filter(|p| p.cmd.contains("dashboard-oidc-client-at-hub.yml")).collect();
+        let cmds: Vec<&String> = runs.iter().map(|p| &p.cmd).collect();
+        assert_eq!(cmds.len(), 2, "{cmds:#?}");
+        assert!(cmds.iter().all(|c| c.contains("-e expected_goatnet_hub=zagros")), "{cmds:#?}");
+        // The joining site names itself the hub.
+        std::fs::write(&gv, format!("{ro}goatnet_hub_site: zagros_b\n")).unwrap();
+        refused("the joiner names itself", &["group_vars/zagros_b_hosts/ says zagros_b"]);
+        // Another site group disagrees.
+        std::fs::write(&gv, format!("{ro}goatnet_hub_site: zagros\n")).unwrap();
+        std::fs::write(t.path().join("ops/ansible/inventory/mgmt-hosts.ini"), "[zagros_b_hosts]\ncore-b\n[zagros_hosts]\ncore-a\n[zagros_c_hosts]\ncore-c\n").unwrap();
+        std::fs::create_dir_all(gvd.join("zagros_c_hosts")).unwrap();
+        std::fs::write(gvd.join("zagros_c_hosts/hub.yml"), "goatnet_hub_site: zagros_c\n").unwrap();
+        refused("another site group disagrees", &["group_vars/zagros_c_hosts/ says zagros_c"]);
     }
 
     /// A model that does not place the node on any host (an inventory that does

@@ -1205,7 +1205,7 @@ fn declared(repo: &Path, t: &TargetType, site: &str, node: &str, key: &str, temp
     if let Some(hit) = in_vars(&ansible, "host_vars", node, key, shape)? {
         return Ok(found(Some(hit)));
     }
-    let inventories: Vec<String> = std::iter::once("inventory/mgmt-hosts-mesh.ini".to_string()).chain(t.inventory(site)).chain(["inventory/mgmt-hosts.ini".to_string()]).collect();
+    let inventories = inventories(t, site);
     let texts: Vec<(String, String)> = inventories.iter().map(|i| (i.clone(), std::fs::read_to_string(ansible.join(i)).unwrap_or_default())).collect();
     for (i, text) in &texts {
         // A host listed twice in one inventory: its later line wins.
@@ -1234,6 +1234,150 @@ fn declared(repo: &Path, t: &TargetType, site: &str, node: &str, key: &str, temp
         }
     }
     Ok(None)
+}
+
+/// The inventory files a machine's variables are read from, in that order.
+fn inventories(t: &TargetType, site: &str) -> Vec<String> {
+    std::iter::once("inventory/mgmt-hosts-mesh.ini".to_string()).chain(t.inventory(site)).chain(["inventory/mgmt-hosts.ini".to_string()]).collect()
+}
+
+/// The text of each inventory file of `files` (relative to ops/ansible, or
+/// absolute), as (file, text). A file that does not exist is left out, as
+/// Ansible skips it; one that exists and cannot be read is an error naming it.
+pub(crate) fn ini_texts(repo: &Path, files: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for i in files {
+        match std::fs::read_to_string(repo.join("ops/ansible").join(i)) {
+            Ok(t) => out.push((i.clone(), t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{i} cannot be read: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// An INI section header's group and kind (`""`, `"vars"`, `"children"`).
+fn ini_section(line: &str) -> Option<(String, String)> {
+    let head = line.split(['#', ';']).next().unwrap_or_default().trim();
+    let h = head.strip_prefix('[')?.strip_suffix(']')?;
+    let (g, kind) = h.split_once(':').unwrap_or((h, ""));
+    Some((g.trim().to_string(), kind.trim().to_string()))
+}
+
+/// Every `[<group>:vars]` section of the inventory `texts` that sets `key`,
+/// as (group, value as written, file); a templated value is kept as written.
+pub(crate) fn ini_group_values(texts: &[(String, String)], key: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for (i, text) in texts {
+        let mut group: Option<String> = None;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                group = ini_section(line).filter(|(_, k)| k == "vars").map(|(g, _)| g);
+                continue;
+            }
+            let Some(g) = &group else { continue };
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim() == key {
+                    let v = v.trim().trim_matches(['"', '\'']).trim().to_string();
+                    out.push((g.clone(), v, i.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every group the inventory `texts` name: in a section header (`[g]`,
+/// `[g:children]`, `[g:vars]`) or as a child under `[g:children]`.
+pub(crate) fn ini_groups(texts: &[(String, String)]) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for (_, text) in texts {
+        let mut children = false;
+        for line in text.lines().map(str::trim) {
+            if let Some((g, kind)) = ini_section(line) {
+                children = kind == "children";
+                out.insert(g);
+                continue;
+            }
+            let word = line.split(['#', ';']).next().unwrap_or_default().split_whitespace().next().unwrap_or_default();
+            if children && !word.is_empty() {
+                out.insert(word.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Whether an inventory host pattern names `node`: an optional `:port` after
+/// the name, and Ansible's ranges `[a:b]` and `[a:b:step]`, numeric (a leading
+/// zero fixes the width) or of single letters.
+pub(crate) fn host_pattern_covers(pattern: &str, node: &str) -> bool {
+    let close = pattern.rfind(']').map_or(0, |c| c + 1);
+    let name = match pattern[close..].rfind(':') {
+        Some(c) if !pattern[close + c + 1..].is_empty() && pattern[close + c + 1..].bytes().all(|b| b.is_ascii_digit()) => &pattern[..close + c],
+        _ => pattern,
+    };
+    covers(name, node)
+}
+
+fn covers(pat: &str, node: &str) -> bool {
+    let Some(open) = pat.find('[') else { return pat == node };
+    let Some(close) = pat[open..].find(']').map(|c| open + c) else { return pat == node };
+    let (prefix, inner, tail) = (&pat[..open], &pat[open + 1..close], &pat[close + 1..]);
+    let Some(rest) = node.strip_prefix(prefix) else { return false };
+    let parts: Vec<&str> = inner.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return pat == node;
+    }
+    // An empty start is 0, as Ansible reads `[:5]`.
+    let (b, e) = (if parts[0].is_empty() { "0" } else { parts[0] }, parts[1]);
+    let Ok(step) = parts.get(2).map_or(Ok(1), |s| s.parse::<u64>()) else { return false };
+    if step == 0 {
+        return false;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if digits(b) && digits(e) {
+        let width = (b.len() > 1 && b.starts_with('0')).then_some(b.len());
+        let (Ok(lo), Ok(hi)) = (b.parse::<u64>(), e.parse::<u64>()) else { return false };
+        let run = rest.bytes().take_while(u8::is_ascii_digit).count();
+        return (1..=run).any(|k| {
+            let cand = &rest[..k];
+            let shaped = match width {
+                Some(w) => cand.len() == w,
+                None => cand == "0" || !cand.starts_with('0'),
+            };
+            shaped && cand.parse::<u64>().is_ok_and(|v| v >= lo && v <= hi && (v - lo).is_multiple_of(step)) && covers(tail, &rest[k..])
+        });
+    }
+    const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let (Some(lo), Some(hi)) = (LETTERS.find(b).filter(|_| b.len() == 1), LETTERS.find(e).filter(|_| e.len() == 1)) else { return pat == node };
+    let Some(c) = rest.chars().next().filter(char::is_ascii_alphabetic) else { return false };
+    let at = LETTERS.find(c).unwrap_or(usize::MAX);
+    at >= lo && at <= hi && ((at - lo) as u64).is_multiple_of(step) && covers(tail, &rest[1..])
+}
+
+/// `key` on each host line whose pattern names `node` in the inventory
+/// `texts`, as (value as written, file).
+pub(crate) fn ini_host_values(texts: &[(String, String)], node: &str, key: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, text) in texts {
+        let mut hosts = true;
+        for line in text.lines() {
+            let t = line.trim();
+            if let Some((_, kind)) = ini_section(t) {
+                hosts = kind.is_empty();
+                continue;
+            }
+            let mut words = t.split_whitespace();
+            if !hosts || !words.next().is_some_and(|p| host_pattern_covers(p, node)) {
+                continue;
+            }
+            if let Some(v) = words.take_while(|w| !w.starts_with(['#', ';'])).find_map(|w| w.strip_prefix(key)?.strip_prefix('=')) {
+                out.push((v.trim_matches(['"', '\'']).to_string(), i.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// `key` in an inventory's `[<group>:vars]` section; the last one wins.

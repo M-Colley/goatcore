@@ -64,6 +64,19 @@ impl<'de> Visitor<'de> for LastWinsVisitor {
         }
         Ok(LastWins(Value::Sequence(out)))
     }
+    /// A tagged value (`!unsafe x`, `!vault |`): serde_yaml gives it as an
+    /// enum whose variant is the tag. `!unsafe` marks a string Ansible does not
+    /// template: it is that string. Any other tag is kept with its value.
+    fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> Result<LastWins, A::Error> {
+        use de::VariantAccess;
+        let (tag, value): (String, A::Variant) = data.variant()?;
+        let LastWins(inner) = value.newtype_variant()?;
+        let name = tag.trim_start_matches('!');
+        if name == "unsafe" {
+            return Ok(LastWins(inner));
+        }
+        Ok(LastWins(Value::Tagged(Box::new(serde_yaml::value::TaggedValue { tag: serde_yaml::value::Tag::new(name), value: inner }))))
+    }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LastWins, A::Error> {
         let mut out = Mapping::new();
         while let Some((LastWins(k), LastWins(v))) = map.next_entry()? {
@@ -102,11 +115,24 @@ pub fn read(repo: &Path, rel: &str) -> Result<Option<Value>, String> {
 /// names and names ending `~` are skipped. Nothing declared is an empty
 /// mapping; a file or directory that cannot be read, a file that is not YAML,
 /// or one that is not a mapping is an error that names it.
+///
+/// A file whose content is a vault (`$ANSIBLE_VAULT;`) is an error that ends
+/// with [`VAULT_ENCRYPTED`].
 pub fn group_vars(repo: &Path, group: &str) -> Result<Mapping, String> {
-    let base = repo.join("ops/ansible/group_vars");
+    Ok(merged(vars_by_file(repo, "group_vars", group)?))
+}
+
+/// The end of the error for a vars file that is vault-encrypted as a whole.
+pub const VAULT_ENCRYPTED: &str = "is vault-encrypted";
+
+/// The vars files of `name` under `repo/ops/ansible/<dir>` (`group_vars`, or
+/// `host_vars` for a host's), in the order Ansible loads them, each as (its path relative
+/// to `repo`, its variables), by the rules of [`group_vars`].
+pub fn vars_by_file(repo: &Path, dir: &str, name: &str) -> Result<Vec<(String, Mapping)>, String> {
+    let base = repo.join("ops/ansible").join(dir);
     let mut files = Vec::new();
     for ext in ["", ".yml", ".yaml", ".json"] {
-        let f = base.join(format!("{group}{ext}"));
+        let f = base.join(format!("{name}{ext}"));
         if f.is_dir() {
             vars_files(&f, &mut files)?;
             break;
@@ -116,21 +142,30 @@ pub fn group_vars(repo: &Path, group: &str) -> Result<Mapping, String> {
             break;
         }
     }
-    let mut out = Mapping::new();
+    let mut out = Vec::new();
     for f in files {
         let rel = f.strip_prefix(repo).unwrap_or(&f).display().to_string();
         let text = std::fs::read_to_string(&f).map_err(|e| format!("{rel} cannot be read: {e}"))?;
+        if text.trim_start().starts_with("$ANSIBLE_VAULT;") {
+            return Err(format!("{rel} {VAULT_ENCRYPTED}"));
+        }
         match parse(&text).map_err(|e| format!("{rel} is not readable YAML: {e}"))? {
-            Value::Mapping(m) => {
-                for (k, v) in m {
-                    out.insert(k, v);
-                }
-            }
-            Value::Null => {}
+            Value::Mapping(m) => out.push((rel, m)),
+            Value::Null => out.push((rel, Mapping::new())),
             _ => return Err(format!("{rel} is not a mapping of variables")),
         }
     }
     Ok(out)
+}
+
+fn merged(files: Vec<(String, Mapping)>) -> Mapping {
+    let mut out = Mapping::new();
+    for (_, m) in files {
+        for (k, v) in m {
+            out.insert(k, v);
+        }
+    }
+    out
 }
 
 fn vars_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
@@ -218,6 +253,30 @@ mod tests {
         let z = &v["netbird_acl_taxonomy"]["zagros"];
         assert_eq!(z["site_prefix"].as_str(), Some("ZAGROS"));
         assert_eq!(z["groups"][0]["suffix"].as_str(), Some("INFRA"));
+    }
+
+    #[test]
+    fn a_tagged_value_is_read_an_unsafe_string_as_its_string() {
+        let v = parse("a: !unsafe gamma\nb: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364\nc: plain\n").unwrap();
+        assert_eq!(v["a"].as_str(), Some("gamma"));
+        assert!(matches!(&v["b"], Value::Tagged(t) if t.tag == "vault"), "{:?}", v["b"]);
+        assert_eq!(v["c"].as_str(), Some("plain"));
+    }
+
+    #[test]
+    fn a_hosts_vars_are_read_as_a_groups_and_a_vault_file_is_an_error() {
+        let t = tempfile::tempdir().unwrap();
+        let hv = t.path().join("ops/ansible/host_vars");
+        std::fs::create_dir_all(hv.join("node-1/sub")).unwrap();
+        std::fs::write(hv.join("node-1.yml"), "a: file\n").unwrap();
+        std::fs::write(hv.join("node-1/hub"), "a: dir\n").unwrap();
+        std::fs::write(hv.join("node-1/sub/b.yaml"), "b: deep\n").unwrap();
+        let m = merged(vars_by_file(t.path(), "host_vars", "node-1").unwrap());
+        assert_eq!(m.get("a").and_then(Value::as_str), Some("dir"));
+        assert_eq!(m.get("b").and_then(Value::as_str), Some("deep"));
+        std::fs::write(hv.join("node-1/vault.yml"), "$ANSIBLE_VAULT;1.1;AES256\n6162\n").unwrap();
+        let e = vars_by_file(t.path(), "host_vars", "node-1").unwrap_err();
+        assert!(e.ends_with(&format!("host_vars/node-1/vault.yml {VAULT_ENCRYPTED}")), "{e}");
     }
 
     #[test]

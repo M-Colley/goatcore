@@ -62,6 +62,12 @@
         - "{{ grafana_oidc_client_id }}"
   no_log: true
 
+- name: Add the client's metadata when one is set
+  ansible.builtin.set_fact:
+    grafana_client_config: "{{ grafana_client_config | combine({'metadata': grafana_oidc_client_metadata}) }}"
+  when: grafana_oidc_client_metadata | length > 0
+  no_log: true
+
 - name: Create Grafana OAuth2 client (POST when not present)
   ansible.builtin.uri:
     url: "{{ grafana_oidc_hydra_admin }}/admin/clients"
@@ -133,7 +139,8 @@
          or (_cur.token_endpoint_auth_method | default('')) != _want.token_endpoint_auth_method
          or (_cur.skip_consent | default(false)) != true
          or (_cur.access_token_strategy | default('opaque')) != 'jwt'
-         or ((_cur.metadata | default({}, true)).goat_secret_sha256 is defined) }}
+         or ((_cur.metadata | default({}, true)).goat_secret_sha256 is defined)
+         or ((grafana_oidc_client_metadata | length > 0) and (_cur.metadata | default({}, true)) != grafana_oidc_client_metadata) }}
     # held: Hydra took this run's secret; re-minted: it refused it;
     # unchecked: the client signs in by a method the check cannot use, and
     # the field drift above rewrites it; unknown: any other answer.

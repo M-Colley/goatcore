@@ -86,7 +86,7 @@ class DashboardClientAtHub(unittest.TestCase):
         Hydra.clients = {}
 
     def run_play(self, hub=None, joining=None, all_vars=None, target="zagros_hosts",
-                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None, extra=()):
+                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None, extra=(), joiner_host=None, expected_hub=None, inv_group_vars=None):
         hub_vars = {"site_id": "zagros", "site_dns_zone": "zagros.example.org",
                     "auth_audience": "zagros-mgmt"}
         hub_vars.update(hub or {})
@@ -98,24 +98,51 @@ class DashboardClientAtHub(unittest.TestCase):
                        "children": {
                            "zagros_hosts": {"hosts": {name: dict(local, **hv) for name, hv in (hub_hosts or {"hub-1": {}}).items()},
                                             "vars": hub_vars},
-                           "zagros_b_hosts": {"hosts": {"joiner-1": local}, "vars": joining_vars}}}}
+                           "zagros_b_hosts": {"hosts": {"joiner-1": dict(local, **(joiner_host or {}))}, "vars": joining_vars}}}}
         for name, (host, gvars) in (extra_groups or {}).items():
             inv["all"]["children"][name] = {"hosts": {host: local}, "vars": gvars}
         if (all_vars or {}).get("goatnet_hub_site") == "":
             del inv["all"]["vars"]["goatnet_hub_site"]
+        if expected_hub is None:
+            expected_hub = inv["all"]["vars"].get("goatnet_hub_site") or "zagros"
         env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini",
                    ANSIBLE_ROLES_PATH=str(PLAY.parent / "roles"))
         with tempfile.TemporaryDirectory() as tmp:
             yml = Path(tmp) / "inventory.yml"
             yml.write_text(json.dumps(inv))
+            for group, gvars in (inv_group_vars or {}).items():
+                (Path(tmp) / "group_vars").mkdir(exist_ok=True)
+                (Path(tmp) / "group_vars" / f"{group}.yml").write_text(json.dumps(gvars))
             # The play derives Hydra's admin URL from the hub's
             # hydra_admin_host_port, set here to the stand-in's port.
             p = subprocess.run(["ansible-playbook", "-i", str(yml), str(PLAY),
                                 "-e", f"target={target}", "-e", f"joining_site_group={joining_group}",
+                                *([] if expected_hub == "" else ["-e", f"expected_goatnet_hub={expected_hub}"]),
                                 "-e", f"hydra_admin_host_port={self.server.server_address[1]}", *extra],
                                capture_output=True, text=True, env=env, cwd=PLAY.parent)
         return p.returncode, p.stdout + p.stderr
+
+
+    def test_every_host_of_both_groups_names_the_hub_join_node_expects(self):
+        for kw, words in (({"joiner_host": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"joining": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"inv_group_vars": {"zagros_b_hosts": {"goatnet_hub_site": "zagros_b"}}}, ("joiner-1", "zagros_b")),
+                          ({"expected_hub": "zagros_c"}, ("hub-1", "zagros_c")),
+                          ({"expected_hub": ""}, ("expected_goatnet_hub",)),
+                          ({"all_vars": {"goatnet_hub_site": ""}, "expected_hub": "zagros"}, ("hub-1", "nothing"))):
+            with self.subTest(**kw):
+                Hydra.seen = []
+                rc, out = self.run_play(**kw)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("Every host of both groups names the hub join-node expects", out)
+                for w in words:
+                    self.assertIn(w, out)
+                self.assertIn("Nothing was written", out)
+                self.assertEqual(Hydra.seen, [], out)
+        Hydra.seen = []
+        rc, out = self.run_play(joiner_host={"goatnet_hub_site": "zagros"}, expected_hub="zagros")
+        self.assertEqual(rc, 0, out)
 
     def test_the_hub_writes_the_sites_own_client_with_its_audience(self):
         rc, out = self.run_play()
@@ -184,7 +211,9 @@ class DashboardClientAtHub(unittest.TestCase):
                 Hydra.seen = []
                 rc, out = self.run_play(all_vars=all_vars)
                 self.assertNotEqual(rc, 0, out)
-                self.assertIn("written only at the goatnet's hub", out)
+                # With no hub named, the hub's hosts resolve none: the first check refuses.
+                self.assertIn("written only at the goatnet's hub" if all_vars["goatnet_hub_site"]
+                              else "hub-1 resolves goatnet_hub_site to nothing", out)
                 self.assertEqual(Hydra.seen, [])
 
     def test_the_hubs_own_site_is_refused(self):

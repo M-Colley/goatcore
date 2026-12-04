@@ -365,6 +365,15 @@ def gap_at(spec, decls, joiner, v=None):
     return {"row": str(g["row"]), "why": str(g["why"])}
 
 
+def is_hub(v):
+    """Whether the site is the goatnet's hub: its Spock node name, derived as
+    spock-mesh-peering derives it (`site_id` with `-` as `_`, and `_a` for an
+    `intra_site_pair` site), is `goatnet_hub_site`."""
+    hub = str(v.get("goatnet_hub_site") or "")
+    node = str(v.get("site_id") or "").replace("-", "_") + ("_a" if truthy(v.get("intra_site_pair")) is True else "")
+    return bool(hub) and hub == node
+
+
 def closed_by(g, v):
     """Whether a gap's site switch (`closes_with`) is true in the site's
     group_vars. The switch is not a presence vote: it only closes the gap."""
@@ -438,6 +447,10 @@ def model(site, root=REPO):
         g = spec.get("gap") or {}
         if joiner and not gap and closed_by(g, v):
             spec = dict(spec, **{k: g[k] for k in ("containers", "surfaces", "oidc_clients") if k in g})
+        # A joining site that is not the hub gets the client join-node writes
+        # for it at the hub (site-oidc-client-at-hub.yml), under its own id.
+        if joiner and "joiner_oidc_clients" in spec and not is_hub(v):
+            spec = dict(spec, oidc_clients=spec["joiner_oidc_clients"])
         cls = spec.get("class", "mgmt")
         row = {
             "present": present,
@@ -1198,6 +1211,9 @@ def check(root=REPO):
             errs.append(f"catalog: {name}'s gap opens with `{g.get('opens')}`; the one switch a gap can open with is `island_write_classes`")
         if isinstance(g, dict) and "closes_with" in g and not (isinstance(g["closes_with"], str) and re.fullmatch(r"[a-z][a-z0-9_]*", g["closes_with"])):
             errs.append(f"catalog: {name}'s gap closes_with `{g['closes_with']}`, which is not a group_vars key")
+        jc = spec.get("joiner_oidc_clients")
+        if jc is not None and not (isinstance(jc, list) and jc and all(isinstance(c, str) and "{site}" in c for c in jc)):
+            errs.append(f"catalog: {name}'s joiner_oidc_clients must be a list of client ids, each naming the site ({{site}})")
         if isinstance(g, dict) and ({"containers", "surfaces", "oidc_clients"} & set(g)) and "closes_with" not in g:
             errs.append(f"catalog: {name}'s gap names what a site runs once it closes, and no closes_with switch closes it")
         if p.get("pin") and p["pin"] not in comps:

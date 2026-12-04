@@ -1,0 +1,58 @@
+---
+# Defaults for the `site-oidc-client-at-hub` role, run by
+# site-oidc-client-at-hub.yml at the goatnet's hub.
+#
+# The surfaces whose client a joining site gets at the hub, and what each
+# client is built from. Each entry matches the surface's own client step
+# (the field it reads at the joining site, and the client it writes there),
+# so the client the hub writes is the one the surface's oauth2-proxy
+# presents:
+#
+#   host_var       the joining site's variable naming the surface's host, when
+#                  it declares one; otherwise host_prefix.<site_id>.<host_zone>
+#   host_prefix    the first label of the surface's default host
+#   host_zone_var  a variable of the joining site the default host uses in
+#                  place of site_dns_zone, when it declares one
+#   redirect_var   the joining site's variable naming the redirect URI, when
+#                  the surface's client step reads one; otherwise
+#                  https://<host>/oauth2/callback
+#   secret_var     the joining site's variable its play reads the client
+#                  secret from (its group_vars bind it to the environment)
+#   secret_env     instead, the environment variable the play reads it from
+#
+# Every client: grant types authorization_code and refresh_token, response
+# type code, the scopes below, client_secret_post, skip_consent, JWT access
+# tokens and its own id as audience: isitup-oidc-client,
+# consistency-console-oidc-client, roles/relay-health (step 3) and the
+# compliance proxy's oauth2-proxy (OAUTH2_PROXY_SCOPE) all use these.
+site_oidc_client_surfaces:
+  isitup:
+    host_var: isitup_fqdn
+    host_prefix: isitup
+    redirect_var: isitup_oidc_redirect_uri
+    secret_var: isitup_oidc_client_secret
+  consistency-console:
+    host_var: consistency_console_hostname
+    host_prefix: consistency
+    redirect_var: consistency_console_oidc_redirect_uri
+    secret_var: consistency_console_oauth2_proxy_client_secret
+  relay-health:
+    host_var: relay_health_fqdn
+    host_prefix: relay-health
+    host_zone_var: public_mgmt_fqdn
+    redirect_var: relay_health_oidc_redirect_uri
+    secret_var: relay_health_oauth2_proxy_client_secret
+  compliance-proxy:
+    host_var: compliance_proxy_fqdn
+    host_prefix: compliance
+    # compliance-proxy-deploy.yml reads it from the environment in its own vars.
+    secret_env: COMPLIANCE_PROXY_OIDC_CLIENT_SECRET
+
+site_oidc_client_scopes: [openid, profile, email, groups, offline_access]
+
+# The hub's Hydra, on the admin writer's loopback.
+site_oidc_client_hydra_admin: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"
+site_oidc_client_hydra_public: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}"
+
+# Check only: every check, then the play ends before any call to Hydra.
+site_oidc_client_check_only: false

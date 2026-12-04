@@ -1,0 +1,17 @@
+---
+galaxy_info:
+  role_name: site_oidc_client_at_hub
+  author: goat-maintainer
+  description: |
+    Writes the OAuth2 client of a joining site's OIDC-gated surface
+    (isitup, consistency-console, relay-health, compliance-proxy) at the
+    goatnet's hub's Hydra, under <surface>-<site_id> (write inventory K15).
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+
+dependencies: []

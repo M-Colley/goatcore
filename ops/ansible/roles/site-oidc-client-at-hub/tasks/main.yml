@@ -1,0 +1,404 @@
+---
+# The OAuth2 client of one of a joining site's OIDC-gated surfaces
+# (site_oidc_surface), written at the goatnet's hub's Hydra under
+# <surface>-<site_id>. Run by site-oidc-client-at-hub.yml on the hub's admin
+# writer, after it checked that host is the hub; the joining site is
+# joining_site_group. Every check runs before any call to Hydra; with
+# site_oidc_client_check_only the role ends there.
+#
+# Hydra admin API: GET, then POST when absent, or PUT when a field differs or
+# the secret does. The client records the site, zone and surface it was
+# written for (metadata goat_site, goat_zone, goat_surface), and is written
+# only when Hydra holds none of this id or one that records the same three.
+# Every task that holds the secret runs with no_log.
+
+- name: The surface is one whose client a joining site gets at the hub
+  ansible.builtin.assert:
+    that:
+      - site_oidc_surface is defined
+      - site_oidc_surface is string
+      - site_oidc_surface in site_oidc_client_surfaces
+    fail_msg: >-
+      site_oidc_surface '{{ site_oidc_surface | default('') }}' is not one of
+      {{ site_oidc_client_surfaces.keys() | list | join(', ') }}. Nothing was written.
+    quiet: true
+
+- name: Read the joining site and the surface's entry
+  ansible.builtin.set_fact:
+    _site_oidc: "{{ site_oidc_client_surfaces[site_oidc_surface] }}"
+    _site_oidc_joining_host: "{{ groups[joining_site_group][0] }}"
+
+- name: Read the joining site's name and zone
+  ansible.builtin.set_fact:
+    _site_oidc_site: "{{ hostvars[_site_oidc_joining_host].site_id | default('') | string }}"
+    _site_oidc_zone: "{{ hostvars[_site_oidc_joining_host].site_dns_zone | default('') | string }}"
+
+- name: The joining site declares its name and zone
+  ansible.builtin.assert:
+    that:
+      - (_site_oidc_site | length) > 0
+      - (_site_oidc_zone | length) > 0
+    fail_msg: >-
+      {{ joining_site_group }} declares no site_id or site_dns_zone in its
+      group_vars; the client's id and redirect URI are built from them.
+      Nothing was written.
+    quiet: true
+
+- name: The joining site's name and zone are DNS names
+  ansible.builtin.assert:
+    that:
+      # \Z, not $: $ also matches before a trailing newline.
+      - _site_oidc_site is match('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\Z')
+      - _site_oidc_zone is match('(?=.{1,253}\\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\\Z')
+    fail_msg: >-
+      {{ joining_site_group }}'s site_id must be one DNS label (lower-case
+      letters, digits and '-') and its site_dns_zone a host name; the client's
+      id and redirect URI are built from them. Nothing was written.
+    quiet: true
+
+# The site_id is the joining group's own: no other group of the inventory
+# declares it.
+- name: The joining site's name is its own
+  vars:
+    _same_site_elsewhere: >-
+      {{ hostvars | dict2items | selectattr('value.site_id', 'defined')
+         | selectattr('value.site_id', 'equalto', _site_oidc_site)
+         | map(attribute='key') | reject('in', groups[joining_site_group]) | list }}
+  ansible.builtin.assert:
+    that:
+      - _same_site_elsewhere | length == 0
+    fail_msg: >-
+      {{ joining_site_group }}'s site_id {{ _site_oidc_site }} is declared by
+      another site in this inventory ({{ _same_site_elsewhere | join(', ') }}).
+      Each site's client is its own. Nothing was written.
+    quiet: true
+
+- name: The joining site is not the hub
+  ansible.builtin.assert:
+    that:
+      - _site_oidc_site | replace('-', '_') != site_id | default('') | string | replace('-', '_')
+    fail_msg: >-
+      {{ joining_site_group }} is the hub's own site: its
+      {{ site_oidc_surface }} play writes its client at its own Hydra.
+      Nothing was written.
+    quiet: true
+
+# Every host of the joining group is of the site its group_vars declare
+# (join-node passes that site_id as joining_site_id): a host's own vars do not
+# name another site.
+- name: Every host of the joining group is of its site
+  vars:
+    _off: >-
+      {%- set w = [] -%}
+      {%- for h in groups[joining_site_group] -%}
+      {%- if (hostvars[h].site_id | default('') | string) != (joining_site_id | default('') | string) -%}
+      {%- set _ = w.append(h ~ ' (' ~ (hostvars[h].site_id | default('') | string) ~ ')') -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ w }}
+  ansible.builtin.assert:
+    that:
+      - joining_site_id is defined
+      - (joining_site_id | string | length) > 0
+      - _off | length == 0
+    fail_msg: >-
+      Every host of {{ joining_site_group }} must resolve the site_id its
+      group_vars declare, passed as joining_site_id
+      ({{ joining_site_id | default('unset') }}); {{ _off | join(', ') }}
+      resolve another. Correct that host's host_vars or inventory line, or
+      pass -e joining_site_id=<the group's site_id>. Nothing was written.
+    quiet: true
+
+# The redirect URI as the surface's own client step builds it at the joining
+# site: its declared redirect URI, else https://<host>/oauth2/callback for
+# its declared host, else for the surface's default host.
+- name: Build the client's id and redirect URI
+  vars:
+    _j: "{{ hostvars[_site_oidc_joining_host] }}"
+    _host_zone: >-
+      {{ (_j[_site_oidc.host_zone_var] | default('') | string) if _site_oidc.host_zone_var is defined else '' }}
+    _default_host: "{{ _site_oidc.host_prefix }}.{{ _site_oidc_site }}.{{ (_host_zone | trim) or _site_oidc_zone }}"
+    _host: "{{ (_j[_site_oidc.host_var] | default('') | string) or _default_host }}"
+    _declared_redirect: >-
+      {{ (_j[_site_oidc.redirect_var] | default('') | string) if _site_oidc.redirect_var is defined else '' }}
+  ansible.builtin.set_fact:
+    site_oidc_client_id: "{{ site_oidc_surface }}-{{ _site_oidc_site }}"
+    site_oidc_client_name: "{{ site_oidc_surface }} ({{ _site_oidc_site }})"
+    site_oidc_redirect_uri: "{{ (_declared_redirect | trim) or ('https://' ~ (_host | trim) ~ '/oauth2/callback') }}"
+
+- name: The redirect URI is an https URI
+  ansible.builtin.assert:
+    that:
+      - site_oidc_redirect_uri is match('https://')
+    fail_msg: >-
+      The redirect URI of {{ site_oidc_client_id }}, {{ site_oidc_redirect_uri }},
+      is not an https URI: a Hydra client is written with https redirects only.
+      Nothing was written.
+    quiet: true
+
+# The host is the joining site's own: inside its zone, under its own site_id
+# label.
+- name: The redirect URI's host is the joining site's own
+  vars:
+    _suffix: ".{{ _site_oidc_site }}.{{ _site_oidc_zone }}"
+    _host: "{{ site_oidc_redirect_uri | regex_replace('^https://([^/]*)/.*$', '\\1') }}"
+  ansible.builtin.assert:
+    that:
+      - site_oidc_redirect_uri is match('https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?/oauth2/callback\\Z')
+      - _host.endswith(_suffix)
+      - (_host | length) > (_suffix | length)
+    fail_msg: >-
+      The redirect URI of {{ site_oidc_client_id }}, {{ site_oidc_redirect_uri }},
+      must be https://<host>/oauth2/callback with a host name ending in
+      {{ _suffix }}, the joining site's own names. Declare the surface's host
+      under {{ joining_site_group }}'s names. Nothing was written.
+    quiet: true
+
+# The id is <surface>-<site_id> whatever a variable passed to the run says,
+# and is none of the surfaces' default ids.
+- name: The client id is the surface's for this site
+  ansible.builtin.assert:
+    that:
+      - site_oidc_client_id == site_oidc_surface ~ '-' ~ _site_oidc_site
+      - site_oidc_client_id is match('[a-z0-9-]+\\Z')
+      - site_oidc_client_id not in ['isitup', 'consistency-console', 'oauth2-proxy-relay-health', 'oauth2-proxy-compliance', 'grafana']
+    fail_msg: >-
+      The client id {{ site_oidc_client_id }} is not
+      {{ site_oidc_surface }}-{{ _site_oidc_site }}, or is a surface's own
+      default id. Nothing was written.
+    quiet: true
+
+# The secret the surface's own play reads at the joining site: its variable
+# there (bound to the environment by its group_vars), or the environment
+# variable the play reads.
+- name: Name where the client secret is read from
+  ansible.builtin.set_fact:
+    _site_oidc_secret_name: >-
+      {{ _site_oidc.secret_env if _site_oidc.secret_env is defined
+         else (joining_site_group ~ "'s " ~ _site_oidc.secret_var) }}
+
+- name: Read the client secret
+  ansible.builtin.set_fact:
+    _site_oidc_secret: >-
+      {{ lookup('env', _site_oidc.secret_env) if _site_oidc.secret_env is defined
+         else (hostvars[_site_oidc_joining_host][_site_oidc.secret_var] | default('')) }}
+  no_log: true
+
+- name: The client secret is present, resolved and long enough
+  ansible.builtin.assert:
+    that:
+      - _site_oidc_secret is string
+      - (_site_oidc_secret | length) >= 32
+      # The references require-secret.sh refuses: op://, bao://, bw:// and
+      # the goatnet's own prefix.
+      - _site_oidc_secret is not match('^(' ~ (['op://', 'bao://', 'bw://', lookup('env', 'GOAT_SECRET_REF_PREFIX')] | reject('equalto', '') | map('regex_escape') | join('|')) ~ ')')
+    fail_msg: >-
+      {{ _site_oidc_secret_name }}
+      needs a resolved value of at least 32 characters for
+      {{ site_oidc_client_id }}. Mint it with ops/scripts/newsite-secrets.sh
+      {{ _site_oidc_site }} and run through the declared secrets posture.
+      Nothing was written.
+    quiet: true
+  # The assert's own result names the values it compared.
+  no_log: true
+  register: _site_oidc_secret_ok
+  ignore_errors: true
+
+- name: Stop when the client secret is not usable
+  ansible.builtin.fail:
+    msg: >-
+      {{ _site_oidc_secret_name }}
+      needs a resolved value of at least 32 characters for
+      {{ site_oidc_client_id }}. Mint it with ops/scripts/newsite-secrets.sh
+      {{ _site_oidc_site }} and run through the declared secrets posture.
+      Nothing was written.
+  when: _site_oidc_secret_ok is failed
+
+# Check only (-e site_oidc_client_check_only=true, set by join-node's phase 3
+# alone; its phase 13 passes false): the hub answers, and the play ends here,
+# after the checks above and before any call to Hydra.
+- name: Check only — the hub answers
+  ansible.builtin.ping:
+  when: site_oidc_client_check_only | bool
+
+- name: Check only — say that nothing was written
+  ansible.builtin.debug:
+    msg: >-
+      Check only: the checks passed and no client was written for
+      {{ site_oidc_client_id }} (site_oidc_client_check_only is true).
+  when: site_oidc_client_check_only | bool
+
+- name: Check only — end before any call to Hydra
+  ansible.builtin.meta: end_play
+  when: site_oidc_client_check_only | bool
+
+- name: Wait for the Hydra admin API
+  ansible.builtin.uri:
+    url: "{{ site_oidc_client_hydra_admin }}/health/ready"
+    status_code: 200
+  register: _site_oidc_hydra_ready
+  until: _site_oidc_hydra_ready is succeeded
+  retries: 5
+  delay: 2
+
+- name: Read the client of this id at Hydra
+  ansible.builtin.uri:
+    url: "{{ site_oidc_client_hydra_admin }}/admin/clients/{{ site_oidc_client_id | urlencode }}"
+    status_code: [200, 404]
+    return_content: true
+  register: site_oidc_client_get
+
+# Written only for this site, zone and surface, or when Hydra holds none of
+# this id.
+- name: A client of this id belongs to this site, zone and surface
+  vars:
+    _held: "{{ (site_oidc_client_get.json | default({}, true)).metadata | default({}, true) }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        site_oidc_client_get.status == 404
+        or ((_held.goat_site | default('')) == _site_oidc_site
+            and (_held.goat_zone | default('')) == _site_oidc_zone
+            and (_held.goat_surface | default('')) == site_oidc_surface)
+    fail_msg: >-
+      Hydra holds a client {{ site_oidc_client_id }} that records site
+      '{{ _held.goat_site | default('') }}', zone
+      '{{ _held.goat_zone | default('') }}' and surface
+      '{{ _held.goat_surface | default('') }}', not {{ _site_oidc_site }},
+      {{ _site_oidc_zone }} and {{ site_oidc_surface }}. No client was written.
+      When only the zone differs, correct site_dns_zone in
+      {{ joining_site_group }}'s group_vars, or remove the stale client
+      {{ site_oidc_client_id }} at the hub's Hydra by hand.
+    quiet: true
+
+- name: The desired client
+  ansible.builtin.set_fact:
+    site_oidc_client_body:
+      client_id: "{{ site_oidc_client_id }}"
+      client_name: "{{ site_oidc_client_name }}"
+      client_secret: "{{ _site_oidc_secret }}"
+      grant_types: [authorization_code, refresh_token]
+      response_types: [code]
+      scope: "{{ site_oidc_client_scopes | join(' ') }}"
+      redirect_uris: ["{{ site_oidc_redirect_uri }}"]
+      token_endpoint_auth_method: client_secret_post
+      skip_consent: true
+      access_token_strategy: jwt
+      audience: ["{{ site_oidc_client_id }}"]
+      metadata:
+        goat_site: "{{ _site_oidc_site }}"
+        goat_zone: "{{ _site_oidc_zone }}"
+        goat_surface: "{{ site_oidc_surface }}"
+  no_log: true
+
+- name: Create the client (POST when absent)
+  ansible.builtin.uri:
+    url: "{{ site_oidc_client_hydra_admin }}/admin/clients"
+    method: POST
+    body_format: json
+    body: "{{ site_oidc_client_body }}"
+    status_code: 201
+  register: site_oidc_client_create
+  when: site_oidc_client_get.status == 404
+  no_log: true
+
+# Hydra's GET never returns client_secret, and no copy or hash of it is kept.
+# The secret is checked by signing
+# in as the client at the same Hydra's token endpoint, with the method the
+# client declares and a code Hydra never issued: another secret is 401
+# invalid_client, this one a 400 about the grant. Any other answer stops the
+# run before a write; no answer or a 5xx is asked again first.
+- name: Check the client's secret at Hydra's token endpoint
+  vars:
+    _method: "{{ site_oidc_client_get.json.token_endpoint_auth_method | default('client_secret_basic') }}"
+    _basic: "{{ _method == 'client_secret_basic' }}"
+    _form:
+      grant_type: authorization_code
+      code: goat-secret-check
+      redirect_uri: "{{ site_oidc_redirect_uri }}"
+      client_id: "{{ site_oidc_client_id }}"
+  ansible.builtin.uri:
+    url: "{{ site_oidc_client_hydra_public }}/oauth2/token"
+    method: POST
+    body_format: form-urlencoded
+    body: "{{ _form if _basic else (_form | combine({'client_secret': _site_oidc_secret})) }}"
+    # RFC 6749 §2.3.1: the id and secret are form-encoded inside Basic auth.
+    url_username: "{{ (site_oidc_client_id | urlencode) if _basic else omit }}"
+    url_password: "{{ (_site_oidc_secret | urlencode) if _basic else omit }}"
+    force_basic_auth: "{{ _basic }}"
+    return_content: true
+  failed_when: false
+  register: site_oidc_client_secret_check
+  until: (site_oidc_client_secret_check.status | default(-1) | int) not in [-1, 500, 502, 503, 504]
+  retries: 5
+  delay: 2
+  when:
+    - site_oidc_client_get.status == 200
+    - _method in ['client_secret_post', 'client_secret_basic']
+  no_log: true
+
+- name: Compare the client Hydra holds with the desired one
+  vars:
+    _cur: "{{ site_oidc_client_get.json | default({}) }}"
+    _want: "{{ site_oidc_client_body }}"
+    _check: "{{ site_oidc_client_secret_check }}"
+    _error: "{{ (_check.json | default({}, true)).error | default('') }}"
+  ansible.builtin.set_fact:
+    site_oidc_client_drift: >-
+      {{ (_cur.client_name | default('')) != _want.client_name
+         or ((_cur.redirect_uris | default([]) | sort) != (_want.redirect_uris | sort))
+         or ((_cur.grant_types | default([]) | sort) != (_want.grant_types | sort))
+         or ((_cur.response_types | default([]) | sort) != (_want.response_types | sort))
+         or ((_cur.audience | default([]) | sort) != (_want.audience | sort))
+         or (_cur.scope | default('')) != _want.scope
+         or (_cur.token_endpoint_auth_method | default('')) != _want.token_endpoint_auth_method
+         or (_cur.skip_consent | default(false)) != true
+         or (_cur.access_token_strategy | default('opaque')) != 'jwt'
+         or (_cur.metadata | default({}, true)) != _want.metadata }}
+    # held: Hydra took this run's secret; re-minted: it refused it;
+    # unchecked: the client signs in by a method the check cannot use, and
+    # the field drift above rewrites it; unknown: any other answer.
+    site_oidc_client_secret_state: >-
+      {{ 'unchecked' if (_check.skipped | default(false))
+         else ('re-minted' if (_check.status == 401 and _error == 'invalid_client')
+         else ('held' if (_check.status == 400 and _error in ['invalid_grant', 'unauthorized_client'])
+         else 'unknown')) }}
+    site_oidc_client_secret_answer: "{{ _check.status | default('none') }} {{ _error }}"
+  when: site_oidc_client_get.status == 200
+  no_log: true
+
+- name: Stop when Hydra's token endpoint gave no answer about the secret
+  ansible.builtin.assert:
+    that:
+      - site_oidc_client_secret_state != 'unknown'
+    fail_msg: >-
+      Hydra's token endpoint at {{ site_oidc_client_hydra_public }} answered
+      {{ site_oidc_client_secret_answer }} when the run checked the secret of
+      {{ site_oidc_client_id }}, not 401 invalid_client (a different secret) or
+      400 invalid_grant (the same one). Nothing was written.
+    quiet: true
+  when: site_oidc_client_get.status == 200
+
+- name: Update the client (PUT on drift or a new secret)
+  ansible.builtin.uri:
+    url: "{{ site_oidc_client_hydra_admin }}/admin/clients/{{ site_oidc_client_id | urlencode }}"
+    method: PUT
+    body_format: json
+    body: "{{ site_oidc_client_body }}"
+    status_code: 200
+  register: site_oidc_client_update
+  when:
+    - site_oidc_client_get.status == 200
+    - (site_oidc_client_drift | default(false) | bool) or (site_oidc_client_secret_state | default('held')) != 'held'
+  no_log: true
+
+- name: Say what was written
+  ansible.builtin.debug:
+    msg: >-
+      {{ site_oidc_client_id }} at the hub's Hydra (redirect
+      {{ site_oidc_redirect_uri }}):
+      {{ 'created' if site_oidc_client_get.status == 404
+         else ((['updated (drift)'] if (site_oidc_client_drift | default(false) | bool) else [])
+               + (['secret re-minted: the client now holds a new secret'] if site_oidc_client_secret_state | default('held') == 're-minted' else [])
+               + (['secret written: the client signed in by a method the secret check cannot use'] if site_oidc_client_secret_state | default('held') == 'unchecked' else []))
+              | join('; ') or 'no change' }}

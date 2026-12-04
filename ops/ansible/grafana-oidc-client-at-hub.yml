@@ -6,12 +6,10 @@
 #
 # A Hydra client is a class 5 write that only the hub makes
 # (docs/design/island-mode-write-inventory.md, K15): the client is declared
-# once, at the hub, and replicates to every site's Hydra. A joining site that
-# runs Grafana on its core node (obs.yml, a site with no obs host of its own)
-# therefore gets its client here, at the hub, under its own id,
-# `grafana-<site_id>`, with its own redirect URI and its own secret. One id
-# shared by several sites would let each site's write replace the others'
-# redirect URI and secret.
+# once, at the hub. A joining site that runs Grafana on its core node
+# (obs.yml, a site with no obs host of its own) therefore gets its client
+# here, at the hub, under its own id, `grafana-<site_id>`, with its own
+# redirect URI and its own secret.
 #
 # `goatbuilder join-node` runs this play in phase 13, before obs.yml runs on
 # the joining site's node with obs_grafana_oidc_client_at_hub=true and
@@ -19,20 +17,18 @@
 #
 #   cd ops/ansible
 #   ansible-playbook -i <inventory> grafana-oidc-client-at-hub.yml \
-#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts \
+#     -e joining_site_id=<the joining group's site_id> \
+#     -e expected_goatnet_hub=<the goatnet's hub, as join-node reads it>
 #
 # The client is written at the hub's admin writer, the one host of the hub's
-# group that runs Hydra and whose writes Spock replicates: the host whose
+# group that runs Hydra and makes the hub's admin writes: the host whose
 # router_role is admin_write_role (A unless moved), or the group's only host
 # when none declares a router_role (ADR 1084 §D3, tasks/assert-admin-write-host.yml).
-# Never the group's first host by position: a standby listed first would take
-# the client into a Hydra no other site reads.
+# Never the group's first host by position.
 #
-# The play refuses, before any write, when the inventory holds no host of
-# either group, when the hub's group has no single admin writer, when the joining site's group declares no site_id or
-# site_dns_zone, when the goatnet names no hub (goatnet_hub_site), and when
-# the target is not the hub: its Spock node name, derived as
-# spock-mesh-peering derives it, must equal goatnet_hub_site.
+# The play checks the hub, the joining site and the client's values, and
+# refuses before any call to Hydra when a check fails.
 #
 # The secret is read from the environment under the joining site's name,
 # <SITE>_GRAFANA_OIDC_CLIENT_SECRET (the joining site's site_id upper-cased,
@@ -53,6 +49,35 @@
           site's group>, each a group with a host in this inventory. target is
           {{ target | default('unset') }}, joining_site_group is
           {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    # join-node reads the hub from the checkout's group_vars and passes it as
+    # expected_goatnet_hub. Ansible resolves goatnet_hub_site from every
+    # source it loads (group_vars and host_vars beside the playbook and beside
+    # each inventory, inventory variables): each host of the hub's group
+    # resolves it to that hub, and each host of the joining group that
+    # resolves it at all resolves it to that hub.
+    - name: Every host of both groups names the hub join-node expects
+      vars:
+        _expected: "{{ expected_goatnet_hub | default('') | string }}"
+        _hub_off: >-
+          {%- set off = [] -%}
+          {%- for h in (groups[target] + groups[joining_site_group]) | unique -%}
+          {%- set v = hostvars[h].goatnet_hub_site | default(none) -%}
+          {%- if v is none or (v | string) == '' -%}
+          {%- if h in groups[target] -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to nothing') -%}{%- endif -%}
+          {%- elif (v | string) != _expected -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to ' ~ v) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ off }}
+      ansible.builtin.assert:
+        that:
+          - _expected | length > 0
+          - _hub_off | length == 0
+        fail_msg: >-
+          {{ ('Pass -e expected_goatnet_hub=<the goatnet hub join-node read>.' if _expected | length == 0
+              else (_hub_off | join('; ') ~ '; join-node expects ' ~ _expected ~ '.')) }}
+          Every site group names the same hub; correct goatnet_hub_site where
+          these hosts take it from. Nothing was written.
         quiet: true
 
     - name: Find the hub's admin writer
@@ -96,6 +121,7 @@
     admin_write_surface: "a joining site's Grafana OAuth2 client (Hydra, class 5)"
     _joining: "{{ hostvars[groups[joining_site_group][0]] }}"
     _joining_site: "{{ _joining.site_id | default('') }}"
+    _joining_zone: "{{ _joining.site_dns_zone | default('') }}"
     _joining_env: "{{ _joining_site | upper | replace('-', '_') }}"
     _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
 
@@ -106,6 +132,11 @@
     grafana_oidc_issuer_url: "https://oauth2.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}"
     grafana_oidc_redirect_uri: "https://grafana.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}/login/generic_oauth"
     operator_idp_grafana_client_secret: "{{ lookup('env', _joining_env ~ '_GRAFANA_OIDC_CLIENT_SECRET') }}"
+    # The client records the site, surface and zone it was written for.
+    grafana_oidc_client_metadata:
+      goat_site: "{{ _joining_site }}"
+      goat_surface: grafana
+      goat_zone: "{{ _joining_zone }}"
 
   pre_tasks:
     # A hard failure, never the guard's skip: a skipped host would end this
@@ -136,6 +167,36 @@
           group_vars; the client's id and redirect URI are built from them.
         quiet: true
 
+    - name: The joining site's name and zone are DNS names
+      ansible.builtin.assert:
+        that:
+          # \Z, not $: $ also matches before a trailing newline.
+          - _joining_site is match('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\Z')
+          - _joining_zone is match('(?=.{1,253}\\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\\Z')
+        fail_msg: >-
+          {{ joining_site_group }}'s site_id must be one DNS label (lower-case
+          letters, digits and '-') and its site_dns_zone a host name; the
+          client's id and redirect URI are built from them. Nothing was written.
+        quiet: true
+
+    # The redirect URI is https://<host>/<path>, its host inside the joining
+    # site's names (.<site_id>.<zone>), with no user part or port.
+    - name: The redirect URI's host is the joining site's own
+      vars:
+        _suffix: ".{{ _joining_site }}.{{ _joining_zone }}"
+        _host: "{{ grafana_oidc_redirect_uri | regex_replace('^https://([^/]*)/.*$', '\\1') }}"
+      ansible.builtin.assert:
+        that:
+          - grafana_oidc_redirect_uri is match('https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?/[^@\\s]*\\Z')
+          - _host.endswith(_suffix)
+          - (_host | length) > (_suffix | length)
+        fail_msg: >-
+          The redirect URI of {{ grafana_oidc_client_id }},
+          {{ grafana_oidc_redirect_uri }}, must be https://<host>/<path> with a
+          host name ending in {{ _suffix }}, the joining site's own names.
+          Nothing was written.
+        quiet: true
+
     - name: This is the goatnet's hub
       ansible.builtin.assert:
         that:
@@ -155,6 +216,64 @@
         fail_msg: >-
           {{ joining_site_group }} is the hub's own site: its Grafana client is
           written by obs.yml at its own Hydra.
+        quiet: true
+
+    # The id is grafana-<site_id> whatever a variable passed to the run says,
+    # and never the default id, grafana.
+    - name: The client id is the joining site's own
+      ansible.builtin.assert:
+        that:
+          - _joining_site is match('[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\Z')
+          - grafana_oidc_client_id == 'grafana-' ~ _joining_site
+          - grafana_oidc_client_id != 'grafana'
+        fail_msg: >-
+          The client id {{ grafana_oidc_client_id }} is not
+          grafana-{{ _joining_site }}, or {{ joining_site_group }}'s site_id is
+          not one DNS label (lower-case letters, digits and '-'). Nothing was
+          written.
+        quiet: true
+
+    # Every host of the joining group is of the site its group_vars declare
+    # (join-node passes that site_id as joining_site_id): a host's own vars do
+    # not name another site.
+    - name: Every host of the joining group is of its site
+      vars:
+        _off: >-
+          {%- set w = [] -%}
+          {%- for h in groups[joining_site_group] -%}
+          {%- if (hostvars[h].site_id | default('') | string) != (joining_site_id | default('') | string) -%}
+          {%- set _ = w.append(h ~ ' (' ~ (hostvars[h].site_id | default('') | string) ~ ')') -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ w }}
+      ansible.builtin.assert:
+        that:
+          - joining_site_id is defined
+          - (joining_site_id | string | length) > 0
+          - _off | length == 0
+        fail_msg: >-
+          Every host of {{ joining_site_group }} must resolve the site_id its
+          group_vars declare, passed as joining_site_id
+          ({{ joining_site_id | default('unset') }}); {{ _off | join(', ') }}
+          resolve another. Correct that host's host_vars or inventory line, or
+          pass -e joining_site_id=<the group's site_id>. Nothing was written.
+        quiet: true
+
+    # The site_id is the joining group's own: no other group of the inventory
+    # declares it.
+    - name: The joining site's name is its own
+      vars:
+        _same_site_elsewhere: >-
+          {{ hostvars | dict2items | selectattr('value.site_id', 'defined')
+             | selectattr('value.site_id', 'equalto', _joining_site)
+             | map(attribute='key') | reject('in', groups[joining_site_group]) | list }}
+      ansible.builtin.assert:
+        that:
+          - _same_site_elsewhere | length == 0
+        fail_msg: >-
+          {{ joining_site_group }}'s site_id {{ _joining_site }} is declared by
+          another site in this inventory ({{ _same_site_elsewhere | join(', ') }}).
+          Nothing was written.
         quiet: true
 
     - name: The client secret is present, resolved and long enough
@@ -179,6 +298,37 @@
       until: _hydra_ready is succeeded
       retries: 5
       delay: 2
+
+    - name: Read the client of this id at Hydra
+      ansible.builtin.uri:
+        url: "{{ grafana_oidc_hydra_admin }}/admin/clients/{{ grafana_oidc_client_id | urlencode }}"
+        status_code: [200, 404]
+        return_content: true
+      register: _grafana_client_held
+
+    # Written only when Hydra holds none of this id, or one whose metadata
+    # records this site, surface and zone.
+    - name: A client of this id belongs to this site, surface and zone
+      vars:
+        _held: "{{ (_grafana_client_held.json | default({}, true)).metadata | default({}, true) }}"
+      ansible.builtin.assert:
+        that:
+          - >-
+            _grafana_client_held.status == 404
+            or ((_held.goat_site | default('')) == _joining_site
+                and (_held.goat_surface | default('')) == 'grafana'
+                and (_held.goat_zone | default('')) == _joining_zone)
+        fail_msg: >-
+          Hydra holds a client {{ grafana_oidc_client_id }} that records site
+          '{{ _held.goat_site | default('') }}', surface
+          '{{ _held.goat_surface | default('') }}' and zone
+          '{{ _held.goat_zone | default('') }}', not {{ _joining_site }},
+          grafana and {{ _joining_zone }}. No client was written. When only the
+          zone differs, correct site_dns_zone in {{ joining_site_group }}'s
+          group_vars; otherwise, or when the client records none of them,
+          remove the stale client {{ grafana_oidc_client_id }} at the hub's
+          Hydra by hand and run again.
+        quiet: true
 
   roles:
     - role: grafana-oidc-client
