@@ -37,6 +37,13 @@ class BootstrapPinned(unittest.TestCase):
         env = (ROOT / "ops/ansible/tasks/mgmt-host-ceilings-env.yml").read_text()
         self.assertIn("{ key: MGMT_HOST_BOOTSTRAP_IMAGE, var: mgmt_host_bootstrap_image }", env)
 
+    def test_the_run_on_demand_cli_claims_no_ledger_row(self):
+        # The bootstrap CLI runs on demand (compose run --rm); no play deploys it or writes
+        # its deploy-ledger row, so a ledger_component would leave goatbuilder status and the
+        # deploy-ledgers-match-main acceptance row calling it pending on every stand-up.
+        pins = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())
+        self.assertIsNone(pins["components"]["mgmt-host-bootstrap"]["ledger_component"])
+
 
 if __name__ == "__main__":
     unittest.main()

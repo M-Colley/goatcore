@@ -46,7 +46,8 @@ components:
     fleet: ghcr.io/{{ ghcr_org }}/mgmt-host-bootstrap@sha256:bb3fa8b03e923b89cec7d333750ef6ec390f0b742af066e3b0aeca031c12f4eb
     image_workflow: .github/workflows/mgmt-host-bootstrap.yml
     deploy_playbook: mgmt-host.yml
-    ledger_component: mgmt-host-bootstrap
+    # Run on demand (compose run --rm): no play writes a deploy-ledger row for it.
+    ledger_component: null
   # The outbound republisher of a sovereign peering, on the core host the edge
   # dials (roles/goat-fed-republisher, peering phase 12). The digest is the
   # multi-arch index goat-fed-republisher-image.yml published from main at 4f1493b.
