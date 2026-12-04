@@ -1,0 +1,14 @@
+code: GB-492
+tool: ansible
+title: a key service's standby does not match whether its site is the founder
+what: "grant-keyd is single-homed: one writer of keys/** per goatnet, the founder's (ADR 1287; single_homed_role in ops/pins/fleet-pins.yaml). The grant-keyd role runs a site's key service in standby exactly when the site is not the founder (goatnet_founder: false). A joining site with no grant_keyd_standby, or false, would publish keys/** beside the founder's; a founder in standby would leave the goatnet with no writer. The role stops before it changes anything, whichever playbook or script runs it."
+causes:
+  - "the joining site's group_vars were written before grant_keyd_standby existed"
+  - "grant_keyd_standby: true was copied into the founder's group_vars, or set as an extra-var or in host_vars"
+fixes:
+  - "at a joining site, add grant_keyd_standby: true to group_vars/<site>_hosts; the standby also needs a grant_keyd_image that ops/goatbuilder/image-features.yaml lists with standby (GB-494)"
+  - "at the founder, remove grant_keyd_standby from its group_vars, host_vars and the command line"
+read: docs/adr/1287-grant-keyd-is-single-homed-at-the-founder-one-writer-of-keys.md
+exit: 2
+matches:
+  - "GB-492: "

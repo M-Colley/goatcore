@@ -87,6 +87,8 @@ pub struct Daemon<R: AudienceResolver, P: BundlePublisher> {
     /// shows the flat-wrap ceiling approaching on a real audience rather than
     /// in a benchmark.
     last_rotation_ms: BTreeMap<String, u64>,
+    /// Standby (config `standby`): sweep and republish publish nothing.
+    standby: bool,
 }
 
 fn now_secs() -> u64 {
@@ -105,7 +107,15 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             fingerprints: BTreeMap::new(),
             unpublished_since: BTreeMap::new(),
             last_rotation_ms: BTreeMap::new(),
+            standby: false,
         }
+    }
+
+    /// A daemon that publishes nothing: every sweep and republish is a no-op, so
+    /// it stands ready while another site's key service answers.
+    pub fn with_standby(mut self, standby: bool) -> Self {
+        self.standby = standby;
+        self
     }
 
     /// Per-release-set unix second at which a still-unpublished audience change
@@ -123,6 +133,9 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
     /// changed since the last generation. Never returns Err — each release-set's
     /// outcome is reported independently so one failure doesn't stall the others.
     pub fn sweep(&mut self, release_sets: &[String]) -> Vec<SweepOutcome> {
+        if self.standby {
+            return Vec::new();
+        }
         // Disjoint field borrows so `svc.rotate_to(.., publisher)` type-checks.
         let Self {
             svc,
@@ -131,6 +144,7 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             fingerprints,
             unpublished_since,
             last_rotation_ms,
+            ..
         } = self;
         // Drop bookkeeping for release-sets that have left the sweep list, so a
         // retired set does not leave a drift series pinned at its last value.
@@ -202,6 +216,9 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
 
     /// Re-sign and republish every retained bundle under the current signer.
     pub fn republish(&mut self) -> Result<usize, grant_crypto::service::ServiceError> {
+        if self.standby {
+            return Ok(0);
+        }
         self.svc.republish(&self.publisher)
     }
 
@@ -294,6 +311,27 @@ mod tests {
                 members: 1
             }]
         );
+    }
+
+    #[test]
+    fn a_standby_daemon_publishes_nothing() {
+        let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
+        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let mut d = Daemon::new(svc, resolver, CountingPublisher::default()).with_standby(true);
+        let sets = vec!["rs".to_string()];
+        assert_eq!(d.sweep(&sets), vec![]);
+        d.resolver.0.borrow_mut().pop();
+        assert_eq!(d.sweep(&sets), vec![]);
+        assert_eq!(d.republish().unwrap(), 0);
+        assert_eq!(*d.publisher.0.borrow(), 0, "nothing reached the publisher");
+        assert!(d.unpublished_since().is_empty());
+        // Turned off, the same daemon rotates on its next sweep.
+        let mut d = d.with_standby(false);
+        assert!(matches!(
+            d.sweep(&sets).as_slice(),
+            [SweepOutcome::Rotated { generation: 1, .. }]
+        ));
+        assert_eq!(*d.publisher.0.borrow(), 1);
     }
 
     #[test]

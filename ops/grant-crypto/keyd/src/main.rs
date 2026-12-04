@@ -133,7 +133,11 @@ fn main() -> Result<(), BoxErr> {
             ))
         }
     };
-    let mut daemon = Daemon::new(svc, resolver, publisher);
+    let mut daemon = Daemon::new(svc, resolver, publisher).with_standby(cfg.standby);
+    metrics.set_standby(cfg.standby);
+    if cfg.standby {
+        eprintln!("grant-keyd: STANDBY: connected and healthy, publishing nothing; another site's key service is the goatnet's writer of keys/**");
+    }
 
     // The sweep list = which release-sets to rotate. In grant-row mode it is
     // DERIVED each sweep from the portal's producers-with-active-grants
@@ -200,7 +204,8 @@ fn main() -> Result<(), BoxErr> {
             Err(e) => eprintln!("grant-keyd: signer reload: {e}"),
         }
         for rs in &sets {
-            if !looked_up.insert(rs.clone()) {
+            // A standby daemon adopts nothing: it publishes nothing to re-sign.
+            if cfg.standby || !looked_up.insert(rs.clone()) {
                 continue;
             }
             let Some((validator, ks_id)) = &own_bundles else {

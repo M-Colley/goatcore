@@ -80,6 +80,15 @@ pub struct Config {
     /// Seconds between rotation sweeps.
     #[serde(default = "default_poll")]
     pub poll_interval_secs: u64,
+    /// Standby: the daemon runs (its SVID, its connection to the router, its
+    /// health and metrics) and publishes nothing, so a second site's key service
+    /// stands ready while another site's answers for the goatnet's release-sets
+    /// (ADR 1164). grant-keyd is single-homed, one writer of `keys/**` per
+    /// goatnet (ADR 1287; `single_homed_role` in `ops/pins/fleet-pins.yaml`); a standby
+    /// taking over as the writer is designed, not built. No audience source is
+    /// needed while it is on.
+    #[serde(default)]
+    pub standby: bool,
     /// Zenoh connect endpoints (e.g. `["tls/host:7447"]`). Empty = the default
     /// Zenoh config (peer scouting).
     #[serde(default)]
@@ -149,7 +158,7 @@ impl Config {
         // is fine. In operator-declared mode the release_sets ARE the source of
         // truth, so they must be present and non-empty (fail-closed).
         let grant_row_mode = self.portal_url.is_some();
-        if !grant_row_mode {
+        if !grant_row_mode && !self.standby {
             if self.release_sets.is_empty() {
                 return Err(ServiceError::Resolve(
                     "config: no release_sets declared (operator-declared mode)".into(),
@@ -242,6 +251,21 @@ mod tests {
         assert_eq!(cfg.poll_interval_secs, 30); // default
         assert_eq!(cfg.release_sets["coalition-air"], vec!["a", "b"]);
         assert!(cfg.zenoh_connect.is_empty());
+    }
+
+    #[test]
+    fn a_standby_daemon_needs_no_audience() {
+        let p = write(
+            r#"{"signer_id":"s","signing_key_pem":"k","cert_dir":"d","release_sets":{},"standby":true}"#,
+        );
+        let cfg = Config::load(&p).unwrap();
+        assert!(cfg.standby);
+        let p =
+            write(r#"{"signer_id":"s","signing_key_pem":"k","cert_dir":"d","release_sets":{}}"#);
+        assert!(
+            Config::load(&p).is_err(),
+            "without standby an empty audience is still refused"
+        );
     }
 
     #[test]

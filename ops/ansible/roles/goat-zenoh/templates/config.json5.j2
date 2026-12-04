@@ -2057,8 +2057,15 @@
       // the baseline pair is how every meter is granted) + writes only its own
       // ops/fabric/topology/** surface (ADR 1160).
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-topology"], subjects: ["infra-topology"] },
-      // grant-keyd: baseline read/deliver + writes its own keys/** bundle surface.
+      // grant-keyd: baseline read/deliver + writes its own keys/** bundle surface,
+      // only at the site whose key service is the goatnet's one writer. A site
+      // whose key service is a standby (grant_keyd_standby, ADR 1164) admits it
+      // read/deliver only: this router refuses its keys/** puts.
+{% if grant_keyd_standby | default(false) | bool %}
+      { rules: ["trial-peer-r-all", "trial-peer-deliver-all"], subjects: ["infra-keyd"] },
+{% else %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-keys"], subjects: ["infra-keyd"] },
+{% endif %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-attest"], subjects: ["infra-ntp-health-pub"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-health"], subjects: ["infra-time-health"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-peer-health"], subjects: ["infra-peer-health"] },

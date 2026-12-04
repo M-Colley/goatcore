@@ -18,3 +18,5 @@ mesh_enrollment_url: https://netbird.zagros.example.org:443
 site_id: gamma
 site_dns_zone: zagros.example.org
 signal_federation_absent_reason: one management node at gamma holds every peer that signals through it
+# Its key service is a standby (GB-487): the founder's writes keys/**.
+grant_keyd_standby: true

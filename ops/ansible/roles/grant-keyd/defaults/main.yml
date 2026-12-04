@@ -67,6 +67,22 @@ grant_keyd_self_member: false
 grant_keyd_args: []
 
 grant_keyd_poll_interval_secs: 30
+
+# Standby (ADR 1164): the daemon runs (its SVID, its connection to the router,
+# its health and metrics) and publishes nothing, while another site's key service
+# answers for the goatnet's release-sets. grant-keyd is single-homed, one writer
+# of keys/** per goatnet (ADR 1287; single_homed_role in ops/pins/fleet-pins.yaml). A
+# joining site declares grant_keyd_standby: true in its own group_vars (join-node
+# refuses the join without it, GB-487), and its router then grants keyd no
+# keys/** write. A standby taking over as the writer is designed, not built. In
+# standby no audience source is needed, so grant_keyd_portal_url may be empty.
+grant_keyd_standby: false
+# The images that know standby (join-node reads the same file), and how long a
+# standby must stay up before the deploy calls it a success.
+grant_keyd_standby_digests_file: "{{ role_path }}/../../../goatbuilder/image-features.yaml"
+grant_keyd_standby_settle_secs: 20
+grant_keyd_standby_wait_retries: 24
+grant_keyd_standby_wait_delay: 5
 grant_keyd_rust_log: "grant_keyd=info,zenoh=warn"
 
 # --- Grant-row audience mode (Piece B, ADR 1102) -------------------------
@@ -103,4 +119,5 @@ grant_keyd_portal_public_host: "portal.{{ site_id | default('') }}.{{ site_dns_z
 # The URI-SAN prefix portal-minted member certs carry. DERIVED from the
 # portal's own signing prefix so the two cannot disagree: a keyd config copied
 # from another goatnet would reject every member.
-grant_keyd_portal_uri_prefix: "{{ portal_cert_sign_uri_prefix | mandatory }}"
+# A standby keyd resolves no members, so it does not need the prefix.
+grant_keyd_portal_uri_prefix: "{{ (portal_cert_sign_uri_prefix | default('')) if (grant_keyd_standby | bool) else (portal_cert_sign_uri_prefix | mandatory) }}"

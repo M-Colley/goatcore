@@ -64,6 +64,12 @@ phases:
     label: "the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only: what an observability machine of the site scrapes"
     plays:
       - {play: node-exporter-deploy.yml, args: "-e target={site_group} -e node_exporter_listen_on_mesh=true"}
+  # The site's key service in standby (ADR 1164): its SVID from the site's own
+  # SPIRE server, admitted by the site's router, publishing nothing while the
+  # founder's key service answers. Only with a pinned image that knows standby
+  # (ops/goatbuilder/image-features.yaml); otherwise a SKIP line names it.
+  - builtin: key-service
+    when: joiner
   - builtin: mesh-dns
     when: joiner
   - builtin: single-host-obs

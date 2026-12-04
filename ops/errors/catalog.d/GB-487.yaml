@@ -1,0 +1,13 @@
+code: GB-487
+tool: goatbuilder
+title: a joining site does not declare its key service a standby
+what: "grant-keyd is single-homed: one writer of keys/** per goatnet, the founder's (ADR 1287; single_homed_role in ops/pins/fleet-pins.yaml). A joining site's key service runs in standby, and that is the site's declared state, grant_keyd_standby: true in its own group_vars, so every run of grant-keyd-deploy.yml for the site keeps it. The site's group_vars do not set it, set it false (a joining site taking over as the writer is designed, not built), or group_vars/all sets it, which would put the founder's key service in standby too. join-node refuses when it makes the plan, before any phase changes the machine."
+causes:
+  - "the joining site's group_vars were written before join-node ran its key service"
+  - "grant_keyd_standby was set in group_vars/all"
+fixes:
+  - "add grant_keyd_standby: true to group_vars/<site>_hosts, remove it from group_vars/all, then run join-node again"
+read: docs/adr/1287-grant-keyd-is-single-homed-at-the-founder-one-writer-of-keys.md
+exit: 1
+matches:
+  - "GB-487: "

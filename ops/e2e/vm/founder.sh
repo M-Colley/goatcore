@@ -834,6 +834,8 @@ EOF
     on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && sed -i -e '/^spire_trust_domain:/d' -e 's/[A-Z0-9_]*_SPIRE_DB_PASS/${JUP}_SPIRE_DB_PASS/' $JG/*.yml && cat > /tmp/joiner.yml" <<EOF
 goatnet_founder: false
 join_founder_site: $NET
+# Its key service is a standby: the founder's is the one writer of keys/** (GB-487).
+grant_keyd_standby: true
 site_id: $JSITE
 site_id_upper: $JUP
 site_dns_zone: $zone

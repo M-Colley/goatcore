@@ -161,6 +161,8 @@ fn site(prepared: bool) -> Site {
         "ops/ansible/names-collector-deploy.yml",
         "ops/ansible/oci-substrate-deploy.yml",
         "ops/ansible/host-net-publish-deploy.yml",
+        // The site's key service in standby (ADR 1164).
+        "ops/ansible/grant-keyd-deploy.yml",
         // The real phone scripts and the class's declarations.
         "ops/scripts/phone-node-ssh.sh",
         // Phase 1: the phone answers over USB.

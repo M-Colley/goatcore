@@ -32,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -133,6 +133,9 @@ pub struct Metrics {
     enumerate_errors: AtomicU64,
     sets_swept: AtomicU64,
     sets: Mutex<BTreeMap<String, SetState>>,
+    /// Config `standby`: this daemon publishes nothing while another site's
+    /// key service is the goatnet's writer.
+    standby: AtomicBool,
 }
 
 fn now_secs() -> u64 {
@@ -168,7 +171,13 @@ impl Metrics {
             enumerate_errors: AtomicU64::new(0),
             sets_swept: AtomicU64::new(0),
             sets: Mutex::new(BTreeMap::new()),
+            standby: AtomicBool::new(false),
         })
+    }
+
+    /// Report the daemon's role: `true` for a standby, which publishes nothing.
+    pub fn set_standby(&self, standby: bool) {
+        self.standby.store(standby, Ordering::Relaxed);
     }
 
     /// Record one completed sweep of `swept` release-sets. Call this even when
@@ -281,6 +290,14 @@ impl Metrics {
             "gauge",
             "1 whenever the daemon answers a scrape. Alert on absent(), not on the value.",
             format_args!("grant_keyd_up 1\n"),
+        );
+
+        push(
+            &mut out,
+            "grant_keyd_standby",
+            "gauge",
+            "1 when this daemon is a standby and publishes nothing; 0 when it is the goatnet's writer of keys/**.",
+            format_args!("grant_keyd_standby {}\n", u8::from(self.standby.load(Ordering::Relaxed))),
         );
 
         push(&mut out, "grant_keyd_build_info", "gauge",
@@ -936,7 +953,25 @@ mod tests {
                 enumerate_errors: AtomicU64::new(0),
                 sets_swept: AtomicU64::new(0),
                 sets: Mutex::new(BTreeMap::new()),
+                standby: AtomicBool::new(self.standby.load(Ordering::Relaxed)),
             }
         }
+    }
+
+    /// The standby gauge: 0 for the goatnet's writer, 1 for a standby, the role
+    /// each daemon runs in.
+    #[test]
+    fn the_standby_gauge_reports_the_daemons_role() {
+        let m = Metrics::new(
+            "signer",
+            KeySourceMode::Svid,
+            AudienceSource::OperatorDeclared,
+            60,
+        );
+        let body = m.render();
+        assert!(body.contains("# TYPE grant_keyd_standby gauge"), "{body}");
+        assert!(body.contains("\ngrant_keyd_standby 0\n"), "{body}");
+        m.set_standby(true);
+        assert!(m.render().contains("\ngrant_keyd_standby 1\n"));
     }
 }

@@ -10,11 +10,16 @@
   "portal_ca_bundle": "/ca/ca-root.pem",
   "portal_uri_prefix": {{ grant_keyd_portal_uri_prefix | to_json }},
 {% endif %}
-{% if grant_keyd_portal_url %}
+{% if grant_keyd_portal_url and not (grant_keyd_standby | default(false) | bool) %}
   "portal_url": {{ grant_keyd_portal_url | to_json }},
   "portal_token": {{ grant_keyd_portal_token | to_json }},
 {% endif %}
   "poll_interval_secs": {{ grant_keyd_poll_interval_secs }},
+{# Written only in standby: an image that does not know the key refuses the
+   config, and the founder's writer may run such an image (ADR 1287). #}
+{% if grant_keyd_standby | default(false) | bool %}
+  "standby": true,
+{% endif %}
   "zenoh_connect": ["{{ grant_keyd_zenoh_endpoint }}"],
   "zenoh_tls_root_ca": "/ca/ca-root.pem",
   "zenoh_tls_cert": "/svid/grant-keyd-cert.pem",

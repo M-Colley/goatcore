@@ -1,0 +1,12 @@
+code: GB-486
+tool: goatbuilder
+title: the list of grant-keyd images that know standby cannot be read
+what: "join-node runs a joining site's key service in standby only when the site pins a grant-keyd image that knows standby. ops/goatbuilder/image-features.yaml lists those images under grant-keyd: standby: images: as sha256 digests. The file is in the checkout and is not YAML, has no such list, or holds an entry that is not a sha256 digest. join-node refuses when it makes the plan, and the grant-keyd role refuses a standby deploy before it changes anything, rather than read the list as empty."
+causes:
+  - "a hand edit of ops/goatbuilder/image-features.yaml left it malformed"
+fixes:
+  - "restore the file's shape: grant-keyd: standby: images: [\"sha256:<64 hex>\", ...], an empty list when no image knows standby; then run join-node or the deploy again"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "GB-486: "

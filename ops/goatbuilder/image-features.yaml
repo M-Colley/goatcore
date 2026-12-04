@@ -1,0 +1,15 @@
+# Which images of a component know a feature that join-node or standup turns on.
+# A step that needs the feature runs only when the group's pin names one of these
+# images; otherwise it is skipped with a line naming what to pin. These are the
+# product's own images, not any deployment's.
+#
+# grant-keyd standby (ADR 1164: a joining site's key service runs, publishing
+# nothing, while the founder's answers). `images`: the sha256 digests of the
+# grant-keyd images built with the config option `standby`, oldest first; the
+# first is the minimum. The image build's release step appends a digest, in the
+# change that brings that image into the release ladder; nothing appends one by
+# itself. join-node reads this file from the checkout, so no goatbuilder rebuild
+# is needed. Empty: no image knows standby yet.
+grant-keyd:
+  standby:
+    images: []

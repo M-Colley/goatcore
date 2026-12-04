@@ -1,0 +1,56 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# A standby is a success only when grant-keyd stays up: running, not restarting,
+# with the same restart count across the settle window, and healthy when the
+# container has a healthcheck. Otherwise the deploy fails with GB-494, naming
+# the image, rather than reporting success over a restart loop.
+
+- name: grant-keyd | standby restart count when it starts
+  ansible.builtin.command:
+    cmd: docker inspect grant-keyd
+  register: grant_keyd_standby_first
+  changed_when: false
+  failed_when: false
+  when: grant_keyd_standby | bool
+
+- name: grant-keyd | let the standby settle
+  ansible.builtin.wait_for:
+    timeout: "{{ grant_keyd_standby_settle_secs | int }}"
+  when: grant_keyd_standby | bool and (grant_keyd_standby_settle_secs | int) > 0
+
+- name: grant-keyd | wait for the standby to be running and healthy
+  ansible.builtin.command:
+    cmd: docker inspect grant-keyd
+  register: grant_keyd_standby_state
+  vars:
+    gk_s: "{{ ((grant_keyd_standby_state.stdout | default('[{}]', true) | from_json) | first).State | default({}) }}"
+  until: >-
+    grant_keyd_standby_state.rc == 0 and gk_s.Status | default('') == 'running'
+    and (gk_s.Health is not defined or gk_s.Health.Status == 'healthy')
+  retries: "{{ grant_keyd_standby_wait_retries | int }}"
+  delay: "{{ grant_keyd_standby_wait_delay | int }}"
+  changed_when: false
+  failed_when: false
+  when: grant_keyd_standby | bool
+
+- name: grant-keyd | the standby is running steadily (GB-494)
+  vars:
+    gk_first: "{{ (grant_keyd_standby_first.stdout | default('[{}]', true) | from_json) | first if grant_keyd_standby_first.rc == 0 else {} }}"
+    gk_last: "{{ (grant_keyd_standby_state.stdout | default('[{}]', true) | from_json) | first if grant_keyd_standby_state.rc == 0 else {} }}"
+    gk_s: "{{ gk_last.State | default({}) }}"
+  ansible.builtin.assert:
+    that:
+      - gk_s.Status | default('') == 'running'
+      - not (gk_s.Restarting | default(false) | bool)
+      - gk_s.Health is not defined or gk_s.Health.Status == 'healthy'
+      - (gk_last.RestartCount | default(-1) | int) == (gk_first.RestartCount | default(-2) | int)
+    fail_msg: >-
+      GB-494: grant-keyd in standby is not running steadily on {{ grant_keyd_image }}:
+      status {{ gk_s.Status | default('unknown') }}{{ (', health ' ~ gk_s.Health.Status) if gk_s.Health is defined else '' }},
+      restarts {{ gk_first.RestartCount | default('?') }} then {{ gk_last.RestartCount | default('?') }}.
+      An image that does not know standby refuses the config and restarts: read
+      docker logs grant-keyd, and pin an image ops/goatbuilder/image-features.yaml lists
+      under grant-keyd: standby: images:.
+    quiet: true
+  when: grant_keyd_standby | bool

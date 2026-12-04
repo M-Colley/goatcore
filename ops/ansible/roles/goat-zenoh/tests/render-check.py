@@ -461,6 +461,20 @@ for identity in ["per-vendor", "per-uuid-slot-pool"]:
               f"{identity}/{count}: creates only the declared peer stores")
         check(brace_balanced(cfg), f"{identity}/{count}: balanced config")
 
+print("== keys/** write only at the key service's writer site (grant-keyd standby) ==")
+for identity in ("per-vendor", "per-uuid-slot-pool"):
+    extra = {"zenoh_slot_pool_salt": "s"} if identity == "per-uuid-slot-pool" else {}
+    for standby, writes in ((None, True), (False, True), (True, False), ("true", False)):
+        kw = dict(zenoh_identity_model=identity, **extra)
+        if standby is not None:
+            kw["grant_keyd_standby"] = standby
+        cfg = render(**kw)
+        grant = re.search(r'\{ rules: \[([^\]]*)\], subjects: \["infra-keyd"\] \}', cfg)
+        check(grant is not None, f"{identity}/standby={standby}: infra-keyd keeps its read grant")
+        has_w = grant is not None and '"infra-w-keys"' in grant.group(1)
+        check(has_w == writes, f"{identity}/standby={standby}: infra-keyd may write keys/** = {writes}")
+        check(brace_balanced(cfg), f"{identity}/standby={standby}: balanced config")
+
 print()
 print("ALL RENDER CHECKS PASSED" if fails == 0 else f"{fails} CHECK(S) FAILED")
 sys.exit(fails)

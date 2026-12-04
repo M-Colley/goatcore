@@ -411,7 +411,8 @@ mod tests {
         let mut vars =
             String::from("site_id: zagros-b\nsite_enrollment_dns: mesh.zagros.example.org\n");
         if joiner {
-            vars.push_str("goatnet_founder: false\njoin_founder_site: zagros-a\nsite_dns_zone: zagros.example.org\n");
+            // A joining site's key service is a standby it declares (GB-487).
+            vars.push_str("goatnet_founder: false\njoin_founder_site: zagros-a\nsite_dns_zone: zagros.example.org\ngrant_keyd_standby: true\n");
         }
         std::fs::write(gv.join("vars.yml"), vars).unwrap();
         // The site's leaf-cert manifest, which a joiner's certificate steps read.
