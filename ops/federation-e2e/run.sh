@@ -48,7 +48,8 @@
 #
 # --prepare-only stops before the first container: the image pins, the refusals that need
 # no hosts, and both sovereigns generated, each clone's config validated and its
-# federation planned. It needs no Docker and no --goat (CI: check-federation-e2e-prepare.sh).
+# federation planned. It needs no Docker and no --goat, and runs no docker command, at exit
+# either (CI: check-federation-e2e-prepare.sh).
 #
 # usage: ops/federation-e2e/run.sh --goat BIN --goatbuilder BIN [--work DIR] [--record DIR]
 #                                  [--scenario 1|2|3|4] [--keep] [--prepare-only] [--src DIR]
@@ -109,7 +110,9 @@ export GIT_LFS_SKIP_SMUDGE=1
 # The images, the names, and every function the run calls.
 # shellcheck source=lib/engine.sh
 . "$HERE/lib/engine.sh"
-trap final EXIT
+# --prepare-only starts no container, so it has nothing to tear down and runs no docker
+# command at exit: a machine without Docker runs it as is.
+[ "$PREPARE" = 1 ] || trap final EXIT
 
 # --- what needs no hosts: the driver's own refusals ------------------------------------
 # Not in the image build stage (--images-only), which has no binaries: each scenario stage runs them.

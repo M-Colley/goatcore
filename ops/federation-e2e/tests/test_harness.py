@@ -77,6 +77,10 @@
 13. Phase 14 on the host (lib/engine.sh's accept_as, units/solo.sh's accept_solo) runs
     goatbuilder at verbose, where it prints the acceptance-counts line the checks read,
     unless the caller set GOATBUILDER_LEVEL; under env run as under run.sh.
+14. run.sh --prepare-only, which needs no Docker, runs no docker command, at exit either:
+    run with a recording stand-in for docker and a goatbuilder that refuses everything,
+    the stand-in records no call. The negative control, the same run without
+    --prepare-only's exit path (KEEP unset, its teardown run directly), does record one.
 Exit 0 when all hold; prints one line per failure otherwise.
 """
 import pathlib
@@ -1163,6 +1167,31 @@ def live_clone_gc_checks():
     check(-1 < init < off < commit < rm, f"live clone: auto gc is not off between init and commit in the repository clone removes (init {init}, gc.auto 0 {off}, commit {commit}, rm {rm})")
 
 
+def prepare_only_runs_no_docker_checks():
+    """run.sh --prepare-only says it needs no Docker; its exit runs no docker command either."""
+    with tempfile.TemporaryDirectory() as d:
+        bindir, log = os.path.join(d, "bin"), os.path.join(d, "docker.log")
+        os.makedirs(bindir)
+        write_text(os.path.join(bindir, "docker"), '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' % log)
+        write_text(os.path.join(bindir, "goatbuilder"), "#!/bin/sh\nexit 1\n")
+        for f in ("docker", "goatbuilder"):
+            os.chmod(os.path.join(bindir, f), 0o755)
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
+        env.pop("KEEP", None)
+        p = subprocess.run(["bash", os.path.join(ROOT, "run.sh"), "--prepare-only",
+                            "--goatbuilder", os.path.join(bindir, "goatbuilder"), "--work", os.path.join(d, "work")],
+                           env=env, capture_output=True, text=True, timeout=600)
+        calls = read_text(log).splitlines() if os.path.exists(log) else []
+        check(p.returncode in (0, 1) and "spire image:" in p.stdout and not calls,
+              f"prepare-only: rc {p.returncode}, docker called {len(calls)} time(s): {calls[:2]}")
+        # The negative control: the teardown the full run's exit runs does reach the stand-in.
+        script = (f'set -euo pipefail; HERE={ROOT}; REPO={os.path.dirname(os.path.dirname(ROOT))}; WORK={d}/work; '
+                  f'RECORD={d}/rec; GOAT=; GB=; KEEP=0; ONLY=; . {ROOT}/lib/engine.sh; sleep() {{ :; }}; final || true')
+        subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, cwd=ROOT, timeout=120)
+        check(os.path.exists(log) and "rm -f -v" in read_text(log),
+              "prepare-only control: the full run's teardown made no docker call through the stand-in")
+
+
 def twodriver_end_state_checks():
     """lib/handoff.py's end-state judges and lib/edgekill.sh, for the two-driver scenario (gate row B10)."""
     h = os.path.join(ROOT, "lib", "handoff.py")
@@ -1432,6 +1461,7 @@ def acceptance_level_checks():
 
 
 catalog_checks()
+prepare_only_runs_no_docker_checks()
 backout_edge_check()
 srctree_checks()
 srcclone_checks()

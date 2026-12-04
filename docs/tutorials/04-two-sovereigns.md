@@ -89,7 +89,8 @@ ops/federation-e2e/run.sh --prepare-only --goatbuilder <path to goatbuilder>
 ```
 
 It generates both sovereigns, validates each clone's config, plans each side's
-federation, and stops before the first container.
+federation, and stops before the first container. It runs no `docker` command,
+at its exit either, so a machine without Docker runs it as written.
 
 Four privileged containers stand in for four hosts: a core and an edge per
 sovereign. The two cores cannot reach each other or the boundary; the two edges

@@ -116,7 +116,7 @@ A scenario takes the worst required outcome in the order FAIL, BLOCKED, SKIP; NO
 
 GitHub runners can run privileged containers with the `wireguard` module, but have four cores and a job time limit. The split:
 
-- **CI** (`.github/workflows/federation-e2e.yml`): `ops/ci/check-federation-e2e-harness.sh` (the catalog and the verdict's outcome rules on fixtures, no Docker), run.sh's prepare-only, and run.sh's scenarios 1 to 3, which record the steps of `two-party-full` (`runs_where: ci`) on both avenues.
+- **CI** (`.github/workflows/federation-e2e.yml`): `ops/ci/check-federation-e2e-harness.sh` (the catalog and the verdict's outcome rules on fixtures, no Docker; it also runs prepare-only with a recording stand-in for `docker` and fails on any call), run.sh's prepare-only (built: it starts no container and its exit tears none down, so it runs no `docker` command), and run.sh's scenarios 1 to 3, which record the steps of `two-party-full` (`runs_where: ci`) on both avenues.
 - **Local** (`runs_where: local`), on one Linux machine: every other scenario, including the pair unit's own checks (persistent reception, the republisher boundary, out-of-lane, identity, acceptance exit status, reruns), three or four sovereigns, NAT and the forwarder, held ports, killing the driver at each phase, released binaries, IPsec, node ports, and the integration preview. `lib/watch.sh` runs these on every new head. Running the pair unit itself in CI through `env` is designed, not built.
 
 `env list` prints each scenario's place.
