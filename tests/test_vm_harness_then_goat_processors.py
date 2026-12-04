@@ -258,7 +258,7 @@ class ThenGoatProcessors(unittest.TestCase):
             self.assertEqual(f.read_text().splitlines()[-1].split(), ["10.88.0.3", "zenoh.beta.zagros.lan"])
             self.assertEqual(f.read_text().count("zenoh.beta.zagros.lan"), 1)
         phase10 = next(l for l in b.splitlines() if "step gp-router-name" in l)
-        self.assertIn("standup $NET$MODEARG --from 10 --to 10", phase10)
+        self.assertIn("standup $NET$SITEARG$MODEARG --from 10 --to 10", phase10)
         order = [b.index(s) for s in ("step gp-leaf", "step gp-router-name", 'step "gp-join-$n"')]
         self.assertEqual(order, sorted(order))
 

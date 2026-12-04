@@ -158,7 +158,7 @@ class ThenSimpleBoundary(unittest.TestCase):
         body = self.leg()
         self.assertLess(body.index("simple-boundary: {}}}"), body.index('step "sb-join-$n"'))
         self.assertLess(body.index("step sb-acl"), body.index('step "sb-join-$n"'))
-        self.assertIn("standup $NET$MODEARG --from 12 --to 12", body)
+        self.assertIn("standup $NET$SITEARG$MODEARG --from 12 --to 12", body)
         self.assertIn("for n in $(seq 1 15)", body, "through phase 15's simple-boundary rows")
         self.assertIn("--class simple-boundary --address $SB_ADDR --from $n --to $n", body)
         self.assertLess(body.index('if [ "$n" = 13 ]; then'), body.index('step "sb-join-$n"'))

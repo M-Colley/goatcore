@@ -134,7 +134,8 @@ class ThenBreakglass(unittest.TestCase):
         runs = re.findall(r"goatbuilder -v --offline (?:--yes )?(?:standup|join-node) \$NET\S*", self.src)
         self.assertGreater(len(runs), 5)
         for r in runs:
-            self.assertTrue(r.endswith("$NET$MODEARG"), r)
+            # a standup also names its site under --preset full ($SITEARG, empty under lite)
+            self.assertTrue(r.endswith("$NET$MODEARG") or r.endswith("$NET$SITEARG$MODEARG"), r)
         self.assertIn("join-node $NET$MODEARG --site $NET --node $BG --class breakglass", self.leg())
 
 if __name__ == "__main__":
