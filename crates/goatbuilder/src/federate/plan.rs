@@ -533,6 +533,29 @@ pub fn inventory_hosts(repo: &Path, group: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether `host` is a host of the peering inventory
+/// ([`peering_inventory_text`]), in any group or in none, as Ansible's
+/// `hostvars` holds it for the plays of a peering.
+pub fn inventory_has_host(repo: &Path, host: &str) -> bool {
+    // Lines before any section are hosts of no group.
+    let mut hosts = true;
+    for raw in peering_inventory_text(repo).lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[') {
+            hosts = !rest.split(']').next().unwrap_or_default().contains(':');
+            continue;
+        }
+        let body = line.split(" #").next().unwrap_or(line);
+        if hosts && body.split_whitespace().next() == Some(host) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A plain value from host_vars/<host>.yml, then host_vars/<host>/*.yml in
 /// name order (the last that sets it wins).
 fn host_var(repo: &Path, host: &str, key: &str) -> Option<String> {
@@ -2784,6 +2807,22 @@ mod tests {
         assert!(
             row.detail.contains("core-b") && row.detail.contains("join_founder_site"),
             "the GB-493 row does not name core-b and join_founder_site"
+        );
+        // A server host not in this inventory blocks the plan too.
+        std::fs::write(
+            gv.join("spire.yml"),
+            "peering_spire_enabled: true\npeering_spire_server_host: core-z\n",
+        )
+        .unwrap();
+        let (_, rows) = inputs_part(r.path(), &opts(&ws), &peering(), &cfg_of(peering())).unwrap();
+        let row = rows
+            .iter()
+            .find(|x| x.code.as_deref() == Some("GB-493"))
+            .unwrap_or_else(|| panic!("no GB-493 row: {:?}", codes(&rows)));
+        assert_eq!(row.outcome, "BLOCKED");
+        assert!(
+            row.detail.contains("core-z") && row.detail.contains("is not in this inventory"),
+            "the GB-493 row does not say core-z is not in this inventory"
         );
     }
 

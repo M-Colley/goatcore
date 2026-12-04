@@ -907,8 +907,10 @@ pub fn input(c: &HostContext, host: &str, profile: &str) -> Result<Value, String
 /// plays read it) whose own values put it at a joining site: `goatnet_founder`
 /// false, or `join_founder_site` set, whichever the other says. A partner
 /// federates with the founder's SPIRE server (ADR 1164). A value of the server
-/// host's that cannot be read is refused too. A host whose SPIRE values cannot
-/// be read names no server here; its host-firewall entry reports that.
+/// host's that cannot be read is refused too, and so is a server host that is
+/// not in the peering inventory, whose values cannot be read as the play reads
+/// them. A host whose SPIRE values cannot be read names no server here; its
+/// host-firewall entry reports that.
 pub fn spire_server_at_joining_site(c: &HostContext, core_group: &str) -> Vec<String> {
     let applied = c.our_work.join(format!(
         "applied/ops/ansible/group_vars/{}",
@@ -940,6 +942,14 @@ pub fn spire_server_at_joining_site(c: &HostContext, core_group: &str) -> Vec<St
     }
     let mut out = Vec::new();
     for (server, at) in servers {
+        if !super::plan::inventory_has_host(c.repo, &server) {
+            out.push(format!(
+                "{server}, named as peering_spire_server_host at {at}, is not in this inventory, \
+                 so whether it is at the founder's site cannot be read. Add it to the inventory, \
+                 or name the host of the founder's site that runs its SPIRE server"
+            ));
+            continue;
+        }
         let s = scope(c.repo, &server, None, vec![]);
         let read = |key: &str| match s.raw(key) {
             None | Some(Y::Null) => Ok(None),
@@ -1251,12 +1261,26 @@ mod tests {
                 "{text}"
             );
         }
+        // A server host not in this inventory: whether it is at the founder's
+        // site cannot be read.
+        let spire = f
+            .repo
+            .path()
+            .join("ops/ansible/group_vars/velmara_core/spire.yml");
+        write(
+            spire.clone(),
+            "peering_spire_enabled: true\npeering_spire_server_host: core-z\n",
+        );
+        let got = spire_server_at_joining_site(&c, "velmara_core");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].contains("core-z") && got[0].contains("is not in this inventory"),
+            "{got:?}"
+        );
         // SPIRE off at the peering: no server host is used, so none is judged.
         write(hv.clone(), "goatnet_founder: false\n");
         write(
-            f.repo
-                .path()
-                .join("ops/ansible/group_vars/velmara_core/spire.yml"),
+            spire,
             "peering_spire_enabled: false\npeering_spire_server_host: core-a\n",
         );
         assert!(spire_server_at_joining_site(&c, "velmara_core").is_empty());
