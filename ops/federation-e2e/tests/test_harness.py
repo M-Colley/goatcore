@@ -1511,6 +1511,102 @@ def acceptance_level_checks():
                       f"{fn_name} ({path}): goatbuilder ran at {out!r}, not {want!r} (GOATBUILDER_LEVEL {given or 'unset'})")
 
 
+def old_retired_leaves_checks():
+    """old-retired-leaves is driven, not BLOCKED (federation-key-rotation.md §6): before a side
+    rotates its leaves, its old peering-outward pair is kept on its edge (goatbuilder removes
+    the old pairs once the new ones are installed); once both sides rotated, each edge opens a
+    session to the far edge presenting the old leaf. The design says the old leaf still
+    authenticates until its notAfter, so the check passes when the far edge accepts it, the
+    installed leaf is another one and notAfter is still ahead, and it records the exposure
+    left in seconds. A refused old leaf, an unchanged leaf or a passed notAfter fails it."""
+    u = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    one = u.split("rot_one() {", 1)[1].split("\n}\n", 1)[0] if "rot_one() {" in u else ""
+    keep, drive = one.find("rot_keep_old_leaf"), one.find("drive_rotate")
+    check(0 <= keep < drive, "old-retired-leaves: rot_one does not keep the old leaf before drive_rotate")
+    check(re.search(r'if \[ "\$k" = leaves \]; then rot_keep_old_leaf "\$s"; fi', one) is not None,
+          "old-retired-leaves: rot_one keeps the old leaf for a key other than leaves, or without a guard")
+    ret = re.search(r"^rot_retired\(\) \{.*?^\}$", u, re.S | re.M)
+    leaves = ret.group(0).split("leaves)", 1)[-1] if ret else ""
+    check(ret is not None and "BLOCKED" not in leaves,
+          "old-retired-leaves: rot_retired still marks the leaves' check BLOCKED")
+    fns = 'eval "$(sed -n \'/^rot_keep_old_leaf()/,/^}/p; /^rot_drop_old_leaf()/,/^}/p; /^rot_old_leaf_verdict()/,/^}/p; /^rot_retired()/,/^}/p\' units/rotation.sh)"; '
+    with tempfile.TemporaryDirectory() as d:
+        def run(refused="", serial_new="serial=02", end="Jan  1 00:00:00 2099 GMT", missing=""):
+            for f in ("rec.txt", "rm.txt"):
+                if os.path.exists(os.path.join(d, f)):
+                    os.remove(os.path.join(d, f))
+            rec = os.path.join(d, "rec.txt")
+            script = ('set -euo pipefail; NATED=xaa; PARTNER=xab; HP=fe; RECORD="$1"; ROT_REFUSED=""; '
+                      'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; '
+                      'rot_far_edge() { echo "far-of-$2"; }; rot_die() { echo "DIE $*"; exit 9; }; '
+                      'mark() { echo "MARK $*" >> "$RECORD/rec.txt"; }; '
+                      'rec() { local n="$1"; shift; [ "$1" = -- ] && shift; local o rc=0; o="$("$@" 2>&1)" || rc=$?; '
+                      'printf "REC %s rc=%s\\n%s\\n" "$n" "$rc" "$o" >> "$RECORD/rec.txt"; }; '
+                      'docker() { case "$*" in '
+                      '*s_client*) echo "CONNECTED(00000003)"; echo "$*" >> "$RECORD/sclient.txt"; echo "Resumption PSK: 5EC2E7"; '
+                      '[ -z "$REFUSE" ] || { echo "SSL alert number 48: tlsv1 alert unknown ca"; return 1; } ;; '
+                      '*" rm -f "*) echo "$*" >> "$RECORD/rm.txt" ;; '
+                      '*rot-old-leaf*-serial*) [ -z "$MISSING" ] || return 1; echo "serial=01" ;; *-serial*) echo "$SERIAL_NEW" ;; '
+                      '*-enddate*) echo "notAfter=$END" ;; *cp*) echo "kept: $*" >> "$RECORD/kept.txt" ;; *) echo "docker $*" ;; esac; }; '
+                      'export -f other rot_far_edge docker; '
+                      + fns +
+                      'rot_keep_old_leaf xaa; rot_keep_old_leaf xab; rot_retired leaves')
+            p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True,
+                               env={**os.environ, "REFUSE": refused, "SERIAL_NEW": serial_new, "END": end, "MISSING": missing})
+            out = read_text(rec) if os.path.exists(rec) else ""
+            return p, out
+        p, out = run()
+        kept = read_text(os.path.join(d, "kept.txt")) if os.path.exists(os.path.join(d, "kept.txt")) else ""
+        check(p.returncode == 0 and "REC rot-old-retired-leaves rc=0" in out,
+              f"old-retired-leaves: an accepted old leaf does not pass: {p.returncode} {p.stderr[-400:]} {out[-600:]}")
+        check("MARK" not in out, f"old-retired-leaves: a driven check is still marked: {out[-400:]}")
+        check("peering-outward.pem" in kept and "peering-outward-key.pem" in kept and "/root/rot-old-leaf-xaa" in kept,
+              f"old-retired-leaves: the old peering-outward pair is not kept on the edge: {kept!r}")
+        lg = os.path.join(d, "rot-leaves-old-leaf-xaa.log")
+        lg = read_text(lg) if os.path.exists(lg) else ""
+        sc = os.path.join(d, "sclient.txt")
+        sc = read_text(sc) if os.path.exists(sc) else ""
+        check("far-of-xab:7448" in sc and "/root/rot-old-leaf-xaa.pem" in sc and "/root/rot-old-leaf-xaa-key.pem" in sc,
+              f"old-retired-leaves: the session does not present the kept old leaf to the far edge: {sc[-600:]}")
+        exp = os.path.join(d, "rot-leaves-exposure.txt")
+        e = read_text(exp) if os.path.exists(exp) else ""
+        check(re.search(r"^xaa .*serial=01.*serial=02.*exposure [0-9]+ s", e, re.M) is not None
+              and re.search(r"^xab ", e, re.M) is not None,
+              f"old-retired-leaves: the exposure is not recorded per side: {e!r}")
+        check("5EC2E7" not in lg, "old-retired-leaves: the session log keeps the s_client transcript's session lines")
+        def dropped():
+            r = os.path.join(d, "rm.txt")
+            r = read_text(r) if os.path.exists(r) else ""
+            return all(f"fe-{x}-edge rm -f /root/rot-old-leaf-{x}.pem /root/rot-old-leaf-{x}-key.pem" in r for x in ("xaa", "xab"))
+        check(dropped(), "old-retired-leaves: the kept old leaves are not removed from the edges after the session")
+        # A refused old leaf or a kept file gone (s_client or openssl exits non-zero under the
+        # unit's set -euo pipefail) is the check's FAIL row, never a stopped unit.
+        for why, kw in (("a refused old leaf", {"refused": "1"}),
+                        ("an unchanged leaf", {"serial_new": "serial=01"}),
+                        ("a passed notAfter", {"end": "Jan  1 00:00:00 2001 GMT"}),
+                        ("a kept leaf that is gone", {"missing": "1"})):
+            p, out = run(**kw)
+            check(p.returncode == 0 and "REC rot-old-retired-leaves rc=1" in out,
+                  f"old-retired-leaves: {why} does not record a failing check (exit {p.returncode}): {p.stderr[-300:]} {out[-600:]}")
+            check(dropped(), f"old-retired-leaves: {why} leaves the kept old leaves on the edges")
+    # Every other path removes the kept leaves too: a refused leaves rotation (rot_one's refusal
+    # branch and rot_retired's early return) and the unit's exit, by any path (final, which the
+    # EXIT trap runs, also after rot_die or a signal, and under --keep).
+    refusal = one.split("local f0=", 1)[0]
+    check("rot_drop_old_leaf" in refusal, "old-retired-leaves: a refused rotation leaves the kept old leaf on the edge")
+    check(ret is not None and "rot_drop_old_leaf" in ret.group(0).split("leaves)", 1)[0],
+          "old-retired-leaves: rot_retired's early return for a refused key leaves the kept old leaves on the edges")
+    fin = re.search(r"^final\(\) \{.*?^\}$", u, re.S | re.M)
+    check(fin is not None and "rot_drop_old_leaf" in fin.group(0) and "rot_final_before" in fin.group(0)
+          and re.search(r"declare -f final \| sed '1s/\^final /rot_final_before /'", u) is not None,
+          "old-retired-leaves: the unit's exit (final) does not remove the kept old leaves before its own teardown")
+    cat = read_yaml(os.path.join(ROOT, "scenarios", "catalog.yaml"))
+    sc = [s for s in cat["scenarios"] if s["id"] == "key-rotation"]
+    pc = sc[0].get("pass_condition", "") if sc else ""
+    check("not driven yet and\n      reads BLOCKED" not in pc and "old leaf's exposure until notAfter is not driven" not in " ".join(pc.split()),
+          "old-retired-leaves: the catalog still says the old leaf's exposure is not driven")
+
+
 catalog_checks()
 prepare_only_runs_no_docker_checks()
 backout_edge_check()
@@ -1537,6 +1633,7 @@ live_clone_gc_checks()
 twodriver_end_state_checks()
 rest_relay_checks()
 acceptance_level_checks()
+old_retired_leaves_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")

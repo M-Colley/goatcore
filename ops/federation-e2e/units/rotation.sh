@@ -10,7 +10,10 @@
 # transport, signing), {A} rotates it and then {B}: the material is read before and after,
 # `goatbuilder federate rotate <partner> <key>` runs on the rotating side, and the checks of
 # §6 read what changed, what did not, what was retired, what a rerun of the ordinary command
-# does, and which numbers each reader missed during the key's step (samples-<key>).
+# does, and which numbers each reader missed during the key's step (samples-<key>). For the
+# leaves, "retired" is the exposure the design states: the old leaf, kept before the side
+# rotates, still authenticates at the far edge until its notAfter, and the seconds left are
+# recorded (old-retired-leaves, rot-leaves-exposure.txt).
 #
 # A key the goatbuilder under test refuses to rotate (GB-189, designed and not built,
 # GB-282, the CA rotation, decided in ADR 1242 and not built yet,
@@ -141,6 +144,7 @@ rot_one() { # $1 key, $2 side
   rot_all_material "$s" "$sb"
   rot_all_material "$them" "$pb"
   out="$RECORD/rot-$k-$s-rotate.out"
+  if [ "$k" = leaves ]; then rot_keep_old_leaf "$s"; fi
   rc=0; ROT_KEY="$k" drive_rotate "$s" "$them" goatbuilder 0 0 > "$out" 2>&1 || rc=$?
   why="$(grep -m1 -oE '(GB-189|GB-282|GB-298|GB-303|GB-309|GB-312|GB-317|GB-328)[^|]*' "$out" || true)"
   if [ "$rc" != 0 ] && [ -n "$why" ]; then
@@ -156,6 +160,7 @@ rot_one() { # $1 key, $2 side
     # Refused, by this build's own word: the refused side's checks and the key's wait for a
     # build that rotates it; the other side runs its own rotate and records its own result.
     ROT_REFUSED="$ROT_REFUSED $k"
+    if [ "$k" = leaves ]; then rot_drop_old_leaf "$s"; fi
     local ord c kind
     ord="$([ "$s" = "$NATED" ] && echo first || echo second)"
     while IFS="$(printf '\t')" read -r c kind; do
@@ -259,10 +264,57 @@ PY
      ! grep -qF -- '--rotate' '$ro' || { echo 'the ordinary command rotated something'; exit 1; }"
 }
 
+# The far edge's address on side $1's link to $2: the partner's host in the agreement's link
+# subnet, as pair.sh's wrong-CA handshake reaches it.
+rot_far_edge() { # $1 side, $2 partner
+  python3 -c 'import json,sys,ipaddress as i; ag=json.load(open(sys.argv[1])); h=list(i.ip_network(ag["transport"]["link_subnet"])); ps=[p["sovereign_id"] for p in ag["parties"]]; print(h[ps.index(sys.argv[2])])' "$WORK/$1/agreement-$2.json" "$2"
+}
+
+# §6 old-retired-leaves needs the old leaf after the rotation, and goatbuilder removes the old
+# pairs once the new ones are installed: side $1's peering-outward pair is kept on its edge,
+# owner-only, before the side rotates.
+rot_keep_old_leaf() { # $1 side
+  local s="$1" w; w="/var/lib/goat-federation/$(other "$s")/pki"
+  docker exec "$HP-$s-edge" sh -c "umask 077; cp $w/peering-outward.pem /root/rot-old-leaf-$s.pem && cp $w/peering-outward-key.pem /root/rot-old-leaf-$s-key.pem" \
+    || rot_die "rotation.sh: could not keep $s's old peering leaf before its rotation"
+}
+
+# The kept old leaf is still valid at the far edge until its notAfter, so it leaves the edge
+# as soon as its session is read, on a refused rotation, and at the unit's exit by any path.
+rot_drop_old_leaf() { # $1 side
+  docker exec "$HP-$1-edge" rm -f "/root/rot-old-leaf-$1.pem" "/root/rot-old-leaf-$1-key.pem" >/dev/null 2>&1 || true
+}
+# The EXIT trap runs final (after rot_die and a signal too); it tears the lab down unless
+# --keep, so a kept environment would hold the old key without this.
+if declare -F final >/dev/null; then eval "$(declare -f final | sed '1s/^final /rot_final_before /')"; else rot_final_before() { :; }; fi
+final() {
+  local s; for s in ${NATED-} ${PARTNER-}; do rot_drop_old_leaf "$s"; done
+  rot_final_before
+}
+
+# The verdict on one side's session presenting its old leaf ($1 the s_client log, $2 the old
+# leaf's serial, $3 the installed leaf's serial, $4 the old leaf's notAfter and $5 now, both
+# in seconds since the epoch). The design states the old leaf still authenticates until its
+# notAfter (§3, "Retiring the old material"), so the far edge accepting it is the pass, and the
+# seconds left are the exposure recorded.
+rot_old_leaf_verdict() {
+  local log="$1" old="$2" new="$3" end="$4" now="$5"
+  local pat='alert (unknown ca|bad certificate|certificate unknown|certificate required|certificate revoked|certificate expired|decrypt error|handshake failure)'
+  [ -n "$old" ] && [ -n "$new" ] || { echo "no serial was read"; return 1; }
+  [ "$old" != "$new" ] || { echo "the installed leaf is still the old one ($old): nothing rotated"; return 1; }
+  [ -n "$end" ] && [ -n "$now" ] || { echo "the old leaf's notAfter was not read"; return 1; }
+  grep -q 'CONNECTED' "$log" || { echo "the session did not reach the far edge"; return 1; }
+  ! grep -qiE "$pat" "$log" || { echo "the far edge refused the old leaf: $(grep -iE "$pat" "$log" | head -1)"; return 1; }
+  [ "$end" -gt "$now" ] || { echo "the old leaf's notAfter has passed"; return 1; }
+  echo "old leaf $old still authenticates beside the installed $new; exposure $((end - now)) s, until notAfter"
+}
+
 # What a key's rotation retires, once both sides have rotated it (§6 old-retired-<key>).
 rot_retired() { # $1 key
   local k="$1" s them old
-  case " $ROT_REFUSED " in *" $k "*) return 0 ;; esac
+  case " $ROT_REFUSED " in
+    *" $k "*) if [ "$k" = leaves ]; then rot_drop_old_leaf "$NATED"; rot_drop_old_leaf "$PARTNER"; fi; return 0 ;;
+  esac
   case "$k" in
     transport)
       for s in "$NATED" "$PARTNER"; do them="$(other "$s")"
@@ -280,7 +332,27 @@ rot_retired() { # $1 key
          [ -n '$old' ] || { echo 'no old carrier key was read'; exit 1; }
          ! printf '%s\\n' \"\$p\" | grep -qxF '$old' || { echo 'the forwarder still holds the old carrier key'; exit 1; }; echo 'the old carrier key is in no peer list on the forwarder'" ;;
     leaves)
-      mark "key-rotation.old-retired-$k" BLOCKED "a session presenting the old leaf until its notAfter (the exposure §3 states) is not driven by the harness yet" ;;
+      # Each side presents its kept old leaf to the far edge, the handshake pair.sh's wrong-CA
+      # control uses (the client stays open a few seconds: under TLS 1.3 a refused client
+      # certificate draws its alert after the handshake). The exposure goes to its own file.
+      local far w log end now ser_old ser_new rc=0 v
+      : > "$RECORD/rot-leaves-exposure.txt"
+      for s in "$NATED" "$PARTNER"; do them="$(other "$s")"; w="/var/lib/goat-federation/$them/pki"
+        far="$(rot_far_edge "$s" "$them")"; log="$RECORD/rot-leaves-old-leaf-$s.log"
+        docker exec "$HP-$s-edge" bash -c "(sleep 4) | timeout 15 openssl s_client -connect $far:7448 -CAfile $w/partner-ca.pem -cert /root/rot-old-leaf-$s.pem -key /root/rot-old-leaf-$s-key.pem" > "$log.full" 2>&1 || true
+        # Only the lines the verdict reads are kept: the transcript holds the session's tickets.
+        grep -E 'CONNECTED|alert' "$log.full" > "$log" || true; rm -f "$log.full"
+        ser_old="$(docker exec "$HP-$s-edge" openssl x509 -in "/root/rot-old-leaf-$s.pem" -noout -serial 2>/dev/null || true)"
+        ser_new="$(docker exec "$HP-$s-edge" openssl x509 -in "$w/peering-outward.pem" -noout -serial 2>/dev/null || true)"
+        end="$(docker exec "$HP-$s-edge" openssl x509 -in "/root/rot-old-leaf-$s.pem" -noout -enddate 2>/dev/null | sed 's/^notAfter=//' || true)"
+        rot_drop_old_leaf "$s"
+        end="$(python3 -c 'import sys, calendar, time; print(calendar.timegm(time.strptime(" ".join(sys.argv[1].split()), "%b %d %H:%M:%S %Y GMT")))' "$end" 2>/dev/null || true)"
+        now="$(date -u +%s)"
+        v="$(rot_old_leaf_verdict "$log" "$ser_old" "$ser_new" "$end" "$now")" || rc=1
+        printf '%s %s\n' "$s" "$v" >> "$RECORD/rot-leaves-exposure.txt"
+      done
+      rec "rot-old-retired-$k" -- bash -c \
+        "cat '$RECORD/rot-leaves-exposure.txt'; for s in $NATED $PARTNER; do echo \"## \$s\"; grep -E 'CONNECTED|alert' '$RECORD/rot-leaves-old-leaf-'\$s'.log' | head -5; done; exit $rc" ;;
   esac
 }
 

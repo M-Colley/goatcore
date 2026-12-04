@@ -1299,8 +1299,9 @@ scenarios:
       (refused-changed-nothing); a rotation that runs marks that check NOT APPLICABLE. Once
       both sides rotated a key, its old material is retired where §6 says: the old WireGuard
       key in no peer list on the partner's interface, the old carrier key in none on the
-      forwarder (old-retired); the old leaf's exposure until notAfter is not driven yet and
-      reads BLOCKED. Per key, no number is missing at either reader across the key's step, and
+      forwarder (old-retired); for leaves, the opposite: each side's old leaf, kept before it
+      rotated, still opens a session to the far edge, and the seconds until its notAfter are
+      recorded as the exposure the design states (old-retired-leaves). Per key, no number is missing at either reader across the key's step, and
       for transport and carrier, whose step has a gap by design, every number is re-delivered
       after it, the gap named in seconds (samples-<key>). A key the goatbuilder under test
       refuses (GB-189, GB-282, GB-312 for a carrier whose forwarder is declared by hand, or GB-317 for a carrier on a side with no forwarder) has every check of its own marked BLOCKED with the refusal's
