@@ -311,5 +311,6 @@ jobs:
           console-c4-org-slug-both-sides
           console-c4-same-email-both-sides
           console-c4-ssh-key-both-sides
+          console-c5-boot-backfill-once
           console-x3-two-reissues-both-sides
           console-x10-expiry-is-derived

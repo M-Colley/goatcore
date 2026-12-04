@@ -206,9 +206,26 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if err := backfillOrgSource(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
+	// Where the proposals replicate, the backfill runs once per goatnet, at the
+	// hub (inventory C30, class 5): a site that is not the hub, started while
+	// cut off, would rewrite the same rows and heal would resolve the two
+	// updates against each other, and the hub's rewrite reaches it by
+	// replication. Where they do not replicate, nothing would reach it, so it
+	// runs here as at a single site.
+	backfill := st.site.SingleSite() || st.site.IsHub()
+	if !backfill {
+		replicated, err := pgstore.Replicated(ctx, db, "onboard_proposals")
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("onboarding store: %w", err)
+		}
+		backfill = !replicated
+	}
+	if backfill {
+		if err := backfillOrgSource(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
+		}
 	}
 	if st.ledger, err = openLedger(ctx, db); err != nil {
 		_ = db.Close()
@@ -248,8 +265,9 @@ const (
 // batch intakes) keeps an empty value, which the review page reads as a claim:
 // the conservative default, left only where the truth cannot be recovered.
 //
-// Runs on every Open and only ever fills an empty value, so it is idempotent
-// and never overwrites a recorded provenance.
+// Runs on every Open except at a site that is not the hub when the proposals
+// replicate, and only ever fills an empty value, so it is idempotent and never
+// overwrites a recorded provenance.
 func backfillOrgSource(ctx context.Context, db *sqlx.DB) error {
 	if _, err := db.ExecContext(ctx, backfillOrgSourceSponsor, OrgSourceSponsor); err != nil {
 		return fmt.Errorf("sponsor-pinned rows: %w", err)
