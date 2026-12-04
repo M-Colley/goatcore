@@ -7,7 +7,7 @@
     {
       "name": "step 00 prerequisites",
       "ok": false,
-      "detail": "unknown: no ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz here (--image, $IMAGES_DIR, ops/artifacts/images, ops/images or ~/Downloads): 00-prerequisites.sh downloads it from https://cdimage.ubuntu.com/releases/24.04/release/"
+      "detail": "unknown: no ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz here (--image, $IMAGES_DIR, ops/artifacts/images, ops/images or ~/Downloads): 00-prerequisites.sh downloads it from https://cdimage.ubuntu.com/releases/24.04/release/; and there is no key list: give one with --authorized-key FILE (repeatable), or name it once in GOATBUILDER_AUTHORIZED_KEYS (export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys): a file of OpenSSH public key lines, one a line"
     },
     {
       "name": "step 01 flash",

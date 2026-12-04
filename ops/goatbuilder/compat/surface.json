@@ -423,6 +423,7 @@
    "--side": true,
    "--ssh-core-group": true,
    "--ssh-edge-group": true,
+   "--stop": true,
    "--to": true,
    "--work": true
   },
@@ -988,6 +989,7 @@
    }
   ],
   "flags": {
+   "--authorized-key": true,
    "--check": false,
    "--device": true,
    "--dry-run": false,
@@ -995,6 +997,7 @@
    "--host": true,
    "--image": true,
    "--step": true,
+   "--ubuntu": true,
    "--unlock": true
   },
   "values": {

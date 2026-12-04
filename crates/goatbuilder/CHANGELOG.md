@@ -10,6 +10,277 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.12.0 — 2026-12-04
+
+### For someone deploying
+
+#### Fixed: phase 10 admits and backs out on a slot-pool core without an org fragment
+
+On a core router the goat-zenoh role runs with `zenoh_identity_model:
+per-uuid-slot-pool` (every goatlite core), phase 10 of `goatbuilder
+federate <partner>` stopped with GB-194: it fetched the org fragment at
+`goat_zenoh_acl_org_path`, which the role creates only for per-vendor cores.
+On such a core, with `FED_CORE_ACL_ORG` unset, admission now fetches, merges
+and places no org fragment: the role renders the whole access control from
+its declarations, and the partner's `zenoh_sovereign_peerings` entry carries
+the admission. Every ansible call it makes runs through `with-aws` with
+colour off and Ansible's output format pinned. Its dry runs and its
+restart run only the role's `zenoh-admit` tasks (`--tags zenoh-admit`: the
+read-only pre-flight checks, the router leaf and the render, with the
+restart they notify), so an admission never delivers trust roots, the
+compose file or an image. The router leaf must go where the role reads it
+on the core machine, host_vars included (GB-236). The mode and the configuration path are read as the core
+machine resolves them (`ansible-inventory --host`); when its variables
+cannot be read, the run says so. The core group must hold one machine as
+`ansible-inventory --list` counts them, and when that command fails,
+admission stops (GB-236). Sovereign ids must be 2 to 16 of a-z, 0-9 and
+'-', CNs only A-Z, a-z, 0-9, '.' and '-', and key expressions printable
+ASCII without space, quote or backslash (GB-194).
+Before approval it runs the role's play in check mode with that entry, with
+Ansible's diff size limit raised, applies the diff of the configuration to
+the live file, and compares the two sides as parsed entries. Refused
+(GB-195): output with an escape sequence, a diff line with any other
+control character but tab, a task reported changed other than the render,
+the router leaf and the restart, each matched with its role; a
+configuration holding a character the router could read otherwise (a
+carriage return, U+2028, U+2029, other control or whitespace characters,
+anything but printable ASCII in a string, also by an escape), a duplicate
+key or rule, subject or policy id, a number outside JSON5's grammar, a rule or subject without an id, an unquoted
+word that is not a JSON5 value, or nesting deeper than 64 levels.
+The summary shows the whole diff, every entry the partner can reach (its
+own rules, subjects, policies and stores, the rules its policies name,
+subjects that name one of its CNs or no CN and what they link, and the
+access-control settings) as the core will hold them, and every other
+changed entry, counted, as applied by this restart; the agreement's
+fragment follows, labelled as the agreed rules. The approval digest covers
+the entries the partner can reach and the digest of the other changes:
+other changes than the ones shown need another approval. A dry run whose
+diff Ansible skipped, that names another file, that changes none of the
+partner's entries while its entry changes, that changes lines but no parsed
+value, that changes another sovereign's entries, that adds a subject
+with no CN (it matches every certificate), or that changes a policy or rule
+reached through one already live is refused (GB-195), as are
+`FED_CORE_ACL_SEED` or `FED_CORE_ACL_OUT` (GB-194). The dry run after
+placing must give the same approval digest, and the live configuration must
+not change before the restart, or nothing restarts and the placed files are
+put back (GB-195). The CA bundle the router loads at the restart is read
+from the core and each certificate shown by fingerprint and subject; the
+approval digest binds the fingerprints. A trust root that
+`goat_zenoh_extra_ca_paths` names but the bundle does not hold yet is
+refused until the core is deployed with its play (GB-195), and the bundle
+must be the same just before the restart (GB-195, placed files put back)
+and after it (GB-196). The render must name that bundle only (an
+endpoint carrying its own root is refused), keep mTLS on, and listen on
+and dial `tls/` and `quic/` endpoints only. The configuration, the TLS
+folder and everything in it must not be symbolic links on the core host,
+before approval and just before the restart (GB-195). Its module calls on the core pass their arguments as JSON, and an
+inventory path it reads that is not in clean absolute form, or a value
+holding a Jinja statement or comment, is refused (GB-236). The compose
+file the restart uses is shown in the summary; it must be the role
+template's tree: the same keys at every depth and list items, the values
+the template writes, and each value it fills in its variable's form with
+no quote or line break (so no entrypoint, configs, secrets, device
+request, other healthcheck command, port on every interface or extra
+label; no `$` even written as a YAML escape, YAML tags such as
+`!!binary`, YAML anchors, aliases, merge keys or explicit keys, YAML
+directives or NUL; no volume mode other than `ro` and no read-write
+configuration or TLS mount, mount paths Compose would clean, two volumes
+with one target, or a volume inside another's target), mount the
+configuration and TLS folder admission reads, and its digest is bound and
+checked like the bundle. An inventory that sets `goat_zenoh_admit_restart`,
+or fleet pins that deploy the router with another play than
+`zenoh-deploy.yml`, are refused (GB-236). A change to
+`access_control.enabled` or `default_permission` is refused. The restart
+always recreates the router, and the run checks the container is new and
+running and the role's wait ended ok after its retries, and that nothing
+outside the render, the leaf and the restart changed in that run (GB-196). An admission writes no
+rollback-ledger row. After the restart the live configuration is read
+again; when any entry is not the one the dry run after placing rendered
+(the portal's slot and carry subjects that reach no sovereign aside), the
+run says so (GB-196).
+`goatbuilder federate backout <partner>` on such a core reads no
+org fragment either: it takes the partner out of `zenoh_sovereign_peerings`,
+runs the role's play with the paths the core machine resolves, and
+converges only when the live configuration, read after the run, no longer
+holds the partner's rules; a value in any entry the role would render raw
+stops it, naming the file, the entry and the field. Per-vendor cores and
+`FED_CORE_ACL_ORG` work as before. (#1921)
+
+#### Changed: federate's refusal of an unagreed transport carries GB-553
+
+When the signed agreement selects a transport this checkout has no play for,
+`goatbuilder federate` phase 11 refuses and opens neither transport, as
+before. Its phase label, and so the failed row a run prints, now carries
+GB-553, which names the transports there are plays for and how to resume.
+
+#### Fixed: the goatlite image list holds the images its plays' roles run with no pin
+
+`ops/scripts/standup-images.py --preset lite`, which a prepared VM image, a
+site bundle and the local-registry recipe read, listed only the pin table.
+It now also lists every digest-pinned image a goatlite play's roles name with
+no pin governing it (a role default, `group_vars/all.yml`, or a template's
+default): the NetBird dashboard, grant-keyd, spiffe-helper, CoreDNS, Ory Hydra,
+Ory Kratos and Traefik, which a goatlite on a site with no route out otherwise
+fetched on its first run. With `--image-registry`, a goat image that only a
+role names is left out of the list and named on stderr (#2063).
+
+#### Changed: goatbuilder image writes the SSH keys from a key list, and refuses without one (GB-515)
+
+`goatbuilder image rpi5` now takes the SSH public keys the image lets in from
+a key list, and refuses its `prerequisites`, `flash`, `verify-image` and
+`boot` steps with GB-515 when there is none. Name the list once for the shell:
+
+```bash
+export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys
+```
+
+The file holds OpenSSH public key lines, one key a line; blank lines and `#`
+comments are skipped. Or give it with `--authorized-key FILE`, repeated to
+merge several files (the flags win over the variable; a key in two files is
+written once). The workstation's own `~/.ssh/id_ed25519.pub` is no longer put
+in the image: add it to the list if it is to log in. A line that is not exactly
+one public key (options before the key, an unknown type, a key that does not
+decode, a quote or other unsafe character in its comment) is GB-516, naming
+the file and line.
+
+`01-flash.sh` writes every listed key into the card's `user-data` and leaves
+the checkout's `user-data`, placeholder and all, as it is.
+`01b-verify-image.sh` fails a card whose `user-data` authorizes a key missing
+from the list or misses a listed one, and the first-boot proof adds a keys row
+that fails naming any listed key the Pi's login user does not authorize. A
+read of every proof and `--dry-run` need no list. The scripts run by hand
+without `AUTHORIZED_KEYS_FILE` work as before.
+
+#### Fixed: a coded refusal under -o json or -o yaml names its code on stderr too
+
+With `-o json` or `-o yaml`, a refusal printed only its message on stderr; its code
+was in the document on stdout alone. stderr now carries the same
+`(GB-NNN — goatbuilder explain GB-NNN)` line as in table mode, so a log of stderr
+names the code.
+
+#### Changed: rotate <partner> ca prints where our CA's rotation stands and checks each stage
+
+`goatbuilder federate rotate <partner> ca` no longer refuses outright (GB-282).
+With no stage word it prints where our CA's rotation stands on that peering and
+the next stage (ADR 1242), and changes nothing. A stage word (announce, switch,
+retire, gap or distrust) has its preconditions checked before anything runs:
+announce needs a package v2 peering and `--next-ca` with our next CA's
+certificate alone; switch needs the agreement both sides confirmed to name it;
+retire needs every leaf our hosts present to be issued by it; gap is for a v1
+peering or, with `--compromised`, a CA that may be compromised. A failed
+precondition is GB-318. The stages' runs are not in this release: a stage
+whose preconditions hold is refused with GB-189. An unknown stage word is
+GB-282, whose title is kept from the release that refused every `ca`.
+
+#### Fixed: a goatlite's SPIRE server binds on its LAN address without spire_server_bind_on_mesh
+
+On a goatlite, `mesh_ip_a` is the machine's own LAN address, and a SPIRE server
+bind on it without `spire_server_bind_on_mesh` was refused, by the role's
+assertion and by join-node's network-jump plan (GB-490). A bind equal to a
+`mesh_ip_a` outside NetBird's 100.64.0.0/10 is now the LAN path and is taken.
+Inside that range the switch is still required, and every other refusal stays.
+A SPIRE server outside that range that `inventory/mgmt-hosts-mesh.ini` names on
+no line is no mesh peer: join-node's plan no longer reads the live policy for it
+and says no mesh rule can reach it, and a check at run time stops the run
+(GB-491) when the mesh inventory does name the server or cannot be read (#2068).
+
+#### Added: standup --offline --bundle checks, before phase 1, that the site bundle holds everything the run needs
+
+An offline stand-up fetches nothing, so the site bundle must hold every image,
+binary and package the run would download. `goatbuilder --offline standup
+--bundle <dir>` now compares the bundle with the checkout before phase 1: each
+image digest the site's pins name in the bundle's image layout, each download
+the roles declare with a digest under `bin/<sha256>` with those bytes, and the
+bundle's packages. When anything is missing it is refused (GB-548), listing
+each missing item by kind and name, and no host is touched. A download with no
+declared digest cannot be carried by a bundle and is listed too.
+
+Until `goatbuilder bundle` copies binaries and packages into a bundle, every
+offline run with a bundle is refused for those two kinds. A run without
+`--offline` is not checked: it fetches what the bundle lacks.
+
+#### Changed: a role's sessions as postgres in a site's databases set role none and read a login's tables with COPY
+
+Every psql session that goatbuilder's roles run as postgres in a site's
+store databases (the portal registry, the id console's stores, the admit
+audit and the Spock tooling) now starts with `role=none`, a search path of
+`pg_catalog, pg_temp`, standard conforming strings, and no reads through
+views or foreign tables. A login's tables are read with COPY. The drift
+watch and the audit forwarder refuse a login that is a member of a superuser
+role (#2060).
+
+#### Added: phase 5 binds a partner's new signing key when both values are given
+
+When a partner changes the key that signs its package, phase 5's directory
+step saves the new package at `<work>/theirs.rekey.json`, with the new key
+beside it, and places nothing. Phase 5 of `goatbuilder federate <partner>` now
+places that package and binds the new key only when both values read aloud on
+the call are given: the new key (`--partner-key`, or typed at a terminal) and
+the package's digest (`--accept-partner-package`, or `yes` at a terminal). The
+package must verify under that key and name the declared partner, and a package
+older than the one held is still refused (GB-308).
+
+The old package is kept aside, the partner's line in the keyring is rewritten
+with the new key, and the run journal records `partner-key-rebound` with the
+old key, the new key, the digest and how each was given. Every later check
+uses the new key. A missing value stops the run and a wrong one fails it
+(GB-191), each named, and nothing is placed. A run without values names a
+waiting re-binding and the two flags that confirm it.
+
+#### Added: a two-driver peering hands phase 12 to the edge driver
+
+On a peering declared `drivers: two`, `goatbuilder federate` now hands phase 12
+off as it does phases 1, 2, 3, 11, 13 and 14. The controller first runs the
+edge router's read-only checks against our core itself
+(`peering-zenoh-core-checks.yml`), then stops carrying the edge group's rendered
+files, the agreement, the edge's two certificates, our CA's certificate, the
+partner's CA and the checks' record, never a key. The edge driver runs
+`peering-zenoh-edge.yml` alone; `goatbuilder federate import` checks that every
+edge host runs the router and presents the outward leaf carried, and
+`--from 12` checks our core again before the republisher runs. A later phase
+12 stop that would hand the edge other certificates is refused with GB-549
+(#2107).
+
+#### Fixed: goatbuilder federate runs from a checkout at its release tag
+
+A federation run from a checkout at the goatbuilder release tag, as the
+federation runbook asks, stopped at phase 2 with GB-064: each play judged the
+tag against the trunk's main, though `goatbuilder standup` accepts the same
+checkout. `goatbuilder federate` now judges the checkout once before its first
+phase, as standup does, and every play is judged against the commit that check
+passed. A checkout behind main is still refused.
+
+#### Fixed: phase 10 places the router leaf under a state directory in the controller's home
+
+Phase 10 admission on a goat-zenoh role core refused every goatlite core with
+GB-236: the controller's state directory is declared as
+`{{ lookup('env', 'HOME') }}/.goat/state`, which admission read as a template.
+Admission now renders that one form as the role's own filter does, so the
+router leaf goes where the play reads it. Every other templated value is still
+refused with GB-236 (#2119).
+
+### For someone contributing
+
+#### Changed: the component_source tests name the Python modules they need instead of failing
+
+The two dry-run tests in `crates/goatbuilder/tests/component_source.rs` need
+python3 with PyYAML and jsonschema. Without them the tests now print the module
+names and `pip install pyyaml jsonschema` and stop, as `flows.rs` does, instead
+of failing with GB-383 (#2093).
+
+#### Fixed: in test builds a runner call from another thread leaves the open run alone
+
+goatbuilder's run state and progress frame sink are process-wide, and tests run
+side by side in one process, so a test's runner calls on its own thread could
+land in another test's open run and leave a step without its `step-finish`. In
+test builds a run now belongs to the thread that began it, and the ticker
+thread it starts; a runner call from any other thread sees no run and writes
+to stderr. Release builds are unchanged (#2089).
+
+### To be removed
+
+Nothing.
+
 ## 0.11.1 — 2026-12-04
 
 ### For someone deploying
