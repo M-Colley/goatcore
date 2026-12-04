@@ -11,6 +11,7 @@
 # task, both read from the files, against localhost. Skips without
 # ansible-playbook, unless GOAT_TEST_REQUIRE_ANSIBLE=1.
 
+import pathlib
 import os
 import shutil
 import subprocess
@@ -35,14 +36,14 @@ def require_ansible_playbook(case):
 
 
 def play_password_expression():
-    plays = yaml.safe_load(open(PLAY, encoding="utf-8"))
+    plays = yaml.safe_load(pathlib.Path(PLAY).read_text(encoding="utf-8"))
     found = [p["vars"]["admit_audit_password"] for p in plays if "admit_audit_password" in (p.get("vars") or {})]
     assert len(found) == 1, "one play of oci-substrate-deploy.yml sets admit_audit_password"
     return found[0]
 
 
 def role_check_task():
-    tasks = yaml.safe_load(open(ROLE_TASKS, encoding="utf-8"))
+    tasks = yaml.safe_load(pathlib.Path(ROLE_TASKS).read_text(encoding="utf-8"))
     found = [t for t in tasks if t.get("name") == CHECK]
     assert len(found) == 1, "the admit-audit role has one task named %r" % CHECK
     return found[0]

@@ -169,8 +169,9 @@ class Recorded(unittest.TestCase):
                    udp_frame(feed.payload(other, 9, 0)), udp_frame(b"not the feed at all, just bytes")]
         with tempfile.TemporaryDirectory() as d:
             pcap(Path(d) / "eth0.pcap0", frames)
-            p = subprocess.run([sys.executable, "-", run.hex(), "eth0", "eth1"], stdin=open(COUNT),
-                               capture_output=True, text=True, env={**os.environ, "TAP_COUNT_ROOT": d})
+            with open(COUNT) as script:
+                p = subprocess.run([sys.executable, "-", run.hex(), "eth0", "eth1"], stdin=script,
+                                   capture_output=True, text=True, env={**os.environ, "TAP_COUNT_ROOT": d})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("port eth0: 5 frames of run", p.stdout)
         self.assertIn("port eth0 seqs: 0-2,7-8", p.stdout)

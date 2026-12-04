@@ -7,6 +7,7 @@
 # archive-load step reads the URL that play sets; it must run only where that play
 # ran, and leave the image to the role's registry pull otherwise.
 
+import pathlib
 import os
 import unittest
 
@@ -16,7 +17,7 @@ PLAY = os.path.join(os.path.dirname(__file__), "..", "ops", "ansible", "goat-rel
 
 
 def relay_tasks():
-    plays = yaml.safe_load(open(PLAY, encoding="utf-8"))
+    plays = yaml.safe_load(pathlib.Path(PLAY).read_text(encoding="utf-8"))
     relays = [p for p in plays if p.get("hosts") == "goat_relay_hosts"]
     assert len(relays) == 1, "one play targets goat_relay_hosts"
     p = relays[0]
@@ -32,7 +33,7 @@ class LimitedToTheRelays(unittest.TestCase):
         self.assertIn("goat_relay_image_url is defined", when)
 
     def test_the_archive_play_is_the_only_localhost_play(self):
-        plays = yaml.safe_load(open(PLAY, encoding="utf-8"))
+        plays = yaml.safe_load(pathlib.Path(PLAY).read_text(encoding="utf-8"))
         self.assertEqual([p.get("name") for p in plays if p.get("hosts") == "localhost"],
                          ["push goat-relay image archive to S3 + presign for hosts"])
 

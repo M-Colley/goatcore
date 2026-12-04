@@ -8,7 +8,6 @@ endpoint) on a loopback port. Skipped, and saying so, when ansible-playbook is
 not on PATH.
 """
 from http.server import ThreadingHTTPServer
-import json
 import os
 from pathlib import Path
 import shutil
@@ -40,7 +39,8 @@ class Hydra(AdminHydra):
 
     def do_POST(self):
         if self.path != "/oauth2/token":
-            return super().do_POST()
+            super().do_POST()
+            return
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Basic "):
@@ -51,10 +51,12 @@ class Hydra(AdminHydra):
         AdminHydra.seen.append(("TOKEN", self.path, {"client_id": cid, "how": how}))
         if Hydra.token_status and Hydra.token_status_times != 0:
             Hydra.token_status_times -= 1
-            return self._reply(Hydra.token_status, b'{"error":"server_error"}')
+            self._reply(Hydra.token_status, b'{"error":"server_error"}')
+            return
         c = AdminHydra.clients.get(cid, {})
         if c.get("token_endpoint_auth_method", "client_secret_basic") != how or c.get("client_secret") != secret:
-            return self._reply(401, b'{"error":"invalid_client"}')
+            self._reply(401, b'{"error":"invalid_client"}')
+            return
         self._reply(400, b'{"error":"invalid_grant"}')
 
 

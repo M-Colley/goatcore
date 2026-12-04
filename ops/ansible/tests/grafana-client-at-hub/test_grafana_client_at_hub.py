@@ -52,10 +52,12 @@ class Hydra(BaseHTTPRequestHandler):
     def do_GET(self):
         Hydra.seen.append(("GET", self.path, None))
         if self.path == "/health/ready":
-            return self._reply(200)
+            self._reply(200)
+            return
         cid = self.path.rsplit("/", 1)[-1]
         if cid not in Hydra.clients:
-            return self._reply(404)
+            self._reply(404)
+            return
         shown = {k: v for k, v in Hydra.clients[cid].items() if k != "client_secret"}
         self._reply(200, json.dumps(shown).encode())
 
@@ -71,17 +73,20 @@ class Hydra(BaseHTTPRequestHandler):
         Hydra.seen.append(("TOKEN", self.path, {"client_id": cid, "method": method,
                                                 "grant_type": form.get("grant_type")}))
         if Hydra.token_status:
-            return self._reply(Hydra.token_status, json.dumps({"error": Hydra.token_error}).encode())
+            self._reply(Hydra.token_status, json.dumps({"error": Hydra.token_error}).encode())
+            return
         c = Hydra.clients.get(cid)
         if (c is None or c.get("token_endpoint_auth_method", "client_secret_basic") != method
                 or c.get("client_secret") != sec):
-            return self._reply(401, b'{"error":"invalid_client"}')
+            self._reply(401, b'{"error":"invalid_client"}')
+            return
         self._reply(400, b'{"error":"invalid_grant"}')
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         if self.path == "/oauth2/token":
-            return self._token(raw)
+            self._token(raw)
+            return
         body = json.loads(raw)
         Hydra.seen.append(("POST", self.path, body))
         Hydra.clients[body["client_id"]] = body

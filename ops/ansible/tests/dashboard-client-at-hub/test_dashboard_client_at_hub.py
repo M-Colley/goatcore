@@ -44,10 +44,12 @@ class Hydra(BaseHTTPRequestHandler):
     def do_GET(self):
         Hydra.seen.append(("GET", self.path, None))
         if self.path == "/health/ready":
-            return self._reply(200)
+            self._reply(200)
+            return
         cid = self.path.rsplit("/", 1)[-1]
         if cid not in Hydra.clients:
-            return self._reply(404)
+            self._reply(404)
+            return
         shown = {k: v for k, v in Hydra.clients[cid].items() if k != "client_secret"}
         self._reply(200, json.dumps(shown).encode())
 

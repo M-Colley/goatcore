@@ -5,7 +5,6 @@ stopped with "Ansible requires blocking IO on stdin/stdout/stderr". Each child
 opens /dev/null for itself, in the binary and in the script."""
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import unittest

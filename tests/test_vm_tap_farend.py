@@ -75,8 +75,9 @@ class Farend(unittest.TestCase):
             pcap(Path(d) / "tap0.pcap1", [farend.frame(run, 2), farend.frame(run, 3)], big=True)  # a frame in two ring files counts once
             pcap(Path(d) / "tap1" / "ring", [farend.frame(run, 7)])
             (Path(d) / "state.json").write_text("{}")
-            p = subprocess.run(["python3", "-", run.hex(), "tap0", "tap1"], stdin=open(VM / "tap-count.py"),
-                               env={**os.environ, "TAP_COUNT_ROOT": d}, capture_output=True, text=True, timeout=30)
+            with open(VM / "tap-count.py") as script:
+                p = subprocess.run(["python3", "-", run.hex(), "tap0", "tap1"], stdin=script,
+                                   env={**os.environ, "TAP_COUNT_ROOT": d}, capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"port tap0: 4 frames of run {run.hex()}", p.stdout)
         self.assertIn(f"port tap1: 1 frames of run {run.hex()}", p.stdout)

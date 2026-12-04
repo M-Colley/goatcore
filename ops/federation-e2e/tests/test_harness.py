@@ -79,6 +79,7 @@
     unless the caller set GOATBUILDER_LEVEL; under env run as under run.sh.
 Exit 0 when all hold; prints one line per failure otherwise.
 """
+import pathlib
 import json
 import os
 import re
@@ -339,7 +340,6 @@ table inet goat_host_firewall {
 
 def hostfw_checks():
     """lib/hostfw.sh: the edge's other-tcp override admits a side's own driver to its probe ports."""
-    import re
     with open(os.path.join(ROOT, "lib", "engine.sh"), encoding="utf-8") as fh:
         engine = fh.read()
     helpers = []
@@ -397,9 +397,8 @@ def hostfw_checks():
         check(not (want & tcp("10.77.1.99")), "hostfw: an address the values do not name reaches the probe ports")
 def launcher_key_mode_checks():
     """A launcher folder's private keys stay 0600; only certificates are opened to 0644."""
-    import re
     for unit in ("bilateral.sh", "onecmd.sh", "nohand-loop.sh"):
-        text = open(os.path.join(ROOT, "units", unit), encoding="utf-8").read()
+        text = pathlib.Path(os.path.join(ROOT, "units", unit)).read_text(encoding="utf-8")
         check(not re.search(r'chmod 0644 "\$pl"/\*(\s|;|$)', text, re.M),
               f"launcher keys: units/{unit} makes the whole launcher folder 0644, private keys included")
         check(re.search(r'chmod 0600 "\$pl"/\*-key\.pem', text) is not None,
@@ -656,7 +655,7 @@ def samples_checks():
     check(p.returncode == 0 and len(names) == 4 and len(set(names)) == 4
           and names[0] == "/r/rot-transport-xaa-before.txt" and names[2] == "/r/rot-transport-xab-before.txt",
           f"rotation: rot_snap does not keep each side's own snapshot apart from the partner's: {names} {p.stderr.strip()}")
-    unit = open(os.path.join(ROOT, "units", "rotation.sh"), encoding="utf-8").read()
+    unit = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
     body = re.sub(r"(?ms)^rot_snap\(\).*?^}\n", "", unit)
     raw = [l.strip() for l in body.splitlines() if re.search(r"-(before|after)\.txt", l)]
     check(not raw, f"rotation: a snapshot path is spelled outside rot_snap: {raw}")
@@ -685,7 +684,7 @@ def samples_checks():
                   'echo "FAILS=$FAILS"\n')
         p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True)
         called = os.path.join(d, "drive.called")
-        got = open(called).read().strip() if os.path.exists(called) else ""
+        got = pathlib.Path(called).read_text().strip() if os.path.exists(called) else ""
         check(line and "FAILS=0" in p.stdout and got == "drive xab xaa wg 11 13",
               f"rotation: the partner's step from phase 11 does not start through rec.py: {line!r} {got!r} {p.stdout.strip()} {p.stderr.strip()[-300:]}")
     # The samples check is given each rotated side's window: from the side's rotation to
@@ -971,7 +970,7 @@ def refused_marks_checks():
           f"refused marks: a first side's refusal marks the second side, which still runs its own rotate: {sorted(c for c in m if 'second' in c)}")
     # The second side still attempts its own rotate after the first side's refusal (a refusal
     # changes nothing), so one run shows each side's own refusal.
-    src = open(os.path.join(ROOT, "units", "rotation.sh"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
     body = src.split("rot_one() {", 1)[1].split("\n}\n", 1)[0] if "rot_one() {" in src else ""
     check(body and 'case " $ROT_REFUSED " in *" $k "*) return 0' not in body.split("drive_rotate", 1)[0],
           "refused marks: rot_one still skips the second side's rotate once the first side was refused")
@@ -1024,7 +1023,7 @@ def refused_changed_nothing_checks():
             cid = f"refused-changed-nothing-{k}-{o}"
             check(checks.get(cid) == f"rot-refused-{k}-{side}-changed-nothing",
                   f"refused changed nothing: key-rotation has no check {cid} on step rot-refused-{k}-{side}-changed-nothing (got {checks.get(cid)!r})")
-    src = open(os.path.join(ROOT, "units", "rotation.sh"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
     body = src.split("rot_one() {", 1)[1].split("\n}\n", 1)[0] if "rot_one() {" in src else ""
     after = body.split("local f0=", 1)[-1] if "local f0=" in body else ""
     ran = body.split("local f0=", 1)[0].rsplit("return 0\n  fi", 1)[-1] + after.split('rec "rot-rotate-$k-$s-ran"', 1)[0]
@@ -1073,13 +1072,13 @@ def rotate_refusal_checks():
     failing the unit. Every code `rotate` refuses with before anything runs
     (each goat_errors::coded in crates/goatbuilder/src/federate/rotation.rs) must
     be one it reads: a hand-declared forwarder's GB-312, for one."""
-    unit = open(os.path.join(ROOT, "units", "rotation.sh")).read()
+    unit = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text()
     m = re.search(r"why=\"\$\(grep -m1 -oE '([^']+)' \"\$out\"", unit)
     check(m is not None, "rotate refusals: units/rotation.sh has no refusal grep")
     if m is None:
         return
     pattern = m.group(1)
-    src = open(os.path.join(ROOT, "..", "..", "crates", "goatbuilder", "src", "federate", "rotation.rs")).read()
+    src = pathlib.Path(os.path.join(ROOT, "..", "..", "crates", "goatbuilder", "src", "federate", "rotation.rs")).read_text()
     # A run's own fault is not a refusal of the key, and the unit fails on it:
     # a file it could not write (GB-254), a rotation id file that is not one
     # (GB-321), a state the code rules out (GB-322).
@@ -1155,7 +1154,7 @@ def live_images_checks():
 
 def live_clone_gc_checks():
     """live-host.sh clone turns auto gc off in the repository it removes, before the commit that would start one."""
-    src = open(os.path.join(ROOT, "live-host.sh"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "live-host.sh")).read_text(encoding="utf-8")
     body = src.split("\nclone)\n", 1)[1].split("\n  ;;\n", 1)[0] if "\nclone)\n" in src else ""
     lines = [l.strip() for l in body.splitlines()]
     def at(text):

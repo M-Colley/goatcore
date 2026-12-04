@@ -253,7 +253,7 @@ class Bundle(unittest.TestCase):
             self.assertEqual(rc, 3)
             self.assertIn("acceptance-counts: pass=1 fail=0 skip=1 as=xaa blocked=0 not_applicable=0", text)
             self.assertIn("ACCEPTANCE FAILED", text)
-            b = json.load(open(os.path.join(out, "result.json")))
+            b = json.loads(Path(os.path.join(out, "result.json")).read_text())
             self.assertEqual(b["schema"], "goat-federation-acceptance/v1")
             self.assertEqual((b["verdict"], b["exit"]), ("INCOMPLETE", 3))
             self.assertEqual(b["inputs"], {"theirs_rest": True, "spire": False})
@@ -263,7 +263,7 @@ class Bundle(unittest.TestCase):
                 for field in ("name", "direction", "verdict", "reason", "started_at", "ended_at", "observations", "required"):
                     self.assertIn(field, c)
             self.assertTrue(os.path.exists(os.path.join(out, "history", "acc-1.json")))
-            self.assertIn("| SKIP | local | `spire` |", open(os.path.join(out, "summary.md")).read())
+            self.assertIn("| SKIP | local | `spire` |", Path(os.path.join(out, "summary.md")).read_text())
 
     def test_a_malformed_record_is_refused_and_not_written(self):
         with tempfile.TemporaryDirectory() as d:
