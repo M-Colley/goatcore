@@ -156,6 +156,15 @@ checkpoint still has no filer and nobody can decide it (GHSA-2w7v). A key row th
 a site before its filer row is refused there as unverifiable until the filer row arrives;
 it is never decided under a weaker rule.
 
+Built, for class 1 (inventory C21): a probation reactivation request's id is derived from
+the hold it asks about, `react-` and the first 16 hex digits of the SHA-256 of the peer id,
+a newline and the hold's start in epoch seconds (`onboardstore.ReactivationRequestID`).
+Two sites that each take a request for the same hold while cut off write the same row, so
+after heal there is one request, keyed by the pair `(peer_id, hold_entered_at)` through its
+id. A row written before ids were derived keeps its random id; a later request for that
+hold updates that row, as before. Not yet run in the partition harness
+(`console-c1-reactivation-request-both-sides`).
+
 Not built: `owner_site` on the other class 2 records; a check that `GOAT_SITE` names this
 database's Spock node (with the replication sets, P3); slot ranges; and
 `ownership_takeovers`.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
 )
 
 func TestHasOpenReactivationRequest(t *testing.T) {
@@ -56,5 +58,60 @@ func TestDeclinedReactivationRequestCanReopenButClosedCannot(t *testing.T) {
 	closed, created, err := s.RequestReactivation(ctx, "peer-1", "peer-one", "one", enteredAt)
 	if err != nil || created || closed.Status != ReactivationClosed {
 		t.Fatalf("closed request reopened: row=%+v created=%v err=%v", closed, created, err)
+	}
+}
+
+// Inventory C21: two sites cut off from each other each take a request for the
+// same hold. The request id is derived from the hold, so both sites write the
+// same row and replication finds one request after heal, not two rows that
+// collide on (peer_id, hold_entered_at).
+func TestReactivationRequestIDIsTheSameAtEverySite(t *testing.T) {
+	ctx := context.Background()
+	enteredAt := time.Date(2026, time.October, 10, 12, 0, 0, 0, time.UTC)
+	atA := openAt(t, pgtest.DSN(t), siteHub)
+	atB := openAt(t, pgtest.DSN(t), siteOther)
+
+	a, created, err := atA.RequestReactivation(ctx, "peer-1", "peer-one", "one", enteredAt)
+	if err != nil || !created {
+		t.Fatalf("request at A: created=%v err=%v", created, err)
+	}
+	b, created, err := atB.RequestReactivation(ctx, "peer-1", "peer-one", "one", enteredAt)
+	if err != nil || !created {
+		t.Fatalf("request at B: created=%v err=%v", created, err)
+	}
+	if a.ID != b.ID {
+		t.Fatalf("one hold, two request ids: A %q, B %q", a.ID, b.ID)
+	}
+	if a.ID != ReactivationRequestID("peer-1", enteredAt) {
+		t.Fatalf("request id %q, want ReactivationRequestID's %q", a.ID, ReactivationRequestID("peer-1", enteredAt))
+	}
+
+	later, _, err := atA.RequestReactivation(ctx, "peer-1", "peer-one", "one", enteredAt.Add(time.Second))
+	if err != nil {
+		t.Fatalf("request for a later hold: %v", err)
+	}
+	other, _, err := atA.RequestReactivation(ctx, "peer-2", "peer-two", "two", enteredAt)
+	if err != nil {
+		t.Fatalf("request for another peer: %v", err)
+	}
+	if later.ID == a.ID || other.ID == a.ID || later.ID == other.ID {
+		t.Fatalf("distinct holds share an id: %q %q %q", a.ID, later.ID, other.ID)
+	}
+}
+
+// The id can be written in SQL too, for a tool or a test that inserts a request
+// row by hand: 'react-' || left(encode(sha256(convert_to(peer_id || E'\n' ||
+// hold_entered_at, 'UTF8')), 'hex'), 16).
+func TestReactivationRequestIDMatchesItsSQLForm(t *testing.T) {
+	s := openTest(t)
+	enteredAt := time.Unix(1_760_000_000, 0)
+	var got string
+	if err := s.db.GetContext(context.Background(), &got,
+		`SELECT 'react-' || left(encode(sha256(convert_to($1 || E'\n' || $2::bigint::text, 'UTF8')), 'hex'), 16)`,
+		"peer-ä-1", enteredAt.Unix()); err != nil {
+		t.Fatalf("sql form: %v", err)
+	}
+	if want := ReactivationRequestID("peer-ä-1", enteredAt); got != want {
+		t.Fatalf("SQL form %q, Go %q", got, want)
 	}
 }
