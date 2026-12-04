@@ -769,6 +769,22 @@ fn an_unresolved_reference_is_refused_before_it_reaches_the_node() {
     assert!(!argv.contains("op://"), "{argv}");
 }
 
+/// Gate row C5: a first-login password variable that is empty is refused with
+/// its code (GB-535), naming the variable, before anything is sent to the node.
+#[test]
+fn an_empty_first_login_password_is_refused_with_its_code() {
+    let s = site_with(true, "");
+    let (out, _) = join_node(&s, Some("2"));
+    let all = says(&out);
+    let argv = std::fs::read_to_string(&s.log).unwrap_or_default();
+    assert!(!out.status.success(), "{all}");
+    assert!(
+        all.contains("GB-535: env var 'GAMMA_NODE_PASS' is empty or unset"),
+        "{all}"
+    );
+    assert!(!argv.contains("sshpass"), "nothing was sent:\n{argv}");
+}
+
 /// Gate row I3, ADR 1164: a joining site's core node runs its own SPIRE
 /// server and agent under its own trust domain, so a site cut off from the
 /// others still issues its workloads' identities. Phase 13 runs
