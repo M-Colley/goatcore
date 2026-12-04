@@ -20,9 +20,6 @@ portal-x8-first-multipub-both-sides	inventory rule X8 not built: the org's pool 
 portal-x8-govern-reconcile-both-sides	inventory rule X8 not built: the nomination id is random, not derived from the org and member
 portal-x3-quota-both-sides	inventory rule X3 not built for the portal: the machine quota is not a query in a value_collisions view
 portal-x5-revoke-at-a-mint-at-b	inventory rule X5 not built: no ledger kind netbird.subject
-kratos-c2-owner-edit-at-a-save-at-b	the owner's re-assert after heal (island-mode-write-inventory.md §11, rule for owner-held fields and credentials) is designed, not built
-kratos-c2-reset-2fa-at-a-save-at-b	the owner's re-assert after heal (island-mode-write-inventory.md §11, rule for owner-held fields and credentials) is designed, not built
-kratos-c2-transfer-at-a-group-remove-at-b	the owner's re-assert after heal (island-mode-write-inventory.md §11, rule for owner-held fields and credentials) is designed, not built
 portal-c5-acl-render-after-heal	inventory P42 not built for a cut: the portal renders the router config only on an org approval at that site, not after heal
 console-x3-parent-cycle-both-sides	inventory rule X3 not built for the console: org_parent_edges.id is a per-site identity, not a text id, and a parent cycle is not a query in a value_collisions view
 console-x9-installer-report-vs-revoke	inventory rule X9 not built for the console: no console_local.ssh_key_installs table for installer reports

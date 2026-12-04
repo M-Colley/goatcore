@@ -13,9 +13,29 @@
 # Pass beyond the common conditions: the lookup secrets are gone at both
 # sites after heal, the password is kept at both, and the group removal holds
 # at both.
+#
+# Built by the owner's re-assert after heal (island-mode-write-inventory.md
+# section 11): A, which rejected B's credential rows, re-issues the identity,
+# and B takes A's rows whole.
 
 EMAIL="o3-$RUN@harness.test"
-EXPECT=""
+# The crossing: B's save deleted credential ids A had already replaced
+# (delete_delete:skip at A), and A's save cannot apply at B (B's identifier
+# insert holds the key; the transaction is discarded there). A, the owner,
+# then re-issues the identity: B drops its own rows first, so the owner's
+# deletes find nothing (delete_delete:skip at B).
+EXPECT="
+a kratos resolution identity_credential_identifiers delete_delete:skip 1
+a kratos resolution identity_credentials delete_delete:skip 2
+b kratos exception identities UPDATE:other 1
+b kratos exception identity_credential_identifiers DELETE:other 1
+b kratos exception identity_credential_identifiers INSERT:unique 1
+b kratos exception identity_credentials DELETE:other 2
+b kratos exception identity_credentials INSERT:other 1
+b kratos resolution identities update_update:keep_local 1
+b kratos resolution identity_credential_identifiers delete_delete:skip 2
+b kratos resolution identity_credentials delete_delete:skip 2
+"
 
 creds() { # creds <site>  -> the identity's credential types, sorted
   kr "$1" "SELECT string_agg(t.name, ',' ORDER BY t.name) FROM identity_credentials c

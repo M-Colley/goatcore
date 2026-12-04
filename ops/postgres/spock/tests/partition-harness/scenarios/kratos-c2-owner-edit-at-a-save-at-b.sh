@@ -8,11 +8,30 @@
 # self-service settings flow at B (a password change), B a second later.
 #
 # Pass beyond the common conditions: the owner's name is the value at both
-# sites after heal, and B's new password signs the person in at both.
+# sites after heal. Within one cut the owner's credential rows win
+# (island-mode-write-inventory.md section 11): A's save carried the identity's
+# credentials too, so B's password change is lost at heal and the person
+# makes it again. The password set before the cut signs in at both sites and
+# B's new one at neither, and each site holds one password row. Built by the
+# owner's re-assert after heal: A re-issues the identity and B takes it whole.
 
 EMAIL="o1-$RUN@harness.test"
+# The crossing: B's save deleted credential ids A had already replaced
+# (delete_delete:skip at A), and A's save cannot apply at B (B's identifier
+# insert holds the key; the transaction is discarded there). A, the owner,
+# then re-issues the identity: B drops its own rows first, so the owner's
+# deletes find nothing (delete_delete:skip at B).
 EXPECT="
+a kratos resolution identity_credential_identifiers delete_delete:skip 1
+a kratos resolution identity_credentials delete_delete:skip 1
+b kratos exception identities UPDATE:other 1
+b kratos exception identity_credential_identifiers DELETE:other 1
+b kratos exception identity_credential_identifiers INSERT:unique 1
+b kratos exception identity_credentials DELETE:other 1
+b kratos exception identity_credentials INSERT:other 1
 b kratos resolution identities update_update:keep_local 1
+b kratos resolution identity_credential_identifiers delete_delete:skip 2
+b kratos resolution identity_credentials delete_delete:skip 1
 "
 
 kpub() { # kpub <site> <curl args...>  -> the body from the site's public endpoint
@@ -44,7 +63,11 @@ check() {
   expect_eq "b: the person's password change" "$(cat "$SCRATCH/b-pw")" success
   for s in a b; do
     expect_eq "$s: name" "$(kname "$s" "$id")" "O1 set by the owner"
-    if [[ -n "$(login_token "$s" harness-Passw0rd-3-not-secret)" ]]; then ok "$s: B's new password signs in"
-    else fail "$s: B's new password does not sign in"; fi
+    if [[ -n "$(login_token "$s" harness-Passw0rd-not-secret)" ]]; then ok "$s: the owner's password signs in"
+    else fail "$s: the owner's password does not sign in"; fi
+    if [[ -z "$(login_token "$s" harness-Passw0rd-3-not-secret)" ]]; then ok "$s: B's password from the cut does not sign in"
+    else fail "$s: B's password from the cut signs in"; fi
+    expect_eq "$s: password rows" "$(kr "$s" "SELECT count(*) FROM identity_credentials c JOIN identity_credential_types t
+                ON t.id = c.identity_credential_type_id WHERE c.identity_id = '$id' AND t.name = 'password';")" 1
   done
 }

@@ -214,6 +214,20 @@ BEGIN
   IF NOT has OR had THEN
     RETURN NEW;  -- not a grant
   END IF;
+  -- A re-issue of a row this site held: goat_owner_reassert's own here, or
+  -- a replicated transaction that deleted the identity, holding the group,
+  -- before inserting it again. Neither is a grant.
+  IF TG_OP = 'INSERT' THEN
+    BEGIN
+      IF public.goat_owner_txn_noted('reissue', NEW.id::text)
+         OR coalesce(public.goat_owner_txn_get('stash', NEW.id::text) -> 'metadata_public' -> 'groups', '[]'::jsonb)
+            ? 'PLATFORM-ADMIN' THEN
+        RETURN NEW;
+      END IF;
+    EXCEPTION WHEN insufficient_privilege OR undefined_function OR undefined_table THEN
+      NULL;  -- a login without the re-assert's functions: no re-issue
+    END;
+  END IF;
   me := goat_local_node();
   sender := goat_sending_node();
   IF sender IS NULL THEN
@@ -572,11 +586,13 @@ END $$;
 
 -- How many times the identity has been transferred (goat_transfer_owner),
 -- 0 when never. A row whose owner_epoch is below this site's was written
--- before its sender knew of the latest transfer.
+-- before its sender knew of the latest transfer. A whole number of 0 or more:
+-- a fraction reads as its floor, anything else as 0.
 CREATE OR REPLACE FUNCTION goat_owner_epoch(md jsonb) RETURNS bigint
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public AS $$
   SELECT CASE WHEN jsonb_typeof(goat_meta_object(md) -> 'owner_epoch') = 'number'
-              THEN (goat_meta_object(md) ->> 'owner_epoch')::numeric::bigint ELSE 0 END;
+               AND (goat_meta_object(md) ->> 'owner_epoch')::numeric BETWEEN 0 AND 4611686018427387903
+              THEN floor((goat_meta_object(md) ->> 'owner_epoch')::numeric)::bigint ELSE 0 END;
 $$;
 
 -- True when a replicated row sent by node is the owner's: node is the
@@ -607,6 +623,17 @@ BEGIN
        OR goat_row_from_owner(goat_sending_node(), OLD.metadata_admin::jsonb, NEW.metadata_admin::jsonb) THEN
       RETURN NEW;
     END IF;
+    IF (NEW.traits::jsonb IS DISTINCT FROM OLD.traits::jsonb
+        OR goat_meta_object(NEW.metadata_admin::jsonb) IS DISTINCT FROM goat_meta_object(OLD.metadata_admin::jsonb)
+        OR (op - 'groups') IS DISTINCT FROM (np - 'groups'))
+    THEN
+      PERFORM goat_owner_reassert_consider(NEW.id, 'fields', OLD.metadata_admin::jsonb, NEW.metadata_admin::jsonb);
+    ELSIF coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(OLD.metadata_admin::jsonb))), false)
+          AND (SELECT reissued FROM public.goat_owner_tries_hour(NEW.id)) THEN
+      -- This site re-issued the identity in the last hour: the save may have
+      -- crossed the re-issue at its sender, so the next re-issue carries it.
+      PERFORM public.goat_owner_reassert_queue(NEW.id, 'fields', goat_owner_epoch(OLD.metadata_admin::jsonb), false);
+    END IF;
     NEW.traits := OLD.traits;
     NEW.metadata_admin := OLD.metadata_admin;
     IF (op - 'groups') IS DISTINCT FROM (np - 'groups') THEN
@@ -621,6 +648,347 @@ BEGIN
   ALTER TABLE public.identities ENABLE ALWAYS TRIGGER goat_owner_receive;
 END $$;
 
+-- The owner's re-assert after a partition heals (ADR 1205 D6,
+-- island-mode-write-inventory.md section 11): its local state. These tables
+-- are in no replication set (ory-narrow-repset lists them as excluded) and
+-- belong to goat_owner_receiver, a role no one logs in as. Only the functions
+-- below, which run as that role, write them. EXECUTE on each is the
+-- installer's alone, except goat_owner_txn_add_used and goat_owner_txn_used,
+-- which every save calls, Kratos's own included: they note and read the used
+-- lookup codes of the caller's own transaction only, and a note can only mark
+-- more codes used. A Kratos login keeps EXECUTE on those two.
+--
+--   goat_owner_txn             what a transaction noted, a replicated one
+--                              while it was applied here, or any save of a
+--                              lookup_secret row with used codes; tagged with
+--                              its id, read by that transaction only and
+--                              cleared at its commit
+--   goat_owner_reassert_due    one row per identity this site re-issues
+--   goat_owner_reassert_tries  each re-issue attempt, for the cap of 3 an hour
+--   goat_owner_reship_short    a re-issue received here that left the
+--                              identity without its password (or another
+--                              first factor) or a credential without its
+--                              identifier, which it had here
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goat_owner_receiver') THEN
+    CREATE ROLE goat_owner_receiver NOLOGIN;
+  END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO goat_owner_receiver;
+
+CREATE TABLE IF NOT EXISTS public.goat_owner_txn (
+  xact xid8 NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('held', 'dropped', 'stash', 'aside', 'reissue', 'used')),
+  ref  text NOT NULL,
+  md   jsonb,
+  PRIMARY KEY (xact, kind, ref)
+);
+CREATE TABLE IF NOT EXISTS public.goat_owner_reassert_due (
+  identity_id  uuid        PRIMARY KEY,
+  reason       text        NOT NULL CHECK (reason IN ('fields', 'credentials')),
+  row_epoch    bigint      NOT NULL DEFAULT 0 CHECK (row_epoch >= 0),
+  former_owner boolean     NOT NULL DEFAULT false,
+  first_seen   timestamptz NOT NULL DEFAULT clock_timestamp(),
+  attempts     integer     NOT NULL DEFAULT 0,
+  last_at      timestamptz
+);
+CREATE TABLE IF NOT EXISTS public.goat_owner_reassert_tries (
+  identity_id uuid        NOT NULL,
+  at          timestamptz NOT NULL DEFAULT clock_timestamp(),
+  ok          boolean     NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public.goat_owner_reship_short (
+  identity_id uuid        NOT NULL,
+  cred_type   text        NOT NULL,
+  reason      text        NOT NULL,
+  sender      text,
+  at          timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE public.goat_owner_reship_short DROP CONSTRAINT IF EXISTS goat_owner_reship_short_reason_check;
+ALTER TABLE public.goat_owner_reship_short ADD CONSTRAINT goat_owner_reship_short_reason_check
+  CHECK (reason IN ('type_gone', 'identifier_gone', 'address_gone'));
+ALTER TABLE public.goat_owner_txn            OWNER TO goat_owner_receiver;
+ALTER TABLE public.goat_owner_reassert_due   OWNER TO goat_owner_receiver;
+ALTER TABLE public.goat_owner_reassert_tries OWNER TO goat_owner_receiver;
+ALTER TABLE public.goat_owner_reship_short   OWNER TO goat_owner_receiver;
+REVOKE ALL ON public.goat_owner_txn, public.goat_owner_reassert_due,
+              public.goat_owner_reassert_tries, public.goat_owner_reship_short FROM PUBLIC;
+
+-- A row of goat_owner_txn is written by the transaction it names, and no
+-- other.
+CREATE OR REPLACE FUNCTION goat_owner_txn_tag() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF NEW.xact IS DISTINCT FROM pg_current_xact_id() THEN
+    RAISE EXCEPTION 'goat_owner_txn: a row is written by its own transaction only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS goat_owner_txn_tag ON public.goat_owner_txn;
+CREATE TRIGGER goat_owner_txn_tag BEFORE INSERT OR UPDATE ON public.goat_owner_txn
+  FOR EACH ROW EXECUTE FUNCTION goat_owner_txn_tag();
+ALTER TABLE public.goat_owner_txn ENABLE ALWAYS TRIGGER goat_owner_txn_tag;
+
+-- A transaction's rows go at its commit, except those of kind aside, which
+-- goat_owner_reship_check reads at commit and removes.
+CREATE OR REPLACE FUNCTION goat_owner_txn_clear() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+BEGIN
+  DELETE FROM public.goat_owner_txn WHERE xact = pg_current_xact_id() AND kind <> 'aside';
+  RETURN NULL;
+END $$;
+ALTER FUNCTION goat_owner_txn_clear() OWNER TO goat_owner_receiver;
+REVOKE ALL ON FUNCTION goat_owner_txn_clear() FROM PUBLIC;
+DROP TRIGGER IF EXISTS goat_owner_txn_clear ON public.goat_owner_txn;
+CREATE CONSTRAINT TRIGGER goat_owner_txn_clear AFTER INSERT ON public.goat_owner_txn
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION goat_owner_txn_clear();
+ALTER TABLE public.goat_owner_txn ENABLE ALWAYS TRIGGER goat_owner_txn_clear;
+
+-- True when x is this transaction's id or one of its subtransactions': the
+-- only transactions in progress whose rows this one sees.
+CREATE OR REPLACE FUNCTION goat_owner_txn_mine(x xid) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, public AS $$
+DECLARE
+  -- x as the 64-bit id nearest this transaction's: live ids lie within 2^31
+  -- of each other.
+  cur  bigint := pg_current_xact_id()::text::bigint;
+  d    bigint := ((x::text::bigint - (cur & 4294967295)) % 4294967296 + 4294967296) % 4294967296;
+  id8  bigint;
+BEGIN
+  IF d >= 2147483648 THEN
+    d := d - 4294967296;
+  END IF;
+  id8 := cur + d;
+  IF id8 < 3 THEN
+    RETURN false;
+  END IF;
+  RETURN coalesce(pg_xact_status(id8::text::xid8) = 'in progress', false);
+EXCEPTION WHEN others THEN
+  RETURN false;
+END $$;
+
+CREATE OR REPLACE FUNCTION goat_owner_txn_note(p_kind text, p_ref text, p_md jsonb DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF p_kind = 'reissue' THEN
+    RAISE EXCEPTION 'goat_owner_txn_note: a re-issue is marked by goat_owner_reassert only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  INSERT INTO public.goat_owner_txn (xact, kind, ref, md) VALUES (pg_current_xact_id(), p_kind, p_ref, p_md)
+  ON CONFLICT (xact, kind, ref) DO NOTHING;
+END $$;
+
+-- goat_owner_reassert's mark that this transaction re-issues the identity
+-- it stores: the platform-admin ceiling takes the re-inserted row as held.
+CREATE OR REPLACE FUNCTION goat_owner_txn_mark_reissue(p_identity uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  INSERT INTO public.goat_owner_txn (xact, kind, ref) VALUES (pg_current_xact_id(), 'reissue', p_identity::text)
+  ON CONFLICT (xact, kind, ref) DO NOTHING;
+$$;
+
+-- What this transaction noted: md ('{}' when it noted none), or NULL.
+CREATE OR REPLACE FUNCTION goat_owner_txn_get(p_kind text, p_ref text) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT coalesce(md, '{}'::jsonb) FROM public.goat_owner_txn
+   WHERE xact = pg_current_xact_id() AND kind = p_kind AND ref = p_ref AND goat_owner_txn_mine(xmin)
+   LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION goat_owner_txn_noted(p_kind text, p_ref text) RETURNS boolean
+LANGUAGE sql VOLATILE SET search_path = pg_catalog, public AS $$
+  SELECT public.goat_owner_txn_get(p_kind, p_ref) IS NOT NULL;
+$$;
+
+-- The credential types (and, as @<table>, the address tables) this site held
+-- of an identity when a re-issue received in this transaction dropped them,
+-- with their identifier (or address) count.
+CREATE OR REPLACE FUNCTION goat_owner_txn_aside(p_identity uuid)
+RETURNS TABLE (cred_type text, idents integer, sender text)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT split_part(ref, ':', 2), (md ->> 'idents')::integer, md ->> 'sender' FROM public.goat_owner_txn
+   WHERE xact = pg_current_xact_id() AND kind = 'aside' AND ref LIKE p_identity::text || ':%' AND goat_owner_txn_mine(xmin);
+$$;
+
+CREATE OR REPLACE FUNCTION goat_owner_txn_forget_aside(p_identity uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  DELETE FROM public.goat_owner_txn
+   WHERE xact = pg_current_xact_id() AND kind = 'aside' AND ref LIKE p_identity::text || ':%';
+$$;
+
+-- The lookup codes a lookup_secret row of the identity held used here when
+-- this transaction deleted it, added to what the transaction noted before.
+CREATE OR REPLACE FUNCTION goat_owner_txn_add_used(p_identity uuid, p_type text, p_codes jsonb) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  INSERT INTO public.goat_owner_txn AS t (xact, kind, ref, md)
+  VALUES (pg_current_xact_id(), 'used', p_identity || ':' || p_type, jsonb_build_object('used', p_codes))
+  ON CONFLICT (xact, kind, ref) DO UPDATE SET md = jsonb_build_object('used', (t.md -> 'used') || (excluded.md -> 'used'));
+$$;
+
+-- What this transaction noted as used for the identity's credential type,
+-- or NULL. Any login may read it: it is this transaction's own note, and it
+-- only ever marks more codes used.
+CREATE OR REPLACE FUNCTION goat_owner_txn_used(p_identity uuid, p_type text) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT md -> 'used' FROM public.goat_owner_txn
+   WHERE xact = pg_current_xact_id() AND kind = 'used' AND ref = p_identity || ':' || p_type AND goat_owner_txn_mine(xmin)
+   LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION goat_owner_reship_short_note(p_identity uuid, p_type text, p_reason text, p_sender text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  INSERT INTO public.goat_owner_reship_short (identity_id, cred_type, reason, sender)
+  VALUES (p_identity, p_type, p_reason, p_sender);
+  DELETE FROM public.goat_owner_reship_short WHERE at < clock_timestamp() - interval '30 days';
+$$;
+
+-- A lookup code is used when it carries a used_at that is not Go's zero time.
+CREATE OR REPLACE FUNCTION goat_code_used(c jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public AS $$
+  SELECT jsonb_typeof(c -> 'used_at') = 'string' AND c ->> 'used_at' NOT LIKE '0001-01-01%';
+$$;
+
+-- cfg with each recovery code that used (an array of codes) marks used
+-- marked used; cfg unchanged when it holds no recovery codes.
+CREATE OR REPLACE FUNCTION goat_config_with_used(cfg jsonb, used jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public AS $$
+  SELECT CASE WHEN jsonb_typeof(cfg -> 'recovery_codes') <> 'array' OR jsonb_typeof(used) <> 'array' THEN cfg
+    ELSE jsonb_set(cfg, '{recovery_codes}', coalesce((
+      SELECT jsonb_agg(CASE WHEN public.goat_code_used(e) THEN e
+                            ELSE coalesce((SELECT e || jsonb_build_object('used_at', r -> 'used_at')
+                                             FROM jsonb_array_elements(used) r
+                                            WHERE r ->> 'code' = e ->> 'code' AND public.goat_code_used(r) LIMIT 1), e) END
+                       ORDER BY o)
+        FROM jsonb_array_elements(cfg -> 'recovery_codes') WITH ORDINALITY AS x(e, o)), '[]'::jsonb)) END;
+$$;
+
+-- Marks used, in this site's lookup_secret rows of the identity, each code
+-- that p_config marks used. p_type is the credential type id as text.
+DROP FUNCTION IF EXISTS goat_owner_merge_used_codes(uuid, anyelement, jsonb);
+CREATE OR REPLACE FUNCTION goat_owner_merge_used_codes(p_identity uuid, p_type text, p_config jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF p_config IS NULL OR jsonb_typeof(p_config -> 'recovery_codes') <> 'array'
+     OR to_regclass('public.identity_credential_types') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM public.identity_credential_types
+                     WHERE id::text = p_type AND name = 'lookup_secret') THEN
+    RETURN;
+  END IF;
+  UPDATE public.identity_credentials c
+     SET config = (SELECT jsonb_set(c.config::jsonb, '{recovery_codes}',
+                     coalesce(jsonb_agg(
+                       CASE WHEN public.goat_code_used(e) THEN e
+                            ELSE coalesce((SELECT e || jsonb_build_object('used_at', r -> 'used_at')
+                                             FROM jsonb_array_elements(p_config -> 'recovery_codes') r
+                                            WHERE r ->> 'code' = e ->> 'code' AND public.goat_code_used(r) LIMIT 1), e) END
+                       ORDER BY o), '[]'::jsonb))::json
+                     FROM jsonb_array_elements(c.config::jsonb -> 'recovery_codes') WITH ORDINALITY AS x(e, o))
+   WHERE c.identity_id = p_identity AND c.identity_credential_type_id::text = p_type
+     AND jsonb_typeof(c.config::jsonb -> 'recovery_codes') = 'array';
+END $$;
+
+-- True when this site may re-issue an identity whose stored metadata_admin
+-- is stored, against a received row row_md (NULL when no identities row was
+-- received): it is the owner, or the row names this site as owner at a lower
+-- owner_epoch than this site holds (the former owner, after a transfer the
+-- row's sender had not seen). Read from the stored row only.
+CREATE OR REPLACE FUNCTION goat_reassert_side(stored jsonb, row_md jsonb) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
+  SELECT coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(stored))), false)
+      OR (row_md IS NOT NULL
+          AND coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(row_md))), false)
+          AND goat_owner_epoch(stored) > goat_owner_epoch(row_md));
+$$;
+
+CREATE OR REPLACE FUNCTION goat_owner_reassert_queue(p_identity uuid, p_reason text, p_row_epoch bigint, p_former boolean) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  INSERT INTO public.goat_owner_reassert_due (identity_id, reason, row_epoch, former_owner)
+  VALUES (p_identity, p_reason, greatest(p_row_epoch, 0), p_former)
+  ON CONFLICT (identity_id) DO UPDATE
+    SET row_epoch    = least(goat_owner_reassert_due.row_epoch, EXCLUDED.row_epoch),
+        former_owner = goat_owner_reassert_due.former_owner OR EXCLUDED.former_owner;
+$$;
+
+-- Queues the identity when this site may re-issue it (goat_reassert_side).
+CREATE OR REPLACE FUNCTION goat_owner_reassert_consider(p_identity uuid, p_reason text, p_stored jsonb, p_row jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF goat_reassert_side(p_stored, p_row) THEN
+    PERFORM public.goat_owner_reassert_queue(p_identity, p_reason,
+      CASE WHEN p_row IS NULL THEN goat_owner_epoch(p_stored) ELSE goat_owner_epoch(p_row) END,
+      NOT coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(p_stored))), false));
+  END IF;
+END $$;
+
+-- The queue entry, locked, or no row.
+CREATE OR REPLACE FUNCTION goat_owner_due(p_identity uuid) RETURNS SETOF public.goat_owner_reassert_due
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT * FROM public.goat_owner_reassert_due WHERE identity_id = p_identity FOR UPDATE;
+$$;
+
+-- Ends an attempt: drop (the entry goes), ok (the entry goes, a success is
+-- counted) or failed (the entry stays, the attempt is counted).
+CREATE OR REPLACE FUNCTION goat_owner_due_end(p_identity uuid, p_outcome text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF p_outcome IN ('drop', 'ok') THEN
+    DELETE FROM public.goat_owner_reassert_due WHERE identity_id = p_identity;
+  ELSE
+    UPDATE public.goat_owner_reassert_due SET attempts = attempts + 1, last_at = clock_timestamp()
+     WHERE identity_id = p_identity;
+  END IF;
+  IF p_outcome IN ('ok', 'failed') THEN
+    INSERT INTO public.goat_owner_reassert_tries (identity_id, ok) VALUES (p_identity, p_outcome = 'ok');
+    DELETE FROM public.goat_owner_reassert_tries WHERE at < clock_timestamp() - interval '1 day';
+  END IF;
+END $$;
+
+-- Attempts on the identity in the last hour, and whether one re-issued it.
+CREATE OR REPLACE FUNCTION goat_owner_tries_hour(p_identity uuid, OUT tries bigint, OUT reissued boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT count(*), coalesce(bool_or(ok), false) FROM public.goat_owner_reassert_tries
+   WHERE identity_id = p_identity AND at > clock_timestamp() - interval '1 hour';
+$$;
+
+-- The queue, oldest first, for spock-hub-directives.
+CREATE OR REPLACE FUNCTION goat_owner_reassert_list() RETURNS TABLE (identity_id uuid, reason text, attempts integer)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT identity_id, reason, attempts FROM public.goat_owner_reassert_due ORDER BY first_seen;
+$$;
+
+-- The counts spock-hub-directives exports: queued; queued and at the cap
+-- (3 attempts in the last hour); queued with a failed attempt; and re-issues
+-- received here in the last day that left an identity short.
+CREATE OR REPLACE FUNCTION goat_owner_reassert_counts(OUT pending bigint, OUT capped bigint, OUT failing bigint, OUT short bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT (SELECT count(*) FROM public.goat_owner_reassert_due),
+         (SELECT count(*) FROM public.goat_owner_reassert_due d
+           WHERE (SELECT count(*) FROM public.goat_owner_reassert_tries x
+                   WHERE x.identity_id = d.identity_id AND x.at > clock_timestamp() - interval '1 hour') >= 3),
+         (SELECT count(*) FROM public.goat_owner_reassert_due WHERE attempts > 0),
+         (SELECT count(*) FROM public.goat_owner_reship_short WHERE at > clock_timestamp() - interval '1 day');
+$$;
+
+DO $$
+DECLARE
+  f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['goat_owner_txn_note(text,text,jsonb)', 'goat_owner_txn_mark_reissue(uuid)',
+                           'goat_owner_txn_get(text,text)', 'goat_owner_txn_aside(uuid)', 'goat_owner_txn_forget_aside(uuid)',
+                           'goat_owner_reship_short_note(uuid,text,text,text)', 'goat_owner_reassert_queue(uuid,text,bigint,boolean)',
+                           'goat_owner_due(uuid)', 'goat_owner_due_end(uuid,text)', 'goat_owner_tries_hour(uuid)',
+                           'goat_owner_reassert_list()', 'goat_owner_reassert_counts()'] LOOP
+    EXECUTE format('ALTER FUNCTION %s OWNER TO goat_owner_receiver', f);
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f);
+  END LOOP;
+END $$;
+-- Called by the credential triggers on every save, Kratos's own included: a
+-- note of used codes, in and for the caller's own transaction only.
+ALTER FUNCTION goat_owner_txn_add_used(uuid,text,jsonb) OWNER TO goat_owner_receiver;
+ALTER FUNCTION goat_owner_txn_used(uuid,text) OWNER TO goat_owner_receiver;
+GRANT EXECUTE ON FUNCTION goat_owner_txn_add_used(uuid,text,jsonb), goat_owner_txn_used(uuid,text) TO PUBLIC;
+
 DO $$
 BEGIN
   IF to_regclass('public.identity_credentials') IS NULL
@@ -629,13 +997,36 @@ BEGIN
     RETURN;
   END IF;
   -- The credential types an identity held before this transaction deleted
-  -- them, kept for the transaction in goat.creds_held as ' <identity>:<type>'.
+  -- them, noted in goat_owner_txn for this transaction only.
+  --
+  -- At the owner, another site's save of an identity this site re-issued in
+  -- the last hour queues it again: the save may have crossed the re-issue,
+  -- and a second re-issue carries the save's result to that site.
   CREATE OR REPLACE FUNCTION goat_owner_receive_held() RETURNS trigger
   LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+  DECLARE
+    md jsonb;
   BEGIN
+    -- A lookup code used here stays used: whichever row of the type the
+    -- transaction inserts next carries the mark (goat_owner_receive_creds),
+    -- in a received transaction and in a save made here alike.
+    IF jsonb_typeof(to_jsonb(OLD) -> 'config' -> 'recovery_codes') = 'array'
+       AND EXISTS (SELECT 1 FROM jsonb_array_elements(to_jsonb(OLD) -> 'config' -> 'recovery_codes') e
+                    WHERE public.goat_code_used(e)) THEN
+      PERFORM public.goat_owner_txn_add_used(OLD.identity_id, OLD.identity_credential_type_id::text,
+        (SELECT jsonb_agg(e) FROM jsonb_array_elements(to_jsonb(OLD) -> 'config' -> 'recovery_codes') e
+          WHERE public.goat_code_used(e)));
+    END IF;
     IF goat_sending_node() IS NOT NULL THEN
-      PERFORM set_config('goat.creds_held',
-        coalesce(current_setting('goat.creds_held', true), '') || ' ' || OLD.identity_id || ':' || OLD.identity_credential_type_id, true);
+      PERFORM public.goat_owner_txn_note('held', OLD.identity_id || ':' || OLD.identity_credential_type_id);
+      IF goat_local_node() IS NOT NULL THEN
+        SELECT metadata_admin::jsonb INTO md FROM public.identities WHERE id = OLD.identity_id;
+        IF FOUND AND NOT goat_row_from_owner(goat_sending_node(), md, md)
+           AND coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(md))), false)
+           AND (SELECT reissued FROM public.goat_owner_tries_hour(OLD.identity_id)) THEN
+          PERFORM public.goat_owner_reassert_queue(OLD.identity_id, 'credentials', goat_owner_epoch(md), false);
+        END IF;
+      END IF;
     END IF;
     RETURN OLD;
   END $f$;
@@ -648,7 +1039,27 @@ BEGIN
   LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
   DECLARE
     md jsonb;
+    u  jsonb;
   BEGIN
+    -- Codes used in a row of the type this transaction deleted, or in one
+    -- this site still holds (written here after the sender's last sight of
+    -- it), stay used in the row inserted.
+    IF jsonb_typeof(to_jsonb(NEW) -> 'config' -> 'recovery_codes') = 'array' THEN
+      u := public.goat_owner_txn_used(NEW.identity_id, NEW.identity_credential_type_id::text);
+      IF u IS NOT NULL THEN
+        NEW := jsonb_populate_record(NEW, jsonb_build_object('config',
+                 public.goat_config_with_used(to_jsonb(NEW) -> 'config', u)));
+      END IF;
+      SELECT jsonb_agg(e) INTO u FROM public.identity_credentials c,
+             jsonb_array_elements(CASE WHEN jsonb_typeof(c.config::jsonb -> 'recovery_codes') = 'array'
+                                       THEN c.config::jsonb -> 'recovery_codes' ELSE '[]'::jsonb END) e
+       WHERE c.identity_id = NEW.identity_id AND c.identity_credential_type_id = NEW.identity_credential_type_id
+         AND public.goat_code_used(e);
+      IF u IS NOT NULL THEN
+        NEW := jsonb_populate_record(NEW, jsonb_build_object('config',
+                 public.goat_config_with_used(to_jsonb(NEW) -> 'config', u)));
+      END IF;
+    END IF;
     IF goat_sending_node() IS NULL OR goat_local_node() IS NULL THEN
       RETURN NEW;
     END IF;
@@ -658,13 +1069,18 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM public.identity_credentials
                 WHERE identity_id = NEW.identity_id
-                  AND identity_credential_type_id = NEW.identity_credential_type_id)
-       OR position(' ' || NEW.identity_id || ':' || NEW.identity_credential_type_id || ' '
-                   IN coalesce(current_setting('goat.creds_held', true), '') || ' ') > 0 THEN
+                  AND identity_credential_type_id = NEW.identity_credential_type_id) THEN
+      -- This site still holds a row of the type, which the sender's save
+      -- did not delete here: the owner saved the identity again in the same
+      -- cut. The owner's row stands; a lookup code used in the dropped row
+      -- stays used.
+      PERFORM public.goat_owner_merge_used_codes(NEW.identity_id, NEW.identity_credential_type_id::text, to_jsonb(NEW) -> 'config');
+    ELSIF public.goat_owner_txn_noted('held', NEW.identity_id || ':' || NEW.identity_credential_type_id) THEN
       RETURN NEW;
     END IF;
-    PERFORM set_config('goat.creds_dropped',
-      coalesce(current_setting('goat.creds_dropped', true), '') || ' ' || NEW.id, true);
+    -- Only the owner queues here: a credential row carries no owner_epoch.
+    PERFORM goat_owner_reassert_consider(NEW.identity_id, 'credentials', md, NULL);
+    PERFORM public.goat_owner_txn_note('dropped', NEW.id::text);
     RETURN NULL;
   END $f$;
   DROP TRIGGER IF EXISTS goat_owner_receive_creds ON public.identity_credentials;
@@ -677,8 +1093,7 @@ BEGIN
     LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
     BEGIN
       IF goat_sending_node() IS NOT NULL
-         AND position(' ' || NEW.identity_credential_id || ' '
-                      IN coalesce(current_setting('goat.creds_dropped', true), '') || ' ') > 0 THEN
+         AND public.goat_owner_txn_noted('dropped', NEW.identity_credential_id::text) THEN
         RETURN NULL;  -- its credential was dropped above
       END IF;
       RETURN NEW;
@@ -688,6 +1103,199 @@ BEGIN
       FOR EACH ROW EXECUTE FUNCTION goat_owner_receive_idents();
     ALTER TABLE public.identity_credential_identifiers ENABLE ALWAYS TRIGGER goat_owner_receive_idents;
   END IF;
+END $$;
+
+-- The owner's re-assert after a partition heals (ADR 1205 D6,
+-- island-mode-write-inventory.md section 11). Spock keeps the later commit of
+-- a row at the site that made it, so another site's allowed save made later
+-- in a cut keeps that site's copy of the owner-held fields there. The site
+-- that rejected such a row queues the identity when it is the owner, or the
+-- former owner (goat_reassert_side); goat_owner_reassert(), run by
+-- spock-hub-directives, re-issues the identity's rows; a site receiving the
+-- owner's re-issue drops its own rows of the identity first, so the owner's
+-- rows and credentials land whole. A re-issue from a site that is not the
+-- owner is taken as goat_owner_receive takes any row from it.
+--
+-- Returns resaved, nothing (no queue entry), gone (the identity is not
+-- here), not_owner (this site may not re-issue it; the entry is removed),
+-- capped (3 attempts in the last hour; the entry stays) or failed (the
+-- attempt is counted). A successful re-issue removes the entry in the same
+-- transaction.
+CREATE OR REPLACE FUNCTION goat_owner_reassert(p_identity uuid) RETURNS text
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE
+  d     public.goat_owner_reassert_due%ROWTYPE;
+  md    jsonb;
+  owner boolean;
+BEGIN
+  SELECT * INTO d FROM public.goat_owner_due(p_identity);
+  IF NOT FOUND THEN
+    RETURN 'nothing';
+  END IF;
+  SELECT metadata_admin::jsonb INTO md FROM public.identities WHERE id = p_identity;
+  IF NOT FOUND THEN
+    PERFORM public.goat_owner_due_end(p_identity, 'drop');
+    RETURN 'gone';
+  END IF;
+  owner := coalesce(goat_is_this_node(goat_identity_owner(goat_meta_object(md))), false);
+  IF NOT (owner OR (d.former_owner AND goat_owner_epoch(md) > d.row_epoch)) THEN
+    PERFORM public.goat_owner_due_end(p_identity, 'drop');
+    RETURN 'not_owner';
+  END IF;
+  IF (SELECT tries FROM public.goat_owner_tries_hour(p_identity)) >= 3 THEN
+    RETURN 'capped';
+  END IF;
+  BEGIN
+    PERFORM public.goat_owner_txn_mark_reissue(p_identity);
+    PERFORM public.goat_identity_reissue(p_identity);
+    PERFORM public.goat_owner_due_end(p_identity, 'ok');
+    RETURN 'resaved';
+  EXCEPTION WHEN others THEN
+    PERFORM public.goat_owner_due_end(p_identity, 'failed');
+    RETURN 'failed';
+  END;
+END $$;
+REVOKE ALL ON FUNCTION goat_owner_reassert(uuid) FROM PUBLIC;
+
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.identities'::regclass AND NOT attisdropped
+         AND attname IN ('traits', 'metadata_public', 'metadata_admin')) < 3 THEN
+    RETURN;
+  END IF;
+  -- Inside Spock's apply: an identities row deleted by the sending
+  -- transaction, kept for that transaction only.
+  CREATE OR REPLACE FUNCTION goat_owner_reship_mark() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+  BEGIN
+    IF goat_sending_node() IS NOT NULL THEN
+      PERFORM public.goat_owner_txn_note('stash', OLD.id::text, to_jsonb(OLD));
+    END IF;
+    RETURN OLD;
+  END $f$;
+  DROP TRIGGER IF EXISTS goat_owner_reship_mark ON public.identities;
+  CREATE TRIGGER goat_owner_reship_mark BEFORE DELETE ON public.identities
+    FOR EACH ROW EXECUTE FUNCTION goat_owner_reship_mark();
+  ALTER TABLE public.identities ENABLE ALWAYS TRIGGER goat_owner_reship_mark;
+
+  -- A re-issue: the same transaction deleted the identity and inserts it
+  -- again. From the owner by the deleted row: this site's own rows of the
+  -- identity, which the owner does not hold, go first, so the owner's rows
+  -- land whole; the credential types they held are noted for the check at
+  -- commit. From any other site: this site keeps its traits, metadata_admin
+  -- and metadata_public other than its groups, as goat_owner_receive does.
+  CREATE OR REPLACE FUNCTION goat_owner_reship_take() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+  DECLARE
+    held jsonb;
+    hmd  jsonb;
+    op   jsonb;
+    np   jsonb;
+    r    record;
+  BEGIN
+    IF goat_sending_node() IS NULL OR goat_local_node() IS NULL THEN
+      RETURN NEW;
+    END IF;
+    held := public.goat_owner_txn_get('stash', NEW.id::text);
+    IF held IS NULL THEN
+      RETURN NEW;
+    END IF;
+    hmd := goat_meta_object(held -> 'metadata_admin');
+    IF NOT goat_row_from_owner(goat_sending_node(), hmd, NEW.metadata_admin::jsonb) THEN
+      op := goat_meta_object(held -> 'metadata_public');
+      np := goat_meta_object(NEW.metadata_public::jsonb);
+      IF (held -> 'traits') IS DISTINCT FROM NEW.traits::jsonb
+         OR hmd IS DISTINCT FROM goat_meta_object(NEW.metadata_admin::jsonb)
+         OR (op - 'groups') IS DISTINCT FROM (np - 'groups') THEN
+        PERFORM goat_owner_reassert_consider(NEW.id, 'fields', hmd, NEW.metadata_admin::jsonb);
+      END IF;
+      NEW := jsonb_populate_record(NEW, jsonb_build_object('traits', held -> 'traits', 'metadata_admin', held -> 'metadata_admin'));
+      IF (op - 'groups') IS DISTINCT FROM (np - 'groups') THEN
+        NEW := jsonb_populate_record(NEW, jsonb_build_object('metadata_public', (op - 'groups')
+          || CASE WHEN np ? 'groups' THEN jsonb_build_object('groups', np -> 'groups') ELSE '{}'::jsonb END));
+      END IF;
+      RETURN NEW;
+    END IF;
+    IF to_regclass('public.identity_credentials') IS NOT NULL THEN
+      FOR r IN SELECT c.identity_credential_type_id::text AS t,
+                      (SELECT count(*) FROM public.identity_credential_identifiers ci
+                        WHERE ci.identity_credential_id IN (SELECT c2.id FROM public.identity_credentials c2
+                                                             WHERE c2.identity_id = NEW.id
+                                                               AND c2.identity_credential_type_id = c.identity_credential_type_id))::integer AS n
+                 FROM public.identity_credentials c
+                WHERE c.identity_id = NEW.id GROUP BY c.identity_credential_type_id LOOP
+        PERFORM public.goat_owner_txn_note('aside', NEW.id || ':' || r.t,
+                                           jsonb_build_object('idents', r.n, 'sender', goat_sending_node()));
+      END LOOP;
+      DELETE FROM public.identity_credential_identifiers
+       WHERE identity_credential_id IN (SELECT id FROM public.identity_credentials WHERE identity_id = NEW.id);
+      DELETE FROM public.identity_credentials WHERE identity_id = NEW.id;
+    END IF;
+    IF to_regclass('public.identity_verifiable_addresses') IS NOT NULL THEN
+      PERFORM public.goat_owner_txn_note('aside', NEW.id || ':@identity_verifiable_addresses',
+        jsonb_build_object('idents', (SELECT count(*) FROM public.identity_verifiable_addresses WHERE identity_id = NEW.id),
+                           'sender', goat_sending_node()));
+      DELETE FROM public.identity_verifiable_addresses WHERE identity_id = NEW.id;
+    END IF;
+    IF to_regclass('public.identity_recovery_addresses') IS NOT NULL THEN
+      PERFORM public.goat_owner_txn_note('aside', NEW.id || ':@identity_recovery_addresses',
+        jsonb_build_object('idents', (SELECT count(*) FROM public.identity_recovery_addresses WHERE identity_id = NEW.id),
+                           'sender', goat_sending_node()));
+      DELETE FROM public.identity_recovery_addresses WHERE identity_id = NEW.id;
+    END IF;
+    RETURN NEW;
+  END $f$;
+  DROP TRIGGER IF EXISTS goat_owner_reship_take ON public.identities;
+  CREATE TRIGGER goat_owner_reship_take BEFORE INSERT ON public.identities
+    FOR EACH ROW EXECUTE FUNCTION goat_owner_reship_take();
+  ALTER TABLE public.identities ENABLE ALWAYS TRIGGER goat_owner_reship_take;
+
+  -- At the commit of a re-issue received here: records the identity when it
+  -- is left without a first-factor credential type it had here (a second factor, totp or lookup_secret, is the owner's
+  -- to reset), with a credential of a type whose rows had identifiers here and
+  -- have none now, or without the addresses of a table it had here. A change
+  -- Spock's apply could not make is skipped alone, so this is where a re-issue
+  -- that would lock the person out at this site shows.
+  CREATE OR REPLACE FUNCTION goat_owner_reship_check() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+  DECLARE
+    r record;
+    n bigint;
+  BEGIN
+    IF goat_sending_node() IS NULL THEN
+      RETURN NULL;
+    END IF;
+    FOR r IN SELECT * FROM public.goat_owner_txn_aside(NEW.id) LOOP
+      IF left(r.cred_type, 1) = '@' THEN
+        IF r.idents > 0 AND to_regclass('public.' || substr(r.cred_type, 2)) IS NOT NULL THEN
+          EXECUTE format('SELECT count(*) FROM public.%I WHERE identity_id = $1', substr(r.cred_type, 2)) INTO n USING NEW.id;
+          IF n = 0 THEN
+            PERFORM public.goat_owner_reship_short_note(NEW.id, r.cred_type, 'address_gone', r.sender);
+          END IF;
+        END IF;
+        CONTINUE;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM public.identity_credentials
+                      WHERE identity_id = NEW.id AND identity_credential_type_id::text = r.cred_type) THEN
+        IF to_regclass('public.identity_credential_types') IS NULL
+           OR NOT EXISTS (SELECT 1 FROM public.identity_credential_types
+                           WHERE id::text = r.cred_type AND name IN ('totp', 'lookup_secret')) THEN
+          PERFORM public.goat_owner_reship_short_note(NEW.id, r.cred_type, 'type_gone', r.sender);
+        END IF;
+      ELSIF r.idents > 0 AND to_regclass('public.identity_credential_identifiers') IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM public.identity_credentials c
+                              JOIN public.identity_credential_identifiers ci ON ci.identity_credential_id = c.id
+                             WHERE c.identity_id = NEW.id AND c.identity_credential_type_id::text = r.cred_type) THEN
+        PERFORM public.goat_owner_reship_short_note(NEW.id, r.cred_type, 'identifier_gone', r.sender);
+      END IF;
+    END LOOP;
+    PERFORM public.goat_owner_txn_forget_aside(NEW.id);
+    RETURN NULL;
+  END $f$;
+  DROP TRIGGER IF EXISTS goat_owner_reship_check ON public.identities;
+  CREATE CONSTRAINT TRIGGER goat_owner_reship_check AFTER INSERT ON public.identities
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION goat_owner_reship_check();
+  ALTER TABLE public.identities ENABLE ALWAYS TRIGGER goat_owner_reship_check;
 END $$;
 
 -- ADR 1205 D6: an administrator signs a person in by a recovery code or link

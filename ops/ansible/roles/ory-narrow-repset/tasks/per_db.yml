@@ -143,6 +143,9 @@
       - -v
       - "ON_ERROR_STOP=1"
       - -q
+      # One transaction: a trigger is never seen without its function, and
+      # a failed install changes nothing.
+      - --single-transaction
     stdin: "{{ lookup('ansible.builtin.file', ory_spock_platform_admin_ceiling_sql) }}"
   changed_when: true
   when:

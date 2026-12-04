@@ -589,11 +589,20 @@ END $$;
 -- file is installed.
 CREATE OR REPLACE FUNCTION goat_identity_resave(p_identity uuid) RETURNS integer
 LANGUAGE plpgsql AS $$
-DECLARE n integer;
 BEGIN
   IF to_regprocedure('public.goat_owner_assert(uuid,text)') IS NOT NULL THEN
     PERFORM public.goat_owner_assert(p_identity, 'a resave');
   END IF;
+  RETURN public.goat_identity_reissue(p_identity);
+END $$;
+
+-- The re-issue itself, without the owner check: goat_identity_resave above,
+-- and the owner's re-assert after heal (goat_owner_reassert,
+-- hub-authority/kratos.sql), which checks this site may re-issue first.
+CREATE OR REPLACE FUNCTION goat_identity_reissue(p_identity uuid) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE n integer;
+BEGIN
   SET LOCAL session_replication_role = replica;
   CREATE TEMP TABLE r_i  ON COMMIT DROP AS SELECT * FROM public.identities WHERE id = p_identity;
   GET DIAGNOSTICS n = ROW_COUNT;
@@ -616,6 +625,7 @@ BEGIN
   SELECT count(*) INTO n FROM (SELECT 1 FROM r_c UNION ALL SELECT 1 FROM r_ci UNION ALL SELECT 1 FROM r_va UNION ALL SELECT 1 FROM r_ra) x;
   RETURN n + 1;
 END $$;
+REVOKE ALL ON FUNCTION goat_identity_reissue(uuid) FROM PUBLIC;
 
 -- Privileged management-host recovery only; the console receives no SQL
 -- credentials. Deleted identities require a separate recovery decision.

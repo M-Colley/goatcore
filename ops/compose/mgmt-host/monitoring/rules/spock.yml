@@ -375,3 +375,62 @@ groups:
           summary: "postgres-exporter at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} has failed a query on every scrape for 15m"
           description: "pg_exporter_last_scrape_error is 1: at least one query in monitoring/postgres-exporter-queries.yml fails, and the alerts that read its metrics have no series and cannot fire. `docker logs postgres-exporter` names the query and the database (\"Error running query on database\"). Usual causes: a query run in a database without the spock schema, a missing grant for the monitoring role, or a database the exporter cannot reach."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/replication-consistency-observability.md"
+
+  # The owner's re-assert after heal (island-mode-write-inventory.md section
+  # 11). spock-hub-directives writes both gauges through the node_exporter
+  # textfile collector every 30 s.
+  - name: kratos.owner_reassert
+    interval: 30s
+    rules:
+
+      # An identity queued for re-issue has had 3 attempts in the last hour,
+      # failed or not, and waits for the next hour.
+      - alert: GoatOwnerReassertCapped
+        expr: goat_owner_reassert_capped > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} identity at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} waits for the owner's re-assert after heal: 3 attempts in the last hour"
+          description: "spock-hub-directives at this site re-issues the identities it queued after a partition healed (island-mode-write-inventory.md section 11). An identity with 3 attempts in one hour waits. In the site's Kratos database, SELECT * FROM goat_owner_reassert_list() names it and its attempts; goat_owner_reassert_tries holds each attempt. A failure usually means a guard refused the re-issued row; the identity converges once the cause is fixed and the next hour's attempt succeeds."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # A re-issue received here left an identity without a first-factor
+      # credential, an identifier or an address it had here.
+      - alert: GoatOwnerReshipShort
+        expr: goat_owner_reship_short > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} re-issue(s) received at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} left an identity short of a credential, identifier or address it had there"
+          description: "The owner re-issued an identity after a partition healed, and this site, which dropped its own rows of the identity to take the owner's, did not end with a first-factor credential, an identifier or an address it had: a change of the re-issue could not be applied here. The person may be unable to sign in at this site. In the site's Kratos database, SELECT * FROM goat_owner_reship_short names the identity, the credential type or address table, the reason and the sending node; compare with the owner's rows and correct the conflict there (an identifier another identity holds, for example)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # The runner has stopped: its last textfile stays, so every gauge above
+      # keeps its last value (usually 0) and its alert stays silent.
+      - alert: GoatHubDirectivesStale
+        expr: time() - goat_hub_directives_last_run_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "spock-hub-directives at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} has not completed a run in over 5 minutes"
+          description: "The runner (spock-hub-directives.timer, every spock_hub_directives_interval_sec, 30 s by default) writes goat_hub_directives_last_run_seconds at the end of each run. While it does not run, hub directives are not applied, identities queued for the owner's re-assert after heal are not re-issued, and every gauge it writes keeps its last value, so the alerts on them stay silent. Check `systemctl status spock-hub-directives.service` and its journal at the site."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"
+
+      # The runner runs but cannot read the counts: the four gauges are not
+      # written and their alerts cannot fire.
+      - alert: GoatOwnerReassertCountsFailing
+        expr: goat_owner_reassert_counts_ok == 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "spock-hub-directives at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} cannot read the owner's re-assert counts"
+          description: "The query SELECT * FROM public.goat_owner_reassert_counts() in the site's Kratos database fails, so goat_owner_reassert_pending, capped, failing and goat_owner_reship_short are not written and their alerts cannot fire. The runner's journal at the site has the error; usual causes are a Kratos database the runner cannot reach or a hub-authority install that did not complete (re-run the ory-narrow-repset role)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"

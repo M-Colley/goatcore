@@ -18,6 +18,8 @@
 #   write_a     at A while cut off
 #   write_b     at B while cut off
 #   after_heal  optional, the hub (A) after heal
+#               then one run of spock-hub-directives.sh at each site, as its
+#               timer does, with the owner's re-assert on
 #   check       the scenario's own pass condition
 #   EXPECT      every spock.exception_log / spock.resolutions row the
 #               scenario accounts for: "<site> <db> <exception|resolution> <table> <type> <count>"
@@ -393,6 +395,7 @@ HUB_DIRECTIVES_DBS="${DBS[*]}"
 HUB_DIRECTIVES_KRATOS=http://127.0.0.1:${!kport}
 HUB_DIRECTIVES_TEXTFILE=
 HUB_DIRECTIVES_POSTGRES=$PFX-$s
+HUB_DIRECTIVES_OWNER_REASSERT=true
 ENV
 done
 directive() { # directive <site> <kind> <subject> [body json]  -> prints the directive id
@@ -561,6 +564,10 @@ run_scenario() { # run_scenario <file>
     ts_wait_replicating "${DBS[@]}"
     sync_all
     if declare -F after_heal >/dev/null; then after_heal; sync_all; fi
+    # One tick of each site's directives timer, as after any heal: it
+    # decides what is pending and re-issues the identities a site queued
+    # (the owner's re-assert, island-mode-write-inventory.md section 11).
+    apply_directives a || true; apply_directives b || true; sync_all
     dump_logs "$LOGDUMP"
     check
   )

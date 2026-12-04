@@ -1969,6 +1969,9 @@ export HUB_DIRECTIVES_HUB=""
 export HUB_DIRECTIVES_KRATOS=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+export HUB_DIRECTIVES_OWNER_REASSERT=""
+
+# ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
 export HUB_DIRECTIVES_POSTGRES=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh

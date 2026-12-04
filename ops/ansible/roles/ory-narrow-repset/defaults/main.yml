@@ -112,6 +112,12 @@ ory_spock_exclusion_tables:
     - public.continuity_containers
     - public.courier_messages
     - public.schema_migration
+    # The owner's re-assert after heal keeps its state local to each site
+    # (ops/postgres/spock/hub-authority/kratos.sql).
+    - public.goat_owner_txn
+    - public.goat_owner_reassert_due
+    - public.goat_owner_reassert_tries
+    - public.goat_owner_reship_short
   hydra:
     - public.hydra_oauth2_access
     - public.hydra_oauth2_refresh

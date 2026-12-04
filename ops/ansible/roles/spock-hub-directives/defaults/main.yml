@@ -18,6 +18,12 @@ spock_hub_directives_env_file: /etc/spock-hub-directives.env
 spock_hub_directives_textfile_dir: /var/lib/node_exporter/textfile
 spock_hub_directives_interval_sec: 30
 
+# Re-issue the identities this site queued after a partition heals (the
+# owner's re-assert, docs/design/island-mode-write-inventory.md section 11).
+# Turn on only when every site runs the receiving triggers in
+# hub-authority/kratos.sql; a site without them keeps its own extra rows.
+spock_hub_directives_owner_reassert: false
+
 # The Spock databases at this site; sever and restore act on every one.
 spock_hub_directives_dbs: "{{ ['netbird'] + (['kratos', 'hydra'] if (ory_spock_enabled | default(false) | bool) else []) }}"
 
