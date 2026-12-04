@@ -172,6 +172,17 @@ class AgentOnlySite(unittest.TestCase):
             r = self.bind(address, on_mesh)
             self.assertEqual(r.returncode == 0, ok, (address, on_mesh, r.stdout[-600:]))
 
+    def test_a_host_with_no_distinct_mesh_address_binds_its_lan_address_without_the_switch(self):
+        # A goatlite's mesh_ip_a is its LAN address, outside NetBird's
+        # 100.64.0.0/10: binding there without the switch is the LAN path. An
+        # address in that range equal to mesh_ip_a still needs the switch.
+        for address, on_mesh, ok in (("192.0.2.2", False, True), ("192.0.2.2", True, True),
+                                     ("100.128.0.1", False, True), ("100.63.255.255", False, True),
+                                     ("100.64.0.1", False, False), ("100.127.255.254", False, False),
+                                     ("100.100.0.9", False, False)):
+            r = self.bind(address, on_mesh, mesh=address)
+            self.assertEqual(r.returncode == 0, ok, (address, on_mesh, r.stdout[-600:]))
+
 
 if __name__ == "__main__":
     unittest.main()
