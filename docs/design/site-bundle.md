@@ -134,6 +134,15 @@ stand-up or a join runs:
    bundle's `apt/` as a package source. A role that installs a package it did
    not declare fails, by name. That test is what keeps the declarations true.
 
+   **Built in part**: `ops/ci/check-roles-install-offline.py` (the
+   site-bundle-no-network workflow, `tests/test_roles_install_offline.py`)
+   mirrors the package set and installs each declared list, a role's package
+   variable or a node class's packages, in its own container with no network
+   and the mirror as the only package source; a list that does not install
+   fails, by name, and a package the Ubuntu archive does not carry is named and
+   left out. Not built: applying each whole role offline, which is what catches
+   a package a role installs without declaring it.
+
 ## 5. Where the bundle sits during a run
 
 - **The controller** (the operator's machine) holds the bundle. `standup
