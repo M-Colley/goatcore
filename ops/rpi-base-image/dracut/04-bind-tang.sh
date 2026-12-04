@@ -31,7 +31,10 @@ set -euo pipefail
 # and ip=dhcp unless the command line has an ip= already (03b's
 # static address). The initramfs carries the clevis and
 # clevis-pin-tang dracut modules (/etc/dracut.conf.d/91-goat-tang.conf);
-# clevis-pin-tang brings dracut's network module with it.
+# clevis-pin-tang brings dracut's network module with it. On the 26.04 Pi 5,
+# flash-kernel (piboot-try) writes the rebuild to new/, the copy the next boot
+# tries once: the step requires the unlock there and leaves current/, the
+# copy a failed try boots, as it is (lib/boot-files.sh).
 #
 # Run AFTER the root is encrypted (helper-scripts/encrypt-rootfs.sh)
 # and unlocked.
@@ -48,6 +51,10 @@ set -euo pipefail
 #   --device-only  bind the device and nothing else: no packages,
 #                  command line or initramfs (the CI test's mode)
 # =============================================================
+
+# boot_file, boot_tryboot, boot_tryboot_pending, boot_tryboot_note: the boot files the firmware reads.
+# shellcheck source-path=SCRIPTDIR source=lib/boot-files.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/boot-files.sh"
 
 info()  { printf '> %s\n' "$*"; }
 step()  { printf '\n=== %s ===\n' "$*"; }
@@ -105,14 +112,45 @@ initramfs_has_tang() {
 
 # Rebuild every installed kernel's initramfs, copy the newest to the boot
 # partition with flash-kernel (the Pi path: dracut does not copy it there
-# itself), and read back the image the bootloader loads, <firmware>/initrd.img.
-# flash-kernel copies the newest kernel's image, which is not the running
-# kernel's after an upgrade without a reboot, so every kernel is rebuilt.
+# itself), and read back the copy the next boot loads (boot_file next): on
+# piboot-try's layout the tryboot copy in new/, which must also be pending, so
+# the next boot tries it. flash-kernel copies the newest kernel's image, which
+# is not the running kernel's after an upgrade without a reboot, so every
+# kernel is rebuilt.
 tang_rebuild() {
-    local fw="$1"
+    local fw="$1" img
     dracut --regenerate-all -f || { error "dracut did not rebuild the initramfs"; return 1; }
     flash-kernel || { error "flash-kernel did not copy the initramfs to $fw"; return 1; }
-    initramfs_has_tang "$fw/initrd.img"
+    img="$(boot_file "$fw" next initrd.img)"
+    [ -f "$img" ] || { error "$img is missing after flash-kernel"; return 1; }
+    initramfs_has_tang "$img" || return 1
+    if boot_tryboot "$fw" && ! boot_tryboot_pending "$fw"; then
+        error "$(boot_file "$fw" next state) does not read 'unknown': the next boot will not try $(boot_file "$fw" next '')"
+        return 1
+    fi
+}
+
+# tang_cmdline on the command line the next boot reads. current/'s is left as
+# it boots.
+tang_next_cmdline() {
+    local f
+    f="$(boot_file "$1" next cmdline.txt)"
+    [ -f "$f" ] || { error "$f not found"; return 1; }
+    tang_cmdline "$f" "$2"
+}
+
+# On piboot-try's layout: whether current/ holds the unlock too, and the
+# tryboot command and its console fallback.
+tang_report() {
+    local fw="$1" cur
+    boot_tryboot "$fw" || return 0
+    cur="$(boot_file "$fw" current '')"
+    if initramfs_has_tang "${cur}initrd.img" 2>/dev/null; then
+        ok "${cur} holds the Tang unlock too"
+    else
+        printf '[!] %s\n' "${cur} does not hold the Tang unlock yet: until the new copy has booted, a boot of it waits at the console"
+    fi
+    boot_tryboot_note "$fw"
 }
 
 main() {
@@ -249,15 +287,15 @@ step "Step 4/5: The initramfs carries clevis and its Tang pin"
 tang_dracut_conf > /etc/dracut.conf.d/91-goat-tang.conf
 ok "Wrote /etc/dracut.conf.d/91-goat-tang.conf"
 tang_rebuild /boot/firmware || exit 1
-ok "/boot/firmware/initrd.img holds clevis, its Tang pin, curl and clevis-luks-askpass"
+ok "the initramfs the next boot loads holds clevis, its Tang pin, curl and clevis-luks-askpass"
 
 step "Step 5/5: The initramfs brings the network up, and waits for it"
-CMDLINE="/boot/firmware/cmdline.txt"
-[ -f "$CMDLINE" ] || { error "$CMDLINE not found"; exit 1; }
 UUID="$(cryptsetup luksUUID "$ROOT_PART")"
-tang_cmdline "$CMDLINE" "$UUID" || exit 1
-ok "$CMDLINE: rd.neednet=1, and $(tr ' ' '\n' < "$CMDLINE" | grep '^ip=')"
+tang_next_cmdline /boot/firmware "$UUID" || exit 1
+NEXT_CMDLINE="$(boot_file /boot/firmware next cmdline.txt)"
+ok "$NEXT_CMDLINE: rd.neednet=1, and $(tr ' ' '\n' < "$NEXT_CMDLINE" | grep '^ip=')"
 echo ""
+tang_report /boot/firmware
 ok "Done. Reboot on the network that reaches $TANG_URL: the Pi unlocks without a person."
 echo "   Off that network, it waits for the recovery passphrase at the console."
 }

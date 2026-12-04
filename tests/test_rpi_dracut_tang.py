@@ -139,6 +139,140 @@ class Rebuild(unittest.TestCase):
         self.assertIn("initrd.img has no", r.stderr)
 
 
+HELPER = ROOT / "ops" / "rpi-base-image" / "dracut" / "lib" / "boot-files.sh"
+PI_TRY = "[all]\nos_prefix=current/\n[tryboot]\nos_prefix=new/\n"
+
+
+def listing(spec):
+    # A stub lsinitrd listing from Rebuild's quoted-lines form.
+    return "\n".join(re.findall(r"'([^']*)'", spec)) + "\n"
+
+
+class BootFiles(unittest.TestCase):
+    """The shared helper, run by dash: the 26.04 steps' boot files, per copy."""
+
+    def helper(self, body, config=None, state=None):
+        with tempfile.TemporaryDirectory() as d:
+            if config is not None:
+                Path(d, "config.txt").write_text(config)
+            if state is not None:
+                Path(d, "new").mkdir()
+                Path(d, "new", "state").write_text(state + "\n")
+            sh = shutil.which("dash") or "/bin/sh"
+            r = subprocess.run([sh, "-c", '. "$1"; fw="$2"; ' + body, "_", HELPER, d],
+                               capture_output=True, text=True, timeout=30)
+            return r.returncode, r.stdout.replace(d, "FW")
+
+    def test_on_piboot_try_the_next_boot_reads_new_and_the_fallback_current(self):
+        rc, out = self.helper('boot_file "$fw" next initrd.img; boot_file "$fw" current cmdline.txt; boot_tryboot "$fw" && echo tryboot', PI_TRY)
+        self.assertEqual(out.split(), ["FW/new/initrd.img", "FW/current/cmdline.txt", "tryboot"])
+
+    def test_without_os_prefix_both_copies_are_the_top_level_files(self):
+        for config in (None, "[all]\narm_64bit=1\n"):
+            rc, out = self.helper('boot_file "$fw" next initrd.img; boot_file "$fw" current initrd.img; boot_tryboot "$fw" || echo none', config)
+            self.assertEqual(out.split(), ["FW/initrd.img", "FW/initrd.img", "none"], config)
+
+    def test_a_tryboot_prefix_equal_to_the_all_prefix_is_not_a_tryboot_copy(self):
+        rc, out = self.helper('boot_file "$fw" next initrd.img; boot_tryboot "$fw" || echo none', "os_prefix=a/\n[tryboot]\nos_prefix=a/\n")
+        self.assertEqual(out.split(), ["FW/a/initrd.img", "none"])
+
+    def test_only_an_untried_copy_is_pending(self):
+        for state, want in (("unknown", "pending"), ("good", "no"), ("bad", "no"), (None, "no")):
+            rc, out = self.helper('boot_tryboot_pending "$fw" && echo pending || echo no', PI_TRY, state)
+            self.assertEqual(out.strip(), want, state)
+
+    def test_the_note_names_the_tryboot_command_and_the_console_fallback(self):
+        rc, out = self.helper('boot_tryboot_note "$fw"', PI_TRY)
+        self.assertIn("sudo piboot-try --reboot", out)
+        self.assertIn("FW/current/", out)
+        self.assertIn("console", out)
+
+
+class PibootLayout(unittest.TestCase):
+    """26.04's flash-kernel on the Pi 5 is piboot-try's pi-try method.
+
+    It keeps the known-good boot files in current/ ([all] os_prefix) and
+    writes each rebuild to new/ ([tryboot] os_prefix), with current/cmdline.txt
+    copied in and new/state "unknown"; the next boot tries new/ once, and a
+    failed or interrupted try boots current/. The step requires the tryboot
+    copy to hold the unlock, leaves current/ alone and reports it separately.
+    """
+
+    HAS = Rebuild.HAS
+    LACKS = "'-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/bin/curl'"
+
+    def go(self, body, new=None, cur=None, config=PI_TRY, state="unknown", dirs=("current/", "new/")):
+        with tempfile.TemporaryDirectory() as d:
+            fw = Path(d) / "fw"
+            fw.mkdir()
+            a, t = dirs
+            # The top-level copies the migration left behind: stale, with clevis.
+            (fw / "cmdline.txt").write_text(CMDLINE + "\n")
+            (fw / "initrd.img").write_text(listing(self.HAS))
+            if config is not None:
+                (fw / "config.txt").write_text(config.replace("current/", a).replace("new/", t))
+                (fw / a).mkdir()
+                (fw / a / "cmdline.txt").write_text(CMDLINE + "\n")
+                (fw / a / "state").write_text("good\n")
+                (fw / a / "initrd.img").write_text(listing(cur or self.LACKS))
+                fk = (f'mkdir -p {fw}/{t}; printf "%s\\n" {new} > {fw}/{t}initrd.img; '
+                      f'cp {fw}/{a}cmdline.txt {fw}/{t}cmdline.txt; echo {state} > {fw}/{t}state')
+            else:
+                fk = f'printf "%s\\n" {new} > {fw}/initrd.img'
+            b = Path(d) / "bin"
+            b.mkdir()
+            for name, sbody in {"dracut": "true", "flash-kernel": fk, "lsinitrd": 'cat "$1"'}.items():
+                (b / name).write_text("#!/bin/sh\n" + sbody + "\n")
+                (b / name).chmod(0o755)
+            env = {"PATH": f"{b}:{os.environ['PATH']}"}
+            r = run('. "$1"\n' + body, STEP, fw, UUID, env=env)
+            files = {str(q.relative_to(fw)): q.read_text().split() for q in sorted(fw.rglob("cmdline.txt"))}
+            return r, files
+
+    def test_the_image_read_is_the_tryboot_copy(self):
+        r, _ = self.go('tang_rebuild "$2"', new=self.HAS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r, _ = self.go('tang_rebuild "$2"', new=self.LACKS, cur=self.HAS)
+        self.assertNotEqual(r.returncode, 0, "current/ or a stale top-level image with clevis must not pass")
+        self.assertIn("new/initrd.img", r.stderr)
+
+    def test_a_tryboot_copy_the_next_boot_will_not_try_is_refused(self):
+        r, _ = self.go('tang_rebuild "$2"', new=self.HAS, state="good")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("new/state", r.stderr)
+
+    def test_only_the_tryboot_command_line_changes(self):
+        r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3"', new=self.HAS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("rd.neednet=1", files["new/cmdline.txt"])
+        self.assertIn("ip=dhcp", files["new/cmdline.txt"])
+        self.assertEqual(files["current/cmdline.txt"], CMDLINE.split(), "current/ is left as it boots")
+        self.assertEqual(files["cmdline.txt"], CMDLINE.split(), "the top-level copy is not read")
+
+    def test_the_current_copy_is_reported_separately(self):
+        r, _ = self.go('tang_rebuild "$2" && tang_report "$2"', new=self.HAS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("current/ does not hold the Tang unlock yet", r.stdout)
+        self.assertIn("sudo piboot-try --reboot", r.stdout)
+        r, _ = self.go('tang_rebuild "$2" && tang_report "$2"', new=self.HAS, cur=self.HAS)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("does not hold", r.stdout)
+        self.assertIn("current/ holds the Tang unlock", r.stdout)
+
+    def test_the_prefixes_are_read_from_config_txt(self):
+        config = "# comment os_prefix=nope/\n[pi5]\narm_64bit=1\n" + PI_TRY
+        r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3"', new=self.HAS, config=config, dirs=("stable/", "trial/"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("rd.neednet=1", files["trial/cmdline.txt"])
+        self.assertNotIn("rd.neednet=1", files["stable/cmdline.txt"])
+
+    def test_on_the_old_layout_the_top_level_files_are_used_and_no_tryboot_is_named(self):
+        r, files = self.go('tang_rebuild "$2" && tang_next_cmdline "$2" "$3" && tang_report "$2"', new=self.HAS, config=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("rd.neednet=1", files["cmdline.txt"])
+        self.assertNotIn("piboot-try", r.stdout)
+
+
 class Refusals(unittest.TestCase):
     """The values are checked before anything else, root included."""
 
