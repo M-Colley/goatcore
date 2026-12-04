@@ -2791,6 +2791,23 @@ fn draw(phases: &[Phase], o: &Options) -> Vec<String> {
     out
 }
 
+/// The `--progress json` `graph` event's fields: one node per phase in range,
+/// with the id `ops/goatbuilder/join-node-dag.yaml` gives it (`phase-<n>`) and its
+/// first step's label, and the chain of phases as edges, in both modes.
+fn graph_event(phases: &[Phase], o: &Options) -> serde_json::Value {
+    let mut nodes: Vec<serde_json::Value> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for p in phases.iter().filter(|p| p.n >= o.from && p.n <= o.to) {
+        let id = format!("phase-{}", p.n);
+        if ids.last() != Some(&id) {
+            nodes.push(serde_json::json!({"id": id, "phase": p.n, "label": p.label, "leg": null, "serial": null}));
+            ids.push(id);
+        }
+    }
+    let edges: Vec<[String; 2]> = ids.windows(2).map(|w| [w[0].clone(), w[1].clone()]).collect();
+    serde_json::json!({"mode": if o.parallel { "max-speed" } else { "sequential" }, "nodes": nodes, "edges": edges})
+}
+
 /// `join-node ... --reseed`: the node, already joined, seeded again from its
 /// founder (crate::reseed). Only a node that replicates has a slot to lose.
 pub fn reseed(repo: &Path, o: &Options) -> Result<Report> {
@@ -3247,6 +3264,7 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
     }
     checks.extend(draw(&phases, o).into_iter().map(|l| row("graph", l)));
+    crate::progress::graph(graph_event(&phases, o));
     // This machine's NetBird client, where it would make every ssh to the node
     // open a bare connection first: a warning, the run goes on.
     checks.extend(operator_ssh_warning(o.node, &o.address.into_iter().collect::<Vec<_>>()));
@@ -6678,6 +6696,24 @@ mod tests {
 
     /// `--via door` gives every play the base inventory and the door override,
     /// never the mesh override too, and the plan opens with the door step.
+    /// Under `--progress json` join-node's graph is one event: a node per phase
+    /// with join-node-dag.yaml's id, the first step's label, and the chain of
+    /// phases as edges in both modes.
+    #[test]
+    fn join_node_graph_event_is_its_chain_of_phases() {
+        use crate::standup::GraphView;
+        let ph = |n: u32, label: &str| Phase { n, kind: "A", label: label.into(), cmd: "true".into(), writes: Vec::new() };
+        let phases = vec![ph(1, "the node answers"), ph(2, "seed the SSH key"), ph(2, "the key works"), ph(13, "the type's plays")];
+        for parallel in [false, true] {
+            let g = graph_event(&phases, &Options { parallel, graph: GraphView::Main, ..opts("zagros", "core", "zagros") });
+            assert_eq!(g["mode"], if parallel { "max-speed" } else { "sequential" });
+            let ids: Vec<&str> = g["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+            assert_eq!(ids, ["phase-1", "phase-2", "phase-13"]);
+            assert_eq!(g["nodes"][1]["label"], "seed the SSH key");
+            assert_eq!(g["edges"], serde_json::json!([["phase-1", "phase-2"], ["phase-2", "phase-13"]]));
+        }
+    }
+
     #[test]
     fn join_node_draws_its_chain_in_each_mode() {
         use crate::standup::GraphView;

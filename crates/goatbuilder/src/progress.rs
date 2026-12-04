@@ -194,6 +194,18 @@ pub fn run_start(verb: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// The run's graph, before its first step: under `--progress json`, the `graph`
+/// event (goatbuilder-run-graph.md, "The drawing at the start of a run"), with
+/// `mode`, `nodes` and `edges` from the verb.
+pub fn graph(fields: serde_json::Value) {
+    if !json() {
+        return;
+    }
+    let line = event_line("graph", fields);
+    log(&line);
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 /// The run ended with `exit`: under `--progress json`, the `run-finish` event,
 /// naming the step that stopped it when one did.
 pub fn run_finish(exit: i32, stopped_at: Option<&str>) {

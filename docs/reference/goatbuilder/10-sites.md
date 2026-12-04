@@ -48,7 +48,8 @@ place and erased when the phase ends; in a pipe or a log a new one prints every
 usual`, which is a hint, never a limit.
 
 A program follows a run with `--progress json`: stderr then carries one JSON
-object per line (`goatbuilder.progress/v1`: `run-start`, `step-start`,
+object per line (`goatbuilder.progress/v1`: `run-start`, `graph` (the run's
+steps and the order it keeps, from `standup` and `join-node`), `step-start`,
 `step-running` every 30 seconds, `step-finish` with the result, and on a failure
 why, the codes and the fix, then `run-finish`), the tools' output goes to the log
 only, and the result stays on stdout, so `-o json --progress json` gives both.

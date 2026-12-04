@@ -166,8 +166,8 @@ pub struct Cli {
     pub quiet: bool,
 
     /// How progress reaches stderr: text for a person, or json, one event per
-    /// line (goatbuilder.progress/v1: run-start, step-start, step-running,
-    /// step-finish, run-finish) for a program, with the tools' output in the
+    /// line (goatbuilder.progress/v1: run-start, graph, step-start,
+    /// step-running, step-finish, run-finish) for a program, with the tools' output in the
     /// run's log only. Results stay on stdout either way.
     #[arg(long, global = true, value_enum, default_value_t = ProgressFormat::Text)]
     pub progress: ProgressFormat,

@@ -505,3 +505,50 @@ fn progress_json_puts_only_events_on_stderr_and_leaves_stdout_alone() {
         }
     }
 }
+
+/// `--progress json` carries the run's graph as one `graph` event, after
+/// `run-start` and before the first step (goatbuilder-run-graph.md, "The drawing
+/// at the start of a run"), for `standup` in both modes: every node has the
+/// graph file's id, every edge joins two nodes, and sequential is one chain. A
+/// checkout with the founder fixture's config and the repository's graph files.
+#[test]
+fn progress_json_carries_the_graph_before_the_first_step() {
+    let held = scratch("goatbuilder-standard-graph-");
+    let dir = held.path().to_path_buf();
+    let co = dir.join("checkout");
+    std::fs::create_dir_all(co.join("ops/goatbuilder")).unwrap();
+    std::fs::copy(repo().join("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder/goatbuilder.yaml"), co.join("ops/goatbuilder/goatbuilder.yaml")).unwrap();
+    std::fs::copy(repo().join("ops/goatbuilder/standup-dag.yaml"), co.join("ops/goatbuilder/standup-dag.yaml")).unwrap();
+    let dag: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(repo().join("ops/goatbuilder/standup-dag.yaml")).unwrap()).unwrap();
+    let known: Vec<String> = dag["steps"].as_sequence().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect();
+    let c = co.display().to_string();
+    for mode in ["max-speed", "sequential"] {
+        let args: Vec<String> = ["--progress", "json", "-C", &c, "standup", "zagros", "--site", "alpha", "--profile", "internet", "--dry-run", "--mode", mode].iter().map(|s| s.to_string()).collect();
+        let o = run(&args, false, &dir);
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        let events: Vec<serde_json::Value> = err.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
+        let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap_or_default()).collect();
+        let g = names.iter().position(|n| *n == "graph").unwrap_or_else(|| panic!("{args:?}: no graph event\n{err}"));
+        assert_eq!(names.iter().filter(|n| **n == "graph").count(), 1, "{args:?}: {err}");
+        assert!(names[..g].iter().all(|n| *n == "run-start"), "{args:?}: the graph comes before any step\n{err}");
+        let graph = &events[g];
+        assert_eq!(graph["mode"], mode, "{graph}");
+        let ids: Vec<&str> = graph["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+        assert!(ids.len() > 20, "{args:?}: {graph}");
+        for id in &ids {
+            assert!(known.iter().any(|k| k == id), "{args:?}: {id} is not a node of the graph file");
+        }
+        // The founder fixture's internet site has two legs: the image pull and the relay's renewal proof.
+        let legs: Vec<&str> = graph["nodes"].as_array().unwrap().iter().filter(|n| !n["leg"].is_null()).map(|n| n["id"].as_str().unwrap()).collect();
+        assert_eq!(legs, ["image-pull", "relay-renewal-proof"], "{args:?}: {graph}");
+        let edges = graph["edges"].as_array().unwrap();
+        for e in edges {
+            assert!(ids.contains(&e[0].as_str().unwrap()) && ids.contains(&e[1].as_str().unwrap()), "{args:?}: an edge to no node: {e}");
+        }
+        if mode == "sequential" {
+            assert_eq!(edges.len(), ids.len() - 1, "{args:?}: sequential is one chain: {graph}");
+        } else {
+            assert!(edges.len() > ids.len() - 1, "{args:?}: maximum speed starts legs beside the phases: {graph}");
+        }
+    }
+}

@@ -273,6 +273,7 @@ Every event carries `schema` and `event`:
 | Event | Fields besides `schema`, `event`, `at` |
 |---|---|
 | `run-start` | `run`, `verb`, `log` |
+| `graph` | `mode` (`sequential` or `max-speed`), `nodes` (each `id`, `phase`, `label`, `leg`, `serial`), `edges` (pairs of node ids). Once, after `run-start` and before the first step, from `standup` and `join-node` (goatbuilder-run-graph.md) |
 | `step-start` | `step` (the step id: a phase number, `image-pull`, a leg's id), `node` (the graph node, for a step that runs beside others under one phase id), `name`, `usual_secs` (absent when unknown) |
 | `step-running` | `step`, `elapsed_secs`, `task` (absent with no marker). Every 30 seconds while the step runs; a reader may ignore it |
 | `step-finish` | `step`, `node` (as on its `step-start`), `name`, `secs`, `result`, `exit` (absent when the step started no command), `log` (the step's own log, when there is one); on a failure also `why` (the lines), `codes` (the matched catalog codes) and `fix` |
