@@ -32,6 +32,9 @@ chrony_max_offset_ms: 500       # alerting threshold (>500ms for 2m -> warn)
 chrony_max_drift_ppm: 50        # alerting threshold (>50 ppm for 10m -> warn)
 chrony_preflight_offset_ms: 200 # preflight gate — stricter than alerting
 chrony_preflight_min_sources: 1 # must have >=1 selected source before we proceed
+# tasks/settle.yml: how long to wait for chrony to select a source (30 x 2 s).
+chrony_settle_retries: 30
+chrony_settle_delay: 2
 chrony_smoketest_offset_s: 0.1  # post-deploy smoke-test ceiling
 
 # -- chrony_exporter ---------------------------------------------------------

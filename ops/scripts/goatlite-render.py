@@ -54,6 +54,7 @@ exit 0 rendered (or nothing to do) · 1 --check found drift, or an input is wron
 import argparse
 import datetime as dt
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -161,8 +162,16 @@ def load_config(path: Path, site: str) -> dict:
     if registry and not IMAGE_REGISTRY.match(registry):
         raise Refuse(f"lite.image_registry {registry!r} must be <host>[:<port>]/<namespace>, "
                      "such as 127.0.0.1:5000/goat (ops/recipes/local-registry/README.md)")
+    time_sources = lite.get("time_sources", [])
+    if not isinstance(time_sources, list):
+        raise Refuse("lite.time_sources must be a list of LAN time server addresses or hostnames")
+    for ts in time_sources:
+        if not isinstance(ts, str) or not ts.strip() or not HOST_RE.match(ts.strip()):
+            raise Refuse(f"lite.time_sources entry {ts!r} must be one address or hostname of a time server "
+                         "on the box's LAN")
+    time_sources = [ts.strip() for ts in time_sources]
     unknown = set(lite) - {"name", "host", "ssh_user", "admin", "zone", "disk_encryption", "data_disk", "ssh_pubkey",
-                           "internet", "image_registry"}
+                           "internet", "image_registry", "time_sources"}
     if unknown:
         raise Refuse(f"lite: unknown key(s) {', '.join(sorted(unknown))}")
     try:
@@ -171,7 +180,7 @@ def load_config(path: Path, site: str) -> dict:
         is_ip = False
     return {"name": name, "host": host, "user": user, "admin": admin, "zone": zone,
             "disk_encryption": enc, "data_disk": disk, "host_is_ip": is_ip, "ssh_pubkey": pubkey_path,
-            "image_registry": registry,
+            "image_registry": registry, "time_sources": time_sources,
             "internet": internet}
 
 
@@ -628,6 +637,10 @@ chrony_nts_sources:
   - time.cloudflare.com
   - virginia.time.system76.com
   - oregon.time.system76.com
+# LAN time servers the box reads, from lite.time_sources (none unless declared). A
+# site with no route out reaches no NTS server above and needs one here; with
+# none selected, phase 5 stops with GB-514.
+chrony_plain_ntp_sources: {json.dumps(f["time_sources"])}
 chrony_max_offset_ms: 500
 chrony_max_drift_ppm: 50
 

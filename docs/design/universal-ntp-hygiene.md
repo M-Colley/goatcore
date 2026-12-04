@@ -305,6 +305,8 @@ Availability cost: once the registration check is built, a site whose daemon is 
 | Universal NTP as `role.publisher` / `role.subscriber` groups | Netbird group + policy configuration; demote-job cron | ~2 days |
 | Coincident-infiltration rapid wins | Items C1–C5 from [`mgmt-plane-threat-mitigations.md`](mgmt-plane-threat-mitigations.md) §2.1 | ~4 days |
 
+**A site with no route out (built).** It reaches no public NTS server, so it declares a time server on its own LAN in `chrony_plain_ntp_sources` (empty by default; a goatlite sets it from `lite.time_sources`). When chrony selects no source within `chrony_settle_retries` x `chrony_settle_delay` (60 s), or both source lists are empty, ntp-hygiene stops with GB-514 naming both keys and what each holds (`ops/ansible/roles/ntp-hygiene/tasks/settle.yml`; tests/test_ntp_hygiene_settle.py). A plain-NTP LAN source is unauthenticated: it is the site's declared choice.
+
 **Total Phase 2 effort: ~12–15 days** across the NTP hygiene surface. Ansible and Go-daemon work, plus the registration check inside the patched management server.
 
 ### Deeper layers (Phase 3+)

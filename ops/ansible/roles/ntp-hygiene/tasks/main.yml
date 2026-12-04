@@ -238,26 +238,10 @@
 - name: Apply chrony restart before preflight
   ansible.builtin.meta: flush_handlers
 
-# Give chrony a moment to complete its first NTS-KE handshake(s). The
-# preflight below will fail fast if the settle doesn't produce a source.
-#
-# This waits for an actual SELECTED source (^* or ^+) — not just for
-# chronyd to be alive. Without that, a freshly-restarted chrony returns
-# rc=0 from `chronyc tracking` immediately but no source is selected
-# yet (NTS-KE + clock measurement take 5-30s) and the preflight that
-# follows fails. become required so the chrony cmdsocket is reachable.
-- name: Wait for chrony to settle with at least one selected source (up to 60s)
-  become: true
-  ansible.builtin.shell: |
-    set -o pipefail
-    chronyc -c sources | awk -F, '$2 ~ /^[*+]$/ { n++ } END { print (n+0) }'
-  args:
-    executable: /bin/bash
-  register: chrony_settle
-  retries: 30
-  delay: 2
-  until: (chrony_settle.stdout | default('0') | int) >= 1
-  changed_when: false
+# Wait until chrony selects a time source; none selected stops the run with
+# GB-514 naming what to declare (tasks/settle.yml).
+- name: Wait for a selected time source
+  ansible.builtin.include_tasks: settle.yml
 
 # A fresh box can boot a few hundred milliseconds out. `makestep 1.0 3` steps
 # only a full second or more, so anything under that is slewed at chrony's
