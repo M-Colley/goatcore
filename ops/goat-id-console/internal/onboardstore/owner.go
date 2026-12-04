@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
 
@@ -86,20 +88,32 @@ ALTER TABLE probation_reactivation_requests ADD COLUMN IF NOT EXISTS owner_site 
 // schema versions (2 and 3): before is the database's version before this
 // Open ran its migrations.
 func logOwnerSiteMigration(before int, site siteid.Identity) {
-	const last = 3
+	last := pgstore.MaxVersion(Migrations)
 	switch {
 	case site.SingleSite() && before < 2:
-		slog.Info("onboarding store: schema versions 2 and 3 (owner_site) not applied: no site is set (GOAT_SITE), so the store stays at version 1, the version store-migrate export copies back to SQLite")
+		slog.Info(fmt.Sprintf("onboarding store: schema %s not applied: no site is set (GOAT_SITE), so the store stays at version 1, the version store-migrate export copies back to SQLite", siteVersions(2, last)))
 	case site.SingleSite():
-		slog.Info(fmt.Sprintf("onboarding store: the schema is at version %d (owner_site) and no site is set (GOAT_SITE): the owner_site columns stay in place and are not read", before))
+		slog.Info(fmt.Sprintf("onboarding store: the schema is at version %d and no site is set (GOAT_SITE): the owner_site columns stay in place and are not read", before))
 	case before < last:
-		applied := "versions 2 and 3"
-		if before == 2 {
-			applied = "version 3"
-		}
-		slog.Info("onboarding store: applied schema "+applied+" (owner_site): this console has a site, so rows carry the site that owns them",
+		slog.Info("onboarding store: applied schema "+siteVersions(max(before+1, 2), last)+": this console has a site, so rows carry the site that owns them",
 			slog.String("site", site.Site), slog.String("hub", site.Hub))
 	}
+}
+
+// siteVersions names the site-only schema versions from to last, as a log
+// line states them: "versions 2 to 4 (owner_site, value_collisions)".
+func siteVersions(from, last int) string {
+	var names []string
+	if from <= 3 {
+		names = append(names, "owner_site")
+	}
+	if last >= 4 {
+		names = append(names, "value_collisions")
+	}
+	if from == last {
+		return fmt.Sprintf("version %d (%s)", last, strings.Join(names, ", "))
+	}
+	return fmt.Sprintf("versions %d to %d (%s)", from, last, strings.Join(names, ", "))
 }
 
 // OwnedTables are the tables that carry owner_site.

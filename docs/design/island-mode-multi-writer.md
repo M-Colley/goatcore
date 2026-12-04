@@ -165,6 +165,31 @@ id. A row written before ids were derived keeps its random id; a later request f
 hold updates that row, as before. Not yet run in the partition harness
 (`console-c1-reactivation-request-both-sides`).
 
+Built, for class 4 in the console (inventory C1, C3, C23, C26, C31, C34): each store
+opened with a site has a `value_collisions` view, the resolution queue's input, in schema
+version 4 of the onboarding store and version 3 of the org registry
+(`onboardstore/valuecollisions.go`, `orgstore/valuecollisions.go`). It lists, one row each:
+
+- more than one live proposal for one `lower(email)` (C1, C3), and more than one live
+  operator key for one `(handle, env)` (C26), read from the replicated rows;
+- an ssh key both sites took for one person, whose id is derived from the pair
+  (`SSHKeyID`: `sshk-` and the first 16 hex digits of the SHA-256 of the handle, a newline
+  and the key body, C23), and an org slug or alias both sites registered (C31, C34): Spock
+  keeps one row by last write and records the other in `spock.resolutions` as
+  `insert_exists`, and the view reads the handle, slug or alias from that record;
+- a unique violation Spock logged in `spock.exception_log` for a table of the store, with
+  the value of the index that refused it, as the portal registry's view does.
+
+Version 4 drops the unique index on live operator keys (`operator_keys_live`): it is not
+the primary key, so it would refuse the second site's request on arrival and leave the two
+sites with different rows. `RequestOperatorKey` checks for a live key under an advisory
+lock on `(handle, env)`, so one site still takes one live request per person and goatnet,
+and `ApproveOperatorKey` refuses a request while another key for the pair is active. A
+single-site store stays at version 1 and keeps the index. The four scenarios
+(`console-c4-same-email-both-sides`, `console-c4-org-slug-both-sides`,
+`console-c4-ssh-key-both-sides`, `console-c4-operator-key-both-sides`) pass in the
+partition harness across a cut and inside the replication delay.
+
 Not built: `owner_site` on the other class 2 records; a check that `GOAT_SITE` names this
 database's Spock node (with the replication sets, P3); slot ranges; and
 `ownership_takeovers`.

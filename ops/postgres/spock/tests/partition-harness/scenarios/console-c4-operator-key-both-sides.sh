@@ -8,16 +8,13 @@
 # Driven by: the real console's machine API at each site (../admin-stores.sh),
 # POST /api/onboard/operator-keys with the runner's principal. Before the cut,
 # A admits the person, so both sites hold the roster handle. operator_keys holds
-# a random id with a partial unique index on (handle, env) while the key is
-# live; the queue is the value_collisions view of design §3.1.
+# a random id; with a site the store has no unique index on (handle, env), and
+# RequestOperatorKey checks for a live key under a lock on the pair, so each
+# site takes its request, both rows replicate, and the pair is one entry of the
+# value_collisions view of design §3.1. Only one of the two can be approved.
 
 WHO="c26-opkey-$RUN"
-# The collision itself, at each site: the other site's row breaks the partial
-# unique index on arrival (the queue's input, design §3.1 class 4).
-EXPECT="a id_console_onboard exception operator_keys INSERT:unique 1
-a id_console_onboard exception operator_key_requesters INSERT:other 1
-b id_console_onboard exception operator_keys INSERT:unique 1
-b id_console_onboard exception operator_key_requesters INSERT:other 1"
+EXPECT=""
 
 seed() { con_admit a "$WHO" "$WHO@example.org" > /dev/null; }
 write_a() { con_opkey_request a "$WHO" | awk '{print $1, $2}' > "$SCRATCH/a"; }
@@ -30,6 +27,6 @@ check() {
   for s in a b; do
     expect_eq "$s: queue entries for $WHO's key" "$(queue_entries "$s" id_console_onboard operator_keys "$WHO")" 1
     expect_eq "$s: requests for $WHO" \
-      "$(cdb "$s" "SELECT count(*) FROM operator_keys WHERE handle = '$WHO' AND env = '$CONSOLE_ENV';")" 1
+      "$(cdb "$s" "SELECT count(*) FROM operator_keys WHERE handle = '$WHO' AND env = '$CONSOLE_ENV';")" 2
   done
 }

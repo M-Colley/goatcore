@@ -6,15 +6,15 @@
 #
 # Driven by: the real console's machine API at each site (../admin-stores.sh),
 # POST /api/onboard/ssh-keys. The key is a throwaway made for the scenario; its
-# private half stays in the scenario's scratch directory. ssh_keys holds a
-# random id with UNIQUE(handle, key_body); the design makes the pair the key
-# (inventory C23), and the queue is the value_collisions view of design §3.1.
+# private half stays in the scenario's scratch directory. The row's id is
+# derived from (handle, key_body) (SSHKeyID, inventory C23: the pair as the
+# key), so both sites write one row; on heal Spock keeps one by last write and
+# records the other in spock.resolutions, and the queue is the
+# value_collisions view of design §3.1.
 
 WHO="c4-ssh-$RUN"
-# The collision itself, at each site: the other site's row breaks
-# UNIQUE(handle, key_body) on arrival (the queue's input, design §3.1 class 4).
-EXPECT="a id_console_onboard exception ssh_keys INSERT:unique 1
-b id_console_onboard exception ssh_keys INSERT:unique 1"
+EXPECT="a id_console_onboard resolution ssh_keys insert_exists:apply_remote 1
+b id_console_onboard resolution ssh_keys insert_exists:keep_local 1"
 
 seed() { ssh-keygen -q -t ed25519 -N '' -C "$WHO" -f "$SCRATCH/key" > /dev/null; }
 submit() { # submit <site>
@@ -22,7 +22,7 @@ submit() { # submit <site>
     "$(jq -cn --arg h "$WHO" --arg k "$(cat "$SCRATCH/key.pub")" --arg env "$CONSOLE_ENV" '{handle: $h, pubkey: $k, env: $env}')"
 }
 write_a() { submit a > "$SCRATCH/a"; }
-write_b() { submit b > "$SCRATCH/b"; }
+write_b() { sleep 1; submit b > "$SCRATCH/b"; }
 
 check() {
   local s body

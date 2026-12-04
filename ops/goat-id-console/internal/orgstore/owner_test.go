@@ -78,8 +78,8 @@ func TestUpdateOrgIsMadeOnlyAtTheOwnerSite(t *testing.T) {
 	registered(t, single, "older")
 	a := openAt(t, dsn, siteHub)
 	b := openAt(t, dsn, siteOther)
-	if v := version(t, a); v != 2 {
-		t.Fatalf("schema version with a site = %d, want 2", v)
+	if v := version(t, a); v != 3 {
+		t.Fatalf("schema version with a site = %d, want 3", v)
 	}
 	registered(t, a, "of-a")
 	registered(t, b, "of-b")
@@ -138,16 +138,16 @@ func TestOpenLogsWhatItDidAboutVersion2(t *testing.T) {
 		_ = s.Close()
 		return buf.String()
 	}
-	if out := open(); !strings.Contains(out, "schema version 2 (owner_site) not applied: no site is set") {
+	if out := open(); !strings.Contains(out, "schema versions 2 and 3 (owner_site, value_collisions) not applied: no site is set") {
 		t.Fatalf("single-site Open on a version 1 registry logged %q", out)
 	}
-	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema version 2 (owner_site): this console has a site") {
+	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 and 3 (owner_site, value_collisions): this console has a site") {
 		t.Fatalf("first Open with a site logged %q", out)
 	}
-	if out := open(WithSite(siteHub)); strings.Contains(out, "schema version 2") {
+	if out := open(WithSite(siteHub)); strings.Contains(out, "schema version") {
 		t.Fatalf("second Open with a site logged a migration line: %q", out)
 	}
-	if out := open(); !strings.Contains(out, "the schema is at version 2 (owner_site) and no site is set") {
+	if out := open(); !strings.Contains(out, "the schema is at version 3 and no site is set") {
 		t.Fatalf("single-site Open on a version 2 registry logged %q", out)
 	}
 }

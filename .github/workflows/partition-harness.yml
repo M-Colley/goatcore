@@ -250,7 +250,7 @@ jobs:
 
   partition-harness-delay-console:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -295,5 +295,9 @@ jobs:
           console-c2-operator-key-approve-owner-only
           console-c2-org-edit-owner-only
           console-c4-invite-token-both-sides
+          console-c4-operator-key-both-sides
+          console-c4-org-slug-both-sides
+          console-c4-same-email-both-sides
+          console-c4-ssh-key-both-sides
           console-x3-two-reissues-both-sides
           console-x10-expiry-is-derived

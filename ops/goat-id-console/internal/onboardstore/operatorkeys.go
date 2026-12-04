@@ -381,6 +381,26 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 		return nil, fmt.Errorf("begin operator key request: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// One live key per person and goatnet is a check under a lock on the
+	// pair, not a unique index: a store opened with a site has no index
+	// (migration version 4), so two sites cut off from each other each take
+	// a request, both rows replicate, and value_collisions lists the pair for
+	// the operator. At one site the lock makes the check and the insert one
+	// step, as the index did.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('operator_keys live' || chr(10) || $1 || chr(10) || $2, 0))`,
+		row.Handle, row.Env); err != nil {
+		return nil, fmt.Errorf("lock operator key request: %w", err)
+	}
+	var liveID string
+	err = tx.GetContext(ctx, &liveID, `SELECT id FROM operator_keys WHERE handle = $1 AND env = $2 AND status IN ($3, $4)
+		ORDER BY created_at DESC, id LIMIT 1`, row.Handle, row.Env, OperatorKeyRequested, OperatorKeyActive)
+	switch {
+	case err == nil:
+		_ = tx.Rollback()
+		return s.OperatorKey(ctx, liveID)
+	case !errors.Is(err, sqlErrNoRows()):
+		return nil, fmt.Errorf("read live operator key: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
 		row.ID, row.RequestedBy); err != nil {
 		return nil, fmt.Errorf("record operator key requester: %w", err)
@@ -443,6 +463,15 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	if err := s.requireOwner(ctx, "operator_keys", id); err != nil {
 		return nil, err
 	}
+	// Two requests for one person and goatnet can both exist after two sites
+	// each took one while cut off (value_collisions lists the pair). Only one
+	// of them may become a key; the UPDATE below checks again.
+	if other, err := s.activeOperatorKeyBeside(ctx, row); err != nil {
+		return nil, err
+	} else if other != "" {
+		return nil, fmt.Errorf("%w: %s already holds active key %s on %q; revoke it or reject this request",
+			ErrOperatorKeyWrongState, row.Handle, other, row.Env)
+	}
 	secret, err := mintOperatorSecret()
 	if err != nil {
 		return nil, err
@@ -458,7 +487,10 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = $2, fingerprint = $3, decided_by = $4, decided_at = $5
-		 WHERE id = $6 AND status = $7`+owned,
+		 WHERE id = $6 AND status = $7
+		   AND NOT EXISTS (SELECT 1 FROM operator_keys o
+		                    WHERE o.handle = operator_keys.handle AND o.env = operator_keys.env
+		                      AND o.status = $1 AND o.id <> operator_keys.id)`+owned,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("approve operator key: %w", err)
@@ -577,6 +609,21 @@ func (s *Store) OperatorKey(ctx context.Context, id string) (*OperatorKey, error
 		return nil, ErrNotFound
 	}
 	return rows[0], nil
+}
+
+// activeOperatorKeyBeside returns the id of another active key for row's
+// handle and env, or "".
+func (s *Store) activeOperatorKeyBeside(ctx context.Context, row *OperatorKey) (string, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM operator_keys WHERE handle = $1 AND env = $2 AND status = $3 AND id <> $4
+		ORDER BY id LIMIT 1`, row.Handle, row.Env, OperatorKeyActive, row.ID)
+	if errors.Is(err, sqlErrNoRows()) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read active operator keys: %w", err)
+	}
+	return id, nil
 }
 
 // LiveOperatorKeyFor returns the requested-or-active row for a handle in an

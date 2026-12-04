@@ -79,19 +79,19 @@ func TestOpenRefusesANewerSchema(t *testing.T) {
 func TestSingleSiteOpenAcceptsTheHighestVersion(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	a := openAt(t, dsn, siteHub)
-	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 3 {
-		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 3", v, want)
+	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 4 {
+		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 4", v, want)
 	}
 	s, err := Open(dsn)
 	if err != nil {
-		t.Fatalf("single-site Open of a version 3 database: %v", err)
+		t.Fatalf("single-site Open of a version 4 database: %v", err)
 	}
 	_ = s.Close()
 }
 
 // A store that an earlier image with a site left at version 2 is brought to
-// version 3 by a console with a site, and the log says which version it applied.
-func TestOpenWithASiteAppliesVersion3OnAVersion2Store(t *testing.T) {
+// version 4 by a console with a site, and the log says which versions it applied.
+func TestOpenWithASiteAppliesVersions3And4OnAVersion2Store(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -109,11 +109,11 @@ func TestOpenWithASiteAppliesVersion3OnAVersion2Store(t *testing.T) {
 	pgtest.StampSchemaVersion(t, dsn, 2)
 	buf.Reset()
 	a := openAt(t, dsn, siteHub)
-	if v := schemaVersion(t, a); v != 3 {
-		t.Fatalf("schema version = %d, want 3", v)
+	if v := schemaVersion(t, a); v != 4 {
+		t.Fatalf("schema version = %d, want 4", v)
 	}
-	if out := buf.String(); !strings.Contains(out, "applied schema version 3 (owner_site)") {
-		t.Fatalf("log = %q, want the version 3 line", out)
+	if out := buf.String(); !strings.Contains(out, "applied schema versions 3 to 4 (owner_site, value_collisions)") {
+		t.Fatalf("log = %q, want the versions 3 to 4 line", out)
 	}
 }
 
@@ -137,16 +137,16 @@ func TestOpenLogsWhatItDidAboutOwnerSiteVersions(t *testing.T) {
 		_ = s.Close()
 		return buf.String()
 	}
-	if out := open(); !strings.Contains(out, "schema versions 2 and 3 (owner_site) not applied: no site is set") {
+	if out := open(); !strings.Contains(out, "schema versions 2 to 4 (owner_site, value_collisions) not applied: no site is set") {
 		t.Fatalf("single-site Open on a version 1 store logged %q", out)
 	}
-	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 and 3 (owner_site): this console has a site") || !strings.Contains(out, "site=site_a") {
+	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 to 4 (owner_site, value_collisions): this console has a site") || !strings.Contains(out, "site=site_a") {
 		t.Fatalf("first Open with a site logged %q", out)
 	}
 	if out := open(WithSite(siteHub)); strings.Contains(out, "schema version") {
 		t.Fatalf("second Open with a site logged a migration line: %q", out)
 	}
-	if out := open(); !strings.Contains(out, "the schema is at version 3 (owner_site) and no site is set") {
+	if out := open(); !strings.Contains(out, "the schema is at version 4 and no site is set") {
 		t.Fatalf("single-site Open on a version 2 store logged %q", out)
 	}
 }

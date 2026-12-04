@@ -38,10 +38,11 @@ import (
 var schemaSQL string
 
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
-// tables and columns unchanged. Version 2 adds orgs.owner_site (owner.go) and
-// is applied only by a store opened with a site (WithSite): a single-site
+// tables and columns unchanged. Version 2 adds orgs.owner_site (owner.go),
+// version 3 the value_collisions view (valuecollisions.go); both are applied
+// only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
-var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}}
+var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}, {Version: 3, SQL: valueCollisionsSQL}}
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
 // comes after every table it references). cmd/store-migrate copies them in

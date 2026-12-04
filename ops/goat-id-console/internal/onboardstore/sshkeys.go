@@ -2,7 +2,6 @@ package onboardstore
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -142,12 +141,15 @@ func SSHKeyFingerprint(body string) string {
 	return "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(sum[:]), "=")
 }
 
-func newSSHKeyID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return "sshk-" + hex.EncodeToString(b[:]), nil
+// SSHKeyID is a key row's id, derived from the pair that identifies the row
+// (handle, key body): "sshk-" and the first 16 hex characters of
+// sha256(handle, a newline, key body). Two sites that take the same key for
+// the same person while cut off write one row (inventory C23), and Spock
+// records the second as an insert_exists resolution, which value_collisions
+// lists. A row made before this keeps its random id.
+func SSHKeyID(handle, body string) string {
+	sum := sha256.Sum256([]byte(handle + "\n" + body))
+	return "sshk-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // SubmitSSHKey records a key in the `submitted` state. Grants nothing.
@@ -178,11 +180,7 @@ func (s *Store) SubmitSSHKey(ctx context.Context, k *SSHKey, ttlDays int) (*SSHK
 		return nil, errors.New("ssh key submission needs a handle")
 	}
 	if k.ID == "" {
-		id, ierr := newSSHKeyID()
-		if ierr != nil {
-			return nil, ierr
-		}
-		k.ID = id
+		k.ID = SSHKeyID(k.Handle, k.KeyBody)
 	}
 	if k.CreatedAt == 0 {
 		k.CreatedAt = time.Now().Unix()
