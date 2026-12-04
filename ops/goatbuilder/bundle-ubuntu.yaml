@@ -1,0 +1,14 @@
+# bundle-ubuntu.yaml — the container `goatbuilder bundle --ubuntu <release>`
+# resolves a site's packages in (docs/design/site-bundle.md section 4).
+#
+# One entry per Ubuntu release a bundle can be built for: the release's
+# codename, and its official image pinned by the digest of its multi-arch
+# index, so each architecture's bundle is resolved in the same image. The
+# packages themselves are trusted through the archive's signed InRelease, on
+# the hosts; the image only runs apt. A release with no entry is refused
+# (GB-539).
+schema: goatbuilder.bundle-ubuntu/v1
+releases:
+  "24.04":
+    codename: noble
+    image: "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"

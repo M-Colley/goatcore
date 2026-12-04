@@ -1,0 +1,14 @@
+code: GB-540
+tool: goatbuilder
+title: goatbuilder bundle cannot resolve the site's packages without docker
+what: "goatbuilder bundle --ubuntu resolves the site's packages and their dependencies in a clean container of the Ubuntu release, with docker. docker is not on PATH, so nothing was written."
+causes:
+  - "docker is not installed on this machine"
+  - "docker is installed outside the PATH this command runs with"
+fixes:
+  - "install docker, then run goatbuilder bundle again"
+  - "run without --ubuntu: the bundle then holds no packages, and a stand-up fetches them"
+read: docs/design/site-bundle.md
+exit: 1
+matches:
+  - "GB-540: "

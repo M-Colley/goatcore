@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part.** Built: `goatbuilder bundle <env> --site <site>` copies every image the site's pins name into one OCI image layout by digest, with crane, refuses a copy that changes a digest, and writes `manifest.json` (build order step 2, the images; GB-455 without crane). Built: `standup --bundle` and `join-node --bundle` load the bundle's images on the hosts before the pre-pull, which then pulls only what the bundle lacked and names each image it fetched; a bundle for another site is refused before phase 1 (GB-458) (steps 3 and 5, the images). The bundle names each image in its layout by its pin, so `docker load` registers it under the digest the pre-pull looks for. Built: every role's packages in one declared variable (`tests/test_role_packages_declared.py`), and every file a role or a playbook goatbuilder runs downloads checked against a digest the repository declares, or by a named verify task after the download (`tests/test_downloads_declare_checksum.py`), the release assets goat-get and goat-docs serve included, each against the digest its role declares for its release tag (build step 1, but for the no-network role test). Built: `ops/scripts/bundle-binaries.py --arch amd64|arm64 [--vars <site vars>]` lists each of those downloads for one architecture with its rendered URL and declared digest, the binaries `bin/<sha256>` will hold, and stops naming any download with no declared digest (`tests/test_bundle_binaries.py`). Built: `standup --offline --bundle` compares the bundle with the checkout before phase 1 (section 6) and refuses, naming each item it lacks (GB-548); until the bundle holds packages and binaries, every offline run with a bundle is refused for those two kinds. Not built: the package mirror, and fetching the binaries into the bundle (the rest of steps 2, 3 and 5), and steps 4, 6 and 7. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) and its checking in [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) |
+| Status | **Built in part.** Built: `goatbuilder bundle <env> --site <site>` copies every image the site's pins name into one OCI image layout by digest, with crane, refuses a copy that changes a digest, and writes `manifest.json` (build order step 2, the images; GB-455 without crane). Built: `standup --bundle` and `join-node --bundle` load the bundle's images on the hosts before the pre-pull, which then pulls only what the bundle lacked and names each image it fetched; a bundle for another site is refused before phase 1 (GB-458) (steps 3 and 5, the images). The bundle names each image in its layout by its pin, so `docker load` registers it under the digest the pre-pull looks for. Built: every role's packages in one declared variable (`tests/test_role_packages_declared.py`), and every file a role or a playbook goatbuilder runs downloads checked against a digest the repository declares, or by a named verify task after the download (`tests/test_downloads_declare_checksum.py`), the release assets goat-get and goat-docs serve included, each against the digest its role declares for its release tag (build step 1, but for the no-network role test). Built: with `--ubuntu <release>`, the same command writes the package mirror `apt/`: the site's package set (`ops/scripts/bundle-packages.py`) and every dependency, resolved in that release's container, pinned by digest in `ops/goatbuilder/bundle-ubuntu.yaml` (`ops/scripts/bundle-apt.sh`; GB-539 for a release with none, GB-540 without docker). Each package is named in `manifest.json` by its sha256, and each package of the set the release does not carry (Docker's and tailscale's, from their own apt sources) is listed as not in the bundle (step 2, the packages from Ubuntu's archive). Built: `ops/scripts/bundle-binaries.py --arch amd64|arm64 [--vars <site vars>]` lists each of those downloads for one architecture with its rendered URL and declared digest, the binaries `bin/<sha256>` will hold, and stops naming any download with no declared digest (`tests/test_bundle_binaries.py`). Built: `standup --offline --bundle` compares the bundle with the checkout before phase 1 (section 6) and refuses, naming each item it lacks (GB-548); until the bundle holds packages and binaries, every offline run with a bundle is refused for those two kinds. Not built: fetching the binaries into the bundle and the packages from other apt sources (the rest of step 2), reading `apt/` and `bin/` during a run (the rest of steps 3 and 5), and steps 4, 6 and 7. The artifact is decided in [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) and its checking in [ADR 1279](../adr/1279-a-site-bundle-is-checked-item-by-item-against-the-checkout.md) |
 | Tracks | [issue 1565](https://github.com/USAREUR-AF/goatcore/issues/1565) (what is wanted) · [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) (build order, item 3) |
 | Reads with | [cold-start-designs-reconciled.md](cold-start-designs-reconciled.md) (the earlier mechanisms this folds in) · [goatbuilder-speed.md](goatbuilder-speed.md) (the time budget) · [bootstrap-bundle.md](bootstrap-bundle.md) (the first content list) · [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) (row C1, group D "Zero-SaaS standup, measured") |
 
@@ -37,10 +37,13 @@ directory, which may be carried as one `tar` file:
 site-bundle-zagros-alpha-amd64/
   manifest.json      every item: kind, name, digest, source, size
   images/            one OCI image layout holding every image the site's pins name
+  packages.txt       the site's package set, one per line
   apt/               a partial mirror of the site's Ubuntu release
-    dists/noble{,-updates,-security}/InRelease   copied unchanged from the archive
+    dists/noble{,-updates,-security,-backports}/InRelease   copied unchanged from the archive
     dists/.../Packages.xz                         copied unchanged from the archive
     pool/...                                      only the .deb files the site needs
+    packages.tsv                                  name, version, arch, sha256, pool path of each
+    not-in-archive.txt                            each package of the set the release lacks
   bin/<sha256>       each binary a role downloads, named by its digest
 ```
 
@@ -55,8 +58,8 @@ site-bundle-zagros-alpha-amd64/
   standup plan on both profiles. Against an `image_registry`, a goat image that
   only a role names is not moved to the registry by the renderer, so the list
   leaves it out and names it on stderr; moving it in the renderer is not built.
-- **Packages** are the site's declared package set plus every dependency
-  (section 4). The archive's signed `InRelease` and its `Packages` indexes are
+- **Packages** are the site's declared package set plus every dependency,
+  and the release's base system at the archive's versions (section 4). The archive's signed `InRelease` and its `Packages` indexes are
   kept as they are, so the hosts' own `apt` checks the archive's signature and
   each file's digest exactly as it does against the internet. Only the `.deb`
   files the site needs are included; `apt` installs those and has no others.
@@ -106,11 +109,26 @@ stand-up or a join runs:
 1. **Declared per role.** Each role that installs a package lists it in one
    default variable (`<role>_packages`), and its task installs from that
    variable. A role installs nothing it does not list.
-2. **Resolved on the builder.** `goatbuilder bundle` resolves the site's
-   classes to roles, collects the lists, and computes the dependencies in a
-   clean container of the site's Ubuntu release and architecture
-   (`apt-get install --download-only` against an empty package cache). The
-   files that command downloads are the bundle's `pool/`.
+2. **Resolved on the builder** (built). `ops/scripts/bundle-packages.py`
+   collects the lists of every role a playbook goatbuilder runs applies, with
+   the roles those depend on or include, and the node classes' packages; the
+   result is the bundle's `packages.txt`. `goatbuilder bundle --ubuntu
+   <release>` computes the dependencies in a clean container of that release
+   and the site's architecture (`ops/scripts/bundle-apt.sh`:
+   `apt-get install --download-only` against an empty package cache and an
+   empty dpkg status, so the dependencies of a package already in the image
+   are fetched too). The release's base system, every package installed in
+   its image, is resolved with the set at the archive's versions: a host
+   already has those packages at older versions, nothing declares them, and a
+   package whose libraries are newer than the host's needs its Essential
+   packages (`util-linux`, `bsdutils`) upgraded to match. apt checks each file against the indexes it checked
+   against `InRelease`. The files that command downloads are the bundle's
+   `pool/`; each `Packages.xz` is the archive's own, checked against the
+   sha256 its `InRelease` gives. A package the release does not carry is
+   listed in `apt/not-in-archive.txt` and in the manifest as not in the
+   bundle. Mirroring the packages of the other apt sources a role adds
+   (Docker's and tailscale's) is designed, not built: each source's signing
+   key is downloaded against a declared digest first.
 3. **Checked by a test with no network.** A CI test applies each role to a
    container of the release with the network switched off and only the
    bundle's `apt/` as a package source. A role that installs a package it did
@@ -185,7 +203,7 @@ Each step is one pull request with a test that fails without it.
 | Order | Step | Test |
 |---|---|---|
 | 1 | Every role's packages in one declared variable; every downloaded binary with a checksum (built: `tests/test_role_packages_declared.py`, `tests/test_downloads_declare_checksum.py`) | the no-network role test (section 4), and a check that every `get_url` carries a checksum |
-| 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest (images and manifest built: `crates/goatbuilder/src/bundle.rs`, `tests/bundle_images.rs`; the list of binaries per architecture built: `ops/scripts/bundle-binaries.py`) | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
+| 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest (images, manifest and the packages from Ubuntu's archive built: `crates/goatbuilder/src/bundle.rs`, `ops/scripts/bundle-apt.sh`, `tests/bundle_images.rs`, `crates/goatbuilder/tests/bundle_packages.rs`, `tests/test_bundle_packages.py`; the list of binaries per architecture built: `ops/scripts/bundle-binaries.py`) | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
 | 3 | `standup --bundle`: the pre-pull loads from it, the package source, the binaries, and the result's list of fetched items (images and the fetched list built: `ops/ansible/standup-image-pull.yml`, `crates/goatbuilder/src/standup.rs`, `ops/scripts/goat-standup.sh`) | a stand-up rehearsal with a bundle missing one image names that image as fetched |
 | 4 | `standup --offline --bundle` refuses an incomplete bundle before phase 1 | a bundle with one image removed is refused, naming it, with no host touched |
 | 5 | `join-node --bundle` (images built: `crates/goatbuilder/src/joinnode.rs`, phase 13's first step) | as step 3, for one joined host |
