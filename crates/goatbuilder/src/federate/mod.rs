@@ -887,6 +887,12 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         // (acceptance_surfaces.py): the edge group this run uses, whatever the
         // environment held, so --edge-group is never typed a second time.
         runenv::set("FED_EDGE_GROUP", &edge_group);
+        // The checkout is judged once, as standup judges it, and every play is
+        // judged against that commit: a checkout at this goatbuilder's release
+        // tag is current with its release, not behind main (contract C3).
+        if let Some(trunk) = crate::fresh::trunk_for_plays(repo) {
+            runenv::set(crate::fresh::TRUNK_ENV, trunk);
+        }
     }
     let mut phases = plan(repo, o, &work, &edge_group, &resume);
     // A peering a forwarder relays: the forwarder runs inside phase 2 (federate/forwarder.rs).

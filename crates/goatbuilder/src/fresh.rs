@@ -219,6 +219,27 @@ fn check_with(repo: &Path, set: &[(&str, &str)], unset: &[&str]) -> Result<Fresh
     Ok(Fresh { trunk, check })
 }
 
+/// The commit a driver whose plays each run `ansible-preflight.sh` (federate)
+/// hands them in [`TRUNK_ENV`], judged once here as standup and deploy judge
+/// it: a checkout at this build's release tag is judged against the tag, which
+/// the script in a play is never told. `None` leaves each play to judge for
+/// itself, as before: a value the operator already pinned, a check that
+/// refused (the plays refuse with the same rule), one that could not run, or an
+/// offline run with no cached trunk.
+pub fn trunk_for_plays(repo: &Path) -> Option<String> {
+    if std::env::var_os(TRUNK_ENV).is_some() {
+        return None;
+    }
+    trunk_of(check(repo))
+}
+
+fn trunk_of(f: Result<Fresh>) -> Option<String> {
+    match f {
+        Ok(f) if !f.refused() && !f.trunk.is_empty() => Some(f.trunk),
+        _ => None,
+    }
+}
+
 /// The release tag of this build: `goatbuilder/v<its version>`. A checkout
 /// exactly at it is the release this goatbuilder is, so it is judged against
 /// the tag in place of the trunk's main (doctor's checkout row and C3 alike).
@@ -429,6 +450,9 @@ mod tests {
         assert!(!f.refused(), "{}", f.check.detail);
         assert_eq!(f.trunk, head, "the tag's commit is the commit the plays are judged against");
         assert!(f.check.detail.contains(&tag), "{}", f.check.detail);
+        // federate hands that commit to its plays, whose own script would
+        // otherwise judge the tag against main and refuse (GB-064).
+        assert_eq!(trunk_of(Ok(run(&full))).as_deref(), Some(head.as_str()));
 
         let f = check_with(&full, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
         assert!(!f.refused(), "the release tag is an ancestor of the cached main: {}", f.check.detail);
@@ -445,6 +469,20 @@ mod tests {
         assert!(!f.refused(), "{}", f.check.detail);
         assert_eq!(f.trunk, head);
         assert!(f.check.detail.contains(&tag) && f.check.detail.contains("OFFLINE"), "{}", f.check.detail);
+        drop(root);
+    }
+
+    /// A checkout behind main hands the plays nothing: each play's own check
+    /// refuses it, with the rule, as before.
+    #[test]
+    fn a_refused_checkout_hands_the_plays_no_trunk() {
+        let (root, a, b) = pair("behind");
+        fs::write(a.join("ops/ansible/x"), "2").unwrap();
+        git(&a, &["commit", "-qam", "role change"]);
+        git(&a, &["push", "-q", "origin", "main"]);
+        let f = run(&b);
+        assert!(f.refused(), "{}", f.check.detail);
+        assert_eq!(trunk_of(Ok(f)), None);
         drop(root);
     }
 
