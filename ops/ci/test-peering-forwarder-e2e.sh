@@ -40,6 +40,12 @@ P="pf-e2e-$$"
 WORK="$(mktemp -d)"
 WAN=198.51.100
 LAN=203.0.113
+# The WireGuard ports the hosts bind: 51820 (peering), 51821 (the forwarder's
+# carrier), 51822 (the edge's carrier). Each container reserves them, so no
+# ephemeral socket takes one first: docker's embedded resolver binds a random UDP
+# port in every container on a user-defined network, and one that draws a port
+# here makes `ip link set <wg> up` fail with "Address already in use".
+WG_PORTS=51820-51822
 
 log() { printf '[peering-forwarder-e2e] %s\n' "$*"; }
 fail() { printf '[peering-forwarder-e2e] FAIL: %s\n' "$*" >&2; exit 1; }
@@ -73,12 +79,29 @@ fi
 log "networks and containers"
 docker network create --subnet "$WAN.0/24" "$P-wan" >/dev/null
 docker network create --subnet "$LAN.0/24" "$P-lan" >/dev/null
-run() { docker run -d --privileged --name "$P-$1" --hostname "$1" --network "$P-$2" --ip "$3" "$IMG" sleep infinity >/dev/null; }
+run() { docker run -d --privileged --name "$P-$1" --hostname "$1" --network "$P-$2" --ip "$3" \
+  --sysctl "net.ipv4.ip_local_reserved_ports=$WG_PORTS" "$IMG" sleep infinity >/dev/null; }
 run forwarder wan "$WAN.10"
 run partner wan "$WAN.20"
 run nat wan "$WAN.30"
 docker network connect --ip "$LAN.2" "$P-lan" "$P-nat"
 run edge lan "$LAN.10"
+
+# Nothing in a host holds a WireGuard port before its interface comes up.
+held_wg_port() { # host: prints a WireGuard port some socket already holds
+  x "$1" 'cat /proc/net/udp /proc/net/udp6 2>/dev/null' | awk 'NR>0 && $2 ~ /:/ {print $2}' |
+    while IFS= read -r local; do
+      port=$((16#${local##*:}))
+      if [ "$port" -ge "${WG_PORTS%-*}" ] && [ "$port" -le "${WG_PORTS#*-}" ]; then echo "$port"; fi
+    done
+}
+for h in forwarder partner edge; do
+  reserved=$(x "$h" 'cat /proc/sys/net/ipv4/ip_local_reserved_ports')
+  [ "$reserved" = "$WG_PORTS" ] \
+    || fail "0: $h reserves '$reserved', not the WireGuard ports $WG_PORTS"
+  held=$(held_wg_port "$h")
+  [ -z "$held" ] || fail "0: on $h a socket already holds WireGuard port $held"
+done
 
 # Our edge has no public address: everything leaves through nat, which masquerades
 # and forwards nothing inward.
