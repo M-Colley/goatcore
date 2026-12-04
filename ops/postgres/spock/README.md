@@ -29,6 +29,14 @@ fetches from. A change to those inputs makes the jobs build the image again;
 after it merges and main publishes the image, `ci-image.sh pin <image>@sha256:<digest>`
 points `ci-image.txt` at it.
 
+When such a job's build cannot finish (a package source down) and only `conf/`
+or `init/` changed, `ci-image.sh overlay` gives the job the published image
+with this change's `conf/` and `init/` copied over it: the Dockerfile only
+copies those files in, and no later step reads them. The job log carries a
+warning with the overlay's image id. A change to the `Dockerfile` or `build/`
+still fails, naming which, since those layers come only from a build. The
+`reproducible` and `build` jobs always build from the sources.
+
 ## Layout
 
 ```

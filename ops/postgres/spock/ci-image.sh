@@ -12,10 +12,21 @@
 #       tag> and prints pulled=true. Inputs changed, or the pull fails after
 #       three tries: prints pulled=false and the job builds the image itself.
 #       A revision label that is not the recorded commit fails (exit 1).
+#   ops/postgres/spock/ci-image.sh overlay <local tag>
+#       For a job whose own build failed (an outside package source down) when
+#       only conf/ or init/ changed: the Dockerfile copies those files in and
+#       no later step reads them, so the published image with this tree's
+#       conf/ and init/ copied over it is the image a build would make. Pulls
+#       the published image by its digest, checks its revision label, builds
+#       that overlay as <local tag>, prints a warning with the image's id (for
+#       a comparison with a later build from sources) and overlaid=true. A
+#       Dockerfile or build/ that differs from the published image's fails
+#       (exit 1) naming it: those layers can only be built from sources.
 #   ops/postgres/spock/ci-image.sh pin <image>@sha256:<digest>
 #       Rewrites ci-image.txt for a published image: reads its revision label
 #       and records the inputs as they were at that commit (which must be in
-#       this clone).
+#       this clone), and the Dockerfile's and build/'s own hashes, which
+#       overlay compares without the commit.
 #
 # Each key=value line is also appended to $GITHUB_OUTPUT when it is set.
 # Building the image fetches packages from outside sources; a job that only
@@ -32,6 +43,8 @@ inputs() {
   # shellcheck disable=SC2086 # INPUTS is a list of paths
   git -C "$ROOT" ls-tree -r "$1" -- $INPUTS | sha256sum | cut -d' ' -f1
 }
+# hash_of <commit> <path>: the same hash over one input.
+hash_of() { git -C "$ROOT" ls-tree -r "$1" -- "$REL/$2" | sha256sum | cut -d' ' -f1; }
 field() { sed -n "s/^$1=//p" "$PIN"; }
 out() {
   echo "$1"
@@ -39,6 +52,18 @@ out() {
 }
 label() {
   docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1"
+}
+# pull_published <image>: pulls it, up to three tries.
+pull_published() {
+  n=1
+  until docker pull "$1" >&2; do
+    if [ "$n" -ge 3 ]; then
+      echo "ci-image: $1 did not pull after $n tries" >&2
+      return 1
+    fi
+    sleep $((n * ${CI_IMAGE_PULL_WAIT:-10}))
+    n=$((n + 1))
+  done
 }
 
 case "${1:-}" in
@@ -53,16 +78,11 @@ case "${1:-}" in
       out pulled=false
       exit 0
     fi
-    n=1
-    until docker pull "$image" >&2; do
-      if [ "$n" -ge 3 ]; then
-        echo "ci-image: $image did not pull after $n tries; the job builds it" >&2
-        out pulled=false
-        exit 0
-      fi
-      sleep $((n * ${CI_IMAGE_PULL_WAIT:-10}))
-      n=$((n + 1))
-    done
+    if ! pull_published "$image"; then
+      echo "ci-image: the job builds it" >&2
+      out pulled=false
+      exit 0
+    fi
     got="$(label "$image")"
     if [ "$got" != "$revision" ]; then
       echo "ci-image: $image is labelled revision '$got', not $revision as ci-image.txt records" >&2
@@ -72,6 +92,47 @@ case "${1:-}" in
     echo "ci-image: $tag is $image, built from $revision" >&2
     out pulled=true
     ;;
+  overlay)
+    tag="${2:?usage: ci-image.sh overlay <local tag>}"
+    image="$(field image)"; revision="$(field revision)"
+    differ=""
+    for key in dockerfile build; do
+      want="$(field "$key")"
+      if [ -z "$want" ]; then
+        echo "ci-image: ci-image.txt records no $key hash; pin the published image again (ci-image.sh pin)" >&2
+        exit 1
+      fi
+      if [ "$key" = dockerfile ]; then part=Dockerfile; shown=Dockerfile; else part=build; shown=build/; fi
+      if [ "$(hash_of HEAD "$part")" != "$want" ]; then differ="$differ $shown"; fi
+    done
+    if [ -n "$differ" ]; then
+      echo "ci-image: the image's package layers changed since $revision (${differ# }): they are built from sources only, and this job's build did not finish" >&2
+      exit 1
+    fi
+    pull_published "$image" || exit 1
+    got="$(label "$image")"
+    if [ "$got" != "$revision" ]; then
+      echo "ci-image: $image is labelled revision '$got', not $revision as ci-image.txt records" >&2
+      exit 1
+    fi
+    # The Dockerfile's own COPY lines for conf/ and init/; init/ is emptied
+    # first, so a script this tree removed is gone, as in a build.
+    docker build -t "$tag" --label "org.opencontainers.image.base.name=$image" -f - "$HERE" >&2 <<OVERLAY
+FROM $image
+USER root
+RUN rm -rf /docker-entrypoint-initdb.d/* /docker-entrypoint-initdb.d/.[!.]*
+COPY conf/postgresql.conf /etc/postgresql/postgresql.conf
+COPY conf/pg_hba.conf     /etc/postgresql/pg_hba.conf
+COPY init/ /docker-entrypoint-initdb.d/
+USER postgres
+OVERLAY
+    id="$(docker image inspect --format '{{.Id}}' "$tag")"
+    msg="ci-image: $tag is an overlay: $image (built from $revision) with this tree's conf/ and init/, because the job's build did not finish; image id $id"
+    echo "$msg" >&2
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning title=postgres-spock overlay::$msg" >&2; fi
+    out overlaid=true
+    out "overlay_id=$id"
+    ;;
   pin)
     image="${2:?usage: ci-image.sh pin <image>@sha256:<digest>}"
     case "$image" in *@sha256:*) ;; *) echo "ci-image: pin takes an image by digest" >&2; exit 2 ;; esac
@@ -80,12 +141,13 @@ case "${1:-}" in
     [ -n "$revision" ] || { echo "ci-image: $image has no revision label" >&2; exit 1; }
     tmp="$PIN.tmp"
     sed -n '/^#/p' "$PIN" > "$tmp"
-    printf 'image=%s\nrevision=%s\ninputs=%s\n' "$image" "$revision" "$(inputs "$revision")" >> "$tmp"
+    printf 'image=%s\nrevision=%s\ninputs=%s\ndockerfile=%s\nbuild=%s\n' "$image" "$revision" "$(inputs "$revision")" \
+      "$(hash_of "$revision" Dockerfile)" "$(hash_of "$revision" build)" >> "$tmp"
     mv "$tmp" "$PIN"
     cat "$PIN"
     ;;
   *)
-    sed -n '2,22p' "$0" >&2
+    sed -n '2,/^set -euo/p' "$0" | sed '$d' >&2
     exit 2
     ;;
 esac
