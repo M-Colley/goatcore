@@ -164,7 +164,8 @@
 # it, so such a run is a --keep run. Without --keep, the run's end takes goat-lab-link,
 # its files and the laptop's key off the machine again. FOUNDER_NODE_KNOWN_HOSTS names the
 # known-hosts file that holds the machine's host key (default: SSH's own); the host key
-# is never accepted unseen.
+# is never accepted unseen. A real jump box is read before any VM is made: a TCP listener
+# besides SSH and loopback, which phase 15's network-jump-accepts-only-ssh refuses, stops the run there.
 #
 # FOUNDER_HOOK names a command to run on this machine after the VMs are up and before
 # the standup, for an experiment; the record names it. A run with one is not a run of
@@ -201,7 +202,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="${2:-}"; shift 2 ;;
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
-    -h|--help) sed -n '2,183p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,184p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -446,6 +447,37 @@ real_node_link() {
 real_node_unlink() {
   on_real 'sudo systemctl disable -q --now goat-lab-link; sudo rm -f /etc/systemd/system/goat-lab-link.service; sudo rm -rf /usr/local/lib/goat-lab-link /etc/systemd/system/goat-lab-link.service.d; sudo systemctl daemon-reload; k=$(cat); grep -vxF "$k" ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.goat-lab || true; cat ~/.ssh/authorized_keys.goat-lab > ~/.ssh/authorized_keys; rm -f ~/.ssh/authorized_keys.goat-lab' < "$WORK/laptop-admin.pub"
 }
+# real_node_listeners: the jump box's TCP listeners, read before any VM is made, with
+# phase 15's own row network-jump-accepts-only-ssh, its command read from the manifest as
+# the acceptance runner runs it: 0 when the row would pass; 1 when it would not, printing
+# its count and each listener it counts (address, process); 2 when the machine
+# cannot be read.
+real_node_listeners() {
+  local cmd out
+  cmd=$(python3 -c 'import sys, yaml
+rows = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["tests"]
+print(next(r for r in rows if r["id"] == "network-jump-accepts-only-ssh")["params"]["cmd"])' "$HERE/../../validation/acceptance-tests.yaml") || return 2
+  out=$(on_real "sudo -n $cmd") || return 2
+  [ "$out" != none ] || return 0
+  case "$out" in *" besides SSH") ;; *) return 2 ;; esac
+  printf '%s\n' "$out"
+  # The listing skips what the row skips: SSH, loopback, and NetBird's own resolver on
+  # the machine's mesh address.
+  on_real "$(cat <<'LIST'
+m=$(ip -4 -o addr show dev wt0 2>/dev/null | awk '{split($4, x, "/"); print x[1]}')
+sudo -n ss -Hltnp | awk -v m="$m" '
+  $4 ~ /^(127\.[0-9.]+|\[::1\])(%[^:]*)?:/ || $4 ~ /:22$/ { next }
+  m != "" && $4 == m ":53" && $0 ~ /users:\(\("netbird",/ && $0 !~ /\),\("/ { next }
+  { p = $6; sub(/^users:\(\("/, "", p); sub(/".*/, "", p); print $4 " " p }'
+LIST
+)"
+  return 1
+}
+# A jump box that already listens on TCP besides SSH fails phase 15's
+# network-jump-accepts-only-ssh at the run's end: it is refused here, before any VM.
+LISTEN_RC=0; LISTENERS=$([ "$THEN" != network-jump ] || [ -z "$REAL" ] || real_node_listeners) || LISTEN_RC=$?
+[ "$LISTEN_RC" != 1 ] || die "the jump box $REAL already listens on TCP besides SSH, which phase 15's network-jump-accepts-only-ssh refuses at the run's end: $(printf '%s' "$LISTENERS" | paste -sd ';' -). Stop those services, or use a freshly installed machine, and run again; no VM was made"
+[ "$LISTEN_RC" = 0 ] || [ "$LISTEN_RC" = 1 ] || die "the jump box $REAL: its TCP listeners could not be read (sudo -n ss -Hltnp over SSH), so phase 15's network-jump-accepts-only-ssh cannot be checked before the run; no VM was made"
 REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2"

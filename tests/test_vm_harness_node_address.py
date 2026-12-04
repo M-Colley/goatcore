@@ -167,6 +167,64 @@ class RealDisk(unittest.TestCase):
             self.assertIn("real-node.txt", p.stdout)
 
 
+class JumpBoxListeners(unittest.TestCase):
+    """With --then network-jump, the real machine is read before any VM is made: a TCP
+    listener that phase 15's network-jump-accepts-only-ssh counts stops the run in its
+    first seconds, not after the founder's standup. The verdict is the row's own command,
+    read from the manifest; the machine is stood in for by stand-in sudo, ss and ip."""
+    src = SCRIPT.read_text()
+
+    def listeners(self, ss, ip="true\n"):
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in (("sudo", '[ "$1" = -n ] && shift\nexec "$@"\n'), ("ss", ss), ("ip", ip)):
+                Path(d, name).write_text("#!/bin/sh\n" + body)
+                Path(d, name).chmod(0o700)
+            p = sh(f"HERE={ROOT}/ops/e2e/vm\non_real() {{ PATH={d}:/usr/bin:/bin bash -c \"$1\"; }}\n"
+                   + function(self.src, "real_node_listeners") + "real_node_listeners; echo rc=$?\n")
+        return p.stdout + p.stderr
+
+    @staticmethod
+    def ss(*lines):
+        body = "".join("LISTEN 0 128 %s 0.0.0.0:* %s\\n" % pair for pair in lines)
+        return 'case "$1" in -V) exit 0 ;; esac\nprintf \'%%b\' \'%s\'\n' % body
+
+    def test_a_machine_with_only_ssh_passes(self):
+        out = self.listeners(self.ss(("0.0.0.0:22", 'users:(("sshd",pid=1,fd=3))'),
+                                     ("127.0.0.53%lo:53", 'users:(("systemd-resolve",pid=2,fd=3))')))
+        self.assertIn("rc=0", out)
+
+    def test_another_tcp_listener_stops_the_run_naming_its_port_and_process(self):
+        out = self.listeners(self.ss(("0.0.0.0:22", 'users:(("sshd",pid=1,fd=3))'),
+                                     ("*:9123", 'users:(("chrony_exporter",pid=5,fd=3))'),
+                                     ("192.0.2.10:8080", 'users:(("python3",pid=6,fd=3))')))
+        self.assertIn("rc=1", out)
+        self.assertIn("2 besides SSH", out)
+        self.assertIn("*:9123 chrony_exporter", out)
+        self.assertIn("192.0.2.10:8080 python3", out)
+        self.assertNotIn(":22 sshd", out)
+
+    def test_the_meshs_own_resolver_is_neither_counted_nor_listed(self):
+        ip = "printf '9: wt0    inet 100.127.0.5/16 brd 100.127.255.255 scope global wt0\\n'\n"
+        nb = 'users:(("netbird",pid=8,fd=4))'
+        out = self.listeners(self.ss(("0.0.0.0:22", 'users:(("sshd",pid=1,fd=3))'), ("100.127.0.5:53", nb)), ip=ip)
+        self.assertIn("rc=0", out)
+        out = self.listeners(self.ss(("100.127.0.5:53", nb), ("*:9753", 'users:(("ntp-health-agen",pid=9,fd=3))')), ip=ip)
+        self.assertIn("rc=1", out)
+        self.assertIn("1 besides SSH", out)
+        self.assertIn("*:9753 ntp-health-agen", out)
+        self.assertNotIn("netbird", out)
+
+    def test_a_machine_that_cannot_be_read_is_not_a_pass(self):
+        self.assertIn("rc=2", self.listeners('echo nothing >&2; exit 1\n'))
+
+    def test_the_verdict_is_the_rows_own_command_and_runs_before_any_vm(self):
+        f = function(self.src, "real_node_listeners")
+        self.assertIn("ops/validation/acceptance-tests.yaml", f.replace("$HERE/../..", "ops"))
+        self.assertIn("network-jump-accepts-only-ssh", f)
+        call = '[ "$THEN" != network-jump ] || [ -z "$REAL" ] || real_node_listeners'
+        self.assertIn(call, self.src)
+        self.assertLess(self.src.index(call), self.src.index("qemu-img create"))
+
 class TapDeclaration(unittest.TestCase):
     src = SCRIPT.read_text()
 
