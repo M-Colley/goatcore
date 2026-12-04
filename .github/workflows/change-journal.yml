@@ -1,0 +1,35 @@
+name: change-journal
+
+# The component's own tests (ops/postgres/change-journal/tests/run.sh): two
+# PostgreSQL + Spock nodes in containers, the three behaviours the journal
+# depends on. Runs when the component or this file changes, and on dispatch
+# (the weekly sweep of path-filtered workflows).
+on:
+  pull_request:
+    paths:
+      - ops/postgres/change-journal/**
+      - .github/workflows/change-journal.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: change-journal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: change-journal tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="$(awk '/^  postgres-spock:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//; s/\{\{ *ghcr_org *\}\}/usareur-af/')"
+          echo "image: $img"
+          IMAGE="$img" DOCKER=docker ops/postgres/change-journal/tests/run.sh
