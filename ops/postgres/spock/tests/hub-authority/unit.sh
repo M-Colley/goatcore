@@ -545,10 +545,17 @@ check "owner_epoch -1, 2.7 and 1e30" \
 echo "== the re-assert's local state: one owner role, written through its functions only"
 q "DO \$d\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'unit_login') THEN CREATE ROLE unit_login NOLOGIN; END IF; END \$d\$;
    GRANT USAGE ON SCHEMA public TO unit_login;" >/dev/null
-check "each table belongs to goat_owner_receiver" \
+check "each table belongs to postgres" \
   "$(q "SELECT string_agg(tablename || '=' || tableowner, ',' ORDER BY tablename) FROM pg_tables
          WHERE tablename IN ('goat_owner_txn', 'goat_owner_reassert_due', 'goat_owner_reassert_tries', 'goat_owner_reship_short');" 2>&1)" \
-  "goat_owner_reassert_due=goat_owner_receiver,goat_owner_reassert_tries=goat_owner_receiver,goat_owner_reship_short=goat_owner_receiver,goat_owner_txn=goat_owner_receiver"
+  "goat_owner_reassert_due=postgres,goat_owner_reassert_tries=postgres,goat_owner_reship_short=postgres,goat_owner_txn=postgres"
+# ory-narrow-repset refuses a database holding anything owned by a role that is
+# not a superuser; its own query, read from the task, finds nothing here.
+OWNED_SQL="$(python3 -c 'import sys, yaml
+for t in yaml.safe_load(open(sys.argv[1])):
+    if t.get("name") == "ory-narrow-repset | nothing in each database is owned by a login":
+        print(t["ansible.builtin.command"]["argv"][-1])' "$(dirname "$0")/../../../../ansible/roles/ory-narrow-repset/tasks/main.yml")"
+check "ory-narrow-repset's ownership check finds nothing in kratos" "$(q "$OWNED_SQL" 2>&1)" ""
 for t in goat_owner_txn goat_owner_reassert_due goat_owner_reassert_tries goat_owner_reship_short; do
   check "another role: no INSERT, UPDATE or DELETE on $t" \
     "$(q "SELECT has_table_privilege('unit_login', 'public.$t', 'INSERT') OR has_table_privilege('unit_login', 'public.$t', 'UPDATE')

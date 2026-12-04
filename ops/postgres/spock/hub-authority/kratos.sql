@@ -651,8 +651,9 @@ END $$;
 -- The owner's re-assert after a partition heals (ADR 1205 D6,
 -- island-mode-write-inventory.md section 11): its local state. These tables
 -- are in no replication set (ory-narrow-repset lists them as excluded) and
--- belong to goat_owner_receiver, a role no one logs in as. Only the functions
--- below, which run as that role, write them. EXECUTE on each is the
+-- belong to postgres, like every other object in the database. Only the
+-- functions below, which run as goat_owner_receiver, a role no one logs in as,
+-- write them; that role holds the table rights they need and nothing more. EXECUTE on each is the
 -- installer's alone, except goat_owner_txn_add_used and goat_owner_txn_used,
 -- which every save calls, Kratos's own included: they note and read the used
 -- lookup codes of the caller's own transaction only, and a note can only mark
@@ -708,12 +709,18 @@ CREATE TABLE IF NOT EXISTS public.goat_owner_reship_short (
 ALTER TABLE public.goat_owner_reship_short DROP CONSTRAINT IF EXISTS goat_owner_reship_short_reason_check;
 ALTER TABLE public.goat_owner_reship_short ADD CONSTRAINT goat_owner_reship_short_reason_check
   CHECK (reason IN ('type_gone', 'identifier_gone', 'address_gone'));
-ALTER TABLE public.goat_owner_txn            OWNER TO goat_owner_receiver;
-ALTER TABLE public.goat_owner_reassert_due   OWNER TO goat_owner_receiver;
-ALTER TABLE public.goat_owner_reassert_tries OWNER TO goat_owner_receiver;
-ALTER TABLE public.goat_owner_reship_short   OWNER TO goat_owner_receiver;
+ALTER TABLE public.goat_owner_txn            OWNER TO CURRENT_USER;
+ALTER TABLE public.goat_owner_reassert_due   OWNER TO CURRENT_USER;
+ALTER TABLE public.goat_owner_reassert_tries OWNER TO CURRENT_USER;
+ALTER TABLE public.goat_owner_reship_short   OWNER TO CURRENT_USER;
 REVOKE ALL ON public.goat_owner_txn, public.goat_owner_reassert_due,
               public.goat_owner_reassert_tries, public.goat_owner_reship_short FROM PUBLIC;
+REVOKE ALL ON public.goat_owner_txn, public.goat_owner_reassert_due,
+              public.goat_owner_reassert_tries, public.goat_owner_reship_short FROM goat_owner_receiver;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.goat_owner_txn          TO goat_owner_receiver;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.goat_owner_reassert_due TO goat_owner_receiver;
+GRANT SELECT, INSERT, DELETE ON public.goat_owner_reassert_tries       TO goat_owner_receiver;
+GRANT SELECT, INSERT, DELETE ON public.goat_owner_reship_short         TO goat_owner_receiver;
 
 -- A row of goat_owner_txn is written by the transaction it names, and no
 -- other.

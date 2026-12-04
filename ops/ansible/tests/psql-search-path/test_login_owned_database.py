@@ -1411,6 +1411,44 @@ def g_owned_objects():
             print(f"  {'ok  ' if ok else 'FAIL'} {Path(path).name}: {name} ({db}): {got}", flush=True)
 
 
+REOWN_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/main.yml",
+              "ory-narrow-repset | the Kratos re-assert tables belong to postgres")
+CHECK_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/main.yml",
+              "ory-narrow-repset | nothing in each database is owned by a login")
+
+
+def g_kratos_reown():
+    """A Kratos database installed when the four re-assert tables belonged to
+    goat_owner_receiver: ory-narrow-repset gives them to postgres before its
+    ownership check, which then passes, and a second run changes nothing."""
+    db = "kratos_reown"
+    psql(PG, f"CREATE DATABASE {db}")
+    psql(PG, "DO $d$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goat_owner_receiver') THEN"
+             " CREATE ROLE goat_owner_receiver NOLOGIN; END IF; END $d$;")
+    psql(PG, "CREATE TABLE public.goat_owner_txn (xact xid8, kind text, ref text, md jsonb, PRIMARY KEY (xact, kind, ref));"
+             " CREATE TABLE public.goat_owner_reassert_due (identity_id uuid PRIMARY KEY, reason text);"
+             " CREATE TABLE public.goat_owner_reassert_tries (identity_id uuid, ok boolean);"
+             " CREATE TABLE public.goat_owner_reship_short (identity_id uuid, reason text, sender text);"
+             + "".join(f" ALTER TABLE public.{t} OWNER TO goat_owner_receiver;" for t in
+                       ("goat_owner_txn", "goat_owner_reassert_due", "goat_owner_reassert_tries", "goat_owner_reship_short")),
+         db=db)
+    ctx = {"ory_spock_postgres_container": PG, "item": db}
+    try:
+        runs = []
+        for _ in range(2):
+            r = sh(argv_of(*REOWN_TASK, ctx, PG))
+            runs.append((r.returncode, task_failed(*REOWN_TASK, ctx, r), r.stdout.strip()))
+        c = sh(argv_of(*CHECK_TASK, ctx, PG))
+        check_failed = task_failed(*CHECK_TASK, ctx, c)
+        ok = [x[1] for x in runs] == [False, False] and runs[0][2].startswith("4") and runs[1][2].startswith("0") \
+            and not check_failed
+        got = f"runs {runs}; check rc {c.returncode} failed {check_failed} {c.stdout.strip()[:120]!r}"
+    except StopIteration:
+        ok, got = False, "no such task"
+    results.append(("ory-narrow-repset: re-assert tables to postgres, then the check", "PASS" if ok else "FAIL", got))
+    print(f"  {'ok  ' if ok else 'FAIL'} ory-narrow-repset re-own then check: {got}", flush=True)
+
+
 CHECKS_LOGIN = "check_login"
 
 
@@ -1804,6 +1842,7 @@ def main():
     g_login_objects()
     g_role_setting()
     g_owned_objects()
+    g_kratos_reown()
     if SPOCK:
         g_login_objects_spock()
     bad = [r for r in results if r[1] in ("FAIL", "SETUP-FAIL")]
