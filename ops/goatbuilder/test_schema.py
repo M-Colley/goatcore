@@ -134,6 +134,46 @@ class MinimalShape(unittest.TestCase):
         c["lite"]["data_disk"] = ""
         self.assertTrue(any("lite/data_disk" in p for p in validate.errors_for(c)))
 
+    def test_goatlite_time_sources_validate(self):
+        # A site with no route out declares a LAN time server and no public NTS servers
+        # (goatlite.md §2); goatbuilder validates the file before the renderer reads it.
+        c = goatlite()
+        c["lite"].update({"time_sources": ["192.0.2.1", "ntp.pasture.lan"], "nts_sources": []})
+        self.assertEqual(validate.errors_for(c), [])
+        c["lite"]["nts_sources"] = ["nts.example.org"]
+        self.assertEqual(validate.errors_for(c), [])
+
+    def test_goatlite_time_sources_malformed_is_refused(self):
+        for key, bad in (("time_sources", "192.0.2.1"), ("time_sources", [""]), ("time_sources", [3]),
+                         ("nts_sources", "nts.example.org"), ("nts_sources", [" "])):
+            c = goatlite(); c["lite"][key] = bad
+            self.assertTrue(any(f"lite/{key}" in p for p in validate.errors_for(c)), (key, bad))
+
+    def test_every_lite_key_the_renderer_accepts_is_in_the_schema(self):
+        # goatbuilder refuses a lite: key its schema does not declare before the renderer
+        # runs, so a key the renderer reads but the schema lacks can never be used.
+        import ast
+        src = open(os.path.join(HERE, "..", "scripts", "goatlite-render.py")).read()
+        accepted = None
+        for node in ast.walk(ast.parse(src)):
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) and isinstance(node.right, ast.Set)
+                    and isinstance(node.left, ast.Call) and getattr(node.left.func, "id", "") == "set"
+                    and [getattr(a, "id", "") for a in node.left.args] == ["lite"]):
+                accepted = {e.value for e in node.right.elts}
+        self.assertTrue(accepted, "goatlite-render.py: set(lite) - {...} not found")
+        schema_keys = set(validate.load_schema()["properties"]["lite"]["properties"])
+        self.assertEqual(accepted - schema_keys, set())
+
+    def test_the_zero_saas_lab_goatlite_yaml_validates(self):
+        # ops/vm-image/zero-saas/lab.sh writes this file on the lab laptop and stands up from it.
+        import re
+        import yaml
+        sh = open(os.path.join(HERE, "..", "vm-image", "zero-saas", "lab.sh")).read()
+        m = re.search(r'cat > ~/goatcore/goatlite.yaml" <<EOF\n(.*?)\nEOF\n', sh, re.S)
+        self.assertIsNotNone(m, "lab.sh: goatlite.yaml heredoc not found")
+        c = yaml.safe_load(m.group(1).replace("$NAME", "zsaas"))
+        self.assertEqual(validate.errors_for(c), [])
+
     def test_founder_and_joiner_sites_validate(self):
         self.assertEqual(validate.errors_for(with_sites()), [])
 

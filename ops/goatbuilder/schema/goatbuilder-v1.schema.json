@@ -71,6 +71,16 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
         },
+        "time_sources": {
+          "description": "Time servers on the box's LAN (addresses or hostnames) that chrony reads as plain NTP. A site with no route out declares one here. Read by the renderer; default none.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.:-]+$"}
+        },
+        "nts_sources": {
+          "description": "NTS servers chrony reads. Absent: three public NTS servers. []: none, which needs a lite.time_sources entry (a site with no route out). Read by the renderer.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.:-]+$"}
+        },
         "internet": {
           "description": "Growing out of lite (goatlite.md §6): the public zone and the cloud accounts an internet-enrollable goatnet needs. ops/scripts/goatlite-render.py renders the internet surface from it; the standup's profile becomes internet.",
           "type": "object",
