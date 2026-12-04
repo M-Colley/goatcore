@@ -58,9 +58,13 @@ class EdgeRouterResult(unittest.TestCase):
         self.listening.write_text(DER)
         self.stand_in("docker", f"[ \"$*\" = 'inspect -f {{{{.State.Running}}}} {STACK}' ] && "
                       f"{{ cat '{self.running}'; exit 0; }}")
-        # s_client prints what the listener presented; x509 -outform DER passes it on.
-        self.stand_in("openssl", f"case \"$1\" in s_client) [ -s '{self.listening}' ] && cat '{self.listening}'; exit 0;; "
-                      "x509) cat; exit 0;; esac")
+        # s_client prints what the listener presented, then exits 1: the partner-facing
+        # listener asks for a client certificate and this handshake offers none, so it
+        # fails after the server's certificate was sent (openssl 3.5 s_client against
+        # s_server -Verify 1). x509 -outform DER passes a certificate on and, as openssl
+        # does, fails on empty input.
+        self.stand_in("openssl", f"case \"$1\" in s_client) [ -s '{self.listening}' ] && cat '{self.listening}'; exit 1;; "
+                      "x509) in=$(cat); [ -n \"$in\" ] || exit 1; printf %s \"$in\"; exit 0;; esac")
         self.edge = self.tmp / "edge-host"
         tls = self.edge / "tls"
         tls.mkdir(parents=True)
@@ -144,6 +148,15 @@ class EdgeRouterResult(unittest.TestCase):
         self.assertNotIn("PRIVATE", text)
         self.assertNotIn("CERTIFICATE", text, "a file's contents left the edge, not only its digest")
         self.assertIn("openssl s_client -connect 127.0.0.1:7448", self.calls.read_text())
+
+    def test_a_listener_that_asks_for_a_client_certificate_still_gives_its_leaf(self):
+        # The handshake fails after the leaf is sent (s_client exits 1): the leaf is what
+        # the listener presents, and it is recorded.
+        result = self.tmp / "driver" / "handoff/12/edge.json"
+        r = self.play(result)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        e = json.loads(result.read_text())["hosts"]["edge-1"]
+        self.assertEqual(e["presented"], hashlib.sha256(DER.encode()).hexdigest())
 
     def test_a_stopped_router_a_missing_file_and_a_silent_listener_are_written_as_they_are(self):
         self.running.write_text("false")
