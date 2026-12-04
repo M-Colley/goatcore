@@ -145,6 +145,7 @@
     nsi_enabled: "{{ mesh_health_registry_enabled | default(false) | bool }}"
 
 - name: mesh-health | install peer-registry token env file (root-only, not committed)
+  diff: false
   ansible.builtin.copy:
     content: "NB_API_TOKEN={{ mesh_health_registry_token }}\n"
     dest: "{{ mesh_health_registry_env_file }}"

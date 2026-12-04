@@ -430,6 +430,7 @@
     #    the token out of ansible-playbook output.
     # =====================================================================
     - name: Inject CLOUDFLARE_DNS_API_TOKEN into /opt/mgmt-host/.env
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^CLOUDFLARE_DNS_API_TOKEN="
@@ -464,6 +465,7 @@
     # exactly as before. What changes is that the BARE command is now safe.
     # =====================================================================
     - name: Pin COMPOSE_FILE so a bare `docker compose` keeps the ACME overlay
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^COMPOSE_FILE="

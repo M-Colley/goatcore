@@ -104,6 +104,7 @@
   become: "{{ postgres_spock_become }}"
   block:
     - name: postgres-spock-image | back up the env file
+      diff: false
       ansible.builtin.copy:
         src: "{{ postgres_spock_env_file }}"
         dest: "{{ postgres_spock_env_file }}.bak-postgres-spock"
@@ -111,6 +112,7 @@
         mode: preserve
 
     - name: postgres-spock-image | set POSTGRES_SPOCK_IMAGE only
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ postgres_spock_env_file }}"
         regexp: '^POSTGRES_SPOCK_IMAGE='
@@ -139,6 +141,7 @@
 
   rescue:
     - name: postgres-spock-image | restore the env file
+      diff: false
       ansible.builtin.copy:
         src: "{{ postgres_spock_env_file }}.bak-postgres-spock"
         dest: "{{ postgres_spock_env_file }}"

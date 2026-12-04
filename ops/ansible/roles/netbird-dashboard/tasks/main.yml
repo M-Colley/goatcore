@@ -146,6 +146,7 @@
 # netbird_dashboard_image MUST append a row to deploy-history.yml (CI
 # checks via deploy-history-check.yml).
 - name: "dashboard | set NETBIRD_DASHBOARD_IMAGE in /opt/mgmt-host/.env (ADR 0859)"
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ ory_compose_dir }}/.env"
     regexp: "^NETBIRD_DASHBOARD_IMAGE="
@@ -222,6 +223,7 @@
   register: netbird_dashboard_admin_overlay
 
 - name: "dashboard-admin | set DASHBOARD_ADMIN_HOST_PORT in /opt/mgmt-host/.env"
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ ory_compose_dir }}/.env"
     regexp: "^DASHBOARD_ADMIN_HOST_PORT="

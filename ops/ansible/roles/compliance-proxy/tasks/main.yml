@@ -106,6 +106,7 @@
   tags: [route]
 
 - name: Set compliance-proxy compose-time env (images + OIDC host entry + Function URL)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ item.k }}="
@@ -125,6 +126,7 @@
   tags: [sidecars]
 
 - name: Set compliance-proxy invoke credential in /opt/mgmt-host/.env (sensitive)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ item.k }}="

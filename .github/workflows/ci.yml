@@ -251,7 +251,7 @@ jobs:
         run: |
           python3 ops/ci/check-ansible-paths-one-argument.py --self-test
           python3 ops/ci/check-ansible-paths-one-argument.py
-      - name: A copy or template task that touches a secret never prints it in diff mode
+      - name: A task that writes or edits a secret never prints it in diff mode
         run: |
           python3 ops/ci/check-secret-tasks-no-diff.py --self-test
           python3 ops/ci/check-secret-tasks-no-diff.py

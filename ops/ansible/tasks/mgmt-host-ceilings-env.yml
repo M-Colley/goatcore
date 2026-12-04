@@ -32,6 +32,7 @@
 #
 # Requires: compose_dir. Include BEFORE the task that recreates the service.
 - name: Write each mgmt-host container ceiling to .env, or remove it when unset
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ compose_dir }}/.env"
     regexp: "^{{ item.key }}="
@@ -80,6 +81,7 @@
 # Postgres memory settings, as arguments on postgres-a's command line. Unset,
 # the image's baked config applies (shared_buffers 768MB, max_connections 300).
 - name: Write postgres-a's memory settings to .env, or remove them when unset
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ compose_dir }}/.env"
     regexp: "^POSTGRES_A_MEMORY_ARGS="

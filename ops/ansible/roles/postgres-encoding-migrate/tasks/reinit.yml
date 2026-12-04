@@ -32,6 +32,7 @@
         quiet: true
 
     - name: "reinit | initdb encoding in {{ _pem_workdir }}/.env"
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ _pem_workdir }}/.env"
         regexp: '^POSTGRES_INITDB_ARGS='

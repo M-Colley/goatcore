@@ -50,6 +50,24 @@ class SecretTasksNoDiff(unittest.TestCase):
         self.assertTrue(chk.findings(tree([{"name": "e", "ansible.builtin.template": {"src": "x.env.j2", "dest": "/opt/x/.env"}}])))
         self.assertTrue(chk.findings(tree([{"name": "i", "copy": {"dest": "/opt/x/y", "content": "{{ lookup('env', 'X_TOKEN') }}"}}])))
 
+    def test_a_line_edit_of_an_env_file_is_held_too(self):
+        # lineinfile, blockinfile and replace print the whole file before and after in diff mode.
+        for mod in ("ansible.builtin.lineinfile", "ansible.builtin.blockinfile", "ansible.builtin.replace"):
+            self.assertTrue(chk.findings(tree([{"name": "l", mod: {"path": "/opt/x/.env", "regexp": "^A="}}])), mod)
+
+    def test_an_env_file_named_by_a_variable_is_held_too(self):
+        self.assertTrue(chk.findings(tree([{"name": "v", "ansible.builtin.copy": {"src": "{{ app_env_file }}", "dest": "{{ app_env_file }}.bak", "remote_src": True}}])))
+        self.assertTrue(chk.findings(tree([{"name": "w", "ansible.builtin.lineinfile": {"path": "{{ app_env_file }}", "line": "A=b"}}])))
+
+    def test_the_postgres_spock_env_file_tasks_do_not_diff(self):
+        tasks = yaml.load((ROOT / "ops/ansible/roles/postgres-spock-image/tasks/main.yml").read_text(), Loader=chk.Loader)
+        move = next(t for t in tasks if isinstance(t, dict) and t.get("name") == "postgres-spock-image | move to the pin")
+        named = {t["name"]: t for t in move["block"] + move["rescue"]}
+        for name in ("postgres-spock-image | back up the env file",
+                     "postgres-spock-image | set POSTGRES_SPOCK_IMAGE only",
+                     "postgres-spock-image | restore the env file"):
+            self.assertIs(named[name].get("diff"), False, name)
+
     def test_a_task_inside_a_block_is_found(self):
         self.assertTrue(chk.findings(tree([{"block": [{"name": "b", "ansible.builtin.copy": {"src": "a", "dest": "/x/svc.key"}}]}])))
 

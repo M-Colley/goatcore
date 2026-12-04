@@ -951,6 +951,7 @@
   notify: reload relay-health compose
 
 - name: relay-health | compose-time .env entries (Thor — oauth2)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ item.k }}="
@@ -967,6 +968,7 @@
   notify: reload relay-health compose
 
 - name: relay-health | compose-time .env entries (standalone)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ relay_health_dir }}/.env"
     regexp: "^{{ item.k }}="
@@ -984,6 +986,7 @@
 # PHASE 2 public compose-time vars (the FQDN + ACME email + the Cloudflare
 # DNS-01 token Traefik needs). no_log: the token is secret.
 - name: relay-health | compose-time .env entries (PUBLIC — Traefik/ACME)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ relay_health_dir }}/.env"
     regexp: "^{{ item.k }}="
@@ -1006,6 +1009,7 @@
 # no_log: the bearer token. Gated; the compose service uses `:?` required vars.
 # Path is mode-aware: Thor base .env vs the standalone project .env.
 - name: relay-health | relay-metrics ingest .env entries (ADR 1058)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ (relay_health_dir ~ '/.env') if (relay_health_standalone | bool) else '/opt/mgmt-host/.env' }}"
     regexp: "^{{ item.k }}="

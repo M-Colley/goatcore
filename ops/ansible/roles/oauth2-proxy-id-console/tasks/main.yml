@@ -50,6 +50,7 @@
   notify: reload oauth2-proxy-id-console compose
 
 - name: Set OAUTH2_PROXY_ID_CONSOLE_OIDC_HOST_ENTRY in /opt/mgmt-host/.env (compose-time substitution)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^OAUTH2_PROXY_ID_CONSOLE_OIDC_HOST_ENTRY="
@@ -61,6 +62,7 @@
   notify: reload oauth2-proxy-id-console compose
 
 - name: Set OAUTH2_PROXY_ID_CONSOLE_IMAGE in /opt/mgmt-host/.env (ADR 0859 — easy rollback)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^OAUTH2_PROXY_ID_CONSOLE_IMAGE="

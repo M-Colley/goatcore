@@ -61,6 +61,7 @@
 # shape as isitup's OAUTH2_PROXY_OIDC_HOST_ENTRY). Closes the gap where the
 # container's embedded resolver can't reach mesh CoreDNS on :5353.
 - name: Set {{ dashboard_oauth2_proxy_env_prefix }}_OIDC_HOST_ENTRY in /opt/mgmt-host/.env (compose-time substitution)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ dashboard_oauth2_proxy_env_prefix }}_OIDC_HOST_ENTRY="
@@ -78,6 +79,7 @@
 # append a row to deploy-history.yml (CI checks via
 # deploy-history-check.yml).
 - name: Set {{ dashboard_oauth2_proxy_env_prefix }}_IMAGE in /opt/mgmt-host/.env (ADR 0859 — easy rollback)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ dashboard_oauth2_proxy_env_prefix }}_IMAGE="

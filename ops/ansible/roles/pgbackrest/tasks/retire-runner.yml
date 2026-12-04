@@ -25,6 +25,7 @@
     - "'No such container' not in _pgbr_runner_rm.stderr"
 
 - name: Remove the retired pgbackrest env block from .env
+  diff: false
   ansible.builtin.blockinfile:
     path: "{{ compose_dir }}/.env"
     marker: "# {mark} ANSIBLE MANAGED: pgbackrest"

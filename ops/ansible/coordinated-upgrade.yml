@@ -108,6 +108,7 @@
         cmd: "docker pull {{ target_image }}"
 
     - name: Set NETBIRD_MGMT_IMAGE in /opt/mgmt-host/.env
+      diff: false
       # docker-compose.yml renders management-a.image as
       # ${NETBIRD_MGMT_IMAGE:-netbirdio/management:0.68.3}, so flipping
       # the image is a one-line .env change that works regardless of

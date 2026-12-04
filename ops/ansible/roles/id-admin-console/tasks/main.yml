@@ -311,6 +311,7 @@
 # Bumps to id_admin_console_image MUST append a row to
 # deploy-history.yml (CI checks via deploy-history-check.yml).
 - name: Set ID_ADMIN_CONSOLE_IMAGE in /opt/mgmt-host/.env (ADR 0859 — easy rollback)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^ID_ADMIN_CONSOLE_IMAGE="
@@ -337,6 +338,7 @@
       aarch64 Jetson the console crash-loops with `exec format error`.
 
 - name: Set ID_ADMIN_CONSOLE_PLATFORM in /opt/mgmt-host/.env
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^ID_ADMIN_CONSOLE_PLATFORM="

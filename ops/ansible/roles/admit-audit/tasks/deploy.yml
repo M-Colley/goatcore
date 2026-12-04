@@ -149,6 +149,7 @@
 # ---------------------------------------------------------------------------
 
 - name: Append admit-audit env vars to /opt/mgmt-host/.env
+  diff: false
   ansible.builtin.blockinfile:
     path: "{{ compose_dir }}/.env"
     marker: "# {mark} ANSIBLE MANAGED: admit-audit"

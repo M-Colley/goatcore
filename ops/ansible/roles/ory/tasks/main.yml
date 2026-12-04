@@ -265,6 +265,7 @@
   when: icam_federation.enabled | default(false) | bool
 
 - name: Point the local card front-end's mesh name at the Docker host gateway for Kratos
+  diff: false
   # Kratos's outgoing-HTTP client refuses the mesh range (100.64.0.0/10) in every mode;
   # via the host gateway (172.17.0.1, allowed) Traefik serves the same name and cert.
   vars:
@@ -284,6 +285,7 @@
     mode: "0600"
 
 - name: Remove provider client secrets from /opt/mgmt-host/.env (they moved to ory/kratos-icam.env)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ ory_compose_dir }}/.env"
     regexp: "^SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_[0-9]+_CLIENT_SECRET="
@@ -291,6 +293,7 @@
   no_log: true
 
 - name: Inject Kratos courier SMTP URI into .env (0600, env-override)
+  diff: false
   vars:
     _courier_user: "{{ ory_courier_smtp_username | urlencode | replace('/', '%2F') }}"
     _courier_pass: "{{ ory_courier_smtp_password | urlencode | replace('/', '%2F') }}"
@@ -312,6 +315,7 @@
 # path, so it has to actually roll back. (lineinfile state=absent exits cleanly
 # when .env does not exist yet, e.g. on a first deploy.)
 - name: Remove Kratos courier SMTP URI from .env when the courier is disabled
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ ory_compose_dir }}/.env"
     regexp: "^KRATOS_COURIER_SMTP_URI="
@@ -320,6 +324,7 @@
   notify: restart kratos
 
 - name: Append Ory secrets + image pins to /opt/mgmt-host/.env (idempotent — replaces existing entries)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ ory_compose_dir }}/.env"
     regexp: "^{{ item.key }}="

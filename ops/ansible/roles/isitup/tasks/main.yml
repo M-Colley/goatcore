@@ -126,6 +126,7 @@
 # issuer URL from inside the container without this static host entry.
 # Closes F-126.
 - name: Set OAUTH2_PROXY_OIDC_HOST_ENTRY in /opt/mgmt-host/.env (compose-time substitution)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^OAUTH2_PROXY_OIDC_HOST_ENTRY="
@@ -141,6 +142,7 @@
 # from /opt/mgmt-host/.env. Bumps to isitup_image MUST append a row to
 # deploy-history.yml (CI checks via deploy-history-check.yml).
 - name: Set ISITUP_IMAGE in /opt/mgmt-host/.env (ADR 0859 — easy rollback)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^ISITUP_IMAGE="
