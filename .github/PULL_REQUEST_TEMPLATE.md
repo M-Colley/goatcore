@@ -100,6 +100,7 @@ See docs/adr/1005-monorepo-separation-map.md and CONTRIBUTING.md
 - [ ] PR title follows Conventional Commits.
 - [ ] Used `git commit <path>` form for staging (not `git add` + `git commit`) — concurrent-staging window bypassed (ADR 1015 §D Row 12).
 - [ ] CI is green (or I have a tracked plan to fix what's red).
+- [ ] Reviewed available CodeQL and Code Quality results for the latest commit and resolved findings covered by active merge rules.
 - [ ] CODEOWNERS auto-requested reviewers — I haven't bypassed.
 
 ## Security-sensitive?
