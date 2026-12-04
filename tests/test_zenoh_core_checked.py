@@ -142,6 +142,32 @@ class CoreChecks(unittest.TestCase):
         self.assertFalse(out.exists())
         self.assertFalse(self.trace.exists())
 
+    def test_the_controllers_play_runs_the_checks_and_nothing_of_the_role(self):
+        # The play the controller runs on <with>_core, as goatbuilder runs it: the edge
+        # group's rendered values from fed_work, the record written, and none of the
+        # role's own dependencies (rollback-ledger writes on the host it runs on).
+        work = self.root / 'work'
+        rendered = work / 'applied/ops/ansible/group_vars/xab_edge'
+        rendered.mkdir(parents=True)
+        (rendered / 'peering.yml').write_text(yaml.safe_dump({'goat_zenoh_edge_ingress_key_exprs': INGRESS}))
+        inventory = self.root / 'inventory.ini'
+        # A value the deployment's inventory sets wins over the role's default, as on the edge.
+        inventory.write_text('[peering_cores]\nlocalhost ansible_connection=local ansible_python_interpreter='
+                             + sys.executable
+                             + ' goat_zenoh_edge_core_config_path=/etc/core-from-inventory.json5\n')
+        out = work / 'handoff/12/core-checks.json'
+        result = subprocess.run(
+            ['ansible-playbook', '-i', str(inventory), 'peering-zenoh-core-checks.yml',
+             '-e', 'ansible_become=false', '-e', 'fed_work=' + str(work), '-e', 'fed_edge_group=xab_edge',
+             '-e', 'goat_zenoh_edge_core_checks_out=' + str(out)],
+            cwd=ROOT / 'ops/ansible', env=self.env, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('rollback-ledger', result.stdout)
+        self.assertIn('PASS: a matching receive store', result.stdout)
+        self.assertEqual(json.loads(out.read_text())['grant'], grant_digest(ingress=INGRESS))
+        self.assertIn('/etc/core-from-inventory.json5', self.trace.read_text(),
+                      "the inventory's goat_zenoh_edge_core_config_path did not reach the check")
+
     def test_the_controllers_play_needs_the_rendered_values_and_one_core(self):
         play = yaml.safe_load((ROOT / 'ops/ansible/peering-zenoh-core-checks.yml').read_text())
         text = json.dumps(play)

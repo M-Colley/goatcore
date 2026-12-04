@@ -3,7 +3,8 @@
 # core router, run from the controller on two drivers.
 #
 #   Design:   docs/design/federation-two-drivers.md ("Phase 12")
-#   Role:     roles/goat-zenoh-edge/ (tasks/core-checks.yml)
+#   Tasks:    roles/goat-zenoh-edge/tasks/core-checks.yml, with the role's defaults; the role
+#             itself is not run, so its dependencies (rollback-ledger) write nothing here
 #
 # On a peering declared `drivers: two` the edge driver has no route to our core, so
 # the controller runs the two checks peering-zenoh-edge.yml makes against it
@@ -25,8 +26,30 @@
   gather_facts: false
   become: true
   pre_tasks:
+    # The role's defaults, held under one name: loaded as variables they would rank above
+    # the inventory, where role defaults rank below it.
+    - name: The edge role's defaults the checks read
+      ansible.builtin.include_vars:
+        file: roles/goat-zenoh-edge/defaults/main.yml
+        name: _ze_role_defaults
     - name: Read what `goat federate apply` rendered for the edge group
       ansible.builtin.include_tasks: tasks/peering-applied-vars.yml
+    # The role's default for each value the checks read, only where the inventory, the
+    # rendered values and the command line leave it unset, as a role default works on
+    # the edge. In this order: core_group's default names partner_id.
+    - name: The role's default for each value the checks read that nothing else sets
+      ansible.builtin.set_fact:
+        "{{ item }}": "{{ _ze_role_defaults[item] }}"
+      loop:
+        - goat_zenoh_edge_partner_id
+        - goat_zenoh_edge_core_group
+        - goat_zenoh_edge_core_container
+        - goat_zenoh_edge_core_config_path
+        - goat_zenoh_edge_ingress_key_exprs
+        - goat_zenoh_edge_ingress_scope_check
+        - goat_zenoh_edge_key_bundle_key_exprs
+        - goat_zenoh_edge_key_scope_check
+      when: hostvars[inventory_hostname][item] is not defined
     - name: The record's path, the rendered values and one core host are named
       ansible.builtin.assert:
         that:
@@ -42,7 +65,7 @@
           Nothing was written.
         quiet: true
   tasks:
+    # The task file, not the role: the role's dependencies (rollback-ledger) would write
+    # on the core, and this play writes nothing there.
     - name: Check our core router against what the edge admits
-      ansible.builtin.include_role:
-        name: goat-zenoh-edge
-        tasks_from: core-checks.yml
+      ansible.builtin.include_tasks: roles/goat-zenoh-edge/tasks/core-checks.yml
