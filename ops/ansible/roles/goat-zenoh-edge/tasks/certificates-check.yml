@@ -118,9 +118,17 @@
     _ze_certs_our_ca_blocks: "{{ _ze_certs_our_ca_text | regex_findall('-----BEGIN ([A-Z0-9 ]+)-----') }}"
   when: _ze_certs_our_ca_installs | bool
 
+# With goat_zenoh_edge_keys_on_edge (a two-driver peering, gate row B10: the edge
+# made its own two keys in phase 2, tasks/edge-keys.yml, and phase 8 signed their
+# requests), the controller holds no key for either leaf: the check reads none,
+# refuses one found beside the certificates, and gives each leaf's public key,
+# which is compared below with the key the edge holds.
 - name: edge certs | check the leaves and the partner CA on the controller
   ansible.builtin.command:
-    argv:
+    argv: "{{ _ze_certs_argv + (['--keys-on-edge'] if goat_zenoh_edge_keys_on_edge | bool else []) }}"
+    stdin: "{{ _ze_certs_our_ca.content | b64decode }}"
+  vars:
+    _ze_certs_argv:
       - "{{ ansible_playbook_python }}"
       - "{{ role_path }}/files/check-peering-certs.py"
       - --src-dir
@@ -137,7 +145,6 @@
       - "{{ goat_zenoh_edge_cert_min_valid_seconds }}"
       - --our-ca
       - "-"
-    stdin: "{{ _ze_certs_our_ca.content | b64decode }}"
   delegate_to: localhost
   become: false
   register: _ze_certs_check
@@ -157,6 +164,13 @@
 - name: edge certs | the checks that passed
   ansible.builtin.debug:
     msg: "{{ _ze_certs_check.stdout_lines | select('match', '^ok: ') | list }}"
+
+- name: edge certs | each leaf's public key, as the check read it from its certificate
+  ansible.builtin.set_fact:
+    _ze_certs_public_keys: >-
+      {{ _ze_certs_check.stdout_lines | select('match', '^public_keys: ') | first
+         | regex_replace('^public_keys: ', '') | from_json }}
+  when: goat_zenoh_edge_keys_on_edge | bool
 
 - name: edge certs | look for another peering's files in the directory
   ansible.builtin.stat:
@@ -180,11 +194,183 @@
       directory: give this one its own goat_zenoh_edge_cert_dir. Nothing was written.
   when: _ze_certs_marker_stat.stat.exists
 
+- name: edge certs | the edge made its keys in this peering's own directory (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - _ze_certs_marker_stat.stat.exists
+    fail_msg: >-
+      {{ goat_zenoh_edge_cert_dir }} has no .peering file, and the edge driver's phase
+      2 writes one beside the keys it makes (tasks/edge-keys.yml). Run the edge
+      driver's phase 2 again. Nothing was written.
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | the edge's own keys (keys on the edge)
+  ansible.builtin.stat:
+    path: "{{ item.key }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop:
+    - { leaf: peering-outward, key: "{{ goat_zenoh_edge_outward_key }}" }
+    - { leaf: peering-inward, key: "{{ goat_zenoh_edge_inward_key }}" }
+  loop_control:
+    label: "{{ item.leaf }}"
+  register: _ze_certs_edge_key_stat
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | refuse a missing key, or one another user could read (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg | default(false)
+      - item.stat.mode | default('') == '0600'
+      - item.stat.nlink | default(0) == 1
+      - item.stat.pw_name | default('') == goat_zenoh_edge_cert_owner
+    fail_msg: >-
+      {{ item.item.key }} ({{ item.item.leaf }})
+      {{ 'is missing' if not item.stat.exists
+         else ('is not a regular file of mode 0600 (mode ' ~ (item.stat.mode | default('?')) ~ ')')
+           if not (item.stat.isreg | default(false) and item.stat.mode | default('') == '0600')
+         else ('has another hard link (' ~ item.stat.nlink ~ ' links)')
+           if item.stat.nlink | default(0) != 1
+         else ('is not owned by ' ~ goat_zenoh_edge_cert_owner ~ ' (owner ' ~ (item.stat.pw_name | default('?')) ~ ')') }}.
+      With goat_zenoh_edge_keys_on_edge the edge holds the key it made in phase 2
+      (the edge driver's phase 2, tasks/edge-keys.yml), and nothing installs one:
+      run the edge driver's phase 2 again, then phase 8 and this phase. Nothing was written.
+    quiet: true
+  loop: "{{ _ze_certs_edge_key_stat.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.leaf }}"
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+# -passin pass: makes an encrypted key a refusal instead of a wait for a passphrase.
+- name: edge certs | read each key's public key on the edge (keys on the edge)
+  ansible.builtin.command:
+    argv: [openssl, pkey, -in, "{{ item.key }}", -passin, "pass:", -pubout]
+  loop:
+    - { leaf: peering-outward, key: "{{ goat_zenoh_edge_outward_key }}" }
+    - { leaf: peering-inward, key: "{{ goat_zenoh_edge_inward_key }}" }
+  loop_control:
+    label: "{{ item.leaf }}"
+  register: _ze_certs_edge_pub
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | refuse a key that cannot be read (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+    fail_msg: >-
+      {{ item.item.key }} ({{ item.item.leaf }}) cannot be read as a key by openssl
+      on the edge: {{ (item.stderr_lines | default([]) | first) | default(item.msg | default('openssl failed'), true) }}.
+      If openssl is missing on the edge, install it and run this phase again. If
+      the key is encrypted or is not a private key (the edge driver's phase 2
+      makes it unencrypted), run the edge driver's phase 2 again with
+      peering_prepare_new_edge_keys: true for that one run, then phase 8 and this
+      phase. Nothing was written.
+    quiet: true
+  loop: "{{ _ze_certs_edge_pub.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.leaf }}"
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+# Phase 2's edge half writes .edge-made-<leaf> beside each key it makes, holding the
+# sha256 of the key's public half (tasks/edge-keys.yml). A key no marker names was
+# put here some other way, and a certificate is never installed beside it.
+- name: edge certs | each key's marker names its public half (keys on the edge)
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: >-
+      set -o pipefail;
+      have=$(openssl pkey -in {{ item.key | quote }} -passin pass: -pubout -outform DER | sha256sum | cut -c1-64) || have=;
+      want=$(cat {{ item.marker | quote }} 2>/dev/null | tr -d '[:space:]');
+      if [ -n "$have" ] && [ -n "$want" ] && [ "$have" = "$want" ]; then echo ours; else echo foreign; fi
+  loop:
+    - { leaf: peering-outward, key: "{{ goat_zenoh_edge_outward_key }}", marker: "{{ goat_zenoh_edge_cert_dir }}/.edge-made-peering-outward" }
+    - { leaf: peering-inward, key: "{{ goat_zenoh_edge_inward_key }}", marker: "{{ goat_zenoh_edge_cert_dir }}/.edge-made-peering-inward" }
+  loop_control:
+    label: "{{ item.leaf }}"
+  register: _ze_certs_edge_made
+  changed_when: false
+  check_mode: false
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | refuse a key the edge did not make here (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - item.stdout == 'ours'
+    fail_msg: >-
+      {{ item.item.key }} ({{ item.item.leaf }}) is not a key the edge driver's phase 2
+      made for this peering: no .edge-made marker names its public half. Run the
+      edge driver's phase 2 again with peering_prepare_new_edge_keys: true for that
+      one run, then phase 8 and this phase. Nothing was written.
+    quiet: true
+  loop: "{{ _ze_certs_edge_made.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.leaf }}"
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | each certificate is for the key the edge holds (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - (item.stdout | trim) == _ze_certs_public_keys[item.item.leaf]
+    fail_msg: >-
+      {{ item.item.key }} does not belong to the certificate phase 8 signed for
+      {{ item.item.leaf }} (their public keys differ): the certificate was signed
+      from another request than the one this edge made. Run the edge driver's phase
+      2 again, import it, run phase 8, then this phase. Nothing was written.
+    quiet: true
+  loop: "{{ _ze_certs_edge_pub.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.leaf }}"
+  when: goat_zenoh_edge_keys_on_edge | bool
+
 - name: edge certs | the checksums of what was checked
   ansible.builtin.set_fact:
     _ze_certs_sums: >-
       {{ _ze_certs_check.stdout_lines | select('match', '^checksums: ') | first
          | regex_replace('^checksums: ', '') | from_json }}
+
+# Keys on the edge, a two-driver peering's phase 12 installs its certificates once.
+# An installed leaf or partner CA whose bytes differ from the one checked is refused,
+# as a rotation of a two-driver peering is: replacing installed certificates on a
+# two-driver edge is not built. The same bytes again change nothing.
+- name: edge certs | what is installed already (keys on the edge)
+  ansible.builtin.stat:
+    path: "{{ item.dest }}"
+    follow: false
+    checksum_algorithm: sha1
+  loop: >-
+    {{ [{'src': goat_zenoh_edge_cert_src_dir ~ '/peering-outward.pem', 'dest': goat_zenoh_edge_outward_cert,
+         'sum': _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-outward.pem']},
+        {'src': goat_zenoh_edge_cert_src_dir ~ '/peering-inward.pem', 'dest': goat_zenoh_edge_inward_cert,
+         'sum': _ze_certs_sums[goat_zenoh_edge_cert_src_dir ~ '/peering-inward.pem']},
+        {'src': goat_zenoh_edge_partner_ca_src, 'dest': goat_zenoh_edge_partner_ca_path,
+         'sum': _ze_certs_sums[goat_zenoh_edge_partner_ca_src]}]
+       + ([{'src': goat_zenoh_edge_our_ca_src, 'dest': goat_zenoh_edge_our_ca_path,
+            'sum': _ze_certs_our_ca.content | b64decode | hash('sha1')}]
+          if _ze_certs_our_ca_installs | bool else []) }}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: _ze_certs_installed
+  when: goat_zenoh_edge_keys_on_edge | bool
+
+- name: edge certs | refuse to replace an installed certificate (keys on the edge)
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.isreg | default(false) and (item.stat.checksum | default('')) == item.item.sum)
+    fail_msg: >-
+      GB-267: {{ item.item.dest }} is already installed and is not the file checked here
+      ({{ item.item.src }}). A two-driver peering's phase 12 installs its
+      certificates once; replacing an installed certificate or CA on a two-driver
+      edge is a rotation, which is not built for two drivers. Nothing was written.
+    quiet: true
+  loop: "{{ _ze_certs_installed.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.dest }}"
+  when: goat_zenoh_edge_keys_on_edge | bool
 
 - name: edge certs | list what an unmarked directory already holds
   ansible.builtin.find:

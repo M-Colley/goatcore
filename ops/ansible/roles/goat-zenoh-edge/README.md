@@ -30,6 +30,7 @@ the files on the edge and sets the five path variables to them.
 | Variable | Default | What |
 |---|---|---|
 | `goat_zenoh_edge_install_certs` | `false` | install the five files from the run's working directory |
+| `goat_zenoh_edge_keys_on_edge` | `false` | a two-driver peering (`drivers: two`): install the certificates beside the two keys the edge made in phase 2, and copy no key (below) |
 | `goat_zenoh_edge_cert_dir` | `/etc/goat-zenoh-edge-<partner>/tls` | the per-peering directory on the edge. `goatbuilder federate allocate` renders this same value for a group with the switch on; it is never the allocated `cert_dir`, which is `<work>/pki`, the source on the controller (`goat_zenoh_edge_cert_src_dir`) |
 | `goat_zenoh_edge_cert_src_dir` | `<fed_work>/pki` | the leaves, on the controller |
 | `goat_zenoh_edge_partner_ca_src` | `<fed_work>/theirs-ca.pem` | the partner's CA, on the controller |
@@ -43,6 +44,19 @@ installing, the five path variables (`goat_zenoh_edge_outward_cert`, `_key`,
 `goat_zenoh_edge_inward_cert`, `_key`, `goat_zenoh_edge_partner_ca_path`) are
 derived from `goat_zenoh_edge_cert_dir`; a deployment that still sets one of them
 to another path is refused with the name of the setting to remove.
+
+With `goat_zenoh_edge_keys_on_edge: true` as well (a peering declared
+`drivers: two`), the edge made its own two keys in phase 2 (`tasks/edge-keys.yml`)
+and phase 8 signed their requests, so the driver's `<fed_work>/pki/` holds the two
+certificates and no key. The role reads no key on the driver and copies none. A
+key file beside the certificates there is refused. The directory must carry this
+peering's `.peering` marker, checked before any key. On the edge, each key must be
+a regular file of mode 0600 owned by `goat_zenoh_edge_cert_owner`, with no second
+hard link, readable by openssl without a passphrase, the key of the certificate
+phase 8 signed, and named by its `.edge-made-<leaf>` marker. Each certificate is
+installed once: an installed leaf, partner CA or our CA (when the role installs
+it) whose bytes differ from the one checked is refused (GB-267), and the same
+files again change nothing. Every refusal comes before the first write.
 
 Before the role writes anything on the edge, `tasks/certificates-check.yml`
 runs `files/check-peering-certs.py` on the controller, and the role stops on any

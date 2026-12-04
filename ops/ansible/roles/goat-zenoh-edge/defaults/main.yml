@@ -64,6 +64,12 @@ goat_zenoh_edge_install_certs: false
 # (tasks/edge-keys.yml, with goat_zenoh_edge_key_cns naming each leaf's common name),
 # and only their requests leave it.
 goat_zenoh_edge_key_cns: {}
+# Phase 12 of a two-driver peering (the edge driver's run passes it): the leaves are
+# installed beside the keys the edge made in phase 2. No key is read on the driver or
+# copied; each key is checked on the edge (a regular file of mode 0600, and the key of
+# the certificate phase 8 signed from its request). Off, the role installs both keys
+# from goat_zenoh_edge_cert_src_dir, as for one driver.
+goat_zenoh_edge_keys_on_edge: false
 # The per-peering directory on the edge. Each peering has its own: several
 # peerings on one edge never share or overwrite files. goatbuilder federate
 # allocate renders this same value for an edge group with the switch on. It is

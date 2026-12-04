@@ -841,12 +841,14 @@ entries:
       - "a two-driver phase 11 whose agreement selects a transport with no play"
       - "goatbuilder federate rotate <partner> <key> on a two-driver peering"
       - "a two-driver run from phase 3 with FED_MEASURE=here"
+      - "goat-zenoh-edge with goat_zenoh_edge_keys_on_edge (a two-driver peering's phase 12) found a certificate or CA already installed on the edge whose bytes differ from the one it checked: each is installed once, and replacing one is a rotation"
     fixes:
       - "run the peering with one driver for now: remove drivers: two from its peerings: entry, from a machine that reaches both the edge host and the core host"
       - "for phase 3: unset FED_MEASURE (or set it to ssh), so phase 3 measures in halves over SSH"
     read: docs/design/federation-two-drivers.md
     matches:
       - "^GB-267: "
+      - "\"msg\": \"GB-267: "
     exit: 1
 
   # Printed by roles/goat-peering-wg (tasks/main.yml), phase 11's read-back of

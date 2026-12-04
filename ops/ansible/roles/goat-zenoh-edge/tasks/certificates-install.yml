@@ -79,7 +79,10 @@
       loop: "{{ [goat_zenoh_edge_our_ca_path] if _ze_certs_our_ca_installs | bool else [] }}"
       register: _ze_certs_copied_ca
 
+    # With goat_zenoh_edge_keys_on_edge the edge made its own keys (phase 2) and
+    # holds them where these would go: no key is copied, and none is on the driver.
     - name: edge certs | the private keys, readable by their owner alone
+      when: not (goat_zenoh_edge_keys_on_edge | bool)
       ansible.builtin.copy:
         src: "{{ item.src }}"
         dest: "{{ item.dest }}"

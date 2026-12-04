@@ -13,6 +13,14 @@
 #     peering holds each fail with their own message and write nothing, also
 #     against a directory an earlier install populated;
 #   - two peerings each get their own directory and marker;
+#   - keys on the edge (goat_zenoh_edge_keys_on_edge, a two-driver peering): the
+#     certificates install beside the edge's own keys and no key is copied, and a
+#     re-run with the same files changes nothing; a key on the driver, a
+#     certificate for another key, a missing, symlinked, hard-linked, encrypted
+#     or readable key, a key another user owns, a key no .edge-made marker names,
+#     an unmarked directory or another peering's (named before any key check),
+#     and an installed leaf, partner CA or our CA that differs from the one
+#     checked are each refused, writing nothing;
 #   - a failed restart or a half-done install leaves .restart-pending, and the
 #     next run restarts the edge once;
 # then tests/main.yml (the whole role) for where the check and the install sit in
@@ -93,7 +101,7 @@ expect_refusal() { # $1 label, $2 work, $3 cert dir, $4 message fragment, rest: 
     fail "$label: the play passed"; return
   fi
   if ! grep -qF -- "$want" "$LOG"; then
-    fail "$label: no message containing '$want'"; grep -E -A3 'FAILED|fatal' "$LOG" | head -8; return
+    fail "$label: no message containing '$want'"; { grep -E -A3 'FAILED|fatal' "$LOG" | head -8 || true; }; return
   fi
   if [ -e "$dir/peering-outward.pem" ] || [ -e "$dir/partner-ca.pem" ] || [ -e "$dir/peering-outward-key.pem" ]; then
     fail "$label: certificate files were written before the refusal"; return
@@ -548,6 +556,159 @@ else
   fail "whole role, host with core_cn: refused, or the binding is missing"; grep -E 'fatal|FAILED' -A2 "$LOG" | head -6
 fi
 rm -rf "$T/stack"
+
+# --- keys on the edge (a two-driver peering, gate row B10) -------------------------
+# The edge made its own two keys in phase 2 (tasks/edge-keys.yml) and phase 8 signed
+# their requests: the driver's <work>/pki holds the two certificates and no key. With
+# goat_zenoh_edge_keys_on_edge the certificates are installed beside the edge's keys,
+# no key is copied, and each key is checked on the edge before anything is written.
+edge_keys_dir() { # $1 dir: the edge's own keys and marker, as edge-keys.yml leaves them
+  mkdir -p "$1"; chmod 0700 "$1"; echo xab > "$1/.peering"
+  for n in peering-outward peering-inward; do
+    (umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "$1/$n-key.pem")
+    openssl pkey -in "$1/$n-key.pem" -pubout -outform DER | sha256sum | cut -c1-64 > "$1/.edge-made-$n"
+  done
+}
+signed_for() { # $1 work dir, $2 edge dir: certificates signed from the edge keys' requests
+  mkdir -p "$1/pki"
+  for spec in peering-outward:fed.xaa.xab.01 peering-inward:fed.xab.xaa.01; do
+    n="${spec%%:*}"; cn="${spec#*:}"
+    openssl req -new -key "$2/$n-key.pem" -subj "/CN=$cn" -out "$T/$n-edge.csr"
+    printf 'subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n' \
+      "$cn" > "$T/$n-edge.ext"
+    openssl x509 -req -in "$T/$n-edge.csr" -CA "$T/ours-ca.pem" -CAkey "$T/ours-ca-key.pem" \
+      -set_serial "0x$(openssl rand -hex 8)" -days 10 -sha256 -extfile "$T/$n-edge.ext" -out "$1/pki/$n.pem" 2>/dev/null
+  done
+  cp "$T/theirs-ca.pem" "$1/theirs-ca.pem"; cp "$GOOD/agreement.json" "$1/agreement.json"
+  cp "$T/ours-ca.pem" "$1/pki/our-ca.pem"
+}
+keys_kept() { # $1 edge dir, $2 saved copies: the keys are the edge's own, unchanged, 0600
+  for n in peering-outward peering-inward; do
+    cmp -s "$1/$n-key.pem" "$2/$n-key.pem" || return 1
+    [ "$(mode_of "$1/$n-key.pem")" = 600 ] || return 1
+  done
+}
+keys_refusal() { # $1 label, $2 work, $3 edge dir, $4 message fragment, rest: extra play arguments
+  local saved="$T/saved-$$-$RANDOM"
+  mkdir -p "$saved"; cp -p "$3"/*-key.pem "$saved/" 2>/dev/null || true
+  if play "$2" "$3" -e goat_zenoh_edge_keys_on_edge=true "${@:5}"; then
+    fail "$1: the play passed"; return
+  fi
+  if ! grep -qF -- "$4" "$LOG"; then
+    fail "$1: no message containing '$4'"; { grep -E -A3 'FAILED|fatal' "$LOG" | head -8 || true; }; return
+  fi
+  if [ -e "$3/peering-outward.pem" ] || [ -e "$3/partner-ca.pem" ]; then
+    fail "$1: certificate files were written before the refusal"; return
+  fi
+  for k in "$saved"/*-key.pem; do
+    [ -e "$k" ] || continue
+    cmp -s "$k" "$3/$(basename "$k")" || { fail "$1: an edge key changed"; return; }
+  done
+  pass "$1"
+}
+
+KD="$T/edge/keys-edge/tls"; KW="$T/keys-work"
+edge_keys_dir "$KD"; signed_for "$KW" "$KD"
+mkdir -p "$T/keys-saved"; cp -p "$KD"/*-key.pem "$T/keys-saved/"
+before="$(restarts)"
+if play "$KW" "$KD" -e goat_zenoh_edge_keys_on_edge=true \
+   && keys_kept "$KD" "$T/keys-saved" \
+   && cmp -s "$KD/peering-outward.pem" "$KW/pki/peering-outward.pem" \
+   && cmp -s "$KD/peering-inward.pem" "$KW/pki/peering-inward.pem" \
+   && cmp -s "$KD/partner-ca.pem" "$T/theirs-ca.pem" \
+   && [ "$(mode_of "$KD/peering-outward.pem")" = 644 ] \
+   && [ "$(restarts)" = $((before + 1)) ]; then
+  pass "keys on the edge: the certificates installed beside the edge's own keys, no key copied, one restart"
+else
+  fail "keys on the edge: wrong files, a key changed, or restarts=$(restarts) (before $before)"; tail -20 "$LOG"
+fi
+
+W="$T/keys-work-key"; cp -Rp "$KW" "$W"; cp -p "$GOOD/pki/peering-outward-key.pem" "$W/pki/"
+D="$T/edge/keys-key/tls"; edge_keys_dir "$D"
+keys_refusal "keys on the edge: a key beside the certificates on the driver is refused" "$W" "$D" "a key is never installed from here"
+
+D="$T/edge/keys-other/tls"; edge_keys_dir "$D"
+keys_refusal "keys on the edge: a certificate signed for another key is refused" "$KW" "$D" "does not belong to the certificate phase 8 signed"
+
+D="$T/edge/keys-missing/tls"; edge_keys_dir "$D"; rm -f "$D/peering-inward-key.pem"
+keys_refusal "keys on the edge: a missing edge key is refused" "$KW" "$D" "is missing"
+
+D="$T/edge/keys-open/tls"; edge_keys_dir "$D"; W="$T/keys-work-open"; signed_for "$W" "$D"; chmod 0644 "$D/peering-outward-key.pem"
+keys_refusal "keys on the edge: a key another user could read is refused" "$W" "$D" "not a regular file of mode 0600"
+
+D="$T/edge/keys-unmarked/tls"; edge_keys_dir "$D"; W="$T/keys-work-unmarked"; signed_for "$W" "$D"; rm -f "$D/.peering"
+keys_refusal "keys on the edge: a directory with no .peering marker is refused" "$W" "$D" "has no .peering file"
+
+D="$T/edge/keys-nomark/tls"; edge_keys_dir "$D"; W="$T/keys-work-nomark"; signed_for "$W" "$D"; rm -f "$D/.edge-made-peering-inward"
+keys_refusal "keys on the edge: a key with no .edge-made marker is refused" "$W" "$D" "no .edge-made marker names its public half"
+
+D="$T/edge/keys-othermark/tls"; edge_keys_dir "$D"; W="$T/keys-work-othermark"; signed_for "$W" "$D"
+cp "$D/.edge-made-peering-inward" "$D/.edge-made-peering-outward"
+keys_refusal "keys on the edge: a marker naming another key is refused" "$W" "$D" "no .edge-made marker names its public half"
+
+D="$T/edge/keys-link/tls"; edge_keys_dir "$D"; W="$T/keys-work-link"; signed_for "$W" "$D"
+mv "$D/peering-outward-key.pem" "$T/keys-link-target.pem"; ln -s "$T/keys-link-target.pem" "$D/peering-outward-key.pem"
+keys_refusal "keys on the edge: a key that is a symbolic link is refused" "$W" "$D" "not a regular file of mode 0600"
+
+# The same files again: nothing changes and nothing restarts.
+before="$(restarts)"
+if play "$KW" "$KD" -e goat_zenoh_edge_keys_on_edge=true && [ "$(changed)" = 0 ] && [ "$(restarts)" = "$before" ] \
+   && keys_kept "$KD" "$T/keys-saved"; then
+  pass "keys on the edge: a re-run with the same files changes nothing and restarts nothing"
+else
+  fail "keys on the edge: a re-run changed something (changed=$(changed), restarts=$(restarts), before $before)"; tail -20 "$LOG"
+fi
+
+# First install only: an installed leaf or partner CA that differs from the one
+# checked is refused, and the installed files stay as they are.
+first_install_refusal() { # $1 label, $2 installed file to make differ
+  local d="$T/edge/keys-first-$RANDOM/tls" w="$T/keys-work-first-$RANDOM" s="$T/keys-first-saved-$RANDOM"
+  edge_keys_dir "$d"; signed_for "$w" "$d"
+  if ! play "$w" "$d" -e goat_zenoh_edge_keys_on_edge=true -e "goat_zenoh_edge_our_ca_path=$d/our-ca.pem"; then
+    fail "$1: the first install failed"; tail -20 "$LOG"; return
+  fi
+  case "$2" in
+    leaf) printf '\n' >> "$d/peering-outward.pem" ;;
+    ca)   printf '\n' >> "$d/partner-ca.pem" ;;
+    ours) printf '\n' >> "$d/our-ca.pem" ;;
+  esac
+  mkdir -p "$s"; cp -p "$d"/*.pem "$s/"
+  if play "$w" "$d" -e goat_zenoh_edge_keys_on_edge=true -e "goat_zenoh_edge_our_ca_path=$d/our-ca.pem"; then
+    fail "$1: the play passed"; return
+  fi
+  if ! grep -qF "GB-267: " "$LOG" || ! grep -qF "is already installed" "$LOG"; then
+    fail "$1: no message 'GB-267: ... is already installed'"; { grep -E -A3 'FAILED|fatal' "$LOG" | head -8 || true; }; return
+  fi
+  for f in "$s"/*.pem; do
+    cmp -s "$f" "$d/$(basename "$f")" || { fail "$1: $(basename "$f") changed"; return; }
+  done
+  pass "$1"
+}
+first_install_refusal "keys on the edge: an installed leaf that differs is refused, first install only" leaf
+first_install_refusal "keys on the edge: an installed partner CA that differs is refused, first install only" ca
+first_install_refusal "keys on the edge: an installed our CA that differs is refused, first install only" ours
+
+# The key's owner is the certificates' owner, as the one-driver install sets it.
+D="$T/edge/keys-owner/tls"; edge_keys_dir "$D"; W="$T/keys-work-owner"; signed_for "$W" "$D"
+keys_refusal "keys on the edge: a key owned by another user is refused" "$W" "$D" "is not owned by" \
+  -e goat_zenoh_edge_cert_owner=goat-zenoh-edge-not-the-owner
+
+# A key with a second hard link is refused.
+D="$T/edge/keys-hardlink/tls"; edge_keys_dir "$D"; W="$T/keys-work-hardlink"; signed_for "$W" "$D"
+ln "$D/peering-inward-key.pem" "$T/keys-hardlink-second.pem"
+keys_refusal "keys on the edge: a key with a second hard link is refused" "$W" "$D" "has another hard link"
+
+# An encrypted key is refused, not waited on.
+D="$T/edge/keys-enc/tls"; edge_keys_dir "$D"; W="$T/keys-work-enc"; signed_for "$W" "$D"
+(umask 077; openssl pkey -in "$D/peering-outward-key.pem" -aes256 -passout pass:not-given -out "$D/enc.pem") \
+  && mv "$D/enc.pem" "$D/peering-outward-key.pem"
+keys_refusal "keys on the edge: an encrypted key is refused, not waited on" "$W" "$D" "cannot be read as a key"
+
+# Another peering's directory is named as such before any key is read: its key also
+# has no marker, and the directory's refusal still comes first.
+D="$T/edge/keys-otherpeer/tls"; edge_keys_dir "$D"; W="$T/keys-work-otherpeer"; signed_for "$W" "$D"; echo xac > "$D/.peering"
+rm -f "$D/.edge-made-peering-outward"
+keys_refusal "keys on the edge: another peering's directory is refused as such, before the key checks" "$W" "$D" "holds the certificates of the peering with 'xac'"
 
 if [ "$FAILS" -eq 0 ]; then
   echo "goat-zenoh-edge test-certificates: PASS"

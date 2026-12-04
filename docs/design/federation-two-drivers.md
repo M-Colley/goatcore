@@ -755,9 +755,14 @@ one is not designed.
   `a_key_record_moved_without_its_file_is_refused`
   in `crates/goatbuilder/tests/federate_two_drivers.rs`, `tests/test_zenoh_edge_keys.py`,
   `tests/test_peering_prepare_halves.py`). The edge driver's phase 2 needs our sovereign id to
-  name the requests: the controller's phase 2 object carries `--as <us>`. Not built: phase 12
-  installing the certificates beside keys made on the edge (it comes with phase 12's hand-off),
-  and rotating an edge-made leaf (`rotate <partner> leaves` on a two-driver peering is refused,
+  name the requests: the controller's phase 2 object carries `--as <us>`. The role's install
+  beside keys made on the edge is built (`goat_zenoh_edge_keys_on_edge`, goat-zenoh-edge's
+  `tasks/certificates-check.yml`: no key read on the driver or copied; each edge key a regular
+  0600 file owned by `goat_zenoh_edge_cert_owner`, with one link, readable without a
+  passphrase, the key of its certificate and named by its `.edge-made-<leaf>` marker; an
+  installed leaf, partner CA or our CA that differs from the one checked refused (GB-267), so
+  each is installed once; `roles/goat-zenoh-edge/tests/test-certificates.sh`). Not built: phase 12's hand-off,
+  which turns it on, and rotating an edge-made leaf (`rotate <partner> leaves` on a two-driver peering is refused,
   GB-267).
 - The carrier for an edge result: a file the edge driver writes and the controller imports,
   with its digest, and the journal entry recording it.

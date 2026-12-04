@@ -17,7 +17,11 @@ those same bytes, so the role installs exactly what was checked.
 Checks, all of them, reporting every failure rather than the first:
   - the agreement names exactly two distinct parties, one of them the partner;
   - each leaf file holds exactly one certificate; each key has mode 0600 and
-    belongs to its certificate (public keys compared as DER);
+    belongs to its certificate (public keys compared as DER). With --keys-on-edge
+    (a two-driver peering: the edge made its own two keys in phase 2, and phase 8
+    signed their requests), no key is read here: a key file in --src-dir is
+    refused, never installed, and the `public_keys:` line gives each leaf's public
+    key (PEM), which the role compares on the edge with the key the edge holds;
   - each leaf carries the identity the agreement derives, as mint-peering-leaves.sh
     does: outward CN fed.<us>.<them>.01, inward CN fed.<them>.<us>.01, an exact
     subject, a DNS SAN equal to that CN, and basicConstraints CA:FALSE; neither
@@ -35,10 +39,11 @@ Checks, all of them, reporting every failure rather than the first:
 Usage:
   check-peering-certs.py --src-dir <pki> --partner-ca <pem> --agreement <json>
                          --partner-id <id> --our-ca <pem|-> [--partner-fingerprint sha256:<hex>]
-                         [--min-valid-seconds N]
+                         [--min-valid-seconds N] [--keys-on-edge]
 
 Exit 0, one `ok:` line per check and a `checksums:` line (JSON, SHA-1 of each
-source file as checked), or exit 1 and one `refused:` line per failure.
+source file as checked), and with --keys-on-edge a `public_keys:` line (JSON,
+each leaf's public key as PEM), or exit 1 and one `refused:` line per failure.
 """
 import argparse
 import hashlib
@@ -159,10 +164,13 @@ def main():
     ap.add_argument("--our-ca", required=True, help="our CA as PEM, '-' for stdin")
     ap.add_argument("--partner-fingerprint", default="")
     ap.add_argument("--min-valid-seconds", type=int, default=0)
+    ap.add_argument("--keys-on-edge", action="store_true",
+                    help="the edge holds its own keys: read none here, and print each leaf's public key")
     a = ap.parse_args()
 
     ok, refused = [], []
     sums = {}
+    public_keys = {}
 
     def emit():
         for line in ok:
@@ -171,6 +179,8 @@ def main():
             print("refused: " + line)
         if not refused:
             print("checksums: " + json.dumps(sums, sort_keys=True))
+            if a.keys_on_edge:
+                print("public_keys: " + json.dumps(public_keys, sort_keys=True))
         return 1 if refused else 0
 
     # Read our CA from stdin before anything can return early: a writer whose
@@ -269,9 +279,15 @@ def main():
         for name in LEAVES:
             src_cert = os.path.join(a.src_dir, name + ".pem")
             src_key = os.path.join(a.src_dir, name + "-key.pem")
+            if a.keys_on_edge and os.path.lexists(src_key):
+                refused.append(f"{name}: {src_key} is a key beside the certificate, and the edge made its own "
+                               "key for this leaf (phase 2): a key is never installed from here. Remove it; "
+                               "the edge driver's <work> holds only what the hand-off carries.")
+                continue
             try:
                 cert, cert_pem, _ = stage(src_cert, name + ".pem")
-                key, _, key_mode = stage(src_key, name + "-key.pem")
+                if not a.keys_on_edge:
+                    key, _, key_mode = stage(src_key, name + "-key.pem")
             except Refused as e:
                 refused.append(f"{name}: {e}. Run phase 8 (mint-peering-leaves.sh).")
                 continue
@@ -281,7 +297,7 @@ def main():
                 refused.append(f"{name}: {src_cert} holds {len(blocks)} certificates; it must hold exactly the one "
                                "leaf phase 8 minted, because every certificate in it is presented to the peer.")
                 continue
-            if key_mode != 0o600:
+            if not a.keys_on_edge and key_mode != 0o600:
                 refused.append(f"{name}: {src_key} has mode {key_mode:04o}; a private key must be 0600.")
             try:
                 leaf_der = der_of(blocks[0])
@@ -293,11 +309,17 @@ def main():
                 refused.append(f"{name}: {src_cert} is a CA certificate itself, not a leaf minted under it.")
                 continue
             cpub, cerr = public_key_der(cert, True)
-            kpub, kerr = public_key_der(key, False)
+            kpub, kerr = (cpub, b"") if a.keys_on_edge else public_key_der(key, False)
             if cpub is None or kpub is None:
                 refused.append(f"{name}: unreadable {'certificate ' + src_cert if cpub is None else 'key ' + src_key}: "
                                f"{last_line(cerr or kerr)}")
                 continue
+            if a.keys_on_edge:
+                rc, pem, err = openssl("pkey", "-pubin", "-inform", "DER", "-pubout", data=cpub)
+                if rc:
+                    refused.append(f"{name}: {src_cert}'s public key cannot be written as PEM: {last_line(err)}")
+                    continue
+                public_keys[name] = pem.decode().strip()
             if cpub != kpub:
                 refused.append(f"{name}: {src_key} does not belong to {src_cert} (their public keys differ). "
                                "Re-run phase 8 for this leaf; do not pair files by hand.")
@@ -332,7 +354,8 @@ def main():
                     refused.append(f"{name}: {src_cert} expires within {a.min_valid_seconds} seconds (or has "
                                    "expired). Re-run phase 8 with --rotate.")
             if len(refused) == failed:
-                ok.append(f"{name}: CN={want}, key matches, chains to our CA {ours_fp}")
+                held = "its key is the edge's own, compared on the edge" if a.keys_on_edge else "key matches"
+                ok.append(f"{name}: CN={want}, {held}, chains to our CA {ours_fp}")
 
     return emit()
 
