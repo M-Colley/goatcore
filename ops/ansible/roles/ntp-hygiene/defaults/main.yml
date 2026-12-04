@@ -75,6 +75,10 @@ chrony_exporter_collectors:
   - sourcestats
   - serverstats
 chrony_exporter_install_dir: "/usr/local/bin"
+# Where the release tarball is downloaded. Outside /tmp: a site bundle places it
+# here before the role runs, and a reboot or a tmpfs /tmp would empty it first
+# (docs/design/site-bundle.md).
+chrony_exporter_download_dir: "/var/cache/ntp-hygiene"
 # Run the exporter AS the chrony daemon's own user so chronyd's RPC
 # authorization (which checks effective UID, not just group
 # membership) accepts it unconditionally. Ubuntu/Debian chrony

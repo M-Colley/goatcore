@@ -140,10 +140,18 @@
             update_cache: true
             cache_valid_time: 3600
 
+        # Outside /tmp: a site bundle places this file before the play runs, and
+        # a reboot or a tmpfs /tmp would empty it first (docs/design/site-bundle.md).
+        - name: Create the rathole download directory
+          ansible.builtin.file:
+            path: /var/cache/site-rathole-client
+            state: directory
+            mode: "0755"
+
         - name: Download rathole
           ansible.builtin.get_url:
             url: "{{ rathole_url }}"
-            dest: /tmp/rathole.zip
+            dest: /var/cache/site-rathole-client/rathole.zip
             checksum: "sha256:{{ rathole_sha256_by_arch[ansible_architecture] }}"
             mode: "0644"
 
@@ -155,7 +163,7 @@
 
         - name: Extract rathole
           ansible.builtin.unarchive:
-            src: /tmp/rathole.zip
+            src: /var/cache/site-rathole-client/rathole.zip
             dest: /tmp/rathole-extract
             remote_src: true
 
@@ -171,7 +179,7 @@
             path: "{{ item }}"
             state: absent
           loop:
-            - /tmp/rathole.zip
+            - /var/cache/site-rathole-client/rathole.zip
             - /tmp/rathole-extract
 
     # ==================================================================

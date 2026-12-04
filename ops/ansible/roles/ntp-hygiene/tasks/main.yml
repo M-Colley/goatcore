@@ -312,7 +312,7 @@
   ansible.builtin.set_fact:
     chrony_exporter_url: >-
       https://github.com/SuperQ/chrony_exporter/releases/download/v{{ chrony_exporter_version }}/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz
-    chrony_exporter_tar: "/tmp/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz"
+    chrony_exporter_tar: "{{ chrony_exporter_download_dir }}/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz"
 
 - name: Check whether chrony_exporter binary already present at pinned version
   ansible.builtin.command:
@@ -320,6 +320,14 @@
   register: chrony_exporter_installed
   failed_when: false
   changed_when: false
+
+- name: Create the chrony_exporter download directory
+  ansible.builtin.file:
+    path: "{{ chrony_exporter_download_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Download chrony_exporter tarball
   ansible.builtin.get_url:

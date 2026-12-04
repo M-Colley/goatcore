@@ -134,6 +134,9 @@ stand-up or a join runs:
   afterwards.
 - **Binaries** are copied from `bin/` to the path the role expects. The role
   checks the checksum as it does after a download.
+  That path is never under `/tmp` (built: `tests/test_declared_downloads_outside_tmp.py`
+  checks every declared download), because the baseline reboot or a tmpfs `/tmp`
+  would empty it before the role runs.
 - Anything the bundle lacks is fetched as today. The run's result lists each
   such item, by kind and name, so the next bundle can include it.
 
