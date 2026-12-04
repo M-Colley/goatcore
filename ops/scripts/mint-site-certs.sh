@@ -153,6 +153,20 @@ resolve_san() {
   printf '%s' "$v"
 }
 
+# build_enrollment_tool <name>: build ops/enrollment/cmd/<name> into ops/enrollment/bin and
+# print its path. A missing go, or a build that fails, stops with GB-551, which names
+# the Go version ops/enrollment/go.mod asks for.
+build_enrollment_tool() {
+  local name="$1" want rc=0
+  want="$(sed -n 's/^go \([0-9.]*\)$/\1/p' "$REPO_ROOT/ops/enrollment/go.mod" 2>/dev/null | head -1)"
+  [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ] || die "GB-551 $name is not on PATH and ops/enrollment/cmd/$name is not in this checkout to build it from"
+  command -v go >/dev/null || die "GB-551 $name is not on PATH, and go is not installed to build it from ops/enrollment/cmd/$name (needs go ${want:-as ops/enrollment/go.mod names} or newer)"
+  echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
+  ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2 || rc=$?
+  [ "$rc" = 0 ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name with $(go version 2>/dev/null || echo go) failed (exit $rc; needs go ${want:-as ops/enrollment/go.mod names} or newer)"
+  printf '%s' "$REPO_ROOT/ops/enrollment/bin/$name"
+}
+
 CERT_SIGN="${CERT_SIGN:-cert-sign}"
 # A binary controller-builds.sh already built (standup phase 1) is used as it is.
 if ! command -v "$CERT_SIGN" >/dev/null && [ -x "$REPO_ROOT/ops/enrollment/bin/cert-sign" ]; then
@@ -160,13 +174,7 @@ if ! command -v "$CERT_SIGN" >/dev/null && [ -x "$REPO_ROOT/ops/enrollment/bin/c
 fi
 if ! command -v "$CERT_SIGN" >/dev/null; then
   # Build-if-missing, like the site-bootstrap NTP pre-task.
-  if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/cert-sign" ]; then
-    echo "cert-sign not on PATH — building from ops/enrollment/cmd/cert-sign"
-    ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/cert-sign" ./cmd/cert-sign )
-    CERT_SIGN="$REPO_ROOT/ops/enrollment/bin/cert-sign"
-  else
-    die "cert-sign not found and cannot build (need go + ops/enrollment/cmd/cert-sign)"
-  fi
+  CERT_SIGN="$(build_enrollment_tool cert-sign)"
 fi
 
 # --mint-ca-if-missing: the goatnet's own CA, minted here when neither half exists.
@@ -177,15 +185,7 @@ build_tool() {  # build_tool <name> -> prints the binary path, builds from ops/e
   local name="$1" bin
   bin="$(command -v "$name" 2>/dev/null || true)"
   [ -n "$bin" ] || { [ -x "$REPO_ROOT/ops/enrollment/bin/$name" ] && bin="$REPO_ROOT/ops/enrollment/bin/$name"; }
-  if [ -z "$bin" ]; then
-    if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ]; then
-      echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
-      ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2
-      bin="$REPO_ROOT/ops/enrollment/bin/$name"
-    else
-      die "$name not found and cannot build (need go + ops/enrollment/cmd/$name)"
-    fi
-  fi
+  [ -n "$bin" ] || bin="$(build_enrollment_tool "$name")"
   printf '%s' "$bin"
 }
 

@@ -75,3 +75,24 @@ EOF
   [ ! -e "$FAKE/ops/enrollment/testsite" ]
   [ ! -e "$OUT/router-key.pem" ]
 }
+
+@test "mint-site-certs: cert-sign missing and no source to build it stops with GB-551" {
+  manifest router
+  export CERT_SIGN=no-such-cert-sign
+  run "$FAKE/ops/scripts/mint-site-certs.sh" testsite
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GB-551 cert-sign is not on PATH"* ]]
+}
+
+@test "mint-site-certs: cert-sign missing and its go build fails stops with GB-551" {
+  manifest router
+  export CERT_SIGN=no-such-cert-sign
+  mkdir -p "$FAKE/ops/enrollment/cmd/cert-sign" "$BATS_TEST_TMPDIR/gobin"
+  printf 'module example.org/enrollment\n\ngo 1.26.11\n' > "$FAKE/ops/enrollment/go.mod"
+  printf '#!/bin/sh\necho "go: build failed" >&2\nexit 2\n' > "$BATS_TEST_TMPDIR/gobin/go"
+  chmod +x "$BATS_TEST_TMPDIR/gobin/go"
+  PATH="$BATS_TEST_TMPDIR/gobin:$PATH" run "$FAKE/ops/scripts/mint-site-certs.sh" testsite
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GB-551 cert-sign is not on PATH, and building it"* ]]
+  [[ "$output" == *"needs go 1.26.11 or newer"* ]]
+}
