@@ -74,14 +74,36 @@ two goatlites has not yet run to the end: treat it as a first run.
    checkout is newer than the release. The measurement then needs a release at least as new as
    the checkout; a build from the checkout runs the peering but is not this row's measurement.
 
+   The machine that runs `goatbuilder` needs, besides the binary:
+   - **A docker client.** Phases 1 and 3 read the core router with `docker` over SSH
+     (`DOCKER_HOST=ssh://<user>@<core>`); without the `docker` command, `plan` refuses
+     (GB-138). The SSH user must also be in the core host's `docker` group.
+   - **The docker compose plugin**, for phase 12; without it, `plan` refuses (GB-146).
+     `goatbuilder doctor --env <env>` does not check for it.
+   - **The goat context that holds your profile.** `federate` reads the context named by
+     `GOAT_CONTEXT`, else `current_context` in the profile's `config.toml`, else `default`.
+     On a goatlite the founder's context is named after the goatnet
+     (`ops/scripts/create-founder-identity.sh <goatnet>` installs it), so set
+     `GOAT_CONTEXT=<goatnet>` in the shell that runs `goatbuilder`. Without the profile
+     certificate and CA bundle in the context it reads, `plan` refuses (GB-144).
+
+   The `federation.toml` that `plan` checks is the one `allocate` generates for the peering,
+   `ops/federation/<env>/peerings/<peering>/federation.toml`, from the environment's own file
+   (step 2). A peering run from hand-written files reads `federation.toml` in the goat context
+   instead, and `FED_DECLARATION=<path>` names another file.
+
 2. **The declarations**, in your goatnet's own repository, reviewed and merged like any other
    change:
    - the peering in `goatbuilder.yaml` `peerings:` (`with: <partner>`, `environment`, `site`,
      `edge_class`), with `offer:` only if this partner receives fewer release sets than
      `federation.toml` offers;
-   - `secrets.federation` (the paths of your signing key, CA certificate and CA key) and
-     `environments[].peering_directory` (the directory's `url`, and `ca_cert` if its certificate
-     is not a public one);
+   - `secrets.federation` (the paths of your signing key, CA certificate and CA key). A CA key
+     encrypted with age (on a goatnet that began as a goatlite,
+     `<state_dir>/<goatnet>-ca/ca.key.age`) is opened in phase 8 only with
+     `goat_federation_ca_key_from_age: true` in the edge group's group_vars (or
+     `FED_CA_KEY_FROM_AGE=1`); without it the run stops at phase 8, after phases 1 to 7;
+   - `environments[].peering_directory` (the directory's `url`, and `ca_cert` if its
+     certificate is not a public one);
    - the edge and core in your site inventory, if the peering does not name `hosts:`;
    - if your core is deployed by the goat-zenoh role and already admits other partners, each
      `zenoh_sovereign_peerings` entry's `sovereign` written as a literal id, not a template.

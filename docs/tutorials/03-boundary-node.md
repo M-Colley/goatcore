@@ -174,13 +174,19 @@ is the sovereign-federation runbook
    a laptop.
 2. **An edge host**, a peer of your own goatnet's mesh in node class `PEERING-EDGE` (it reaches
    only your core router's fabric port and mesh DNS; ADR 1219). The boundary
-   router runs here, not on a core host. Your site inventory already names it
-   with the core, and `goatbuilder federate allocate` takes both from there when
-   the peering declares no `hosts:`. It then renders the peering's own inventory,
-   `ops/ansible/inventory/peering-<peering>_edge.ini`, with one group per
-   peering (`--edge-group`, default `<peering>_edge`). A peering may instead name
-   its machines with `hosts: {edge: <address>, core: <address>, user: <user>}`,
-   or keep a hand-written `ops/ansible/inventory/peering-edges.ini`.
+   router runs here, not on a core host. Each peering has its own edge group
+   (`--edge-group`, default `<peering>_edge`). A peering names its machines with
+   `hosts: {edge: <address>, core: <address>, user: <user>}`; without `hosts:`,
+   `goatbuilder federate allocate` takes them from your site inventory, which
+   already names the edge with the core. `allocate` then writes the inventory
+   that `plan` reads:
+   - when every peering declares `hosts:`, one file for all of them,
+     `ops/ansible/inventory/peering-edges.ini`;
+   - otherwise one file for each peering with machines, from `hosts:` or the
+     site inventory, `ops/ansible/inventory/peering-<edge group>.ini` (for
+     example `peering-<peering>_edge.ini`), beside a hand-written
+     `peering-edges.ini` if you keep one.
+
    goatcore ships none of these files, because the hosts are yours.
 3. **The peering declared**: a row under `peerings:` in `goatbuilder.yaml` for
    this counterparty on this environment. The one you name must be declared, so
