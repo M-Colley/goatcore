@@ -10,13 +10,15 @@ crates/goatbuilder/src, ops/scripts/goat-standup.sh or ops/goatbuilder), either
 
 - declares its checksum: `checksum: sha256:<64 hex>`, or `sha256:{{ <var> }}` or
   `sha256:{{ <var>[<key>] }}` where <var> is declared in the role's defaults or the
-  play's vars as a digest, or a mapping whose every value is one (directly, or
-  through one `set_fact` or vars entry that picks from such a variable); or
+  play's vars as a digest, or a mapping whose every value is one, or a mapping
+  of release tags to such mappings (directly, or through one `set_fact` or vars
+  entry that picks from such a variable). A mapping keyed by tag is named by an
+  assert in the same file, which refuses a tag it declares no digest for; or
 - is listed in VERIFIED_AFTER with the task in the same file that verifies what it
   downloaded, and that task exists.
 
 A download whose checksum comes from a file fetched from the same place is not
-declared, and is listed in SERVED_UNVERIFIED with its reason until it is."""
+declared."""
 import glob
 import re
 import unittest
@@ -29,7 +31,7 @@ ANSIBLE = ROOT / "ops/ansible"
 MODULES = ("get_url", "ansible.builtin.get_url")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 LITERAL = re.compile(r"sha256:([0-9a-f]{64})")
-TEMPLATED = re.compile(r"sha256:\{\{\s*(\w+)(?:\[[^\]]+\])?\s*\}\}")
+TEMPLATED = re.compile(r"sha256:\{\{\s*(\w+)((?:\[[^\]]+\])*)\s*\}\}")
 
 # (file under ops/ansible, task name): the task in the same file that verifies the download.
 VERIFIED_AFTER = {
@@ -38,28 +40,6 @@ VERIFIED_AFTER = {
     ("roles/goat-get/tasks/goatbuilder.yml", "goat-get | goatbuilder | fetch SHA256SUMS and its bundle to the controller"):
         "goat-get | goatbuilder | verify the signature over SHA256SUMS with goatbuilder's own verifier",
 }
-
-# (file under ops/ansible, task name): why it is not checked yet. Each is a release
-# asset goat-get or goat-docs serves to clients, not a file run on the host.
-SERVED_UNVERIFIED = {
-    ("roles/goat-get/tasks/deploy.yml", "goat-get | download each release asset to the www dir"):
-        "served as downloaded; the goat CLI's install checks its own signature, the server does not yet",
-    ("roles/goat-get/tasks/deploy.yml", "goat-get | sdk | download each SDK asset to the www/sdk dir"):
-        "served as downloaded, with no check on the server yet",
-    ("roles/goat-get/tasks/deploy.yml", "goat-get | kmod | download each kmod asset to the www/kmod dir"):
-        "served as downloaded, with no check on the server yet",
-    ("roles/goat-get/tasks/deploy.yml", "goat-get | octo-pod | download each octo-pod asset to the www/octo-pod dir"):
-        "served as downloaded, with no check on the server yet",
-    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | download the sha256 sidecar"):
-        "the docs tarball's digest, fetched from the same release as the tarball",
-    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | download + verify the docs tarball"):
-        "checked against the sidecar fetched from the same release, not a declared digest",
-    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | goatbuilder | download the sha256 sidecar"):
-        "the goatbuilder docs tarball's digest, fetched from the same release as the tarball",
-    ("roles/goat-docs/tasks/deploy.yml", "goat-docs | goatbuilder | download + verify the tarball"):
-        "checked against the sidecar fetched from the same release, not a declared digest",
-}
-
 
 class Loader(yaml.SafeLoader):
     pass
@@ -145,12 +125,34 @@ def role_defaults(path):
     return (load(p) or {}) if p.exists() else {}
 
 
-def declared(value):
+def declared(value, depth=1):
+    """A digest; a non-empty mapping of digests; or, at depth 2, a mapping of
+    release tags to such mappings (empty when no tag's digests are declared: then
+    every download of that kind is refused)."""
     if isinstance(value, str):
-        return bool(DIGEST.fullmatch(value))
+        return depth == 1 and bool(DIGEST.fullmatch(value))
     if isinstance(value, dict):
-        return bool(value) and all(isinstance(v, str) and DIGEST.fullmatch(v) for v in value.values())
-    return False
+        if all(isinstance(v, str) for v in value.values()):
+            return bool(value) and all(DIGEST.fullmatch(v) for v in value.values())
+        return depth == 1 and all(isinstance(v, dict) and declared(v, 2) for v in value.values())
+    return depth == 1 and False
+
+
+def by_tag(value):
+    return isinstance(value, dict) and (not value or all(isinstance(v, dict) for v in value.values()))
+
+
+def asserts_naming(node, var, out):
+    if isinstance(node, list):
+        for x in node:
+            asserts_naming(x, var, out)
+    elif isinstance(node, dict):
+        for m in ("assert", "ansible.builtin.assert"):
+            if isinstance(node.get(m), dict) and re.search(r"\b" + var + r"\b", str(node[m].get("that"))):
+                out.append(node.get("name"))
+        for k in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            asserts_naming(node.get(k), var, out)
+    return out
 
 
 def downloads():
@@ -169,8 +171,6 @@ class DownloadsDeclareChecksum(unittest.TestCase):
             names = task_names(doc, set())
             for name, spec, scope in found:
                 key = (rel, name)
-                if key in SERVED_UNVERIFIED:
-                    continue
                 if key in VERIFIED_AFTER:
                     if VERIFIED_AFTER[key] not in names:
                         problems.append(f"{rel}: {name!r}: its verify task {VERIFIED_AFTER[key]!r} is not in the file")
@@ -191,13 +191,15 @@ class DownloadsDeclareChecksum(unittest.TestCase):
                 hop = PICK.fullmatch(value.strip()) if isinstance(value, str) else None
                 if hop:
                     value = scope.get(hop.group(1), defaults.get(hop.group(1)))
-                if not declared(value):
+                if by_tag(value) and not asserts_naming(doc, hop.group(1) if hop else var, []):
+                    problems.append(f"{rel}: {name!r}: {hop.group(1) if hop else var} is keyed by release tag, and no assert in the file names it")
+                if not (declared(value) or by_tag(value) and value == {}):
                     problems.append(f"{rel}: {name!r}: {var} is not declared as a digest, or a mapping of digests, in the play's vars or the role's defaults")
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_each_listed_download_still_exists(self):
         seen = {(str(f.relative_to(ANSIBLE)), name) for f, _doc, found in downloads() for name, _s, _v in found}
-        for key in list(VERIFIED_AFTER) + list(SERVED_UNVERIFIED):
+        for key in VERIFIED_AFTER:
             self.assertIn(key, seen, f"{key} is no longer a download here; remove it from its list")
 
     def test_the_playbooks_goatbuilder_runs_are_found(self):

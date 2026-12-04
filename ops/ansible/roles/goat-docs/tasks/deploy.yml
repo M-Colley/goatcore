@@ -22,7 +22,8 @@
 # download mirror (bucket `goat-downloads`, fronted by `goat_release_mirror_base`)
 # under `cli/<tag>/<asset>`. We probe the mirror first and only fall back to the
 # GitHub release API when the mirror does not carry this tag. Integrity is
-# unchanged either way: the .sha256 sidecar is fetched and enforced below, so
+# unchanged either way: the tarball is checked against the digest the role
+# declares for its tag (goat_docs_release_sha256), so
 # the mirror is a transport, not a trust anchor.
 # Probe the tarball AND its .sha256 sidecar: the role needs both, so a mirror
 # carrying only one of them must not win the leg. Checking a single object
@@ -123,32 +124,24 @@
       this tag so the `docs` job attaches them
       (.github/workflows/goat-cli-release.yml).
 
-- name: goat-docs | download the sha256 sidecar
-  ansible.builtin.get_url:
-    url: "{{ goat_docs_asset_urls[goat_docs_asset ~ '.sha256'] }}"
-    headers: "{{ goat_docs_dl_headers }}"
-    dest: "{{ goat_docs_stage_dir }}/{{ goat_docs_asset }}.sha256"
-    mode: "0644"
-    force: true
-  become: true
-  no_log: true
-
-- name: goat-docs | read the expected sha256
-  ansible.builtin.slurp:
-    src: "{{ goat_docs_stage_dir }}/{{ goat_docs_asset }}.sha256"
-  register: goat_docs_sha_file
-  become: true
-
-- name: goat-docs | extract the expected hash
-  ansible.builtin.set_fact:
-    goat_docs_expected_sha: "{{ (goat_docs_sha_file.content | b64decode).split()[0] }}"
+# The digest is the one the role declares for the tag, not the release's own
+# sidecar: a sidecar fetched beside the tarball vouches for nothing (ADR 1279).
+- name: goat-docs | the docs tarball has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - goat_docs_asset in (goat_docs_release_sha256[goat_docs_release_tag] | default({}))
+    fail_msg: >-
+      goat_docs_release_sha256 declares no sha256 for {{ goat_docs_asset }} at
+      {{ goat_docs_release_tag }}. Add it under "{{ goat_docs_release_tag }}", from
+      that release's .sha256 or SHA256SUMS, in the goatnet's group_vars: nothing
+      is downloaded unchecked.
 
 - name: goat-docs | download + verify the docs tarball
   ansible.builtin.get_url:
     url: "{{ goat_docs_asset_urls[goat_docs_asset] }}"
     headers: "{{ goat_docs_dl_headers }}"
     dest: "{{ goat_docs_stage_dir }}/{{ goat_docs_asset }}"
-    checksum: "sha256:{{ goat_docs_expected_sha }}"
+    checksum: "sha256:{{ goat_docs_release_sha256[goat_docs_release_tag][goat_docs_asset] }}"
     mode: "0644"
     force: true
   become: true
@@ -269,22 +262,16 @@
       `docs` job attaches them.
   when: goat_docs_goatbuilder_enabled | bool
 
-- name: goat-docs | goatbuilder | download the sha256 sidecar
-  ansible.builtin.get_url:
-    url: "{{ goat_docs_goatbuilder_asset_urls[goat_docs_goatbuilder_asset ~ '.sha256'] }}"
-    headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_docs_goatbuilder_gh_auth) }}"
-    dest: "{{ goat_docs_stage_dir }}/{{ goat_docs_goatbuilder_asset }}.sha256"
-    mode: "0644"
-    force: true
-  become: true
-  no_log: true
-  when: goat_docs_goatbuilder_enabled | bool
-
-- name: goat-docs | goatbuilder | read the expected sha256
-  ansible.builtin.slurp:
-    src: "{{ goat_docs_stage_dir }}/{{ goat_docs_goatbuilder_asset }}.sha256"
-  register: goat_docs_goatbuilder_sha_file
-  become: true
+- name: goat-docs | goatbuilder | the tarball has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - goat_docs_goatbuilder_asset in (goat_docs_goatbuilder_release_sha256[goat_docs_goatbuilder_release_tag] | default({}))
+    fail_msg: >-
+      goat_docs_goatbuilder_release_sha256 declares no sha256 for
+      {{ goat_docs_goatbuilder_asset }} at {{ goat_docs_goatbuilder_release_tag }}.
+      Add it under "{{ goat_docs_goatbuilder_release_tag }}", from that release's
+      .sha256 or SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked.
   when: goat_docs_goatbuilder_enabled | bool
 
 - name: goat-docs | goatbuilder | download + verify the tarball
@@ -292,7 +279,7 @@
     url: "{{ goat_docs_goatbuilder_asset_urls[goat_docs_goatbuilder_asset] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_docs_goatbuilder_gh_auth) }}"
     dest: "{{ goat_docs_stage_dir }}/{{ goat_docs_goatbuilder_asset }}"
-    checksum: "sha256:{{ (goat_docs_goatbuilder_sha_file.content | b64decode).split()[0] }}"
+    checksum: "sha256:{{ goat_docs_goatbuilder_release_sha256[goat_docs_goatbuilder_release_tag][goat_docs_goatbuilder_asset] }}"
     mode: "0644"
     force: true
   become: true

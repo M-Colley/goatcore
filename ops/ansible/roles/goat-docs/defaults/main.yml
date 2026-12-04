@@ -33,6 +33,12 @@ goat_docs_release_repo: "{{ source_repo }}"
 # an anonymous read with a warning. true: the token is required.
 goat_docs_release_private: false
 goat_docs_asset: "goat-docs.tar.gz"
+# The digest of each tag's docs tarball (ADR 1279 decision 5): the download is
+# checked against it, and a tag with none here is refused. A goatnet that sets its
+# own goat_docs_release_tag adds that tag's digest in its overlay.
+goat_docs_release_sha256:
+  "goat-cli-v0.5.16":
+    goat-docs.tar.gz: "e93edec3f18d147e2ef9268d4389e6cf779e4ae1ac23b062ee676782af921e3e"
 
 # GitHub token for reading release assets at download time. Optional for a
 # public release repository (empty = no Authorization header); needed, with
@@ -103,4 +109,8 @@ goat_docs_goatbuilder_release_repo: "{{ source_repo }}"
 goat_docs_goatbuilder_release_private: "{{ goat_docs_release_private }}"
 goat_docs_goatbuilder_release_tag: "goatbuilder/v0.4.2"
 goat_docs_goatbuilder_asset: "goatbuilder-docs.tar.gz"
+# As goat_docs_release_sha256, for the goatbuilder docs tarball.
+goat_docs_goatbuilder_release_sha256:
+  "goatbuilder/v0.4.2":
+    goatbuilder-docs.tar.gz: "fdb7a39be46ab11729e3d285b85ea52bccfe4f21d60c4d1b909751b2bdcc9851"
 goat_docs_goatbuilder_www_subdir: "goatbuilder"

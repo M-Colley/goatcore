@@ -322,6 +322,47 @@ goat_get_mirror_prefix: "cli/{{ goat_get_release_tag }}"
 # host would pick up by auto-sync. Removing an entry is a deliberate act: the
 # reason has to stop being true first.
 #
+# -- Declared digests (ADR 1279 decision 5; tests/test_downloads_declare_checksum.py)
+# Each family's assets, by release tag, then asset name: the sha256 of the bytes
+# its release published. Every download is checked against them, and a tag with no
+# digest here for an asset it serves is refused before anything is downloaded. A
+# goatnet that sets its own *_release_tag adds that tag's digests here (from the
+# release's SHA256SUMS) in its overlay. kmod and octo-pod declare none: their
+# default releases are not published where this role reads them, so enabling
+# either is refused until a goatnet declares its tag's digests.
+goat_get_release_sha256:
+  "goat-cli-v0.5.15":
+    SHA256SUMS: "5f21ef182510afe54917988e9d9cf2e7b2e86607e694ac618a39e9383e546b3e"
+    SHA256SUMS.cosign-bundle: "b888f71bade3dee70b22717cacbc3042d5ee87615f571a01355ec7ed540c4d02"
+    goat-darwin-amd64: "2e27d57fc841e577baeb546c0746f18e07ca3497452f1914332b3e873ea7d73c"
+    goat-darwin-amd64.sha256: "9127884d8b62e82cbb288ec2d128fef165170299adffa0bc9e8c28e298098b70"
+    goat-darwin-arm64: "0124e75b17c55e116822699617077d37308308419a4fbded0c18ef1f7ab60759"
+    goat-darwin-arm64.sha256: "70a41ef1ee8c7f35683b48a05184ab55d9edbd0973445a4715fd7a70751fb328"
+    goat-linux-amd64: "307427a092c2b8065f615daa785ad765cf128dd42050c5900a47cd58c3642969"
+    goat-linux-amd64.sha256: "34052d56d3792572d80e132699bad9a03b998e003ed66ca078829ffd8b9d3012"
+    goat-linux-arm64: "e3088e78837a2c3c0e90e9f6874ff1bf7742b7671e98a016aa476e0ca9f5b9bb"
+    goat-linux-arm64.sha256: "6ff0fb5d96c0d29b5d05238e218b377ecf600c34b8ffe0cfc5a3903e299d0d07"
+    goat-windows-amd64.exe: "4b488da1774b21c3d9e4b0032f80f52555a95d4703741ae29631691a816de741"
+    goat-windows-amd64.exe.sha256: "c6cd1a26342e3a5d1b98e7cbca90a870d87733e163971057da7ff5e8764116d6"
+goat_get_sdk_release_sha256:
+  "grant-crypto-sdk-v0.1.0":
+    SHA256SUMS: "b8ea550a4d651f4bbdb9f2349b40e6488d9de4ab9e42a1c8e77812c8b77322db"
+    SHA256SUMS.cosign-bundle: "021e12334a7a6c97bb41ec923d08f5031d950246f54614cc67e06ee42fedefbb"
+    grant-crypto-capi-darwin-amd64.tar.gz: "ceb40250c53dcc45ddedcb4608b4d33afee0c3251c1b1de498e68e0b7fadfc94"
+    grant-crypto-capi-darwin-amd64.tar.gz.sha256: "38e48651841ef95138fff784506a1a35468a322c63b59c2af4b3ebbc7a186947"
+    grant-crypto-capi-darwin-arm64.tar.gz: "ea25641136dc9bacfbfc203d9e0f4af2bb683c1d031d2b71e237ca34af7e35d6"
+    grant-crypto-capi-darwin-arm64.tar.gz.sha256: "458f922f0979b0451aef4d596f923971543171d7cb56e3a3676155c9ff0972c3"
+    grant-crypto-capi-linux-amd64.tar.gz: "f3bca6e16d3e0f5947a29a35e7370b89703663fa9035059b62b15af170cab716"
+    grant-crypto-capi-linux-amd64.tar.gz.sha256: "c416b40e8d24f66d6f7c1c2838ed6e9e4540059d73372cb3269f5102ceabdbea"
+    grant-crypto-capi-linux-arm64.tar.gz: "c1e023607909e694ec2c15d93d9555e9eb143a03dfc2f1f032a20c37d90cb70f"
+    grant-crypto-capi-linux-arm64.tar.gz.sha256: "4f00c33e50bfd5d57aaba7248fc1aeff65b265e5ef5a04a5b64407fe8e974e0f"
+    grant-crypto-sdk-0.1.0-src.tar.gz: "2e8bdd75c669be8fc68f27e6bfdcbe16ac4d87a8a9cb267d56a6efa78961cfb8"
+    grant-crypto-sdk-0.1.0-src.tar.gz.sha256: "5541d6274f912e749d84988659deaa9232ab24c6e773541b1a7d4f10803ed740"
+    grant-crypto-sdk-docs-0.1.0.tar.gz: "b06624cbd83368afe0217739cd95eca7f345fded2f33fe59b82bd4341a2d24c0"
+    grant-crypto-sdk-docs-0.1.0.tar.gz.sha256: "64d4c13bf176d191976ef215d5d895166aa02be622ca9cc8b89005ad94662679"
+goat_get_kmod_release_sha256: {}
+goat_get_octopod_release_sha256: {}
+
 # goat-cli-v0.5.0 (published 2026-09-07T10:54:31Z): carries the ENROLL fence
 # without the fix that teaches it to recognise the onboard-runner, so `goat
 # admin onboard --native` refuses the runner and onboarding stops on any goatnet

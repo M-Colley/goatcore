@@ -235,11 +235,23 @@
       (every one in goat_get_assets is required; goat_get_optional_assets are not).
       Wanted {{ goat_get_assets }}, found {{ goat_get_asset_urls.keys() | list }}.
 
+- name: goat-get | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_asset_urls.keys() | list) | reject('in', (goat_get_release_sha256[goat_get_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_release_sha256 declares no sha256 for
+      {{ (goat_get_asset_urls.keys() | list) | reject('in', (goat_get_release_sha256[goat_get_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_release_tag }}. Add each one under "{{ goat_get_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+
 - name: goat-get | download each release asset to the www dir
   ansible.builtin.get_url:
     url: "{{ goat_get_asset_urls[item] }}"
     headers: "{{ goat_get_dl_headers }}"
     dest: "{{ goat_get_www_dir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_release_sha256[goat_get_release_tag][item] }}"
     # binaries get +x; checksum files (per-asset *.sha256 + SHA256SUMS) are plain text
     mode: "{{ '0755' if (item.startswith('goat-') and not item.endswith('.sha256')) else '0644' }}"
     force: true
@@ -471,11 +483,24 @@
       a src-tarball name mismatch means the tag and the built artifact disagree.)
   when: goat_get_sdk_enabled | bool
 
+- name: goat-get | sdk | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_sdk_assets) | reject('in', (goat_get_sdk_release_sha256[goat_get_sdk_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_sdk_release_sha256 declares no sha256 for
+      {{ (goat_get_sdk_assets) | reject('in', (goat_get_sdk_release_sha256[goat_get_sdk_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_sdk_release_tag }}. Add each one under "{{ goat_get_sdk_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_sdk_enabled | bool
+
 - name: goat-get | sdk | download each SDK asset to the www/sdk dir
   ansible.builtin.get_url:
     url: "{{ goat_get_sdk_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_sdk_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_sdk_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_sdk_release_sha256[goat_get_sdk_release_tag][item] }}"
     # All SDK assets are tarballs / checksum text — plain files, no +x.
     mode: "0644"
     force: true
@@ -657,11 +682,24 @@
       {{ goat_get_kmod_asset_urls.keys() | list }}.
   when: goat_get_kmod_enabled | bool
 
+- name: goat-get | kmod | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_kmod_assets) | reject('in', (goat_get_kmod_release_sha256[goat_get_kmod_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_kmod_release_sha256 declares no sha256 for
+      {{ (goat_get_kmod_assets) | reject('in', (goat_get_kmod_release_sha256[goat_get_kmod_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_kmod_release_tag }}. Add each one under "{{ goat_get_kmod_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_kmod_enabled | bool
+
 - name: goat-get | kmod | download each kmod asset to the www/kmod dir
   ansible.builtin.get_url:
     url: "{{ goat_get_kmod_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_kmod_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_kmod_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_kmod_release_sha256[goat_get_kmod_release_tag][item] }}"
     mode: "0644"
     force: true
     timeout: 300
@@ -764,11 +802,24 @@
       artifact names comes from the tag — a tag/VERSION mismatch shows up here.
   when: goat_get_octopod_enabled | bool
 
+- name: goat-get | octo-pod | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_octopod_assets) | reject('in', (goat_get_octopod_release_sha256[goat_get_octopod_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_octopod_release_sha256 declares no sha256 for
+      {{ (goat_get_octopod_assets) | reject('in', (goat_get_octopod_release_sha256[goat_get_octopod_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_octopod_release_tag }}. Add each one under "{{ goat_get_octopod_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_octopod_enabled | bool
+
 - name: goat-get | octo-pod | download each octo-pod asset to the www/octo-pod dir
   ansible.builtin.get_url:
     url: "{{ goat_get_octopod_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_octopod_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_octopod_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_octopod_release_sha256[goat_get_octopod_release_tag][item] }}"
     mode: "0644"
     force: true
     timeout: 300
