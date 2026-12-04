@@ -177,8 +177,9 @@ pub struct PhaseRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Confirmation {
     /// `operator-step` (a by-hand phase declared done with `--from`),
-    /// `plan`, `keys`, `agreement`, `admission`, `partner-package`, or
-    /// `partner-package-recorded` (written by the build, `how: migration`).
+    /// `plan`, `keys`, `agreement`, `admission`, `partner-package`,
+    /// `partner-key-rebound` (ADR 1289), or `partner-package-recorded`
+    /// (written by the build, `how: migration`).
     pub kind: String,
     pub phase: u32,
     /// `terminal` (typed by a person), `flag` (given on the command line), or

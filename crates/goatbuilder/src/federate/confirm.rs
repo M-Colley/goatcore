@@ -916,6 +916,18 @@ pub const INCOMING: &str = "theirs.incoming.json";
 /// package of another of their peerings.
 pub const INCOMING_POINTER: &str = "theirs.incoming.json.pointer";
 
+/// Where the directory step, or a person on the hand path, leaves a package
+/// from the partner signed by a new signing key, not the one the keyring binds
+/// for them (ADR 1289). Phase 5 places it only as a re-binding of their key.
+pub const REKEY: &str = "theirs.rekey.json";
+
+/// Beside `REKEY` when the directory step saved it: the key the directory now
+/// binds for the partner, the one the package is signed by.
+pub const REKEY_KEY: &str = "theirs.rekey.json.key";
+
+/// The journal kind of a re-binding of the partner's signing key (ADR 1289).
+pub const REBOUND: &str = "partner-key-rebound";
+
 /// How many days past our UTC date an offered package's `issued` may be. One
 /// further ahead would make every honest later package read as older (GB-308).
 pub const ISSUED_AHEAD_DAYS: i64 = 7;
@@ -1155,8 +1167,9 @@ pub(crate) enum ReplaceError {
 
 /// The package digest the last confirmation of this peering names, and its
 /// `issued` date when it was readable: the keys confirmation of phase 5, a
-/// partner-package confirmation (ADR 1229), or the migration record a build
-/// writes for a peering confirmed before it recorded the package. The most
+/// partner-package confirmation (ADR 1229), a re-binding of their signing key
+/// (ADR 1289), or the migration record a build writes for a peering confirmed
+/// before it recorded the package. The most
 /// recent of them, in journal order. `None` before their key is bound.
 pub fn confirmed_package(st: &State) -> Option<(String, Option<String>)> {
     let nonempty = |v: Option<&String>| v.filter(|d| !d.is_empty()).cloned();
@@ -1167,7 +1180,7 @@ pub fn confirmed_package(st: &State) -> Option<(String, Option<String>)> {
         .find_map(|c| match c.kind.as_str() {
             "keys" => nonempty(c.values.get("partner_package"))
                 .map(|d| (d, nonempty(c.values.get("partner_package_issued")))),
-            "partner-package" | MIGRATED => Some((c.bound_to.clone(), nonempty(c.values.get("issued"))))
+            "partner-package" | MIGRATED | REBOUND => Some((c.bound_to.clone(), nonempty(c.values.get("issued"))))
                 .filter(|(d, _)| !d.is_empty()),
             _ => None,
         })
@@ -1277,6 +1290,21 @@ fn same_next(recorded: Option<&String>, package: Option<&String>) -> bool {
     }
 }
 
+/// The partner's verifying key as last confirmed: by the keys confirmation,
+/// or by a re-binding journaled after it (ADR 1289). `None` before either.
+fn confirmed_partner_key(st: &State) -> Option<String> {
+    st.confirmations
+        .iter()
+        .rev()
+        .filter(|c| c.phase == 5)
+        .find_map(|c| match c.kind.as_str() {
+            "keys" => Some(c.values.get("partner_key").cloned().unwrap_or_default()),
+            REBOUND => Some(c.values.get("new_key").cloned().unwrap_or_default()),
+            _ => None,
+        })
+        .filter(|k| !k.is_empty())
+}
+
 fn partner_keys_hold(paths: &Paths, st: &State, bytes: &[u8]) -> Option<bool> {
     let keys = st.confirmations.iter().rev().find(|c| c.kind == "keys" && c.phase == 5)?;
     // With a keys confirmation journaled, a package that cannot be read for its
@@ -1290,7 +1318,7 @@ fn partner_keys_hold(paths: &Paths, st: &State, bytes: &[u8]) -> Option<bool> {
     };
     let got = |k: &str| keys.values.get(k).filter(|v| !v.is_empty());
     // The key exactly (base64); the fingerprint as hex (same_value).
-    let key_same = matches!((got("partner_key"), keyring_key(&paths.keyring, &them)), (Some(a), Some(b)) if a.trim() == b.trim());
+    let key_same = matches!((confirmed_partner_key(st), keyring_key(&paths.keyring, &them)), (Some(a), Some(b)) if a.trim() == b.trim());
     let fp_same = matches!((got("partner_ca_fingerprint"), field(&theirs, &["identity", "ca_fingerprint"])), (Some(a), Some(b)) if prompt::same_value(a, &b))
         && same_next(keys.values.get("partner_ca_fingerprint_next"), next_ca(&theirs).as_ref());
     Some(key_same && fp_same)
@@ -1373,7 +1401,8 @@ pub fn agreement_unchanged(paths: &Paths, st: &State) -> bool {
 
 /// After a new package from the partner is confirmed and placed (ADR 1229):
 /// whether the keys confirmation journaled before still holds for it. True
-/// when the last keys confirmation names the partner key the keyring binds,
+/// when the last keys confirmation, or a re-binding after it (ADR 1289), names
+/// the partner key the keyring binds,
 /// the CA fingerprint the placed package carries, and our own verifying key
 /// and CA fingerprint as they are now. Then confirmation 1 is not asked
 /// again: the digest compared on the call was the new question.
@@ -1403,15 +1432,13 @@ pub fn keys_unchanged(paths: &Paths, st: &State) -> bool {
     let seed = paths.signing.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
     // Verifying keys are base64, where case is part of the value: compared exactly.
     // Fingerprints are hex: compared as same_value does (case and a sha256: prefix).
-    let exact = [
-        ("partner_key", keyring_key(&paths.keyring, &them)),
-        ("our_key", our_verifying_key(&seed).ok()),
-    ];
+    let partner_same = matches!((confirmed_partner_key(st), keyring_key(&paths.keyring, &them)), (Some(a), Some(b)) if a.trim() == b.trim());
+    let exact = [("our_key", our_verifying_key(&seed).ok())];
     let hex = [
         ("partner_ca_fingerprint", field(&theirs, &["identity", "ca_fingerprint"])),
         ("our_ca_fingerprint", field(&ours, &["identity", "ca_fingerprint"])),
     ];
-    let keys_same = exact.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if a.trim() == b.trim()));
+    let keys_same = partner_same && exact.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if a.trim() == b.trim()));
     let fps_same = hex.iter().all(|(k, v)| matches!((got(k), v), (Some(a), Some(b)) if prompt::same_value(a, b)))
         && same_next(keys.values.get("partner_ca_fingerprint_next"), next_ca(&theirs).as_ref())
         && same_next(keys.values.get("our_ca_fingerprint_next"), next_ca(&ours).as_ref());
@@ -1462,8 +1489,19 @@ fn declared_partner(st: &State) -> String {
 /// A package of the partner's waiting at `theirs.incoming.json`, not the one
 /// held and not the one confirmed: a run that carries on from the confirmed
 /// package without asking about it says so, as a warning, since nothing is
-/// placed and the confirmed set still stands. `None` when nothing waits.
+/// placed and the confirmed set still stands. A package under a new signing
+/// key is named with the two values that bind it (ADR 1289). `None` when
+/// nothing waits.
 pub fn incoming_waiting(paths: &Paths, st: &State) -> Option<String> {
+    // A package under a new signing key (ADR 1289) is a question of its own.
+    if let Ok(body) = std::fs::read(paths.work.join(REKEY)) {
+        if !std::fs::read(&paths.counterparty).ok().is_some_and(|b| b == body) {
+            let (digest, them) = (sha256(&body), declared_partner(st));
+            return Some(format!(
+                "a package from {them} signed by a new signing key is waiting and not bound ({digest}); if {them} gave you their new key on the call, run phase 5 with --partner-key <their new key> --accept-partner-package {digest} to bind it"
+            ));
+        }
+    }
     let body = std::fs::read(paths.work.join(INCOMING)).ok()?;
     let digest = sha256(&body);
     if std::fs::read(&paths.counterparty).ok().is_some_and(|b| b == body)
@@ -1520,6 +1558,9 @@ pub fn incoming(paths: &Paths, s: &mut Surface, st: &mut State, run: &str) -> Op
         ));
     }
     let their_key = keyring_key(&paths.keyring, &them)?;
+    if let Some(step) = rebind(paths, s, st, run, &placed, &placed_v, &them, &their_key) {
+        return Some(step);
+    }
     let (body, by_hand) = match std::fs::read(&held) {
         Ok(b) if b == placed => {
             let _ = std::fs::remove_file(&held);
@@ -1774,6 +1815,254 @@ pub fn incoming(paths: &Paths, s: &mut Surface, st: &mut State, run: &str) -> Op
         rows,
         verdict: Verdict::Continue,
     })
+}
+
+/// Whether this run re-bound the partner's signing key (ADR 1289): the key it
+/// was given is the one now bound, so the keys are not asked again.
+pub fn rebound_in(st: &State, run: &str) -> bool {
+    st.confirmations.iter().any(|c| c.kind == REBOUND && c.phase == 5 && c.run == run)
+}
+
+/// Phase 5, before the keys: a package from the partner signed by a new
+/// signing key, waiting at `<work>/theirs.rekey.json` (ADR 1289 decisions 2
+/// and 3). It is placed only when a person gives both values read aloud on
+/// the call: the partner's new verifying key (`--partner-key`, or typed at a
+/// terminal), equal to the key the directory step saved beside it at
+/// `theirs.rekey.json.key` when there is one, and the package's digest
+/// (`--accept-partner-package`, or `yes` at a terminal); and the package must
+/// verify under that key and name the declared partner. The checks of a new
+/// package under the bound key apply unchanged (`incoming`): well formed, not
+/// issued far ahead, never older than the one held. Then the old package is
+/// kept aside as ADR 1229 keeps it, the new one placed, the partner's keyring
+/// line rewritten with the new key, the re-binding journaled
+/// (`partner-key-rebound`), and the rekey files removed. A missing value stops
+/// (GB-192) and a wrong one fails (GB-191), naming it; nothing is placed and
+/// the keyring is untouched. `None` when no such package waits.
+#[allow(clippy::too_many_arguments)]
+fn rebind(
+    paths: &Paths,
+    s: &mut Surface,
+    st: &mut State,
+    run: &str,
+    placed: &[u8],
+    placed_v: &serde_json::Value,
+    them: &str,
+    old_key: &str,
+) -> Option<Step> {
+    let file = paths.work.join(REKEY);
+    let key_file = paths.work.join(REKEY_KEY);
+    let body = std::fs::read(&file).ok()?;
+    let drop_key_file = || {
+        let _ = std::fs::remove_file(paths.work.join(REKEY_KEY));
+    };
+    if body == placed {
+        let _ = std::fs::remove_file(&file);
+        drop_key_file();
+        return None;
+    }
+    // A package that fails a check of its own is set aside, with the key saved
+    // beside it, so the next run does not ask about it again.
+    let refuse = |code: &str, what: String, fix: &str| -> Step {
+        drop_key_file();
+        let aside = match set_aside(&file, "refused") {
+            Ok(p) => format!("it was set aside at {}", p.display()),
+            Err(e) => format!("it could not be set aside ({e}); remove {}", file.display()),
+        };
+        fail(code, format!("the package offered as {them}'s new one under a new signing key {what}; {aside}; nothing was placed and the keyring is unchanged"), fix)
+    };
+    let republish = "do not use it; tell the partner, and ask them to publish their current package again";
+    let saved_key = match std::fs::read_to_string(&key_file) {
+        Ok(t) => Some(squeeze(&t)),
+        Err(_) => None,
+    };
+    if let Some(k) = saved_key.as_deref().filter(|k| !is_verifying_key(k)) {
+        return Some(refuse("GB-191", format!("is saved beside a key that is not a verifying key ('{k}' in {})", key_file.display()), "run phase 5 again: the directory step saves the package and its key again"));
+    }
+    let digest = sha256(&body);
+    let new_v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    if let Some(other) = field(&new_v, &["sovereign_id"]).filter(|id| id != them) {
+        return Some(refuse("GB-191", format!("names '{other}', and this peering's partner is '{them}'"), republish));
+    }
+    if let Err(f) = goat_federation::package::parse_package(&body) {
+        return Some(refuse("GB-191", format!("is not a well-formed package ({f:?})"), republish));
+    }
+    let new_issued = issued(&body);
+    if let Some(d) = &new_issued {
+        let today = chrono::Utc::now().date_naive();
+        if let Ok(when) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") {
+            if (when - today).num_days() > ISSUED_AHEAD_DAYS {
+                return Some(refuse(
+                    "GB-191",
+                    format!("is not a well-formed package: its issued date {d} is more than {ISSUED_AHEAD_DAYS} days after today's UTC date ({today}). A date that far ahead would make every later package read as older"),
+                    "ask the partner to publish their package again with today's date (and check the clock that signed it)",
+                ));
+            }
+        }
+    }
+    if let Some(k) = &saved_key {
+        if !matches!(signed_by(&body, k), Ok(true)) {
+            return Some(refuse("GB-191", format!("is not signed by the key saved beside it ({})", key_file.display()), republish));
+        }
+    }
+    // Older than the package held, or not orderable against it: refused, as
+    // for a package under the bound key.
+    let record = confirmed_package(st);
+    let held_issued = match &record {
+        Some((_, d)) => d.clone(),
+        None => issued(placed),
+    };
+    let refusal = match (held_issued.as_deref(), new_issued.as_deref()) {
+        (Some(was), Some(now)) if now < was => Some(format!("was issued {now}, older than the one we hold (issued {was})")),
+        (Some(was), None) => Some(format!("has no readable issued date, so it cannot be ordered against the one we hold (issued {was})")),
+        _ => None,
+    };
+    if let Some(what) = refusal {
+        return Some(refuse(
+            OLDER_PACKAGE,
+            format!("{what}. A package that is older, or has no date to order it by, is never taken, even with its key and digest confirmed"),
+            "ask the partner which package is current; if they rolled back on purpose, they publish it again with a later issued date",
+        ));
+    }
+    let mut changed = Vec::new();
+    changed_members(placed_v, &new_v, "", &mut changed);
+    let changed_text = changed.join(", ");
+    let text = format!(
+        "\nPhase 5: {them} has a new package under a NEW signing key\n  It is not signed by the key you bound for {them}. Bind the new key only\n  if {them} gave it to you on the call: type the key they read aloud, and\n  compare this digest with them.\n    changed:  {changed_text}\n    digest:   {}\n    saved at: {}\n",
+        groups(&digest),
+        file.display()
+    );
+    let wrong_key = |given: &str| -> Option<Step> {
+        let why = if !is_verifying_key(given) {
+            format!("'{given}' is not a verifying key (32 bytes, base64, 44 characters)")
+        } else if saved_key.as_deref().is_some_and(|k| k != given) {
+            format!("the key given for {them} (--partner-key) is not the new key their package at {} is signed by", file.display())
+        } else if !matches!(signed_by(&body, given), Ok(true)) {
+            format!("{them}'s package at {} is not signed by the key given (--partner-key)", file.display())
+        } else {
+            return None;
+        };
+        Some(fail(
+            "GB-191",
+            format!("{why}; nothing was placed and the keyring is unchanged"),
+            format!("read their new key back with {them} group by group; if {them} has not given you a new key on the call, do not bind it, and tell them"),
+        ))
+    };
+    let wrong_digest = |given: &str| -> Step {
+        fail(
+            "GB-191",
+            format!("--accept-partner-package {given} is not the digest of {them}'s package under a new signing key ({digest}); nothing was placed and the keyring is unchanged"),
+            "read the digest again with the partner; a different package arrived",
+        )
+    };
+    // A value given that is wrong fails before anything is asked.
+    if let Some(k) = s.values.partner_key.as_deref() {
+        if let Some(step) = wrong_key(&squeeze(k)) {
+            return Some(step);
+        }
+    }
+    if let Some(d) = s.values.partner_package.as_deref() {
+        if !prompt::same_value(d, &digest) {
+            return Some(wrong_digest(d));
+        }
+    }
+    let interactive = s.values.ask && s.asker().interactive();
+    let mut missing = Vec::new();
+    if s.values.partner_key.is_none() {
+        missing.push("--partner-key <their new key>".to_string());
+    }
+    if s.values.partner_package.is_none() {
+        missing.push(format!("--accept-partner-package {digest}"));
+    }
+    if !missing.is_empty() && !interactive {
+        let mut step = stop(
+            format!(
+                "{them} has a new package under a new signing key, and binding it takes both values read aloud on the call; missing: {}",
+                missing.join(" and ")
+            ),
+            format!("if {them} gave you their new key on the call, run the same command again with --partner-key <their new key> --accept-partner-package {digest}"),
+        );
+        step.rows.insert(0, ok("partner-package", text));
+        return Some(step);
+    }
+    if !missing.is_empty() {
+        s.asker().say(&text);
+    }
+    let (new_key, key_how) = match s.values.partner_key.as_deref() {
+        Some(k) => (squeeze(k), "flag"),
+        None => match s.asker().ask(&format!("Type the new verifying key {them} reads aloud (44 characters), or press Enter to stop:")).filter(|t| !t.is_empty()) {
+            Some(k) => {
+                let k = squeeze(&k);
+                if let Some(step) = wrong_key(&k) {
+                    return Some(step);
+                }
+                (k, "terminal")
+            }
+            None => {
+                return Some(stop(
+                    format!("{them}'s new signing key was not given; nothing was placed and the keyring is unchanged"),
+                    "run the same command again once the key is read aloud on the call",
+                ))
+            }
+        },
+    };
+    let digest_how = match s.values.partner_package {
+        Some(_) => "flag",
+        None => {
+            if !prompt::is_yes(&s.asker().ask(&format!("Did {them} read this digest on the call? Type yes to bind their new key and use the new package, or press Enter to stop:"))) {
+                return Some(stop(
+                    format!("{them}'s package under a new signing key was not confirmed; nothing was placed and the keyring is unchanged"),
+                    "run the same command again once the digest is compared on the call",
+                ));
+            }
+            "terminal"
+        }
+    };
+    let mut rows = Vec::new();
+    let aside = match replace_counterparty(&paths.counterparty, &body, "previous", &mut |_| Ok(())) {
+        Ok(p) => p,
+        Err(e) => return Some(replace_failed(them, paths, &file, e)),
+    };
+    rows.push(ok("partner-package", format!("the package it replaces is kept at {}", aside.display())));
+    if let Err(e) = write_keyring(&paths.keyring, &[(them, &new_key)]) {
+        let state = match std::fs::rename(&aside, &paths.counterparty) {
+            Ok(()) => "the old package is back in place".to_string(),
+            Err(r) => format!("the new package is in place at {} and the old one is kept at {} ({r})", paths.counterparty.display(), aside.display()),
+        };
+        return Some(fail(
+            "GB-184",
+            format!("cannot write the keyring {}: {e}; {state}, and the keyring still holds the old key", paths.keyring.display()),
+            "check the keyring's folder is writable (FED_KEYRING or <work>/keys.txt), then run phase 5 again with both values",
+        ));
+    }
+    let _ = std::fs::remove_file(&file);
+    drop_key_file();
+    let how = if key_how == "flag" && digest_how == "flag" { "flag" } else { "terminal" };
+    st.confirm(
+        run,
+        5,
+        REBOUND,
+        how,
+        &digest,
+        BTreeMap::from([
+            ("partner".to_string(), them.to_string()),
+            ("old_key".to_string(), old_key.to_string()),
+            ("new_key".to_string(), new_key.clone()),
+            ("new_key_how".to_string(), key_how.to_string()),
+            ("digest".to_string(), digest.clone()),
+            ("digest_how".to_string(), digest_how.to_string()),
+            ("previous".to_string(), sha256(placed)),
+            ("changed".to_string(), changed_text),
+        ])
+        .into_iter()
+        .chain(new_issued.map(|d| ("issued".to_string(), d)))
+        .collect(),
+    );
+    rows.push(ok("keyring", format!("{them}'s line in {} now holds their new key; compose and every later run check their packages under it", paths.keyring.display())));
+    rows.push(ok(
+        "confirm",
+        format!("{them}'s new signing key was bound ({how}) and their package {digest} placed; the phases after 5 use them"),
+    ));
+    Some(Step { rows, verdict: Verdict::Continue })
 }
 
 /// After compose (phase 6): the agreement digest, compared with the partner.
@@ -3636,5 +3925,281 @@ xac=x"}"#[..]] {
             code(&agreement(&w.paths, &mut s, &mut st, "r1")),
             "continue"
         );
+    }
+
+    // ADR 1289 decisions 2 and 3: a package from the partner under a new
+    // signing key, saved by the directory step at theirs.rekey.json with the
+    // key beside it, is placed only when a person gives both the new key and
+    // the package's digest read aloud on the call.
+
+    /// The seed of the partner's new signing key in these tests (a fixed,
+    /// worthless test value).
+    const NEW_SEED: [u8; 32] = [0x2a; 32];
+    /// Another seed, for a key that is not the one the package is signed by.
+    const OTHER_SEED: [u8; 32] = [0x2b; 32];
+    const REKEY_FILE: &str = "theirs.rekey.json";
+    const REKEY_KEY_FILE: &str = "theirs.rekey.json.key";
+    const REBOUND_KIND: &str = "partner-key-rebound";
+
+    fn key_of(seed: &[u8; 32]) -> String {
+        let sk = ed25519_dalek::SigningKey::from_bytes(seed);
+        base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().as_bytes())
+    }
+
+    /// `party`'s package with a rotated transport key and `issued` when given,
+    /// signed with `seed`.
+    fn signed_with(seed: &[u8; 32], party: &str, fp: &str, issued: Option<&str>) -> Vec<u8> {
+        use goat_federation::json::{canonical, parse_document, JVal};
+        let bytes = package_issued(party, fp, Some(ROTATED), party, issued);
+        let JVal::Obj(mut top) = parse_document(&bytes).unwrap().without_member("signature") else {
+            panic!()
+        };
+        let sk = ed25519_dalek::SigningKey::from_bytes(seed);
+        let sig = ed25519_dalek::Signer::sign(&sk, canonical(&JVal::Obj(top.clone())).as_bytes());
+        top.push((
+            "signature".into(),
+            JVal::Str(base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())),
+        ));
+        canonical(&JVal::Obj(top)).into_bytes()
+    }
+
+    /// The world after confirmation 1, with `package` saved where the directory
+    /// step saves a package under a new key, and `key` beside it.
+    fn rekey_saved(package: &[u8], key: &str) -> (World, State) {
+        let (w, st) = bound();
+        std::fs::write(w.paths.work.join(REKEY_FILE), package).unwrap();
+        std::fs::write(w.paths.work.join(REKEY_KEY_FILE), format!("{key}\n")).unwrap();
+        (w, st)
+    }
+
+    /// The usual case: xab's package under the new key, issued later than the
+    /// one held, and its digest.
+    fn rekey_waiting() -> (World, State, Vec<u8>, String) {
+        let probe = world();
+        let new = signed_with(&NEW_SEED, "xab", &probe.their_fp, Some(LATER));
+        let (w, st) = rekey_saved(&new, &key_of(&NEW_SEED));
+        let d = sha256(&new);
+        (w, st, new, d)
+    }
+
+    fn rebind_values(key: Option<String>, digest: Option<String>) -> Values {
+        Values {
+            partner_key: key,
+            partner_package: digest,
+            ..Default::default()
+        }
+    }
+
+    fn said(step: &Step) -> String {
+        let mut t: Vec<String> = step
+            .rows
+            .iter()
+            .map(|r| format!("{} {}", r.detail, r.fix.clone().unwrap_or_default()))
+            .collect();
+        if let Verdict::Fail(d) | Verdict::Stop(d) = &step.verdict {
+            t.push(d.clone());
+        }
+        t.join("\n")
+    }
+
+    /// Nothing placed, the keyring as it was, nothing journaled as a re-binding.
+    fn assert_nothing_rebound(w: &World, st: &State, old: &[u8], why: &str) {
+        assert_eq!(std::fs::read(&w.paths.counterparty).unwrap(), old, "{why}: placed");
+        assert_eq!(
+            keyring_key(&w.paths.keyring, "xab").as_deref(),
+            Some(w.their_key.as_str()),
+            "{why}: the keyring changed"
+        );
+        assert!(previous_copies(w).is_empty(), "{why}: a copy was kept aside");
+        assert!(
+            !st.confirmations.iter().any(|c| c.kind == REBOUND_KIND),
+            "{why}: journaled"
+        );
+    }
+
+    #[test]
+    fn a_new_signing_key_is_bound_with_both_values_by_flag() {
+        let (w, mut st, new, d) = rekey_waiting();
+        let old = std::fs::read(&w.paths.counterparty).unwrap();
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some(d.clone())), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "continue", "{}", said(&step));
+        // Placed, the old package kept aside.
+        assert_eq!(std::fs::read(&w.paths.counterparty).unwrap(), new);
+        let kept = previous_copies(&w);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), old);
+        // The keyring line for the partner holds the new key; ours is kept.
+        assert_eq!(keyring_key(&w.paths.keyring, "xab"), Some(key_of(&NEW_SEED)));
+        assert!(keyring_key(&w.paths.keyring, "xaa").is_some());
+        let ring = std::fs::read_to_string(&w.paths.keyring).unwrap();
+        assert_eq!(ring.lines().filter(|l| l.starts_with("xab=")).count(), 1, "{ring}");
+        // The rekey files are gone.
+        assert!(!w.paths.work.join(REKEY_FILE).exists());
+        assert!(!w.paths.work.join(REKEY_KEY_FILE).exists());
+        // Journaled: the old key, the new key, the digest, and how each was given.
+        let c = st
+            .confirmations
+            .iter()
+            .find(|c| c.kind == REBOUND_KIND)
+            .expect("journaled as partner-key-rebound");
+        assert_eq!((c.phase, c.how.as_str(), c.bound_to.as_str()), (5, "flag", d.as_str()));
+        assert_eq!(c.values["old_key"], w.their_key);
+        assert_eq!(c.values["new_key"], key_of(&NEW_SEED));
+        assert_eq!(c.values["digest"], d);
+        assert_eq!(c.values["new_key_how"], "flag");
+        assert_eq!(c.values["digest_how"], "flag");
+        // Nothing more to ask.
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some(d.clone())), &[]);
+        assert!(incoming_step_opt(&w, &mut s, &mut st).is_none());
+    }
+
+    #[test]
+    fn after_a_re_binding_every_check_requires_the_new_key() {
+        let (w, mut st, _new, d) = rekey_waiting();
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some(d)), &[]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "continue");
+        // Compose's check holds for the package placed under the new key, and the
+        // keys confirmed before are unchanged apart from it.
+        assert!(compose_guard(&w.paths, &st, 6).is_none(), "compose refused the re-bound package");
+        assert!(keys_unchanged(&w.paths, &st));
+        // A package under the old key is now refused, even with its digest.
+        let under_old = package_issued("xab", &w.their_fp, Some(ROTATED), "xab", Some("2026-09-25"));
+        std::fs::write(w.paths.work.join(INCOMING), &under_old).unwrap();
+        let mut s = surface(flag(&sha256(&under_old)), &[]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "GB-191");
+        // A later package under the new key is ADR 1229's question, under the new key.
+        let later = signed_with(&NEW_SEED, "xab", &w.their_fp, Some("2026-09-26"));
+        std::fs::write(w.paths.work.join(INCOMING), &later).unwrap();
+        let mut s = surface(flag(&sha256(&later)), &[]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "continue");
+        assert!(compose_guard(&w.paths, &st, 6).is_none());
+        // The old key put back in the keyring by hand: compose refuses.
+        write_keyring(&w.paths.keyring, &[("xab", &w.their_key)]).unwrap();
+        let step = compose_guard(&w.paths, &st, 6).expect("refused under the old key");
+        assert_eq!(code(&step), "GB-191");
+    }
+
+    #[test]
+    fn a_new_signing_key_typed_at_a_terminal_and_a_yes_bind_it() {
+        let (w, mut st, new, _d) = rekey_waiting();
+        let mut s = surface(Values { ask: true, ..Default::default() }, &[&key_of(&NEW_SEED), "yes"]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "continue", "{}", said(&step));
+        assert_eq!(std::fs::read(&w.paths.counterparty).unwrap(), new);
+        assert_eq!(keyring_key(&w.paths.keyring, "xab"), Some(key_of(&NEW_SEED)));
+        let c = st.confirmations.iter().find(|c| c.kind == REBOUND_KIND).unwrap();
+        assert_eq!(c.how, "terminal");
+        assert_eq!(c.values["new_key_how"], "terminal");
+        assert_eq!(c.values["digest_how"], "terminal");
+    }
+
+    #[test]
+    fn a_missing_key_or_digest_stops_naming_it_and_binds_nothing() {
+        let (w, mut st, _new, d) = rekey_waiting();
+        let old = std::fs::read(&w.paths.counterparty).unwrap();
+        // The digest alone: the key is missing.
+        let mut s = surface(rebind_values(None, Some(d.clone())), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "GB-192", "{}", said(&step));
+        assert!(said(&step).contains("--partner-key"), "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "digest alone");
+        // The key alone: the digest is missing, and the stop names it.
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), None), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "GB-192", "{}", said(&step));
+        assert!(said(&step).contains(&format!("--accept-partner-package {d}")), "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "key alone");
+        // At a terminal: no key typed, or no yes for the digest.
+        let mut s = surface(Values { ask: true, ..Default::default() }, &[""]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "GB-192");
+        assert_nothing_rebound(&w, &st, &old, "no key typed");
+        let mut s = surface(Values { ask: true, ..Default::default() }, &[&key_of(&NEW_SEED), "y"]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "GB-192");
+        assert_nothing_rebound(&w, &st, &old, "a y is not a yes");
+        // Still waiting for the next run.
+        assert!(w.paths.work.join(REKEY_FILE).exists() && w.paths.work.join(REKEY_KEY_FILE).exists());
+    }
+
+    #[test]
+    fn a_wrong_key_or_digest_fails_naming_it_and_binds_nothing() {
+        let (w, mut st, _new, d) = rekey_waiting();
+        let old = std::fs::read(&w.paths.counterparty).unwrap();
+        for (key, why) in [(w.their_key.clone(), "the old key"), (public_b64("xaa"), "another key"), (key_of(&OTHER_SEED), "a third key")] {
+            let mut s = surface(rebind_values(Some(key), Some(d.clone())), &[]);
+            let step = incoming_step(&w, &mut s, &mut st);
+            assert_eq!(code(&step), "GB-191", "{why}: {}", said(&step));
+            assert!(said(&step).contains("--partner-key"), "{why}: {}", said(&step));
+            assert_nothing_rebound(&w, &st, &old, why);
+        }
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some("sha256:00".into())), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "GB-191", "{}", said(&step));
+        assert!(said(&step).contains("--accept-partner-package"), "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "another digest");
+        // A wrong key typed at a terminal fails the same way.
+        let mut s = surface(Values { ask: true, ..Default::default() }, &[&w.their_key, "yes"]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "GB-191");
+        assert_nothing_rebound(&w, &st, &old, "a wrong key typed");
+    }
+
+    #[test]
+    fn a_package_that_does_not_verify_under_the_given_key_is_refused() {
+        // Signed by one new key, saved with another beside it; the person gives
+        // the one beside it.
+        let probe = world();
+        let new = signed_with(&NEW_SEED, "xab", &probe.their_fp, Some(LATER));
+        let (w, mut st) = rekey_saved(&new, &key_of(&OTHER_SEED));
+        let old = std::fs::read(&w.paths.counterparty).unwrap();
+        let mut s = surface(rebind_values(Some(key_of(&OTHER_SEED)), Some(sha256(&new))), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "GB-191", "{}", said(&step));
+        assert!(said(&step).contains("not signed by"), "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "not signed by the key given");
+        assert!(!w.paths.work.join(REKEY_FILE).exists(), "set aside, so it is not asked about again");
+    }
+
+    #[test]
+    fn a_new_key_package_for_another_party_or_older_than_the_one_held_is_refused() {
+        let probe = world();
+        let other_party = signed_with(&NEW_SEED, "xaa", &probe.their_fp, Some(LATER));
+        let (w, mut st) = rekey_saved(&other_party, &key_of(&NEW_SEED));
+        let old = std::fs::read(&w.paths.counterparty).unwrap();
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some(sha256(&other_party))), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), "GB-191", "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "another party's package");
+
+        let older = signed_with(&NEW_SEED, "xab", &probe.their_fp, Some(EARLIER));
+        let (w, mut st) = rekey_saved(&older, &key_of(&NEW_SEED));
+        let mut s = surface(rebind_values(Some(key_of(&NEW_SEED)), Some(sha256(&older))), &[]);
+        let step = incoming_step(&w, &mut s, &mut st);
+        assert_eq!(code(&step), OLDER, "{}", said(&step));
+        assert_nothing_rebound(&w, &st, &old, "an older package");
+    }
+
+    #[test]
+    fn a_waiting_re_binding_is_named_with_both_flags() {
+        let (w, st, _new, d) = rekey_waiting();
+        let text = incoming_waiting(&w.paths, &st).expect("named");
+        assert!(text.contains("new signing key"), "{text}");
+        assert!(text.contains("--partner-key"), "{text}");
+        assert!(text.contains(&format!("--accept-partner-package {d}")), "{text}");
+    }
+
+    #[test]
+    fn with_no_rekey_file_a_new_package_is_asked_about_as_before() {
+        let (w, mut st) = bound();
+        assert!(incoming_waiting(&w.paths, &st).is_none());
+        let mut s = surface(rebind_values(Some(w.their_key.clone()), None), &[]);
+        assert!(incoming_step_opt(&w, &mut s, &mut st).is_none());
+        let new = package("xab", &w.their_fp, Some(ROTATED), "xab");
+        std::fs::write(w.paths.work.join(INCOMING), &new).unwrap();
+        let text = incoming_waiting(&w.paths, &st).unwrap();
+        assert!(!text.contains("--partner-key"), "{text}");
+        let mut s = surface(flag(&sha256(&new)), &[]);
+        assert_eq!(code(&incoming_step(&w, &mut s, &mut st)), "continue");
+        assert_eq!(keyring_key(&w.paths.keyring, "xab"), Some(w.their_key.clone()));
+        assert!(!st.confirmations.iter().any(|c| c.kind == REBOUND_KIND));
     }
 }

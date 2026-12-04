@@ -403,3 +403,154 @@ fn a_waiting_unconfirmed_partner_package_is_named_by_a_run_that_carries_on_witho
         assert!(w.work.join("theirs.incoming.json").exists(), "{args:?}: the waiting package is left as it is");
     }
 }
+
+// ADR 1289 decisions 2 and 3: a package from the partner under a new signing
+// key, saved by the directory step at theirs.rekey.json with the key beside it
+// in theirs.rekey.json.key, is placed at phase 5 only with both values read
+// aloud on the call: --partner-key <their new key> and
+// --accept-partner-package <its digest>.
+
+/// The seed of the partner's new signing key here (a fixed, worthless test value).
+const NEW_SEED: [u8; 32] = [0x2a; 32];
+
+fn key_of(seed: &[u8; 32]) -> String {
+    let sk = ed25519_dalek::SigningKey::from_bytes(seed);
+    federate_world::b64(sk.verifying_key().as_bytes())
+}
+
+/// xab's package with a rotated transport key, signed with `seed`.
+fn signed_with(seed: &[u8; 32], fp: &str) -> Vec<u8> {
+    use goat_federation::json::{canonical, parse_document, JVal};
+    let bytes = resigned_with_transport("xab", fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let JVal::Obj(mut top) = parse_document(&bytes).unwrap().without_member("signature") else {
+        panic!()
+    };
+    let sk = ed25519_dalek::SigningKey::from_bytes(seed);
+    let sig = ed25519_dalek::Signer::sign(&sk, canonical(&JVal::Obj(top.clone())).as_bytes());
+    top.push(("signature".into(), JVal::Str(federate_world::b64(&sig.to_bytes()))));
+    canonical(&JVal::Obj(top)).into_bytes()
+}
+
+/// A world whose keys were confirmed by flag, then a package under the new key
+/// saved the way the directory step saves it. Its digest.
+fn rekey_world() -> (federate_world::World, Vec<u8>, String) {
+    let w = world();
+    let fp = sha256_hex(b"fake-ca-der");
+    let (out, _) = w.run(&["hello-ally", "--partner-key", &their_key(), "--partner-ca-fingerprint", &fp]);
+    assert!(out.status.success(), "{}", says(&out));
+    let new = signed_with(&NEW_SEED, &fp);
+    std::fs::write(w.work.join("theirs.rekey.json"), &new).unwrap();
+    std::fs::write(w.work.join("theirs.rekey.json.key"), format!("{}\n", key_of(&NEW_SEED))).unwrap();
+    let digest = sha256_hex(&new);
+    (w, new, digest)
+}
+
+fn keyring_line(w: &federate_world::World) -> String {
+    std::fs::read_to_string(w.work.join("keys.txt"))
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("xab="))
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn a_partners_new_signing_key_is_bound_at_phase_5_with_both_values() {
+    let (w, new, digest) = rekey_world();
+    let theirs = w.work.join("theirs.canonical.json");
+    let old = std::fs::read(&theirs).unwrap();
+    let new_key = key_of(&NEW_SEED);
+    w.clear_log();
+    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--partner-key", &new_key, "--accept-partner-package", &digest]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert!(!says(&out).contains("waiting for the keys read aloud"), "{}", says(&out));
+    assert_eq!(phases_run(&v), [5, 6], "{}", says(&out));
+    assert_eq!(std::fs::read(&theirs).unwrap(), new);
+    assert_eq!(keyring_line(&w), format!("xab={new_key}"));
+    assert!(!w.work.join("theirs.rekey.json").exists() && !w.work.join("theirs.rekey.json.key").exists());
+    let kept: Vec<_> = std::fs::read_dir(&w.work)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("theirs.canonical.json.previous-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(w.work.join(&kept[0])).unwrap(), old);
+    let st = w.state();
+    let c = st["confirmations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "partner-key-rebound")
+        .expect("journaled");
+    assert_eq!(c["values"]["old_key"], their_key().as_str());
+    assert_eq!(c["values"]["new_key"], new_key.as_str());
+    assert_eq!(c["values"]["digest"], digest.as_str());
+    assert_eq!((c["values"]["new_key_how"].as_str(), c["values"]["digest_how"].as_str()), (Some("flag"), Some("flag")));
+    assert!(w.log().contains(&format!("--key xab={new_key}")), "compose was planned with the new key: {}", w.log());
+    // A later run past phase 5 composes from the re-bound package.
+    let (out, _) = w.run(&["hello-ally", "--from", "6", "--to", "6"]);
+    assert!(!says(&out).contains("GB-191"), "{}", says(&out));
+}
+
+#[test]
+fn a_new_signing_key_without_its_digest_stops_and_binds_nothing() {
+    let (w, _new, digest) = rekey_world();
+    let theirs = w.work.join("theirs.canonical.json");
+    let old = std::fs::read(&theirs).unwrap();
+    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--partner-key", &key_of(&NEW_SEED)]);
+    assert!(out.status.success(), "a stop, not a failure: {}", says(&out));
+    assert_eq!(phases_run(&v), [5], "{}", says(&out));
+    assert!(says(&out).contains(&format!("--accept-partner-package {digest}")), "{}", says(&out));
+    assert!(w.state()["phases"]["5"]["detail"].as_str().unwrap().starts_with("GB-192"));
+    assert_eq!(std::fs::read(&theirs).unwrap(), old);
+    assert_eq!(keyring_line(&w), format!("xab={}", their_key()));
+    assert!(w.work.join("theirs.rekey.json").exists());
+}
+
+#[test]
+fn a_digest_without_the_new_key_stops_and_binds_nothing() {
+    let (w, _new, digest) = rekey_world();
+    let theirs = w.work.join("theirs.canonical.json");
+    let old = std::fs::read(&theirs).unwrap();
+    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--accept-partner-package", &digest]);
+    assert!(out.status.success(), "a stop, not a failure: {}", says(&out));
+    assert_eq!(phases_run(&v), [5], "{}", says(&out));
+    assert!(says(&out).contains("--partner-key") && says(&out).contains("new signing key"), "{}", says(&out));
+    assert!(w.state()["phases"]["5"]["detail"].as_str().unwrap().starts_with("GB-192"));
+    assert_eq!(std::fs::read(&theirs).unwrap(), old);
+    assert_eq!(keyring_line(&w), format!("xab={}", their_key()));
+    assert!(w.work.join("theirs.rekey.json").exists());
+}
+
+#[test]
+fn a_wrong_new_key_or_digest_fails_and_binds_nothing() {
+    let (w, _new, digest) = rekey_world();
+    let theirs = w.work.join("theirs.canonical.json");
+    let old = std::fs::read(&theirs).unwrap();
+    for args in [
+        vec!["--partner-key".to_string(), their_key(), "--accept-partner-package".into(), digest.clone()],
+        vec!["--partner-key".to_string(), key_of(&NEW_SEED), "--accept-partner-package".into(), "sha256:00".into()],
+    ] {
+        let mut all = vec!["hello-ally", "--from", "5", "--to", "6"];
+        all.extend(args.iter().map(String::as_str));
+        let (out, _) = w.run(&all);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", says(&out));
+        assert!(says(&out).contains("GB-191"), "{args:?}: {}", says(&out));
+        assert_eq!(w.state()["phases"]["5"]["outcome"], "failed");
+        assert_eq!(std::fs::read(&theirs).unwrap(), old, "{args:?}");
+        assert_eq!(keyring_line(&w), format!("xab={}", their_key()), "{args:?}");
+    }
+}
+
+#[test]
+fn a_waiting_re_binding_is_named_with_the_two_flags_that_confirm_it() {
+    let (w, _new, digest) = rekey_world();
+    let (out, v) = w.run(&["hello-ally", "--from", "6", "--to", "6"]);
+    let warned: Vec<&str> = rows(&v, "warn");
+    assert!(
+        warned.iter().any(|d| d.contains("new signing key") && d.contains("--partner-key") && d.contains(&format!("--accept-partner-package {digest}"))),
+        "{}",
+        says(&out)
+    );
+    assert_eq!(keyring_line(&w), format!("xab={}", their_key()));
+}

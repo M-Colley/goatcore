@@ -322,8 +322,8 @@ the variable (gate row B6; [goatbuilder.md](goatbuilder.md), stage 11.5). With i
    placed; the recorded key is unchanged, and a later package under the recorded key ends it
    (built). Its slot row stays a FAIL: a directory serving a key of its own looks the
    same, and only the call tells them apart. Phase 5 binds the new key only when a person gives
-   both the key and the package's digest on the call (ADR 1289; phase 5's half is designed, not
-   built). A partner rotation of their
+   both the key and the package's digest on the call (ADR 1289; phase 5's half is built:
+   `crates/goatbuilder/src/federate/confirm.rs`, `rebind`). A partner rotation of their
    CA or bundle still reaches us only when the operator, having confirmed it on a call, removes
    the old files and runs phase 5 again. Without the flag, the single-package flow places both as
    before (the federation end-to-end test reads them in place before it records the keys);

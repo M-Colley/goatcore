@@ -1502,7 +1502,9 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         // confirmed before are unchanged (a transport rotation),
                         // confirmation 1 is not asked again: phase 5 is done, and
                         // the phases after it are planned again from the new package.
-                        confirm::Verdict::Continue if s.values.partner_key.is_none()
+                        // A re-binding of their signing key this run (ADR 1289) took
+                        // --partner-key as the new key, and the keyring now holds it.
+                        confirm::Verdict::Continue if (s.values.partner_key.is_none() || confirm::rebound_in(&r.state, &r.id))
                             && s.values.partner_ca_fingerprint.is_empty()
                             && confirm::keys_unchanged(&r.paths, &r.state) =>
                         {
