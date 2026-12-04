@@ -13,8 +13,13 @@
 # each site; a revocation is not owner-filtered (onboardstore/owner.go).
 
 WHO="c28-opkey-$RUN"
-# Both sites update one row; B's, the later, is kept by last write.
-EXPECT="b id_console_onboard resolution operator_keys update_update:keep_local 1"
+# Both sites update one row; B's, the later, is kept by last write. Each site
+# also writes the key's ledger row under the id derived from the kind and the
+# key (onboardstore/ledger.go), so the second insert of that id is an
+# insert_exists resolution at each site, the later write kept at both.
+EXPECT="b id_console_onboard resolution operator_keys update_update:keep_local 1
+a id_console_onboard resolution goat_revocations insert_exists:apply_remote 1
+b id_console_onboard resolution goat_revocations insert_exists:keep_local 1"
 
 seed() {
   local id

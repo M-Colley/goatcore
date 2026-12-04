@@ -392,7 +392,7 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 		return nil, fmt.Errorf("lock operator key request: %w", err)
 	}
 	var liveID string
-	err = tx.GetContext(ctx, &liveID, `SELECT id FROM operator_keys WHERE handle = $1 AND env = $2 AND status IN ($3, $4)
+	err = tx.GetContext(ctx, &liveID, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status IN ($3, $4)
 		ORDER BY created_at DESC, id LIMIT 1`, row.Handle, row.Env, OperatorKeyRequested, OperatorKeyActive)
 	switch {
 	case err == nil:
@@ -483,14 +483,20 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	// Only while the key is still requested, and with a site configured only
 	// at its owner site: a revoke or another decision made since the read
 	// above is kept, and reported as the state found.
+	// With a ledger (ledger.go) a key revoked there is not approved, and
+	// another key counts as active only if the ledger has not revoked it.
 	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, secret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
+	notRevoked := ""
+	if s.hasLedger() {
+		notRevoked = ` AND NOT goat_revoked('console.operator_key', operator_keys.id)`
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = $2, fingerprint = $3, decided_by = $4, decided_at = $5
 		 WHERE id = $6 AND status = $7
-		   AND NOT EXISTS (SELECT 1 FROM operator_keys o
+		   AND NOT EXISTS (SELECT 1 FROM `+s.operatorKeysView()+` o
 		                    WHERE o.handle = operator_keys.handle AND o.env = operator_keys.env
-		                      AND o.status = $1 AND o.id <> operator_keys.id)`+owned,
+		                      AND o.status = $1 AND o.id <> operator_keys.id)`+notRevoked+owned,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("approve operator key: %w", err)
@@ -556,6 +562,12 @@ func (s *Store) CollectOperatorKey(ctx context.Context, id, handle string) (stri
 
 // RevokeOperatorKey ends a key's life. The caller removes the key file; the
 // portal stops accepting it within one reload interval.
+//
+// With a site configured the revocation is also a row of the ledger
+// goat_revocations (ledger.go), written in the same transaction and once per
+// key however often it is revoked, here or at another site. Every read takes
+// the key's revocation from the ledger, so another site's later write to the
+// row does not make the key active again.
 func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note string) (*OperatorKey, error) {
 	// One transaction with the row locked from the read to the write: a
 	// decision racing the revoke waits, then finds the key revoked and reports
@@ -573,8 +585,15 @@ func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note strin
 	if err != nil {
 		return nil, fmt.Errorf("revoke operator key: %w", err)
 	}
+	if s.hasLedger() {
+		if err := s.writeRevocation(ctx, tx, LedgerOperatorKey, id, revokedBy); err != nil {
+			return nil, err
+		}
+	}
 	if status == OperatorKeyRevoked {
-		_ = tx.Rollback()
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("revoke operator key: commit: %w", err)
+		}
 		return s.OperatorKey(ctx, id) // idempotent: revoking twice is not an error worth raising
 	}
 	if operatorKeyRevokeAfterRead != nil {
@@ -615,7 +634,7 @@ func (s *Store) OperatorKey(ctx context.Context, id string) (*OperatorKey, error
 // handle and env, or "".
 func (s *Store) activeOperatorKeyBeside(ctx context.Context, row *OperatorKey) (string, error) {
 	var id string
-	err := s.db.GetContext(ctx, &id, `SELECT id FROM operator_keys WHERE handle = $1 AND env = $2 AND status = $3 AND id <> $4
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status = $3 AND id <> $4
 		ORDER BY id LIMIT 1`, row.Handle, row.Env, OperatorKeyActive, row.ID)
 	if errors.Is(err, sqlErrNoRows()) {
 		return "", nil
@@ -665,7 +684,7 @@ func (s *Store) queryOperatorKeys(ctx context.Context, where string, args ...any
 	q := `SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 	             secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note,
 	             COALESCE((SELECT r.requested_by FROM operator_key_requesters r WHERE r.id = operator_keys.id), '')
-	        FROM operator_keys ` + where
+	        FROM ` + s.operatorKeysFrom() + ` ` + where
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query operator keys: %w", err)
@@ -739,7 +758,7 @@ func (s *Store) UncollectedOperatorKeys(ctx context.Context, olderThan int64) ([
 	err := s.db.SelectContext(ctx, &out,
 		`SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 		        secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note
-		   FROM operator_keys
+		   FROM `+s.operatorKeysFrom()+`
 		   WHERE status = $1 AND delivered_at = 0 AND secret <> '' AND decided_at < $2
 		   ORDER BY decided_at ASC`,
 		OperatorKeyActive, olderThan)

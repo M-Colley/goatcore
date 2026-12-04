@@ -43,7 +43,7 @@ func (s *Store) SetOperatorKeyHolder(ctx context.Context, id, holderIdentityID s
 func (s *Store) OperatorKeyHolderOf(ctx context.Context, id string) (*OperatorKeyHolder, error) {
 	var h OperatorKeyHolder
 	err := s.db.GetContext(ctx, &h, `SELECT id, handle, email, status, fingerprint, holder_identity_id
-	                                    FROM operator_keys WHERE id = $1`, id)
+	                                    FROM `+s.operatorKeysFrom()+` WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -58,7 +58,7 @@ func (s *Store) OperatorKeyHolderOf(ctx context.Context, id string) (*OperatorKe
 func (s *Store) OperatorKeyHoldersForHandle(ctx context.Context, handle string) ([]OperatorKeyHolder, error) {
 	var out []OperatorKeyHolder
 	err := s.db.SelectContext(ctx, &out, `SELECT id, handle, email, status, fingerprint, holder_identity_id
-	                                        FROM operator_keys
+	                                        FROM `+s.operatorKeysFrom()+`
 	                                       WHERE lower(handle) = lower($1 COLLATE "C")
 	                                       ORDER BY created_at DESC, id DESC`, strings.TrimSpace(handle))
 	if err != nil {
@@ -160,6 +160,11 @@ func (s *Store) CollectOperatorKeyAs(ctx context.Context, id, handle, holderIden
 		if !s.owns(owner) {
 			return "", ErrNotOwnerSite
 		}
+	}
+	if r, err := s.revoked(ctx, tx, LedgerOperatorKey, id); err != nil {
+		return "", err
+	} else if r {
+		row.Status = OperatorKeyRevoked
 	}
 	if row.Status != OperatorKeyActive {
 		return "", fmt.Errorf("%w: %s", ErrOperatorKeyWrongState, row.Status)

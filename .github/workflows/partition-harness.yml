@@ -304,6 +304,8 @@ jobs:
           console-c2-invite-edit-owner-only
           console-c2-operator-key-approve-owner-only
           console-c2-org-edit-owner-only
+          console-c3-invite-revoke-vs-consume
+          console-c3-operator-key-revoke-both-sides
           console-c4-invite-token-both-sides
           console-c4-operator-key-both-sides
           console-c4-org-slug-both-sides

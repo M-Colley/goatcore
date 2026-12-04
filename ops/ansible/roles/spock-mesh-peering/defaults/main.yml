@@ -231,6 +231,10 @@ spock_mesh_id_console_onboard_tables:
   # every site can check the two-person rule. Insert-only (a trigger refuses
   # UPDATE and DELETE); never copied by store-migrate.
   - operator_key_requesters
+  # onboardstore.ReplicatedTables: the revocation ledger (schema version 5, a
+  # console with a site), kinds console.invite and console.operator_key.
+  # Insert-only; never copied by store-migrate.
+  - goat_revocations
 
 spock_mesh_id_console_orgs_tables:
   - orgs

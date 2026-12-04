@@ -61,8 +61,9 @@ type Store struct {
 	Tables []string
 	// Uncopied are tables of the store that are never copied, and that an
 	// import also requires empty, so it adopts no row already there: the
-	// onboarding store's filer table (onboardstore.ReplicatedTables), whose
-	// rows may arrive from another site (GHSA-2w7v).
+	// onboarding store's filer table and revocation ledger
+	// (onboardstore.ReplicatedTables), whose rows may arrive from another
+	// site (GHSA-2w7v). A table absent from the database counts as empty.
 	Uncopied []string
 	// SQLiteSchema is the schema the SQLite build created (its schema.sql,
 	// verbatim, plus any column only its additive ALTER list added). Export
@@ -250,6 +251,15 @@ func Import(ctx context.Context, st Store, sqlitePath, dsn string) ([]TableRepor
 	}
 
 	for _, t := range st.Uncopied {
+		// A table a later schema version adds (the revocation ledger,
+		// version 5) is absent from a version 1 database: it holds no row.
+		var present bool
+		if err := ptx.GetContext(ctx, &present, `SELECT to_regclass($1) IS NOT NULL`, t); err != nil {
+			return nil, fmt.Errorf("%s.%s: look up postgres table: %w", st.Name, t, err)
+		}
+		if !present {
+			continue
+		}
 		var n int
 		if err := ptx.GetContext(ctx, &n, `SELECT COUNT(*) FROM `+t); err != nil {
 			return nil, fmt.Errorf("%s.%s: count postgres rows: %w", st.Name, t, err)

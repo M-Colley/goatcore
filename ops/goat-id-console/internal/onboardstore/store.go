@@ -33,7 +33,8 @@ var schemaSQL string
 
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
 // tables and columns unchanged. Versions 2 and 3 add owner_site (owner.go),
-// version 4 the value_collisions view (valuecollisions.go); they are applied
+// version 4 the value_collisions view (valuecollisions.go), version 5 the
+// revocation ledger goat_revocations (ledger.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
 var Migrations = []pgstore.Migration{
@@ -41,6 +42,7 @@ var Migrations = []pgstore.Migration{
 	{Version: 2, SQL: ownerSiteSQL},
 	{Version: 3, SQL: ownerSiteKeysSQL},
 	{Version: 4, SQL: valueCollisionsSQL},
+	{Version: 5, SQL: revocationLedgerSQL},
 }
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
@@ -53,7 +55,9 @@ var Tables = []string{"onboard_proposals", "onboard_invites", "ssh_keys", "opera
 // filed each operator-key request: every site needs it to check the
 // two-person rule (inventory C27), and a checkpoint import must still carry
 // no filer (GHSA-2w7v), so it is not in Tables. Its rows are insert-only.
-var ReplicatedTables = []string{"operator_key_requesters"}
+// goat_revocations is the revocation ledger (ledger.go), present in a store
+// opened with a site; its rows are insert-only too.
+var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations"}
 
 // Store wraps the Postgres handle for the onboarding tables.
 type Store struct {
@@ -61,6 +65,8 @@ type Store struct {
 	// site is this console's site and the goatnet's hub; the zero value is
 	// single-site (owner.go).
 	site siteid.Identity
+	// ledger is whether the database holds goat_revocations (ledger.go).
+	ledger bool
 }
 
 // Option configures Open.
@@ -203,6 +209,10 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	if err := backfillOrgSource(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
+	}
+	if st.ledger, err = openLedger(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 	st.db = db
 	return st, nil
