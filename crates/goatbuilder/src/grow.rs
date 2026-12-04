@@ -218,7 +218,10 @@ pub fn grow_with(
         }
     }
 
+    // The hand-over's three steps, framed by the runner (goatbuilder-output-levels.md).
+    crate::runner::phase("1", "write the grown configuration", "");
     if already {
+        crate::runner::skipped(&format!("{TARGET} already holds the grown configuration"));
         checks.push(row(
             "wrote",
             format!("{TARGET} already holds the grown configuration; kept"),
@@ -228,8 +231,10 @@ pub fn grow_with(
             &target,
             &format!("{HEADER}{}", serde_yaml::to_string(&grown).map_err(|e| goat_errors::coded("GB-322", format!("could not write the grown config as YAML: {e}")))?),
         )?;
+        crate::runner::done(&format!("wrote {TARGET}"));
         checks.push(row("wrote", format!("wrote {TARGET}")));
     }
+    crate::runner::phase("2", "hand the rendered files over", "");
     let out = crate::runner::Cmd::new("python3")
         .arg(&renderer)
         .args(&render_args)
@@ -259,12 +264,14 @@ pub fn grow_with(
     {
         checks.push(row("handed over", line.trim().to_string()));
     }
+    crate::runner::phase("3", &format!("remove {LITE_FILE}"), "");
     std::fs::remove_file(&lite_path).map_err(|e| {
         goat_errors::coded(
             "GB-254",
             format!("cannot remove {}: {e}", lite_path.display()),
         )
     })?;
+    crate::runner::done(&format!("removed {LITE_FILE}"));
     checks.push(row(
         "removed",
         format!("removed {LITE_FILE}: no later run takes the lite path"),

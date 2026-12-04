@@ -292,3 +292,73 @@ fn a_renderer_that_refuses_is_not_read_as_nothing_to_hand_over() {
     assert!(stderr.contains("GB-258") && stderr.contains("no SSH public key"), "{stderr}");
     assert!(!t.path().join("ops/goatbuilder").exists());
 }
+
+/// A real run's hand-over is three steps the runner frames
+/// (goatbuilder-output-levels.md, "Where it applies"): each prints its heading,
+/// and under `--progress json` each starts and finishes, all ok.
+#[test]
+fn a_real_grow_prints_its_three_steps() {
+    let t = checkout_with_stand_in_renderer();
+    let out = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
+        .arg("-C")
+        .arg(t.path())
+        .args(["--yes", "grow"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stderr}", out.status);
+    for heading in [
+        "Phase 1 \u{b7} write the grown configuration",
+        "Phase 2 \u{b7} hand the rendered files over",
+        "Phase 3 \u{b7} remove goatlite.yaml",
+    ] {
+        assert!(stderr.contains(heading), "{heading:?} in:\n{stderr}");
+    }
+}
+
+#[test]
+fn a_real_grow_under_progress_json_starts_and_finishes_each_step() {
+    let t = checkout_with_stand_in_renderer();
+    let out = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
+        .arg("-C")
+        .arg(t.path())
+        .args(["--yes", "--progress", "json", "grow"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stderr}", out.status);
+    let events: Vec<serde_json::Value> = stderr.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let of = |kind: &str| -> Vec<String> {
+        events.iter().filter(|e| e["event"] == kind).map(|e| e["step"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    assert_eq!(of("step-start"), ["1", "2", "3"], "{stderr}");
+    assert_eq!(of("step-finish"), ["1", "2", "3"], "{stderr}");
+    for e in events.iter().filter(|e| e["event"] == "step-finish") {
+        assert_eq!(e["result"], "ok", "{e}");
+    }
+}
+
+/// A run that stopped after writing the configuration is run again: the first
+/// step finds it written and says so (`skipped`), and the rest run.
+#[test]
+fn a_grow_run_again_after_the_config_was_written_skips_that_step() {
+    let t = checkout_with_stand_in_renderer();
+    let grow = |args: &[&str]| {
+        test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
+            .arg("-C")
+            .arg(t.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let first = grow(&["--yes", "grow"]);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    // As if the run had stopped after step 1: the lite file is back.
+    std::fs::write(t.path().join("goatlite.yaml"), lite_fixture()).unwrap();
+    let again = grow(&["--yes", "grow"]);
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert!(again.status.success(), "exit {:?}\n{stderr}", again.status);
+    assert!(stderr.contains("Phase 1 \u{b7} write the grown configuration"), "{stderr}");
+    assert!(stderr.contains("  skipped: ops/goatbuilder/goatbuilder.yaml already holds the grown configuration"), "{stderr}");
+    assert!(stderr.contains("Phase 3 \u{b7} remove goatlite.yaml"), "{stderr}");
+}

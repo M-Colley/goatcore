@@ -1632,6 +1632,13 @@ fn long_running(cmd: &Cmd) -> bool {
     )
 }
 
+/// The verbs that are not long-running but have steps of their own, framed by
+/// the runner and kept in a run record (goatbuilder-output-levels.md, "Where it
+/// applies"): a real `grow`'s hand-over.
+fn has_steps_of_its_own(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::Grow { dry_run: false })
+}
+
 /// A command line clap cannot parse: its own message, then the catalog code
 /// (GB-242, gate row C5), and clap's exit code (2). Help and version are not
 /// refusals: they print and exit as clap does.
@@ -1866,7 +1873,7 @@ fn main() {
         progress::log(&format!("goatbuilder {}", std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
         progress::run_start(progress_verb(&cli.cmd));
     }
-    if cli.mock.is_none() && long_running(&cli.cmd) && !writes_no_record(&cli.cmd) {
+    if cli.mock.is_none() && (long_running(&cli.cmd) || has_steps_of_its_own(&cli.cmd)) && !writes_no_record(&cli.cmd) {
         runner::begin(std::path::Path::new(&settings::state_dir_abs(&repo)), run_verb(&cli.cmd), std::env::args().skip(1).collect(), runs::tree_commit(&repo));
     }
     if let Some(owner) = config::owner(&repo) {
