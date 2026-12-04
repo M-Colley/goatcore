@@ -86,7 +86,8 @@ then `ops/dns/generate-mesh-hosts.py --init`); the site's group_vars, copied fro
 founder's with the joining site's own facts (join-node reads a site's facts from the
 top level of its `vars.yml`), binding on the node's own LAN address (`lan_bind_ip` and
 `zenoh_listen_host_override`, which a goatlite's copied values set to the founder's
-box), signing in at the founder's public `oauth2.` name with
+box), mapping its site_id to its DNS zone in `obs_colocated_site_zones` (so `join-node` builds
+the obs stack on its core node, the site having no obs host of its own), signing in at the founder's public `oauth2.` name with
 the goatnet's CA in `netbird_mgmt_trust_certs`; and its certificate manifest under the
 goatnet's CA. For the founder it declares where machines enrol and the client they
 enrol with. For both, it declares the replication that join-node phase 13 wires, as a goatlite's

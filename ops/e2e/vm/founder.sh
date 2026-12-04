@@ -893,6 +893,10 @@ grant_keyd_standby: true
 site_id: $JSITE
 site_id_upper: $JUP
 site_dns_zone: $zone
+# No obs host of its own: its obs stack runs on the core node, which obs.yml
+# builds only for a site mapped to its DNS zone here.
+obs_colocated_site_zones:
+  $JSITE: $zone
 mesh_ip_a: TBD_${JUP}_MESH_IP_A
 # The node's own LAN address for what binds on it: the router's listener and the
 # LAN resolver. goatlite_host stays the founder's goatlite (resolver, STUN, registry).
