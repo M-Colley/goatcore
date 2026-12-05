@@ -857,11 +857,12 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         ev.push(p(6, "A", format!("[joiner] seed-from-peer (pass 2 — data-only copy from founder {}; guarded)", or_q(jfs)), format!("cd '{r}/ops/ansible' && {{ [ -n {jfs_q} ] || {{ echo 'joiner: group_vars/{g}/vars.yml must set join_founder_site (the founder site-id to seed from)'; exit 1; }}; }} && {pre} {inv} {seed_play} -e site_id={site}")));
     }
     // The rest of site-bootstrap, now that Ory is up: the seed's schema wait is
-    // bounded (netbird_schema_wait_seconds) and names its cause. A joiner runs
-    // the whole file again: its pass 3 turns Spock on, which the stack plays set.
+    // bounded (netbird_schema_wait_seconds) and names its cause. A joiner's
+    // pass 3 turns Spock on, which only the after-ory plays read, so it skips
+    // the stack plays as a founder does (no_stack_play_reads_what_a_joiners_pass_3_changes).
     if s.joiner {
         // Ory (Phase 7D) is staged across both sides: see join-node phase 13.
-        ev.push(p(6, "A", "[joiner] re-run site-bootstrap with Spock on (pass 3; Ory node + repset only; prints + saves the setup key)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} {sb} {ev_bootstrap} -e ory_spock_wire_subscriptions=false")));
+        ev.push(p(6, "A", "[joiner] re-run site-bootstrap with Spock on (pass 3; Ory node + repset only; prints + saves the setup key)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} {sb} {ev_bootstrap} -e ory_spock_wire_subscriptions=false --skip-tags stack")));
     } else {
         ev.push(p(6, "A", "the rest of site-bootstrap: wait for the netbird schema, seed the account, print + save the setup key".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} {sb} {ev_bootstrap} --skip-tags stack")));
     }
@@ -4139,11 +4140,12 @@ mod tests {
         let ory = lines.iter().position(|l| l.2.contains("ory-deploy.yml")).unwrap();
         let rest = lines.iter().position(|l| l.2.ends_with("--skip-tags stack")).unwrap();
         assert!(ory < rest, "Ory deploys before the account seed");
-        // A joiner's pass 3 turns Spock on, which the stack plays configure: the whole file again.
+        // A joiner's pass 3 runs the after-ory plays only: the stack plays read
+        // nothing pass 3 changes, so they would repeat pass 1 to no effect.
         let j = phase_lines(&test_site(true), &o);
         let jsb: Vec<&(u32, String, String)> = j.iter().filter(|l| l.2.contains(" site-bootstrap")).collect();
         assert!(jsb[0].2.ends_with("--skip-tags after-ory"));
-        assert!(!jsb[1].2.contains("--skip-tags"), "{}", jsb[1].2);
+        assert!(jsb[1].2.ends_with("-e ory_spock_wire_subscriptions=false --skip-tags stack"), "{}", jsb[1].2);
         // A joiner's site_id is a play variable: an extra one reaches every host.
         for l in &jsb {
             assert!(l.2.contains(" site-bootstrap-for.yml -e bootstrap_site=zagros "), "{}", l.2);
@@ -4527,6 +4529,56 @@ mod tests {
         assert!(part[..first_after].iter().all(|t| *t == "stack") && part[first_after..].iter().all(|t| *t == "after-ory"), "{part:?}");
         assert!(tags[1 + first_after].0.contains("seed account"), "{}", tags[1 + first_after].0);
         assert!(text.contains("netbird_schema_wait_seconds"), "the schema wait is bounded by a named variable");
+    }
+
+    /// A joiner's pass 3 skips the `stack` plays on the strength of this: no
+    /// `stack` play reads a variable that differs between pass 1 and pass 3, so
+    /// running them again in pass 3 would only repeat pass 1. A `stack` play that
+    /// starts reading one must make pass 3 run it again.
+    #[test]
+    fn no_stack_play_reads_what_a_joiners_pass_3_changes() {
+        let text = std::fs::read_to_string(repo_root().join("ops/ansible/site-bootstrap.yml")).unwrap();
+        let plays: Vec<serde_yaml::Value> = serde_yaml::from_str(&text).unwrap();
+        let stack: Vec<&serde_yaml::Value> = plays.iter().filter(|p| p.get("tags").and_then(|t| t.as_sequence()).is_some_and(|t| t.iter().any(|x| x.as_str() == Some("stack")))).collect();
+        assert!(stack.len() > 5, "{}", stack.len());
+        // What the stack plays bring in: their imported play, the task files
+        // and the roles they or it import, read as text.
+        let mut bodies: Vec<(String, String)> = stack.iter().map(|p| (p.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(), serde_yaml::to_string(p).unwrap())).collect();
+        bodies.push(("mgmt-host.yml".into(), std::fs::read_to_string(repo_root().join("ops/ansible/mgmt-host.yml")).unwrap()));
+        let (mut files, mut roles) = (Vec::new(), Vec::new());
+        for (_, b) in &bodies {
+            let lines: Vec<&str> = b.lines().map(str::trim).collect();
+            for (i, l) in lines.iter().enumerate() {
+                if let Some(f) = l.split_whitespace().find(|w| w.starts_with("tasks/") && w.ends_with(".yml")) {
+                    files.push(f.to_string());
+                }
+                let role = l.strip_prefix("- role: ").or_else(|| l.strip_prefix("role: "))
+                    .or_else(|| l.strip_prefix("name: ").filter(|_| i > 0 && lines[i - 1].ends_with("_role:")));
+                if let Some(r) = role {
+                    roles.push(r.trim_matches('"').to_string());
+                }
+            }
+        }
+        assert!(roles.iter().any(|r| r == "traefik") && files.iter().any(|f| f == "tasks/pgbackrest-config-preflight.yml"), "{roles:?} {files:?}");
+        for f in &files {
+            bodies.push((f.clone(), std::fs::read_to_string(repo_root().join("ops/ansible").join(f)).unwrap()));
+        }
+        let mut dirs: Vec<std::path::PathBuf> = roles.iter().map(|r| repo_root().join("ops/ansible/roles").join(r)).collect();
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|x| x == "yml" || x == "j2") {
+                    bodies.push((path.display().to_string(), std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        for var in ["participates_in_spock", "has_durable_independent_state", "ory_spock_wire_subscriptions"] {
+            for (n, b) in &bodies {
+                assert!(!b.contains(var), "{n} reads {var}: a joiner's pass 3 must run the stack plays again");
+            }
+        }
     }
 
     /// A burn-down on the fixture: reverse phase order, every converged record

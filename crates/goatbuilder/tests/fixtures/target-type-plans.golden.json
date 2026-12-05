@@ -3116,7 +3116,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-b -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-b -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",
@@ -6276,7 +6276,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-c -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_C_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_C_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_C_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-c -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_C_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_C_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_C_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",
@@ -12034,7 +12034,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-b -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-b -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",
@@ -14426,7 +14426,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=gamma -e 'postgres_superuser_password={{ lookup(\"env\", \"GAMMA_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"GAMMA_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"GAMMA_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=gamma -e 'postgres_superuser_password={{ lookup(\"env\", \"GAMMA_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"GAMMA_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"GAMMA_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",
@@ -15595,7 +15595,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=delta -e 'postgres_superuser_password={{ lookup(\"env\", \"DELTA_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"DELTA_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"DELTA_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap-for.yml -e bootstrap_site=delta -e 'postgres_superuser_password={{ lookup(\"env\", \"DELTA_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"DELTA_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"DELTA_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",
@@ -20247,7 +20247,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=zagros-b -e bootstrap_owner_email=\"$OWNER_EMAIL\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=zagros-b -e bootstrap_owner_email=\"$OWNER_EMAIL\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_B_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"ZAGROS_B_BKP_KEY\") }}' -e ory_spock_wire_subscriptions=false --skip-tags stack"
     },
     {
       "name": "phase",

@@ -1350,15 +1350,15 @@ fi
 #     for the netbird schema (bounded: netbird_schema_wait_seconds, default 300 s,
 #     and the rescue names the cause), seeds the account and prints the single-use
 #     bootstrap setup key — SAVE IT (phase 11 needs it; phase 8 mints its own); then the plays after
-#     it. A founder runs only that part (--skip-tags stack). A joiner runs the whole
-#     file again: its pass 3 turns Spock on, which the stack plays configure.
+#     it (--skip-tags stack). A joiner's pass 3 does the same with Spock on: only
+#     the after-ory plays read it, so the stack plays would only repeat pass 1.
 #     Ory (Phase 7D) is staged across both sides so each step passes: pass 3
 #     builds the joiner's Ory node and repset only (ory_spock_wire_subscriptions=
 #     false), the founder mirror below subscribes without reconciling history,
 #     then the joiner's spock-mesh-wire subscribes and reconciles both ways.
 if [ "$JOINER" = 1 ]; then
 step 6 A "[joiner] re-run site-bootstrap with Spock on (pass 3; Ory node + repset only; prints + saves the setup key)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $SB $BOOTSTRAP_EV -e ory_spock_wire_subscriptions=false"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $SB $BOOTSTRAP_EV -e ory_spock_wire_subscriptions=false --skip-tags stack"
 else
 step 6 A "the rest of site-bootstrap: wait for the netbird schema, seed the account, print + save the setup key" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} site-bootstrap.yml $BOOTSTRAP_EV --skip-tags stack"

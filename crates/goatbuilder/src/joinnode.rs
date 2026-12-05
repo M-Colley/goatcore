@@ -1958,7 +1958,8 @@ impl Converge<'_> {
         // Pass 1 runs site-bootstrap's `stack` plays only, as standup's
         // phase 5 does: the `after-ory` plays wait for the management
         // service, which waits for Hydra, which the next step deploys.
-        // Pass 3 runs the whole file once Ory is up.
+        // Pass 3 runs the after-ory plays once Ory is up: the stack plays
+        // read nothing pass 3 changes, so running them again repeats pass 1.
         ev.push(p13("A", "[core, joiner] pass 1 — bootstrap without Spock, the stack plays only (AutoMigrate creates the schema once, on the empty DB; Postgres initialises with the founder's encoding; the after-ory plays wait for Ory, deployed next)", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {p1} --skip-tags after-ory")));
         ev.push(p13("A", "[core, joiner] the service deploys the seed needs (kratos/hydra schemas): ory", format!("cd '{r}/ops/ansible' && {pre} {inv} ory-deploy.yml --limit {node} -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{upper}_PG_PASS\") }}}}'")));
         ev.push(p13("A", &format!("[core, joiner] pass 2 — seed-from-peer: data-only copy from founder {founder_site} (fails loud if the account is populated)"), format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {seed_play} -e site_id={site}")));
@@ -1972,7 +1973,7 @@ impl Converge<'_> {
         // subscription on the peer, so the three steps below are staged:
         // joiner node+repset, founder node+repset+subscription, joiner
         // subscription+reconcile (which copies history both ways).
-        ev.push(p13("A", "[core, joiner] pass 3 — bootstrap with Spock: netbird subscriptions on both sides, polled to replicating; Ory node + repset only", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {ev_secrets} -e ory_spock_wire_subscriptions=false")));
+        ev.push(p13("A", "[core, joiner] pass 3 — bootstrap with Spock: netbird subscriptions on both sides, polled to replicating; Ory node + repset only", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {ev_secrets} -e ory_spock_wire_subscriptions=false --skip-tags stack")));
         ev.push(p13("A", &format!("[core, joiner] the founder-side mirror on {founder_group}, peer={site} only (the same change, not a follow-up): netbird + Ory node, repset, subscription"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(founder_group))));
         ev.push(p13("A", "[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile", format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}")));
         // And once the joiner's subscriptions from the founder have caught
@@ -6593,16 +6594,16 @@ mod tests {
 
     /// Pass 1 runs site-bootstrap's `stack` plays only: the `after-ory` plays
     /// end on the management service, which waits for Hydra, and Ory is the
-    /// next step. Pass 3, after Ory, runs the whole file, as standup's
-    /// joiner does.
+    /// next step. Pass 3, after Ory, runs the `after-ory` plays only, as
+    /// standup's joiner does: the stack plays read nothing pass 3 changes.
     #[test]
-    fn pass_1_runs_the_stack_plays_only_and_pass_3_the_whole_file() {
+    fn pass_1_runs_the_stack_plays_only_and_pass_3_the_after_ory_plays() {
         let t = joiner_checkout();
         let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let core: Vec<&Phase> = ph.iter().filter(|p| p.label.contains("[core, joiner]") && !p.cmd.contains("spock-join-replication-declared.yml")).collect();
         assert!(core[0].label.contains("pass 1") && core[0].cmd.ends_with(" --skip-tags after-ory"), "{}", core[0].cmd);
         assert!(core[1].cmd.contains("ory-deploy.yml"), "Ory follows pass 1: {}", core[1].cmd);
-        assert!(core[4].label.contains("pass 3") && !core[4].cmd.contains("--skip-tags"), "{}", core[4].cmd);
+        assert!(core[4].label.contains("pass 3") && core[4].cmd.ends_with(" -e ory_spock_wire_subscriptions=false --skip-tags stack"), "{}", core[4].cmd);
     }
 
     /// A stand-in for the end-state model: prints `services` (JSON) as the
