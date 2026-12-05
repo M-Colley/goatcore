@@ -1260,15 +1260,18 @@ def admin_ids(side, db):
                                         WHERE coalesce(metadata_public -> 'groups', '[]'::jsonb) ? 'PLATFORM-ADMIN';""")}
 
 
-def owner_copy_script_head(fsub, origin, marker):
-    """The node session of an owner copy, up to its first COPY: the
+def owner_copy_script_head(fsub, origin, marker, path):
+    """The node session of an owner copy, up to its first COPY: `path`, the
+    node's path_line for the database (CATALOG_PATH where a login owns it;
+    nothing where postgres does, so the database keeps its own search_path
+    and the guard triggers that fire in the copy resolve their functions,
+    as they do for the subscription's copy and every other session here); the
     application_name and replication origin the platform-admin guard reads as
     the provider's table copy (with the marker row naming the subscription and
     this session's user), then one transaction in repair mode (not replicated)
     and replica role (no foreign-key triggers)."""
     app = (fsub + "_copy")[:63]
-    lines = ["\\set ON_ERROR_STOP on",
-             "SET search_path = pg_catalog, pg_temp;",
+    lines = ["\\set ON_ERROR_STOP on"] + [x for x in path.splitlines() if x] + [
              f"SET application_name = {lit(app)};",
              f"SELECT pg_replication_origin_session_setup({lit(origin)});",
              "BEGIN;",
@@ -1280,10 +1283,10 @@ def owner_copy_script_head(fsub, origin, marker):
     return "\n".join(lines) + "\n"
 
 
-def owner_copy_script_start(fsub, origin, marker):
+def owner_copy_script_start(fsub, origin, marker, path):
     """The node session's script up to its first COPY, with the session
     options every session here starts with and each value bound."""
-    return bind(SESSION + owner_copy_script_head(fsub, origin, marker))
+    return bind(SESSION + owner_copy_script_head(fsub, origin, marker, path))
 
 
 def founder_copy_script(t):
@@ -1313,7 +1316,7 @@ def owner_copy(node, site, db, fsub, tables, marker):
     w = subprocess.Popen(node.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        w.stdin.write(owner_copy_script_start(fsub, origin, marker).encode())
+        w.stdin.write(owner_copy_script_start(fsub, origin, marker, node.path_line(db)).encode())
         for t in tables:
             w.stdin.write(f"DELETE FROM {t};\nCOPY {t} FROM STDIN;\n".encode())
             r = subprocess.Popen(site.prefix + ["-d", db, "-tAXq", "-v", "ON_ERROR_STOP=1"],
@@ -2431,20 +2434,26 @@ def self_test():
     finally:
         globals().update(saved_cm)
     assert "regclass::text" not in inspect.getsource(copy_checks), "copy_checks names a table without its schema"
-    start = owner_copy_script_start("sub_a_to_b", "spk_origin", True)
+    start = owner_copy_script_start("sub_a_to_b", "spk_origin", True, CATALOG_PATH)
     assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
     assert "\\set reseed_v0 'sub_a_to_b_copy'" in start and "SET application_name = :'reseed_v0';" in start, start
     fcs = founder_copy_script('"public"."t"')
     assert fcs.startswith(SESSION) and fcs.endswith('COPY (SELECT * FROM "public"."t") TO STDOUT;\n'), fcs
-    head = shown(owner_copy_script_head("sub_a_to_b", "spk_origin", True))
+    head = shown(owner_copy_script_head("sub_a_to_b", "spk_origin", True, CATALOG_PATH))
     assert head.startswith("\\set ON_ERROR_STOP on\nSET search_path = pg_catalog, pg_temp;\n"), head
+    # A database postgres owns keeps its own search_path in the owner copy, as
+    # in every other session (path_line): its guard triggers call their
+    # functions unqualified (the revocation guard's goat_revoked).
+    own = shown(owner_copy_script_head("sub_a_to_b", "spk_origin", True, ""))
+    assert "search_path" not in own and own.startswith("\\set ON_ERROR_STOP on\nSET application_name"), own
+    assert "path_line(db)" in inspect.getsource(owner_copy), "owner_copy does not take the database's path_line"
     assert "SET application_name = 'sub_a_to_b_copy';" in head, head
     assert "pg_replication_origin_session_setup('spk_origin')" in head, head
     assert head.index("BEGIN;") < head.index("spock.repair_mode(true)") < head.index("session_replication_role = replica"), head
     assert "INSERT INTO public.goat_reseed_copy (sub_name, copy_user) VALUES ('sub_a_to_b', session_user)" in head, head
-    assert "goat_reseed_copy" not in shown(owner_copy_script_head("sub_a_to_b", "spk_origin", False))
+    assert "goat_reseed_copy" not in shown(owner_copy_script_head("sub_a_to_b", "spk_origin", False, CATALOG_PATH))
     long_sub = "s" * 70
-    assert f"SET application_name = '{(long_sub + '_copy')[:63]}';" in shown(owner_copy_script_head(long_sub, "o", False))
+    assert f"SET application_name = '{(long_sub + '_copy')[:63]}';" in shown(owner_copy_script_head(long_sub, "o", False, CATALOG_PATH))
     assert owner_copy_script_tail() == "COMMIT;\nSELECT pg_replication_origin_session_reset();\n"
     class WritersSide:
         def __init__(self, pending):
