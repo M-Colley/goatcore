@@ -8,10 +8,9 @@
 # PUT) and portal_enrol_slot (reg_restamp, reg_enrol in ../admin-stores.sh).
 #
 # Pass beyond the common conditions: the re-stamp at B is refused; after heal
-# the hub's re-stamp is in force at both sites. Fails today
-# (expected-failing.tsv): B's enrolment, made while it had not seen the
-# re-stamp, ships its whole row and wins last write wins per row; nothing at
-# Spock's apply keeps the hub's captured re-stamp.
+# the hub's re-stamp is in force at both sites. Registry schema version 25: at
+# A, B's enrolment arrives in an assignment A holds a re-stamp for and keeps A's
+# record; at B, the hub's re-stamp row writes its values to the slot.
 
 SB="c2c-b-$RUN"
 EXPECT=""

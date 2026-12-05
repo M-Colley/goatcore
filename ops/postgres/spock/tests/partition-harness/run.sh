@@ -497,6 +497,7 @@ HUB_DIRECTIVES_NETBIRD_TOKEN_FILE=$NB_TOKEN_FILE
 HUB_DIRECTIVES_TEXTFILE=
 HUB_DIRECTIVES_POSTGRES=$PFX-$s
 HUB_DIRECTIVES_OWNER_REASSERT=true
+HUB_DIRECTIVES_PORTAL_DB=portal_registry
 ENV
 done
 directive() { # directive <site> <kind> <subject> [body json]  -> prints the directive id

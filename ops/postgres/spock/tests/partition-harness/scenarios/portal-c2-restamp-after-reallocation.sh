@@ -10,11 +10,15 @@
 #
 # Pass beyond the common conditions: after heal the slot holds the new system
 # and its enrolment at both sites; the re-stamp of the old assignment was not
-# applied. Fails today (expected-failing.tsv): the re-stamp ships A's whole
-# row, the old assignment included, and wins last write wins per row.
+# applied. Registry schema version 25: at B, the hub's re-stamp of the old
+# assignment queues the slot, and B's directives tick after heal writes it
+# again, so its row reaches A later than the hub's re-stamp.
 
 SB="c2r-b-$RUN"; SB2="c2r-b2-$RUN"
-EXPECT=""
+# At A, B's three writes in the cut (the revoke and the allocation of the
+# re-allocation, then the enrolment) each lose to the hub's later re-stamp;
+# B's re-assert after heal is what carries the new assignment to A.
+EXPECT="a portal_registry resolution slots update_update:keep_local 3"
 
 seed() {
   reg_sites

@@ -20,7 +20,7 @@ import (
 // public schema,
 // SELECT, INSERT, UPDATE and DELETE on every table but schema_migrations
 // (SELECT only) and the two tables only Spock's apply and a re-seed write
-// (goat_reseed_copy, portal_apply_refused: nothing), USAGE on every sequence, and EXECUTE on every function that
+// (goat_reseed_copy, portal_apply_refused, portal_slot_reassert_due: nothing), USAGE on every sequence, and EXECUTE on every function that
 // is not a trigger function. The running portal applies no migration
 // (Open).
 //
@@ -85,7 +85,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, ` + l + `;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + l + `;
 REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM ` + l + `;
 DO $goat_install$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['public.goat_reseed_copy', 'public.portal_apply_refused'] LOOP
+  FOREACH t IN ARRAY ARRAY['public.goat_reseed_copy', 'public.portal_apply_refused', 'public.portal_slot_reassert_due'] LOOP
     IF to_regclass(t) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON %s FROM ` + escapeFormat(l) + `', t);
     END IF;

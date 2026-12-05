@@ -281,11 +281,13 @@ var ReplicatedTables = []string{
 // §3.2): the site's name, the API-key digests a site learns on first use,
 // the audit log and its cursor, progress counters, trashgoat specs,
 // vendor_topic_activity, which nothing writes, the changes this site's apply
-// did not take (schema version 22), and a re-seed's copy markers.
+// did not take (schema version 22), a re-seed's copy markers, and the slots
+// this site's owner re-assert writes again after heal (schema version 25).
 var LocalTables = []string{
 	"portal_site",
 	"portal_apply_refused",
 	"goat_reseed_copy",
+	"portal_slot_reassert_due",
 	"vendor_api_key_digests",
 	"audit_events",
 	"audit_replay_cursor",
@@ -301,10 +303,10 @@ var LocalTables = []string{
 // version 4 (ops/ci/check-admin-repset-tables.py).
 var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
 
-// ApplyOnlyTables are the local tables of schema version 22 that only Spock's
-// apply and a re-seed write. The portal's login has no grant on them, so it
+// ApplyOnlyTables are the local tables of schema versions 22 and 25 that only
+// Spock's apply, a re-seed and the owner's re-assert write. The portal's login has no grant on them, so it
 // cannot see them, and Open does not look for them.
-var ApplyOnlyTables = []string{"portal_apply_refused", "goat_reseed_copy"}
+var ApplyOnlyTables = []string{"portal_apply_refused", "goat_reseed_copy", "portal_slot_reassert_due"}
 
 // openTables are the tables Open requires: every table the portal's login uses.
 func openTables() []string {

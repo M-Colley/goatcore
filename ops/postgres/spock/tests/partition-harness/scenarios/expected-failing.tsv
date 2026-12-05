@@ -2,5 +2,3 @@
 # Each still runs and is reported FAILING; the job fails if one passes while listed here,
 # or if a scenario fails that is not listed.
 portal-c4-prefix-both-sides	design §3.1 class 4 not built for orgs: vendors.prefix is a secondary unique index (the key is a random id), so on heal each site logs 23505 on vendors_prefix_key and keeps its own org row; the sites keep different org rows (drift-watch fails) until the prefix is the key
-portal-c2-custody-restamp-by-hub	design island-mode-multi-writer.md §5.2 version 10 builds the local half only: B's enrolment, made before it saw the hub's re-stamp, ships its whole row and wins last write wins per row; nothing at Spock's apply keeps the captured re-stamp
-portal-c2-restamp-after-reallocation	design island-mode-multi-writer.md §5.2: two allowed writers on two sides of a cut are not ordered. B, the owner, keeps its re-allocation when the hub's re-stamp of the old assignment arrives (version 22); A keeps the hub's later local write over B's re-allocation, last write wins per row, so the sites differ on the slot until the owner writes it again

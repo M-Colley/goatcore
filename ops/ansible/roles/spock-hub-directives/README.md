@@ -53,6 +53,15 @@ counted and retried on the next run, and an identity with 3 attempts in one hour
 The log line names the identity id, the queue reason, the result and the attempt number
 only.
 
+The same run, where the portal registry is in Postgres (`spock_hub_directives_portal_db`,
+set from `portal_db_name` when `portal_store` is `postgres`), also writes again each slot
+this site owns that a hub re-stamp of an earlier assignment arrived for
+(`portal_slot_reassert()`, registry schema version 25): the slot's row then reaches the
+hub later than the re-stamp, so the newer assignment stands at both sites. Each slot is
+written on its own: one a local guard refuses stays queued, is named in a warning and
+counts as a failed re-issue, and the others are still written. A registry without that
+function is skipped; a failed call counts as a failed re-issue.
+
 The flag is off by default: turn it on once every site runs the receiving triggers in
 that file. The owner's rule for credentials (within one cut its rows win) applies from
 install, so until the flag is on, the owner and another site each keep their own

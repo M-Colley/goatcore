@@ -42,7 +42,12 @@
 #                             so no database password is needed
 #   HUB_DIRECTIVES_OWNER_REASSERT  true to re-issue the identities this site
 #                             queued after a partition heals (goat_owner_reassert,
-#                             hub-authority/kratos.sql); off unless "true"
+#                             hub-authority/kratos.sql); off unless "true".
+#                             With HUB_DIRECTIVES_PORTAL_DB, also writes again the
+#                             portal registry slots this site owns and queued
+#                             (portal_slot_reassert, registry schema version 25)
+#   HUB_DIRECTIVES_PORTAL_DB  the portal registry database at this site; empty
+#                             when no portal registry here
 #
 # The re-issue step logs, per identity, only its id, the queue reason, the
 # result, the attempt number and the count of rows re-issued: never a row.
@@ -268,6 +273,23 @@ if [[ "${HUB_DIRECTIVES_OWNER_REASSERT:-false}" == true && -n "${HUB_DIRECTIVES_
     esac
     echo "spock-hub-directives: reassert $rid $reason $result attempt $((attempts+1))"
   done < <(sql kratos "SELECT identity_id, reason, attempts FROM public.goat_owner_reassert_list();" | tr '|' '\t')
+fi
+# The portal registry's slots this site owns whose row another site may hold
+# older than this site's after a heal: written again, unchanged, in one
+# transaction. A registry below schema version 25 has no queue.
+if [[ "${HUB_DIRECTIVES_OWNER_REASSERT:-false}" == true && -n "${HUB_DIRECTIVES_PORTAL_DB:-}" ]]; then
+  if [[ "$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT to_regprocedure('public.portal_slot_reassert()') IS NOT NULL;")" == t ]]; then
+    if n=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT public.portal_slot_reassert();"); then
+      # A slot a local guard refused stays queued (the function names it in a
+      # warning); each one counts as a failed re-issue, retried next run.
+      q=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT count(*) FROM public.portal_slot_reassert_due;") || q=0
+      echo "spock-hub-directives: portal slots re-asserted: $n; still queued: $q"
+      reassert_failed=$((reassert_failed+q))
+    else
+      reassert_failed=$((reassert_failed+1))
+      echo "spock-hub-directives: portal slot re-assert failed; retried next run" >&2
+    fi
+  fi
 fi
 
 if [[ -n "${HUB_DIRECTIVES_TEXTFILE:-}" ]]; then

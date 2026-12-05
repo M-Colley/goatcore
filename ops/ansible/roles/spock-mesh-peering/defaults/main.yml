@@ -283,6 +283,7 @@ spock_mesh_admin_local_tables:
     - portal_site
     - portal_apply_refused
     - goat_reseed_copy
+    - portal_slot_reassert_due
     - vendor_api_key_digests
     - audit_events
     - audit_replay_cursor
