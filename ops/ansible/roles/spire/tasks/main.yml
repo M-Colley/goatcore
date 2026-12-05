@@ -537,9 +537,9 @@
   loop_control:
     label: "{{ item.item.trust_domain | default('?') }}"
 
-- name: spire | is the agent already attested? (persisted SVID on disk)
+- name: spire | is the agent already attested? (its attested data on disk, agent-data.json)
   ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
+    path: "{{ spire_data_dir }}/agent/agent-data.json"
   register: spire_agent_svid
 
 - name: spire | generate one-time join token (only when agent not yet attested)

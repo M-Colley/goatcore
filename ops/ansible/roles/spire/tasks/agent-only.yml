@@ -69,7 +69,6 @@
   ansible.builtin.command:
     cmd: >-
       docker exec spire-server {{ spire_bin_dir }}/spire-server bundle show
-      -socketPath /run/spire/sockets/server.sock
   register: spire_bundle_export
   changed_when: false
   delegate_to: "{{ spire_ca_holder }}"
@@ -95,14 +94,13 @@
 
 - name: spire agent-only | does this agent already hold an SVID
   ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
+    path: "{{ spire_data_dir }}/agent/agent-data.json"
   register: spire_agent_svid_remote
 
 - name: spire agent-only | mint a join token on the CA holder
   ansible.builtin.command:
     cmd: >-
       docker exec spire-server {{ spire_bin_dir }}/spire-server token generate
-      -socketPath /run/spire/sockets/server.sock
       -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}
   register: spire_token_gen_remote
   changed_when: true
@@ -156,7 +154,7 @@
 
 - name: spire agent-only | the agent must actually obtain an SVID
   ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
+    path: "{{ spire_data_dir }}/agent/agent-data.json"
   register: spire_agent_svid_after
   retries: 12
   delay: 5
