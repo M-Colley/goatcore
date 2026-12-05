@@ -5,34 +5,25 @@
 # same first member of a zero-admin org; after heal the org has one active
 # nomination for that member at both sites.
 #
-# Driven by: SQL in the shape of reconcileFirstMember
-# (ops/goat-zenoh-portal/internal/api/govern_seed.go) through the registry's
-# NominateGovernAdmin (internal/registry/govern.go): it nominates only when the
-# org has no active row for the member, under GovernAdminIDFor's id: "gadm-"
-# and the first 16 hex characters of sha256("goat-govern-admin:" + org + ":" +
-# identity), so both sites write the same row.
+# Driven by: the portal's own NominateGovernAdmin
+# (ops/goat-zenoh-portal/internal/registry/govern.go) as reconcileFirstMember
+# (internal/api/govern_seed.go) calls it, with the portal's own nominator, run
+# at each site (reg_go govern-first-member). The id of that nomination is
+# GovernAdminIDFor, a hash of org and identity, so both sites insert the same
+# row: Spock records the second insert of it at each site as insert_exists.
 
 ORG="h$(xid | cut -c1-8)"
 WHO="$(xid)"
-# Both sites insert the same nomination row, so the second insert of that id is an
-# insert_exists resolution at each site, and both keep the same row.
 EXPECT="a portal_registry resolution govern_admins insert_exists:apply_remote 1
 b portal_registry resolution govern_admins insert_exists:keep_local 1"
 
-reconcile() { # reconcile <site>   one timer pass at that site
-  local id
-  id="gadm-$(printf '%s' "goat-govern-admin:$ORG:$WHO" | sha256sum | cut -c1-16)"
-  if [[ "$(reg "$1" "SELECT count(*) FROM govern_admins WHERE org = '$ORG' AND identity_id = '$WHO' AND status = 'active';")" == 0 ]]; then
-    reg "$1" "INSERT INTO govern_admins (id, org, identity_id, nominated_by, created_at)
-              VALUES ('$id', '$ORG', '$WHO', 'system:govern-first-member', $(now_s));"
-  fi
-}
-write_a() { reconcile a; }
-write_b() { reconcile b; }
+write_a() { reg_go a govern-first-member "$ORG" "$WHO" > "$SCRATCH/a"; }
+write_b() { reg_go b govern-first-member "$ORG" "$WHO" > "$SCRATCH/b"; }
 
 check() {
   local s
   for s in a b; do
+    expect_eq "$s: the reconcile nominated $WHO while cut off" "$(grep -c '^gadm-' "$SCRATCH/$s")" 1
     expect_eq "$s: active nominations of $WHO in $ORG" \
       "$(reg "$s" "SELECT count(*) FROM govern_admins WHERE org = '$ORG' AND identity_id = '$WHO' AND status = 'active';")" 1
   done

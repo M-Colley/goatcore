@@ -286,6 +286,13 @@ reg_claim() { # reg_claim <site> <system handle>  -> the claimed slot's anchor, 
   echo "${out:-refused: slot pool exhausted}"
 }
 
+reg_go() { # reg_go <site> <subcommand> [arg ...]   the portal's own code at that site (portal-schema/main.go)
+  local site="$1" sub="$2"; shift 2
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+    --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+    "$sub" "host=$PFX-$site user=postgres password=$PW dbname=portal_registry sslmode=disable" "$@"
+}
+
 reg_render() { # reg_render <site> <dir>   the portal's renderACL at that site, into <dir>/config.json5
   # The router config starts as portal-schema/router-base.json5; acl.Render adds
   # each approved org of that site's registry that the config does not hold yet.

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,7 +24,8 @@ import (
 //	   other formats (json/cbor/msgpack/text/raw) decode in the browser
 //	   without needing schema fetch.
 //	3. Look up the schema row for the topic. 409 if no body uploaded yet.
-//	4. Read the descriptor bytes from disk via the schemastore.
+//	4. Read the descriptor bytes from the schema row (from disk via the
+//	   schemastore for a row uploaded before registry schema version 21).
 //	5. Fetch n recent samples from Zenoh.
 //	6. For each sample, extract the payload bytes from sample.Value and
 //	   decode against the descriptor. Report per-sample error rather than
@@ -152,13 +152,7 @@ func (s *Server) handleDecoded(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		schemaVersion = schemaRow.Version
-		rc, oerr := s.schemas.Open(schemaRow.FilePath)
-		if oerr != nil {
-			writeError(w, http.StatusInternalServerError, "store", oerr.Error())
-			return
-		}
-		descriptorBytes, err = io.ReadAll(rc)
-		_ = rc.Close()
+		descriptorBytes, err = schemaRow.Body(s.schemas.Open)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "store", err.Error())
 			return

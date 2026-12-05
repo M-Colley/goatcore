@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -1152,12 +1151,7 @@ func (s *Server) validateFormatAgainstLatestSchema(ctx context.Context, topicID 
 		}
 		return nil
 	}
-	rc, err := s.schemas.Open(row.FilePath)
-	if err != nil {
-		return nil
-	}
-	defer rc.Close()
-	body, err := io.ReadAll(rc)
+	body, err := row.Body(s.schemas.Open)
 	if err != nil {
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -29,6 +30,24 @@ type TopicSchema struct {
 	// version 5): the id is derived from (topic, version) and says nothing
 	// about when a schema arrived.
 	UploadedOrder int64 `db:"uploaded_order" json:"-"`
+	// Content is the schema's bytes (schema version 21), so every site that
+	// holds the row can read them. Nil on a row uploaded before version 21:
+	// that row's bytes are only in the file at FilePath.
+	Content []byte `db:"content" json:"-"`
+}
+
+// Body returns the schema's bytes: the row's own, or, for a row uploaded
+// before they were kept in the row, the file at FilePath read through open.
+func (s *TopicSchema) Body(open func(rel string) (io.ReadCloser, error)) ([]byte, error) {
+	if s.Content != nil {
+		return s.Content, nil
+	}
+	rc, err := open(s.FilePath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	return io.ReadAll(rc)
 }
 
 // schemaVersionRe matches the allowed version label: `v` followed by one
@@ -84,9 +103,9 @@ func ValidCompatibility(c string) error {
 	return nil
 }
 
-// InsertSchema writes a new schema row. Caller is responsible for first
-// persisting the file bytes to disk and supplying FilePath + SHA256 +
-// SizeBytes. Returns ErrSchemaExists if (topic_id, version) collides.
+// InsertSchema writes a new schema row, with its bytes in Content. The caller
+// also writes the file and supplies FilePath + SHA256 + SizeBytes. Returns
+// ErrSchemaExists if (topic_id, version) collides.
 func (r *Registry) InsertSchema(ctx context.Context, s *TopicSchema) (int64, error) {
 	if err := ValidSchemaVersion(s.Version); err != nil {
 		return 0, err
@@ -103,9 +122,9 @@ func (r *Registry) InsertSchema(ctx context.Context, s *TopicSchema) (int64, err
 	s.UploadedAt = time.Now().Unix()
 	var id int64
 	err := r.db.GetContext(ctx, &id,
-		`INSERT INTO topic_schemas (topic_id, version, compatibility, format, file_path, size_bytes, sha256, uploaded_at, uploaded_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		s.TopicID, s.Version, s.Compatibility, s.Format, s.FilePath, s.SizeBytes, s.SHA256, s.UploadedAt, s.UploadedBy)
+		`INSERT INTO topic_schemas (topic_id, version, compatibility, format, file_path, size_bytes, sha256, uploaded_at, uploaded_by, content)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		s.TopicID, s.Version, s.Compatibility, s.Format, s.FilePath, s.SizeBytes, s.SHA256, s.UploadedAt, s.UploadedBy, s.Content)
 	if err != nil {
 		if pgstore.IsUniqueViolation(err) {
 			return 0, ErrSchemaExists

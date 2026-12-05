@@ -478,7 +478,7 @@ console's resolution queue page (§4); schema files and bundles in `bytea` (step
 Built, not measured on a goatnet. Each version below is a file in
 `ops/goat-zenoh-portal/internal/registry/migrations/`; every site reaches it before the
 registry joins a replication set, and `spock-mesh-peering` refuses to wire the registry
-while any site is below version 20 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`).
+while any site is below version 21 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row).
 
 - **Version 6, slot ranges at the hub.** The hub is the site each site's installer
   records from `goatnet_hub_site` (version 11); a portal whose
@@ -676,6 +676,13 @@ while any site is below version 20 (`spock_mesh_schema_floor`; version 19 is §5
   logged unique-key conflicts for the registry's tables. The installer refuses a registry
   with a function whose `search_path` does not end in `pg_temp`
   (`files/registry-schema.sh`, GB-538).
+- **Version 21, a schema's bytes in its row** (§5 B4). `topic_schemas` gains `content`
+  (`bytea`); an upload stores its bytes there as well as in its file, and every read
+  (fetch, render, decode, the format check, the pub/sub snapshot) takes them from the row,
+  so a site that holds the row by replication serves it. A row uploaded before version 21
+  has no bytes in the row and is read from its file, at the site that has the file. A site
+  at version 20 cannot apply a replicated row that carries `content`, so every site reaches
+  version 21 before the registry is wired into replication.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 

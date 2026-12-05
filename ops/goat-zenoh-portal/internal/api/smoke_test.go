@@ -61,6 +61,14 @@ const aclFixture = `{
 // dependency so we exercise the real HTTP handlers end-to-end.
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	ts, _ := newTestServerSchemaDir(t)
+	return ts
+}
+
+// newTestServerSchemaDir is newTestServer that also returns the server's
+// SchemaDir, for a test that removes the files there.
+func newTestServerSchemaDir(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
 		OperatorAPIKey:           "dev-operator-key",
@@ -109,7 +117,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	srv := api.New(cfg, reg, zp, minter, aclR, schemas, nil, staticFS)
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(ts.Close)
-	return ts
+	return ts, cfg.SchemaDir
 }
 
 func TestSmoke_VendorRegisterTopicLifecycle(t *testing.T) {

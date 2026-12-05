@@ -5,35 +5,26 @@
 # mints the org's pool; after heal the org has one pool handle at both sites,
 # and both topics are under it.
 #
-# Driven by: SQL in the shape of the registry's CreateMultipubTopic and
-# EnsureOrgMultipubPool (ops/goat-zenoh-portal/internal/registry/multipub_topics.go):
-# the pool handle is PoolHandleForOrg's: the first 16 hex characters of
-# sha256("goat-multipub-pool:" + org), so both sites mint the same row.
+# Driven by: the portal's own CreateMultipubTopic
+# (ops/goat-zenoh-portal/internal/registry/multipub_topics.go), the write
+# behind POST /api/access/multipub-topics, run at each site (reg_go
+# multipub). EnsureOrgMultipubPool mints the pool under PoolHandleForOrg, a
+# hash of the org, so both sites insert the same pool row: Spock records the
+# second insert of it at each site as insert_exists. Each topic keeps its own
+# random id; they are two topics.
 
 ORG="h$(xid | cut -c1-8)"
-# Both sites insert the same pool row, so the second insert of that id is an
-# insert_exists resolution at each site, and both keep the same row.
 EXPECT="a portal_registry resolution org_multipub_pools insert_exists:apply_remote 1
 b portal_registry resolution org_multipub_pools insert_exists:keep_local 1"
 
-first_topic() { # first_topic <site>   EnsureOrgMultipubPool, then the topic under the site's handle
-  local h
-  h="$(reg "$1" "SELECT pool_handle FROM org_multipub_pools WHERE org = '$ORG';")"
-  if [[ -z "$h" ]]; then
-    h="$(printf '%s' "goat-multipub-pool:$ORG" | sha256sum | cut -c1-16)"
-    reg "$1" "INSERT INTO org_multipub_pools (pool_handle, org, created_by, created_at)
-              VALUES ('$h', '$ORG', 'site_$1', $(now_s));"
-  fi
-  reg "$1" "INSERT INTO multipub_topics (topic_id, org, pool_handle, display_name, created_by, created_at)
-            VALUES ('$(xid)$(xid)', '$ORG', '$h', 'first at $1', 'site_$1', $(now_s));"
-}
-write_a() { first_topic a; }
-write_b() { first_topic b; }
+write_a() { reg_go a multipub "$ORG" "first at a" site_a > /dev/null; }
+write_b() { reg_go b multipub "$ORG" "first at b" site_b > /dev/null; }
 
 check() {
   local s
   for s in a b; do
     expect_eq "$s: pool handles for $ORG" "$(reg "$s" "SELECT count(*) FROM org_multipub_pools WHERE org = '$ORG';")" 1
+    expect_eq "$s: multi-publisher topics of $ORG" "$(reg "$s" "SELECT count(*) FROM multipub_topics WHERE org = '$ORG';")" 2
     expect_eq "$s: topics of $ORG under no pool of the org" \
       "$(reg "$s" "SELECT count(*) FROM multipub_topics t WHERE t.org = '$ORG'
                      AND NOT EXISTS (SELECT 1 FROM org_multipub_pools p WHERE p.org = t.org AND p.pool_handle = t.pool_handle);")" 0

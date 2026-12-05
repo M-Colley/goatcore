@@ -265,6 +265,7 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		SizeBytes:     n,
 		SHA256:        sha,
 		UploadedBy:    uploadedBy,
+		Content:       bodyBytes,
 	}
 	if _, err := s.reg.InsertSchema(r.Context(), row); err != nil {
 		// Best-effort cleanup of the orphaned file. Subsequent re-upload
@@ -398,12 +399,11 @@ func (s *Server) fetchSchemaByKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rc, err := s.schemas.Open(row.FilePath)
+	body, err := row.Body(s.schemas.Open)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "store", err.Error())
 		return
 	}
-	defer rc.Close()
 
 	w.Header().Set("Content-Type", contentTypeForFormat(row.Format))
 	// A partner-uploaded body is a download, never a document of this origin.
@@ -417,15 +417,7 @@ func (s *Server) fetchSchemaByKey(w http.ResponseWriter, r *http.Request) {
 	// version gets 304 on If-None-Match (and on If-Modified-Since, from the
 	// upload time) instead of the bytes again.
 	w.Header().Set("ETag", `"`+row.SHA256+`"`)
-	uploaded := time.Unix(row.UploadedAt, 0).UTC()
-	if seeker, ok := rc.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, "", uploaded, seeker)
-		return
-	}
-	w.Header().Set("Content-Length", strconv.FormatInt(row.SizeBytes, 10))
-	w.Header().Set("Last-Modified", uploaded.Format(http.TimeFormat))
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	http.ServeContent(w, r, "", time.Unix(row.UploadedAt, 0).UTC(), bytes.NewReader(body))
 }
 
 // --- helpers ---------------------------------------------------------

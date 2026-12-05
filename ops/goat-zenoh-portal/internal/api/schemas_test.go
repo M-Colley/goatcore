@@ -604,3 +604,44 @@ func itoa(n int64) string {
 // silence imports when refactored.
 var _ = strings.HasPrefix
 var _ = json.Marshal
+
+// TestSchema_FetchWithoutTheUploadingSitesFile: a site that holds a schema
+// row by replication has none of the uploading site's files. The bytes are
+// in the row (design island-mode-multi-writer.md §5 B4), so every read path
+// serves them with the schema directory emptied.
+func TestSchema_FetchWithoutTheUploadingSitesFile(t *testing.T) {
+	ts, schemaDir := newTestServerSchemaDir(t)
+	c := &http.Client{}
+	apiKey, topicID, keyPattern := registerVendorAndTopic(t, ts.URL, c)
+
+	descriptor := validTrackFDSBytes(t, "")
+	body, ctype := uploadSchemaForm(t, descriptor, "v1", "backward", "protobuf-fds")
+	resp := doUpload(t, c, ts.URL+"/api/vendors/caracal/topics/"+itoa(topicID)+"/schemas", apiKey, body, ctype)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload v1: status %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+	}
+	resp.Body.Close()
+
+	entries, err := os.ReadDir(schemaDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(schemaDir + "/" + e.Name()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, u := range []string{ts.URL + "/api/schemas/" + keyPattern, ts.URL + "/api/schemas/" + keyPattern + "?version=v1"} {
+		resp, err := doFetch(c, u, apiKey)
+		if err != nil {
+			t.Fatalf("fetch %s: %v", u, err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(got, descriptor) {
+			t.Fatalf("fetch %s with no file on disk: status %d, %d bytes; want 200 and the %d uploaded bytes (body %q)",
+				u, resp.StatusCode, len(got), len(descriptor), got)
+		}
+	}
+}

@@ -232,6 +232,7 @@ jobs:
           portal-c1-grant-both-sides
           portal-c1-govern-nominate-both-sides
           portal-c1-carriage-rule-both-sides
+          portal-c1-schema-upload-both-sides
           portal-c2-slot-claim-both-sides
           portal-c2-collect-once-both-sides
           portal-c2-machine-enroll-both-sides
