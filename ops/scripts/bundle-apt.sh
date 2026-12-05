@@ -14,6 +14,7 @@
 # writes:
 #
 #   OUT/apt/dists/<suite>/InRelease and .../Packages.xz   as the archive published them
+#   OUT/apt/dists/<suite>/<component>/{i18n/Translation-en,cnf/Commands-<arch>,dep11/Components-<arch>.yml}.xz   where InRelease names them
 #   OUT/apt/pool/...                                   each package at its pool path
 #   OUT/apt/packages.tsv     name, version, arch, sha256, pool path, one per file
 #   OUT/apt/not-in-archive.txt   each package of the set the release does not carry
@@ -145,22 +146,22 @@ for f in /var/lib/apt/lists/*_dists_*_InRelease; do
     mkdir -p "$out/apt/$(dirname "$rel")"
     cp "$f" "$out/apt/$rel"
 done
-# shellcheck disable=SC2016 # $(URI) is apt's own format field, not a shell expansion
-# Ubuntu's archive publishes Packages.xz; another source may publish only .gz or
-# the plain file, so the first of those its InRelease names is the one kept.
-apt-get "${opts[@]}" indextargets --format '$(URI)' 'Created-By: Packages' | while read -r uri; do
-    base=$(root_of "$uri")
-    base="${base%%dists/*}"
-    rel="dists/${uri#*/dists/}"
-    suite="${rel#dists/}"
-    suite="${suite%%/*}"
-    sum=""
+# One index of a suite, kept as InRelease names it, checked against the sha256 it gives:
+# keep_index <base> <suite> <rel> <uri> <required>, with rel and uri naming the index
+# without its compression suffix. Ubuntu's archive publishes .xz; another source may
+# publish only .gz or the plain file, so the first of those InRelease names is the one
+# kept. An index InRelease does not name is an error when required, and skipped when not.
+keep_index() {
+    local base="$1" suite="$2" rel="$3" uri="$4" required="$5" sum="" ext inner from
     for ext in .xz .gz ""; do
         inner="${rel#dists/"$suite"/}$ext"
         sum=$(awk -v f="$inner" '/^SHA256:/ {s = 1; next} /^[^ ]/ {s = 0} s && $3 == f {print $1}' "$out/apt/${base}dists/$suite/InRelease")
         [ -z "$sum" ] || break
     done
-    [ -n "$sum" ] || { echo "bundle-apt: ${base}$suite's InRelease names no ${rel#dists/"$suite"/}" >&2; exit 1; }
+    if [ -z "$sum" ]; then
+        [ "$required" = yes ] || return 0
+        echo "bundle-apt: ${base}$suite's InRelease names no ${rel#dists/"$suite"/}" >&2; exit 1
+    fi
     mkdir -p "$out/apt/${base}$(dirname "$rel")"
     # Where InRelease says Acquire-By-Hash, the index is fetched by its sha256, as apt
     # fetches it: that path never changes, while the plain one can hold another copy
@@ -171,6 +172,29 @@ apt-get "${opts[@]}" indextargets --format '$(URI)' 'Created-By: Packages' | whi
     fi
     /usr/lib/apt/apt-helper download-file "$from" "$work/archives/partial/index" "SHA256:$sum" >/dev/null
     mv "$work/archives/partial/index" "$out/apt/${base}$rel$ext"
+}
+# Each Packages index the sources name, and beside it the component's
+# i18n/Translation-en, cnf/Commands-<arch> and dep11/Components-<arch>.yml where
+# InRelease names them: a server's apt reads Translation-en (Ubuntu's container image
+# alone turns languages off), and Ubuntu's server image has command-not-found and
+# appstream, whose apt configuration reads the other two. apt-get update fails when
+# the mirror lacks an index it reads that InRelease names.
+# shellcheck disable=SC2016 # $(URI) is apt's own format field, not a shell expansion
+apt-get "${opts[@]}" indextargets --format '$(URI)' 'Created-By: Packages' | while read -r uri; do
+    base=$(root_of "$uri")
+    base="${base%%dists/*}"
+    rel="dists/${uri#*/dists/}"
+    suite="${rel#dists/}"
+    suite="${suite%%/*}"
+    keep_index "$base" "$suite" "$rel" "$uri" yes
+    case "$rel" in
+        */binary-*/Packages)
+            arch="${rel%/Packages}"; arch="${arch##*/binary-}"
+            for extra in i18n/Translation-en "cnf/Commands-$arch" "dep11/Components-$arch.yml"; do
+                keep_index "$base" "$suite" "${rel%/binary-*}/$extra" "${uri%/binary-*}/$extra" no
+            done
+            ;;
+    esac
 done
 
 # Each other source's key, beside its indexes: the run checks it against the

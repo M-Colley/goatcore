@@ -41,6 +41,8 @@ site-bundle-zagros-alpha-amd64/
   apt/               a partial mirror of the site's Ubuntu release
     dists/noble{,-updates,-security,-backports}/InRelease   copied unchanged from the archive
     dists/.../Packages.xz                         copied unchanged from the archive
+    dists/.../{i18n/Translation-en,cnf/Commands-<arch>,dep11/Components-<arch>.yml}.xz
+                                                  copied unchanged, where InRelease names them
     pool/...                                      only the .deb files the site needs
     packages.tsv                                  name, version, arch, sha256, pool path of each
     not-in-archive.txt                            each package of the set the release lacks
@@ -132,7 +134,12 @@ stand-up or a join runs:
    packages (`util-linux`, `bsdutils`) upgraded to match. apt checks each file against the indexes it checked
    against `InRelease`. The files that command downloads are the bundle's
    `pool/`; each `Packages.xz` is the archive's own, checked against the
-   sha256 its `InRelease` gives. The other apt sources a role installs from
+   sha256 its `InRelease` gives, and so is each component's
+   `i18n/Translation-en`, `cnf/Commands-<arch>` and `dep11/Components-<arch>.yml`
+   that `InRelease` names: a server's `apt-get update` reads them (Translation-en
+   always, the other two through `command-not-found` and `appstream`, which
+   Ubuntu's server image and the goatlite image have), and the update fails
+   without them (built). The other apt sources a role installs from
    are declared in `ops/goatbuilder/apt-sources.yaml` (built): Docker's, for
    `docker-engine`'s list, and tailscale's, for `breakglass-node`'s, each with
    its URI, suite, components, key URL, the role variable that pins the key's
