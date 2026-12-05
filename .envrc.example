@@ -3078,6 +3078,9 @@ export SCENARIO=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export SCRATCH_ROCKSDB=""
 
+# ops/e2e/vm/platform-admin-web-hub-probe.sh
+export SEED_FILE=""
+
 # ops/e2e/vm/founder.sh
 export SELF11=""
 
