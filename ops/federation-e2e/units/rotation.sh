@@ -58,6 +58,14 @@ export -f drive
 # rot_here <output file> <command...>: the command in a subshell of this shell, its output
 # to the file; returns its exit status.
 rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }
+# Phase 10's admission on side $2 for its peering with $3, recorded as step $1. A failed one
+# stops the unit there: the steps after it would run on a driver that may be behind its trunk,
+# so they read BLOCKED with this reason instead.
+rot_admit() { # $1 step, $2 side, $3 partner
+  local f="$FAILS"
+  rec "$1" -- bash -c "FAILS=0; review_and_admit '$2' '$3' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+  [ "$FAILS" = "$f" ] || die "$1 failed: $2's admission of its peering with $3 did not complete, so the steps after it are not run"
+}
 # shellcheck source=/dev/null
 . "$HERE/lib/flow.sh"
 
@@ -109,7 +117,7 @@ ROT_KEYS="${FE2E_ROT_KEYS:-leaves carrier transport signing ca ca-gap}"
 eval "$(declare -f drive | sed '1s/^drive /drive_x /; s/\(goatbuilder -C \/opt\/goat --yes federate .*--to "\$to"\)$/\1 $DRIVE_EXTRA/')"
 export -f drive_x
 # Phase 10 of the leaves leg runs lib/engine.sh's review_and_admit in rec's child shell.
-export -f review_and_admit admit_by_role core_declare rec
+export -f review_and_admit admit_by_role core_declare role_peerings_declared rec
 export ACL_ASSEMBLE REC
 # drive's environment for `goatbuilder federate rotate <partner> <key>` (ROT_KEY): the rotation
 # re-runs phases (8 for the leaves, 3 after a carrier or transport key), which read the same
@@ -316,7 +324,7 @@ PY
     # places the new edge and republisher leaves. The partner's edge trusts our CA, which a
     # leaves rotation keeps, so the partner runs nothing. Both steps fall in this side's
     # window. review_and_admit records its own steps through rec, so a failed one fails this.
-    rec "rot-admit-leaves-$s" -- bash -c "FAILS=0; review_and_admit '$s' '$them' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+    rot_admit "rot-admit-leaves-$s" "$s" "$them"
     local lo="$RECORD/rot-from-11-leaves-$s.out" lrc=0
     rot_here "$lo" drive "$s" "$them" "$AVENUE" 11 13 || lrc=$?
     rec "rot-from-11-leaves-$s" -- bash -c "cat '$lo'; exit $lrc"

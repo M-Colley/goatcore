@@ -689,13 +689,56 @@ start_core_role() { # $1 sovereign: the CA root and the bootstrap leaf where the
 # A reviewed change to the core's declarations, merged into this sovereign's trunk (its
 # origin) and fast-forwarded on the edge's checkout: ansible-preflight.sh refuses to deploy
 # from a main that holds commits its trunk does not.
+# goatbuilder's phase 10 stages some declarations (peerings.yml) in the driver's checkout,
+# uncommitted, for the operator to review and commit. A staged copy that is the blob just
+# declared is that same change: it is removed so the pull places it. One that differs stops
+# here, naming both files; neither is overwritten.
 core_declare() { # $1 sovereign, $2 path in the repository, $3 local file, $4 commit message
-  local s="$1" rel="$2" src="$3" msg="$4" c="$WORK/$1/clone"
+  local s="$1" rel="$2" src="$3" msg="$4" c="$WORK/$1/clone" h staged was declared
+  h="$(drv_host "$s")"
   mkdir -p "$(dirname "$c/$rel")"; cp "$src" "$c/$rel"
   git -C "$c" add "$rel"
   git -C "$c" diff --cached --quiet || git -C "$c" commit -q -m "$msg"
   git -C "$c" push -q origin HEAD:main
-  host_exec "$(drv_host "$s")" git -C /opt/goat pull -q --ff-only origin main
+  if host_exec "$h" test -e "/opt/goat/$rel"; then
+    staged="$(host_exec "$h" git -C /opt/goat hash-object -- "$rel")"
+    was="$(host_exec "$h" git -C /opt/goat rev-parse -q --verify "HEAD:$rel" 2>/dev/null || true)"
+    if [ "$staged" != "$was" ]; then
+      declared="$(git -C "$c" rev-parse "HEAD:$rel")"
+      if [ "$staged" != "$declared" ]; then
+        echo "core_declare: $s: $h:/opt/goat/$rel (blob $staged) is a staged copy that is not the declared $src (blob $declared, trunk $(git -C "$c" rev-parse --short HEAD)); neither was overwritten: compare the two, then declare the staged copy or remove it on the driver" >&2
+        return 1
+      fi
+      if [ -n "$was" ]; then host_exec "$h" git -C /opt/goat checkout -q -- "$rel"
+      else host_exec "$h" rm -f -- "/opt/goat/$rel"; fi
+    fi
+  fi
+  host_exec "$h" git -C /opt/goat pull -q --ff-only origin main
+}
+
+# The core router's peerings.yml to declare at phase 10 ($2, the list rendered from the
+# reviewed fragments), or the copy goatbuilder's phase 10 staged in the driver's checkout:
+# what the operator reviews and commits, once it is the reviewed document: the same list (in
+# any order) and no other key. A staged document that is not the reviewed one stops, naming both.
+role_peerings_declared() { # $1 sovereign, $2 the rendered peerings.yml
+  local s="$1" render="$2" h rel=ops/ansible/group_vars/core_router/peerings.yml st
+  h="$(drv_host "$s")"; st="$(dirname "$render")/peerings-staged.yml"
+  # Nothing staged: no file, or the one the checkout's HEAD holds.
+  if ! host_exec "$h" test -e "/opt/goat/$rel" \
+     || [ "$(host_exec "$h" git -C /opt/goat hash-object -- "$rel")" = \
+          "$(host_exec "$h" git -C /opt/goat rev-parse -q --verify "HEAD:$rel" 2>/dev/null || true)" ]; then
+    echo "$render"; return 0
+  fi
+  host_exec "$h" cat "/opt/goat/$rel" > "$st"
+  python3 - "$st" "$render" <<'PY' || die "$s: $h:/opt/goat/$rel, staged by goatbuilder's phase 10, is not the document reviewed in $render; neither was declared"
+import sys, yaml
+def doc(f):
+    d = yaml.safe_load(open(f)) or {}
+    d["zenoh_sovereign_peerings"] = sorted(d.get("zenoh_sovereign_peerings") or [], key=lambda e: str(e.get("sovereign")))
+    return d
+sys.exit(0 if doc(sys.argv[1]) == doc(sys.argv[2]) else 1)
+PY
+  echo "$st"
 }
 
 # Phase 10 on a role-deployed core, as its operator does it: the peering declared in the
@@ -723,7 +766,8 @@ for t in sys.argv[2:]:
 print("# Each admitted peering, from the subject of its reviewed fragment (phase 10).")
 print(yaml.safe_dump({"zenoh_sovereign_peerings": out}, sort_keys=False), end="")
 PY
-  core_declare "$s" ops/ansible/group_vars/core_router/peerings.yml "$d/peerings.yml" "$s: admit the peering with $them on the core router"
+  local pf; pf="$(role_peerings_declared "$s" "$d/peerings.yml")" || exit 1
+  core_declare "$s" ops/ansible/group_vars/core_router/peerings.yml "$pf" "$s: admit the peering with $them on the core router"
   [ "$FE2E_CORE_IDENTITY" = slot-pool ] || docker cp -q "$d/fragment.json5" "$HP-$s-core:/etc/$s-zenoh/acl-org-fragment.json5"
   host_exec "$e" sh -c "install -m 0644 $w/pki/core.pem /root/.goat/state/$s-leaves/router-cert.pem && install -m 0600 $w/pki/core-key.pem /root/.goat/state/$s-leaves/router-key.pem"
   rec "s$n-$s-$them-core-role-dry-run" -- bash -c "core_deploy $s --check --diff"
