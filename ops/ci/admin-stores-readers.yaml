@@ -97,14 +97,14 @@ files:
     class: pending
     why: builds the portal's old database to test the login-owned database guard
   - path: docs/design/island-mode-multi-writer.md
-    class: pending
-    why: the island-mode design names the three databases and their replication sets
+    class: follows-flag
+    why: names the three databases as the layout while the flag is false, and goat_admin's schemas while it is true
   - path: docs/operations/portal-postgres-cutover.md
-    class: pending
-    why: the SQLite-to-Postgres cutover runbook moves a site's portal store into its old database
+    class: follows-flag
+    why: the cutover fills the registry's own database; with the flag true its plays refuse, and a site moves to goat_admin with drive.sh
   - path: docs/operations/id-console-postgres-cutover.md
-    class: pending
-    why: the SQLite-to-Postgres cutover runbook moves a site's console stores into their old databases
+    class: follows-flag
+    why: the cutover fills the stores' own databases; with the flag true its plays refuse, and a site moves to goat_admin with drive.sh
 
   # The old layout on purpose.
   - path: ops/errors/catalog.d/GB-593.yaml

@@ -355,7 +355,12 @@ is the way back.
 2. `store-migrate import` (SQLite → Postgres, per-table row counts and hashes) and
    `store-migrate export` (Postgres → SQLite, straight copy), shipped in the console image.
    For the console, the databases are `id_console_onboard` and `id_console_orgs` on
-   `postgres-a`, owned by the `id_console` role, in no Spock replication set.
+   `postgres-a`, owned by the `id_console` role, in no Spock replication set. That is the
+   layout while `admin_stores_shared_database` is false; with it true the portal registry
+   and the console's two stores are schemas of the same names in one database, `goat_admin`
+   ([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md), amending
+   ADR 1165 D1), and island mode's replication sets name `goat_admin` at ADR 1296 rollout
+   step 5.
    The login that owns a store database sets that database's search_path and owns its
    `public` schema, so every psql a role runs as postgres in it, or in a database named
    by a variable, starts its session with `PGOPTIONS=-c search_path=pg_catalog,pg_temp`
@@ -950,8 +955,9 @@ twice.
   with an onboard-runner per site. The runner's mint is a stand-in that records each
   request; the harness then makes the mint's NetBird setup key and Kratos identity at
   that site. The three databases replicate over repsets `portal_registry` and
-  `id_console`, holding the tables each store declares in Go; no role declares them
-  yet; the portal's are `registry.ReplicatedTables` (§5.1). Built, passed on a local
+  `id_console`, holding the tables each store declares in Go (the layout while
+  `admin_stores_shared_database` is false; the harness moves to `goat_admin` with ADR 1296
+  rollout step 5); no role declares them yet; the portal's are `registry.ReplicatedTables` (§5.1). Built, passed on a local
   run: `portal-c1-topic-create-both-sides` keeps one row under one id at both sites, from
   the schema version 5 derived ids, and is no longer listed in
   `scenarios/expected-failing.tsv`. `console-c2-claim-both-runners`
@@ -1020,7 +1026,7 @@ admin surfaces stay single-homed (ADR 1084 §D3) until 9.2's switch names a clas
 |---|---|---|---|---|
 | P1 | Gate G0: the ADR 1193 revocation guard and the `postgres-spock` image with the apply settings (`discard`, `save_resolutions = on`) on every replicating node | goatnet group_vars, rolled per site with the operator present | `00-verify-config.sql` at start; the harness's own check of the two settings | the previous image pin; the guard stays (it only refuses) |
 | P2 | Every site subscribes to every other site. With `forward_origins` empty, a write made at one non-hub site reaches the hub and not a third site | `spock-mesh-peering` per database, goatnet group_vars | `spock.sub_show_status()` `replicating` for every pair | drop the added subscriptions |
-| P3 | The portal and console databases (`portal_registry`, `id_console_onboard`, `id_console_orgs`) in their own repsets, holding each store's declared tables (`Tables`; for the portal, `ReplicatedTables` and `TablesSince1`; for the onboarding store, also its `ReplicatedTables`) less the §3.2 local tables (the portal's `LocalTables`). The lists are written (`spock_mesh_portal_registry_tables`, `spock_mesh_id_console_onboard_tables`, `spock_mesh_id_console_orgs_tables` in the `spock-mesh-peering` defaults, held to the Go source by `ops/ci/check-admin-repset-tables.py`); no goatnet uses them yet. The harness (§6, `admin-stores.sh`) replicates every declared table, the local ones included. The role refuses to wire a database whose schema (`schema_migrations`) is below its floor at this site or any peer, or cannot be read there (`spock_mesh_schema_floor`, `tasks/schema-floor.yml`); built. The portal registry's floor is version 24 (§5.1 to §5.3); the console's stores have none yet: a store gets one with the first migration an older copy could not apply beside it | `spock-mesh-peering` databases list, goatnet group_vars | drift-watch over every table of the three databases (§4), equal at every pair | remove the databases from the list; each site keeps its rows |
+| P3 | The portal and console databases (`portal_registry`, `id_console_onboard`, `id_console_orgs`; with `admin_stores_shared_database` true, their schemas in `goat_admin`, ADR 1296) in their own repsets, holding each store's declared tables (`Tables`; for the portal, `ReplicatedTables` and `TablesSince1`; for the onboarding store, also its `ReplicatedTables`) less the §3.2 local tables (the portal's `LocalTables`). The lists are written (`spock_mesh_portal_registry_tables`, `spock_mesh_id_console_onboard_tables`, `spock_mesh_id_console_orgs_tables` in the `spock-mesh-peering` defaults, held to the Go source by `ops/ci/check-admin-repset-tables.py`); no goatnet uses them yet. The harness (§6, `admin-stores.sh`) replicates every declared table, the local ones included. The role refuses to wire a database while a store's schema (`schema_migrations`) in it is below the store's floor at this site or any peer, or cannot be read there (`spock_mesh_schema_floor`, keyed by store and read where the store role puts it under either value of the flag; `tasks/schema-floor.yml`); built. The portal registry's floor is version 24 (§5.1 to §5.3); the console's stores have none yet: a store gets one with the first migration an older copy could not apply beside it | `spock-mesh-peering` databases list, goatnet group_vars | drift-watch over every table of the three databases (§4), equal at every pair | remove the databases from the list; each site keeps its rows |
 | P4 | Drift-watch reads `spock.resolutions` as well as rows. A row that last-write-wins replaced on heal compares equal afterwards, so a rows-only compare passes over a lost write (registered as `portal-c1-same-topic-both-sides-loss-reported`) | `spock-drift-watch` role | a harness scenario that loses a row on heal and must fail drift-watch | the previous role version |
 | P5 | Each site's name and the goatnet's hub: the per-host Spock node name (`site_<x>`) and `goatnet_hub_site` (ADR 1205 D1), passed by the portal, console and runner roles as `GOAT_SITE` and `GOAT_HUB_SITE`. A surface given one without the other refuses to start, and a host that declares its site with no hub fails the deploy. Built in the three binaries and roles; no goatnet sets it yet | site: `goatnet_site` in host vars; hub: `goatnet_hub_site` in goatnet group_vars | each surface logs its site and the hub at start | remove `goatnet_site`; the surfaces then run single-site |
 

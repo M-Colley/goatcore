@@ -48,6 +48,7 @@ on:
       - 'ops/ci/check-pin-source-commits.py'
       - 'tests/test_pin_source_commits.py'
       - 'tests/test_portal_install_sql_refusal.py'
+      - 'tests/test_postgres_cutover_shared_database.py'
       - 'ops/pins/fleet-pins.yaml'
       - 'ops/ci/postgres-search-path-databases.yaml'
       # The registry schema test builds the portal and installs its migrations.
@@ -325,6 +326,9 @@ jobs:
         run: |
           python3 -m pytest -q tests/test_pin_source_commits.py tests/test_portal_install_sql_refusal.py
           python3 ops/ci/check-pin-source-commits.py --base "$BASE_SHA"
+
+      - name: The SQLite-to-Postgres cutover and rollback refuse the shared admin database (localhost only)
+        run: GOAT_TEST_REQUIRE_ANSIBLE=1 python3 -m pytest -q tests/test_postgres_cutover_shared_database.py
 
   # Its own job: the stand-in Hydra runs take minutes, and per-role-syntax-check
   # is near its limit.

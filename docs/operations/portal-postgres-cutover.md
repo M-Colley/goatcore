@@ -14,6 +14,14 @@ Schema files under `<schema dir>/<topic_id>/`, vendor and slot bundles, recipien
 operator-key directory stay files where they are. Every row keeps its id, so each file is found
 under the same path before and after.
 
+**Which database.** This cutover fills the registry's own database, `portal_registry`, the
+layout while `admin_stores_shared_database` is false. With the flag true the registry is schema
+`portal_registry` of the database `goat_admin`, shared with the id console's stores
+([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md)), and the cutover
+and rollback plays refuse at their first gate. A goatnet still on SQLite cuts over with the flag
+false, then moves each site to `goat_admin` with `ops/postgres/admin-stores-merge/drive.sh`
+(`RUNBOOK.md` there). A new goatnet is born on Postgres and never runs this cutover.
+
 Design: [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md) §5.
 Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
 Program step: `island-mode-program.md` step 3.
@@ -39,7 +47,7 @@ sits between the pin landing and `rc.sh` being resumed.
 | Image label `org.usareur-af.goat-zenoh-portal.store=postgres` on every image built from the Postgres server; an image without it is SQLite-era | `ops/goat-zenoh-portal/Dockerfile` |
 | Declared store `portal_store: sqlite \| postgres` (default `sqlite`), set in the goatnet's group_vars | `ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml` |
 | Store gate: image label, declared store and host marker `/var/lib/goat-zenoh-portal/STORE` must agree, or the portal role refuses before rendering anything | `ops/ansible/roles/goat-zenoh-portal-store/tasks/gate.yml` |
-| Database `portal_registry`, login role `portal` owning it, pg_hba line for that role and database only | `ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
+| Database `portal_registry` (flag false; with it true, schema `portal_registry` of `goat_admin`), login role `portal` owning it, pg_hba line for that role and database only | `ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
 | Server input: `PORTAL_DB_DSN` in `.env` and no `--db` when the store is postgres; `--db=<portal_db_path>` otherwise (sqlite render byte-identical to before) | `ops/ansible/roles/goat-zenoh-portal/templates/{portal.env.j2,docker-compose.yml.j2}` |
 | Registry WAL gauges (`registry-wal-signals` timer) and `rules/registry-wal.yml`: kept on a sqlite goatnet, removed on a postgres one | `ops/ansible/roles/relay-health/tasks/main.yml`, `ops/ansible/obs.yml` |
 | Host-side readers of the registry follow `portal_store`: budget-notify, the lazy-storage pre-flight in the `goat-zenoh` role, `sync-slot-anchors.py`, `reap-orphans.py`, `slot-identity-backfill.py` | each script and role; read Postgres through `docker exec postgres-a psql`, read-only |

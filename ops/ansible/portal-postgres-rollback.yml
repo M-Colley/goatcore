@@ -71,6 +71,21 @@
         public: true
       tags: [always]
 
+    # This play moves back the portal registry between SQLite and each store's own Postgres
+    # database, the layout while admin_stores_shared_database is false. With
+    # the flag true the stores are schemas of goat_admin (ADR 1296), which this
+    # play neither fills nor reads.
+    - name: "gate | the stores are in their own databases (admin_stores_shared_database false)"
+      ansible.builtin.assert:
+        that:
+          - not (admin_stores_shared_database | bool)
+        fail_msg: >-
+          REFUSING: admin_stores_shared_database is true for {{ target }}, so the portal registry
+          live in one database, goat_admin, one schema each (ADR 1296). This play works on
+          each store's own database only: move the site back to its own databases first (ops/postgres/admin-stores-merge/RUNBOOK.md, rollback after the switch), then run this with the flag false.
+        quiet: true
+      tags: [always]
+
     - name: "gate | which archive the cutover made"
       ansible.builtin.slurp:
         src: "{{ portal_sqlite_archive_root }}/CURRENT"
