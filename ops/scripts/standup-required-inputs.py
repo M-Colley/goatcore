@@ -32,8 +32,10 @@ run will reach and names every gap in one pass:
      store. Each is reported as `produced by phase N of this run`, not as a gap,
      when that step is inside --from/--to and can do it, and when no step before
      it already reads it. A producer outside the range counts for nothing: by the
-     phase-12 gate, what phase 3 should have written must be there. A name nothing in the plan produces stays a refusal. A joiner's secrets
-     are never counted: they are its founder's, not a second genesis.
+     phase-12 gate, what phase 3 should have written must be there. A name nothing in the plan produces stays a refusal. A joiner's phase 3
+     is join-site-secrets.py, never a second genesis: it writes each of the site's
+     names, the shared ones resolving to its founder's, so they count as produced
+     by it.
 
 A requirement under a `when:` the scan can evaluate against the site's vars
 is kept or dropped by it; one it cannot evaluate is reported as CONDITIONAL
@@ -664,7 +666,11 @@ class LaterSteps:
             if ph["kind"] == "MANUAL":
                 for name in MANUAL_STORES.findall(ph["cmd"]):
                     self.secrets.setdefault(name, (i, ph))
-            elif "newsite-secrets.sh" in ph["cmd"] and not joiner and phase3_can_write(store):
+            # A founder's phase 3 generates its secrets; a joining site's phase 3
+            # (join-site-secrets.py) writes every name of the same spec, the shared ones
+            # resolving to its founder's.
+            elif (("newsite-secrets.sh" in ph["cmd"] and not joiner) or "join-site-secrets.py" in ph["cmd"]) \
+                    and phase3_can_write(store):
                 for name in phase3_names(site):
                     self.secrets.setdefault(name, (i, ph))
             elif "mint-site-certs.sh" in ph["cmd"] and self.mint is None:

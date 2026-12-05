@@ -223,6 +223,18 @@ class ProducedByThisRun(unittest.TestCase):
         founder = [p for p in plan if "joiner" not in p["label"]]
         self.assertIn("UK_PG_PASS", sri.LaterSteps(founder, "uk", "env-file").secrets)
 
+    def test_a_joiners_phase_3_produces_its_secrets(self):
+        # A joining site's phase 3 runs join-site-secrets.py, which writes each of the
+        # site's names (the shared ones resolving to its founder's): the gate counts
+        # them as produced by phase 3, not as gaps the posture must already supply.
+        plan = [{"phase": "3", "kind": "T", "label": "[joiner] the site's secrets, shared ones from its founder",
+                 "cmd": "python3 '/r/ops/scripts/join-site-secrets.py' uk --founder alpha"},
+                {"phase": "6", "kind": "A", "label": "[joiner] seed-from-peer", "cmd": "true"}]
+        later = sri.LaterSteps(plan, "uk", "env-file")
+        self.assertIn("UK_PG_PASS", later.secrets)
+        self.assertEqual(later.secrets["UK_PG_PASS"][1]["phase"], "3")
+        self.assertEqual(sri.LaterSteps(plan, "uk", "env").secrets, {}, "a store that persists nothing promises nothing")
+
     def test_the_bootstrap_pair_is_not_promised(self):
         names = sri.phase3_names("zagros")
         self.assertIn("ZAGROS_PG_PASS", names)
