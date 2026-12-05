@@ -1077,11 +1077,19 @@ fn retire_world(inward: (bool, bool)) -> Announce {
 /// retire_world, with each read-back row passed through `edit` (its `which`,
 /// the row).
 fn retire_world_with(inward: (bool, bool), edit: &dyn Fn(&str, &mut serde_json::Value)) -> Announce {
-    use base64::Engine;
     let a = switched_world();
     set_phase(&a, 14, "passed", "2999-01-01T00:00:00Z");
     let next_cert = std::fs::read_to_string(&a.next).unwrap();
     profile_deriving(&a, "our next CA", &next_cert, &a.next_key);
+    readback_stand_in(&a, inward, edit);
+    a
+}
+
+/// The stand-in read-back play of retire_world_with, laid into `a`'s repo:
+/// our three leaves, each signed by our next CA, with `inward` and `edit` as
+/// there. Clears the log.
+fn readback_stand_in(a: &Announce, inward: (bool, bool), edit: &dyn Fn(&str, &mut serde_json::Value)) {
+    use base64::Engine;
     let leaf = leaf_signed_by("our next CA", &a.next_key);
     let fixture = a.w.root.path().join("readback-fixture");
     std::fs::create_dir_all(&fixture).unwrap();
@@ -1118,7 +1126,6 @@ fn retire_world_with(inward: (bool, bool), edit: &dyn Fn(&str, &mut serde_json::
         ),
     );
     a.w.clear_log();
-    a
 }
 
 /// retire reads our leaves back from the running containers with the
@@ -1171,6 +1178,162 @@ fn retiring_records_first_and_runs_from_phase_3_with_one_ca() {
     assert!(readback < init, "the read-back runs before anything moves: {log}");
     assert!(!log.contains("--next-ca-fingerprint"), "our package names one CA: {log}");
     assert!(!log.contains("preflight "), "a phase before 3 ran: {log}");
+}
+
+// --- `rotate <partner> ca switch --and-retire` (ADR 1242, design §4) ----------------
+
+/// The announced world with the profile deriving our next CA, and a stand-in
+/// leaf helper that logs how phase 8 mints.
+fn switch_retire_world() -> Announce {
+    let a = announced_world();
+    let next_cert = std::fs::read_to_string(&a.next).unwrap();
+    profile_deriving(&a, "our next CA", &next_cert, &a.next_key);
+    exe(
+        &a.w.repo.join("ops/federation/standup/mint-peering-leaves.sh"),
+        &format!("#!/bin/sh\necho \"mint signing=$FED_CA_SIGNING $*\" >> '{}'\n", a.w.root.path().join("mint.log").display()),
+    );
+    a.w.clear_log();
+    a
+}
+
+/// switch --and-retire writes the record first (stage switched, retire set, a new
+/// id and time), records the rotation for phase 3, and runs phases 3 to 14 with
+/// phase 8 re-issuing our leaves: phase 3's package names our next CA alone (no
+/// --next-ca-fingerprint), so the agreement drops our old CA, and phase 8 mints
+/// with --rotate under the CA the profile derives (no FED_CA_SIGNING=next, which
+/// needs the agreement to name a next CA). Nothing before phase 3 runs.
+#[test]
+fn switching_with_retire_records_first_and_runs_from_phase_3_with_one_ca_and_new_leaves() {
+    let a = switch_retire_world();
+    let id_before = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&a.record).unwrap()).unwrap()["id"].clone();
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318") && !t.contains("GB-189") && !t.contains("GB-319"), "{t}");
+    assert!(t.contains("only after our phase 14 has passed"), "the partner's order is said before anything moves: {t}");
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!((r["stage"].as_str(), r["retire"].as_bool()), (Some("switched"), Some(true)), "{r}");
+    assert_eq!(r["next"], a.next_fp.as_str(), "{r}");
+    assert_ne!(r["id"], id_before, "switch --and-retire is a stage of its own");
+    let rot = std::fs::read_to_string(a.w.work.join("rotation.json")).unwrap();
+    assert!(rot.contains(r["id"].as_str().unwrap()), "{rot}");
+    let log = a.w.log();
+    assert!(log.contains("federate init"), "phase 3 ran: {log}\n{t}");
+    assert!(!log.contains("--next-ca-fingerprint"), "our package names our next CA alone: {log}");
+    assert!(!log.contains("preflight "), "a phase before 3 ran: {log}");
+    let mint = std::fs::read_to_string(a.w.root.path().join("mint.log")).unwrap_or_default();
+    assert!(mint.is_empty(), "nothing is re-issued before the partner confirms: {mint}\n{t}");
+    assert!(t.contains("carries on: goatbuilder federate rotate hello-ally ca switch --and-retire --from"), "{t}");
+    // After the partner confirms: phase 8 re-issues our leaves under the CA the
+    // profile derives (--rotate, no FED_CA_SIGNING=next), and the record is kept.
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire", "--from", "8"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318"), "{t}");
+    let mint = std::fs::read_to_string(a.w.root.path().join("mint.log")).unwrap_or_default();
+    assert!(mint.contains("--rotate") && mint.contains("mint signing= "), "phase 8 re-issues our leaves under the CA the profile derives: {mint}\n{t}");
+    let again: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!(again["id"], r["id"], "{again}");
+    for (p, b) in key_files(&a.w.work).iter().chain(key_files(&a.state).iter()) {
+        assert_ne!(b, a.next_key.as_bytes(), "the next CA's key is at {}", p.display());
+    }
+}
+
+/// switch --and-retire has switch's preconditions and retire's profile check: before
+/// the agreement names our next CA, or while the profile does not derive it, it
+/// is refused (GB-318) and nothing is written or run.
+#[test]
+fn switching_with_retire_before_its_preconditions_changes_nothing() {
+    let a = announced_world();
+    let before = std::fs::read(&a.record).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("profile"), "{t}");
+    assert_eq!(std::fs::read(&a.record).unwrap(), before);
+    assert!(a.w.log().is_empty(), "something ran: {}", a.w.log());
+    let a = switch_retire_world();
+    std::fs::write(a.w.work.join("agreement.json"), r#"{"spec":"federation-agreement/v2","parties":[{"sovereign_id":"xaa","ca_fingerprint":"x"},{"sovereign_id":"xab","ca_fingerprint":"y"}]}"#).unwrap();
+    let before = std::fs::read(&a.record).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("agreement"), "{t}");
+    assert_eq!(std::fs::read(&a.record).unwrap(), before);
+}
+
+/// The same switch --and-retire again, before its phase 8 has passed, resumes it:
+/// the record keeps its id.
+#[test]
+fn switching_with_retire_again_resumes_under_the_same_id() {
+    let a = switch_retire_world();
+    a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    let first: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!((first["stage"].as_str(), first["retire"].as_bool()), (Some("switched"), Some(true)), "{first}");
+    set_phase(&a, 8, "failed", "2999-01-01T00:00:00Z");
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318"), "the same switch --and-retire is a resume: {t}");
+    let again: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!((&again["id"], &again["retire"]), (&first["id"], &first["retire"]), "{again}");
+}
+
+/// After switch --and-retire's phase 14 has passed, retire completes it on the
+/// leaves read back from the running containers: every leaf under our next CA,
+/// the record says retired (our next CA current, no next, the old CA retired
+/// for good) and no phase runs again, since the agreement already names our
+/// next CA alone. A leaf under another CA is refused (GB-318), naming it, and
+/// the record is kept.
+#[test]
+fn retire_after_switch_with_retire_completes_on_the_read_back_and_runs_no_phase() {
+    let a = switch_retire_world();
+    a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    set_phase(&a, 14, "passed", "2999-01-01T00:00:00Z");
+    readback_stand_in(&a, (false, false), &|_, _| {});
+    let out = a.run(&["rotate", "hello-ally", "ca", "retire"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318") && !t.contains("GB-319"), "{t}");
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!(r["stage"], "retired", "{r}");
+    assert_eq!(r["current"], a.next_fp.as_str(), "{r}");
+    assert!(r.get("next").is_none() && r.get("retire").is_none_or(|v| v == false), "{r}");
+    let our_old = federate_world::sha256_hex(b"our-ca-der");
+    assert!(r["retired"].as_array().unwrap().iter().any(|x| x == our_old.as_str()), "{r}");
+    let log = a.w.log();
+    assert!(log.contains("play peering-leaf-readback.yml"), "{log}\n{t}");
+    assert!(!log.contains("federate init"), "no phase runs again: {log}");
+
+    let a = switch_retire_world();
+    a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    set_phase(&a, 14, "passed", "2999-01-01T00:00:00Z");
+    let (old_cert, old_key) = ca_pair("our old CA");
+    let old_leaf = leaf_signed_by("our old CA", &old_key);
+    let _ = old_cert;
+    readback_stand_in(&a, (false, false), &|which, row| {
+        if which == "edge outward" {
+            use base64::Engine;
+            row["inside_b64"] = base64::engine::general_purpose::STANDARD.encode(old_leaf.as_bytes()).into();
+            let d = federate_world::sha256_hex(old_leaf.as_bytes()).trim_start_matches("sha256:").to_string();
+            row["inside_sha256"] = d.clone().into();
+            row["host_sha256"] = d.into();
+        }
+    });
+    let before = std::fs::read(&a.record).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "retire"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("edge outward"), "{t}");
+    assert_eq!(std::fs::read(&a.record).unwrap(), before);
+}
+
+/// switch --back is refused once switch --and-retire has passed phase 6: the
+/// agreement no longer names our old CA.
+#[test]
+fn switching_back_after_switch_with_retire_passed_phase_6_is_refused() {
+    let a = switch_retire_world();
+    a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    set_phase(&a, 6, "passed", "2999-01-01T00:00:00Z");
+    lay_pairs(&a);
+    let before = std::fs::read(&a.record).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "switch", "--back"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("--and-retire"), "{t}");
+    assert_eq!(std::fs::read(&a.record).unwrap(), before);
 }
 
 // --- `rotate <partner> ca gap` (ADR 1242, design §2.2) -----------------------------

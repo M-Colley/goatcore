@@ -476,7 +476,8 @@ fn from_deployment(
     let under_way = read_at
         .as_ref()
         .and_then(|p| crate::federate::ca_rotation::read(Path::new(p)).ok().flatten().map(|r| (p.clone(), r)))
-        .filter(|(_, r)| matches!(r.stage.as_str(), "announced" | "switched" | "switched-back"));
+        // A switch --and-retire names our next CA alone, as our CA: no next.
+        .filter(|(_, r)| matches!(r.stage.as_str(), "announced" | "switched" | "switched-back") && !r.retire);
     let next_fp = under_way.as_ref().and_then(|(_, r)| r.next.clone());
     let next_cert = under_way
         .as_ref()

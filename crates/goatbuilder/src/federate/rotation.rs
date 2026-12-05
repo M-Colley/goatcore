@@ -116,6 +116,11 @@ pub struct RotateArgs {
     /// `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced.
     #[arg(long)]
     pub back: bool,
+    /// `ca switch --and-retire`: switch and retire in one run, so each of our
+    /// nodes restarts once: our package and the agreement name our next CA
+    /// alone, and phase 8 re-issues our leaves under it.
+    #[arg(long)]
+    pub and_retire: bool,
     /// `ca distrust`: the fingerprint of the partner's CA this peering stops
     /// trusting now and never trusts again (sha256:<hex>, as read aloud).
     #[arg(long, value_name = "SHA256")]
@@ -154,6 +159,7 @@ impl RotateArgs {
             next_ca: self.next_ca.clone(),
             compromised: self.compromised,
             back: self.back,
+            and_retire: self.and_retire,
             fingerprint: self.fingerprint.clone(),
             data_from_partner_stops: self.data_from_partner_stops,
         }

@@ -667,6 +667,7 @@ Replace one key of a running peering and run the command again from the first ph
 | `--next-ca <NEXT_CA>` | `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone) |  |
 | `--compromised` | `ca gap`: the CA may be compromised; never overlapped, retired at once |  |
 | `--back` | `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced |  |
+| `--and-retire` | `ca switch --and-retire`: switch and retire in one run, so each of our nodes restarts once: our package and the agreement name our next CA alone, and phase 8 re-issues our leaves under it |  |
 | `--fingerprint <FINGERPRINT>` | `ca distrust`: the fingerprint of the partner's CA this peering stops trusting now and never trusts again (sha256:<hex>, as read aloud) |  |
 | `--data-from-partner-stops` | `ca distrust` of the partner's last trusted CA: data from the partner stops until a package naming another CA is confirmed. Without it, that distrust is refused |  |
 | `--env <ENV>` | The environment the peering is declared on |  |
