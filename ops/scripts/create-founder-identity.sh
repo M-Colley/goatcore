@@ -134,7 +134,11 @@ if command -v goat >/dev/null; then
     echo "verified: goat --context $CTX_NAME status opens an mTLS session to the router"
   else
     echo "installed, not yet verified: 'goat --context $CTX_NAME status' opened no session." >&2
-    echo "The router admits the founder after phase 9 runs with zenoh_founder_cn set; your laptop must reach $HOST on port 7447." >&2
+    if [ "$LEAF" = founder ]; then
+      echo "The router admits the founder after phase 9 runs with zenoh_founder_cn set; your laptop must reach $HOST on port 7447." >&2
+    else
+      echo "Every router admits $CN (subject operator) once phase 9 has run; your laptop must reach $HOST on port 7447." >&2
+    fi
     exit 3
   fi
 else

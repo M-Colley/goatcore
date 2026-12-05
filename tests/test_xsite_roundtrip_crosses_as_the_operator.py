@@ -68,6 +68,26 @@ class OperatorIdentity(unittest.TestCase):
     """create-founder-identity.sh --operator, with a stub mint and a real openssl CA."""
 
     def test_installs_the_operator_context_from_the_operator_leaf(self):
+        d, r = self.install()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ctx = d / "goat/contexts/zagros-operator"
+        subject = subprocess.run(["openssl", "x509", "-in", str(ctx / "mtls.cert.pem"), "-noout", "-subject"],
+                                 capture_output=True, text=True).stdout
+        self.assertIn("operator-trial-peer", subject)
+        prof = (ctx / "profile.toml").read_text()
+        self.assertIn('router_endpoint = "tls/192.0.2.2:7447"', prof)
+        self.assertIn('goatnet = "zagros"', prof)
+        self.assertFalse((d / "goat/contexts/zagros").exists(), "the founder context is not touched")
+
+    def test_an_operator_context_with_no_session_names_the_operator_subject(self):
+        # The operator subject renders on every goatnet: the hint names no zenoh_founder_cn.
+        d, r = self.install(goat="#!/bin/sh\necho '{\"session\":{\"ok\":false}}'\n")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("zenoh_founder_cn", r.stderr)
+        self.assertIn("operator-trial-peer", r.stderr)
+        self.assertIn("192.0.2.2", r.stderr)
+
+    def install(self, goat=None):
         d = Path(tempfile.mkdtemp())
         repo = d / "repo"
         (repo / "ops/scripts").mkdir(parents=True)
@@ -98,18 +118,15 @@ openssl x509 -req -in {out}/$3.csr -CA {ca}/root-cert.pem -CAkey {ca}/root-key.p
         mint.chmod(0o755)
         # yq and openssl where they are; no goat, so the script installs without a live session check.
         tools = os.pathsep.join(dict.fromkeys(os.path.dirname(shutil.which(t)) for t in ("yq", "openssl")))
+        if goat:
+            (d / "bin").mkdir()
+            (d / "bin/goat").write_text(goat)
+            (d / "bin/goat").chmod(0o755)
+            tools = f"{d / 'bin'}:{tools}"
         env = dict(os.environ, GOAT_PROFILE_DIR=str(d / "goat"), PATH=tools + ":/usr/bin:/bin")
         r = subprocess.run(["bash", str(repo / "ops/scripts/create-founder-identity.sh"), "zagros", "--operator"],
                            cwd=repo, env=env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        ctx = d / "goat/contexts/zagros-operator"
-        subject = subprocess.run(["openssl", "x509", "-in", str(ctx / "mtls.cert.pem"), "-noout", "-subject"],
-                                 capture_output=True, text=True).stdout
-        self.assertIn("operator-trial-peer", subject)
-        prof = (ctx / "profile.toml").read_text()
-        self.assertIn('router_endpoint = "tls/192.0.2.2:7447"', prof)
-        self.assertIn('goatnet = "zagros"', prof)
-        self.assertFalse((d / "goat/contexts/zagros").exists(), "the founder context is not touched")
+        return d, r
 
 
 # goat --context <c> sub <key> ... / pub <key> --payload <p>: one "router" per context's
