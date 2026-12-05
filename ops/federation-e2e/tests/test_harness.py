@@ -84,6 +84,9 @@
     run with a recording stand-in for docker and a goatbuilder that refuses everything,
     the stand-in records no call. The negative control, the same run without
     --prepare-only's exit path (KEEP unset, its teardown run directly), does record one.
+15. With FE2E_CORE=role, lib/engine.sh's start_core_role declares the CA root it places at
+    ops/enrollment/ca/<site>/root-cert.pem through the trunk (core_declare) and writes nothing
+    into the controller's checkout itself, so a two-driver phase 1 finds the checkout clean.
 Exit 0 when all hold; prints one line per failure otherwise.
 """
 import pathlib
@@ -1767,6 +1770,24 @@ def old_retired_leaves_checks():
 
 
 catalog_checks()
+
+def role_core_commits_ca_root_checks():
+    """With FE2E_CORE=role, lib/engine.sh's start_core_role puts the CA root where the
+    goat-zenoh role reads it, ops/enrollment/ca/<site>/root-cert.pem, which a deployment
+    commits (.gitignore keeps it). It reaches the controller's checkout through its trunk
+    (core_declare: commit in the clone, push to origin, fast-forward the driver), so the
+    checkout stays clean and a two-driver phase 1 can pin the edge driver to its commit
+    (GB-266)."""
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    m = re.search(r"^start_core_role\(\) \{.*?^\}$", eng, re.S | re.M)
+    body = m.group(0) if m else ""
+    check(m is not None, "engine.sh defines no start_core_role()")
+    check('core_declare "$s" "ops/enrollment/ca/$s/root-cert.pem"' in body,
+          "engine.sh: start_core_role does not declare the CA root through the trunk (core_declare)")
+    check("/opt/goat/ops/enrollment" not in body,
+          "engine.sh: start_core_role writes the CA root into the controller's checkout uncommitted (GB-266)")
+
+
 prepare_only_runs_no_docker_checks()
 backout_edge_check()
 srctree_checks()
@@ -1795,6 +1816,7 @@ twodriver_end_state_checks()
 rest_relay_checks()
 acceptance_level_checks()
 old_retired_leaves_checks()
+role_core_commits_ca_root_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")
