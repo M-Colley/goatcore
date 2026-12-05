@@ -2,10 +2,11 @@
 # tasks/schema.yml against a real Postgres (a throwaway container) and the
 # portal binary built from this checkout (SCHEMA_TEST_PORTAL_BIN, or built here
 # with go). It checks that:
-#   - with portal_store_install_sql off, the role's default, install-sql is
+#   - with portal_store_install_sql off, install-sql is
 #     not run and a database the login owns stays the login's with no schema;
 #     the database step creates a new database for the login, or hands it one
-#     the init script made, and records the hub; with it on, the database step
+#     the init script made, and records the hub; with it on, the role's default
+#     (it follows the pinned portal image), the database step
 #     creates the database for the owner role and install-sql runs from
 #     portal_image;
 #   - a new registry database belongs to the schema's owner role, which cannot
@@ -176,18 +177,18 @@ check "the portal was not stopped" "" "$(calls)"
 check "nothing changes" "changed=0" "$(changed)"
 
 dplay() { ansible-playbook -i localhost, database.yml "$@" > "$LOG" 2>&1 || { sed -n '1,200p' "$LOG"; fail=1; }; }
-echo "the registry database with the role's default (off)"
-dplay -e portal_db_name=db_off
+echo "the registry database with portal_store_install_sql off"
+dplay -e portal_db_name=db_off -e portal_store_install_sql=false
 check "a new database is the login's" "portal" "$(owner_of db_off)"
 check "the hub is recorded" "site_a" "$(sql db_off 'SELECT goat_installer.hub_site()' portal)"
 sql postgres "CREATE DATABASE db_off_init" >/dev/null
-dplay -e portal_db_name=db_off_init
+dplay -e portal_db_name=db_off_init -e portal_store_install_sql=false
 check "one the init script made is handed to the login" "portal" "$(owner_of db_off_init)"
-dplay -e portal_db_name=db_off_init
+dplay -e portal_db_name=db_off_init -e portal_store_install_sql=false
 check "a second run changes nothing" "changed=0" "$(changed)"
-echo "the registry database with portal_store_install_sql on"
+echo "the registry database with the role's default (on)"
 : > "$SCHEMA_TEST_RUNS"
-dplay -e portal_db_name=db_on -e portal_store_install_sql=true
+dplay -e portal_db_name=db_on
 check "a new database is the owner role's" "portal_registry_owner" "$(owner_of db_on)"
 check "the hub waits for the schema install" "" "$(sql db_on "SELECT to_regnamespace('goat_installer')")"
 check "install-sql is not run by the database step" "" "$(cat "$SCHEMA_TEST_RUNS")"

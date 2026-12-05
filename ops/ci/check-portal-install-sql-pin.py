@@ -34,6 +34,7 @@ VAR = "portal_image"
 # and whether that image has `install-sql`.
 INSTALL_SQL = {
     "sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5": False,
+    "sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367": True,
 }
 
 

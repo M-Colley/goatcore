@@ -108,14 +108,14 @@ components:
     single_homed_role: A
     # Whether the pinned image reads audit storage over verified HTTPS only: its
     # io.goat.zenoh-portal.storage-tls label (required), or no such label (none).
-    # Standup's phase-1 inputs gate reads it (issue #1555). This digest predates
-    # the label (#1027). Moving the pin to an image built with the label means
-    # setting required in the same change.
-    storage_tls: none
-    # This digest has no install-sql, so the store role's portal_store_install_sql
-    # is false. Moving the pin means recording the new digest in
-    # ops/ci/check-portal-install-sql-pin.py and setting that default to match.
-    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5
+    # Standup's phase-1 inputs gate reads it (issue #1555). This digest (main
+    # build sha-ca95376) carries the label with the value required.
+    storage_tls: required
+    # This digest has install-sql (schema version 22), so the store role's
+    # portal_store_install_sql is true. Moving the pin means recording the new
+    # digest in ops/ci/check-portal-install-sql-pin.py and setting that default
+    # to match.
+    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367
   consistency-health:
     owns_state: false
     rollback: pin-revert
@@ -140,7 +140,7 @@ components:
     image_workflow: .github/workflows/goat-id-console-image.yml
     ledger_component: id-admin-console
     single_homed_role: A
-    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:60401f3cff3e84d1de92735294ed70a818094f8c267284a1f427cda59fc517c8
+    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:2e94c8ed2c95e43ebda097669a327e0b031b91d832a1dc60f33bfb050d0af542
   onboard-runner:
     owns_state: true
     rollback: pin-revert
@@ -148,7 +148,7 @@ components:
     image_workflow: .github/workflows/onboard-runner-image.yml
     ledger_component: onboard-runner
     single_homed_role: A
-    fleet: ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:12cb6a42fed11397e7e31fb376be9b1fe7454d27895afe50d1634ac1bfe23929
+    fleet: ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:3ed6f8dc01bfcaa8063029cbf2b7cff3cd4314aa293b17a2f4240357d0b4b444
   audit-subscriber:
     owns_state: true
     rollback: pin-revert

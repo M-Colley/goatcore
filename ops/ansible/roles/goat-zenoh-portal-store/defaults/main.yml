@@ -65,7 +65,7 @@ portal_db_name: portal_registry
 # portal migrates it at start. It follows the pinned portal image (an image
 # without install-sql fails the install step): ops/ci/check-portal-install-sql-pin.py
 # fails when the two disagree, so the change that moves the pin sets this too.
-portal_store_install_sql: false
+portal_store_install_sql: true
 # The role that owns the registry database and its schema (tasks/schema.yml).
 # It cannot log in and no login is a member of it; the portal's login
 # (portal_db_user) holds DML on the tables and EXECUTE on the functions it
