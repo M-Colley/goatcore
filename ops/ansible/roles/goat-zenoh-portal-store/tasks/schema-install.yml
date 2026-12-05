@@ -51,6 +51,29 @@
     stdin: "{{ lookup('ansible.builtin.file', '../files/registry-schema.sh') }}"
   changed_when: false
 
+# A deployment's own pins can hold the portal on an image built before the
+# installer (meta/image-needs.yml names the commit), which this repository's
+# checks cannot see. Such an image prints its usage for `install-sql`, so the
+# image is asked for its schema version first and refused by name.
+- name: goat-zenoh-portal-store | schema — the portal image has the installer
+  ansible.builtin.command:
+    argv: [docker, run, --rm, --network, none, "{{ portal_image }}", install-sql, --schema-version]
+  register: gzps_install_sql_version
+  changed_when: false
+  failed_when: false
+
+- name: goat-zenoh-portal-store | schema — refuse a portal image without the installer
+  ansible.builtin.fail:
+    msg: >-
+      GB-586: the portal image {{ portal_image }} has no install-sql
+      (`install-sql --schema-version` printed no schema version: {{
+      (gzps_install_sql_version.stdout ~ ' ' ~ gzps_install_sql_version.stderr) | trim | truncate(200) }}),
+      so it was built before the installer and cannot install the registry schema.
+      Pin a portal image built from the installer's commit or later (the fleet
+      pin is one), or set portal_store_install_sql: false so that image migrates
+      its own database.
+  when: gzps_install_sql_version.rc != 0 or not (gzps_install_sql_version.stdout | trim is match('^[0-9]+$'))
+
 - name: goat-zenoh-portal-store | schema — the install SQL from the portal image
   ansible.builtin.command:
     argv:

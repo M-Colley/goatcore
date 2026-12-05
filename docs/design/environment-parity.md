@@ -190,6 +190,17 @@ components:
 - **Rollout facts live on the same row.** `owns_state`, `rollback`,
   `restore_from` and `coupled_with` are declared per component here, and the
   rollout preflight reads them.
+- **Pins carry what their roles read.** A first-party row (one with an
+  `image_workflow`) names the commit its pinned image was built from,
+  `source_commit`, and a row whose pin moves must name it. A role that reads a
+  change in an image declares the first commit with that change in
+  `ops/ansible/roles/<role>/meta/image-needs.yml`, beside the task that reads
+  it. `ops/ci/check-pin-source-commits.py` refuses a pin whose source commit
+  does not contain every commit its roles need, naming the role, the task and
+  both commits. A deployment's own pin is outside this tree, so a role whose
+  need would otherwise fail with the image's usage text also checks at deploy
+  time: the portal store asks the image for `install-sql --schema-version` and
+  stops with GB-586 when it prints none.
 
 What this buys: a fleet-wide bump is a one-line reviewable diff that cannot miss
 an environment; split and floating pins become schema errors or declared
@@ -445,6 +456,7 @@ day.
 | Mechanism | Where | Status |
 |---|---|---|
 | Fleet pin table, generator, `--check` | `ops/pins/fleet-pins.yaml`, `ops/pins/generate-pins.py` | Built |
+| Pinned images carry the commits their roles need | `source_commit` in `ops/pins/fleet-pins.yaml`, `roles/<role>/meta/image-needs.yml`, `ops/ci/check-pin-source-commits.py` | Built. `source_commit` is on the rows a need names and on rows whose pin has moved since; the other first-party rows are not built |
 | Self-extending guards | `ops/ci/check-env-coverage.sh`, `ops/ci/check-site-config-bleed.sh` | Built. The bleed check's reusable workflow for an environment repository's CI (`.github/workflows/_site-config-bleed.yml`) is built; an environment repository calling it is not built |
 | Service-config parity gate | `ops/ci/check-service-config-parity.py` + waivers ratchet | Built |
 | Stage 1 intent report | `ops/pins/report.py`, `ops/scripts/parity-report.sh`, `ops/pins/parity-capabilities.yaml` | Built |

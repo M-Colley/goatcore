@@ -116,6 +116,8 @@ components:
     # digest in ops/ci/check-portal-install-sql-pin.py and setting that default
     # to match.
     fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367
+    # the commit its sha-ca95376 image was built from
+    source_commit: ca9537615014ee2619559e4a8791e2399cd02413
   consistency-health:
     owns_state: false
     rollback: pin-revert
@@ -141,6 +143,8 @@ components:
     ledger_component: id-admin-console
     single_homed_role: A
     fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:2e94c8ed2c95e43ebda097669a327e0b031b91d832a1dc60f33bfb050d0af542
+    # the commit its sha-e5c3908 image was built from
+    source_commit: e5c390895ca4f7401cab8bfc12aec7b339eb23ff
   onboard-runner:
     owns_state: true
     rollback: pin-revert
@@ -149,6 +153,8 @@ components:
     ledger_component: onboard-runner
     single_homed_role: A
     fleet: ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:3ed6f8dc01bfcaa8063029cbf2b7cff3cd4314aa293b17a2f4240357d0b4b444
+    # the commit its sha-ec8578a image was built from
+    source_commit: ec8578a05f76b1a08810e34e1ab58cb32f52f39b
   audit-subscriber:
     owns_state: true
     rollback: pin-revert

@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Each pinned first-party image carries every commit a role says it needs.
+
+A role that depends on a change in an image declares it beside its tasks, in
+ops/ansible/roles/<role>/meta/image-needs.yml:
+
+  - component: portal          # the ops/pins/fleet-pins.yaml row
+    commit: <40-hex>           # the first commit that has the change
+    needed_by: tasks/router-wait.yml
+    what: one line saying what the role reads from the image
+
+Each first-party row of fleet-pins.yaml (a row with an image_workflow) names
+the commit its pinned image was built from, `source_commit`. This check
+refuses:
+
+  - a need whose commit is not an ancestor of (or equal to) the row's
+    source_commit: the pin predates what the role reads;
+  - a row a need names, or a first-party row whose `fleet` value differs from
+    the base's, without a source_commit;
+  - a source_commit or need commit that is not 40 hex characters or that the
+    repository does not have, a need on a component with no first-party row,
+    and a needed_by file the role does not have.
+
+The base is --base REF, or the merge base of HEAD and origin/main; with
+neither, the changed-row rule is skipped and said so. CI checks the
+repository out with its full history (fetch-depth: 0), since ancestry needs
+both commits.
+
+    check-pin-source-commits.py [--base REF]
+"""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+PINS = "ops/pins/fleet-pins.yaml"
+ROLES = "ops/ansible/roles"
+NEEDS = "meta/image-needs.yml"
+NEED_KEYS = {"component", "commit", "needed_by", "what"}
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+class Git:
+    def __init__(self, repo):
+        self.repo = Path(repo)
+
+    def _run(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True)
+
+    def has(self, commit):
+        return self._run("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
+
+    def is_ancestor(self, a, b):
+        return self._run("merge-base", "--is-ancestor", a, b).returncode == 0
+
+    def show(self, ref, path):
+        r = self._run("show", f"{ref}:{path}")
+        return r.stdout if r.returncode == 0 else None
+
+    def merge_base(self, a, b):
+        r = self._run("merge-base", a, b)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+
+def load_needs(repo):
+    needs = []
+    for path in sorted((Path(repo) / ROLES).glob(f"*/{NEEDS}")):
+        role = path.parent.parent.name
+        where = path.relative_to(repo)
+        entries = yaml.safe_load(path.read_text()) or []
+        if not isinstance(entries, list):
+            raise ValueError(f"{where}: a list of needs, each {sorted(NEED_KEYS)}")
+        for i, e in enumerate(entries):
+            if not isinstance(e, dict) or set(e) != NEED_KEYS:
+                raise ValueError(f"{where}: entry {i + 1} has keys {sorted(e) if isinstance(e, dict) else e!r}; "
+                                 f"want exactly {sorted(NEED_KEYS)}")
+            needs.append(dict(e, role=role, commit=str(e["commit"])))
+    return needs
+
+
+def first_party(row):
+    return isinstance(row, dict) and bool(row.get("image_workflow"))
+
+
+def problems(pins, base_pins, needs, git, role_has_file):
+    rows = pins.get("components") or {}
+    base_rows = (base_pins or {}).get("components") or {}
+    out = []
+
+    def commit_problem(c, where):
+        if not HEX40.match(c):
+            return f"{where}: {c!r} is not a full commit (40 lower-case hex characters)"
+        if not git.has(c):
+            return f"{where}: commit {c[:12]} is not in this repository's history (CI checks out with fetch-depth: 0)"
+        return None
+
+    for name, row in rows.items():
+        if not first_party(row) or "source_commit" not in row:
+            continue
+        p = commit_problem(str(row["source_commit"]), f"{PINS} {name}.source_commit")
+        if p:
+            out.append(p)
+
+    if base_pins is not None:
+        for name, row in rows.items():
+            if not first_party(row) or row.get("source_commit"):
+                continue
+            before = base_rows.get(name)
+            if not isinstance(before, dict) or before.get("fleet") != row.get("fleet"):
+                out.append(f"{PINS} {name}: its pin moved, and a moved first-party pin names the commit its image "
+                           f"was built from: add source_commit (the full commit of the image's sha-<short> tag)")
+
+    for n in needs:
+        where = f"{ROLES}/{n['role']}/{NEEDS}"
+        if not role_has_file(n["role"], n["needed_by"]):
+            out.append(f"{where}: needed_by {n['needed_by']} is not a file of role {n['role']}")
+        p = commit_problem(n["commit"], f"{where} ({n['needed_by']})")
+        if p:
+            out.append(p)
+            continue
+        row = rows.get(n["component"])
+        if not first_party(row):
+            out.append(f"{where}: component {n['component']!r} has no first-party row in {PINS}")
+            continue
+        src = str(row.get("source_commit") or "")
+        if not src:
+            out.append(f"{PINS} {n['component']}: role {n['role']} needs commit {n['commit'][:12]} in this image "
+                       f"({n['needed_by']}), so the row names its source_commit")
+            continue
+        if HEX40.match(src) and git.has(src) and not git.is_ancestor(n["commit"], src):
+            out.append(f"{PINS} {n['component']} is pinned to an image built from {src[:12]}, which does not have "
+                       f"{n['commit'][:12]}; role {n['role']} needs it ({n['needed_by']}: {n['what']}). "
+                       f"Pin an image built from {n['commit'][:12]} or later")
+    return out
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", help="the ref whose fleet-pins.yaml the changed-row rule compares with")
+    args = ap.parse_args(argv)
+    git = Git(REPO)
+    pins = yaml.safe_load((REPO / PINS).read_text())
+    base = args.base or git.merge_base("HEAD", "origin/main")
+    base_pins = None
+    if base:
+        text = git.show(base, PINS)
+        base_pins = yaml.safe_load(text) if text is not None else {}
+    else:
+        print("check-pin-source-commits: no --base and no origin/main; the moved-pin rule is skipped")
+    try:
+        needs = load_needs(REPO)
+    except ValueError as e:
+        print(f"check-pin-source-commits: {e}")
+        return 1
+    found = problems(pins, base_pins, needs, git,
+                     lambda role, path: (REPO / ROLES / role / path).is_file())
+    for p in found:
+        print(f"check-pin-source-commits: {p}")
+    if found:
+        return 1
+    print(f"check-pin-source-commits: ok ({len(needs)} needs)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -45,6 +45,9 @@ on:
       - 'ops/ci/check-portal-store-before-portal.py'
       # The pinned portal image and portal_store_install_sql agree.
       - 'ops/ci/check-portal-install-sql-pin.py'
+      - 'ops/ci/check-pin-source-commits.py'
+      - 'tests/test_pin_source_commits.py'
+      - 'tests/test_portal_install_sql_refusal.py'
       - 'ops/pins/fleet-pins.yaml'
       - 'ops/ci/postgres-search-path-databases.yaml'
       # The registry schema test builds the portal and installs its migrations.
@@ -290,6 +293,29 @@ jobs:
 
       - name: The registry database belongs to a role that cannot log in, and a login-owned one is copied into it (throwaway Postgres container)
         run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/schema/run.sh
+
+  # Its own job: ancestry needs the full history (fetch-depth: 0), which no
+  # other job here fetches.
+  pin-source-commits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21' pytest
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Each pinned first-party image carries the commits its roles need
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m pytest -q tests/test_pin_source_commits.py tests/test_portal_install_sql_refusal.py
+          python3 ops/ci/check-pin-source-commits.py --base "$BASE_SHA"
 
   # Its own job: the stand-in Hydra runs take minutes, and per-role-syntax-check
   # is near its limit.
