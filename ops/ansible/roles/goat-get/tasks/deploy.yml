@@ -254,7 +254,7 @@
     checksum: "sha256:{{ goat_get_release_sha256[goat_get_release_tag][item] }}"
     # binaries get +x; checksum files (per-asset *.sha256 + SHA256SUMS) are plain text
     mode: "{{ '0755' if (item.startswith('goat-') and not item.endswith('.sha256')) else '0644' }}"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     # The goat binaries are ~100 MB; get_url's default 10 s read timeout blows
     # up on the larger asset over a lossy mesh. Give it room + retry — the host's
     # egress to GitHub is the slow, flaky leg.
@@ -503,7 +503,7 @@
     checksum: "sha256:{{ goat_get_sdk_release_sha256[goat_get_sdk_release_tag][item] }}"
     # All SDK assets are tarballs / checksum text — plain files, no +x.
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_sdk_assets }}"
   become: true
@@ -701,7 +701,7 @@
     dest: "{{ goat_get_www_dir }}/{{ goat_get_kmod_www_subdir }}/{{ item }}"
     checksum: "sha256:{{ goat_get_kmod_release_sha256[goat_get_kmod_release_tag][item] }}"
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_kmod_assets }}"
   become: true
@@ -821,7 +821,7 @@
     dest: "{{ goat_get_www_dir }}/{{ goat_get_octopod_www_subdir }}/{{ item }}"
     checksum: "sha256:{{ goat_get_octopod_release_sha256[goat_get_octopod_release_tag][item] }}"
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_octopod_assets }}"
   become: true

@@ -29,6 +29,9 @@
     standup_bundle_apt_source: /etc/apt/sources.list.d/00-goat-site-bundle.sources
     standup_bundle_apt_keyring: /usr/share/keyrings/ubuntu-archive-keyring.gpg
     standup_bundle_only: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') == '1' }}"
+    # The checkout's own list of declared downloads: the bundle's manifest is the
+    # bundle's word, and an item is placed only when this list declares it.
+    standup_bundle_lister: "{{ playbook_dir }}/../scripts/bundle-binaries.py"
   tasks:
     - name: target names one site's host-group, and the state is present or absent
       ansible.builtin.assert:
@@ -165,3 +168,142 @@
             argv: [apt-get, update]
           when: standup_bundle_suites | length > 0
           changed_when: true
+
+    # The bundle's downloads (manifest.json items of kind binary: source bin/<hex>, and
+    # the dest ops/scripts/bundle-binaries.py renders; a dest ending in / is a directory
+    # and the file goes under it by name) at the dest each role's get_url names.
+    # Each of those get_url tasks names the same checksum and does not force the
+    # download (tests/test_standup_bundle_downloads.py), so it finds the file in place
+    # and fetches nothing. A dest still names the host's own values, such as site_id,
+    # and they are put in here; one the host lacks stops the run. The files stay: they
+    # are what the roles would have downloaded.
+    - name: the bundle's downloads in place
+      when: standup_bundle_state == 'present'
+      block:
+        - name: the bundle's manifest
+          ansible.builtin.stat:
+            path: "{{ standup_bundle }}/manifest.json"
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: standup_bundle_bin_index
+
+        - name: the bundle has a manifest (every bundle goatbuilder writes has one)
+          ansible.builtin.assert:
+            that: standup_bundle_bin_index.stat.exists
+            fail_msg: "GB-458: {{ standup_bundle }}/manifest.json is missing: without it no download can be put in place, and each role would fetch its own. Build the bundle again with goatbuilder bundle."
+            quiet: true
+          run_once: true
+
+        # Nothing is trusted because the manifest lists it (docs/design/site-bundle.md
+        # section 3). Each binary item must be a download this checkout declares for
+        # the target group, on either architecture: the same dest, the same digest,
+        # and its bytes at bin/<that hex>. Any other item stops the run before
+        # anything is placed (GB-570, GB-571).
+        - name: the downloads this checkout declares for {{ target }}, on each architecture
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ standup_bundle_lister }}", --arch, "{{ item }}", --group, "{{ target }}"]
+          loop: [amd64, arm64]
+          delegate_to: localhost
+          become: false
+          run_once: true
+          changed_when: false
+          register: standup_bundle_declared_runs
+
+        - name: the declared downloads, and the bundle's binary items
+          ansible.builtin.set_fact:
+            # Each declared download as "<dest> <hex>".
+            standup_bundle_declared: >-
+              {{ standup_bundle_declared_runs.results | map(attribute='stdout') | map('from_json') | flatten
+                 | selectattr('check', 'equalto', 'declared') | selectattr('sha256')
+                 | map(attribute='dest') | zip(standup_bundle_declared_runs.results | map(attribute='stdout')
+                 | map('from_json') | flatten | selectattr('check', 'equalto', 'declared') | selectattr('sha256')
+                 | map(attribute='sha256')) | map('join', ' ') | unique | list }}
+            standup_bundle_items: >-
+              {{ (lookup('ansible.builtin.file', standup_bundle ~ '/manifest.json') | from_json).get('items', [])
+                 | selectattr('kind', 'equalto', 'binary') | list }}
+          run_once: true
+
+        - name: every binary item is a download this checkout declares, before anything is placed
+          vars:
+            hex: "{{ item.digest | default('') | string | regex_replace('^sha256:', '') }}"
+            dest: "{{ item.dest | default('') | string }}"
+            known: "{{ standup_bundle_declared | select('match', '^' ~ (dest | regex_escape) ~ ' ') | list
+                       + standup_bundle_declared | select('search', ' ' ~ (hex | regex_escape) ~ '$') | list }}"
+          ansible.builtin.assert:
+            that:
+              - (dest ~ ' ' ~ hex) in standup_bundle_declared
+              - item.source | default('') == 'bin/' ~ hex
+            fail_msg: >-
+              {% if known | length > 0 %}GB-571: the bundle's item puts {{ item.source | default('?') }}
+              (sha256:{{ hex }}) at {{ dest }}, and this checkout declares that dest or that digest
+              otherwise ({{ known | join('; ') }}), with the bytes at bin/<hex>. Nothing was placed.
+              {% else %}GB-570: the bundle's manifest names {{ item.source | default('?') }} (sha256:{{ hex }})
+              for {{ dest }}, and no download in this checkout declares it. Nothing was placed.{% endif %}
+            quiet: true
+          loop: "{{ standup_bundle_items }}"
+          loop_control:
+            label: "{{ item.dest | default('?') }}"
+          run_once: true
+
+        - name: each download the bundle holds, with its dest for this host
+          ansible.builtin.set_fact:
+            standup_bundle_bins: >-
+              {%- set out = [] -%}
+              {%- for row in standup_bundle_items -%}
+              {%-   set ns = namespace(dest=(row.dest ~ row.name) if row.dest.endswith('/') else row.dest, lacks=[]) -%}
+              {%-   for name in row.dest | regex_findall('[{][{] *([A-Za-z_][A-Za-z0-9_]*) *[}][}]') -%}
+              {%-     if name in hostvars[inventory_hostname] -%}
+              {%-       set ns.dest = ns.dest | regex_replace('[{][{] *' ~ name ~ ' *[}][}]', hostvars[inventory_hostname][name] | string) -%}
+              {%-     else -%}
+              {%-       set ns.lacks = ns.lacks + [name] -%}
+              {%-     endif -%}
+              {%-   endfor -%}
+              {%-   set _ = out.append({'source': row.source, 'digest': row.digest, 'dest': ns.dest, 'task': row.task, 'lacks': ns.lacks}) -%}
+              {%- endfor -%}
+              {{ out }}
+
+        - name: every dest is a plain path on this host
+          ansible.builtin.assert:
+            that: item.lacks | length == 0 and '{' not in item.dest
+            fail_msg: "GB-572: {{ item.task }}: its dest {{ item.dest }} names {{ item.lacks | join(', ') }}, which this host does not declare: declare it, or the role fetches the file"
+            quiet: true
+          loop: "{{ standup_bundle_bins | default([]) }}"
+          loop_control:
+            label: "{{ item.dest }}"
+
+        - name: each download's bytes, hashed on this machine
+          ansible.builtin.stat:
+            path: "{{ standup_bundle }}/{{ item.source }}"
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          become: false
+          loop: "{{ standup_bundle_bins | default([]) }}"
+          loop_control:
+            label: "{{ item.source }}"
+          register: standup_bundle_bin_hashes
+
+        - name: each download has the digest its manifest item names, before anything is put in place
+          ansible.builtin.assert:
+            that: item.stat.exists and ('sha256:' ~ item.stat.checksum) == item.item.digest
+            fail_msg: "GB-571: {{ item.item.task }}: {{ item.item.source }} ({{ item.item.dest }}) {{ ('has sha256:' ~ item.stat.checksum) if item.stat.exists else 'is not in the bundle' }}, and its manifest item names {{ item.item.digest }}. Nothing was put in place."
+            quiet: true
+          loop: "{{ standup_bundle_bin_hashes.results | default([]) }}"
+          loop_control:
+            label: "{{ item.item.dest }}"
+
+        - name: each download's directory
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: "{{ standup_bundle_bins | default([]) | map(attribute='dest') | map('dirname') | unique | list }}"
+
+        - name: each download at its dest, the bytes bin/<hex> holds
+          ansible.builtin.copy:
+            src: "{{ standup_bundle }}/{{ item.source }}"
+            dest: "{{ item.dest }}"
+            mode: "0644"
+          loop: "{{ standup_bundle_bins | default([]) }}"
+          loop_control:
+            label: "{{ item.dest }}"

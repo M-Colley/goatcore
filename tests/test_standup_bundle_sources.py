@@ -49,6 +49,8 @@ class BundleSources(unittest.TestCase):
             (out / "packages.txt").write_text("jq\n")
             r = run(["docker", "run", "--rm", "-v", f"{out}:/out", "-v", f"{SCRIPT}:/bundle-apt.sh:ro", image, "bash", "/bundle-apt.sh", "/out"])
             self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            # The manifest every bundle carries (goatbuilder bundle writes it); this one holds no download.
+            (out / "manifest.json").write_text('{"arch": "amd64", "items": [], "not_in_bundle": []}\n')
             # The host: the same release with python3 for Ansible, and without jq.
             build = Path(d) / "host"
             build.mkdir()

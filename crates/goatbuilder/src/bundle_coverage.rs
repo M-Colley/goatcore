@@ -9,8 +9,11 @@
 //! - binaries: every download `ops/scripts/bundle-binaries.py --arch <arch>
 //!   --group <site>_hosts` lists with a declared digest is `bin/<sha256>`, and
 //!   its bytes have that digest (on a goatlite, `--preset lite`: what a goatlite
-//!   runs); a download with no declared digest cannot be carried, so it is
-//!   missing (a download the site selects none of is not needed);
+//!   runs), and the manifest has a binary item with that digest and the dest
+//!   the role downloads to (the run puts each one there from the manifest); a
+//!   download with no declared digest cannot be carried, so it is missing (a
+//!   download the site selects none of is not needed); a bundle with no
+//!   manifest is refused before this (GB-458);
 //! - packages: each name of the declared set the bundle was built from
 //!   (`packages.txt`) is a mirrored `package` item whose file is in `apt/pool`;
 //!   a package the build left out (`not_in_bundle`), or a bundle with no
@@ -29,6 +32,15 @@ use crate::runner::Cmd;
 pub(crate) fn missing(repo: &Path, dir: &Path, site: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let m: serde_json::Value = std::fs::read_to_string(dir.join("manifest.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    // The run puts each download where its role looks from the manifest's binary
+    // items (standup-bundle-sources.yml): by digest and the dest the role names.
+    let placed: Vec<(&str, &str)> = m["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["kind"] == "binary")
+        .filter_map(|i| Some((i["digest"].as_str()?, i["dest"].as_str()?)))
+        .collect();
 
     let held = layout_digests(&dir.join("images"));
     for r in crate::bundle::images(repo, site)? {
@@ -49,6 +61,11 @@ pub(crate) fn missing(repo: &Path, dir: &Path, site: &str) -> Result<Vec<String>
                     out.push(format!("binary {task}: bin/{sha} is not in the bundle"));
                 } else if sha256_file(&f) != sha {
                     out.push(format!("binary {task}: bin/{sha} does not have that digest"));
+                }
+                let dest = row["dest"].as_str().unwrap_or("?");
+                let digest = format!("sha256:{sha}");
+                if !placed.iter().any(|(d, p)| *d == digest && *p == dest) {
+                    out.push(format!("binary {task}: the manifest has no binary item for {digest} at {dest}, so the run would not put it where the role looks"));
                 }
             }
             (check, None) => out.push(format!("binary {task}: no declared digest ({}), so no bundle can carry it and the run would fetch it", check.unwrap_or("?"))),

@@ -116,13 +116,60 @@ fn manifest(b: &Path) -> serde_json::Value {
 }
 
 /// Everything the run needs is in the bundle: the binaries under bin/<sha256>,
-/// and the manifest no longer says packages are left out.
+/// each a manifest item of kind binary with the dest its role downloads to (the
+/// run puts it there), and the manifest no longer says packages are left out.
 fn complete(b: &Path) {
     std::fs::create_dir_all(b.join("bin")).unwrap();
     std::fs::write(b.join("bin").join(DECLARED), "key").unwrap();
     let mut m = manifest(b);
     m["not_in_bundle"] = serde_json::json!([]);
+    m["items"].as_array_mut().unwrap().push(serde_json::json!({
+        "kind": "binary", "name": "docker.asc", "digest": format!("sha256:{DECLARED}"), "source": format!("bin/{DECLARED}"),
+        "url": "https://download.docker.com/linux/ubuntu/gpg", "dest": "/etc/apt/keyrings/docker.asc",
+        "file": "roles/docker-engine/tasks/main.yml", "task": "Add Docker apt signing key", "item": null,
+    }));
     std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+}
+
+/// The bundle's binary items, changed by `f`.
+fn binary_items(b: &Path, f: impl Fn(&mut Vec<serde_json::Value>)) {
+    let mut m = manifest(b);
+    let items = m["items"].as_array_mut().unwrap();
+    let mut bins: Vec<serde_json::Value> = items.iter().filter(|i| i["kind"] == "binary").cloned().collect();
+    items.retain(|i| i["kind"] != "binary");
+    f(&mut bins);
+    items.extend(bins);
+    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+}
+
+/// The run puts each download in place from the manifest's binary items, so a
+/// file under bin/ the manifest does not list, or lists for another dest, is not
+/// put where the role looks, and the role would fetch it.
+#[test]
+fn a_binary_the_manifest_does_not_place_at_its_roles_dest_is_named() {
+    let t = lite_checkout(false);
+    let b = built(&t);
+    complete(&b);
+    binary_items(&b, |v| v.clear());
+    let (ok, out) = standup(&t, &b, true);
+    assert!(!ok && out.contains("GB-548") && out.contains("Add Docker apt signing key") && out.contains("no binary item"), "{out}");
+
+    complete(&b);
+    binary_items(&b, |v| v.iter_mut().for_each(|i| i["dest"] = serde_json::json!("/etc/apt/keyrings/other.asc")));
+    let (ok, out) = standup(&t, &b, true);
+    assert!(!ok && out.contains("GB-548") && out.contains("/etc/apt/keyrings/docker.asc"), "{out}");
+}
+
+/// With no manifest the run could put no download in place, so it is refused
+/// before phase 1 (GB-458, as for any --bundle run).
+#[test]
+fn a_bundle_with_no_manifest_is_refused_offline() {
+    let t = lite_checkout(false);
+    let b = built(&t);
+    complete(&b);
+    std::fs::remove_file(b.join("manifest.json")).unwrap();
+    let (ok, out) = standup(&t, &b, true);
+    assert!(!ok && out.contains("GB-458") && out.contains("manifest.json") && out.contains("Nothing was changed"), "{out}");
 }
 
 #[test]

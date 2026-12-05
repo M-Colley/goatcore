@@ -161,8 +161,22 @@ stand-up or a join runs:
   sources stay listed after it unless the run is offline. The source is
   removed when the run ends, so the host's normal sources are unchanged
   afterwards.
-- **Binaries** are copied from `bin/` to the path the role expects. The role
-  checks the checksum as it does after a download.
+- **Binaries** are copied from `bin/` to the path the role expects (built:
+  `ops/ansible/standup-bundle-sources.yml` reads the manifest's items of kind
+  `binary` and puts each `bin/<hex>` at its `dest`, under it by name when `dest`
+  ends in `/`, with the host's own values put into the path). The manifest is
+  not trusted for what to place: an item is placed only when this checkout's
+  `ops/scripts/bundle-binaries.py --group <target>` declares, on amd64 or arm64,
+  a download with the same dest and the same digest, and the item's source is
+  `bin/<that hex>`. An item no declared download matches is refused (GB-570),
+  and so is one whose dest or digest matches a declaration but not both
+  (GB-571). Before anything is put in place, each file's sha256 is checked
+  against its item (GB-571); a dest naming a value the host lacks (GB-572) or a
+  missing manifest (GB-458) also stops the run, and every refusal comes before
+  the first file is placed. The role checks
+  the checksum again as it does after a download. Each declared download names its checksum
+  and does not force the download, so a file in place is not fetched again
+  (`tests/test_standup_bundle_downloads.py`).
   That path is never under `/tmp` (built: `tests/test_declared_downloads_outside_tmp.py`
   checks every declared download), because the baseline reboot or a tmpfs `/tmp`
   would empty it before the role runs.
@@ -179,7 +193,10 @@ host it adds.
   package and every declared binary. If anything is missing, it refuses before
   touching a host and lists each missing item (GB-548). **Built**: images by
   digest in the bundle's layout; each download `ops/scripts/bundle-binaries.py`
-  lists with a declared digest as `bin/<sha256>` with those bytes (a download
+  lists with a declared digest as `bin/<sha256>` with those bytes, and as a
+  manifest item of kind `binary` with that digest and the role's `dest`, which
+  the run puts it at; a bundle with no manifest is refused before this, with
+  GB-458 (a download
   with no declared digest is missing, since no bundle can carry it; on a
   goatlite the list is `--preset lite`, so a playbook no goatlite runs is not
   asked for); each
@@ -217,7 +234,7 @@ Each step is one pull request with a test that fails without it.
 |---|---|---|
 | 1 | Every role's packages in one declared variable; every downloaded binary with a checksum (built: `tests/test_role_packages_declared.py`, `tests/test_downloads_declare_checksum.py`) | the no-network role test (section 4), and a check that every `get_url` carries a checksum |
 | 2 | `goatbuilder bundle <env> --site <site>`: images, packages, binaries, manifest (images, manifest and the packages from Ubuntu's archive built: `crates/goatbuilder/src/bundle.rs`, `ops/scripts/bundle-apt.sh`, `tests/bundle_images.rs`, `crates/goatbuilder/tests/bundle_packages.rs`, `tests/test_bundle_packages.py`; the list of binaries per architecture built: `ops/scripts/bundle-binaries.py`) | a bundle built from the example goatnet holds every pinned digest, and its packages install in a container with no network |
-| 3 | `standup --bundle`: the pre-pull loads from it, the package source, the binaries, and the result's list of fetched items (images and the fetched list built: `ops/ansible/standup-image-pull.yml`, `crates/goatbuilder/src/standup.rs`, `ops/scripts/goat-standup.sh`) | a stand-up rehearsal with a bundle missing one image names that image as fetched |
+| 3 | `standup --bundle`: the pre-pull loads from it, the package source, the binaries, and the result's list of fetched items (images and the fetched list built: `ops/ansible/standup-image-pull.yml`, `crates/goatbuilder/src/standup.rs`, `ops/scripts/goat-standup.sh`; the binaries in place built: `ops/ansible/standup-bundle-sources.yml`) | a stand-up rehearsal with a bundle missing one image names that image as fetched |
 | 4 | `standup --offline --bundle` refuses an incomplete bundle before phase 1 | a bundle with one image removed is refused, naming it, with no host touched |
 | 5 | `join-node --bundle` (images built: `crates/goatbuilder/src/joinnode.rs`, phase 13's first step) | as step 3, for one joined host |
 | 6 | The image's upgrade stamp and the baseline's skip | a fresh stamp skips `full-upgrade`; an old one or none does not |
