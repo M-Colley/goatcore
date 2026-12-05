@@ -4,8 +4,7 @@
 //! Built: the stage word (an unknown one is GB-282), the status a run with no
 //! stage word prints (changing nothing), and each stage's preconditions
 //! (GB-318; the CA rotation record's own refusals are GB-319), and the runs
-//! of announce, switch (with `switch --back`), retire and gap. Not built: the
-//! run of distrust, which is refused with GB-189, and nothing runs.
+//! of announce, switch (with `switch --back`), retire, gap and distrust.
 
 use std::path::Path;
 
@@ -45,6 +44,10 @@ pub struct CaArgs {
     pub compromised: bool,
     /// `switch --back`: put back the pairs the switch replaced.
     pub back: bool,
+    /// `distrust --fingerprint`: the partner's CA to stop trusting.
+    pub fingerprint: Option<String>,
+    /// `distrust --data-from-partner-stops`: the distrust may leave no CA of theirs trusted.
+    pub data_from_partner_stops: bool,
 }
 
 /// Where phase 8 keeps the pairs a switch replaced, in `<work>/pki`, until
@@ -132,6 +135,15 @@ pub struct Facts {
     /// that differ from the host's file, a leaf no host answered for): retire
     /// refuses on any, never falling back to the host's file.
     pub leaf_faults: Vec<String>,
+    /// The CAs the agreement on disk names for the partner: its
+    /// `ca_fingerprint`, then on an agreement v2 its `ca_fingerprint_next`.
+    pub their_set: Vec<String>,
+    /// The CAs the agreement on disk names for us.
+    pub ours_set: Vec<String>,
+    /// `distrust --fingerprint`.
+    pub distrust: Option<String>,
+    /// `distrust --data-from-partner-stops`.
+    pub data_from_partner_stops: bool,
 }
 
 /// One leaf as `peering-leaf-readback.yml` read it from a running container.
@@ -320,8 +332,20 @@ fn under_way(r: &Option<Record>) -> Option<&Record> {
     r.as_ref().filter(|r| r.stage != "retired")
 }
 
-/// Where the rotation stands and the stage that comes next, changing nothing.
+/// Where the rotation stands and the stage that comes next, changing nothing;
+/// then the partner CAs this peering distrusted, and what the partner does next.
 pub fn status(f: &Facts) -> String {
+    let ours = our_status(f);
+    let Some(r) = f.record.as_ref().filter(|r| !r.partner_retired.is_empty()) else { return ours };
+    let p = &f.partner;
+    let named: Vec<String> = r.partner_retired.iter().map(|d| format!("{} (since {})", d.fingerprint, d.at)).collect();
+    format!(
+        "{ours} Distrusted CAs of {p}, never trusted again: {}. Next for {p}: a package naming only CAs of theirs this peering trusts, which our phase 5 confirms; a package still naming a distrusted CA is refused (GB-319).",
+        named.join(", ")
+    )
+}
+
+fn our_status(f: &Facts) -> String {
     let p = &f.partner;
     match under_way(&f.record) {
         None => {
@@ -508,8 +532,59 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             profile_derives(f, w, &next)?;
             Ok(Some(next))
         }
-        Stage::Distrust => Err(refuse("GB-189", format!("`rotate {p} ca distrust` is designed, not built (docs/design/federation-key-rotation.md §4); nothing ran"))),
+        Stage::Distrust => {
+            let Some(given) = f.distrust.as_deref().filter(|g| !g.trim().is_empty()) else {
+                return Err(not_yet(p, w, format!("`rotate {p} ca distrust` needs --fingerprint <sha256>, the fingerprint of the CA of {p}'s this peering stops trusting, read aloud. Nothing ran")));
+            };
+            let same = super::prompt::same_value;
+            let ours = f.ours_set.iter().chain(std::iter::once(&f.current)).chain(f.record.iter().flat_map(|r| r.next.iter().chain(r.retired.iter())));
+            if ours.into_iter().any(|o| same(o, given)) {
+                return Err(not_yet(p, w, format!("{given} is our own CA, not one of {p}'s; distrust stops trusting the partner's CA. A CA of ours that may be compromised rotates with goatbuilder federate rotate {p} ca gap --next-ca <pem> --compromised. Nothing ran")));
+            }
+            let already = |fp: &str| f.record.as_ref().is_some_and(|r| r.is_partner_retired(fp));
+            let Some(fp) = f.their_set.iter().find(|t| same(t, given)).cloned() else {
+                if f.their_set.is_empty() {
+                    return Err(not_yet(p, w, format!("the agreement on disk names no CA for {p} (no agreement.json in the working folder, or none of its parties is {p}); run the peering's phases to 6 first. Nothing ran")));
+                }
+                return Err(not_yet(p, w, format!("{given} is a CA the agreement on disk does not name for {p} (it names {}); distrust stops trusting one of those. Nothing ran", f.their_set.join(", "))));
+            };
+            let left: Vec<&String> = f.their_set.iter().filter(|t| **t != fp && !already(t)).collect();
+            if left.is_empty() && !f.data_from_partner_stops {
+                return Err(not_yet(p, w, format!("distrusting {fp} leaves no CA of {p}'s trusted: data from {p} stops until {p} sends a package naming another CA and our phase 5 confirms it. To distrust it all the same, pass --data-from-partner-stops. Nothing ran")));
+            }
+            Ok(Some(fp))
+        }
     }
+}
+
+/// `pem` without the certificates whose fingerprint is in `drop`: every other
+/// certificate block kept, in its order, each ending in a newline. Text outside
+/// a certificate block is not kept (their CA file holds certificates alone).
+pub(crate) fn without_cas(pem: &[u8], drop: &[String]) -> Result<Vec<u8>> {
+    let text = std::str::from_utf8(pem).map_err(|e| refuse("GB-318", format!("their CA file is not text ({e}); nothing was changed")))?;
+    let mut out = String::new();
+    let mut block: Option<String> = None;
+    for line in text.lines() {
+        let l = line.trim_end_matches('\r');
+        if l.trim() == "-----BEGIN CERTIFICATE-----" {
+            block = Some(format!("{l}\n"));
+        } else if let Some(mut b) = block.take() {
+            b.push_str(l);
+            b.push('\n');
+            if l.trim() == "-----END CERTIFICATE-----" {
+                let fp = super::confirm::pem_fingerprints(b.as_bytes());
+                if !fp.iter().any(|f| drop.iter().any(|d| super::prompt::same_value(d, f))) {
+                    out.push_str(&b);
+                }
+            } else {
+                block = Some(b);
+            }
+        }
+    }
+    if block.is_some() {
+        return Err(refuse("GB-318", "their CA file ends inside a certificate block; nothing was changed".to_string()));
+    }
+    Ok(out.into_bytes())
 }
 
 
@@ -564,7 +639,12 @@ fn plan(stage: Stage, o: &super::Options, f: &Facts, place: &Path, work: &Path, 
             rot.display(),
             o.from.max(3)
         ),
-        Stage::Distrust => "nothing: distrust is designed, not built".to_string(),
+        Stage::Distrust => format!(
+            "add {next} to the distrusted CAs of {p} in the CA rotation record {} (no rotation of ours is started); write {} without it, keeping the old file beside it; run phases {} to 14, phase 12 leaving it out of the edge's partner CA file",
+            place.display(),
+            work.join("theirs-ca.pem").display(),
+            o.from.max(11)
+        ),
     };
     plan_report(format!("`goatbuilder federate rotate {p} ca {}` would: {what}", stage.word()))
 }
@@ -647,11 +727,29 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         .and_then(|v| v["identity"]["ca_fingerprint"].as_str().map(String::from))
         .or_else(|| record.as_ref().map(|r| r.current.clone()))
         .unwrap_or_default();
-    let agreement_our_next = json_at(&work.join("agreement.json")).and_then(|a| {
+    let agreement = json_at(&work.join("agreement.json"));
+    let agreement_our_next = agreement.as_ref().and_then(|a| {
         a["parties"].as_array()?.iter().find(|p| Some(p["sovereign_id"].as_str().unwrap_or_default().to_string()) == us)?["ca_fingerprint_next"]
             .as_str()
             .map(String::from)
     });
+    // The partner's party: the sovereign their half names, else the party that is not us.
+    let them = json_at(&work.join("theirs.canonical.json")).and_then(|v| v["sovereign_id"].as_str().map(String::from));
+    let parties: Vec<serde_json::Value> = agreement.as_ref().and_then(|a| a["parties"].as_array().cloned()).unwrap_or_default();
+    let id = |p: &serde_json::Value| p["sovereign_id"].as_str().unwrap_or_default().to_string();
+    let theirs_party = parties.iter().find(|p| them.as_deref() == Some(id(p).as_str())).or_else(|| parties.iter().find(|p| us.is_some() && us.as_deref() != Some(id(p).as_str())));
+    let ours_party = parties.iter().find(|p| us.as_deref() == Some(id(p).as_str())).or_else(|| parties.iter().find(|p| theirs_party.is_some_and(|t| id(t) != id(p))));
+    // A v1 agreement's member that names a next CA is not read (ADR 1242: v1 has none).
+    let v2_agreement = agreement.as_ref().is_some_and(|a| a["spec"].as_str() == Some("federation-agreement/v2"));
+    let set_of = |p: Option<&serde_json::Value>| -> Vec<String> {
+        let Some(p) = p else { return Vec::new() };
+        let mut v: Vec<String> = p["ca_fingerprint"].as_str().map(String::from).into_iter().collect();
+        if v2_agreement {
+            v.extend(p["ca_fingerprint_next"].as_str().map(String::from));
+        }
+        v
+    };
+    let (their_set, ours_set) = (set_of(theirs_party), set_of(ours_party));
     let state = super::state::State::load(&work, o.with).ok();
     let passed_since = |n: u32| match (state.as_ref(), record.as_ref()) {
         (Some(st), Some(r)) => st.phases.get(&n).is_some_and(|ph| ph.outcome == super::state::Outcome::Passed && ph.at > r.since),
@@ -683,6 +781,10 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         term_days_source,
         leaf_faults: Vec::new(),
         profile_ca: site.and_then(|site| goat_federation::derive::ca_fingerprint(&site.ca_roots_path, &site.cert_path).outcome),
+        their_set,
+        ours_set,
+        distrust: ca.fingerprint.clone(),
+        data_from_partner_stops: ca.data_from_partner_stops,
     };
     let Some(stage) = stage else {
         let checks = vec![crate::Check { name: "ca rotation".into(), ok: true, detail: format!("{} (record: {})", status(&f), place.display()), fix: None }];
@@ -721,8 +823,66 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         Stage::Switch => switch(repo, o, &f, &place),
         Stage::Retire => retire(repo, o, &f, &place, &work),
         Stage::Gap => gap(repo, o, &f, &place, &work, to.unwrap_or_default()),
-        Stage::Distrust => Err(refuse("GB-189", format!("`rotate {} ca distrust` is designed, not built (docs/design/federation-key-rotation.md §4); nothing ran", o.with))),
+        Stage::Distrust => distrust(repo, o, &f, &place, &work, to.unwrap_or_default()),
     }
+}
+
+/// The distrust run (ADR 1242 decision 7, for the partner's CA): the record
+/// first (the CA added to the partner's distrusted CAs; no rotation of ours is
+/// started, so a new record's stage is `retired` and an existing record's stage
+/// is kept), then their CA file without every distrusted CA (the old file kept
+/// beside it, 0600, then the new one written beside it and renamed over it),
+/// then phases 11 to 14: phase 12 leaves the distrusted CAs out of the edge's
+/// partner CA file, so the edge accepts no leaf they issued. Phase 5 refuses a
+/// package of theirs that still names one (GB-319). The same distrust again
+/// resumes it: the record already names the CA, and the file is written again.
+fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, fp: String) -> Result<crate::Report> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let p = &f.partner;
+    let left: Vec<&String> = f.their_set.iter().filter(|t| **t != fp && !f.record.as_ref().is_some_and(|r| r.is_partner_retired(t))).collect();
+    if left.is_empty() {
+        eprintln!("distrusting {fp} leaves no CA of {p}'s trusted: data from {p} stops until {p} sends a package naming another CA and our phase 5 confirms it (--data-from-partner-stops)");
+    }
+    let mut r = f.record.clone().unwrap_or_else(|| Record::new("retired", &f.current));
+    r.distrust_partner(&fp, &super::state::now());
+    ca_rotation::write(place, &r)?;
+    let distrusted: Vec<String> = r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect();
+    let their_ca = work.join("theirs-ca.pem");
+    let old = match std::fs::read(&their_ca) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(file_error(&their_ca, "cannot be read", e)),
+    };
+    let new = without_cas(&old, &distrusted)?;
+    if new != old {
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+        let mut kept = work.join(format!("theirs-ca.pem.distrusted-{stamp}"));
+        let mut n = 1;
+        while kept.exists() {
+            kept = work.join(format!("theirs-ca.pem.distrusted-{stamp}-{n}"));
+            n += 1;
+        }
+        std::fs::write(&kept, &old).map_err(|e| file_error(&kept, "cannot be written", e))?;
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).map_err(|e| file_error(&kept, "cannot be made 0600", e))?;
+        let staged = work.join(".theirs-ca.pem.distrust");
+        {
+            let mut w = std::fs::File::create(&staged).map_err(|e| file_error(&staged, "cannot be written", e))?;
+            w.write_all(&new).and_then(|_| w.sync_all()).map_err(|e| file_error(&staged, "cannot be written", e))?;
+        }
+        std::fs::rename(&staged, &their_ca).map_err(|e| file_error(&their_ca, "cannot be replaced", e))?;
+        if let Ok(d) = std::fs::File::open(work) {
+            let _ = d.sync_all();
+        }
+    }
+    let from = o.from.max(11);
+    let mut s = super::run::Surface {
+        stage: "rotate",
+        again: Some(format!("goatbuilder federate {} {p} ca distrust --fingerprint {fp}{}", super::rotation::VERB, if left.is_empty() { " --data-from-partner-stops" } else { "" })),
+        resume: false,
+        ..Default::default()
+    };
+    super::federate_with(repo, &super::Options { from, to: 14, ..*o }, &mut s)
 }
 
 /// The announce run (design §2.2): the record first (stage announced, our
@@ -1007,6 +1167,10 @@ mod tests {
             term_seconds: Ok(0),
             profile_ca: Err("no goat profile in this test".into()),
             leaf_faults: Vec::new(),
+            their_set: Vec::new(),
+            ours_set: vec![OURS.into()],
+            distrust: None,
+            data_from_partner_stops: false,
         }
     }
 
@@ -1245,15 +1409,90 @@ mod tests {
 
     // --- distrust -----------------------------------------------------------------
 
-    /// Distrust's run is not built: refused with GB-189 whatever the record
-    /// says.
+    const THEIRS: &str = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
+    const THEIRS_NEXT: &str = "sha256:4444444444444444444444444444444444444444444444444444444444444444";
+
+    /// The facts of a distrust of `fp`, on a v2 peering whose agreement names
+    /// their current and next CA.
+    fn distrust_facts(fp: Option<&str>, record: Option<Record>) -> Facts {
+        let mut f = facts(true, record);
+        f.their_set = vec![THEIRS.into(), THEIRS_NEXT.into()];
+        f.distrust = fp.map(String::from);
+        f
+    }
+
+    /// distrust names the partner's CA it distrusts: without --fingerprint,
+    /// GB-318 and nothing runs.
     #[test]
-    fn distrust_is_refused_as_not_built() {
-        for r in [None, Some(record("announced", Some("sha256:22"))), Some(record("retired", None))] {
-            let e = check(Stage::Distrust, &facts(true, r)).unwrap_err();
-            assert_eq!(code(&e), "GB-189", "{e}");
-            assert!(e.to_string().contains("not built"), "{e}");
-        }
+    fn distrust_needs_the_fingerprint_of_their_ca() {
+        let e = check(Stage::Distrust, &distrust_facts(None, None)).unwrap_err();
+        assert_eq!(code(&e), "GB-318", "{e}");
+        assert!(e.to_string().contains("--fingerprint"), "{e}");
+    }
+
+    /// Only a CA of the partner's confirmed set is distrusted: one the
+    /// agreement does not name for them, or one of ours, is refused (GB-318).
+    #[test]
+    fn distrust_refuses_a_ca_the_agreement_does_not_name_for_them_or_one_of_ours() {
+        let e = check(Stage::Distrust, &distrust_facts(Some("sha256:5555555555555555555555555555555555555555555555555555555555555555"), None)).unwrap_err();
+        assert_eq!(code(&e), "GB-318", "{e}");
+        assert!(e.to_string().contains("does not name"), "{e}");
+        let e = check(Stage::Distrust, &distrust_facts(Some(OURS), None)).unwrap_err();
+        assert_eq!(code(&e), "GB-318", "{e}");
+        assert!(e.to_string().contains("our own"), "{e}");
+        let mut f = distrust_facts(Some(THEIRS_NEXT), Some(record("announced", Some(THEIRS_NEXT))));
+        f.their_set = vec![THEIRS.into()];
+        let e = check(Stage::Distrust, &f).unwrap_err();
+        assert_eq!(code(&e), "GB-318", "{e}");
+    }
+
+    /// Distrusting their next CA leaves their current one trusted; the
+    /// fingerprint is matched whatever its case.
+    #[test]
+    fn distrust_of_one_ca_of_two_moves_to_it() {
+        let upper = THEIRS_NEXT.to_uppercase().replacen("SHA256:", "sha256:", 1);
+        assert_eq!(check(Stage::Distrust, &distrust_facts(Some(&upper), None)).unwrap(), Some(THEIRS_NEXT.to_string()));
+        // Under a rotation of our own CA, too: distrust leaves our stage alone.
+        let f = distrust_facts(Some(THEIRS_NEXT), Some(record("announced", Some("sha256:22"))));
+        assert_eq!(check(Stage::Distrust, &f).unwrap(), Some(THEIRS_NEXT.to_string()));
+    }
+
+    /// A distrust that leaves no CA of theirs trusted stops the data from them:
+    /// refused (GB-318, naming it and the flag) unless --data-from-partner-stops
+    /// says so; a CA distrusted before counts as gone.
+    #[test]
+    fn distrust_that_leaves_them_no_ca_is_refused_without_the_flag_that_names_it() {
+        let mut r = record("retired", None);
+        r.distrust_partner(THEIRS_NEXT, "2026-12-05T00:00:00Z");
+        let f = distrust_facts(Some(THEIRS), Some(r.clone()));
+        let e = check(Stage::Distrust, &f).unwrap_err();
+        assert_eq!(code(&e), "GB-318", "{e}");
+        assert!(e.to_string().contains("data from xab stops"), "{e}");
+        assert!(e.to_string().contains("--data-from-partner-stops"), "{e}");
+        let mut f = distrust_facts(Some(THEIRS), Some(r));
+        f.data_from_partner_stops = true;
+        assert_eq!(check(Stage::Distrust, &f).unwrap(), Some(THEIRS.to_string()));
+    }
+
+    /// The same distrust again resumes it: a CA already distrusted is taken.
+    #[test]
+    fn distrust_of_a_ca_already_distrusted_resumes() {
+        let mut r = record("retired", None);
+        r.distrust_partner(THEIRS_NEXT, "2026-12-05T00:00:00Z");
+        assert_eq!(check(Stage::Distrust, &distrust_facts(Some(THEIRS_NEXT), Some(r))).unwrap(), Some(THEIRS_NEXT.to_string()));
+    }
+
+    /// Their CA file without the distrusted CAs: every other block kept, in
+    /// its order and bytes.
+    #[test]
+    fn their_ca_file_loses_exactly_the_distrusted_cas() {
+        let (a, b) = (cert("their current", false, 400), cert("their next", false, 400));
+        let both = format!("{a}{b}");
+        let kept = without_cas(both.as_bytes(), &[fp(&b)]).unwrap();
+        assert_eq!(String::from_utf8(kept).unwrap(), a);
+        let none = without_cas(both.as_bytes(), &[fp(&a), fp(&b)]).unwrap();
+        assert!(none.is_empty());
+        assert_eq!(without_cas(both.as_bytes(), &[]).unwrap(), both.as_bytes());
     }
 
     // --- gap ----------------------------------------------------------------------

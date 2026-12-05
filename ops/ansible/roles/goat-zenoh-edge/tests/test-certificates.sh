@@ -392,6 +392,38 @@ W="$(case_work next-ca-v1)"; next_agreement "$W" federation-agreement/v1
 cat "$T/theirs-ca.pem" "$T/theirs-next-ca.pem" > "$W/theirs-ca.pem"
 expect_refusal "a v1 agreement's next-CA member is not read" "$W" "$T/edge/n6/tls" "holds 2 certificates; it must hold exactly 1"
 
+# A partner CA this peering distrusted (goatbuilder federate rotate <partner> ca
+# distrust): the file holds the agreement's set less the distrusted CAs, never one
+# of them, and leaves of a distrusted CA are not trusted.
+distrusted() { printf '{"goat_zenoh_edge_distrusted_cas": [%s]}' "$1"; }
+W="$(case_work distrusted-next)"; next_agreement "$W"
+cp "$T/theirs-ca.pem" "$W/theirs-ca.pem"
+D="$T/edge/d1/tls"
+if ! play "$W" "$D" -e "$(distrusted "\"$NEXT_FP\"")"; then
+  fail "their next CA distrusted: the play failed"; grep -E 'refused|fatal' "$LOG" | head -4
+elif ! cmp -s "$D/partner-ca.pem" "$W/theirs-ca.pem"; then
+  fail "their next CA distrusted: the installed partner CA file is not their current CA alone"
+elif ! partner_trusts "$T/next-leaves/partner-current.pem" || partner_trusts "$T/next-leaves/partner-next.pem"; then
+  fail "their next CA distrusted: a certificate of their current CA is not trusted, or one of the distrusted CA is"
+else
+  pass "their next CA distrusted: their current CA alone is installed, and certificates of the distrusted CA are not trusted"
+fi
+W="$(case_work distrusted-still-held)"; next_agreement "$W"
+cat "$T/theirs-ca.pem" "$T/theirs-next-ca.pem" > "$W/theirs-ca.pem"
+expect_refusal "a partner CA file still holding a distrusted CA" "$W" "$T/edge/d2/tls" "a CA this peering distrusted" -e "$(distrusted "\"$NEXT_FP\"")"
+W="$(case_work distrusted-all)"; next_agreement "$W"
+: > "$W/theirs-ca.pem"
+D="$T/edge/d3/tls"
+if ! play "$W" "$D" -e "$(distrusted "\"$(fp "$T/theirs-ca.pem")\", \"$NEXT_FP\"")"; then
+  fail "every CA of theirs distrusted: the play failed"; grep -E 'refused|fatal' "$LOG" | head -4
+elif [ -s "$D/partner-ca.pem" ] || partner_trusts "$T/next-leaves/partner-current.pem"; then
+  fail "every CA of theirs distrusted: the installed partner CA file is not empty, or a certificate of theirs is trusted"
+else
+  pass "every CA of theirs distrusted: the partner CA file is empty and no certificate of theirs is trusted"
+fi
+W="$(case_work distrusted-bad)"; next_agreement "$W"
+expect_refusal "a distrusted CA that is not a fingerprint" "$W" "$T/edge/d4/tls" "is not sha256:<64 lowercase hex>" -e "$(distrusted '"sha256:nothex"')"
+
 # Our own CA set (ADR 1242 decision 4): an agreement v2 that names OUR next CA
 # beside the current one. Our CA file holds both; our leaves may chain to either.
 ca ours-next

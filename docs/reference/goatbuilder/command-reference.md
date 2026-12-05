@@ -667,6 +667,8 @@ Replace one key of a running peering and run the command again from the first ph
 | `--next-ca <NEXT_CA>` | `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone) |  |
 | `--compromised` | `ca gap`: the CA may be compromised; never overlapped, retired at once |  |
 | `--back` | `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced |  |
+| `--fingerprint <FINGERPRINT>` | `ca distrust`: the fingerprint of the partner's CA this peering stops trusting now and never trusts again (sha256:<hex>, as read aloud) |  |
+| `--data-from-partner-stops` | `ca distrust` of the partner's last trusted CA: data from the partner stops until a package naming another CA is confirmed. Without it, that distrust is refused |  |
 | `--env <ENV>` | The environment the peering is declared on |  |
 | `--as <AS_PARTY>` | Which party we are |  |
 | `--edge-group <EDGE_GROUP>` | The ansible group the edge runs in (default <partner>_edge) |  |

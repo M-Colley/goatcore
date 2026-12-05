@@ -444,7 +444,20 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
                 "echo \"    The agreement selected transport '{unreadable}' and this repository\";\n     echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";\n     echo \"\";\n     echo \"    Do NOT substitute the other transport: a tunnel the two parties did not\";\n     echo \"    agree is exactly the drift between what was agreed and what got deployed\";\n     echo \"    that this flow exists to prevent.\";\n     false")));
         }
     }
-    ev.push(p(12, "A", "deploy the sovereign edge router and the outbound republisher", format!("{} && {}", play("peering-zenoh-edge.yml"), play_on(&core_group, "peering-republisher.yml"))));
+    // The partner CAs this peering distrusted, from the CA rotation record
+    // (preflight's FED_DISTRUSTED_PARTNER_CAS): the edge leaves them out.
+    let distrusted: Vec<String> = env_or("FED_DISTRUSTED_PARTNER_CAS", String::new())
+        .split(',')
+        .map(|f| f.trim().to_ascii_lowercase())
+        .filter(|f| f.len() == 71 && f.starts_with("sha256:") && f[7..].chars().all(|c| c.is_ascii_hexdigit()))
+        .collect();
+    let edge_play = if distrusted.is_empty() {
+        play("peering-zenoh-edge.yml")
+    } else {
+        let list = distrusted.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ");
+        peering_play(repo, work, edge_group, edge_group, &format!(" -e '{{\"goat_zenoh_edge_distrusted_cas\": [{list}]}}'"), "peering-zenoh-edge.yml")
+    };
+    ev.push(p(12, "A", "deploy the sovereign edge router and the outbound republisher", format!("{} && {}", edge_play, play_on(&core_group, "peering-republisher.yml"))));
     ev.push(p(13, "A", "federate the SPIRE trust domains (ADR 1157 step 2)", play("peering-spire.yml")));
     ev.push(p(14, "GATE", "acceptance — carries, refuses, and round-trips", format!("{}'{r}/ops/federation/standup/acceptance.sh' '{agreement}'{as_arg}", bilateral_env(work))));
     let _ = resume;

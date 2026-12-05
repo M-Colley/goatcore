@@ -116,6 +116,15 @@ pub struct RotateArgs {
     /// `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced.
     #[arg(long)]
     pub back: bool,
+    /// `ca distrust`: the fingerprint of the partner's CA this peering stops
+    /// trusting now and never trusts again (sha256:<hex>, as read aloud).
+    #[arg(long, value_name = "SHA256")]
+    pub fingerprint: Option<String>,
+    /// `ca distrust` of the partner's last trusted CA: data from the partner
+    /// stops until a package naming another CA is confirmed. Without it, that
+    /// distrust is refused.
+    #[arg(long)]
+    pub data_from_partner_stops: bool,
     /// The environment the peering is declared on.
     #[arg(long)]
     pub env: Option<String>,
@@ -145,6 +154,8 @@ impl RotateArgs {
             next_ca: self.next_ca.clone(),
             compromised: self.compromised,
             back: self.back,
+            fingerprint: self.fingerprint.clone(),
+            data_from_partner_stops: self.data_from_partner_stops,
         }
     }
 

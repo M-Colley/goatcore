@@ -204,7 +204,7 @@ pub fn world() -> World {
     exe(
         &repo.join("ops/scripts/ansible-preflight.sh"),
         &format!(
-            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last\" >> '{l}'\nif [ \"$last\" = peering-zenoh-edge.yml ]; then\n  [ -e '{}' ] && exit 2\n  [ -e '{}' ] && sleep 60\nfi\nexit 0\n",
+            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last\" >> '{l}'\necho \"$*\" >> '{l}.plays'\nif [ \"$last\" = peering-zenoh-edge.yml ]; then\n  [ -e '{}' ] && exit 2\n  [ -e '{}' ] && sleep 60\nfi\nexit 0\n",
             fail_12.display(),
             hang_12.display()
         ),

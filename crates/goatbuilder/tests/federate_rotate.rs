@@ -1292,14 +1292,14 @@ fn announcing_checks_the_ca_key_reaches_our_next_ca_first() {
     assert!(check < init && a.record.exists(), "{log}");
 }
 
-/// `rotate <partner> ca distrust` is refused with GB-189 (its run is not
-/// built): no record is written and nothing runs.
+/// `rotate <partner> ca distrust` without --fingerprint is refused (GB-318):
+/// no record is written and nothing runs.
 #[test]
-fn distrust_is_refused_as_not_built_and_changes_nothing() {
+fn distrust_without_a_fingerprint_is_refused_and_changes_nothing() {
     let a = announce_world();
     let out = a.run(&["rotate", "hello-ally", "ca", "distrust"]);
     let t = text(&out);
-    assert!(!out.status.success() && t.contains("GB-189") && t.contains("not built"), "{t}");
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("--fingerprint"), "{t}");
     assert!(!a.record.exists(), "a record was written");
     assert!(a.w.log().is_empty(), "something ran: {}", a.w.log());
 }
@@ -1595,4 +1595,113 @@ fn announce_reads_term_days_from_the_peering_declaration_phase_3_reads() {
     let (ok, t) = run(&a.next, true);
     assert!(ok && t.contains("PLAN ONLY"), "{t}");
     assert!(!a.record.exists(), "a record was written");
+}
+
+/// The world with hello-ally on package v2, an agreement naming their current
+/// and next CA, their CA file holding both, and the peering's CA rotation
+/// record kept outside the working folder (none yet).
+struct Distrust {
+    w: federate_world::World,
+    record: std::path::PathBuf,
+    current: String,
+    next: String,
+    current_fp: String,
+    next_fp: String,
+}
+
+fn distrust_world() -> Distrust {
+    let w = world();
+    let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
+    let text = std::fs::read_to_string(&cfg).unwrap();
+    std::fs::write(&cfg, text.replacen("  - with: hello-ally\n", "  - with: hello-ally\n    package: v2\n", 1)).unwrap();
+    let record = w.root.path().join("state/alpha-ca/hello-ally-ca-rotation.json");
+    let (current, _) = ca_pair("their current CA");
+    let (next, _) = ca_pair("their next CA");
+    let (current_fp, next_fp) = (federate_world::sha256_hex(&der_of(&current)), federate_world::sha256_hex(&der_of(&next)));
+    std::fs::write(
+        w.work.join("agreement.json"),
+        format!(
+            r#"{{"spec":"federation-agreement/v2","expires":"2099-12-31","transport":{{"kind":"wireguard"}},"parties":[{{"sovereign_id":"xaa","ca_fingerprint":"{}"}},{{"sovereign_id":"xab","ca_fingerprint":"{current_fp}","ca_fingerprint_next":"{next_fp}"}}]}}"#,
+            federate_world::sha256_hex(b"our-ca-der")
+        ),
+    )
+    .unwrap();
+    std::fs::write(w.work.join("theirs-ca.pem"), format!("{current}{next}")).unwrap();
+    Distrust { w, record, current, next, current_fp, next_fp }
+}
+
+impl Distrust {
+    fn run(&self, extra: &[&str]) -> std::process::Output {
+        self.w.command_with(&[], extra).env("FED_CA_ROTATION_RECORD", &self.record).output().unwrap()
+    }
+    fn plays(&self) -> String {
+        std::fs::read_to_string(format!("{}.plays", self.w.log.display())).unwrap_or_default()
+    }
+}
+
+/// distrust of their next CA: the record first (the CA in partner_retired, no
+/// rotation of ours started), their CA file rewritten without it (the old file
+/// kept beside it, 0600), then phases 11 to 14, phase 12's edge play told
+/// which CA is distrusted. Phase 5 does not run, and their current CA stays.
+#[test]
+fn distrusting_their_next_ca_records_it_first_and_the_edge_drops_it() {
+    let d = distrust_world();
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.next_fp]);
+    let t = text(&out);
+    assert!(!t.contains("GB-189") && !t.contains("GB-318") && !t.contains("GB-319"), "{t}");
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&d.record).expect("the record")).unwrap();
+    assert_eq!(r["stage"], "retired", "distrust starts no rotation of ours: {r}");
+    assert_eq!(r["partner_retired"][0]["fingerprint"], d.next_fp.as_str(), "{r}");
+    assert_eq!(std::fs::read_to_string(d.w.work.join("theirs-ca.pem")).unwrap(), d.current, "their CA file");
+    use std::os::unix::fs::PermissionsExt;
+    let kept: Vec<_> = std::fs::read_dir(&d.w.work)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("theirs-ca.pem.distrusted-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "one kept copy of the old file");
+    assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), format!("{}{}", d.current, d.next));
+    assert_eq!(kept[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let log = d.w.log();
+    assert!(log.contains("play peering-zenoh-edge.yml"), "phase 12 did not run: {log}\n{t}");
+    assert!(!log.contains("goat federate compose") && !log.contains("preflight "), "a phase before 11 ran: {log}");
+    let plays = d.plays();
+    let edge = plays.lines().find(|l| l.ends_with("peering-zenoh-edge.yml")).expect("the edge play");
+    assert!(edge.contains(&format!("\"goat_zenoh_edge_distrusted_cas\": [\"{}\"]", d.next_fp)), "{edge}");
+    assert!(!edge.contains(&d.current_fp), "{edge}");
+}
+
+/// Distrusting their only CA left stops the data from them: refused before
+/// anything is written unless --data-from-partner-stops names it.
+#[test]
+fn distrusting_their_last_ca_is_refused_unless_the_run_names_that_data_stops() {
+    let d = distrust_world();
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.next_fp]);
+    assert!(!text(&out).contains("GB-318"), "{}", text(&out));
+    let record_before = std::fs::read(&d.record).unwrap();
+    let file_before = std::fs::read(d.w.work.join("theirs-ca.pem")).unwrap();
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.current_fp]);
+    let t = text(&out);
+    assert!(!out.status.success(), "{t}");
+    assert!(t.contains("GB-318") && t.contains("data from") && t.contains("--data-from-partner-stops"), "{t}");
+    assert_eq!(std::fs::read(&d.record).unwrap(), record_before, "the record changed");
+    assert_eq!(std::fs::read(d.w.work.join("theirs-ca.pem")).unwrap(), file_before, "their CA file changed");
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.current_fp, "--data-from-partner-stops"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318"), "{t}");
+    assert_eq!(std::fs::read_to_string(d.w.work.join("theirs-ca.pem")).unwrap(), "", "no CA of theirs is left");
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&d.record).unwrap()).unwrap();
+    assert_eq!(r["partner_retired"].as_array().map(|a| a.len()), Some(2), "{r}");
+}
+
+/// A distrust of a CA the agreement does not name for them changes nothing.
+#[test]
+fn distrusting_a_ca_they_do_not_have_changes_nothing() {
+    let d = distrust_world();
+    let other = federate_world::sha256_hex(b"another CA");
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &other]);
+    let t = text(&out);
+    assert!(t.contains("GB-318"), "{t}");
+    assert!(!d.record.exists(), "a record was written");
+    assert_eq!(std::fs::read_to_string(d.w.work.join("theirs-ca.pem")).unwrap(), format!("{}{}", d.current, d.next));
 }

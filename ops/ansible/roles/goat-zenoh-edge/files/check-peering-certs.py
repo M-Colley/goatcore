@@ -44,6 +44,12 @@ Checks, all of them, reporting every failure rather than the first:
     for at least --min-valid-seconds, whose SHA-256 over DER is one the agreement
     names. Every certificate in that file is trusted on the partner-facing
     listener, so one the agreement does not name is refused, not ignored.
+  - a partner CA this peering distrusted (--distrusted, from goatbuilder's
+    `rotate <partner> ca distrust`, kept in the peering's CA rotation record) is
+    left out of that set: the file holds the agreement's set less the distrusted
+    CAs and never one of them, so the listener accepts no leaf a distrusted CA
+    issued. With every CA of theirs distrusted the file is empty: the listener
+    then trusts no partner CA.
 
 Usage:
   check-peering-certs.py --src-dir <pki> --partner-ca <pem> --agreement <json>
@@ -230,6 +236,8 @@ def main():
                     help="exact: our CA file holds exactly our set (the role installs it); "
                          "hand: placed by hand; it holds exactly our set too")
     ap.add_argument("--partner-fingerprint", default="")
+    ap.add_argument("--distrusted", action="append", default=[],
+                    help="a partner CA fingerprint this peering distrusted; repeatable")
     ap.add_argument("--min-valid-seconds", type=int, default=0)
     ap.add_argument("--keys-on-edge", action="store_true",
                     help="the edge holds its own keys: read none here, and print each leaf's public key")
@@ -279,6 +287,10 @@ def main():
     for what, fp in named:
         if not isinstance(fp, str) or not FINGERPRINT.match(fp):
             refused.append(f"the agreement's {what} is not sha256:<64 lowercase hex>: {fp!r}")
+    distrusted = [d.strip().lower() for d in a.distrusted]
+    for fp in distrusted:
+        if not FINGERPRINT.match(fp):
+            refused.append(f"the distrusted partner CA {fp!r} (goat_zenoh_edge_distrusted_cas) is not sha256:<64 lowercase hex>")
     if len(set(theirs_set)) != len(theirs_set):
         refused.append(f"the agreement names '{a.partner_id}'s next CA equal to its current CA ({theirs_fp}); "
                        "a next CA is a different CA")
@@ -291,6 +303,8 @@ def main():
                        "party's leaves only, so it is refused rather than trusted for both")
     if refused:
         return emit()
+    # The partner's CAs the listener trusts: the agreement's set, less the distrusted.
+    trusted = [fp for fp in theirs_set if fp not in distrusted]
     expected_cn = {"peering-outward": f"fed.{us}.{a.partner_id}.01",
                    "peering-inward": f"fed.{a.partner_id}.{us}.01"}
 
@@ -308,19 +322,25 @@ def main():
         # --- the partner CA: one CA certificate per fingerprint the agreement names -
         partner_ders = []
         partner_files = []  # (fingerprint, the file holding that partner CA alone)
-        names = ", ".join(theirs_set)
+        names = ", ".join(trusted) or "none"
+        less = f", less the distrusted {', '.join(fp for fp in theirs_set if fp in distrusted)}" if len(trusted) < len(theirs_set) else ""
         try:
             _, partner_pem, _ = stage(a.partner_ca, "partner-ca.pem")
             certs = [standard_pem(d) for d in ca_file_ders(partner_pem)]
             written["partner-ca.pem"] = b"".join(certs).decode()
-            if len(certs) != len(theirs_set):
-                raise Refused(f"holds {len(certs)} certificates; it must hold exactly {len(theirs_set)}, one per CA "
-                              f"whose fingerprint the agreement names for '{a.partner_id}' ({names}). Every "
+            for cert in certs:
+                got = sha256(der_of(cert))
+                if got in distrusted:
+                    raise Refused(f"holds {got}, a CA this peering distrusted; it is never trusted again. Phase 5's "
+                                  "output (theirs-ca.pem) holds their other CAs alone: run the distrust again.")
+            if len(certs) != len(trusted):
+                raise Refused(f"holds {len(certs)} certificates; it must hold exactly {len(trusted)}, one per CA "
+                              f"whose fingerprint the agreement names for '{a.partner_id}' ({names}{less}). Every "
                               "certificate in it would be trusted on the partner-facing listener.")
             for n, cert in enumerate(certs):
                 der = der_of(cert)
                 got = sha256(der)
-                if got not in theirs_set:
+                if got not in trusted:
                     raise Refused(f"has fingerprint {got}, but the agreement names {names} for "
                                   f"'{a.partner_id}'. Do not install it: ask the partner which CA is current, and "
                                   "fetch it again (phase 5).")
@@ -338,7 +358,7 @@ def main():
                 if rc:
                     raise Refused(f"expires within {a.min_valid_seconds} seconds (or has expired). Ask the partner "
                                   "for their current CA; the agreement names its fingerprint.")
-            ok.append(f"partner CA {a.partner_ca} holds one CA per fingerprint the agreement names ({names})")
+            ok.append(f"partner CA {a.partner_ca} holds one CA per fingerprint the agreement names ({names}{less})")
         except Refused as e:
             refused.append(f"partner CA {a.partner_ca} {e}" if str(e).startswith(("holds", "has", "is", "expires"))
                            else f"partner CA: {e}. It is phase 5's output (theirs-ca.pem).")

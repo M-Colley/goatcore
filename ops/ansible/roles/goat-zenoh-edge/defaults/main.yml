@@ -82,6 +82,10 @@ goat_zenoh_edge_cert_dir: "/etc/goat-zenoh-edge-{{ goat_zenoh_edge_partner_id }}
 goat_zenoh_edge_cert_src_dir: "{{ fed_work | default('') }}/pki"
 goat_zenoh_edge_partner_ca_src: "{{ fed_work | default('') }}/theirs-ca.pem"
 goat_zenoh_edge_agreement_src: "{{ fed_work | default('') }}/agreement.json"
+# The partner's CAs this peering distrusted (goatbuilder federate rotate <partner>
+# ca distrust), which phase 12 passes from the CA rotation record: left out of the
+# partner CA file and refused in it (files/check-peering-certs.py --distrusted).
+goat_zenoh_edge_distrusted_cas: []
 # Our CA's certificate, where phase 8 places it beside the leaves. Read only when
 # goat_zenoh_edge_our_ca_path is <cert_dir>/our-ca.pem: the file must be named
 # our-ca.pem and hold exactly one certificate and nothing else (a private key is

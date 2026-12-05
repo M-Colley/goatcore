@@ -489,6 +489,14 @@ fn from_deployment(
     // Switched: phase 8 issues and validates our leaves under the next CA.
     let signing = under_way.as_ref().filter(|(_, r)| r.stage == "switched").map(|_| "next".to_string());
     v.push(input("FED_CA_SIGNING", signing, "the CA rotation record, once our CA's rotation is switched".to_string()));
+    // The partner CAs this peering distrusted (`rotate <partner> ca distrust`), in
+    // any stage: phase 12 leaves them out of the edge's partner CA file.
+    let distrusted = read_at
+        .as_ref()
+        .and_then(|p| crate::federate::ca_rotation::read(Path::new(p)).ok().flatten())
+        .map(|r| r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect::<Vec<_>>().join(","))
+        .filter(|d| !d.is_empty());
+    v.push(input("FED_DISTRUSTED_PARTNER_CAS", distrusted, "the CA rotation record: the partner CAs this peering distrusted".to_string()));
     let home = crate::federate::runenv::var("HOME").unwrap_or_default();
     let (ident, ident_src) = match gv("goat_federation_age_identity") {
         Some(i) => (Some(i), at("goat_federation_age_identity")),

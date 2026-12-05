@@ -128,7 +128,9 @@
 # which is compared below with the key the edge holds.
 - name: edge certs | check the leaves and the partner CA on the controller
   ansible.builtin.command:
-    argv: "{{ _ze_certs_argv + (['--keys-on-edge'] if goat_zenoh_edge_keys_on_edge | bool else []) }}"
+    argv: >-
+      {{ _ze_certs_argv + (['--keys-on-edge'] if goat_zenoh_edge_keys_on_edge | bool else [])
+         + (goat_zenoh_edge_distrusted_cas | map('regex_replace', '^', '--distrusted=') | list) }}
     stdin: "{{ _ze_certs_our_ca.content | b64decode }}"
   vars:
     _ze_certs_argv:

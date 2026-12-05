@@ -2737,6 +2737,14 @@ fn admission_refuses_a_set_naming_a_ca_this_peering_distrusted() {
         ),
     )
     .unwrap();
+    // The distrusted CAs are an input of the plan (phase 12 leaves them out of
+    // the edge's partner CA file): the old plan no longer holds (GB-188), and
+    // under a new plan admission itself refuses the reviewed set (GB-319).
+    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &reviewed]);
+    assert!(!out.status.success() && says(&out).contains("GB-188"), "{}", says(&out));
+    let out = run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
     let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &reviewed]);
     let t = says(&out);
     assert!(!out.status.success(), "{t}");
