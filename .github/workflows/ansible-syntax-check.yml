@@ -206,6 +206,9 @@ jobs:
       - name: Peering edge certificate installation (disposable CAs, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-certificates.sh
 
+      - name: Peering leaves read back from the running edge and republisher containers (stand-in docker, localhost only)
+        run: bash ops/ansible/tests/leaf-readback/test-leaf-readback.sh
+
       - name: Peering WireGuard read-back prints only public keys and addresses (stand-in wg, localhost only)
         run: bash ops/ansible/roles/goat-peering-wg/tests/test-readback.sh
 

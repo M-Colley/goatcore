@@ -1,0 +1,25 @@
+---
+# Runs roles/goat-zenoh-edge/tasks/leaf-readback.yml on localhost against the stand-in
+# docker that test-leaf-readback.sh names (stand_in_bin, required: without it the
+# play stops before any task, so the host's docker is never called). Its values
+# come as extra vars, which outrank vars_files.
+- name: goat-zenoh-edge leaf read-back, against a stand-in docker
+  hosts: localhost
+  connection: local
+  # Never through become, whatever an ansible.cfg nearby says: the stand-in
+  # docker and every file here belong to the user running the test.
+  become: false
+  gather_facts: false
+  vars_files:
+    - ../../roles/goat-zenoh-edge/defaults/main.yml
+  environment:
+    PATH: "{{ stand_in_bin }}:{{ lookup('env', 'PATH') }}"
+  tasks:
+    - name: The stand-in docker is named
+      ansible.builtin.assert:
+        that:
+          - stand_in_bin is defined
+          - (stand_in_bin ~ '/docker') is file
+        quiet: true
+    - name: The role's task file
+      ansible.builtin.include_tasks: ../../roles/goat-zenoh-edge/tasks/leaf-readback.yml

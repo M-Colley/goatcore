@@ -165,6 +165,12 @@ What it reads, and where each value comes from:
       <deploy.state_dir>/alpha-ca/<partner>-ca-rotation.json by the rule named
       there (federate/preflight.rs) (not a file: FED_CA_ROTATION_RECORD is to
       name a file, and its value is held back in case it is the secret itself)
+  FED_NEXT_CA_FINGERPRINT not set: the CA rotation record, while our CA's
+      rotation is announced or switched
+  FED_NEXT_CA_CERT not set: beside the CA rotation record, while our CA's
+      rotation is announced or switched
+  FED_CA_SIGNING not set: the CA rotation record, once our CA's rotation is
+      switched
   FED_AGE_IDENTITY not set: ~/.config/age/keys.txt (the portal role's identity)
   FED_CA_KEY_FROM_AGE not set: group_vars/hello-ally_edge:
       goat_federation_ca_key_from_age (true opts phase 8 in to opening the

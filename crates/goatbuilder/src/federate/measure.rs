@@ -1740,6 +1740,7 @@ mod tests {
             with_transport: false,
             with_data: false,
             package_version: goat_federation::verbs::PackageVersion::V1,
+            next_ca_fingerprint: None,
             signing_key: None,
             out: None,
             json: false,

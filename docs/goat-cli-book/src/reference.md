@@ -152,6 +152,7 @@ Exit 23 means something could not be derived; the list is the output.
 | `--with-transport` | Also derive `transport_offer` — that we are willing to connect |  |
 | `--with-data` | Also derive `data_offer` — that we are willing to exchange |  |
 | `--package-version <PACKAGE_VERSION>` | The package version to emit: v1 (the default) or v2. A peering selects it; both parties select the same one | `v1` |
+| `--next-ca-fingerprint <NEXT_CA_FINGERPRINT>` | Our next CA's fingerprint (`sha256:<hex>`), announced in a v2 package as `identity.ca_fingerprint_next` while our CA's rotation is announced (ADR 1242). A v1 package carries one CA, so it is refused there |  |
 | `--signing-key <SIGNING_KEY>` | Our Ed25519 signing key: 64 hex characters (the RFC 8032 seed) or 44 base64 characters. Without it this prints the exact bytes to sign and stops — it will not invent a key |  |
 | `--out <OUT>` | Write the package's canonical bytes here |  |
 | `--json` | One JSON object instead of the glyph lines |  |

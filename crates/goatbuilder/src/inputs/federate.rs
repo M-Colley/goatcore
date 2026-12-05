@@ -338,6 +338,7 @@ const PATH_INPUTS: &[&str] = &[
     "FED_CA_KEY",
     "FED_CA_KEY_AGE",
     "FED_CA_ROTATION_RECORD",
+    "FED_NEXT_CA_CERT",
     "FED_AGE_IDENTITY",
     "FED_DECLARATION",
     "SSL_CERT_FILE",

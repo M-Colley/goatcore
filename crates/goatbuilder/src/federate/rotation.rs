@@ -65,8 +65,7 @@
 //!
 //! `ca` runs in stages (ADR 1242; `ca_stages.rs`): `rotate <partner> ca`
 //! prints where the rotation stands, an unknown stage word is GB-282, and a
-//! stage's preconditions are checked (GB-318, GB-319). The stages' runs are
-//! not built: a stage whose preconditions hold is refused with GB-189.
+//! stage's preconditions are checked (GB-318, GB-319) before its run.
 
 use std::path::Path;
 
@@ -85,7 +84,7 @@ use super::{Options, Phase};
 pub struct RotateArgs {
     /// The partner whose peering's key is replaced (the peering name, as declared).
     pub partner: String,
-    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing; ca prints its rotation's state and checks a stage's preconditions.
+    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing, and our CA in stages (ca with a stage word; ca alone prints where its rotation stands).
     pub key: String,
     /// ipsec-ca only: the partner's attestation that it placed our new IPsec CA
     /// beside its current one: the sha256 fingerprint it read back from the file
@@ -114,6 +113,9 @@ pub struct RotateArgs {
     /// `ca gap`: the CA may be compromised; never overlapped, retired at once.
     #[arg(long)]
     pub compromised: bool,
+    /// `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced.
+    #[arg(long)]
+    pub back: bool,
     /// The environment the peering is declared on.
     #[arg(long)]
     pub env: Option<String>,
@@ -142,6 +144,7 @@ impl RotateArgs {
             stage: self.stage.clone(),
             next_ca: self.next_ca.clone(),
             compromised: self.compromised,
+            back: self.back,
         }
     }
 

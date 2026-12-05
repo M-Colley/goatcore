@@ -301,6 +301,40 @@ pub fn write(p: &Path, r: &Record) -> Result<()> {
     Ok(())
 }
 
+/// Where announce keeps a copy of our next CA's certificate (public, the
+/// certificate alone): beside the record, so every later run of the peering
+/// reads the same bytes (FED_NEXT_CA_CERT).
+pub fn next_cert_path(record: &Path) -> PathBuf {
+    record.with_extension("next-ca.pem")
+}
+
+/// Write `bytes` (our next CA's certificate) beside the record at `p`: a
+/// temporary file (0600, created new) renamed over it; a link there is
+/// refused.
+pub fn write_next_cert(p: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let to = next_cert_path(p);
+    let io = |what: &str, e: std::io::Error| refuse(format!("our next CA's certificate beside {}: {what} ({e}); nothing else was changed", p.display()));
+    if std::fs::symlink_metadata(&to).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(refuse(format!("{} is a link; it is written only as a file of its own", to.display())));
+    }
+    let tmp = to.with_extension(format!("pem.{}.tmp", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        // create_new is O_CREAT|O_EXCL: it never follows a link at `tmp`.
+        .open(&tmp)
+        .map_err(|e| io("cannot write its temporary file", e))?;
+    let done = f.write_all(bytes).and_then(|_| f.sync_all()).and_then(|_| std::fs::rename(&tmp, &to));
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io("cannot write it", e));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

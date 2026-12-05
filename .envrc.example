@@ -1143,6 +1143,9 @@ export FED_AGE_IDENTITY=""
 # ops/federation/standup/mint-peering-leaves.sh, ops/scripts/peering-standup.sh
 export FED_CA_CERT=""
 
+# ops/federation/standup/mint-peering-leaves.sh
+export FED_CA_SIGNING=""
+
 # ops/federation/standup/mint-peering-leaves.sh, ops/federation/standup/probe-identities.sh
 export FED_CORE_CN=""
 
@@ -1230,7 +1233,7 @@ export FED_LIVE_SCENARIO=""
 # ops/federation-smoke/test-fabric.sh
 export FED_NET=""
 
-# ops/federation/standup/directory.py
+# ops/federation/standup/directory.py, ops/federation/standup/mint-peering-leaves.sh
 export FED_NEXT_CA_CERT=""
 
 # ops/scripts/peering-standup.sh

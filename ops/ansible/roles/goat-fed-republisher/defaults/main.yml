@@ -54,6 +54,10 @@ goat_fed_republisher_core_ca_src: ""
 
 goat_fed_republisher_stack: "goat-fed-republisher-{{ goat_fed_republisher_partner_id }}"
 goat_fed_republisher_dir: "/etc/{{ goat_fed_republisher_stack }}"
+# Where tasks/leaf-readback.yml (peering-leaf-readback.yml) writes, on the
+# controller, the leaf the running republisher presents: one JSON file per host,
+# read by goatbuilder federate rotate <partner> ca retire.
+goat_fed_republisher_leaf_readback_out: "{{ fed_readback_dir | default((fed_work | default('')) ~ '/readback') }}/republisher-{{ inventory_hostname }}.json"
 # The image runs as Chainguard's nonroot user; the key is made readable to it alone.
 goat_fed_republisher_uid: 65532
 

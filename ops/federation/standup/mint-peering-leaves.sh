@@ -49,10 +49,23 @@
 # edge key signed for the peering, kept outside <out-dir> (one that resolves inside
 # it, links followed, is refused before anything is signed); it is required with
 # --request.
+#   mint-peering-leaves.sh --check-signing-key <ca-cert.pem>
+#                          the CA key, reached as below, is <ca-cert>'s and signs;
+#                          nothing is minted or kept (announce runs it)
 #
 # Environment: FED_CA_CERT, FED_CA_KEY, FED_CA_KEY_FROM_AGE, FED_CA_KEY_AGE,
 #              FED_AGE_IDENTITY, FED_CA_KEY_TMP, FED_CORE_CN, FED_CORE_SAN, FED_LINK_IP,
-#              FED_LEAF_KEY_RECORD
+#              FED_LEAF_KEY_RECORD, FED_NEXT_CA_CERT, FED_CA_SIGNING
+#
+# OUR CA SET (ADR 1242). When the agreement (v2) names our next CA
+# (ca_fingerprint_next), <out>/our-ca.pem holds our current CA and then that
+# next CA, whose certificate FED_NEXT_CA_CERT gives (goatbuilder sets it while
+# our CA's rotation is announced). The next CA's certificate alone is read:
+# never its key (announce checks the key with --check-signing-key, which keeps
+# nothing). With FED_CA_SIGNING=next
+# (goatbuilder sets it once our CA's rotation is switched), our leaves are issued
+# and validated under that next CA instead, and the CA key read (FED_CA_KEY or
+# the age key, as above) must be the next CA's.
 #
 # THE CA KEY. An explicit key file (--ca-key, FED_CA_KEY) always wins. Opening
 # the deployment's age-encrypted key is opt-in, off by default: only with
@@ -103,9 +116,97 @@ KEY_RECORD="${FED_LEAF_KEY_RECORD:-}"; REQUESTS=()
 PROBE_RUN=""; PROBE_KIND=""; IMPERSONATE_FOR=""; PARTNER_CORE_CN=""; ISSUED_RECORD=""; PROBE_FLAGS=0; OUR_LEAVES=""
 HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/peering_leaf_material.py"
 
+# The CA key from the deployment's declared source, when no key file is given:
+# open_ca_key sets CA_KEY to the opened copy (removed when the script exits,
+# whatever the exit), and KEY_WHY to why it was not opened.
+RUN_KEY_DIR=""
+KEY_WHY=""
+cleanup_key() { [ -z "$RUN_KEY_DIR" ] || rm -rf "$RUN_KEY_DIR"; }
+open_ca_key() {
+  trap cleanup_key EXIT
+  trap 'cleanup_key; exit 130' INT
+  trap 'cleanup_key; exit 143' TERM
+  trap 'cleanup_key; exit 129' HUP
+  local key_source why key_parent said
+  # Which key: the one rule plan's checks read too (ca_key_source.py).
+  key_source="$(python3 "$(dirname "$HELPER")/ca_key_source.py" "$CA_KEY" "$CA_KEY_AGE" "$FROM_AGE")" || {
+    echo "[✗] could not read which CA key to use" >&2
+    echo "     ops/federation/standup/ca_key_source.py failed; its message is above." >&2
+    exit 1
+  }
+  if [ "$key_source" = age-not-opted-in ]; then
+    echo "  CA key: $CA_KEY_AGE is not opened (opt-in: FED_CA_KEY_FROM_AGE=1, or goat_federation_ca_key_from_age: true)" >&2
+    KEY_WHY="$CA_KEY_AGE is not opened without the opt-in"
+  fi
+  if [ "$key_source" = age ]; then
+    why=""
+    if [ ! -f "$CA_KEY_AGE" ]; then
+      why="$CA_KEY_AGE does not exist"
+    elif [ -z "$AGE_IDENTITY" ] || [ ! -f "$AGE_IDENTITY" ]; then
+      why="no age identity at ${AGE_IDENTITY:-(unset; set FED_AGE_IDENTITY)}"
+    elif ! command -v age >/dev/null 2>&1; then
+      why="the age command is not installed"
+    else
+      # FED_CA_KEY_TMP when set; else memory-backed /dev/shm where there is one,
+      # so the plaintext never reaches a disk; else $TMPDIR; else /tmp.
+      key_parent="${FED_CA_KEY_TMP:-}"
+      if [ -z "$key_parent" ]; then
+        if [ -d /dev/shm ] && [ -w /dev/shm ]; then key_parent=/dev/shm; else key_parent="${TMPDIR:-/tmp}"; fi
+      fi
+      RUN_KEY_DIR="$(umask 077 && mktemp -d "$key_parent/fed-ca-key.XXXXXX")" || why="no private temporary directory"
+      if [ -z "$why" ]; then
+        if ( umask 077 && age -d -i "$AGE_IDENTITY" -o "$RUN_KEY_DIR/ca-key.pem" -- "$CA_KEY_AGE" ) 2>"$RUN_KEY_DIR/age.err"; then
+          CA_KEY="$RUN_KEY_DIR/ca-key.pem"
+          echo "  CA key: opened $CA_KEY_AGE for this run; the copy is removed when it ends"
+        else
+          # age repeats a quoted line of a file it cannot read, which is a
+          # secret when an identity file is named by mistake: quoted text and
+          # anything shaped like an age secret key are never repeated.
+          said="$(head -n 1 "$RUN_KEY_DIR/age.err" | sed -e 's/"[^"]*"/"..."/g' -e 's/AGE-SECRET-KEY-[A-Za-z0-9]*/AGE-SECRET-KEY-.../g' | cut -c1-200)"
+          why="$CA_KEY_AGE did not open with $AGE_IDENTITY (age: ${said:-no message})"
+        fi
+      fi
+    fi
+    # A key is needed only to issue or rotate; a re-run that reuses every leaf
+    # goes on without one, and the helper refuses if it does need it.
+    [ -z "$why" ] || { echo "  [!] CA key not opened: $why" >&2; KEY_WHY="$why"; }
+  fi
+}
+
+# --check-signing-key <cert> (ADR 1242, announce): the CA key reached the way
+# phase 8 reaches it is the key of the CA in <cert>, and it signs a throwaway
+# request, which is verified and thrown away. Nothing is kept.
+check_signing_key() {
+  local cert="$1" certpub keypub fp
+  [ -f "$cert" ] || { echo "[✗] no certificate at $cert" >&2; return 2; }
+  if grep -q 'PRIVATE KEY' "$cert"; then
+    echo "[✗] $cert holds a private key; give the CA's certificate alone" >&2
+    return 1
+  fi
+  open_ca_key
+  if [ -z "$CA_KEY" ] || [ ! -f "$CA_KEY" ]; then
+    echo "[✗] no CA key is reachable: set FED_CA_KEY, or opt in to the age-encrypted key with FED_CA_KEY_FROM_AGE=1 (FED_CA_KEY_AGE with FED_AGE_IDENTITY)${KEY_WHY:+; $KEY_WHY}" >&2
+    return 1
+  fi
+  certpub="$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" || { echo "[✗] $cert is not a readable certificate" >&2; return 1; }
+  keypub="$(openssl pkey -in "$CA_KEY" -pubout 2>/dev/null)" || { echo "[✗] the CA key phase 8 reaches is not a readable private key" >&2; return 1; }
+  if [ "$certpub" != "$keypub" ]; then
+    echo "[✗] the CA key phase 8 reaches is not the key of the CA in $cert" >&2
+    return 1
+  fi
+  if ! openssl req -new -key "$CA_KEY" -subj /CN=goatbuilder-ca-key-check 2>/dev/null | openssl req -verify -noout >/dev/null 2>&1; then
+    echo "[✗] the CA key phase 8 reaches did not sign a throwaway request" >&2
+    return 1
+  fi
+  fp="$(openssl x509 -in "$cert" -outform DER | openssl dgst -sha256 | sed 's/^.*= *//')"
+  echo "  the CA key phase 8 reaches signs under sha256:$fp; nothing was kept"
+}
+
+CHECK_CERT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rotate)   ROTATE=1; shift ;;
+    --check-signing-key) CHECK_CERT="$2"; shift 2 ;;
     --min-valid-seconds) MIN_VALID_SECONDS="$2"; shift 2 ;;
     --as)       AS="$2"; shift 2 ;;
     --ca-cert)  CA_CERT="$2"; shift 2 ;;
@@ -129,18 +230,22 @@ while [ $# -gt 0 ]; do
     --partner-core-cn) PARTNER_CORE_CN="$2"; PROBE_FLAGS=1; shift 2 ;;
     --issued-record) ISSUED_RECORD="$2"; PROBE_FLAGS=1; shift 2 ;;
     --our-leaves) OUR_LEAVES="$2"; PROBE_FLAGS=1; shift 2 ;;
-    -h|--help)  sed -n '2,91p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,104p' "$0"; exit 0 ;;
     -*)         echo "unknown flag $1" >&2; exit 2 ;;
     *)          if [ -z "$AGREEMENT" ]; then AGREEMENT="$1"; else OUT="$1"; fi; shift ;;
   esac
 done
+if [ -n "$CHECK_CERT" ]; then
+  check_signing_key "$CHECK_CERT"
+  exit $?
+fi
 [ -n "$AGREEMENT" ] && [ -n "$OUT" ] || { echo "usage: mint-peering-leaves.sh <agreement.json> <out-dir> [--as <sovereign>]" >&2; exit 2; }
 [ -f "$AGREEMENT" ] || { echo "no agreement at $AGREEMENT" >&2; exit 2; }
 
 fail() { echo "[✗] $1" >&2; [ -n "${2:-}" ] && printf '     %s\n' "$2" >&2; exit 1; }
 
 # --- the two derived names, read from the agreement, never typed --------------
-read -r US THEM OURS_CN THEIRS_CN DERIVED_LINK_IP REPUBLISHER_CN CA_FINGERPRINT <<EOF
+read -r US THEM OURS_CN THEIRS_CN DERIVED_LINK_IP REPUBLISHER_CN CA_FINGERPRINT NEXT_FINGERPRINT <<EOF
 $(python3 - "$AGREEMENT" "$AS" <<'PY'
 import json, sys
 ag = json.load(open(sys.argv[1]))
@@ -149,10 +254,10 @@ import re
 parties = [p.get("sovereign_id") for p in ag.get("parties", [])]
 # A party id goes into certificate names: only the ids an agreement can hold.
 if len(parties) != 2 or not all(isinstance(p, str) and re.fullmatch(r"[a-z0-9-]{2,16}", p) for p in parties):
-    print("ERR ERR ERR ERR -"); sys.exit(0)
+    print("ERR ERR ERR ERR - - - -"); sys.exit(0)
 if want:
     if want not in parties:
-        print("ERR ERR ERR ERR -"); sys.exit(0)
+        print("ERR ERR ERR ERR - - - -"); sys.exit(0)
     us = want
 else:
     us = parties[0]
@@ -170,7 +275,10 @@ if subnet:
     if len(hosts) == 2:
         link = str(hosts[parties.index(us)])
 fingerprint = next(p.get("ca_fingerprint", "-") for p in ag["parties"] if p["sovereign_id"] == us)
-print(us, them, cn(us, them), cn(them, us), link, f"fed.{us}.{them}.republisher.01", fingerprint)
+# Our next CA, read only from an agreement v2 (ADR 1242).
+ours = next(p for p in ag["parties"] if p["sovereign_id"] == us)
+nxt = ours.get("ca_fingerprint_next") if ag.get("spec") == "federation-agreement/v2" else None
+print(us, them, cn(us, them), cn(them, us), link, f"fed.{us}.{them}.republisher.01", fingerprint, nxt or "-")
 PY
 )
 EOF
@@ -281,52 +389,7 @@ else
 fi
 fi
 
-# The CA key from the deployment's declared source, when no key file is given.
-RUN_KEY_DIR=""
-cleanup_key() { [ -z "$RUN_KEY_DIR" ] || rm -rf "$RUN_KEY_DIR"; }
-trap cleanup_key EXIT
-trap 'cleanup_key; exit 130' INT
-trap 'cleanup_key; exit 143' TERM
-trap 'cleanup_key; exit 129' HUP
-# Which key: the one rule plan's checks read too (ca_key_source.py).
-KEY_SOURCE="$(python3 "$(dirname "$HELPER")/ca_key_source.py" "$CA_KEY" "$CA_KEY_AGE" "$FROM_AGE")" \
-  || fail "could not read which CA key to use" "ops/federation/standup/ca_key_source.py failed; its message is above."
-if [ "$KEY_SOURCE" = age-not-opted-in ]; then
-  echo "  CA key: $CA_KEY_AGE is not opened (opt-in: FED_CA_KEY_FROM_AGE=1, or goat_federation_ca_key_from_age: true)" >&2
-fi
-if [ "$KEY_SOURCE" = age ]; then
-  why=""
-  if [ ! -f "$CA_KEY_AGE" ]; then
-    why="$CA_KEY_AGE does not exist"
-  elif [ -z "$AGE_IDENTITY" ] || [ ! -f "$AGE_IDENTITY" ]; then
-    why="no age identity at ${AGE_IDENTITY:-(unset; set FED_AGE_IDENTITY)}"
-  elif ! command -v age >/dev/null 2>&1; then
-    why="the age command is not installed"
-  else
-    # FED_CA_KEY_TMP when set; else memory-backed /dev/shm where there is one,
-    # so the plaintext never reaches a disk; else $TMPDIR; else /tmp.
-    key_parent="${FED_CA_KEY_TMP:-}"
-    if [ -z "$key_parent" ]; then
-      if [ -d /dev/shm ] && [ -w /dev/shm ]; then key_parent=/dev/shm; else key_parent="${TMPDIR:-/tmp}"; fi
-    fi
-    RUN_KEY_DIR="$(umask 077 && mktemp -d "$key_parent/fed-ca-key.XXXXXX")" || why="no private temporary directory"
-    if [ -z "$why" ]; then
-      if ( umask 077 && age -d -i "$AGE_IDENTITY" -o "$RUN_KEY_DIR/ca-key.pem" -- "$CA_KEY_AGE" ) 2>"$RUN_KEY_DIR/age.err"; then
-        CA_KEY="$RUN_KEY_DIR/ca-key.pem"
-        echo "  CA key: opened $CA_KEY_AGE for this run; the copy is removed when it ends"
-      else
-        # age repeats a quoted line of a file it cannot read, which is a
-        # secret when an identity file is named by mistake: quoted text and
-        # anything shaped like an age secret key are never repeated.
-        said="$(head -n 1 "$RUN_KEY_DIR/age.err" | sed -e 's/"[^"]*"/"..."/g' -e 's/AGE-SECRET-KEY-[A-Za-z0-9]*/AGE-SECRET-KEY-.../g' | cut -c1-200)"
-        why="$CA_KEY_AGE did not open with $AGE_IDENTITY (age: ${said:-no message})"
-      fi
-    fi
-  fi
-  # A key is needed only to issue or rotate; a re-run that reuses every leaf
-  # goes on without one, and the helper refuses if it does need it.
-  [ -z "$why" ] || echo "  [!] CA key not opened: $why" >&2
-fi
+open_ca_key
 
 if [ -n "$PROBE_RUN" ]; then
   [ -n "$CA_KEY" ] || fail "no CA key: a probe leaf is always issued" "Pass --ca-key, or FED_CA_KEY_FROM_AGE=1 with the age-encrypted key."
@@ -341,6 +404,19 @@ ARGS=(--out "$OUT" --ca-cert "$CA_CERT" --ca-fingerprint "$CA_FINGERPRINT" --day
 [ -z "$CA_KEY" ] || ARGS+=(--ca-key "$CA_KEY")
 [ "$ROTATE" = 0 ] || ARGS+=(--rotate)
 [ -z "$KEY_RECORD" ] || ARGS+=(--key-record "$KEY_RECORD")
+case "${FED_CA_SIGNING:-}" in
+  ""|current) ;;
+  next)
+    { [ -n "$NEXT_FINGERPRINT" ] && [ "$NEXT_FINGERPRINT" != "-" ]; } || fail "FED_CA_SIGNING=next, and the agreement names no next CA for us" \
+      "Our leaves are issued under our next CA only once the agreement both sides confirmed names it (rotate <partner> ca switch)."
+    ARGS+=(--sign-with-next) ;;
+  *) fail "FED_CA_SIGNING is next or empty, not '${FED_CA_SIGNING}'" ;;
+esac
+if { [ -n "$NEXT_FINGERPRINT" ] && [ "$NEXT_FINGERPRINT" != "-" ]; }; then
+  [ -n "${FED_NEXT_CA_CERT:-}" ] || fail "the agreement names our next CA $NEXT_FINGERPRINT, and FED_NEXT_CA_CERT is not set" \
+    "our-ca.pem holds every CA the agreement names for us. Set FED_NEXT_CA_CERT to our next CA's certificate (goatbuilder sets it while our CA's rotation is announced)."
+  ARGS+=(--next-ca-cert "$FED_NEXT_CA_CERT" --next-ca-fingerprint "$NEXT_FINGERPRINT")
+fi
 python3 "$HELPER" "${ARGS[@]}" "${LEAVES[@]}" ${REQUESTS[@]+"${REQUESTS[@]}"} || exit 1
 
 cat <<DONE

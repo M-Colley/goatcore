@@ -427,6 +427,7 @@ Exit 23 means something could not be derived; the list is the output.
 | `--with-transport` | Also derive `transport_offer` — that we are willing to connect |  |
 | `--with-data` | Also derive `data_offer` — that we are willing to exchange |  |
 | `--package-version <PACKAGE_VERSION>` | The package version to emit: v1 (the default) or v2. A peering selects it; both parties select the same one | `v1` |
+| `--next-ca-fingerprint <NEXT_CA_FINGERPRINT>` | Our next CA's fingerprint (`sha256:<hex>`), announced in a v2 package as `identity.ca_fingerprint_next` while our CA's rotation is announced (ADR 1242). A v1 package carries one CA, so it is refused there |  |
 | `--signing-key <SIGNING_KEY>` | Our Ed25519 signing key: 64 hex characters (the RFC 8032 seed) or 44 base64 characters. Without it this prints the exact bytes to sign and stops — it will not invent a key |  |
 | `--out <OUT>` | Write the package's canonical bytes here |  |
 | `--json` | One JSON object instead of the glyph lines |  |
@@ -653,7 +654,7 @@ Replace one key of a running peering and run the command again from the first ph
 | Argument | Description |
 |---|---|
 | `<PARTNER>` | The partner whose peering's key is replaced (the peering name, as declared) |
-| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing; ca prints its rotation's state and checks a stage's preconditions |
+| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing, and our CA in stages (ca with a stage word; ca alone prints where its rotation stands) |
 | `<STAGE>` | For `ca` only, the stage: announce, switch, retire, gap or distrust. Without it, `rotate <partner> ca` prints where the rotation stands |
 
 **Options**
@@ -665,6 +666,7 @@ Replace one key of a running peering and run the command again from the first ph
 | `--new-seed <NEW_SEED>` | For `signing` only: the file of our new Ed25519 seed, made by hand like the first (64 hex characters or 32 bytes base64). It is written over the seed this peering signs with, and the current one is kept beside it for the directory hand-over (ADR 1289) |  |
 | `--next-ca <NEXT_CA>` | `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone) |  |
 | `--compromised` | `ca gap`: the CA may be compromised; never overlapped, retired at once |  |
+| `--back` | `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced |  |
 | `--env <ENV>` | The environment the peering is declared on |  |
 | `--as <AS_PARTY>` | Which party we are |  |
 | `--edge-group <EDGE_GROUP>` | The ansible group the edge runs in (default <partner>_edge) |  |

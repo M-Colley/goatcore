@@ -466,7 +466,29 @@ fn from_deployment(
             format!("<deploy.state_dir>/{site}-ca/<partner>-ca-rotation.json"),
         ),
     };
+    // While our CA's rotation is announced or switched, our next CA comes
+    // from the record, for every run: phase 3 announces it, and the directory
+    // step and phase 8 read the copy of its certificate beside the record.
+    let read_at = crate::federate::runenv::var("FED_CA_ROTATION_RECORD")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| record.clone());
+    let under_way = read_at
+        .as_ref()
+        .and_then(|p| crate::federate::ca_rotation::read(Path::new(p)).ok().flatten().map(|r| (p.clone(), r)))
+        .filter(|(_, r)| matches!(r.stage.as_str(), "announced" | "switched" | "switched-back"));
+    let next_fp = under_way.as_ref().and_then(|(_, r)| r.next.clone());
+    let next_cert = under_way
+        .as_ref()
+        .map(|(p, _)| crate::federate::ca_rotation::next_cert_path(Path::new(p)))
+        .filter(|p| p.is_file())
+        .map(|p| p.display().to_string());
     v.push(input("FED_CA_ROTATION_RECORD", record, record_src));
+    v.push(input("FED_NEXT_CA_FINGERPRINT", next_fp, "the CA rotation record, while our CA's rotation is announced or switched".to_string()));
+    v.push(input("FED_NEXT_CA_CERT", next_cert, "beside the CA rotation record, while our CA's rotation is announced or switched".to_string()));
+    // Switched: phase 8 issues and validates our leaves under the next CA.
+    let signing = under_way.as_ref().filter(|(_, r)| r.stage == "switched").map(|_| "next".to_string());
+    v.push(input("FED_CA_SIGNING", signing, "the CA rotation record, once our CA's rotation is switched".to_string()));
     let home = crate::federate::runenv::var("HOME").unwrap_or_default();
     let (ident, ident_src) = match gv("goat_federation_age_identity") {
         Some(i) => (Some(i), at("goat_federation_age_identity")),
@@ -724,6 +746,44 @@ mod tests {
         std::fs::write(g.join("federation.yml"), "goat_federation_ca_rotation_record: /srv/ca/xab.json\n").unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
         assert_eq!(get(&v, "FED_CA_ROTATION_RECORD").value.as_deref(), Some("/srv/ca/xab.json"));
+    }
+
+    /// While our CA's rotation is announced or switched, every run takes our
+    /// next CA from the record: FED_NEXT_CA_FINGERPRINT for phase 3, and the
+    /// copy of its certificate beside the record as FED_NEXT_CA_CERT for the
+    /// directory step and phase 8. Neither once the rotation is retired.
+    #[test]
+    fn an_announced_rotation_gives_every_run_our_next_ca_from_the_record() {
+        let repo = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let record = state.path().join("xab-ca-rotation.json");
+        crate::federate::runenv::set("FED_CA_ROTATION_RECORD", record.display().to_string());
+        let next = format!("sha256:{}", "2".repeat(64));
+        let mut r = crate::federate::ca_rotation::Record::new("announced", &format!("sha256:{}", "1".repeat(64)));
+        r.next = Some(next.clone());
+        crate::federate::ca_rotation::write(&record, &r).unwrap();
+        std::fs::write(record.with_extension("next-ca.pem"), "CERT").unwrap();
+        let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
+        assert_eq!(get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(), Some(next.as_str()));
+        assert_eq!(
+            get(&v, "FED_NEXT_CA_CERT").value.as_deref(),
+            Some(record.with_extension("next-ca.pem").display().to_string().as_str())
+        );
+        // Announced: our leaves are still issued by the current CA.
+        assert_eq!(get(&v, "FED_CA_SIGNING").value, None);
+        // Switched: phase 8 issues and validates our leaves under the next CA.
+        r.stage = "switched".into();
+        crate::federate::ca_rotation::write(&record, &r).unwrap();
+        let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
+        assert_eq!(get(&v, "FED_CA_SIGNING").value.as_deref(), Some("next"));
+        assert_eq!(get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(), Some(next.as_str()));
+        r.stage = "retired".into();
+        crate::federate::ca_rotation::write(&record, &r).unwrap();
+        let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
+        assert_eq!(get(&v, "FED_CA_SIGNING").value, None);
+        assert_eq!(get(&v, "FED_NEXT_CA_FINGERPRINT").value, None);
+        assert_eq!(get(&v, "FED_NEXT_CA_CERT").value, None);
+        crate::federate::runenv::unset("FED_CA_ROTATION_RECORD");
     }
 
     /// The deployment's own declarations supply the rest: group_vars, the

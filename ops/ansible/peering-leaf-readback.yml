@@ -1,0 +1,48 @@
+---
+# peering-leaf-readback.yml — read back the leaves our hosts present for one
+# federated partner, from the RUNNING containers, and change nothing.
+#
+#   Design:   docs/design/federation-key-rotation.md (row 8, retire)
+#   ADR:      docs/adr/1242-*.md
+#   Roles:    roles/goat-zenoh-edge/tasks/leaf-readback.yml (the edge's outward
+#             and inward leaves), roles/goat-fed-republisher/tasks/leaf-readback.yml
+#             (the republisher's leaf)
+#   Driver:   goatbuilder federate rotate <partner> ca retire, which decides on
+#             these leaves, never on the controller's copy
+#
+# Each host writes one JSON file under <fed_work>/readback/ on the controller:
+# each leaf's bytes as its container reads them, the sha256 and mtime of the
+# host's file beside them, the container's start time and, on the edge, whether
+# .restart-pending is in the certificate directory. A failed read is a row with
+# its error, not a failed play.
+#
+# Run:
+#   cd ops/ansible
+#   ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini \
+#     --limit '<edge group>,<core group>' -e fed_work=<work> peering-leaf-readback.yml
+
+- name: Read back the edge router's leaves
+  hosts: peering_edges
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Read what `goat federate apply` rendered for this run
+      ansible.builtin.include_tasks: tasks/peering-applied-vars.yml
+  tasks:
+    - name: The leaves the running edge presents
+      ansible.builtin.include_role:
+        name: goat-zenoh-edge
+        tasks_from: leaf-readback.yml
+
+- name: Read back the outbound republisher's leaf
+  hosts: peering_cores
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Read what `goat federate apply` rendered for this run
+      ansible.builtin.include_tasks: tasks/peering-applied-vars.yml
+  tasks:
+    - name: The leaf the running republisher presents
+      ansible.builtin.include_role:
+        name: goat-fed-republisher
+        tasks_from: leaf-readback.yml

@@ -296,10 +296,23 @@ fn plan_verbs(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &s
 /// `plan_verbs`, and whether phase 3 measures over SSH (FED_MEASURE=ssh): then
 /// phase 3 runs `goatbuilder federate init --over-ssh` in process, whoever runs
 /// the other verbs, and no DOCKER_HOST is handed to it.
+/// One peering play on `limit`, the command line every phase that runs a play
+/// uses: the deployment's inventory and this peering's own, the run's working
+/// folder, edge group and counterparty, and `extra` (`-e` words) before the play.
+pub(super) fn peering_play(repo: &Path, work: &str, edge_group: &str, limit: &str, extra: &str, name: &str) -> String {
+    let r = repo.display().to_string();
+    let aws = crate::settings::aws_profile(repo);
+    let counterparty = env_or("FED_COUNTERPARTY", format!("{work}/theirs.canonical.json"));
+    // This peering's own inventory file (`goatbuilder federate allocate`, when
+    // not every peering declares hosts:), read beside the hand-written one.
+    let own_inv = format!("inventory/peering-{edge_group}.ini");
+    let more_inv = if repo.join("ops/ansible").join(&own_inv).is_file() { format!(" -i {own_inv}") } else { String::new() };
+    format!("cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {aws} -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini{more_inv} --limit '{limit}' -e fed_edge_group='{edge_group}' -e fed_work='{work}' -e fed_counterparty='{counterparty}'{extra} {name}")
+}
+
 fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &str, in_process: bool, measure_ssh: bool) -> Vec<Phase> {
     let r = repo.display().to_string();
     let goat = goat_bin();
-    let aws = crate::settings::aws_profile(repo);
     let signing = env_or("FED_SIGNING_KEY", String::new());
     let counterparty = env_or("FED_COUNTERPARTY", format!("{work}/theirs.canonical.json"));
     let keyring = env_or("FED_KEYRING", format!("{work}/keys.txt"));
@@ -331,6 +344,12 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
     let v2 = env_or("FED_PACKAGE_VERSION", String::new()) == "v2";
     if v2 {
         init_words.extend(w(&["--package-version", "v2"]));
+        // While our CA's rotation is announced (ADR 1242): our next CA, which
+        // goatbuilder derives from the CA rotation record.
+        let next = env_or("FED_NEXT_CA_FINGERPRINT", String::new());
+        if !next.is_empty() {
+            init_words.extend(w(&["--next-ca-fingerprint", &next]));
+        }
     }
     if !signing.is_empty() {
         init_words.extend(w(&["--signing-key", &signing]));
@@ -341,11 +360,7 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
         init_words.extend(w(&["--declaration", &declaration]));
     }
     init_words.extend(w(&["--out", &ours]));
-    // This peering's own inventory file (`goatbuilder federate allocate`, when
-    // not every peering declares hosts:), read beside the hand-written one.
-    let own_inv = format!("inventory/peering-{edge_group}.ini");
-    let more_inv = if repo.join("ops/ansible").join(&own_inv).is_file() { format!(" -i {own_inv}") } else { String::new() };
-    let play_on = |limit: &str, name: &str| format!("cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {aws} -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini{more_inv} --limit '{limit}' -e fed_edge_group='{edge_group}' -e fed_work='{work}' -e fed_counterparty='{counterparty}' {name}");
+    let play_on = |limit: &str, name: &str| peering_play(repo, work, edge_group, limit, "", name);
     let play = |name: &str| play_on(edge_group, name);
     // The core host the edge dials: the outbound republisher runs there, beside
     // our core router, and both of its sessions dial that router (phase 12).
@@ -1875,6 +1890,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             for w in rotation::after_phase(s, ph.n, Path::new(&work)) {
                 checks.push(row("warning", w));
             }
+            if ph.n == 14 {
+                for w in ca_stages::after_phase_14(&r.paths) {
+                    checks.push(row("warning", w));
+                }
+            }
         }
     }
     checks.extend(at_end);
@@ -2405,6 +2425,34 @@ mod tests {
         for (a, b) in before.iter().zip(v2.iter()).filter(|(a, _)| a.n != 3 && a.n != 6) {
             assert_eq!((a.n, &a.cmd), (b.n, &b.cmd));
         }
+    }
+
+    /// While our CA's rotation is announced (ADR 1242), phase 3 of a v2
+    /// peering emits our next CA: FED_NEXT_CA_FINGERPRINT, which goatbuilder
+    /// derives from the CA rotation record, becomes `--next-ca-fingerprint`.
+    /// Without it, or on a v1 peering, phase 3 is the line it was.
+    #[test]
+    fn phase_3_announces_our_next_ca_on_a_v2_peering_when_one_is_set() {
+        let work = tempfile::tempdir().unwrap();
+        let work_s = work.path().display().to_string();
+        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let next = format!("sha256:{}", "2".repeat(64));
+        let words = |v: &str, n: Option<&str>| {
+            runenv::set("FED_PACKAGE_VERSION", v);
+            match n {
+                Some(n) => runenv::set("FED_NEXT_CA_FINGERPRINT", n),
+                None => runenv::unset("FED_NEXT_CA_FINGERPRINT"),
+            }
+            let ps = plan_with(&repo(), &o, &work_s, "edge-x", "resume", true, false);
+            ps.iter().find(|p| p.n == 3).unwrap().verb.clone().expect("in process").1
+        };
+        let with = words("v2", Some(&next));
+        assert!(with.join(" ").contains(&format!("--next-ca-fingerprint {next}")), "{with:?}");
+        assert!(verbs::parses(&with), "{with:?}");
+        assert!(!words("v2", None).join(" ").contains("--next-ca-fingerprint"));
+        assert!(!words("v1", Some(&next)).join(" ").contains("--next-ca-fingerprint"));
+        runenv::unset("FED_PACKAGE_VERSION");
+        runenv::unset("FED_NEXT_CA_FINGERPRINT");
     }
 
     /// FED_MEASURE=ssh: phase 3 runs `goatbuilder federate init --over-ssh` in

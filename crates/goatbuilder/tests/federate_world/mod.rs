@@ -186,9 +186,12 @@ pub fn world() -> World {
     // The stub's key header is assembled here, so no tracked file carries a
     // private-key header line (the repository's credential scan refuses one).
     let key_begin = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+    // The CA key check announce runs (--check-signing-key) fails while this
+    // file exists, as the real script does when no key is reachable.
+    let nokey = r.join("no-ca-key").display().to_string();
     exe(
         &repo.join("ops/federation/standup/mint-peering-leaves.sh"),
-        &format!("#!/bin/sh\necho mint >> '{l}'\nmkdir -p \"$2\"; printf -- '-----BEGIN CERTIFICATE-----\\nQUFB\\n-----END CERTIFICATE-----\\n' > \"$2/core.pem\"; printf -- '{key_begin}\\nQkJC\\n-----END PRIVATE KEY-----\\n' > \"$2/core-key.pem\"\n"),
+        &format!("#!/bin/sh\nif [ \"$1\" = --check-signing-key ]; then echo \"check-signing-key $2\" >> '{l}'; if [ -e '{nokey}' ]; then echo 'no CA key: set FED_CA_KEY, or the opt-in age key' >&2; exit 1; fi; exit 0; fi\necho mint >> '{l}'\nmkdir -p \"$2\"; printf -- '-----BEGIN CERTIFICATE-----\\nQUFB\\n-----END CERTIFICATE-----\\n' > \"$2/core.pem\"; printf -- '{key_begin}\\nQkJC\\n-----END PRIVATE KEY-----\\n' > \"$2/core-key.pem\"\n"),
     );
     exe(
         &repo.join("ops/federation/standup/acceptance.sh"),
