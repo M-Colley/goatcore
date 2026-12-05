@@ -980,6 +980,22 @@ class Committed(unittest.TestCase):
     def test_the_committed_record_is_current(self):
         self.assertEqual(g3.main([]), 0)
 
+    def test_each_verdict_is_measured_by_a_scenario_its_path_row_names(self):
+        """A §11 row counts its path measured by the scenario in its cut cell,
+        so that scenario must be one the path's own row in §3 to §7 names."""
+        secs = g3.sections((g3.ROOT / g3.INVENTORY).read_text())
+        named = {}
+        for title, body in secs.items():
+            if title.startswith(g3.PATH_SECTIONS):
+                for _header, rows in g3.tables(body):
+                    for r in rows:
+                        named[r[0]] = set(g3.backticked(r[-1]))
+        for pid, row in g3.read_verdicts(secs).items():
+            m = re.match(r"`([a-z0-9-]+)`", g3.plain(row["Across a cut"]))
+            if m:
+                self.assertIn(m.group(1), named.get(pid, set()),
+                              f"§11 {pid} is measured by {m.group(1)}, which its row in §3 to §7 does not name")
+
 
 if __name__ == "__main__":
     unittest.main()

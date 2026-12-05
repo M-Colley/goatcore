@@ -181,6 +181,8 @@ jobs:
           kratos-c4-same-email-both-sides
           kratos-c3-deactivate-at-a-edit-at-b
           kratos-c3-delete-at-a-edit-at-b
+          kratos-c3-deactivate-by-api-at-a-edit-at-b
+          kratos-c3-delete-by-api-at-a-edit-at-b
           kratos-c5-bulk-backfill-hub-only
           hydra-c5-client-declared-state
           kratos-x13-recovery-link-other-site
