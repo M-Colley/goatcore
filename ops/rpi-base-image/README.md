@@ -287,7 +287,7 @@ sh /mnt/boot/encrypt-rootfs.sh
 
 The script detects there's no USB keyfile and switches to **passphrase mode** automatically. It'll prompt twice for a passphrase — pick a strong one (you'll keep it as the recovery slot even after enrolling a YubiKey).
 
-~40 minutes for NVMe. Do not power off. The script auto-resumes if the LUKS reencryption ever gets interrupted (the verification loop catches the case where a portion of the disk would silently stay plaintext).
+The time scales with the partition's size: about 5 h for a 1.8 TB NVMe at PCIe Gen 3 (see *Time* below). Do not power off. While the script runs it resumes an interrupted reencryption itself (its verification loop catches the case where a portion of the disk would silently stay plaintext). The script runs in your SSH session: if that session drops, the script stops with it, and you resume the reencryption as *The reencrypt is resumable* below says.
 
 After auto-reboot, Pi drops back to busybox. Unlock with the passphrase:
 
@@ -427,26 +427,36 @@ sh /mnt/boot/helper-scripts/encrypt-rootfs.sh      # passphrase mode
 
 ### The reencrypt is resumable
 
-`cryptsetup reencrypt` writes its progress into the LUKS header. A dropped SSH
-session only **pauses** the reencrypt — reconnect and resume it:
+`cryptsetup reencrypt` writes its progress into the LUKS header, so a stopped
+reencrypt loses nothing. `encrypt-rootfs.sh` runs in your SSH session and loops
+on `--resume-only` until the `online-reencrypt` flag clears; when the session
+drops, the script and its loop stop with it, and the flag stays set. Only a
+**power-off** mid-reencrypt is dangerous.
+
+Resume it so that a second dropped session cannot stop it. The initramfs shell
+is busybox, which has no `setsid` or `nohup`: ignore the hangup signal instead,
+and pass the passphrase on standard input with no trailing newline. A command
+started in the background with `&` gets its standard input from `/dev/null`, so
+keep the pipe on file descriptor 3:
 
 ```bash
-cryptsetup reencrypt --resume-only /dev/nvme0n1p2
+# on your workstation; check the passphrase first (read-only, rc 0)
+printf '%s' "$PASSPHRASE" | ssh root@<PI_IP> 'cryptsetup open --test-passphrase --key-file=- /dev/nvme0n1p2'
+# then resume, detached from the session; progress goes to /run/reencrypt.log
+printf '%s' "$PASSPHRASE" | ssh root@<PI_IP> "exec 3<&0; trap '' HUP; cryptsetup reencrypt --resume-only --batch-mode --progress-frequency 60 --key-file=- /dev/nvme0n1p2 <&3 >/run/reencrypt.log 2>&1 &"
+# read progress from a new session
+ssh root@<PI_IP> 'tail -2 /run/reencrypt.log'
 ```
 
-Only a **power-off** mid-reencrypt is dangerous. `encrypt-rootfs.sh` already
-loops on `--resume-only` until the `online-reencrypt` flag clears, so a dropped
-session inside its run is caught; the standalone command above is for when you
-lose the session before the loop starts.
+### Time: it scales with partition size
 
-### Time: it scales with partition size, not the ~40 min a small drive implies
+`cryptsetup reencrypt` XTS-encrypts the **entire** partition. Measured on the
+1.8 TB NVMe above at PCIe **Gen 3**: 1139 GiB in 184 minutes, **105.6 MiB/s** on
+average; at that rate the partition takes about **5 h**. The first minute runs
+faster (the drive's write cache takes it), so budget by the average, not by the
+opening rate.
 
-`cryptsetup reencrypt` XTS-encrypts the **entire** partition. Measured on
-the 1.8 TB NVMe above at PCIe **Gen 2**: ~150 MiB/s ≈ **~3.4 h**. The "~40
-minutes" in the encryption step above is for a small drive — budget by partition
-size, not by that figure.
-
-### Gen-3 lever (roughly halves the encrypt time)
+### Gen-3 lever
 
 The Pi 5 defaults its NVMe slot to PCIe **Gen 2** (5.0 GT/s). Adding
 
@@ -455,15 +465,14 @@ dtparam=pciex1_gen=3
 ```
 
 to `/boot/firmware/config.txt` and rebooting brings the link to **Gen 3** (8.0
-GT/s, roughly 2× throughput), which roughly halves the reencrypt time.
+GT/s). The 105.6 MiB/s above was measured at Gen 3.
 
 > **Caveat — not guaranteed stable.** Gen 3 is not reliable on every
 > Pi-5 / NVMe / HAT combination. The cmdline already carries NVMe stability
 > params (`nvme_core.default_ps_max_latency_us=0 pcie_aspm=off
 > nvme_core.io_timeout=255`) from `02-clone-to-nvme.sh`, but watch `dmesg` for
-> NVMe errors/resets after enabling Gen 3. Measured on that machine: the link came
-> up at 8.0 GT/s with one transient NVMe error at link-up, stable afterward. If
-> you see repeated resets, drop back to Gen 2 (remove the line and reboot).
+> NVMe errors/resets after enabling Gen 3. If you see repeated resets, drop back
+> to Gen 2 (remove the line and reboot).
 
 ---
 

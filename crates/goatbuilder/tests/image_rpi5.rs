@@ -241,6 +241,9 @@ fn a_pi_as_the_builder_leaves_it_is_verified_and_nothing_runs() {
         let r = row(&rs, s);
         assert!(r.1 && r.2.starts_with("holds:"), "{r:?}");
     }
+    // 0xf416 is read right to left: NVMe first, then the SD card.
+    let clone = &row(&rs, "step 02 clone").2;
+    assert!(clone.contains("0xf416 (02's) tries NVMe first, then the SD card") && !clone.contains("SD card first"), "{clone}");
     // The card is in the Pi: the workstation's steps stand on the later proofs.
     let r = row(&rs, "step 01b verify-image");
     assert!(r.1 && r.2.starts_with("not checked: the machine has booted from the card since"), "{r:?}");

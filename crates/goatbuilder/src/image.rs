@@ -29,7 +29,8 @@ use crate::small_computer;
 use crate::{Check, Report};
 
 const BUILDER: &str = "ops/rpi-base-image";
-/// The EEPROM boot order 02-clone-to-nvme.sh sets.
+/// The EEPROM boot order 02-clone-to-nvme.sh sets. Read right to left, one
+/// boot mode a digit: 6 NVMe, 1 SD card, 4 USB, f restart from the first.
 const BOOT_ORDER: &str = "0xf416";
 /// The steps that write or check the keys the image lets in: they need a key list.
 const KEY_STEPS: &[&str] = &["prerequisites", "flash", "verify-image", "boot"];
@@ -506,7 +507,7 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                             None => Verdict::Unread(format!("the root's disk is {disk}, and the boot order: {}", f["boot_order"]["error"].as_str().unwrap_or("not read"))),
                         }
                     } else {
-                        Verdict::Holds(format!("the root's disk is {disk}, and the boot order {BOOT_ORDER} (02's) tries the SD card first, then NVMe; whether the NVMe held an install before 02 is not read"))
+                        Verdict::Holds(format!("the root's disk is {disk}, and the boot order {BOOT_ORDER} (02's) tries NVMe first, then the SD card, then USB; whether the NVMe held an install before 02 is not read"))
                     }
                 }
                 Proof::Prepared => {
