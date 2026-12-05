@@ -1701,7 +1701,9 @@ fi
 #      On a goatnet that names a hub, only the hub creates a nameserver group
 #      (class 5, GB-560): the site's run deploys the replica and writes no
 #      NetBird object, and the group is written by the play's NetBird part run
-#      on the hub's group, as join-node and goatbuilder standup do.
+#      on the hub's group, as join-node and goatbuilder standup do; the run names
+#      the joining site (mesh_dns_group_site), so the group's description names
+#      the site whose replicas it lists, not the hub.
 if [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ] && [ -n "$MESH_DNS_HUB" ]; then
 mesh_dns_servers='{"mesh_dns_servers": [{"host": "{{ groups[\"'"$GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$GROUP"'\"][0]].mesh_ip_a }}"}, {"host": "{{ groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0]].mesh_ip_a }}"}]}'
 step 12 GATE "[internet, joiner] the hub's management API token ($MESH_DNS_HUB_TOKEN) resolves, before the site changes; the play asserts it on every run" \
@@ -1709,7 +1711,7 @@ step 12 GATE "[internet, joiner] the hub's management API token ($MESH_DNS_HUB_T
 step 12 A "[internet, joiner] mesh CoreDNS: a replica of the goatnet's zone ($MESH_DNS_ZONE, ops/dns/$MESH_DNS_DIR/mesh-hosts); it writes no NetBird object: the site's nameserver group is written at the goatnet's hub, next" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml --limit $GROUP -e mesh_dns_zone_dir_name=$(sh_word "$MESH_DNS_DIR") -e mesh_coredns_smoke_test_name=$(sh_word "$MESH_DNS_NAME") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") -e mesh_dns_register_group=false"
 step 12 A "[internet, joiner] the site's own nameserver group $MESH_DNS_GROUP_NAME, its replica first and $JOIN_FOUNDER_SITE's second, written at the goatnet's hub ($MESH_DNS_HUB, $MESH_DNS_HUB_GROUP; goat-coredns.yml's NetBird part, whose class-5 check judges the hub)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -l $MESH_DNS_HUB_GROUP --tags netbird-nameserver -e netbird_nameserver_group_name=$(sh_word "$MESH_DNS_GROUP_NAME") -e netbird_nameserver_domain=$(sh_word "$MESH_DNS_ZONE") -e netbird_api=$(sh_word "$MESH_DNS_HUB_API") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") $MESH_DNS_HUB_HANDSET -e $(sh_quote "$mesh_dns_servers")"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -l $MESH_DNS_HUB_GROUP --tags netbird-nameserver -e netbird_nameserver_group_name=$(sh_word "$MESH_DNS_GROUP_NAME") -e mesh_dns_group_site=$(sh_word "$SITE") -e netbird_nameserver_domain=$(sh_word "$MESH_DNS_ZONE") -e netbird_api=$(sh_word "$MESH_DNS_HUB_API") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") $MESH_DNS_HUB_HANDSET -e $(sh_quote "$mesh_dns_servers")"
 elif [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ]; then
 step 12 GATE "[internet, joiner] the founder's management API token ($MESH_DNS_TOKEN) resolves, before anything registers the site's nameserver group" \
   "'$REPO/ops/scripts/with-secrets' '$REPO/ops/scripts/require-secret.sh' GB-281 $(sh_word "$MESH_DNS_TOKEN") $(sh_quote "the mesh DNS step registers this site's nameserver group through the founder's management API with it")"
