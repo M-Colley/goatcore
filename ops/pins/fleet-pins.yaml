@@ -636,11 +636,11 @@ components:
     var: vendor_bridge_picogrid_ecn_release
     artifact_type: release
     deploy_playbook: vendor-bridge-deploy.yml
-    fleet: "USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:68e7850889f4e0d9e5f330f5d01ce5b76b3b405053248bd75b173d439992c3ec"
+    fleet: "USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.1@sha256:d2cbb718cbc93806e37a68248742c6ab802bf62ed5a52288c643d2717ffed3b0"
     release:
       checksums: SHA256SUMS
       bundle: sigstore
-      files: {amd64: vendor-bridges-picogrid-ecn_0.1.0_linux_amd64.tar.gz, arm64: vendor-bridges-picogrid-ecn_0.1.0_linux_arm64.tar.gz}
+      files: {amd64: vendor-bridges-picogrid-ecn_0.1.1_linux_amd64.tar.gz, arm64: vendor-bridges-picogrid-ecn_0.1.1_linux_arm64.tar.gz}
       signer: https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/bridge-release.yml
   # The mesh front of a cloud compliance dashboard (compliance-proxy-deploy.yml).
   # Its play turns the proxy on for every host it runs on and needs the cloud

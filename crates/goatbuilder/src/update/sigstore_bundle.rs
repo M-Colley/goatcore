@@ -690,13 +690,13 @@ mod tests {
         assert_eq!(b.verified.identity, format!("{}@refs/tags/v1.1.0", FB_C.signer));
     }
 
-    // The vendor bridges' picogrid-ecn 0.1.0 (gate J19), signed by vendor-bridges'
+    // The vendor bridges' picogrid-ecn 0.1.1 (gate J19), signed by vendor-bridges'
     // bridge-release.yml at its tag, as the public table pins it.
-    const BRIDGE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/picogrid-ecn-v0.1.0/SHA256SUMS");
-    const BRIDGE: &str = include_str!("../../tests/fixtures/signature/picogrid-ecn-v0.1.0/SHA256SUMS.sigstore.json");
+    const BRIDGE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/picogrid-ecn-v0.1.1/SHA256SUMS");
+    const BRIDGE: &str = include_str!("../../tests/fixtures/signature/picogrid-ecn-v0.1.1/SHA256SUMS.sigstore.json");
     const BRIDGE_C: Component = Component {
         repo: "USAREUR-AF/vendor-bridges",
-        tag: "picogrid-ecn-v0.1.0",
+        tag: "picogrid-ecn-v0.1.1",
         signer: "https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/bridge-release.yml",
     };
 
@@ -704,14 +704,14 @@ mod tests {
     fn item_9_vendor_bridge_published_bundle_is_accepted_at_the_public_tables_pin() {
         let root = TrustRoot::parse(super::super::EMBEDDED_ROOT, "embedded").unwrap();
         let v = verify_component(BRIDGE_SUMS, BRIDGE, Format::Sigstore, &BRIDGE_C, &root).unwrap();
-        assert_eq!(v.identity, format!("{}@refs/tags/picogrid-ecn-v0.1.0", BRIDGE_C.signer));
+        assert_eq!(v.identity, format!("{}@refs/tags/picogrid-ecn-v0.1.1", BRIDGE_C.signer));
         // The fixture is the file the public table pins, and each archive is a line of it.
         let pins: serde_yaml::Value =
             serde_yaml::from_str(include_str!("../../../../ops/pins/fleet-pins.yaml")).unwrap();
         let row = &pins["components"]["vendor-bridge-picogrid-ecn"];
         assert_eq!(
             row["fleet"].as_str().unwrap(),
-            format!("USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:{}", hex(&Sha256::digest(BRIDGE_SUMS)))
+            format!("USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.1@sha256:{}", hex(&Sha256::digest(BRIDGE_SUMS)))
         );
         assert_eq!(row["release"]["bundle"].as_str(), Some("sigstore"));
         assert_eq!(row["release"]["signer"].as_str(), Some(BRIDGE_C.signer));

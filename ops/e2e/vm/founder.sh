@@ -1594,7 +1594,7 @@ PY
     vg_running() {
       on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$VG_ADDR 'set -e; readlink -f /opt/vendor-bridges/picogrid-ecn/current; cat \"\$(dirname \"\$(readlink -e /opt/goat/releases/vendor-bridge-picogrid-ecn/current)\")/.ref\"; echo; systemctl is-active vendor-bridges-picogrid-ecn.service'" > "$R/vg-running.txt" 2>&1
       cat "$R/vg-running.txt"
-      grep -qx '/opt/vendor-bridges/picogrid-ecn/0.1.0' "$R/vg-running.txt" && grep -q '^USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.0@sha256:' "$R/vg-running.txt" && grep -qx active "$R/vg-running.txt"
+      grep -qx '/opt/vendor-bridges/picogrid-ecn/0.1.1' "$R/vg-running.txt" && grep -q '^USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.1@sha256:' "$R/vg-running.txt" && grep -qx active "$R/vg-running.txt"
     }
     # One weather-station position record, published under the goatnet's own name (the
     # key expression its group declares) on the fabric by a client of the
@@ -1603,7 +1603,7 @@ PY
     vg_track() {
       on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@$VG_ADDR 'sudo -u vendor-bridges /usr/bin/python3 -I -B - /opt/vendor-bridges/picogrid-ecn/current/lib tcp/10.88.0.2:17447 6969 $NET'" <<'PY'
 import json, socket, sys, time
-sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, "%s/%d.%d" % (sys.argv[1], *sys.version_info[:2]))  # lib/<X.Y>, this Python's
 import zenoh
 listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 listener.bind(("127.0.0.1", int(sys.argv[3])))
