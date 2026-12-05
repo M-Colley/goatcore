@@ -428,6 +428,7 @@ jobs:
           console-c3-hold-release-both-sides
           console-c3-admin-invite-revoke-vs-accept
           console-c3-invite-revoke-vs-consume
+          console-c3-offboard-decision-at-a-cut-at-b
           console-c3-offboard-runs-at-both-sites
           console-c3-operator-key-revoke-both-sides
           console-c4-admin-invite-accept-both-sides
