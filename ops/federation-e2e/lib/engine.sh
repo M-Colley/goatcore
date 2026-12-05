@@ -983,6 +983,16 @@ probe_zid() { printf 'f%s' "$(printf '%s-%s' "$1" "$2" | sha256sum | cut -c1-31)
 
 # A client session holding this sovereign's identity, on its edge host, dialling the far
 # edge across the tunnel. What the far edge's ACL does with it is the tier-3 evidence.
+# far_ca_from HOST WORK DEST: the CA set a party holds for its partner (WORK/pki/partner-ca.pem
+# on its driver HOST, the set its own edge trusts the partner's edge by), as a probe's
+# far-ca.pem at DEST. A copy an earlier run left is removed first; when the party holds no
+# set, it says so and returns 1.
+far_ca_from() {
+  rm -f "$3"
+  docker cp -q "$1:$2/pki/partner-ca.pem" "$3" 2>/dev/null && return 0
+  echo "far-ca: $1 holds no CA set at $2/pki/partner-ca.pem (its admission of the peering has not run), so the probes have none to trust the far edge by" >&2
+  return 1
+}
 start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port, [$7 the partner CA, default <work>/pki/partner-ca.pem]
   local s="$1" them="$2" name="$3" cert="$4" key="$5" port="$6" w far_ip dir far_ca
   w="/var/lib/goat-federation/$them"; dir="/etc/fed-probe-$them-$name"

@@ -423,6 +423,37 @@ def launcher_key_mode_checks():
 
 
 
+def accept_far_ca_checks():
+    """Phase 14's probes (units/onecmd.sh oc_accept, which the rotation's acceptance runs) run
+    on the partner's edge host and dial our edge. They trust it by the CA set the partner holds
+    for us, <work>/pki/partner-ca.pem on the partner's driver, as the partner's own edge does:
+    across our CA's rotation that set holds the next CA from announce on, where the CA our side
+    was minted with alone would refuse our edge after switch. A copy left by an earlier phase 14
+    is removed first, and when the partner holds no set the run says so."""
+    oc = pathlib.Path(os.path.join(ROOT, "units", "onecmd.sh")).read_text(encoding="utf-8")
+    m = re.search(r"^oc_accept\(\) \{.*?^\}$", oc, re.S | re.M)
+    body = m.group(0) if m else ""
+    check('far_ca_from "$(drv_host "$them")" "/var/lib/goat-federation/$s" "$pl/far-ca.pem"' in body
+          and 'keys/ca.pem" "$pl/far-ca.pem"' not in body,
+          "onecmd.sh: oc_accept does not give the probes the CA set the partner holds for us as far-ca.pem")
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    fm = re.search(r"^far_ca_from\(\) \{.*?^\}$", eng, re.S | re.M)
+    with tempfile.TemporaryDirectory() as d:
+        dest = os.path.join(d, "far-ca.pem")
+        held = os.path.join(d, "held.pem")
+        write_text(held, "BOTH CAS\n")
+        stub = ('docker() { [ "$1" = cp ] || return 2; case "$3" in drv-ok:*) cp "%s" "$4" ;; *) return 1 ;; esac; }\n' % held)
+        def run(host):
+            write_text(dest, "AN OLD COPY\n")
+            return subprocess.run(["bash", "-c", stub + (fm.group(0) if fm else "") + '\nfar_ca_from "$1" /var/lib/goat-federation/xaa "$2"', "x", host, dest],
+                                  capture_output=True, text=True)
+        ok = run("drv-ok")
+        check(fm is not None and ok.returncode == 0 and read_text(dest) == "BOTH CAS\n",
+              f"engine.sh: far_ca_from does not copy the partner's held set: rc {ok.returncode} {ok.stderr.strip()[-200:]}")
+        bad = run("drv-none")
+        check(fm is not None and bad.returncode != 0 and not os.path.exists(dest)
+              and "/var/lib/goat-federation/xaa/pki/partner-ca.pem" in bad.stderr and "holds no CA set" in bad.stderr,
+              f"engine.sh: far_ca_from leaves an old far-ca.pem or does not name the missing set: rc {bad.returncode} {bad.stderr.strip()[-200:]}")
 def launcher_far_ca_checks():
     """The drill's probes run on the partner's edge host and dial our edge. They trust our edge
     by the CA set the partner holds for us, read from the partner's driver at each phase 14
@@ -2546,6 +2577,7 @@ verdict_checks()
 fwdeclared_checks()
 hostfw_checks()
 launcher_key_mode_checks()
+accept_far_ca_checks()
 launcher_far_ca_checks()
 handoff_checks()
 samples_checks()
