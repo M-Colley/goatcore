@@ -98,9 +98,12 @@ class Preset(unittest.TestCase):
         self.assertIn("export OWNER_EMAIL", nxt, "the comment is followed by the line it explains")
 
     def test_the_joining_sites_oauth2_name_resolves_on_the_laptop(self):
-        # Phase 15's oidc-dashboard-login-flow on the joining site asks oauth2.<site>.<zone>,
-        # served by the site's own node, not the founder's box.
-        self.assertIn("echo '$NODE_ADDR oauth2.$JSITE.$zone' | sudo tee -a /etc/hosts", self.text)
+        # Phase 15's oidc-dashboard-login-flow on the joining site asks oauth2.<site>.<zone>
+        # and follows its login to auth.<site>.<zone>, served by the site's own node, not
+        # the founder's box (the full set: test_vm_harness_joiner_hosts_names.py).
+        line = next(l for l in self.text.splitlines() if "echo '$NODE_ADDR " in l and "/etc/hosts" in l)
+        for name in ("oauth2.$JSITE.$zone", "auth.$JSITE.$zone"):
+            self.assertIn(f" {name}", line)
 
 if __name__ == "__main__":
     unittest.main()

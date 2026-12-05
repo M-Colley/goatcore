@@ -1045,9 +1045,10 @@ PY
     # oauth2.<site>.<zone>: the site keeps the issuer its group_vars derive from site_id.
     on_laptop "cd ~/goatcore && python3 ops/e2e/vm/joiner-lan-zone.py ops/dns/$NET/$zone.hosts $JSITE $zone $NODE_ADDR ops/dns/$JSITE/$zone.hosts && grep -c ' oauth2.$JSITE.$zone\$' ops/dns/$JSITE/$zone.hosts | grep -qx 1"
     DECLS+=("the site's LAN zone ops/dns/$JSITE/$zone.hosts: the founder's zone file, with the site's own names (mgmt-$JSITE-01.$zone, oauth2.$JSITE.$zone and the rest the goatlite render lists) at $NODE_ADDR")
-    # The joining site's oauth2 name, which its acceptance (oidc-dashboard-login-flow) asks
-    # from this laptop: the site's own node serves it.
-    on_laptop "echo '$NODE_ADDR oauth2.$JSITE.$zone' | sudo tee -a /etc/hosts >/dev/null"
+    # The joining site's own service names, as the founder's line above has them: its
+    # acceptance (oidc-dashboard-login-flow) asks them from this laptop, and its Hydra
+    # sends a login to auth.<site>.<zone>. The site's own node serves them.
+    on_laptop "echo '$NODE_ADDR dashboard.$JSITE.$zone auth.$JSITE.$zone oauth2.$JSITE.$zone portal.$JSITE.$zone mgmt.$JSITE.$zone' | sudo tee -a /etc/hosts >/dev/null"
     # --then goat-processors: the runner publishes on this site's own router, which
     # grants a peer its own namespace by the seed-vendor rule (CN <vendor>-trial-peer
     # writes <vendor>/** and volatile/<vendor>/**). Declared before the core joins, so
