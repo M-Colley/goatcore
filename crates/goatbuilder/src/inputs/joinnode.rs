@@ -151,14 +151,21 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         ));
     }
 
-    // The project's SSH user and AWS profile.
-    match crate::settings::ssh_user(repo) {
+    // The account the node is reached as, and the AWS profile: the node's own
+    // ansible_user when the checkout declares one, else the project's SSH user.
+    let project_user = crate::settings::ssh_user(repo);
+    let login = target.and_then(|t| crate::joinnode::node_login(repo, t, site, o.node)).or_else(|| project_user.clone());
+    match login {
         Some(u) => {
             // settings::ssh_user's order: deploy.ssh_user when it names a user,
             // else lite.ssh_user.
-            let src = super::setting_line(repo, &["deploy", "ssh_user"])
-                .or_else(|| super::setting_line(repo, &["lite", "ssh_user"]))
-                .unwrap_or_else(|| Source::derived("settings::ssh_user", "the project's SSH user"));
+            let src = if project_user.as_deref() != Some(u.as_str()) {
+                Source::derived(format!("{}'s ansible_user", o.node), "host_vars, its inventory line, its group_vars, then [<group>:vars], before deploy.ssh_user")
+            } else {
+                super::setting_line(repo, &["deploy", "ssh_user"])
+                    .or_else(|| super::setting_line(repo, &["lite", "ssh_user"]))
+                    .unwrap_or_else(|| Source::derived("settings::ssh_user", "the project's SSH user"))
+            };
             v.push(Input::new("ssh_user", u.clone(), src));
             if usb {
                 v.push(Input::new(
@@ -179,7 +186,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         }
         None => v.push(Input::unset(
             "ssh_user",
-            "set deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml",
+            "set the node's ansible_user in the inventory, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml",
         )),
     }
     let aws_src = super::aws_profile_source(repo, env);

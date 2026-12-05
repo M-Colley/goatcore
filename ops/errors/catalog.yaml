@@ -3053,11 +3053,11 @@ entries:
   - code: GB-251
     tool: goatbuilder
     title: no SSH user is declared for a new machine
-    what: "join-node reaches a new machine as the project's declared SSH user before anything is installed on it. The checkout declares none, and no name is right for every project's machines, so a real run refuses (a dry run plans with a placeholder)."
+    what: "join-node reaches a new machine over SSH before anything is installed on it, as the account the checkout declares for it: the node's ansible_user (host_vars, its inventory line, its group's group_vars or [<group>:vars]), else the project's SSH user. The checkout declares none, and no name is right for every project's machines, so a real run refuses (a dry run plans with a placeholder)."
     causes:
-      - "deploy.ssh_user (or lite.ssh_user) is not set in goatbuilder.yaml"
+      - "the node has no ansible_user, and deploy.ssh_user (or lite.ssh_user) is not set in goatbuilder.yaml"
     fixes:
-      - "set deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml"
+      - "set the node's ansible_user on its inventory line, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml"
       - "goatbuilder join-node ... --dry-run   (plans without it)"
     read: docs/design/goatbuilder.md
     matches:
@@ -6839,3 +6839,17 @@ entries:
       - "fix the cause the log names, then resume from phase 7, which runs the relay tier and the proof again"
     read: docs/operations/goatnet-standup.md
     exit: 1
+  - code: GB-610
+    tool: goatbuilder
+    title: the python3 on PATH cannot import yaml
+    what: "join-node's phases run their scripts with the python3 on PATH, and those scripts need PyYAML. That python3 cannot import yaml, so the first phase in range that runs one would stop on 'needs PyYAML' partway through the node. join-node checks before the first phase and refuses, naming that phase and, when it found one, the interpreter that can import yaml (Ansible's own)."
+    causes:
+      - "the terminal has not activated the Python environment that carries PyYAML"
+      - "a fresh machine whose system python3 has no PyYAML"
+    fixes:
+      - "activate the Python environment that carries PyYAML in this terminal, then re-run with the same --from"
+      - "pip install pyyaml   (for the python3 on PATH)"
+    read: docs/design/goatbuilder.md
+    matches:
+      - "cannot import yaml (PyYAML), so the run would stop there"
+    exit: 2

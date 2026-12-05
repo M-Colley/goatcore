@@ -292,6 +292,36 @@ fn unset_variable_refusal(phases: &[Phase], from: u32, to: u32, get: &dyn Fn(&st
     )
 }
 
+/// The probe a real run starts before any phase: can the python3 on PATH import yaml (GB-610).
+fn yaml_probe() -> Cmd {
+    let mut c = Cmd::new("python3");
+    c.args(["-c", "import yaml"]);
+    c
+}
+
+/// GB-610: the first phase in range (not a manual one) that runs a script
+/// with the `python3` on PATH, when that `python3` cannot import yaml. The
+/// scripts need PyYAML; a run would otherwise stop at that phase partway
+/// through the node. `other` is an interpreter that can, when one was found.
+fn python_refusal(phases: &[Phase], from: u32, to: u32, python3_has_yaml: bool, other: Option<&str>) -> Option<anyhow::Error> {
+    if python3_has_yaml {
+        return None;
+    }
+    let runs_python3 = |cmd: &str| cmd.split_whitespace().any(|w| w.rsplit(['$', '(', '{', '=']).next() == Some("python3"));
+    let ph = phases.iter().find(|p| p.n >= from && p.n <= to && p.kind != "MANUAL" && runs_python3(&p.cmd))?;
+    let found = other.map(|o| format!(" {o} can, but the phases run python3 from PATH.")).unwrap_or_default();
+    Some(
+        goat_errors::coded(
+            "GB-610",
+            format!(
+                "phase {} (\"{}\") runs a script with python3, and the python3 on this PATH cannot import yaml (PyYAML), so the run would stop there partway through the node; no phase has run.{found} Activate the Python environment that carries PyYAML in this terminal, or install it for this python3 (pip install pyyaml), then re-run",
+                ph.n, ph.label,
+            ),
+        )
+        .into(),
+    )
+}
+
 /// The roster the host baseline seeds and asserts non-empty
 /// (ops/ansible/group_vars/all.yml reads it into admin_authorized_keys).
 const ADMIN_ROSTER: &str = "PLATFORM_ADMIN_SSH_PUBKEYS";
@@ -2571,6 +2601,24 @@ fn standby_refusal(site: &str, site_group: &str, node: &str) -> String {
     format!("GB-440: {site} is the founder's site, and its first core is standup's: a core joined to it is the site's streaming standby, which its group_vars (group_vars/{site_group}) do not declare: intra_site_pair: true, with the values the postgres-streaming-replication role's README lists. Without it {node} would come up as a second primary with its own NetBird database. Declare the pair, or join {node} as the first core of a new site, one that declares goatnet_founder: false. Nothing was changed.")
 }
 
+/// The account a node is reached as by the steps that reach it over SSH
+/// directly (phases 1, 2, 3 and 14), as Ansible reaches it in the plays: its
+/// `ansible_user` in host_vars, else on its line in the inventories the run
+/// reads it from (a later file wins), else in its group's group_vars, else
+/// under `[<group>:vars]`; else the checkout's `deploy.ssh_user`. None when
+/// nothing declares one.
+pub(crate) fn node_login(repo: &Path, target: &targets::TargetType, site: &str, node: &str) -> Option<String> {
+    let var = |m: std::result::Result<serde_yaml::Mapping, String>| m.ok().and_then(|m| m.get("ansible_user").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(String::from));
+    let group = target.group(site);
+    let ansible = repo.join("ops/ansible");
+    let inventories: Vec<std::path::PathBuf> = std::iter::once("inventory/mgmt-hosts.ini".to_string()).chain(target.inventory(site)).map(|i| ansible.join(i)).collect();
+    var(crate::ansible_yaml::vars_by_file(repo, "host_vars", node).map(|f| f.into_iter().flat_map(|(_, m)| m).collect()))
+        .or_else(|| inventories.iter().rev().find_map(|f| targets::ini_host_var(f, &group, node, "ansible_user")))
+        .or_else(|| var(crate::ansible_yaml::group_vars(repo, &group)))
+        .or_else(|| inventories.iter().rev().find_map(|f| targets::ini_group_var(f, &group, "ansible_user")))
+        .or_else(|| crate::settings::ssh_user(repo))
+}
+
 fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     let targets = targets::load(repo)?;
     let target = targets.require(o.class)?;
@@ -2595,7 +2643,7 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     let usb = o.via == "usb";
     let node = o.node;
     let aws = crate::settings::aws_profile(repo);
-    let declared_user = crate::settings::ssh_user(repo);
+    let declared_user = node_login(repo, target, site, o.node);
     let user = declared_user.clone().unwrap_or_else(|| "<deploy.ssh_user>".to_string());
     // The declared SSH user as one shell word; the placeholder a plan prints
     // when none is declared stays as it reads.
@@ -3785,8 +3833,8 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if !o.dry_run && o.address.is_none() && o.via != "usb" && declared_at().is_none() {
         return Err(goat_errors::coded("GB-242", "--address <the node's LAN address> is required to run (phase 1 says how to find it); --dry-run plans without it").into());
     }
-    if !o.dry_run && crate::settings::ssh_user(repo).is_none() {
-        return Err(goat_errors::coded("GB-251", "this checkout declares no SSH user for a new machine: set deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml; --dry-run plans without it").into());
+    if !o.dry_run && targets::load(repo).ok().and_then(|t| t.require(o.class).ok().and_then(|t| node_login(repo, t, o.site, o.node))).is_none() {
+        return Err(goat_errors::coded("GB-251", format!("this checkout declares no SSH user for a new machine ({}): set its ansible_user in the inventory, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml; --dry-run plans without it", o.node)).into());
     }
     let phases = plan(repo, o)?;
     // Before any host: a play the type converges with, from another repository
@@ -3807,6 +3855,15 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if !o.dry_run {
         if let Some(e) = unset_variable_refusal(&phases, o.from, o.to, &|k: &str| std::env::var(k).ok()) {
             return Err(e);
+        }
+        // Before any host: the phases' scripts run with the python3 on PATH
+        // and need PyYAML (GB-610).
+        let has_yaml = yaml_probe().output().is_ok_and(|o| o.status.success());
+        if !has_yaml {
+            let other = crate::endstate::python();
+            if let Some(e) = python_refusal(&phases, o.from, o.to, false, (other != "python3").then_some(other.as_str())) {
+                return Err(e);
+            }
         }
     }
     // Before any host: the host baseline refuses an empty platform-admin
@@ -3852,6 +3909,8 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         }
     }
     if o.dry_run {
+        // A real run starts the PyYAML probe (GB-610) before the listing's.
+        checks.push(row("probe-ran", yaml_probe().line()));
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
     }
     checks.extend(draw(&phases, o).into_iter().map(|l| row("graph", l)));
@@ -5360,6 +5419,65 @@ mod tests {
         std::fs::create_dir_all(t.path().join("ops/dns/zagros")).unwrap();
         std::fs::write(t.path().join("ops/dns/zagros/mesh-hosts"), "# zagros mesh DNS\n100.127.0.1 isitup.zagros.zagros.example.org\n").unwrap();
         t
+    }
+
+    /// GBI-5: in a terminal whose python3 lacks PyYAML, phase 3 stopped on
+    /// "needs PyYAML" after the run's own probe had found an interpreter that
+    /// has it. A run is now refused before any phase, with GB-610, naming the
+    /// first phase in range that runs a python3 script and the interpreter
+    /// that can; a python3 with PyYAML, a range without such a phase, or a
+    /// manual phase is not refused.
+    #[test]
+    fn a_python3_without_pyyaml_is_refused_before_any_phase_runs() {
+        let ph = |n: u32, kind: &'static str, cmd: &str| Phase { n, kind, label: format!("phase {n}"), cmd: cmd.into(), writes: vec![] };
+        let phases = vec![
+            ph(1, "GATE", "'/r/ops/scripts/join-node-reach.sh' ssh goat@192.0.2.9 node-x"),
+            ph(2, "MANUAL", "python3 '/r/ops/scripts/x.py'"),
+            ph(3, "GATE", "python3 '/r/ops/scripts/standup-config-preflight.py' zagros_b_hosts --before-enrolment"),
+            ph(12, "GATE", "cd /r/ops/ansible && d=$(python3 ../scripts/inventory-hosts.py g --ssh-target)"),
+        ];
+        let e = python_refusal(&phases, 0, 15, false, Some("/opt/ansible/bin/python")).expect("refused");
+        let text = format!("{e:#}");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-610"), "{text}");
+        assert!(text.contains("phase 3 (\"phase 3\")") && text.contains("/opt/ansible/bin/python can") && text.contains("pip install pyyaml"), "{text}");
+        assert!(python_refusal(&phases, 0, 15, true, None).is_none(), "a python3 with PyYAML runs");
+        assert!(python_refusal(&phases, 1, 2, false, None).is_none(), "no phase in 1..=2 runs python3 (phase 2 is manual)");
+        let e = python_refusal(&phases, 12, 12, false, None).expect("a $(python3 ...) word is a python3 run");
+        assert!(!format!("{e:#}").contains(" can, "), "no other interpreter is named when none was found");
+    }
+
+    /// A machine installed with its own login account is reached as that
+    /// account by every direct SSH step (phases 1, 2, 3 and 14), not as the
+    /// checkout's one `deploy.ssh_user`: the node's `ansible_user` on its
+    /// inventory line, else its group's `[<group>:vars]`, else its group_vars,
+    /// as the Ansible phases already reach it. With none declared, the
+    /// checkout's account, as before.
+    #[test]
+    fn every_direct_ssh_step_logs_in_as_the_account_the_inventory_declares_for_the_node() {
+        let direct = |ph: &[Phase]| ph.iter().filter(|p| [1, 2, 3, 14].contains(&p.n) && !p.cmd.contains("inventory-hosts.py")).map(|p| p.cmd.clone()).collect::<Vec<_>>().join("\n");
+        let o = Options { address: Some("192.0.2.9"), ..opts("zagros-b", "core", "zagros") };
+        let inv = |t: &tempfile::TempDir, text: &str| std::fs::write(t.path().join("ops/ansible/inventory/mgmt-hosts.ini"), text).unwrap();
+        let cases: [(&str, Option<&str>, &str); 4] = [
+            ("[zagros_b_hosts]\ncore-b\nnode-x ansible_host=192.0.2.9 ansible_user=goat\n", None, "goat"),
+            ("[zagros_b_hosts]\ncore-b\nnode-x ansible_host=192.0.2.9\n[zagros_b_hosts:vars]\nansible_user=goat\n", None, "goat"),
+            ("[zagros_b_hosts]\ncore-b\nnode-x ansible_host=192.0.2.9\n", Some("ansible_user: goat\n"), "goat"),
+            ("[zagros_b_hosts]\ncore-b\nnode-x ansible_host=192.0.2.9\n", None, "operator"),
+        ];
+        for (ini, gv, want) in cases {
+            let t = joiner_checkout();
+            std::fs::create_dir_all(t.path().join("ops/goatbuilder")).unwrap();
+            std::fs::write(t.path().join("ops/goatbuilder/goatbuilder.yaml"), "deploy:\n  ssh_user: operator\n").unwrap();
+            inv(&t, ini);
+            if let Some(g) = gv {
+                std::fs::write(t.path().join("ops/ansible/group_vars/zagros_b_hosts/ssh.yml"), g).unwrap();
+            }
+            let text = direct(&plan(t.path(), &o).unwrap());
+            for n in [1, 2, 3] {
+                assert!(plan(t.path(), &o).unwrap().iter().any(|p| p.n == n && p.cmd.contains(&format!("{want}@192.0.2.9"))), "phase {n} reaches {want}@192.0.2.9 for\n{ini}\n{text}");
+            }
+            let other = if want == "goat" { "operator@" } else { "goat@" };
+            assert!(!text.contains(other), "no direct step logs in as {other} for\n{ini}\n{text}");
+        }
     }
 
     /// The gate reads the inventories the agent's play is given, from join-node's

@@ -8,6 +8,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -596,6 +601,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: obs_scrape_targets: 1 entry (ops/ansible/group_vars/zagros_obs_hosts/vars.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -1232,6 +1242,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -1855,6 +1870,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: spire_agent_image: ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003 (ops/ansible/group_vars/zagros_network_jump_hosts/pins.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -2547,6 +2567,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=zagros-b  node=node-x  class=core  via=mesh  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -3690,6 +3715,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NODE_PASS ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -4347,6 +4377,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NODE_PASS ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -4995,6 +5030,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: spire_agent_image: ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003 (ops/ansible/group_vars/zagros_b_network_jump_hosts/pins.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -5712,6 +5752,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=zagros-c  node=node-x  class=core  via=mesh  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -6780,6 +6825,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_C_NODE_PASS ZAGROS_C_PG_PASS ZAGROS_C_NB_ENCKEY ZAGROS_C_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -7437,6 +7487,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_C_NODE_PASS ZAGROS_C_PG_PASS ZAGROS_C_NB_ENCKEY ZAGROS_C_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -8085,6 +8140,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: spire_agent_image: ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003 (ops/ansible/group_vars/zagros_c_network_jump_hosts/pins.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -8806,6 +8866,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -9404,6 +9469,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: obs_scrape_targets: 1 entry (ops/ansible/group_vars/zagros_obs_hosts/vars.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -10050,6 +10120,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -10683,6 +10758,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: spire_agent_image: ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003 (ops/ansible/group_vars/zagros_network_jump_hosts/pins.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -11385,6 +11465,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=zagros-b  node=node-x  class=phone  via=usb  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -12552,6 +12637,11 @@
     {
       "name": "probe-ran",
       "ok": true,
+      "detail": "python3 -c 'import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
       "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_NODE_PASS ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
     },
     {
@@ -13155,6 +13245,11 @@
       "name": "declared",
       "ok": true,
       "detail": "node-x: simple_bn: 2 keys (ops/ansible/group_vars/zagros_b_simple_boundary_hosts/vars.yml)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -13782,6 +13877,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=gamma  node=node-x  class=core  via=mesh  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",
@@ -14941,6 +15041,11 @@
       "name": "banner",
       "ok": true,
       "detail": "join-node: site=delta  node=node-x  class=phone  via=usb  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import yaml'"
     },
     {
       "name": "probe-ran",

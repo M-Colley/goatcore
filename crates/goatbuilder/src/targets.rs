@@ -776,23 +776,52 @@ fn schema(text: &str) -> Result<JSONSchema> {
 /// The first `ansible_host=` of `node`'s line under `[group]` in an Ansible
 /// INI inventory; None when the file, the group, the line or the value is not there.
 pub(crate) fn ini_address(path: &Path, group: &str, node: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    ini_host_var(path, group, node, "ansible_host")
+}
+
+/// The first `<key>=` value of `node`'s line under `[group]` in an Ansible INI
+/// inventory, quotes stripped; None when the file, the line or the key is
+/// missing or the value is empty.
+pub(crate) fn ini_host_var(path: &Path, group: &str, node: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    ini_lines(path, group).into_iter().find_map(|t| {
+        let mut words = t.split_whitespace();
+        (words.next() == Some(node)).then(|| words.find_map(|w| w.strip_prefix(prefix.as_str()).map(unquote))).flatten()
+    }).filter(|v| !v.is_empty())
+}
+
+/// The `<key>=` value under `[group:vars]` in an Ansible INI inventory, as
+/// [`ini_host_var`] reads a host's.
+pub(crate) fn ini_group_var(path: &Path, group: &str, key: &str) -> Option<String> {
+    ini_lines(path, &format!("{group}:vars")).into_iter().find_map(|t| {
+        let (k, v) = t.split_once('=')?;
+        (k.trim() == key).then(|| unquote(v.trim()))
+    }).filter(|v| !v.is_empty())
+}
+
+/// The lines of one section of an INI inventory, trimmed, without blanks and comments.
+fn ini_lines(path: &Path, section: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let mut inside = false;
+    let mut out = Vec::new();
     for line in text.lines() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') || t.starts_with(';') {
             continue;
         }
         if let Some(name) = t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-            inside = name == group;
+            inside = name.trim() == section;
             continue;
         }
-        let mut words = t.split_whitespace();
-        if inside && words.next() == Some(node) {
-            return words.find_map(|w| w.strip_prefix("ansible_host=")).map(|v| v.trim_matches(|c| c == '"' || c == '\'').to_string()).filter(|v| !v.is_empty());
+        if inside {
+            out.push(t.to_string());
         }
     }
-    None
+    out
+}
+
+fn unquote(v: &str) -> String {
+    v.trim_matches(|c| c == '"' || c == '\'').to_string()
 }
 
 /// Which components each member group carries, from every type's group and
