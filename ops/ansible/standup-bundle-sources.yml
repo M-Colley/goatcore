@@ -246,6 +246,32 @@
             label: "{{ item.dest | default('?') }}"
           run_once: true
 
+        # A dest ending in / is a directory, and the file goes under it by name. The
+        # name is the declared download's: the last segment of its URL, as goatbuilder
+        # bundle names it. A name only the manifest gives is refused (GB-571).
+        - name: each download whose dest is a directory goes under it by the declared file name
+          vars:
+            hex: "{{ item.digest | default('') | string | regex_replace('^sha256:', '') }}"
+            dest: "{{ item.dest | default('') | string }}"
+            declared_names: >-
+              {{ standup_bundle_declared_runs.results | map(attribute='stdout') | map('from_json') | flatten
+                 | selectattr('check', 'equalto', 'declared') | selectattr('sha256', 'equalto', hex)
+                 | selectattr('dest', 'equalto', dest) | map(attribute='url') | map('string')
+                 | map('regex_replace', '[?#].*$', '') | map('regex_replace', '^.*/', '')
+                 | reject('in', ['', '.', '..']) | unique | list }}
+          ansible.builtin.assert:
+            that:
+              - (item.name | default('') | string) in declared_names
+            fail_msg: >-
+              GB-571: the bundle's item puts {{ item.source | default('?') }} (sha256:{{ hex }}) under
+              {{ dest }} as {{ item.name | default('?') }}, and this checkout declares that download's file
+              name as {{ declared_names | join(' or ') if declared_names else 'nothing' }}. Nothing was placed.
+            quiet: true
+          loop: "{{ standup_bundle_items | selectattr('dest', 'string') | selectattr('dest', 'match', '.*/$') | list }}"
+          loop_control:
+            label: "{{ item.dest | default('?') }}{{ item.name | default('?') }}"
+          run_once: true
+
         - name: each download the bundle holds, with its dest for this host
           ansible.builtin.set_fact:
             standup_bundle_bins: >-

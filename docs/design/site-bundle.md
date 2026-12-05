@@ -164,7 +164,9 @@ stand-up or a join runs:
 - **Binaries** are copied from `bin/` to the path the role expects (built:
   `ops/ansible/standup-bundle-sources.yml` reads the manifest's items of kind
   `binary` and puts each `bin/<hex>` at its `dest`, under it by name when `dest`
-  ends in `/`, with the host's own values put into the path). The manifest is
+  ends in `/`, with the host's own values put into the path). That name is the
+  declared download's file name, the last segment of its URL; an item that
+  names another, such as one holding `/` or `..`, is refused (GB-571). The manifest is
   not trusted for what to place: an item is placed only when this checkout's
   `ops/scripts/bundle-binaries.py --group <target>` declares, on amd64 or arm64,
   a download with the same dest and the same digest, and the item's source is

@@ -194,6 +194,34 @@ class ThePlayPutsEachDownloadInPlace(unittest.TestCase):
         self.assertIn("GB-571", r.stdout)
         self.assertFalse(self.root.exists())
 
+    # A dest ending in / is a directory: the file goes under it by the name of the
+    # declared download's URL, never by a name only the manifest gives.
+    def test_a_directory_dest_whose_name_climbs_out_is_refused(self):
+        declared = self.put(b"key\n", "{{ lab_root }}/etc/keys/", name="vendor.asc")
+        self.manifest([dict(declared, name="../cron.d/goat")], declared=[declared])
+        r = self.play()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("GB-571", r.stdout)
+        self.assertIn("../cron.d/goat", r.stdout)
+        self.assertFalse(self.root.exists(), "nothing is placed when one name is not the declared one")
+
+    def test_a_directory_dest_whose_name_has_a_slash_is_refused(self):
+        declared = self.put(b"key\n", "{{ lab_root }}/etc/keys/", name="vendor.asc")
+        self.manifest([dict(declared, name="sub/vendor.asc")], declared=[declared])
+        r = self.play()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("GB-571", r.stdout)
+        self.assertFalse(self.root.exists())
+
+    def test_a_directory_dest_whose_name_is_not_the_declared_file_name_is_refused(self):
+        declared = self.put(b"key\n", "{{ lab_root }}/etc/keys/", name="vendor.asc")
+        self.manifest([dict(declared, name="other.asc")], declared=[declared])
+        r = self.play()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("GB-571", r.stdout)
+        self.assertIn("vendor.asc", r.stdout, "the refusal names the declared file name")
+        self.assertFalse(self.root.exists())
+
     def test_the_declared_set_is_the_checkout_s_for_the_target_group_on_both_arches(self):
         self.manifest([self.put(b"exporter\n", "{{ lab_root }}/var/cache/ntp-hygiene/exporter.tar.gz")])
         r = self.play()
