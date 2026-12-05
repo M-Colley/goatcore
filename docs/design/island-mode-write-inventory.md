@@ -445,6 +445,8 @@ issued to two subjects.
 | `portal-c2-slot-claim-off-range-refused` | P1, P14, P16 | A claim of a slot in the other site's range, a change of that site's slot's identity and of its lifecycle class, each asked at the site that is not the slot's stored owner, are refused there; the owner's slot is unchanged by them at both sites (design [island-mode-multi-writer.md](island-mode-multi-writer.md) §5.2, version 12) |
 | `portal-c2-custody-restamp-by-hub` | P15 | A custody re-stamp at a site that is not the hub is refused; the hub's re-stamp overrides the owner's enrolment within one assignment, at both sites |
 | `portal-c2-restamp-after-reallocation` | P15 | A re-stamp of an assignment the owner has since revoked and re-allocated is not applied; the new assignment's record stands |
+| `portal-c2-enrolment-arrives-from-non-owner` | P15 | A slot's enrolment record written at a site that does not own the slot is not applied at the owner, which keeps its record and logs the refusal; while a site forwards origins it applies no record change; the owner's next enrolment reaches both sites (design [island-mode-multi-writer.md](island-mode-multi-writer.md) §5.2, version 14) |
+| `portal-c2-restamp-arrives-from-non-hub` | P15 | A re-stamp row written at a site that is not the hub is not applied at the hub, which logs the refusal; the hub's own re-stamp reaches the owner and overrides its record |
 | `portal-c2-vendor-edit-owner-only` | P3-P5 | The non-owner edit is refused |
 | `portal-c2-collect-once-both-sides` | P7 | One collection; the second site refuses |
 | `portal-c2-machine-enroll-both-sides` | P9 | Two machines on two anchors |

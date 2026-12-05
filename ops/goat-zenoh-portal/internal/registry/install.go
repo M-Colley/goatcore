@@ -19,7 +19,8 @@ import (
 // in pg_temp, so none reads one in place of a registry table), USAGE on the
 // public schema,
 // SELECT, INSERT, UPDATE and DELETE on every table but schema_migrations
-// (SELECT only), USAGE on every sequence, and EXECUTE on every function that
+// (SELECT only) and the two tables only Spock's apply and a re-seed write
+// (goat_reseed_copy, portal_apply_refused: nothing), USAGE on every sequence, and EXECUTE on every function that
 // is not a trigger function. The running portal applies no migration
 // (Open).
 //
@@ -83,6 +84,13 @@ GRANT USAGE ON SCHEMA public TO ` + l + `;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, ` + l + `;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ` + l + `;
 REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM ` + l + `;
+DO $goat_install$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['public.goat_reseed_copy', 'public.portal_apply_refused'] LOOP
+    IF to_regclass(t) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON %s FROM ` + escapeFormat(l) + `', t);
+    END IF;
+  END LOOP;
+END $goat_install$;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, ` + l + `;
 GRANT ` + seqGrant(sequenceUpdate) + ` ON ALL SEQUENCES IN SCHEMA public TO ` + l + `;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, ` + l + `;

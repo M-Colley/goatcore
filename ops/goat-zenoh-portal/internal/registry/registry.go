@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 	"github.com/jmoiron/sqlx"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 )
 
 //go:embed schema.sql
@@ -278,10 +278,13 @@ var ReplicatedTables = []string{
 
 // LocalTables hold one site's own state and are never replicated (design
 // §3.2): the site's name, the API-key digests a site learns on first use,
-// the audit log and its cursor, progress counters, trashgoat specs, and
-// vendor_topic_activity, which nothing writes.
+// the audit log and its cursor, progress counters, trashgoat specs,
+// vendor_topic_activity, which nothing writes, the changes this site's apply
+// did not take (schema version 22), and a re-seed's copy markers.
 var LocalTables = []string{
 	"portal_site",
+	"portal_apply_refused",
+	"goat_reseed_copy",
 	"vendor_api_key_digests",
 	"audit_events",
 	"audit_replay_cursor",
@@ -295,6 +298,26 @@ var LocalTables = []string{
 // class yet; spock-mesh-peering's list replicates them as written at
 // version 4 (ops/ci/check-admin-repset-tables.py).
 var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
+
+// ApplyOnlyTables are the local tables of schema version 22 that only Spock's
+// apply and a re-seed write. The portal's login has no grant on them, so it
+// cannot see them, and Open does not look for them.
+var ApplyOnlyTables = []string{"portal_apply_refused", "goat_reseed_copy"}
+
+// openTables are the tables Open requires: every table the portal's login uses.
+func openTables() []string {
+	skip := map[string]bool{}
+	for _, t := range ApplyOnlyTables {
+		skip[t] = true
+	}
+	var out []string
+	for _, t := range append(append([]string{}, Tables...), TablesSince1...) {
+		if !skip[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // ErrSchemaBehind is a registry database whose schema is older than this
 // build's: the installer has not brought it forward yet.
@@ -321,7 +344,7 @@ func Open(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("%w: it is at version %d and this portal needs %d; run the goat-zenoh-portal-store role (it runs with every portal deploy), which installs the schema", ErrSchemaBehind, v, want)
 	}
-	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -347,7 +370,7 @@ func MigrateAndOpen(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -375,7 +398,7 @@ func OpenExisting(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("registry schema is at version %d, this build expects %d: start the portal against this database first", v, want)
 	}
-	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

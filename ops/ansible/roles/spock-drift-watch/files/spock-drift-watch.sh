@@ -14,6 +14,10 @@
 # spock_ceiling_refused_last_commit_seconds. It is a count of the table as it
 # stands, so an alert fires on an increase.
 #
+# For every peer whose portal_registry database is watched it also reports the
+# changes that peer's apply did not take (registry schema version 22): the rows
+# of its portal_apply_refused, spock_apply_refused_rows, stamped the same way.
+#
 # A heal can lose a row that the diff then reports as equal: when two sites
 # wrote different rows under one key, last-write-wins keeps one at both. So
 # for every peer and watched table it also reports how many rows Spock's own
@@ -104,6 +108,14 @@ emit "# HELP spock_ceiling_refused_rows Platform-admin grants this peer's guard 
 emit "# TYPE spock_ceiling_refused_rows gauge"
 emit "# HELP spock_ceiling_refused_last_commit_seconds Unix epoch of the newest refused grant's commit at the site that sent it, 0 when none is known."
 emit "# TYPE spock_ceiling_refused_last_commit_seconds gauge"
+emit "# HELP spock_apply_check_installed 1 when this peer's portal_registry database has the apply check's log (portal_apply_refused), 0 when it does not."
+emit "# TYPE spock_apply_check_installed gauge"
+emit "# HELP spock_apply_refused_readable 1 when drift-watch's user can read this peer's portal_apply_refused, 0 when it cannot and no count is made."
+emit "# TYPE spock_apply_refused_readable gauge"
+emit "# HELP spock_apply_refused_rows Replicated changes this peer's portal registry did not apply: the rows of its portal_apply_refused. Alert on an increase."
+emit "# TYPE spock_apply_refused_rows gauge"
+emit "# HELP spock_apply_refused_last_commit_seconds Unix epoch of the newest refused change's commit at the site that sent it, 0 when none is known."
+emit "# TYPE spock_apply_refused_last_commit_seconds gauge"
 emit "# HELP spock_netbird_role_caps_installed 1 when this peer's netbird database has the role caps' report (goat_netbird_role_report), 0 when it does not."
 emit "# TYPE spock_netbird_role_caps_installed gauge"
 emit "# HELP spock_netbird_role_report_readable 1 when drift-watch's user can run this peer's goat_netbird_role_report(), 0 when it cannot and no count is made."
@@ -278,6 +290,19 @@ CEILING_ACCESS_SQL="SELECT CASE
 CEILING_STAMP_SQL="SELECT public.goat_ceiling_refused_stamp();"
 CEILING_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
                FROM public.goat_ceiling_refused;"
+# The portal registry's log of changes its apply did not take (schema version
+# 13), in one peer's portal_registry database; the same access levels.
+APPLY_DB=portal_registry
+APPLY_ACCESS_SQL="SELECT CASE
+  WHEN to_regclass('public.portal_apply_refused') IS NULL THEN 'absent'
+  WHEN NOT has_table_privilege('public.portal_apply_refused', 'SELECT') THEN 'denied'
+  WHEN to_regprocedure('public.portal_apply_refused_stamp()') IS NOT NULL
+   AND has_function_privilege('public.portal_apply_refused_stamp()', 'EXECUTE')
+   AND has_table_privilege('public.portal_apply_refused', 'UPDATE') THEN 'stamp'
+  ELSE 'read' END;"
+APPLY_STAMP_SQL="SELECT public.portal_apply_refused_stamp();"
+APPLY_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
+             FROM public.portal_apply_refused;"
 # The NetBird role caps' report (rule X6), in one peer's netbird database:
 # "<users held above a cap>|<accounts without exactly one owner>".
 NBROLE_DB=netbird
@@ -415,6 +440,45 @@ if jq -e --arg db "$CEILING_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" 
     emit "spock_ceiling_refused_readable{${labels}} 1"
     emit "spock_ceiling_refused_rows{${labels}} ${out%%|*}"
     emit "spock_ceiling_refused_last_commit_seconds{${labels}} ${out##*|}"
+  done
+fi
+# Per peer: the changes its registry's apply did not take, when its
+# portal_registry database is watched.
+if jq -e --arg db "$APPLY_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" >/dev/null; then
+  for peer_json in "${PEERS_LIST[@]}"; do
+    peer_name=$(jq -r '.name' <<<"$peer_json")
+    labels="site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${APPLY_DB}\""
+    access=$(peer_sql "$peer_json" "$APPLY_DB" "$APPLY_ACCESS_SQL")
+    if [[ "$access" == "ERR" ]]; then
+      fail=$((fail + 1))
+      continue
+    fi
+    if [[ "$access" == "absent" ]]; then
+      emit "spock_apply_check_installed{${labels}} 0"
+      continue
+    fi
+    emit "spock_apply_check_installed{${labels}} 1"
+    if [[ "$access" == "denied" ]]; then
+      echo "spock-drift-watch: ${peer_name}/${APPLY_DB}: this user cannot read portal_apply_refused; no count" >&2
+      emit "spock_apply_refused_readable{${labels}} 0"
+      continue
+    fi
+    if [[ "$access" == "stamp" ]]; then
+      if [[ "$(peer_sql "$peer_json" "$APPLY_DB" "$APPLY_STAMP_SQL")" == "ERR" ]]; then
+        fail=$((fail + 1))
+        continue
+      fi
+    else
+      echo "spock-drift-watch: ${peer_name}/${APPLY_DB}: this user cannot run portal_apply_refused_stamp(); counting without it" >&2
+    fi
+    out=$(peer_sql "$peer_json" "$APPLY_DB" "$APPLY_SQL")
+    if [[ "$out" == "ERR" ]]; then
+      fail=$((fail + 1))
+      continue
+    fi
+    emit "spock_apply_refused_readable{${labels}} 1"
+    emit "spock_apply_refused_rows{${labels}} ${out%%|*}"
+    emit "spock_apply_refused_last_commit_seconds{${labels}} ${out##*|}"
   done
 fi
 # Per peer: the NetBird role report, when its netbird database is watched.

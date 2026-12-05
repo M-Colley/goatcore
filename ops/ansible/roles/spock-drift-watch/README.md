@@ -111,6 +111,29 @@ Before counting it runs `goat_ceiling_refused_stamp()`, which fills in
 without it and says so on stderr. `SpockCeilingRefused`
 (`ops/compose/mgmt-host/monitoring/rules/spock.yml`, critical) alerts on an
 increase of `spock_ceiling_refused_rows` over 2h.
+
+## Portal registry changes not applied
+
+The portal registry (schema version 22, ADR 1295) does not apply a replicated
+slot enrolment record from a site that does not own the slot, nor a re-stamp
+from a site that is not the hub; it keeps its own values and logs the change in
+`portal_apply_refused` in the `portal_registry` database. When
+`portal_registry` is among the watched databases, drift-watch reports for every
+peer:
+
+```text
+spock_apply_check_installed{site,peer,db}               1, or 0 when the table is missing
+spock_apply_refused_readable{site,peer,db}              0 when this user cannot read it
+spock_apply_refused_rows{site,peer,db}                  the rows of portal_apply_refused
+spock_apply_refused_last_commit_seconds{site,peer,db}   newest committed_at, 0 when none
+```
+
+It stamps `committed_at` with `portal_apply_refused_stamp()` under the same
+conditions as the platform-admin log. The registry grants the portal's own
+login nothing on the table, so drift-watch's user for this database needs
+`SELECT` on it (and `UPDATE` with `EXECUTE` on the function to stamp).
+`SpockApplyRefused` (critical) alerts on an increase of
+`spock_apply_refused_rows` over 2h.
 ## NetBird role report
 
 A NetBird role demotion caps the user's role at every site (rule X6,

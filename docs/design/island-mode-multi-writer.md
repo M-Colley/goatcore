@@ -478,7 +478,7 @@ console's resolution queue page (§4); schema files and bundles in `bytea` (step
 Built, not measured on a goatnet. Each version below is a file in
 `ops/goat-zenoh-portal/internal/registry/migrations/`; every site reaches it before the
 registry joins a replication set, and `spock-mesh-peering` refuses to wire the registry
-while any site is below version 21 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row).
+while any site is below version 22 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row, version 22 the check at Spock's apply).
 
 - **Version 6, slot ranges at the hub.** The hub is the site each site's installer
   records from `goatnet_hub_site` (version 11); a portal whose
@@ -536,14 +536,14 @@ while any site is below version 21 (`spock_mesh_schema_floor`; version 19 is §5
     GHSA-fghv). It runs at any site: it only removes authority, and the anchor's slot and
     its machines' slots can belong to different sites.
 
-  Not built: the half at Spock's apply. A record that arrives from a site that neither
-  owns the slot nor is the hub with a matching `portal_slot_restamps` row is still
-  applied, last write wins per row, and a re-stamp's row is not applied on arrival. So a
-  re-stamp and an enrolment made on two sides of a cut, or a re-stamp of an assignment
-  the owner has since replaced, are decided by the later write
-  (`portal-c2-custody-restamp-by-hub`, `portal-c2-restamp-after-reallocation`, listed
-  as expected to fail). That check must also accept a custody end from the site that
-  ended the custodian's anchor.
+  The half at Spock's apply is version 22 below: a record or re-stamp row from a site
+  that may not write it is not applied. Not built: precedence between two writers that
+  are both allowed, when each writes on one side of a cut. The later write decides, last
+  write wins per row: the hub's re-stamp against the owner's later enrolment
+  (`portal-c2-custody-restamp-by-hub`), and the hub's re-stamp of an old assignment
+  against the owner's re-allocation of the slot (`portal-c2-restamp-after-reallocation`:
+  the owner keeps its re-allocation, the hub keeps its later write, and the two differ on
+  that slot until the owner writes it again); both are listed as expected to fail.
 - **Version 11, the hub from the installer's record.** `portal_hub_site()` and
   `portal_hub_epoch()` read only the record in `goat_installer.hub`
   (`ops/goat-zenoh-portal/installer/hub.sql`), which the `goat-zenoh-portal-store` role
@@ -683,6 +683,44 @@ while any site is below version 21 (`spock_mesh_schema_floor`; version 19 is §5
   has no bytes in the row and is read from its file, at the site that has the file. A site
   at version 20 cannot apply a replicated row that carries `content`, so every site reaches
   version 21 before the registry is wired into replication.
+- **Version 22, an owned record checked at Spock's apply**
+  ([ADR 1295](../adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md),
+  Proposed). Measured in the partition harness (`portal-c2-enrolment-arrives-from-non-owner`,
+  `portal-c2-restamp-arrives-from-non-hub`).
+  - `slots_apply`, `BEFORE INSERT OR UPDATE OR DELETE`, enabled `ALWAYS`, acts only in a
+    session whose `session_replication_role` is `replica` and that has a replication
+    origin. It keeps, as this site has it, what version 12 lets only the slot's owner site
+    change, when the change comes from any other site:
+    - `idx` and `slot_id` never change at apply, from any site.
+    - `assignment_id`, `identity_id` and `lifecycle_class` change only from the owner of
+      the slot's stored `idx`; `assigned_to` too, unless it is cleared; `revoked_at` too,
+      unless it is set where it was empty. Clearing a holder or revoking removes
+      authority, which version 12 lets any site do.
+    - The enrolment record (`enrolled_by`, `node_class`, `autonomy`, `affiliation`,
+      `workloads`, `enrolled_at`) changes from the owner; from the hub when the slot has
+      no live assignment or a `portal_slot_restamps` row exists for this site's
+      assignment; and from any site when it only ends custody (an anchor's end at any
+      site, above).
+    - A removal applies only from the owner; otherwise it is skipped. A new row that
+      carries an assignment or a record applies only from the owner of its `idx`; an
+      empty pool row applies from any site.
+    Every other column applies.
+  - `portal_slot_restamps_apply`, `BEFORE INSERT`, enabled `ALWAYS`: a row is applied only
+    from the hub; otherwise it is skipped.
+  - The sending node comes from `goat_installer.sending_node()`: the subscription's origin,
+    read from the apply backend's `backend_type`, or, during a re-seed's table copy, the
+    provider that `goat_reseed_copy` names for the copying session. While any subscription
+    forwards origins (`goat_installer.forwards_origins()`), or the sender is unknown, or the
+    readers are not the installer's (version 11's ownership check), nothing is applied.
+    Both readers are `SECURITY DEFINER` with a fixed `search_path`, in `installer/hub.sql`,
+    and only the installer calls them. A node is a site by exact name, `<site>` or
+    `<site>_<database>` (`portal_node_is_site`).
+  - Nothing raises. Each change not applied is a row of `portal_apply_refused` (local),
+    with the sending node, the reason (`not_owner`, `not_hub`, `forwarding`, `unknown`),
+    the values as received and the commit time at the sender
+    (`portal_apply_refused_stamp()`). `spock-drift-watch` counts it per peer and
+    `SpockApplyRefused` alerts on an increase. The portal's login has no grant on
+    `portal_apply_refused` or `goat_reseed_copy`, and `Open` does not require them.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 

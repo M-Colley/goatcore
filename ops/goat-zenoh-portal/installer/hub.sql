@@ -168,6 +168,68 @@ REVOKE ALL ON FUNCTION goat_installer.enrolment_mark(), goat_installer.enrolment
 
 -- Every object in the schema is the installer's, but for mark() and unmark(),
 -- which are goat_installer_mark's; otherwise nothing above is kept.
+-- The Spock node a replicated change being applied in this session came from
+-- (schema version 22, the check at Spock's apply; ADR 1205 D10 reads it the
+-- same way in the kratos database, ops/postgres/spock/hub-authority/kratos.sql).
+-- NULL for a local write. Inside Spock's apply the server sets this backend's
+-- backend_type to "spock apply <database oid>:<subscription id>", and the
+-- subscription's sub_origin is the node it receives from. A re-seed's table
+-- copy is a client backend with an origin session: its node is the provider of
+-- the subscription that public.goat_reseed_copy names for this session's role
+-- and application_name, which the re-seed writes (ops/scripts/spock-reseed.py).
+-- Anything else reads 'unknown'. Runs as the installer, which reads the spock
+-- catalogs; no role but the installer may call it.
+CREATE OR REPLACE FUNCTION goat_installer.sending_node() RETURNS text
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  btype text;
+  sub   text;
+  node  text;
+BEGIN
+  IF NOT pg_catalog.pg_replication_origin_session_is_setup() THEN
+    RETURN NULL;
+  END IF;
+  IF pg_catalog.to_regclass('spock.subscription') IS NULL THEN
+    RETURN 'unknown';
+  END IF;
+  SELECT a.backend_type INTO btype FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_catalog.pg_backend_pid();
+  sub := pg_catalog.substring(btype, '^spock apply [0-9]+:([0-9]+)$');
+  IF sub IS NULL THEN
+    IF btype <> 'client backend'
+       OR (SELECT c.relkind FROM pg_catalog.pg_class c
+            WHERE c.oid = pg_catalog.to_regclass('public.goat_reseed_copy')) IS DISTINCT FROM 'r' THEN
+      RETURN 'unknown';
+    END IF;
+    EXECUTE 'SELECT n.node_name::text FROM public.goat_reseed_copy m
+               JOIN spock.subscription s ON s.sub_name = m.sub_name
+               JOIN spock.node n ON n.node_id = s.sub_origin
+              WHERE m.copy_user = session_user
+                AND pg_catalog.left(m.sub_name || ''_copy'', 63) = pg_catalog.current_setting(''application_name'')'
+      INTO node;
+    RETURN coalesce(node, 'unknown');
+  END IF;
+  EXECUTE 'SELECT n.node_name::text FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin WHERE s.sub_id = $1::oid'
+    INTO node USING sub;
+  RETURN coalesce(node, 'unknown');
+END $$;
+
+-- True when any subscription in this database forwards origins: the sending
+-- node is then not always the node that made the commit (ADR 1205 D9).
+CREATE OR REPLACE FUNCTION goat_installer.forwards_origins() RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  f boolean;
+BEGIN
+  IF pg_catalog.to_regclass('spock.subscription') IS NULL THEN
+    RETURN false;
+  END IF;
+  EXECUTE 'SELECT EXISTS (SELECT 1 FROM spock.subscription WHERE coalesce(pg_catalog.cardinality(sub_forward_origins), 0) > 0)'
+    INTO f;
+  RETURN f;
+END $$;
+REVOKE ALL ON FUNCTION goat_installer.sending_node(), goat_installer.forwards_origins() FROM PUBLIC;
+
+-- Every object in the schema is the installer's; otherwise nothing above is kept.
 DO $$
 DECLARE o record;
 BEGIN

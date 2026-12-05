@@ -144,7 +144,14 @@ func TestThePortalLoginHoldsOnlyItsGrants(t *testing.T) {
 	extra("a table the login cannot use", `
 		SELECT c.relname FROM pg_class c
 		 WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+		   AND c.relname NOT IN ('`+strings.Join(registry.ApplyOnlyTables, "','")+`')
 		   AND NOT has_table_privilege($1, c.oid, 'SELECT')`)
+	extra("a grant on a table only Spock's apply and a re-seed write", `
+		SELECT c.relname || ' ' || a.privilege_type
+		  FROM pg_class c, aclexplode(c.relacl) a
+		 WHERE c.relnamespace = 'public'::regnamespace
+		   AND c.relname IN ('`+strings.Join(registry.ApplyOnlyTables, "','")+`')
+		   AND (a.grantee = 0 OR a.grantee = $1::regrole)`)
 }
 
 func TestOpenRefusesASchemaBehindTheBuild(t *testing.T) {

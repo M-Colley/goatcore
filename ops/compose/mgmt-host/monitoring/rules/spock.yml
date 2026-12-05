@@ -248,6 +248,23 @@ groups:
           description: "The platform-admin guard at peer {{ $labels.peer }} (database {{ $labels.db }}) applied a replicated grant of PLATFORM-ADMIN without the group (ADR 1205 D10). Read goat_ceiling_refused there for the identity, the sending node (origin), the reason, the groups as received and committed_at. Reason not_hub: the sending site made the grant past its own guard; treat that site as broken into and consider the hub's sever_site (ADR 1205 D4). Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason no_hub: goat.hub_site is not set at the peer; set goatnet_hub_site and run the ory-narrow-repset role."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md"
 
+      # A replicated change of the portal registry arrived from a site that may
+      # not write it (registry schema version 22, ADR 1295): a slot's enrolment
+      # record from a site that does not own the slot, or a re-stamp from a site
+      # that is not the hub, or any such change while a subscription forwards
+      # origins or the sending node cannot be read. The receiving site kept its
+      # own values and logged the change in portal_apply_refused; drift-watch
+      # counts that table per peer, hourly, so the window is 2h.
+      - alert: SpockApplyRefused
+        expr: increase(spock_apply_refused_rows[2h]) > 0
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} did not apply {{ $value | printf \"%.0f\" }} portal registry change(s) from a site that may not write them"
+          description: "The portal registry at peer {{ $labels.peer }} (database {{ $labels.db }}) kept its own values for replicated changes that came from a site that may not write them (ADR 1295). Read portal_apply_refused there for the table, the key, the sending node, the reason, the values as received and committed_at. Reason not_owner or not_hub: the sending site wrote a slot record it does not own or a re-stamp away from the hub; the sites now differ on that slot until the owner, or the hub for a re-stamp, writes it again. Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason unknown: the installer's readers (goat_installer.sending_node) are missing or could not name the sender; run the goat-zenoh-portal-store role."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md"
+
       # A NetBird account without exactly one owner (rule X6). A demotion caps
       # a user's role at every site, an owner's included, so a transfer of
       # ownership to a user that crosses that user's demotion at another site
