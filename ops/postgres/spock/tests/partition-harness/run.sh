@@ -42,8 +42,10 @@
 #   changes reach the other HARNESS_DELAY_SECONDS (default 15) late
 #   (../lib/replication-delay.sh), write_a and write_b run inside that window,
 #   then the delay is cleared and replication catches up. A scenario whose
-#   writes take longer than the delay fails: they were not inside it. The
-#   default, HARNESS_MODE=cut, is the cut above.
+#   writes take longer than the delay fails: they were not inside it. A
+#   scenario that declares CUT_ONLY='<why>' holds only across a cut; a delay
+#   run reports it not run, with the reason (HARNESS_CUT_ONLY=1 lists them).
+#   The default, HARNESS_MODE=cut, is the cut above.
 #   Two runs on one machine need their own names and ports (a run removes only
 #   containers under its own prefix): HARNESS_PFX (default ph), HARNESS_NET
 #   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (55432),
@@ -75,7 +77,18 @@ select_scenarios() {
   for k in "${!all[@]}"; do (( k % n == i )) && echo "${all[$k]}"; done
   return 0
 }
+# cut_only_reason <file>: a scenario that holds only across a cut declares
+# CUT_ONLY='<why>' on a line of its own (its subject outlasts any replication
+# delay, or needs the sites unable to replicate); prints the reason, or nothing.
+cut_only_reason() { sed -n "s/^CUT_ONLY='\(.*\)'\$/\1/p" "$1"; }
 if [[ "${HARNESS_LIST:-}" == 1 ]]; then select_scenarios "$@"; exit; fi
+if [[ "${HARNESS_CUT_ONLY:-}" == 1 ]]; then
+  while IFS= read -r f; do
+    why="$(cut_only_reason "$f")"
+    [[ -z "$why" ]] || printf '%s\t%s\n' "$(basename "$f" .sh)" "$why"
+  done < <(select_scenarios "$@")
+  exit
+fi
 
 IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
 PFX="${HARNESS_PFX:-ph}"
@@ -544,6 +557,12 @@ run_scenario() { # run_scenario <file>
   SCRATCH="$WORK/$name.d"; mkdir -p "$SCRATCH"; : > "$SCRATCH/expect"
   LOGDUMP="$WORK/$name.logs"
   echo "== $name"
+  local cut_only; cut_only="$(cut_only_reason "$f")"
+  if [[ "$MODE" == delay && -n "$cut_only" ]]; then
+    echo "    not run in delay mode: cut only: $cut_only"
+    printf '%s\tNOT RUN\tcut only: %s\n' "$name" "$cut_only" >> "$RESULTS"
+    return 0
+  fi
   clear_logs
   local rc=0
   # A subshell on the left of || runs with errexit off, so a failing step
