@@ -452,6 +452,41 @@ phase11_mint_steps() {
     "python3 '$REPO/ops/scripts/netbird-service-identities.py' $SITE --group $GROUP --live --only netbird-infra"
 }
 
+# A joining site's bootstrap NetBird token is the founder's (ADR 1274: NetBird's users
+# and tokens replicate from the founder, so a joiner never logs in first and never
+# mints one). Phase 11 waits on the founder's token, or the site's own where it holds
+# one. standup-phase-run hands the founder's value to each phase under the site's own
+# name, after the store is loaded; a phase this shell runs itself (a reference store)
+# gets it here, in this shell's environment only. Names only are exported otherwise.
+NB_TOKEN_NAMES="${SITE_UPPER}_NB_API_TOKEN"; FOUNDER_NB_TOKEN=""
+if [ "$JOINER" = 1 ] && [ -n "$JOIN_FOUNDER_SITE" ]; then
+  FOUNDER_NB_TOKEN="$(printf '%s' "${JOIN_FOUNDER_SITE//-/_}" | tr '[:lower:]' '[:upper:]')_NB_API_TOKEN"
+  # The same name check standup-phase-run applies: a name is read indirectly below,
+  # so one that is not a <SITE>_NB_API_TOKEN variable is refused, never expanded.
+  nb_token_name='^[A-Z][A-Z0-9_]*_NB_API_TOKEN$'
+  if ! [[ "$FOUNDER_NB_TOKEN" =~ $nb_token_name ]]; then
+    echo "goat-standup: join_founder_site '$JOIN_FOUNDER_SITE' in group_vars/$GROUP/vars.yml is not a site id: this run reads the token variable $FOUNDER_NB_TOKEN named after it, so it may hold only letters, digits, - and _, starting with a letter" >&2
+    exit 2
+  fi
+  if ! [[ "${SITE_UPPER}_NB_API_TOKEN" =~ $nb_token_name ]]; then
+    echo "goat-standup: the site '$SITE' is not a site id: this run reads the token variable ${SITE_UPPER}_NB_API_TOKEN named after it, so it may hold only letters, digits, - and _, starting with a letter" >&2
+    exit 2
+  fi
+  NB_TOKEN_NAMES="$NB_TOKEN_NAMES $FOUNDER_NB_TOKEN"
+  export GOAT_JOINER_NB_TOKEN_AS="${SITE_UPPER}_NB_API_TOKEN" GOAT_JOINER_NB_TOKEN_FROM="$FOUNDER_NB_TOKEN"
+  if [ -z "${!GOAT_JOINER_NB_TOKEN_AS:-}" ] && [ -n "${!FOUNDER_NB_TOKEN:-}" ]; then
+    export "$GOAT_JOINER_NB_TOKEN_AS=${!FOUNDER_NB_TOKEN}"
+  fi
+fi
+nb_token_available() {
+  # shellcheck disable=SC2086  # one variable name per word
+  python3 "$REPO/ops/secrets/posture.py" available $NB_TOKEN_NAMES 2>/dev/null | grep -q .
+}
+joiner_phase11_step() {
+  step 11 MANUAL "[joiner] the founder's bootstrap NetBird token" \
+    "a joining site takes the founder's bootstrap NetBird token (ADR 1274): NetBird's users and tokens replicate from the founder, so this site never logs in first and never mints one. Store $FOUNDER_NB_TOKEN under the declared secrets posture (goatbuilder secrets hint $FOUNDER_NB_TOKEN says where); the founder site's standup made it in its phase 11. Each later phase of this run reads it as ${SITE_UPPER}_NB_API_TOKEN, in its own environment only. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+}
+
 
 # A joining internet site serves the goatnet's mesh zone as its own nameserver
 # group (ADR 1235), as standup.rs read_site derives it: the zone is the site's
@@ -1427,9 +1462,13 @@ fi
 #      live under the site's own zone, served by the host's LAN CoreDNS.
 if [ "$PHASE11_MINT" = 1 ]; then
 phase11_mint_steps
-elif ! python3 "$REPO/ops/secrets/posture.py" available "${SITE_UPPER}_NB_API_TOKEN" 2>/dev/null | grep -qx "${SITE_UPPER}_NB_API_TOKEN"; then
+elif ! nb_token_available; then
+if [ -n "$FOUNDER_NB_TOKEN" ]; then
+joiner_phase11_step
+else
 step 11 MANUAL "[lan] first login, admin-promote, the bootstrap NetBird token" \
   "handbook §'Phase 11' has the exact block; on a LAN site the dashboard is the dashboard.* name under this site's zone (site_dns_zone in group_vars/$GROUP/vars.yml), resolved by the host's LAN CoreDNS: point the laptop's DNS at the host or pin the names in /etc/hosts. Read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt on the host, log in; re-run the phase-10 LAN service line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, and store it as ${SITE_UPPER}_NB_API_TOKEN under the declared secrets posture (goatbuilder secrets hint ${SITE_UPPER}_NB_API_TOKEN says where). THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+fi
 fi
 else
 step 10 A "[internet] dashboard" \
@@ -1452,6 +1491,8 @@ fi
 #      one, which is why this pause is phase 11 and not later.
 if [ "$PHASE11_MINT" = 1 ]; then
 phase11_mint_steps
+elif [ -n "$FOUNDER_NB_TOKEN" ]; then
+nb_token_available || joiner_phase11_step
 else
 step 11 MANUAL "[internet] first login, admin-promote, the bootstrap NetBird token" \
   "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, add 'export ${SITE_UPPER}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as ${SITE}-netbird / api_token. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"

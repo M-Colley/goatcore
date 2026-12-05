@@ -424,6 +424,12 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: python3 tests/test_standup_timings_close.py
+      - name: A joining site takes the founder's NetBird token (ADR 1274), planned the same by both drivers
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          GOATBUILDER_BIN: ${{ github.workspace }}/crates/target/debug/goatbuilder
+        run: python3 tests/test_standup_joiner_takes_the_founders_netbird_token.py -v
       - name: The deploy secrets check names every env lookup the play reaches — role defaults and task lookups
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

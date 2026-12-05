@@ -474,27 +474,41 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
             "phase 12 (the pub/sub state mirror)",
         ),
     ];
+    // A joining site's NetBird token is the founder's (ADR 1274), which
+    // standup-phase-run hands to each phase under the site's own name.
+    let own_token = format!("{u}_NB_API_TOKEN");
+    let founder_token = s.founder_var("NB_API_TOKEN");
     // Asked for these names only: the probe's answer is kept in the run record.
-    let store = crate::secrets::available(repo, &reads.iter().map(|(n, _, _)| n.clone()).collect::<Vec<_>>());
+    let asked: Vec<String> = reads.iter().map(|(n, _, _)| n.clone()).chain(founder_token.clone()).collect();
+    let store = crate::secrets::available(repo, &asked);
     let store_name = if store.is_empty() {
         String::new()
     } else {
         crate::secrets::store(repo)
     };
     for (name, secret, when) in reads {
-        let from_store = store.contains(&name).then(|| {
-            Source::derived(
+        let founder = founder_token.as_ref().filter(|_| name == own_token);
+        let from_store = if store.contains(&name) {
+            Some(Source::derived(
                 format!("the declared secrets store ({store_name})"),
                 "loaded into each phase's environment by ops/scripts/standup-phase-run",
-            )
-        });
+            ))
+        } else {
+            founder.filter(|f| store.contains(*f) || set(env, f).is_some()).map(|f| {
+                Source::derived(
+                    format!("the founder's {f}, which a joining site takes (ADR 1274)"),
+                    "handed to each phase under this name by ops/scripts/standup-phase-run, in its environment only",
+                )
+            })
+        };
         // The hint is read only for a value nothing supplies: it is shown
-        // only then, and asking the posture for it starts a process.
+        // only then, and asking the posture for it starts a process. A joining
+        // site is pointed at the founder's token, never told to store its own.
         let now = set(env, &name);
         let hint = if now.is_some() || from_store.is_some() {
             String::new()
         } else {
-            crate::secrets::hint(repo, std::slice::from_ref(&name))
+            crate::secrets::hint(repo, std::slice::from_ref(founder.unwrap_or(&name)))
         };
         v.push(Input::reads_env(
             name.clone(),

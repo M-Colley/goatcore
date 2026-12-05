@@ -100,14 +100,14 @@ class JoinFounderSite(unittest.TestCase):
     """The ACL site names an environment variable (<SITE>_NB_API_TOKEN), so
     goat-standup.sh refuses a join_founder_site that cannot make one, as goatbuilder does."""
 
-    def plan(self, jfs: str):
+    def plan(self, jfs: str, cwd=None):
         root = tree("~/.goat/state")
         shutil.copy(REPO / "ops/scripts/goat-standup.sh", root / "ops/scripts/goat-standup.sh")
         gv = root / "ops/ansible/group_vars/alpha_hosts"
         gv.mkdir(parents=True)
         (gv / "vars.yml").write_text(f"goatnet_founder: false\njoin_founder_site: {jfs}\n")
         return subprocess.run(["bash", str(root / "ops/scripts/goat-standup.sh"), "alpha", "--plan"],
-                              capture_output=True, text=True, timeout=120,
+                              capture_output=True, text=True, timeout=120, cwd=cwd,
                               env={"PATH": os.environ["PATH"], "HOME": tempfile.mkdtemp()})
 
     def test_one_that_cannot_name_a_variable_is_refused(self):
@@ -115,6 +115,16 @@ class JoinFounderSite(unittest.TestCase):
             r = self.plan(jfs)
             self.assertEqual(r.returncode, 2, r.stdout[-300:])
             self.assertIn("join_founder_site", r.stderr)
+
+    def test_the_founders_token_name_is_checked_before_it_is_read(self):
+        # The joiner reads the founder's <FOUNDER>_NB_API_TOKEN by name (ADR 1274); a
+        # name that is not one is refused before any read, so nothing in it runs.
+        work = Path(tempfile.mkdtemp())
+        r = self.plan("x[$(>M)]", cwd=work)
+        self.assertEqual(r.returncode, 2, r.stdout[-300:] + r.stderr[-300:])
+        self.assertIn("join_founder_site 'x[$(>M)]'", r.stderr)
+        self.assertIn("is not a site id", r.stderr)
+        self.assertFalse((work / "M").exists())
 
     def test_a_founder_site_that_cannot_name_one_is_refused_naming_the_site(self):
         root = tree("~/.goat/state")

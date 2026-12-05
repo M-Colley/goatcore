@@ -266,6 +266,11 @@ steps:
     label: "first login, admin-promote, the bootstrap NetBird token"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: founders-token
+    phase: 11
+    label: "the founder's bootstrap NetBird token"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: inputs-after
     phase: 12
     label: "every input the phases after the manual step will reach is set"

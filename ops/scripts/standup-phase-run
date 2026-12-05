@@ -67,6 +67,18 @@ if [ "$check_only" = 0 ] && [ -z "${GOAT_STANDUP_PHASE_LOADED:-}" ]; then
   esac
 fi
 
+# A joining site's NetBird token is the founder's (ADR 1274: NetBird's users and
+# tokens replicate from the founder, so a joiner never mints one). The driver names
+# the joiner's variable (GOAT_JOINER_NB_TOKEN_AS) and the founder's
+# (GOAT_JOINER_NB_TOKEN_FROM); when the joiner's is empty, it takes the founder's
+# value here, after the store is loaded, in this process's environment only: never
+# stored, printed or placed on a command line. Only a <SITE>_NB_API_TOKEN name.
+nb_token_name='^[A-Z][A-Z0-9_]*_NB_API_TOKEN$'
+if [[ "${GOAT_JOINER_NB_TOKEN_AS:-}" =~ $nb_token_name ]] && [[ "${GOAT_JOINER_NB_TOKEN_FROM:-}" =~ $nb_token_name ]] \
+  && [ -z "${!GOAT_JOINER_NB_TOKEN_AS:-}" ] && [ -n "${!GOAT_JOINER_NB_TOKEN_FROM:-}" ]; then
+  export "$GOAT_JOINER_NB_TOKEN_AS=${!GOAT_JOINER_NB_TOKEN_FROM}"
+fi
+
 empty=()
 while IFS= read -r name; do
   [ -n "$name" ] || continue

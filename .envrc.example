@@ -188,6 +188,12 @@ export GOAT_CROSS_FLEET_TOKEN=""  # SECRET
 # ops/scripts/create-door-audit-identity.sh, ops/scripts/kanidm-door-audit.sh …
 export GOAT_IDM_ADMIN_PW=""  # SECRET
 
+# ops/scripts/standup-phase-run
+export GOAT_JOINER_NB_TOKEN_AS=""  # SECRET
+
+# ops/scripts/standup-phase-run
+export GOAT_JOINER_NB_TOKEN_FROM=""  # SECRET
+
 # ops/scripts/reap-orphans.py
 export GOAT_NB_API_TOKEN=""  # SECRET
 

@@ -290,6 +290,13 @@ ops/scripts/with-secrets \
   goatbuilder standup <env> --site <joiner-site> --ack "<your name>" --yes
 ```
 
+A joining site takes the founder's bootstrap NetBird token: NetBird's users and
+tokens replicate from the founder, so the joiner never logs in to its dashboard
+first and never makes a token of its own. Keep the founder's
+`<FOUNDER>_NB_API_TOKEN`, which the founder's phase 11 made, where `with-secrets`
+reads it; each phase of the joiner's run reads it under the joiner's own name, in
+that phase's environment only. Without it, the run stops at phase 11 and names it.
+
 Resume after a manual phase or a fixed failure with `--from <phase>`, as in
 tutorial 1.
 

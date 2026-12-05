@@ -19387,12 +19387,12 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_NB_API_TOKEN ZAGROS_NB_API_TOKEN"
     },
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY ZAGROS_B_RELAY_SECRET CLOUDFLARE_API_TOKEN_ZAGROS_B ZAGROS_B_NB_API_TOKEN FORGEJO_PUBSUB_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY ZAGROS_B_RELAY_SECRET CLOUDFLARE_API_TOKEN_ZAGROS_B ZAGROS_B_NB_API_TOKEN FORGEJO_PUBSUB_TOKEN ZAGROS_NB_API_TOKEN"
     },
     {
       "name": "probe-ran",
@@ -19422,7 +19422,7 @@
     {
       "name": "probe-ran",
       "ok": true,
-      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_NB_API_TOKEN"
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
     },
     {
       "name": "probe-ran",
@@ -19597,7 +19597,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": " 11  [lan] first login, admin-promote, the bootstrap NetBir..."
+      "detail": " 11  [joiner] the founder's bootstrap NetBird token"
     },
     {
       "name": "graph",
@@ -19977,12 +19977,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 11 [MANUAL] [lan] first login, admin-promote, the bootstrap NetBird token ==="
+      "detail": "=== Phase 11 [MANUAL] [joiner] the founder's bootstrap NetBird token ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block; on a LAN site the dashboard is the dashboard.* name under this site's zone (site_dns_zone in group_vars/zagros_b_hosts/vars.yml), resolved by the host's LAN CoreDNS: point the laptop's DNS at the host or pin the names in /etc/hosts. Read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt on the host, log in; re-run the phase-10 LAN service line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-b-netbird-infra (Team > Service Users, role admin), create its token, and store it as ZAGROS_B_NB_API_TOKEN under the declared secrets posture (goatbuilder secrets hint ZAGROS_B_NB_API_TOKEN says where). THEN resume: goatbuilder standup zagros --site zagros-b --from 12"
+      "detail": "a joining site takes the founder's bootstrap NetBird token (ADR 1274): NetBird's users and tokens replicate from the founder, so this site never logs in first and never mints one. Store ZAGROS_NB_API_TOKEN under the declared secrets posture (goatbuilder secrets hint ZAGROS_NB_API_TOKEN says where); the founder site's standup made it in its phase 11. Each later phase of this run reads it as ZAGROS_B_NB_API_TOKEN, in its own environment only. THEN resume: goatbuilder standup zagros --site zagros-b --from 12"
     },
     {
       "name": "phase",

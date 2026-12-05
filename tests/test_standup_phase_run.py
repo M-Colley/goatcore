@@ -123,6 +123,59 @@ class ValueStore(unittest.TestCase):
         self.assertIn("GALAXY_PG_PASS", r.stderr)
 
 
+class JoinerTakesTheFoundersToken(unittest.TestCase):
+    """A joining site's NetBird token is the founder's (ADR 1274: NetBird's users and
+    tokens replicate from the founder, so a joiner never mints one). goatbuilder names
+    both variables; the runner hands the founder's value to the phase under the
+    joiner's name, after the store is loaded, in the phase's environment only."""
+
+    NAMES = {"GOAT_JOINER_NB_TOKEN_AS": "BETA_NB_API_TOKEN", "GOAT_JOINER_NB_TOKEN_FROM": "ZAGROS_NB_API_TOKEN"}
+    SAME = '[ "$(printenv BETA_NB_API_TOKEN)" = "$(printenv ZAGROS_NB_API_TOKEN)" ] && echo same'
+    READS = """echo ran -e 't={{ lookup("env", "BETA_NB_API_TOKEN") }}'"""
+
+    def test_the_joiner_reads_the_founders_token_from_the_environment(self):
+        r = run(self.SAME, "env", {**self.NAMES, "ZAGROS_NB_API_TOKEN": "founder-value"})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "same"), r.stderr)
+        self.assertNotIn("founder-value", r.stdout + r.stderr, "no value is printed")
+
+    def test_the_joiner_reads_the_founders_token_from_a_value_store(self):
+        d = Path(tempfile.mkdtemp())
+        f = d / "secrets.env"
+        f.write_text("ZAGROS_NB_API_TOKEN=founder-value\n")
+        f.chmod(0o600)
+        r = run(self.SAME, "env-file", {**self.NAMES, "GOAT_SECRET_ENV_FILE": str(f)})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "same"), r.stderr)
+        self.assertNotIn("founder-value", r.stdout + r.stderr)
+        self.assertNotIn("BETA_NB_API_TOKEN", f.read_text(), "nothing is stored under the joiner's name")
+
+    def test_a_phase_that_reads_the_joiners_token_runs_with_the_founders(self):
+        r = run(self.READS, "env", {**self.NAMES, "ZAGROS_NB_API_TOKEN": "founder-value"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_joiners_own_token_is_kept_when_it_is_set(self):
+        r = run('[ "$(printenv BETA_NB_API_TOKEN)" = own ] && echo kept', "env",
+                {**self.NAMES, "BETA_NB_API_TOKEN": "own", "ZAGROS_NB_API_TOKEN": "founder-value"})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "kept"), r.stderr)
+
+    def test_without_the_founders_token_the_phase_refuses_naming_the_joiners(self):
+        r = run(self.READS, "env", dict(self.NAMES))
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("BETA_NB_API_TOKEN", r.stderr)
+
+    def test_a_site_that_names_no_founder_gets_nothing(self):
+        r = run(self.READS, "env", {"ZAGROS_NB_API_TOKEN": "founder-value"})
+        self.assertEqual(r.returncode, 3, "a founder's run hands nothing over")
+
+    def test_only_a_netbird_token_name_is_handed_over(self):
+        # Any other name stays empty, so the phase that reads it refuses.
+        r = run('printenv BETA_PG_PASS >/dev/null; echo ran -e "p=$(printenv BETA_PG_PASS)"', "env",
+                {"GOAT_JOINER_NB_TOKEN_AS": "BETA_PG_PASS", "GOAT_JOINER_NB_TOKEN_FROM": "ZAGROS_PG_PASS",
+                 "ZAGROS_PG_PASS": "founder-value"})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("BETA_PG_PASS", r.stderr)
+        self.assertNotIn("ran", r.stdout)
+
+
 KEEP = Path(__file__).resolve().parents[1] / "ops/scripts/standup-keep-secret"
 
 
