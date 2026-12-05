@@ -238,7 +238,13 @@ host it adds.
   GB-458 (a download
   with no declared digest is missing, since no bundle can carry it; on a
   goatlite the list is `--preset lite`, so a playbook no goatlite runs is not
-  asked for); each
+  asked for, and it reads the value set phase 1's render will write
+  (`goatlite-render.py` `vars_yml` over `goatlite.yaml`) while
+  `group_vars/<site>_hosts/vars.yml` is not there yet: a bundle built before
+  the first run then carries only the downloads that run declares, with each
+  dest rendered with the site's values, so the run does not refuse an item it
+  turned off, such as goat-docs or goat-get (GB-570; built,
+  `tests/test_bundle_binaries.py`)); each
   package of the declared set the bundle was built from (`packages.txt`) as a
   mirrored item whose file is in `apt/pool`, a package the build left out
   (`not_in_bundle`) or a bundle with no package mirror being missing. Test:

@@ -35,6 +35,7 @@ Run: python3 -m pytest tests/test_bundle_binaries.py
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,6 +251,62 @@ class Selection(unittest.TestCase):
             lite = self.checks(d, "--preset", "lite")
             self.assertEqual(lite["fetch spare"], ("unselected", None))
             self.assertEqual(lite["fetch used"], ("declared", "b" * 64), "a playbook the record imports is run")
+
+
+
+def declared(r):
+    """(dest, sha256) of each declared download a bundle-binaries.py run lists."""
+    assert r.returncode == 0, r.stderr
+    return {(x["dest"], x["sha256"]) for x in json.loads(r.stdout) if x["check"] == "declared" and x["sha256"]}
+
+
+class AGoatliteBundleCarriesOnlyWhatItsRunDeclares(unittest.TestCase):
+    maxDiff = None
+    """goatbuilder bundle lists a goatlite's downloads (--preset lite) from goatlite.yaml,
+    before the run's phase 1 has rendered its group_vars. The run's play
+    (standup-bundle-sources.yml) lists them after the render (--group), and refuses a
+    bundle item it does not declare (GB-570). So every download the writer lists is one
+    the run declares: the writer reads the value set the render writes."""
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen")
+    def test_every_download_the_writer_lists_is_declared_by_the_run_after_the_render(self):
+        import importlib.util
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            shutil.copytree(ROOT / "ops", root / "ops", ignore=shutil.ignore_patterns("__pycache__"))
+            golden = "crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json"
+            (root / golden).parent.mkdir(parents=True)
+            shutil.copy(ROOT / golden, root / golden)
+            # goatlite.yaml names the administrator's public key: a throwaway one.
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "admin@example.org", "-f", str(root / "admin")], check=True)
+            (root / "goatlite.yaml").write_text(textwrap.dedent(f"""\
+                schema: goatbuilder/v1
+                preset: lite
+                lite:
+                  name: pasture
+                  host: 192.0.2.10
+                  ssh_user: ubuntu
+                  admin: admin@example.org
+                  ssh_pubkey: {root / "admin.pub"}
+                """))
+            writer = declared(rows("amd64", "--root", d, "--group", "pasture_hosts", "--preset", "lite"))
+
+            # Phase 1's render writes group_vars/pasture_hosts/vars.yml (goatlite-render.py vars_yml).
+            spec = importlib.util.spec_from_file_location("goatlite_render", root / "ops/scripts/goatlite-render.py")
+            render = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(render)
+            gv = root / "ops/ansible/group_vars/pasture_hosts"
+            gv.mkdir(parents=True, exist_ok=True)
+            (gv / "vars.yml").write_text(render.vars_yml(render.facts(render.load_config(root / "goatlite.yaml", "pasture"))))
+            run = declared(rows("amd64", "--root", d, "--group", "pasture_hosts"))
+            # What a goatlite runs needs, read after the render: the bundle carries all of it.
+            needed = declared(rows("amd64", "--root", d, "--group", "pasture_hosts", "--preset", "lite"))
+
+            self.assertTrue(writer, "the writer lists the goatlite's downloads")
+            self.assertEqual(sorted(writer - run), [], "downloads the bundle would carry that the run refuses (GB-570)")
+            self.assertEqual(sorted(needed - writer), [], "downloads the goatlite needs that the bundle would not carry, so the run would fetch them")
+            self.assertEqual(writer, needed)
+            self.assertFalse([dest for dest, _ in writer if "/goat-docs/" in dest], "a goatlite turns goat-docs off")
 
 
 if __name__ == "__main__":

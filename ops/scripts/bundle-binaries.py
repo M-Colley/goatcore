@@ -332,6 +332,32 @@ def rows(arch, site, plays=None):
     return out, problems
 
 
+def lite_values(group):
+    """The lite value set a goatlite's run reads, for a checkout whose goatlite.yaml has
+    not been rendered yet: goatbuilder bundle lists a goatlite's downloads before the
+    run's phase 1 writes group_vars/<group>/vars.yml, and the run's play declares only
+    what that file leaves on (goat-docs and goat-get are off on a goatlite), with each
+    dest rendered with its values (site_id). Once the file is there it is read as group_vars."""
+    if (dl.ANSIBLE / "group_vars" / group / "vars.yml").is_file():
+        return {}
+    config = dl.ROOT / "goatlite.yaml"
+    if not config.is_file():
+        return {}
+    import importlib.util
+    import yaml
+    spec = importlib.util.spec_from_file_location("goatlite_render", dl.ROOT / "ops/scripts/goatlite-render.py")
+    render = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(render)
+    name = ((yaml.safe_load(config.read_text()) or {}).get("lite") or {}).get("name")
+    try:
+        f = render.facts(render.load_config(config, str(name)))
+    except render.Refuse as e:
+        sys.exit(f"bundle-binaries: {config}: {e}")
+    if f["group"] != group:
+        return {}
+    return yaml.safe_load(render.vars_yml(f)) or {}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--arch", required=True, choices=sorted(FACTS))
@@ -352,6 +378,8 @@ def main():
         for f in [g / f"{a.group}.yml", g / f"{a.group}.yaml"] + sorted((g / a.group).glob("*.y*ml")):
             if f.is_file():
                 site.update(dl.load(f) or {})
+    if a.preset == "lite" and a.group:
+        site.update(lite_values(a.group))
     if a.vars:
         import yaml
         site.update(yaml.safe_load(Path(a.vars).read_text()) or {})
