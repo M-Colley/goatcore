@@ -6,8 +6,9 @@ are built by join-node only once the goatnet opens a write class
 (island_write_classes; gate rows I3 and I4), and their admin-write guard reads
 the list from every host of the inventory and refuses a play whose hosts carry
 different lists (ops/ansible/tasks/assert-admin-write-host.yml). So
---write-classes N[,N...] writes island_write_classes once, in group_vars/all,
-which every host reads: both sites, and an obs or network-jump host too. Whether a class may be opened stays the gate G3
+--write-classes N[,N...] rewrites the one island_write_classes line of
+group_vars/all.yml, which every host reads (never a group_vars/all/ directory,
+which would hide all.yml): both sites, and an obs or network-jump host too. Whether a class may be opened stays the gate G3
 record's: join-node refuses a class G3 has not passed (GB-475), and the harness
 does not touch that record. The step is run here as the harness writes it."""
 import re
@@ -30,7 +31,7 @@ def lines():
 
 
 def classes_step(net="zagros", jsite="beta", classes="2"):
-    line = next(l for l in lines() if "zz-vm-write-classes.yml" in l and "on_laptop" in l)
+    line = next(l for l in lines() if "island_write_classes" in l and "on_laptop" in l)
     cmd = re.search(r'on_laptop "cd ~/goatcore/ops/ansible/group_vars && (.*)"$', line).group(1)
     for k, v in (("$WRITE_CLASSES", classes),):
         cmd = cmd.replace(k, v)
@@ -49,8 +50,8 @@ def run_step(d, classes="2"):
     return subprocess.run(["bash", "-c", classes_step(classes=classes)], cwd=d, capture_output=True, text=True, timeout=30)
 
 
-def classes_of_every_host(d):
-    """island_write_classes as ansible-inventory gives it for one host in each group."""
+def classes_of_every_host(d, var="island_write_classes"):
+    """A variable (island_write_classes) as ansible-inventory gives it for one host in each group."""
     inv = Path(d).parent / "hosts.ini"
     inv.write_text("".join(f"[{g}]\nh-{g}\n" for g in GROUPS))
     shutil.move(str(d), str(Path(d).parent / "group_vars"))
@@ -59,7 +60,7 @@ def classes_of_every_host(d):
         for g in GROUPS:
             r = subprocess.run(["ansible-inventory", "-i", str(inv), "--host", f"h-{g}"], capture_output=True, text=True, timeout=60)
             assert r.returncode == 0, r.stderr
-            out[g] = json.loads(r.stdout).get("island_write_classes")
+            out[g] = json.loads(r.stdout).get(var)
         return out
     finally:
         shutil.move(str(Path(d).parent / "group_vars"), str(d))
@@ -74,31 +75,49 @@ class WriteClasses(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = run_step(d, "2")
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual(yaml.safe_load((Path(d) / "all" / "zz-vm-write-classes.yml").read_text()),
-                             {"island_write_classes": [2]})
+            self.assertEqual(yaml.safe_load((Path(d) / "all.yml").read_text())["island_write_classes"], [2])
+            self.assertFalse((Path(d) / "all").exists(), "a group_vars/all/ directory hides all.yml")
             self.assertFalse([g for g in GROUPS if any((Path(d) / g).iterdir())], "no per-group copy")
 
     @unittest.skipUnless(shutil.which("ansible-inventory"), "needs ansible-core (CI installs it)")
     def test_both_sites_and_the_obs_and_network_jump_hosts_carry_the_same_list(self):
-        # all.yml declares island_write_classes: []; the file in group_vars/all
-        # is what every host ends with, so the guard sees one list.
+        # all.yml declares island_write_classes: []; the step rewrites that one
+        # line, so every host ends with the same list and the guard sees one.
         with tempfile.TemporaryDirectory() as top:
             d = Path(top) / "gv"
             d.mkdir()
             self.assertEqual(run_step(d, "2").returncode, 0)
             self.assertEqual(classes_of_every_host(d), {g: [2] for g in GROUPS})
 
+    @unittest.skipUnless(shutil.which("ansible-inventory"), "needs ansible-core (CI installs it)")
+    def test_a_value_only_all_yml_declares_is_still_read(self):
+        # A group_vars/all/ directory makes Ansible skip group_vars/all.yml, and
+        # every value only all.yml declares (ansible_managed among them) is gone.
+        want = yaml.safe_load((ROOT / "ops/ansible/group_vars/all.yml").read_text())["ansible_managed"]
+        with tempfile.TemporaryDirectory() as top:
+            d = Path(top) / "gv"
+            d.mkdir()
+            self.assertEqual(run_step(d, "2").returncode, 0)
+            self.assertEqual(classes_of_every_host(d, "ansible_managed"), {g: want for g in GROUPS})
+
+    def test_an_all_yml_without_the_line_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            run_step(d, "2")
+            (Path(d) / "all.yml").write_text("other: 1\n")
+            p = subprocess.run(["bash", "-c", classes_step(classes="2")], cwd=d, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual((Path(d) / "all.yml").read_text(), "other: 1\n")
+
     def test_several_classes_and_a_second_run(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(run_step(d, "1,2").returncode, 0)
             self.assertEqual(run_step(d, "1,2").returncode, 0)
-            self.assertEqual(yaml.safe_load((Path(d) / "all" / "zz-vm-write-classes.yml").read_text()),
-                             {"island_write_classes": [1, 2]})
+            self.assertEqual(yaml.safe_load((Path(d) / "all.yml").read_text())["island_write_classes"], [1, 2])
 
     def test_the_step_runs_after_the_hub_step(self):
         ls = lines()
         hub = next(i for i, l in enumerate(ls) if "zz-vm-hub.yml" in l and "on_laptop" in l)
-        wc = next(i for i, l in enumerate(ls) if "zz-vm-write-classes.yml" in l and "on_laptop" in l)
+        wc = next(i for i, l in enumerate(ls) if "island_write_classes" in l and "on_laptop" in l)
         self.assertGreater(wc, hub)
 
     def test_a_class_outside_1_to_5_is_refused(self):
