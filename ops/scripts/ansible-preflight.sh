@@ -193,6 +193,31 @@ for l in sys.stdin:
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Goatnet mutation lock (ADR 1294): a play whose hosts belong to a goatnet that
+# another holder has locked, unexpired, is refused (GB-510), and so is a play
+# when the lock cannot be read (GB-517). ops/scripts/goatnet-lock.py decides; it
+# reads the play's inventory only when such a lock exists, and passes at once
+# where goatbuilder.yaml declares no environments. Listing and check-only runs
+# are not gated. GOAT_SKIP_ANSIBLE_PREFLIGHT does not skip this; the one way past
+# it is GOAT_LOCK_SKIP_REASON, which is printed with the run.
+goat_lock_gate() {
+  local lock="$REPO_ROOT/ops/scripts/goatnet-lock.py" a rc
+  [ -f "$lock" ] || return 0
+  for a in "$@"; do
+    case "$a" in --list-tasks|--list-hosts|--list-tags|--syntax-check|--check|-C) return 0 ;; esac
+  done
+  if [ -n "${GOAT_LOCK_SKIP_REASON:-}" ]; then
+    echo "ansible-preflight: goatnet lock NOT checked (GOAT_LOCK_SKIP_REASON: ${GOAT_LOCK_SKIP_REASON})" >&2
+    return 0
+  fi
+  python3 "$lock" --repo "$REPO_ROOT" check-play -- "$@" >&2 && rc=0 || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "ansible-preflight: REFUSE — goatnet lock (GB-510/GB-517), above. Nothing was run. Past it only with a reason: GOAT_LOCK_SKIP_REASON='...' <your command>" >&2
+    exit 1
+  fi
+}
+
 goat_unresolved_reference_guard() {
   local name value found=""
   for name in $(compgen -e); do
@@ -426,6 +451,7 @@ fi
 goat_arg_guards "$@"
 goat_unresolved_reference_guard
 goat_ladder_gate "$@"
+goat_lock_gate "$@"
 
 # The source of record this play renders from, for the deploy ledger row
 # (rollback-ledger records it as `source_tree`): {"commit": HEAD} from a clone,

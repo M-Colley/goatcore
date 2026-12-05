@@ -393,6 +393,9 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
         Err(e) => checks.push(unknown("preflight/candidate-ref", format!("could not resolve the rollout from the pins: {e}"))),
     }
 
+    // The goatnet's mutation lock (ADR 1294): free, or held by this holder.
+    checks.push(lock_check(repo, o.goatnet));
+
     // pins --check clean.
     match crate::pins::run(repo, true) {
         Ok(r) if r.ok => checks.push(ok("preflight/pins", "pins --check is clean (no drift, every intent signed)".into())),
@@ -410,6 +413,25 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
     checks.push(endstate_presence(repo, o.component));
 
     checks
+}
+
+/// The goatnet's mutation lock (ADR 1294): a deploy to a goatnet another
+/// holder has locked is refused, and so is one whose lock cannot be read.
+fn lock_check(repo: &Path, goatnet: &str) -> Check {
+    if !repo.join(crate::lock::SCRIPT).is_file() {
+        return unknown("preflight/goatnet-lock", format!("this tree has no {}; the lock was not read", crate::lock::SCRIPT));
+    }
+    match crate::lock::command(repo, &["check".into(), goatnet.into()]).output() {
+        Ok(out) => {
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+            match out.status.code() {
+                Some(0) => ok("preflight/goatnet-lock", text),
+                Some(c) if c == crate::lock::HELD => fail("preflight/goatnet-lock", text, Some(format!("goatbuilder lock status {goatnet}"))),
+                _ => fail("preflight/goatnet-lock", text, Some(format!("git ls-remote origin refs/heads/goatnet-locks; goatbuilder lock status {goatnet}"))),
+            }
+        }
+        Err(e) => fail("preflight/goatnet-lock", format!("GB-517: could not run {}: {e}", crate::lock::SCRIPT), None),
+    }
 }
 
 /// Is the component's end state declared (ADR 1206)? A service in the endstate

@@ -31,6 +31,11 @@ steps:
     label: "goatlite: create the local secrets store"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: goatnet-lock
+    phase: 1
+    label: "the goatnet's mutation lock is free or yours"
+    needs: []
+    why: "runs alone, in the plan's order: it reads the lock record and changes nothing (ADR 1294)"
   - id: config-preflight
     phase: 1
     label: "config preflight"

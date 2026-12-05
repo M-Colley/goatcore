@@ -15788,6 +15788,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  config preflight (fail-closed)"
     },
     {
@@ -15994,6 +15999,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts"
     },
     {
       "name": "phase",
@@ -16243,7 +16258,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts && cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
     },
     {
       "name": "phase",
@@ -16804,6 +16819,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  config preflight (fail-closed)"
     },
     {
@@ -17065,6 +17085,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts"
     },
     {
       "name": "phase",
@@ -17399,7 +17429,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts && cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
     },
     {
       "name": "phase",
@@ -17990,6 +18020,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  2  [obs] observability host: baseline + LUKS"
     },
     {
@@ -18001,6 +18036,16 @@
       "name": "graph",
       "ok": true,
       "detail": "  9  [obs] observability host: stack (Prometheus/Alertmanag..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts"
     },
     {
       "name": "phase",
@@ -18401,6 +18446,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  config preflight (fail-closed)"
     },
     {
@@ -18587,6 +18637,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts"
     },
     {
       "name": "phase",
@@ -18806,7 +18866,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_hosts && cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
     },
     {
       "name": "phase",
@@ -19342,6 +19402,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  config preflight (fail-closed)"
     },
     {
@@ -19558,6 +19623,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_b_hosts"
     },
     {
       "name": "phase",
@@ -20418,6 +20493,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  1  the goatnet's mutation lock is free or yours (ADR 1294)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  config preflight (fail-closed)"
     },
     {
@@ -20594,6 +20674,16 @@
       "name": "graph",
       "ok": true,
       "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_d_hosts"
     },
     {
       "name": "phase",
@@ -20813,7 +20903,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros-d -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
+      "detail": "python3 '<repo>/ops/scripts/goatnet-lock.py' --repo '<repo>' check-groups zagros_d_hosts && cd '<repo>/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=zagros-d -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=https://"
     },
     {
       "name": "phase",

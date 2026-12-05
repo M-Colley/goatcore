@@ -80,6 +80,11 @@ Commands:
               readiness, abandon, check. Replaces ops/release/graduate.py step for step. Nothing
               here graduates by itself: a mutation runs only when invoked, prints what it did, and
               asks for --yes without a terminal (C10, ADR 1177)
+  lock        One holder changes a goatnet at a time (ADR 1294). `lock take <env> --purpose TEXT
+              --for 4h`, `lock release <env>`, `lock status [<env>]`, `lock break <env> --reason
+              TEXT`, `lock check <env>`. The record is on the overlay's `goatnet-locks` branch;
+              join-node, standup, deploy and ansible-preflight refuse a goatnet another holder has
+              locked (GB-510), and refuse when the lock cannot be read (GB-517)
   explain     Interpret an error: a code (`GB-007`, `X-SSH-001`, `E_OFF_MESH`), or any error text —
               this binary's own, or a tool's words it carried (ansible, ssh, op, aws, git, gh,
               cosign, docker, netbird). Prints what happened, why, what to do and where to read

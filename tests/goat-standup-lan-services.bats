@@ -29,6 +29,9 @@ setup() {
   # $(printenv NAME) or lookup("env", "NAME"); it is real here, not stubbed, so
   # that refusal is tested too.
   cp "$REPO_ROOT/ops/scripts/standup-phase-run" "$FIXTURE/ops/scripts/standup-phase-run"
+  # A run from --from N > 1 checks the goatnet lock before its first step (ADR 1294);
+  # this fixture declares no environment, so the check passes.
+  cp "$REPO_ROOT/ops/scripts/goatnet-lock.py" "$FIXTURE/ops/scripts/goatnet-lock.py"
   chmod +x "$FIXTURE/ops/scripts/standup-phase-run"
   # goat-standup.sh reads deploy.state_dir and deploy.aws_profile through
   # project-setting.sh and stops the run when that read fails, so it is real here.

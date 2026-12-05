@@ -281,6 +281,33 @@ def check_identity_source(res: Result, site: str, target_vars: dict) -> None:
         res.fail("GB-509", f"{site} sets fabric_health_identity_source: spire, and a joining site has no SPIRE agent (a site's own SPIRE is designed, not built): fabric-health would crash-loop on /run/spire/sockets/agent.sock. Set fabric_health_identity_source: \"static\" in group_vars/{site_us(site)}_hosts/fabric-health.yml (phase 13 stages its leaf from the site's certificate manifest)")
 
 
+def check_lock(res: Result, site: str, lock) -> None:
+    """The goatnet's mutation lock (ADR 1294): free, or this holder's. lock(group) -> (exit code, text)."""
+    code, text = lock(f"{site_us(site)}_hosts")
+    if code == 0:
+        res.ok.append(f"goatnet lock: {text.strip().splitlines()[-1] if text.strip() else 'free'}")
+    elif code == 3:
+        res.fail("GB-510", text.strip().removeprefix("GB-510: "))
+    else:
+        res.fail("GB-517", text.strip().removeprefix("GB-517: ") or f"goatnet-lock.py exited {code}")
+
+
+def run_lock(repo: Path):
+    """The lock check as ops/scripts/goatnet-lock.py runs it, for main()."""
+    script = repo / "ops/scripts/goatnet-lock.py"
+
+    def lock(group: str):
+        if not script.is_file():
+            return 4, f"this tree has no {script.relative_to(repo)}; the goatnet lock cannot be read"
+        try:
+            p = subprocess.run([sys.executable, str(script), "--repo", str(repo), "check-groups", group],
+                               capture_output=True, text=True, timeout=180)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 4, f"goatnet-lock.py did not run: {e}"
+        return p.returncode, (p.stdout + p.stderr)
+    return lock
+
+
 def check_disk(res: Result, state_dir: Path, usage=shutil.disk_usage) -> None:
     probe = state_dir
     while not probe.exists() and probe != probe.parent:
@@ -408,7 +435,7 @@ def run_play(play: str, groups: list[str], out: Path, dbs: list[str], cwd: Path)
 # ---------------------------------------------------------------- main
 
 
-def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_dir: Path, facts: dict | None, inventory_text: str, usage=shutil.disk_usage) -> Result:
+def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_dir: Path, facts: dict | None, inventory_text: str, usage=shutil.disk_usage, lock=None) -> Result:
     res = Result()
     gvars = group_vars(repo, f"{site_us(site)}_hosts")
     groups = inventory_groups(inventory_text)
@@ -430,6 +457,8 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
         check_zenoh_both_ways(res, repo, site, gvars, groups)
         check_identity_source(res, site, gvars)
     check_disk(res, state_dir, usage)
+    if lock is not None:
+        check_lock(res, site, lock)
     if spock:
         dbs = replicated_dbs(gvars)
         for peer in peers:
@@ -473,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         if peer_groups:
             state_dir.mkdir(parents=True, exist_ok=True)
             facts = run_play(a.play, peer_groups, state_dir / f"join-readiness-{a.site}.json", replicated_dbs(gvars), repo / "ops/ansible")
-    res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text)
+    res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text, lock=run_lock(repo))
     for line in res.ok:
         print(f"ok    {line}")
     for f in res.findings:

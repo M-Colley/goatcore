@@ -248,5 +248,42 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("spock.sub_drop('it''s_old')", res.findings[0].text)
 
 
+
+class LockTest(unittest.TestCase):
+    """Phase 0 reads the goatnet's mutation lock (ADR 1294) through the runner it is given."""
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, True)
+
+    def run_with(self, code, text):
+        seen = []
+
+        def lock(group):
+            seen.append(group)
+            return code, text
+
+        res = jr.evaluate(self.repo, "gamma-x", "node-x", "obs", {}, self.repo, None, "", usage=PLENTY, lock=lock)
+        return res, seen
+
+    def test_a_free_lock_passes_and_names_the_sites_group(self):
+        res, seen = self.run_with(0, "goatnet zagros_net: not locked")
+        self.assertEqual(seen, ["gamma_x_hosts"])
+        self.assertFalse([f for f in res.findings if f.code in ("GB-510", "GB-517")])
+        self.assertTrue(any("goatnet lock" in o for o in res.ok))
+
+    def test_a_held_lock_is_gb_510(self):
+        res, _ = self.run_with(3, "GB-510: goatnet zagros_net is locked by someone")
+        self.assertEqual([f.code for f in res.findings if f.code.startswith("GB-51")], ["GB-510"])
+
+    def test_an_unreadable_lock_is_gb_511(self):
+        res, _ = self.run_with(4, "GB-517: the lock for goatnet zagros_net could not be read")
+        self.assertEqual([f.code for f in res.findings if f.code.startswith("GB-51")], ["GB-517"])
+
+    def test_no_runner_means_no_lock_check(self):
+        res = jr.evaluate(self.repo, "gamma-x", "node-x", "obs", {}, self.repo, None, "", usage=PLENTY)
+        self.assertFalse(any("goatnet lock" in o for o in res.ok))
+
+
 if __name__ == "__main__":
     unittest.main()

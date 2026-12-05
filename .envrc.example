@@ -1698,6 +1698,15 @@ export GOAT_LEAK_NEEDLES=""
 # ops/secrets/posture.py
 export GOAT_LITE_CONFIG=""
 
+# ops/scripts/goatnet-lock.py
+export GOAT_LOCK_HOLDER=""
+
+# ops/scripts/goatnet-lock.py
+export GOAT_LOCK_SESSION=""
+
+# ops/scripts/ansible-preflight.sh
+export GOAT_LOCK_SKIP_REASON=""
+
 # ops/e2e/rehearsal.sh, ops/goatbuilder/parity-release.sh …
 export GOAT_MESH_PROBE=""
 

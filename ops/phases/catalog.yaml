@@ -530,7 +530,8 @@ phases:
     ops/scripts/inventory-hosts.py,
     ops/scripts/standup-host-preflight.py,
     ops/scripts/goatlite-render.py,
-    ops/secrets/posture.py
+    ops/secrets/posture.py,
+    ops/scripts/goatnet-lock.py
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 1 --to 1 --dry-run prints this phase's commands exactly as the run
     starts them;
@@ -1019,6 +1020,7 @@ phases:
     and an add-on whose group_var is absent skips with its reason
   runs: >-
     ops/ansible/netbird-acl-bootstrap.yml,
+    ops/scripts/goatnet-lock.py,
     ops/scripts/inventory-hosts.py,
     ops/ansible/netbird-acl-cutover.yml,
     ops/ansible/mesh-enroll-host.yml,

@@ -834,6 +834,8 @@ RECOVER
   fi
 }
 run_obs_leg_fg() {  # --obs-only: the three legs, in order, foreground, phase-style
+step 1 GATE "the goatnet's mutation lock is free or yours (ADR 1294)" \
+  "python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
   step 2 A "[obs] observability host: baseline + LUKS" "$OBS_LEG_BASELINE"
   step 2 A "[obs] observability host: utility (Forgejo)" "$OBS_LEG_UTILITY"
   step 9 A "[obs] observability host: stack (Prometheus/Alertmanager/Grafana)" "$OBS_LEG_ENROL$OBS_LEG_STACK"
@@ -851,6 +853,20 @@ if [ -z "${GOAT_STANDUP_NO_DRAWING:-}" ]; then
   echo
   GOAT_STANDUP_NO_DRAWING=1 "$0" "$SITE" ${ARGS_IN[@]+"${ARGS_IN[@]}"} --plan 2>&1 \
     | python3 "$REPO/ops/goatbuilder/standup-dag.py" --draw --site "$SITE" --mode "$drawn_mode" --graph "$view" --from "$FROM" --to "$TO" || true
+fi
+
+# The goatnet's mutation lock (ADR 1294). A run that starts past phase 1 skips
+# phase 1's gate, so the lock is checked here, before any step; phase 12's
+# ACL play runs on this machine, not through ansible-preflight, so the check goes
+# in front of it too. A goatlite (one box, one operator) has none.
+LOCK_CHECK="python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
+LOCK_FIRST=""; [ "$LITE" = 0 ] && LOCK_FIRST="$LOCK_CHECK && "
+if [ "$PLAN" != 1 ] && [ "$LITE" = 0 ] && [ "$FROM" -gt 1 ]; then
+  if ! out="$(eval "$LOCK_CHECK" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    echo "goat-standup: REFUSE — the goatnet lock, above, is checked before any step of a run that starts past phase 1. Nothing was run." >&2
+    exit 1
+  fi
 fi
 
 # A run resumed after the operator step closes that step's open row first,
@@ -911,6 +927,14 @@ step 1 GATE "goatlite: render the config surface from goatlite.yaml (idempotent;
 # standup-phase-run runs these two lines without loading the store.
 step 1 GATE "goatlite: create the local secrets store (strong random values; a value already there is kept)" \
   "python3 '$REPO/ops/secrets/posture.py' init --if-env-file --env $SITE"
+fi
+
+# The goatnet's mutation lock (ADR 1294): another holder's unexpired lock on a
+# goatnet this site's group belongs to stops the run here, before anything
+# changes. A goatlite is one box and one operator: no lock gate.
+if [ "$LITE" = 0 ]; then
+step 1 GATE "the goatnet's mutation lock is free or yours (ADR 1294)" \
+  "python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
 fi
 
 # Pre-flight gate (fail-closed): config surface + values ready before any host.
@@ -1431,7 +1455,7 @@ fi
 #     token from phase 11. A joiner applies nothing: its account IS the founder's.
 if [ "$JOINER" = 0 ]; then
 step 12 A "declared NetBird ACL: groups, then policies, then enforce (one play run)" \
-  "cd '$REPO/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=$SITE -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=$MGMT_URL_W"
+  "${LOCK_FIRST}cd '$REPO/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=$SITE -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=$MGMT_URL_W"
 fi
 # Phase 12. join-node phase 10 mints a new node's key with the groups the founder's
 #     own peer holds, and the ACL step makes the groups with no peers: the site's

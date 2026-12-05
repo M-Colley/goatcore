@@ -1279,7 +1279,24 @@ mod tests {
         let builds: Vec<&String> = full.iter().map(|(l, _)| l).filter(|l| l.contains("[GATE] controller builds:")).collect();
         assert_eq!(builds.len(), 1, "the grown plan builds on the controller once, in phase 1: {builds:?}");
         assert!(lite.iter().all(|(l, _)| !l.contains("controller builds:")), "a goatlite plan gains no step");
-        let full: Vec<_> = full.into_iter().filter(|(l, _)| !l.contains("the acceptance probe identity") && !l.contains("[GATE] controller builds:")).collect();
+        // And the goatnet's mutation lock (ADR 1294): a goatlite is one box and
+        // one operator, so its first run has no lock gate; the grown plan has it once.
+        let lock = "[GATE] the goatnet's mutation lock is free or yours";
+        assert_eq!(full.iter().filter(|(l, _)| l.contains(lock)).count(), 1, "the grown plan checks the goatnet lock once, in phase 1");
+        assert!(lite.iter().all(|(l, _)| !l.contains(lock)), "a goatlite plan has no lock gate");
+        // Phase 12's ACL play checks the lock in front of its own command on the
+        // grown plan; with that prefix taken off it is the goatlite's command.
+        let acl = "declared NetBird ACL: groups, then policies, then enforce";
+        assert!(full.iter().any(|(l, c)| l.contains(acl) && c.contains("goatnet-lock.py")), "the grown plan's ACL play checks the lock first");
+        assert!(lite.iter().all(|(l, c)| !l.contains(acl) || !c.contains("goatnet-lock.py")), "a goatlite's ACL play has no lock check");
+        let full: Vec<_> = full
+            .into_iter()
+            .filter(|(l, _)| !l.contains("the acceptance probe identity") && !l.contains("[GATE] controller builds:") && !l.contains(lock))
+            .map(|(l, c)| match c.split_once(" && ") {
+                Some((first, rest)) if l.contains(acl) && first.contains("goatnet-lock.py") => (l, rest.to_string()),
+                _ => (l, c),
+            })
+            .collect();
         let differ: Vec<String> = lite
             .iter()
             .zip(full.iter())
