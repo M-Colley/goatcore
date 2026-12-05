@@ -2171,9 +2171,22 @@ impl Converge<'_> {
         if !absent.is_empty() {
             return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", absent.join(", "), if absent.len() == 1 { "it" } else { "them" })).into());
         }
-        self.require_credentials(ev, &present, &admin_ledger, &|_| {}, ("GB-480", "the site's admin surfaces", "[admin surfaces]"))?;
+        // The portal's and the console's stores provision their databases as
+        // the Postgres superuser (goat-zenoh-portal-store, id-admin-console-store):
+        // their plays take the site's password as the spire, ory and obs steps
+        // do, and phase 3 requires it by name.
+        let pg_env = format!("{}_PG_PASS", self.upper);
+        let reads_pg = |name: &str| ADMIN_SURFACES_READING_PG.contains(&name);
+        let any_pg = present.iter().any(|(name, _)| reads_pg(name));
+        let adjust = |needed: &mut std::collections::BTreeSet<String>| {
+            if any_pg {
+                needed.insert(pg_env.clone());
+            }
+        };
+        self.require_credentials(ev, &present, &admin_ledger, &adjust, ("GB-480", "the site's admin surfaces", "[admin surfaces]"))?;
         for (name, play) in present {
-            ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}", self.r)));
+            let pg = if reads_pg(name) { format!(" -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{pg_env}\") }}}}'") } else { String::new() };
+            ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{pg}", self.r)));
         }
         Ok(())
     }
@@ -3333,6 +3346,10 @@ const ADMIN_SURFACES: [(&str, &str); 3] = [
     ("id-admin-console", "id-admin-console-deploy.yml"),
     ("onboard-runner", "onboard-runner-deploy.yml"),
 ];
+
+/// The admin surfaces whose plays provision a Postgres database as the
+/// superuser, and so take `postgres_superuser_password`.
+const ADMIN_SURFACES_READING_PG: [&str; 2] = ["portal", "id-admin-console"];
 
 /// An admin surface's ledger name, as the end-state catalog gives it.
 fn admin_ledger(name: &str) -> &'static str {
@@ -6428,8 +6445,16 @@ mod tests {
         // Present, with no gap: the three, in order, limited to the node.
         fake_model(t.path(), surfaces);
         let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
-        let at = |play: &str| ph.iter().position(|p| p.n == 13 && p.cmd.ends_with(&format!("{play} -e target=zagros_b_hosts -l node-x"))).unwrap_or_else(|| panic!("{play} not run: {:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>()));
+        let at = |play: &str| ph.iter().position(|p| p.n == 13 && p.cmd.contains(&format!(" {play} -e target=zagros_b_hosts -l node-x"))).unwrap_or_else(|| panic!("{play} not run: {:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>()));
         let (portal, console, runner) = (at("portal-deploy.yml"), at("id-admin-console-deploy.yml"), at("onboard-runner-deploy.yml"));
+        // The portal's and the console's stores provision their databases as
+        // the Postgres superuser: those two plays get the site's password, as
+        // the spire, ory and obs steps do, and phase 3 requires it by name.
+        let pg = "-e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_B_PG_PASS\") }}'";
+        assert!(ph[portal].cmd.ends_with(pg) && ph[console].cmd.ends_with(pg), "{}\n{}", ph[portal].cmd, ph[console].cmd);
+        assert!(!ph[runner].cmd.contains("postgres_superuser_password"), "the runner keeps no database: {}", ph[runner].cmd);
+        let pg_gate = ph.iter().find(|p| p.kind == "GATE" && p.cmd.contains("require-secret.sh' GB-480 ZAGROS_B_PG_PASS ")).unwrap_or_else(|| panic!("no GB-480 gate for the Postgres password: {:#?}", ph.iter().filter(|p| p.kind == "GATE").map(|p| &p.cmd).collect::<Vec<_>>()));
+        assert_eq!(pg_gate.n, 3);
         assert!(portal < console && console < runner, "portal, then the console, then the runner");
         assert_eq!(ph[console].kind, "A");
         assert!(ph[console].label.starts_with("[admin surfaces] id-admin-console (id-admin-console-deploy.yml)"), "{}", ph[console].label);
