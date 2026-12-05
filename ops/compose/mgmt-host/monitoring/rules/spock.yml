@@ -198,7 +198,7 @@ groups:
           severity: warning
           component: spock
         annotations:
-          summary: "ACE drift-watch detected {{ $value }} divergent rows on {{ $labels.db }}/{{ $labels.table_pair }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}"
+          summary: "ACE drift-watch detected {{ $value }} divergent rows on {{ $labels.db }}/{{ with $labels.schema }}{{ . }}.{{ end }}{{ $labels.table_pair }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}"
           description: "pgEdge ACE row-level diff found a non-empty result on this table-pair. L1 (Spock) is supposed to keep these in sync within seconds. A non-empty diff means either Spock missed an apply (rare bug or partition aftermath), an out-of-band SQL bypass occurred (forbidden per ADR 1010 D4), or the LWW resolution surfaced a column-level loss. Investigate via post-partition convergence runbook §4."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
 
@@ -254,7 +254,9 @@ groups:
       # that is not the hub, or any such change while a subscription forwards
       # origins or the sending node cannot be read. The receiving site kept its
       # own values and logged the change in portal_apply_refused; drift-watch
-      # counts that table per peer, hourly, so the window is 2h.
+      # counts that table per peer, hourly, so the window is 2h. The series
+      # carries schema when the registry is a schema of goat_admin
+      # (admin_stores_shared_database, ADR 1296).
       - alert: SpockApplyRefused
         expr: increase(spock_apply_refused_rows[2h]) > 0
         labels:
@@ -262,7 +264,7 @@ groups:
           component: spock
         annotations:
           summary: "Peer {{ $labels.peer }} did not apply {{ $value | printf \"%.0f\" }} portal registry change(s) from a site that may not write them"
-          description: "The portal registry at peer {{ $labels.peer }} (database {{ $labels.db }}) kept its own values for replicated changes that came from a site that may not write them (ADR 1295). Read portal_apply_refused there for the table, the key, the sending node, the reason, the values as received and committed_at. Reason not_owner or not_hub: the sending site wrote a slot record it does not own or a re-stamp away from the hub; the sites now differ on that slot until the owner, or the hub for a re-stamp, writes it again. Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason unknown: the installer's readers (goat_installer.sending_node) are missing or could not name the sender; run the goat-zenoh-portal-store role."
+          description: "The portal registry at peer {{ $labels.peer }} (database {{ $labels.db }}{{ with $labels.schema }}, schema {{ . }}{{ end }}) kept its own values for replicated changes that came from a site that may not write them (ADR 1295). Read portal_apply_refused there for the table, the key, the sending node, the reason, the values as received and committed_at. Reason not_owner or not_hub: the sending site wrote a slot record it does not own or a re-stamp away from the hub; the sites now differ on that slot until the owner, or the hub for a re-stamp, writes it again. Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason unknown: the installer's readers (goat_installer.sending_node) are missing or could not name the sender; run the goat-zenoh-portal-store role."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md"
 
       # A NetBird account without exactly one owner (rule X6). A demotion caps
@@ -337,8 +339,8 @@ groups:
           severity: warning
           component: spock
         annotations:
-          summary: "A heal replaced {{ $value | printf \"%.0f\" }} row(s) of {{ $labels.db }}.{{ $labels.table }} by last-write-wins, at peer {{ $labels.peer }}"
-          description: "A heal replaced a row by last-write-wins; check spock.resolutions on peer {{ $labels.peer }} (database {{ $labels.db }}, table {{ $labels.table }}). Two sites wrote different rows under one key while cut off; the kept version is at both sites and the other is in the log's local_tuple or remote_tuple. Decide whether the lost version must be written back. Post-partition runbook §3."
+          summary: "A heal replaced {{ $value | printf \"%.0f\" }} row(s) of {{ $labels.db }}.{{ with $labels.schema }}{{ . }}.{{ end }}{{ $labels.table }} by last-write-wins, at peer {{ $labels.peer }}"
+          description: "A heal replaced a row by last-write-wins; check spock.resolutions on peer {{ $labels.peer }} (database {{ $labels.db }}, {{ with $labels.schema }}schema {{ . }}, {{ end }}table {{ $labels.table }}). Two sites wrote different rows under one key while cut off; the kept version is at both sites and the other is in the log's local_tuple or remote_tuple. Decide whether the lost version must be written back. Post-partition runbook §3."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
 
   - name: spock.conflicts

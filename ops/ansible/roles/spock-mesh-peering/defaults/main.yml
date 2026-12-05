@@ -94,11 +94,15 @@ spock_mesh_databases:
   - name: "{{ spock_mesh_database }}"
     replication_sets: "{{ spock_mesh_replication_sets }}"
 
-# The lowest version a database's own schema (its schema_migrations table)
-# must be at, here and at every peer, before this role wires the database
-# into replication (tasks/schema-floor.yml). A database not named here has
-# no floor. A store gets its floor in the change that adds the first
-# migration an older copy could not apply alongside it.
+# The lowest version a store's own schema (its schema_migrations table) must
+# be at, here and at every peer, before this role wires the database the
+# store is in into replication (tasks/schema-floor.yml). Keyed by store: an
+# admin store's database and schema come from spock_mesh_admin_store_location
+# below, so the floor follows admin_stores_shared_database (ADR 1296). A key
+# that is not an admin store names a database whose schema_migrations is in
+# public. A store not named here has no floor. A store gets its floor in the
+# change that adds the first migration an older copy could not apply
+# alongside it.
 #
 # portal_registry, version 26 (design island-mode-multi-writer.md sections
 # 5.1 to 5.3): version 5 empties the key columns of every org row, a write
@@ -131,6 +135,17 @@ spock_mesh_databases:
 # (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
   portal_registry: 26
+
+# Where each admin store with a floor is: its database and the schema its
+# tables are in. Both come from the store role's own defaults, which
+# tasks/main.yml loads (goat-zenoh-portal-store, tasks/location.yml) before the
+# floor is read: the portal_registry database and public while
+# admin_stores_shared_database is false, goat_admin and schema portal_registry
+# while it is true (ADR 1296 D1).
+spock_mesh_admin_store_location:
+  portal_registry:
+    database: "{{ portal_db_database }}"
+    schema: "{{ portal_db_tables_schema }}"
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
@@ -184,7 +199,10 @@ spock_mesh_netbird_mgmt_tables:
   - goat_setup_key_used
 
 # Island mode, design 9.1 P3 (ADR 1165): the portal registry and the id
-# console's two stores, each in its own replication set. With these in a
+# console's two stores, each in its own replication set. The example is the
+# layout while admin_stores_shared_database is false; no goatnet replicates the
+# admin stores yet, and with the flag true the three are schemas of one
+# database, goat_admin, whose replication sets ADR 1296 rollout step 5 names. With these in a
 # goatnet's spock_mesh_databases every site holds a copy of the admin data while
 # the surfaces still write at one site only (ADR 1084 D3); opening a write class
 # is a separate switch (design 9.2), not this list.
@@ -287,8 +305,9 @@ spock_mesh_id_console_orgs_tables:
   - org_aliases
   - org_match_overrides
 
-# Design 3.2: tables that stay at their site and are in no set. The last has
-# had no writer since progress.go and is dropped by schema step B.
+# Design 3.2: tables that stay at their site and are in no set, keyed by store
+# (its schema in goat_admin, ADR 1296). The last has had no writer since
+# progress.go and is dropped by schema step B.
 spock_mesh_admin_local_tables:
   portal_registry:
     - portal_site

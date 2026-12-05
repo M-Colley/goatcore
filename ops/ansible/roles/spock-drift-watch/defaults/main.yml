@@ -69,6 +69,15 @@ spock_drift_watch_tables:
   # the pre-seeded shared row (1970, ADR 1010 D7, F-002) must match.
   - { db: hydra,   table: networks, where: "created_at < '2013-01-01'" }
 
+# The portal registry, whose apply log drift-watch counts when a table of it
+# is watched: its database and the schema its tables are in, from
+# goat-zenoh-portal-store's own defaults (tasks/main.yml loads them), so they
+# follow admin_stores_shared_database (ADR 1296): the portal_registry
+# database and public while it is false, goat_admin and schema
+# portal_registry while it is true.
+spock_drift_watch_apply_db: "{{ portal_db_database }}"
+spock_drift_watch_apply_schema: "{{ portal_db_tables_schema }}"
+
 # Whether the timer is enabled. Default true; set to false on hosts
 # that should not run drift-watch (e.g. when this role is installed
 # but a different orchestrator is the canonical drift-watch runner).

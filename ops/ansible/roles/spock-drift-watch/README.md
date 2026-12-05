@@ -32,6 +32,14 @@ spock_drift_watch_tables:
 
 Override per-site if the table list grows or shrinks.
 
+An entry may carry `schema:` for a table outside `public`. The admin stores
+share one database, `goat_admin`, one schema each, once
+`admin_stores_shared_database` is true (ADR 1296); a watched table of the portal
+registry is then `{ db: goat_admin, schema: portal_registry, table: topics }`,
+and while the flag is false `{ db: portal_registry, table: topics }`. A series
+of an entry with a schema carries a `schema` label; an entry without one keeps
+the labels it had.
+
 An entry may carry `where:` to compare only the rows every site must share.
 The default list uses it once: `hydra.networks` compares only the pre-seeded
 shared row (`created_at < '2013-01-01'`), because each Hydra migration adds
@@ -59,8 +67,10 @@ whole-table entry with COPY.
 For each (peer-A, peer-B, db, table), each peer's table is read with
 
 ```sql
-COPY public."<table>" TO STDOUT
+COPY "<schema>"."<table>" TO STDOUT
 ```
+
+(`public` unless the entry names a schema),
 
 one line per row, and counted and hashed by the script: the lines sorted, the
 md5 of each joined with `,`, and the md5 of that (empty for no rows). Both
@@ -71,7 +81,7 @@ An entry with `where:` is read with a query instead:
 SELECT
   COUNT(*)::text || '|' ||
   COALESCE(md5(string_agg(md5(format('%s', t)), ',' ORDER BY format('%s', t))), '')
-FROM public."<table>" t WHERE <where>
+FROM "<schema>"."<table>" t WHERE <where>
 ```
 
 and only for a peer whose user is neither a superuser nor a member of one;
@@ -117,9 +127,12 @@ increase of `spock_ceiling_refused_rows` over 2h.
 The portal registry (schema version 22, ADR 1295) does not apply a replicated
 slot enrolment record from a site that does not own the slot, nor a re-stamp
 from a site that is not the hub; it keeps its own values and logs the change in
-`portal_apply_refused` in the `portal_registry` database. When
-`portal_registry` is among the watched databases, drift-watch reports for every
-peer:
+`portal_apply_refused`. The role names the registry's database and schema
+(`SPOCK_DRIFT_APPLY_DB`, `SPOCK_DRIFT_APPLY_SCHEMA`) from
+`admin_stores_shared_database`: the `portal_registry` database's `public` schema
+while it is false, schema `portal_registry` in `goat_admin` while it is true.
+When a table of the registry is watched there, drift-watch reports for every
+peer (with `schema` among the labels in `goat_admin`):
 
 ```text
 spock_apply_check_installed{site,peer,db}               1, or 0 when the table is missing
@@ -176,6 +189,10 @@ log shows replaced with different content:
 ```text
 spock_ace_lww_lost_rows{site,peer,db,table}
 ```
+
+counted per schema and table, so two stores in `goat_admin` with a table of the
+same name (each has a `goat_revocations`) are counted apart, each series with
+its `schema`.
 
 For every peer and watched database it also reports how many tables an
 enabled subscription has not finished copying (`spock.local_sync_status`

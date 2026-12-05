@@ -229,6 +229,8 @@ def main() -> int:
                                      "site_id": "s", "db": DB, "table": "vendors"},
             "spock_mesh_postgres_container": CONTAINER,
             "spock_db": {"name": DB, "repset": {"name": "r"}, "replication_sets": ["r"]},
+            # schema-floor.yml reads one store's schema_migrations, here in public
+            "spock_floor": {"store": "a_store", "version": 1, "schema": "public"},
             "spock_mesh_replicator_user": "r", "spock_mesh_local_node_name": "n",
             "spock_mesh_local_publisher_host": "h", "spock_mesh_replicator_password": "p",
             "spock_mesh_synchronize_data": False, "spock_mesh_forward_origins": [],

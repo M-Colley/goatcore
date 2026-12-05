@@ -17,7 +17,10 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULTS = REPO / "ops/ansible/roles/spock-mesh-peering/defaults/main.yml"
-# database -> ([(Go file, variable naming its tables)], replication-set list).
+# store -> ([(Go file, variable naming its tables)], replication-set list). A
+# store's name is its schema in goat_admin (ADR 1296 D1) and was its own
+# database's name before; this check reads only source files, so the same names
+# serve both layouts.
 # The portal declares its classes itself: ReplicatedTables and LocalTables
 # (schema version 5, slot_leaves from version 19), and TablesSince1, the
 # carriage tables versions 3 and 4 added.
@@ -56,23 +59,23 @@ def go_tables(sources):
 def problems(defaults):
     out = []
     local = defaults.get("spock_mesh_admin_local_tables") or {}
-    for db, (sources, var) in STORES.items():
+    for store, (sources, var) in STORES.items():
         path = " + ".join(f"{p} {v}" for p, v in sources)
-        declared, rep, loc = set(go_tables(sources)), list(defaults.get(var) or []), list(local.get(db) or [])
+        declared, rep, loc = set(go_tables(sources)), list(defaults.get(var) or []), list(local.get(store) or [])
         for t in sorted(set(rep) & set(loc)):
-            out.append(f"{db}: {t} is in {var} and in spock_mesh_admin_local_tables")
+            out.append(f"{store}: {t} is in {var} and in spock_mesh_admin_local_tables")
         for t in sorted(declared - set(rep) - set(loc)):
-            out.append(f"{db}: {t} is in {path} and in neither {var} nor spock_mesh_admin_local_tables")
+            out.append(f"{store}: {t} is in {path} and in neither {var} nor spock_mesh_admin_local_tables")
         for t in sorted((set(rep) | set(loc)) - declared):
-            out.append(f"{db}: {t} is listed for replication or as local, and {path} does not declare it")
-        if db in LOCAL_SOURCES:
-            want = set(go_tables([LOCAL_SOURCES[db]]))
+            out.append(f"{store}: {t} is listed for replication or as local, and {path} does not declare it")
+        if store in LOCAL_SOURCES:
+            want = set(go_tables([LOCAL_SOURCES[store]]))
             for t in sorted(want - set(loc)):
-                out.append(f"{db}: {t} is in {LOCAL_SOURCES[db][1]} and not in spock_mesh_admin_local_tables")
+                out.append(f"{store}: {t} is in {LOCAL_SOURCES[store][1]} and not in spock_mesh_admin_local_tables")
             for t in sorted(set(loc) - want):
-                out.append(f"{db}: {t} is in spock_mesh_admin_local_tables and not in {LOCAL_SOURCES[db][1]}")
+                out.append(f"{store}: {t} is in spock_mesh_admin_local_tables and not in {LOCAL_SOURCES[store][1]}")
         if len(rep) != len(set(rep)):
-            out.append(f"{db}: {var} lists a table twice")
+            out.append(f"{store}: {var} lists a table twice")
     return out
 
 

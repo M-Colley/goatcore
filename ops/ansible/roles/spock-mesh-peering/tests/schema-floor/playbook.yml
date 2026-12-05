@@ -1,7 +1,10 @@
 ---
-# Runs tasks/schema-floor.yml on localhost against the stand-in docker in
-# bin/: this site's container is pg-here, the one peer's is pg-peer
-# (FAKE_SCHEMA_pg_here, FAKE_SCHEMA_pg_peer set by run.sh).
+# Runs the floor check (tasks/schema-floors.yml) on localhost against the
+# stand-in docker in bin/: this site's container is pg-here, the one peer's is
+# pg-peer (FAKE_SCHEMA_pg_here, FAKE_SCHEMA_pg_peer set by run.sh). The
+# portal registry's database and schema come from goat-zenoh-portal-store's
+# own defaults, as in tasks/main.yml, so admin_stores_shared_database (-e)
+# decides them.
 - name: spock-mesh-peering | schema floor
   hosts: localhost
   connection: local
@@ -17,6 +20,12 @@
       - inventory_hostname: peer
         node_name: site_peer
   tasks:
+    - name: The store role's defaults
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store
+        tasks_from: location.yml
+        public: true
     - name: The floor check
-      ansible.builtin.include_tasks: ../../tasks/schema-floor.yml
-      when: spock_db.name in spock_mesh_schema_floor
+      ansible.builtin.include_role:
+        name: spock-mesh-peering
+        tasks_from: schema-floors.yml

@@ -3277,6 +3277,12 @@ export SPIRE_SERVER_HOST_PORT=""
 export SPIRE_SERVER_IMAGE=""
 
 # ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
+export SPOCK_DRIFT_APPLY_DB=""
+
+# ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
+export SPOCK_DRIFT_APPLY_SCHEMA=""
+
+# ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
 export SPOCK_DRIFT_ENV_FILE=""
 
 # ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh

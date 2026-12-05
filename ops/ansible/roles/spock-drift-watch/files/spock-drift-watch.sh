@@ -14,9 +14,14 @@
 # spock_ceiling_refused_last_commit_seconds. It is a count of the table as it
 # stands, so an alert fires on an increase.
 #
-# For every peer whose portal_registry database is watched it also reports the
-# changes that peer's apply did not take (registry schema version 22): the rows
-# of its portal_apply_refused, spock_apply_refused_rows, stamped the same way.
+# For every peer whose portal registry is watched it also reports the changes
+# that peer's apply did not take (registry schema version 22): the rows of its
+# portal_apply_refused, spock_apply_refused_rows, stamped the same way. The
+# registry is the database and schema SPOCK_DRIFT_APPLY_DB and
+# SPOCK_DRIFT_APPLY_SCHEMA name; the role sets them from
+# admin_stores_shared_database (ADR 1296): the portal_registry database's
+# public schema while it is false, schema portal_registry in goat_admin while
+# it is true.
 #
 # A heal can lose a row that the diff then reports as equal: when two sites
 # wrote different rows under one key, last-write-wins keeps one at both. So
@@ -45,8 +50,11 @@
 #   SPOCK_DRIFT_TEXTFILE    — path to the .prom output file
 #   SPOCK_DRIFT_PEERS       — JSON array of peers
 #                             [{"name","host","port","dbname","user","password_env"}, ...]
-#   SPOCK_DRIFT_TABLES      — JSON array of {db, table[, where]}; `where` limits
+#   SPOCK_DRIFT_TABLES      — JSON array of {db, table[, schema][, where]};
+#                             `schema` defaults to public; `where` limits
 #                             the compare to the rows every site must share
+#   SPOCK_DRIFT_APPLY_DB    — the portal registry's database (default portal_registry)
+#   SPOCK_DRIFT_APPLY_SCHEMA — its schema there (default public)
 #   <password_env vars>     — actual passwords, referenced by name from peer entries
 #
 # Output: atomic write to $SPOCK_DRIFT_TEXTFILE. Failures during the
@@ -87,6 +95,20 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+# The portal registry's database and schema, for its apply log below. A schema
+# is a plain lowercase identifier: it is written into SQL as it stands.
+APPLY_DB="${SPOCK_DRIFT_APPLY_DB:-portal_registry}"
+APPLY_SCHEMA="${SPOCK_DRIFT_APPLY_SCHEMA:-public}"
+ident_re='^[a-z_][a-z0-9_]*$'
+if [[ ! "$APPLY_SCHEMA" =~ $ident_re ]]; then
+  echo "spock-drift-watch: SPOCK_DRIFT_APPLY_SCHEMA '${APPLY_SCHEMA}' is not a lowercase identifier" >&2
+  exit 1
+fi
+if ! jq -e --arg re "$ident_re" 'all(.[]; (.schema // "public") | test($re))' <<<"$SPOCK_DRIFT_TABLES" >/dev/null; then
+  echo "spock-drift-watch: a SPOCK_DRIFT_TABLES entry's schema is not a lowercase identifier" >&2
+  exit 1
+fi
+
 TMP_OUT=$(mktemp -t spock-drift-XXXXXX.prom)
 trap 'rm -f "$TMP_OUT"' EXIT
 
@@ -108,7 +130,7 @@ emit "# HELP spock_ceiling_refused_rows Platform-admin grants this peer's guard 
 emit "# TYPE spock_ceiling_refused_rows gauge"
 emit "# HELP spock_ceiling_refused_last_commit_seconds Unix epoch of the newest refused grant's commit at the site that sent it, 0 when none is known."
 emit "# TYPE spock_ceiling_refused_last_commit_seconds gauge"
-emit "# HELP spock_apply_check_installed 1 when this peer's portal_registry database has the apply check's log (portal_apply_refused), 0 when it does not."
+emit "# HELP spock_apply_check_installed 1 when this peer's portal registry has the apply check's log (portal_apply_refused), 0 when it does not."
 emit "# TYPE spock_apply_check_installed gauge"
 emit "# HELP spock_apply_refused_readable 1 when drift-watch's user can read this peer's portal_apply_refused, 0 when it cannot and no count is made."
 emit "# TYPE spock_apply_refused_readable gauge"
@@ -148,7 +170,8 @@ fi
 # error (network blips, brief postgres bounce). Echoes
 # "<count>|<hash>", "ERR" on persistent failure, or "REFUSED".
 #
-# The table is read with COPY public."<table>" TO STDOUT, one line per row,
+# The table is read with COPY "<schema>"."<table>" TO STDOUT (schema public
+# unless the entry names one), one line per row,
 # and counted and hashed here: the lines sorted, each one's md5 joined with
 # ',', and the md5 of that (empty for no rows). Both peers must run the same
 # version for their hashes to compare. A catalog session first asks whether the
@@ -159,8 +182,8 @@ fi
 # read as a superuser or as a user that is neither, and refused the same way for
 # a member of a superuser role.
 peer_query() {
-  local peer_json="$1" db="$2" table="$3" where="${4:-}"
-  local sql su peer_name user
+  local peer_json="$1" db="$2" table="$3" where="${4:-}" schema="${5:-public}"
+  local sql su peer_name user rel
   # Identifier interpolation: table comes from config (operator-controlled,
   # not user input), so direct interpolation is safe; we still use
   # quote_ident-equivalent defensive double-quoting.
@@ -180,12 +203,13 @@ peer_query() {
     echo "REFUSED"
     return
   fi
+  rel="\"${schema}\".\"${table//\"/\"\"}\""
   if [[ -n "$where" ]]; then
-    sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(format('%s', t)), ',' ORDER BY format('%s', t))), '') FROM public.\"${table//\"/\"\"}\" t WHERE $where;"
+    sql="SELECT COUNT(*)::text || '|' || COALESCE(md5(string_agg(md5(format('%s', t)), ',' ORDER BY format('%s', t))), '') FROM ${rel} t WHERE $where;"
     peer_sql "$peer_json" "$db" "$sql" table
     return
   fi
-  sql="COPY public.\"${table//\"/\"\"}\" TO STDOUT;"
+  sql="COPY ${rel} TO STDOUT;"
   peer_sql "$peer_json" "$db" "$sql" copy
 }
 
@@ -267,18 +291,24 @@ CEILING_STAMP_SQL="SELECT public.goat_ceiling_refused_stamp();"
 CEILING_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
                FROM public.goat_ceiling_refused;"
 # The portal registry's log of changes its apply did not take (schema version
-# 13), in one peer's portal_registry database; the same access levels.
-APPLY_DB=portal_registry
+# 13), in one peer's registry (APPLY_DB, schema APPLY_SCHEMA); the same access
+# levels.
 APPLY_ACCESS_SQL="SELECT CASE
-  WHEN to_regclass('public.portal_apply_refused') IS NULL THEN 'absent'
-  WHEN NOT has_table_privilege('public.portal_apply_refused', 'SELECT') THEN 'denied'
-  WHEN to_regprocedure('public.portal_apply_refused_stamp()') IS NOT NULL
-   AND has_function_privilege('public.portal_apply_refused_stamp()', 'EXECUTE')
-   AND has_table_privilege('public.portal_apply_refused', 'UPDATE') THEN 'stamp'
+  WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = '${APPLY_SCHEMA}') THEN 'absent'
+  WHEN NOT has_schema_privilege('${APPLY_SCHEMA}', 'USAGE') THEN 'denied'
+  WHEN to_regclass('${APPLY_SCHEMA}.portal_apply_refused') IS NULL THEN 'absent'
+  WHEN NOT has_table_privilege('${APPLY_SCHEMA}.portal_apply_refused', 'SELECT') THEN 'denied'
+  WHEN to_regprocedure('${APPLY_SCHEMA}.portal_apply_refused_stamp()') IS NOT NULL
+   AND has_function_privilege('${APPLY_SCHEMA}.portal_apply_refused_stamp()', 'EXECUTE')
+   AND has_table_privilege('${APPLY_SCHEMA}.portal_apply_refused', 'UPDATE') THEN 'stamp'
   ELSE 'read' END;"
-APPLY_STAMP_SQL="SELECT public.portal_apply_refused_stamp();"
+APPLY_STAMP_SQL="SELECT ${APPLY_SCHEMA}.portal_apply_refused_stamp();"
 APPLY_SQL="SELECT count(*) || '|' || coalesce(extract(epoch FROM max(committed_at))::bigint, 0)
-             FROM public.portal_apply_refused;"
+             FROM ${APPLY_SCHEMA}.portal_apply_refused;"
+# Labels for the registry's series: the schema only where it is not public, so a
+# registry in its own database keeps the series it had.
+APPLY_LABELS="db=\"${APPLY_DB}\""
+[[ "$APPLY_SCHEMA" != public ]] && APPLY_LABELS+=",schema=\"${APPLY_SCHEMA}\""
 # The NetBird role caps' report (rule X6), in one peer's netbird database:
 # "<users held above a cap>|<accounts without exactly one owner>".
 NBROLE_DB=netbird
@@ -304,11 +334,15 @@ RESOLUTIONS_ACCESS_SQL="SELECT CASE
   WHEN to_regclass('spock.resolutions') IS NULL THEN 'absent'
   WHEN has_table_privilege('spock.resolutions', 'SELECT') THEN 'readable'
   ELSE 'denied' END;"
-LOST_SQL="SELECT regexp_replace(relname, '^.*[.]', '') || '|' || count(*)
-            FROM spock.resolutions
-           WHERE conflict_type IN ('insert_exists', 'update_update')
-             AND local_tuple IS DISTINCT FROM remote_tuple
-           GROUP BY regexp_replace(relname, '^.*[.]', '');"
+# "<schema>|<table>|<count>" lines; a relname without a schema is public's. Two
+# stores in one database (goat_admin) may each have a table of the same name.
+LOST_SQL="SELECT r.nsp || '|' || r.rel || '|' || count(*)
+            FROM (SELECT CASE WHEN relname LIKE '%.%' THEN regexp_replace(relname, '[.][^.]*$', '') ELSE 'public' END AS nsp,
+                         regexp_replace(relname, '^.*[.]', '') AS rel
+                    FROM spock.resolutions
+                   WHERE conflict_type IN ('insert_exists', 'update_update')
+                     AND local_tuple IS DISTINCT FROM remote_tuple) r
+           GROUP BY r.nsp, r.rel;"
 
 SYNC_ACCESS_SQL="SELECT CASE
   WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'spock') THEN 'absent'
@@ -336,12 +370,14 @@ for ((i=0; i<${#PEERS_LIST[@]}; i++)); do
     for tab_json in "${TABLES_LIST[@]}"; do
       db=$(jq -r '.db'    <<<"$tab_json")
       table=$(jq -r '.table' <<<"$tab_json")
+      schema=$(jq -r '.schema // "public"' <<<"$tab_json")
       where=$(jq -r '.where // empty' <<<"$tab_json")
 
-      a_out=$(peer_query "$a_json" "$db" "$table" "$where")
-      b_out=$(peer_query "$b_json" "$db" "$table" "$where")
+      a_out=$(peer_query "$a_json" "$db" "$table" "$where" "$schema")
+      b_out=$(peer_query "$b_json" "$db" "$table" "$where" "$schema")
 
       labels="site=\"${SPOCK_DRIFT_SITE}\",db=\"${db}\",table_pair=\"${pair}/${table}\""
+      [[ "$schema" != public ]] && labels+=",schema=\"${schema}\""
       if [[ "$a_out" == "REFUSED" || "$b_out" == "REFUSED" ]]; then
         # A configuration the operator fixes (GB-544), reported on its own
         # metric; not a failed query, so it does not fail the run.
@@ -418,12 +454,12 @@ if jq -e --arg db "$CEILING_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" 
     emit "spock_ceiling_refused_last_commit_seconds{${labels}} ${out##*|}"
   done
 fi
-# Per peer: the changes its registry's apply did not take, when its
-# portal_registry database is watched.
-if jq -e --arg db "$APPLY_DB" 'any(.[]; .db == $db)' <<<"$SPOCK_DRIFT_TABLES" >/dev/null; then
+# Per peer: the changes its registry's apply did not take, when a table of the
+# registry (APPLY_DB, schema APPLY_SCHEMA) is watched.
+if jq -e --arg db "$APPLY_DB" --arg schema "$APPLY_SCHEMA" 'any(.[]; .db == $db and (.schema // "public") == $schema)' <<<"$SPOCK_DRIFT_TABLES" >/dev/null; then
   for peer_json in "${PEERS_LIST[@]}"; do
     peer_name=$(jq -r '.name' <<<"$peer_json")
-    labels="site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${APPLY_DB}\""
+    labels="site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",${APPLY_LABELS}"
     access=$(peer_sql "$peer_json" "$APPLY_DB" "$APPLY_ACCESS_SQL")
     if [[ "$access" == "ERR" ]]; then
       fail=$((fail + 1))
@@ -508,10 +544,12 @@ for peer_json in "${PEERS_LIST[@]}"; do
       continue
     fi
     emit "spock_ace_lww_lost_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 1"
-    while read -r table; do
-      n=$(awk -F'|' -v t="$table" '$1 == t {print $2}' <<<"$lost")
-      emit "spock_ace_lww_lost_rows{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\",table=\"${table}\"} ${n:-0}"
-    done < <(jq -r --arg db "$db" '.[] | select(.db == $db) | .table' <<<"$SPOCK_DRIFT_TABLES")
+    while IFS=$'\t' read -r schema table; do
+      n=$(awk -F'|' -v s="$schema" -v t="$table" '$1 == s && $2 == t {print $3}' <<<"$lost")
+      slabel=""
+      [[ "$schema" != public ]] && slabel=",schema=\"${schema}\""
+      emit "spock_ace_lww_lost_rows{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\",table=\"${table}\"${slabel}} ${n:-0}"
+    done < <(jq -r --arg db "$db" '.[] | select(.db == $db) | [(.schema // "public"), .table] | @tsv' <<<"$SPOCK_DRIFT_TABLES")
   done
 done
 

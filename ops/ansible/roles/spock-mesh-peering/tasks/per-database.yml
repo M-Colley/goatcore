@@ -24,9 +24,8 @@
 # are the exception: their functions resolve names through the database's own
 # path, so they go only into a database postgres owns, checked first.
 
-- name: "spock-mesh | [{{ spock_db.name }}] refuse a schema below its floor at any site"
-  ansible.builtin.include_tasks: schema-floor.yml
-  when: spock_db.name in (spock_mesh_schema_floor | default({}))
+- name: "spock-mesh | [{{ spock_db.name }}] refuse a store's schema below its floor at any site"
+  ansible.builtin.include_tasks: schema-floors.yml
 
 - name: "spock-mesh | [{{ spock_db.name }}] grant spock-schema permissions to replicator"
   ansible.builtin.command:

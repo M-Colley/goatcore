@@ -1,13 +1,24 @@
 ---
-# spock-mesh-peering / schema-floor.yml: refuse to wire a database whose
-# schema is below its floor (spock_mesh_schema_floor) at this site or at any
-# peer, before any replication catalog is touched. Included from
-# per-database.yml for a database that has a floor (loop var `spock_db`).
+# spock-mesh-peering / schema-floor.yml: refuse to wire a database while a
+# store in it is below its floor (spock_mesh_schema_floor) at this site or at
+# any peer, before any replication catalog is touched. Included from
+# per-database.yml once per store with a floor in the database (loop vars
+# `spock_db`, `spock_floor`: {store, version, schema}); the store's
+# schema_migrations is read in spock_floor.schema, public while
+# admin_stores_shared_database is false and the store's schema of goat_admin
+# while it is true (ADR 1296).
 # A site where the version cannot be read (no schema_migrations table, no
-# database, no container) is refused too. A store's login owns its database,
+# database, no container) is refused too. A store's login may own its database,
 # so the read starts with search_path pg_catalog, pg_temp and role none and
 # names the table in full, and the same session first stops with GB-511 when the
 # database carries a database-wide role setting.
+
+- name: "spock-mesh | [{{ spock_db.name }}] {{ spock_floor.store }}'s schema is a plain name"
+  ansible.builtin.assert:
+    that:
+      - spock_floor.schema is match('^[a-z_][a-z0-9_]*$')
+    fail_msg: "the schema of {{ spock_floor.store }} ({{ spock_floor.schema }}) is not a lowercase name"
+    quiet: true
 
 - name: "spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer"
   ansible.builtin.command:
@@ -39,30 +50,31 @@
         IF s IS NOT NULL THEN RAISE EXCEPTION 'GB-511: the database % carries %, a role setting (pg_db_role_setting); goatcore never sets one. Check who set it, then, as the bootstrap role, %, and run again.', current_database(), s, f; END IF;
         END $$
       - -c
-      - COPY public.schema_migrations (version) TO STDOUT
+      - COPY {{ spock_floor.schema }}.schema_migrations (version) TO STDOUT
   register: spock_mesh_schema_floor_read
   changed_when: false
   failed_when: false
   delegate_to: "{{ item.inventory_hostname }}"
   loop: "{{ [{'inventory_hostname': inventory_hostname, 'node_name': spock_mesh_local_node_name}] + (spock_mesh_target_peers | default([])) }}"
   loop_control:
-    label: "[{{ spock_db.name }}] {{ item.node_name }} on {{ item.inventory_hostname }}"
+    label: "[{{ spock_db.name }}] {{ spock_floor.store }}: {{ item.node_name }} on {{ item.inventory_hostname }}"
 
-- name: "spock-mesh | [{{ spock_db.name }}] every site is at schema version {{ spock_mesh_schema_floor[spock_db.name] }} or later"
+- name: "spock-mesh | [{{ spock_db.name }}] every site's {{ spock_floor.store }} is at schema version {{ spock_floor.version }} or later"
   ansible.builtin.assert:
     that:
       - item.rc == 0
       - item.stdout_lines | reject('match', '^[0-9]+$') | list | length == 0
-      - spock_mesh_schema_floor_version | int >= (spock_mesh_schema_floor[spock_db.name] | int)
+      - spock_mesh_schema_floor_version | int >= (spock_floor.version | int)
     fail_msg: >-
-      {{ spock_db.name }} at {{ item.item.node_name }} ({{ item.item.inventory_hostname }}) is at schema
+      {{ spock_floor.store }} (database {{ spock_db.name }}, schema {{ spock_floor.schema }}) at
+      {{ item.item.node_name }} ({{ item.item.inventory_hostname }}) is at schema
       version {{ spock_mesh_schema_floor_version if item.rc == 0 else 'unknown (' ~ (item.stderr | default('') | trim) ~ ')' }};
-      it joins replication only at version {{ spock_mesh_schema_floor[spock_db.name] }} or later at every site.
+      it joins replication only at version {{ spock_floor.version }} or later at every site.
       Upgrade that site's schema first.
     quiet: true
   loop: "{{ spock_mesh_schema_floor_read.results }}"
   loop_control:
-    label: "[{{ spock_db.name }}] {{ item.item.node_name }}"
+    label: "[{{ spock_db.name }}] {{ spock_floor.store }}: {{ item.item.node_name }}"
   vars:
     # The highest version among the COPY's lines, taken here; 0 for no rows.
     spock_mesh_schema_floor_version: >-

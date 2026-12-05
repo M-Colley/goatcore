@@ -240,6 +240,17 @@ jobs:
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
 
+      - name: Spock drift-watch names the portal registry where the store role puts it (localhost only)
+        run: bash ops/ansible/roles/spock-drift-watch/tests/env-render.sh
+
+      - name: Spock drift-watch reads the admin stores in their own databases and in goat_admin (throwaway Postgres containers)
+        # BASE: the pull request's base, whose script the old layout's metrics must equal.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          BASE="$BASE_SHA" bash ops/ansible/roles/spock-drift-watch/tests/admin-stores.sh
+
       - name: Portal store records the hub in the registry database (throwaway Postgres container)
         run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/hub-record/run.sh
 

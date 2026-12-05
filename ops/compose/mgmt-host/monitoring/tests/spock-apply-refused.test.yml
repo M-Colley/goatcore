@@ -7,6 +7,11 @@
 # portal_apply_refused: the replicated changes its portal registry did not
 # apply (ADR 1295). It is a count of the table as it stands, written hourly,
 # so the alert keys on an increase.
+#
+# The registry is the portal_registry database while
+# admin_stores_shared_database is false, and schema portal_registry of
+# goat_admin while it is true (ADR 1296); drift-watch labels the second with
+# schema. Both are tested below.
 rule_files:
   - ../rules/spock.yml
 
@@ -44,3 +49,28 @@ tests:
       - eval_time: 255m
         alertname: SpockApplyRefused
         exp_alerts: []
+
+  # admin_stores_shared_database true: the same rise, in goat_admin's
+  # portal_registry schema; the description names database and schema.
+  - interval: 15m
+    input_series:
+      - series: 'spock_apply_refused_rows{site="zagros-a",peer="site_a",db="goat_admin",schema="portal_registry"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: SpockApplyRefused
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: SpockApplyRefused
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: spock
+              site: zagros-a
+              peer: site_a
+              db: goat_admin
+              schema: portal_registry
+            exp_annotations:
+              summary: "Peer site_a did not apply 1 portal registry change(s) from a site that may not write them"
+              description: "The portal registry at peer site_a (database goat_admin, schema portal_registry) kept its own values for replicated changes that came from a site that may not write them (ADR 1295). Read portal_apply_refused there for the table, the key, the sending node, the reason, the values as received and committed_at. Reason not_owner or not_hub: the sending site wrote a slot record it does not own or a re-stamp away from the hub; the sites now differ on that slot until the owner, or the hub for a re-stamp, writes it again. Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason unknown: the installer's readers (goat_installer.sending_node) are missing or could not name the sender; run the goat-zenoh-portal-store role."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md"

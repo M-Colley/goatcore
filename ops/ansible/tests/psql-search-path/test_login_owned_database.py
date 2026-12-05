@@ -248,7 +248,8 @@ def g_store_roles():
 def g_argv():
     login, db = "store_login", "store_db"
     base = {"hostvars": {"h": {}}, "item": {"inventory_hostname": "h", "node_name": "n"},
-            "spock_mesh_postgres_container": PG, "spock_db": {"name": db}}
+            "spock_mesh_postgres_container": PG, "spock_db": {"name": db},
+            "spock_floor": {"store": "a_store", "version": 1, "schema": "public"}}
     gz = play_var("ops/ansible/portal-postgres-cutover.yml", "gzpc_rows_sql")
     idc = play_var("ops/ansible/id-console-postgres-cutover.yml", "idcc_rows_sql")
     cases = [
@@ -1211,7 +1212,8 @@ def g_login_objects():
         argv = argv_of("ops/ansible/roles/spock-mesh-peering/tasks/schema-floor.yml",
                        'spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer',
                        {"hostvars": {"h": {}}, "item": {"inventory_hostname": "h", "node_name": "n"},
-                        "spock_mesh_postgres_container": PG, "spock_db": {"name": db}}, PG)
+                        "spock_mesh_postgres_container": PG, "spock_db": {"name": db},
+                        "spock_floor": {"store": "a_store", "version": 1, "schema": "public"}}, PG)
         r = sh(argv)
         record(f"spock-mesh-peering schema-floor.yml read ({kind})", PG, login, [r.returncode])
         ok = (r.returncode == 0 and r.stdout.strip() == "11") if kind == "indexed" else \

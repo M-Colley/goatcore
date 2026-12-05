@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Stand-in for `docker exec ... <container> psql ... -tAc <sql>`: answers the
 # schema version FAKE_SCHEMA_<container> names, or fails as psql does when the
-# table is missing (the value "missing").
+# table is missing (the value "missing"). Each call's arguments go to
+# $FAKE_LOG, one per line, then a blank line.
 set -u
 container=""
 args=("$@")
+[[ -n "${FAKE_LOG:-}" ]] && { printf '%s\n' "${args[@]}"; echo; } >> "$FAKE_LOG"
 for ((i = 0; i < ${#args[@]}; i++)); do
   if [[ "${args[$i]}" == psql ]]; then container="${args[$((i - 1))]}"; break; fi
 done
