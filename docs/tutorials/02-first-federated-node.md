@@ -344,13 +344,15 @@ For a joining site's first core machine, the run stops after phase 12, when
 the joiner's mesh address is recorded. Redeploy the founder's router so it
 takes its entry for the joiner (step 1 of "Before the real run"), then resume
 at phase 13. The founder host is the founder group's host in
-`inventory/mgmt-hosts.ini`:
+`inventory/mgmt-hosts.ini`. The router's play reads the goatnet's secrets
+(its slot salt among them), so it runs under `with-secrets`, as the
+`standup` above does:
 
 ```text
 goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core --dry-run
 goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core \
   --address <its LAN address> --yes --to 12
-cd ops/ansible && ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=<founder-site>_hosts -l <founder host> && cd ../..
+(cd ops/ansible && ../scripts/with-secrets ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=<founder-site>_hosts -l <founder host>)
 goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core \
   --address <its LAN address> --yes --from 13
 ```

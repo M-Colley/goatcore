@@ -1273,7 +1273,7 @@ EOF
     step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS $REACH --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
     # The site's mesh address is recorded now: the founder's router takes its entry for it.
     if [ "$n" = 12 ] && [ -n "$JSITE" ]; then
-      step founder-router-peers "env -C ops/ansible GOAT_AWS_MODE=none ../scripts/with-aws default -- ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=${NET}_hosts -l mgmt-$NET-01" || { STOPPED="the founder's router dialling $JSITE's"; break; }
+      step founder-router-peers "ops/scripts/with-secrets env -C ops/ansible GOAT_AWS_MODE=none ../scripts/with-aws default -- ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=${NET}_hosts -l mgmt-$NET-01" || { STOPPED="the founder's router dialling $JSITE's"; break; }
     fi
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
