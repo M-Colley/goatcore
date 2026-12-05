@@ -263,19 +263,19 @@ The gate closes on a 0.x release, with no release candidate and no 1.0 tag: "the
 1. **0.5.0.** B1 and B7.
 2. **Federation completed.** B2 to B6 and B10, each its own release in the 0.x line, each behind a switch until its scenario passes.
 3. **Federation on standing goatnets.** B9. B8 no longer waits for it: the operator accepted ADR 1225 (15 Nov).
-4. **Real machines.** C3, then C1 and C2 on hardware. The time bars of row C1 are measured by the timed runs the row records, and those runs are closed (the operator, 4 Dec 2026); the bars hold no other row (the operator, 29 Nov 2026). The C2 tutorials are followed after the output levels are on `main` ("Before the surfaces freeze"), because C2 compares what each command prints with the tutorial's text: a tutorial followed before that would be followed again.
+4. **Real machines.** C3, then C1 and C2 on hardware. The time bars of row C1 are measured by the timed runs the row records, and those runs are closed (the operator, 4 Dec 2026); the bars hold no other row (the operator, 29 Nov 2026). The C2 tutorials are followed after the output levels are on `main` ("Command-line changes before step 6"), because C2 compares what each command prints with the tutorial's text: a tutorial followed before that would be followed again.
 5. **The tool shows its work.** F1 to F6, in 0.x releases, beside the steps above.
    **A node on a phone.** H1, H2 and H6 first, because they are faults on every new node; then H3 to H5.
    **A joined site runs cut off.** I3 beside H1 and H2, in `join-node`. I1, I2, I6 and I7 before I4; I4 before I5.
    **Every machine kind is a build target.** J as [goatbuilder-build-targets.md](goatbuilder-build-targets.md) §4 orders it: the foundation (J1), with the phone's type file beside it (J2); then five lanes in parallel. The host-site lane is core, obs and standup phase 11 (J3 to J7); the boundary lane, federation and simple boundary (J8 to J10); the processing lane, goat-processors (J11); the small-computer lane, the builder (J12) and then break-glass, network-gear jump box, Billie node, octo-pod, vendor gateway, first-bite and network tap (J13 to J22); the services lane, release files as components (J23), then the services that need them (J24), with J25 and J28 beside, and overlay declarations and type service lists (J26, J27) after the foundation. The hardware rows (J4, J6, J9, J14, J16, J22) go with C1 and C2.
-6. **The promise.** A1 to A5, and the items the pull decision in D leaves before 1.0 (push behind the converger trait; per-machine pending and unknown in the `-o json` documents is built, #1095). From this point the surfaces are frozen.
-7. **Upgrade tests.** E1 to E3, against the release that froze the surfaces.
+6. **The promise.** A1 to A5, and the items the pull decision in D leaves before 1.0 (push behind the converger trait; per-machine pending and unknown in the `-o json` documents is built, #1095). Their tests pass on a 0.x release. Nothing is frozen there: the surfaces are frozen only after the operator's later review of the finished work, so that no release jumps into an interface freeze (the operator's words, "Order of work" above).
+7. **Upgrade tests.** E1 to E3, against the 0.x release that closes the gate.
 8. **The cold-read drill.** C4 and C5, on the 0.x release that closes the gate. The drill runs after the output levels are on `main`, because the person in the drill reads what the commands print: a drill run before that would be repeated.
 9. **1.0: the work finished.** Every row of the gate reads "passed", with a link to its test run or measurement, on a 0.x release.
 
-### Before the surfaces freeze
+### Command-line changes before step 6
 
-Four changes to goatbuilder's command line must be on `main` before step 6. Step 6 freezes the commands and flags: a flag added after it waits for the next minor release, and a flag's meaning cannot change in 1.x. None of the four is a gate row; they run beside the rows.
+Four changes to goatbuilder's command line must be on `main` before step 6, so that the promise's tests (A1 to A5) and the upgrade tests (E1 to E3) test the commands and flags these changes leave. None of the four is a gate row; they run beside the rows.
 
 | Change | Design record and issue | Status |
 |---|---|---|
@@ -291,8 +291,8 @@ Twenty-one releases are tagged, `goatbuilder/v0.4.1` to `goatbuilder/v0.14.0`. 0
 | Release | What it is | Rows it closes |
 |---|---|---|
 | 0.4.1 to 0.14.0 | Released: 0.4.1 to 0.4.3, 0.5.0 to 0.5.3, 0.6.0, 0.6.1, 0.7.0 to 0.7.3, 0.8.0, 0.9.0, 0.10.0, 0.11.0, 0.11.1, 0.12.0, 0.13.0 and 0.14.0 | Closed before 0.9.0, the rows whose status reads measured: A1, A2; B1, B2, B4 to B8; F1 to F6; G1, G2; H1 to H6; J3, J18, J23, J24, J25, J27 |
-| Further 0.x releases | The rows that the build, the laboratory and the CI tier decide, and federation between two standing goatnets; a joined site running cut off, one write class at a time, each behind its own switch; the command-line changes of "Before the surfaces freeze". The last of these releases freezes the four surfaces (step 6) | A3; B3, B9, B10; C3; I1, I2, I3, I6, I7, I4; J1, J2, J5, J7, J8 to J15, J17, J19 to J22, J26, J28; the group D items marked "In, before 1.0" |
-| The 0.x release that closes the gate | Cut only once every code row of the gate, groups J and I included, is built. Surfaces frozen. The upgrade tests run against it; proof on hardware and by people who did not build it | A4, A5; E1 to E4; C1, C2, C4, C5; I5; J4, J6, J16; the hardware parts of J9, J12, J14 and J22, as later hardware rows |
+| Further 0.x releases | The rows that the build, the laboratory and the CI tier decide, and federation between two standing goatnets; a joined site running cut off, one write class at a time, each behind its own switch; the command-line changes of "Command-line changes before step 6". The tests of the promise (step 6) pass on the last of these releases | A3; B3, B9, B10; C3; I1, I2, I3, I6, I7, I4; J1, J2, J5, J7, J8 to J15, J17, J19 to J22, J26, J28; the group D items marked "In, before 1.0" |
+| The 0.x release that closes the gate | Cut only once every code row of the gate, groups J and I included, is built. Nothing is frozen at this release; the surfaces are frozen only after the operator's later review. The upgrade tests run against it; proof on hardware and by people who did not build it | A4, A5; E1 to E4; C1, C2, C4, C5; I5; J4, J6, J16; the hardware parts of J9, J12, J14 and J22, as later hardware rows |
 
 Rows that need a person or a machine outside the build: B9 (a real partner), C1 and C2 (hardware), J4, J6, J9, J12, J14, J16 and J22 (hardware), I5 (two standing two-site goatnets), C4 (a person outside the team). The hardware for every hardware row except J22's inline mode is on hand; the inline network tap needs one more small computer. Each is prepared so that the act itself is short.
 
