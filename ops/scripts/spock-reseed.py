@@ -904,7 +904,7 @@ def recreate(sub_side, prov_side, db, s, label, before=None):
     if before and (not exists or dead):
         before()
     if dead:
-        dsn = sub_side.one(db, f"""SELECT i.if_dsn FROM spock.subscription s
+        dsn = sub_side.one(db, f"""SELECT {DSN_LINE} FROM spock.subscription s
                                    JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
                                    WHERE s.sub_name = {lit(sub)};""")
         sub_side.q(db, f"SELECT spock.sub_drop({lit(sub)});")
@@ -913,7 +913,7 @@ def recreate(sub_side, prov_side, db, s, label, before=None):
         exists = False
     if not exists:
         if not dsn:
-            dsn = prov_side.one(db, """SELECT i.if_dsn FROM spock.local_node l
+            dsn = prov_side.one(db, f"""SELECT {DSN_LINE} FROM spock.local_node l
                                        JOIN spock.node_interface i ON i.if_id = l.node_local_interface;""")
         sub_side.q(db, f"""SELECT spock.sub_create(
                 subscription_name := {lit(sub)},
@@ -951,6 +951,14 @@ ORIGIN_FUNCTIONS = (
 def is_true(value):
     """psql -tA prints a boolean as t or f."""
     return value == "t"
+
+
+# An interface's connection string, read as one line. Every read here keeps
+# only the first line of a value, and a string written across lines (a folded
+# YAML value in the role that made the node) would lose its user and password
+# after the first: libpq reads a line break between parameters as a space, so
+# one line is the same string to it.
+DSN_LINE = "pg_catalog.translate(i.if_dsn, E'\\n\\r\\t', '   ')"
 
 
 def dsn_user(dsn):
@@ -995,7 +1003,7 @@ def dsn_role(side, db, sub, interface):
     """The role a subscription's connection string names (`interface` is
     sub_target_if or sub_origin_if), or '' when it names none. Only the user
     is read out of it; the string is not kept or printed."""
-    return dsn_user(side.one(db, f"""SELECT i.if_dsn FROM spock.subscription s
+    return dsn_user(side.one(db, f"""SELECT {DSN_LINE} FROM spock.subscription s
                                      JOIN spock.node_interface i ON i.if_id = s.{interface}
                                      WHERE s.sub_name = {lit(sub)};"""))
 
@@ -2433,6 +2441,13 @@ def self_test():
         assert copy_mode(SupSide("f"), None, "kratos", "s", ["public.t"], None, argparse.Namespace(copy_as="owner")) == (True, [])
     finally:
         globals().update(saved_cm)
+    # Every read of an interface's connection string takes it as one line
+    # (DSN_LINE): a string stored across lines kept only its host and dbname,
+    # and the subscription made again from it had no user or password.
+    for f in (recreate, dsn_role):
+        src = inspect.getsource(f)
+        assert "i.if_dsn FROM" not in src and "{DSN_LINE} FROM" in src, f.__name__
+    assert DSN_LINE == "pg_catalog.translate(i.if_dsn, E'\\n\\r\\t', '   ')", DSN_LINE
     assert "regclass::text" not in inspect.getsource(copy_checks), "copy_checks names a table without its schema"
     start = owner_copy_script_start("sub_a_to_b", "spk_origin", True, CATALOG_PATH)
     assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
