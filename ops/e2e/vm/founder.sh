@@ -191,7 +191,9 @@
 # which every host of the goatnet reads, so join-node builds the joining site's admin surfaces
 # (gate rows I3 and I4). Whether a class may be opened is the gate G3 record's
 # (ops/ansible/files/island-write-class-g3.json): join-node refuses one it has not
-# passed (GB-475), and the harness leaves that record as it is.
+# passed (GB-475), and the harness leaves that record as it is. The joining site
+# also declares its onboard runner (onboard_runner_enabled), and the laptop installs
+# its own goat on the joining site's node, which the runner bind-mounts.
 #
 # Needs Linux, qemu, KVM (emulation is refused: it would show nothing in the time),
 # about 14 GB of memory. No root. Exit 0: every phase that ran passed; 1: one did
@@ -1112,6 +1114,12 @@ EOF
     if [ -n "$WRITE_CLASSES" ]; then
       on_laptop "cd ~/goatcore/ops/ansible/group_vars && grep -q '^island_write_classes:' all.yml && sed 's/^island_write_classes:.*/island_write_classes: [$WRITE_CLASSES]/' all.yml > all.yml.next && mv all.yml.next all.yml"
       DECLS+=("island_write_classes: [$WRITE_CLASSES] in group_vars/all.yml (its one island_write_classes line), read by every host of the goatnet: the goatnet opens those write classes, so join-node builds the joining site's admin surfaces; the gate G3 record decides whether each may open (GB-475)")
+      # The joining site declares its onboard runner, which the founder's copied
+      # group_vars leave off (its role's default), in a file of its own, so the
+      # founder's site is unchanged. The runner needs a goat on its host: host-goat,
+      # before join-node, installs the laptop's.
+      on_laptop "cd ~/goatcore/ops/ansible/group_vars && printf 'onboard_runner_enabled: true\n' > $JG/zz-vm-admin-surfaces.yml"
+      DECLS+=("onboard_runner_enabled: true at $JSITE (group_vars/$JG/zz-vm-admin-surfaces.yml): the joining site declares its onboard runner, which join-node builds with a write class open")
     fi
     # The joining site and the founder recognise each other's SPIRE trust domains by
     # federation (ADR 1164 D2; join-node refuses without it, GB-467): each publishes
@@ -1265,6 +1273,14 @@ EOF
     STAND_INS+=("the phone: a Debian 13 cloud VM ($DEB_FILE, sha512 ${DEB_SHA512:0:16}...) for its Linux VM, and /usr/local/bin/adb on the laptop for its USB debug bridge, answering get-state, the VM's address and a connection to its port 22 with the VM's")
     NOT_RUN+=("join-node phase 2: preparing the phone's Linux VM over the debug bridge (Debian's kernel with its boot settings, the integrity checks) is the phone's own; gate rows H7 and H8 measure it on hardware")
     REACH="--via usb"
+  fi
+  # The onboard runner bind-mounts its host's goat and requires one at least its
+  # role's minimum there. A goatnet serves goat from goat-get or pins a release; the
+  # harness runs offline and serves none, so the laptop installs its own (built from
+  # this checkout by its provisioning) on the joining site's node, and checks it runs.
+  if [ -z "$STOPPED" ] && [ -n "$WRITE_CLASSES" ] && [ -n "$JSITE" ]; then
+    step host-goat "test -x \$HOME/.local/bin/goat && ssh -o BatchMode=yes -o ConnectTimeout=10 $(host_user $NODE_N)@$NODE_ADDR \"sudo tee /usr/local/bin/goat >/dev/null && sudo chmod 0755 /usr/local/bin/goat\" < \$HOME/.local/bin/goat && ssh -n -o BatchMode=yes -o ConnectTimeout=10 $(host_user $NODE_N)@$NODE_ADDR \"/usr/local/bin/goat --version\"" || STOPPED="installing the laptop's goat on $NODE"
+    STAND_INS+=("the served goat at $JSITE, which the onboard runner bind-mounts: a goatnet serves it from goat-get or pins a release; the laptop installs its own goat (~/.local/bin/goat, built from this checkout) at /usr/local/bin/goat on $NODE, offline")
   fi
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
     [ "$CLASS:$n" != phone:2 ] || continue
