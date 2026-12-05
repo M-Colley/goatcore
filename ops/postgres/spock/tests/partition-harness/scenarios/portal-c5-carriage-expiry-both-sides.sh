@@ -16,9 +16,16 @@
 # the archive, with updated_at = the end date, so B's archive of its older
 # copy of the second rule cannot undo A's extend. A store without it archives
 # with its own clock at every site, as the portal did before.
+#
+# B archives as of a second after the second rule's end date: the archive
+# takes the time as its argument, as ArchiveExpiredCarriageRules passes its
+# clock. The rule's window is an hour, so set-up and replication, however long
+# they take, never end it before A extends it, and B does not sleep through it
+# (in delay mode the writes must finish inside the delay).
 
 R1="cr_$(xid | cut -c1-16)"
 R2="cr_$(xid | cut -c1-16)"
+R2_WINDOW=3600
 UNTIL="$(( $(now_s) - 60 ))"
 EXPECT=""
 
@@ -27,18 +34,19 @@ seed() {
   reg a "INSERT INTO carriage_rules (id, kind, source_org, pod_org, until, reason, granted_by, accepted_by, state, created_at, updated_at)
          VALUES ('$R1', 'named', 'src-org', 'pod-org', $UNTIL, 'made at a', 'custodian-a', 'pod-custodian', 'active',
                  $(( UNTIL - 3600 )), $(( UNTIL - 3600 ))),
-                ('$R2', 'named', 'src-org', 'pod-org', $(( $(now_s) + 12 )), 'made at a', 'custodian-a', 'pod-custodian', 'active',
+                ('$R2', 'named', 'src-org', 'pod-org', $(( $(now_s) + R2_WINDOW )), 'made at a', 'custodian-a', 'pod-custodian', 'active',
                  $(now_s), $(now_s));" >/dev/null
   sync_all
 }
-archive() { # archive <site>   ArchiveExpiredCarriageRules
+archive() { # archive <site> [at]   ArchiveExpiredCarriageRules, by the site's clock or as of <at>
+  local at="${2:-$(now_s)}"
   if [[ "$(reg "$1" "SELECT to_regproc('portal_archive_carriage_rules') IS NOT NULL;")" == t ]]; then
-    reg "$1" "SELECT portal_archive_carriage_rules($(now_s));" > /dev/null
+    reg "$1" "SELECT portal_archive_carriage_rules($at);" > /dev/null
     return
   fi
   reg "$1" "UPDATE carriage_rules SET state = 'archived', archived_at = until, archive_reason = 'expired', archived_by = 'expiry',
-                   updated_at = $(now_s)
-             WHERE state <> 'archived' AND until IS NOT NULL AND until <= $(now_s);"
+                   updated_at = $at
+             WHERE state <> 'archived' AND until IS NOT NULL AND until <= $at;"
 }
 rule() { # rule <site> <id>  -> state/until/updated_at as the portal reads the rule
   local view=carriage_rules
@@ -53,8 +61,7 @@ write_a() {
 }
 write_b() {
   local end; end="$(reg b "SELECT until FROM carriage_rules WHERE id = '$R2';")"
-  while (( $(now_s) <= end )); do sleep 1; done
-  archive b
+  archive b "$(( end + 1 ))"
 }
 
 check() {
