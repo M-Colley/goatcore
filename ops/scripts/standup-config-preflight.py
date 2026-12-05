@@ -533,7 +533,9 @@ def _pin_tables():
     except (resolve.SchemaError, OSError) as e:  # generate-pins.py reports a bad table
         warn(f"compose-pins check skipped: the pin tables did not load ({e})")
         return None
-    return {"goatnets": {**(t.goatnets or {}), **(t.lite_goatnets or {})}, "components": t.components}
+    # goatnets is already the merged table (fleet + lite sidecar); lite_goatnets is
+    # only the set of names the sidecar declared.
+    return {"goatnets": dict(t.goatnets or {}), "components": t.components}
 
 
 def _portal_renders(v):
