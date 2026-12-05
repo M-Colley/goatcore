@@ -105,8 +105,11 @@ nbt_one() { # nbt_one <site> <phase> <tool>  -> output in $SCRATCH/<phase>-<site
     # $REPO/ops/ansible/tasks/netbird-exercise-expand.yml and, for goat-coredns.yml,
     # the role $REPO/ops/ansible/roles/mesh-coredns; the finish tier step and the
     # relay script run $REPO/ops/ansible/netbird-class5-check.yml there
+    # TMPDIR stays the system's: ansible's RPC socket is made under it, and a
+    # path under the scratch directory is too long for one
+    # (tests/test_partition_harness_tmpdir.py).
     PATH="$(ory_pg_path "$s")"
-    export PATH ANSIBLE_CONFIG="$REPO/ops/ansible/ansible.cfg" ANSIBLE_NOCOLOR=1 ANSIBLE_LOCAL_TEMP="$base.tmp" TMPDIR="$base.tmp" \
+    export PATH ANSIBLE_CONFIG="$REPO/ops/ansible/ansible.cfg" ANSIBLE_NOCOLOR=1 ANSIBLE_LOCAL_TEMP="$base.tmp" \
       SITE_A_NB_API_TOKEN="harness-token-not-secret-0000" SITE_B_NB_API_TOKEN="harness-token-not-secret-0000"
     local acl=(-e "target_site=site-$s" -e "taxonomy_path=$SCRATCH/taxonomy.yml" -e "matrix_path=$SCRATCH/matrix.yml"
                -e "netbird_mgmt_url=$url" -e netbird_api_ca=public -e mode=apply)
