@@ -4,7 +4,7 @@ Generated from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --wri
 
 ## What it means
 
-The portal answered HTTP 409 not_owner_site: the record (an org's name, sponsorship or labels, a topic budget, a probation hold, an access request, a slot) belongs to another site of the goatnet, and only that site changes it, so two sites never write it while cut off from each other. The message names the owning site. Nothing was changed.
+The portal answered HTTP 409 not_owner_site: the record (an org's name, sponsorship or labels, a topic budget, a probation hold, an access request, a slot, a carriage pod and its generation number) belongs to another site of the goatnet, and only that site changes it, so two sites never write it while cut off from each other. The message names the owning site. Nothing was changed.
 
 ## Why it happens
 

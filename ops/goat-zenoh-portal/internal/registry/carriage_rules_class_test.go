@@ -168,10 +168,13 @@ func TestCarriageRuleExpiryReadEverywhereWrittenAtTheOwner(t *testing.T) {
 func TestOrgRuleKeptPerSiteAndListedInValueCollisions(t *testing.T) {
 	r, _ := openWithHubEpoch(t, "site_a", testEpoch)
 	ctx := t.Context()
-	for _, site := range []string{"site_a", "site_b"} {
-		atSite(t, r, site)
-		if _, rule, err := r.RegisterCarriagePod(ctx, "pod-at-"+site, "org-x", nil, "operator"); err != nil || rule == nil {
-			t.Fatalf("register a pod of org-x at %s: %+v, %v", site, rule, err)
+	// Each site registers a pod on a slot of its own range: a pod is
+	// registered only at its slot's owner (schema version 23).
+	podA, podB := podSlots(t, r)
+	for _, p := range []struct{ site, pod string }{{"site_a", podA}, {"site_b", podB}} {
+		atHubSite(t, r, p.site)
+		if _, rule, err := r.RegisterCarriagePod(ctx, p.pod, "org-x", nil, "operator"); err != nil || rule == nil {
+			t.Fatalf("register a pod of org-x at %s: %+v, %v", p.site, rule, err)
 		}
 	}
 	var live int

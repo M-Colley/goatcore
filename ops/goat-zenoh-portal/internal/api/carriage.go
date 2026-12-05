@@ -108,6 +108,9 @@ func (s *Server) carriageOrgResolver() (carriageOrgs, error) {
 // writeCarriageError maps registry carriage refusals to stable codes. The goat
 // CLI's error catalog keys on these codes.
 func writeCarriageError(w http.ResponseWriter, err error) {
+	if writeNotOwnerSite(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())

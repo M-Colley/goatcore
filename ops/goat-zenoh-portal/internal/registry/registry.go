@@ -274,6 +274,7 @@ var ReplicatedTables = []string{
 	// line, and one decision per line (design §5.3).
 	"carriage_local_rules",
 	"carriage_local_rule_decisions",
+	"carriage_pods", // migration 23: owner-only (owner_site), its visits in carriage_pod_visits
 }
 
 // LocalTables hold one site's own state and are never replicated (design
@@ -291,6 +292,7 @@ var LocalTables = []string{
 	"vendor_progress",
 	"trashgoat_specs",
 	"vendor_topic_activity",
+	"carriage_pod_visits", // migration 23: what this site saw of each pod's pulls and ledger
 }
 
 // Tables are every table at the current version that has a multi-writer

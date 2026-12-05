@@ -74,11 +74,12 @@ SELECT slot_id, 0, '', 0,
 // (TablesV1). They are in neither ReplicatedTables nor LocalTables, and no
 // replication set carries them; carriage_rules and carriage_opt_outs, classed
 // at version 16, slot_leaves, from firstSlotLeavesClassVersion, and
-// carriage_local_rules, classed at version 20, are in
-// ReplicatedTables.
+// carriage_local_rules, classed at version 20, and carriage_pods, classed
+// at version 23, are in ReplicatedTables.
 var TablesSince1 = []string{
-	// migration 3, carriage.go (ADR 1251)
-	"carriage_pods", "carriage_keyless",
+	// migration 3, carriage.go (ADR 1251); carriage_pods is replicated from
+	// migration 23 (ReplicatedTables)
+	"carriage_keyless",
 }
 
 // firstSlotLeavesClassVersion is the registry version at which slot_leaves
