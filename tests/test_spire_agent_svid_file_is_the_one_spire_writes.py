@@ -7,8 +7,10 @@ finds it, so the agent-only path's wait for the SVID (tasks/agent-only.yml)
 fails on an agent that did attest, and the "already holds an SVID" checks
 (tasks/agent-only.yml, tasks/main.yml) mint a new join token on every run.
 
-Checked: every stat of a file in the agent's data dir names `agent-data.json`,
-and the pinned agent is SPIRE 1.11 or later.
+Checked: every read of the agent's data dir (a stat, or the role's
+`spire-agent-svid-state.py`, which the check before a token and the agent-only
+wait for an SVID run) names `agent-data.json`, and the pinned agent is SPIRE
+1.11 or later.
 
 Run: python3 -m pytest tests/test_spire_agent_svid_file_is_the_one_spire_writes.py
 """
@@ -34,6 +36,10 @@ def stats(node):
             v = node.get(mod)
             if isinstance(v, dict) and isinstance(v.get("path"), str):
                 yield node.get("name", "?"), v["path"]
+        v = node.get("ansible.builtin.script")
+        v = v.get("cmd") if isinstance(v, dict) else v
+        if isinstance(v, str) and v.startswith("spire-agent-svid-state.py "):
+            yield node.get("name", "?"), v.split(" ", 1)[1].strip()
 
 
 class AgentSvidFile(unittest.TestCase):
@@ -50,7 +56,7 @@ class AgentSvidFile(unittest.TestCase):
                 if path.startswith(AGENT_DIR):
                     seen.append(f"{f.name}: {name}")
                     self.assertEqual(path, AGENT_DIR + "agent-data.json", f"{f.name}: '{name}' reads {path}")
-        self.assertEqual(len(seen), 3, seen)
+        self.assertEqual(len(seen), 2, seen)  # agent-svid.yml's check and agent-only.yml's wait
 
 
 if __name__ == "__main__":

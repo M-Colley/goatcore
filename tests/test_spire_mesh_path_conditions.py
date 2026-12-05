@@ -87,10 +87,10 @@ class SameAttestation(unittest.TestCase):
         self.assertNotIn("-ttl", cmd)
         self.assertEqual(mint["delegate_to"], "{{ spire_ca_holder }}")
         self.assertIs(mint["no_log"], True)
-        self.assertEqual(mint["when"], "not spire_agent_svid_remote.stat.exists")
+        self.assertEqual(mint["when"], "not spire_agent_svid_usable")
         parse = tasks["spire agent-only | parse the token"]
         self.assertIs(parse["no_log"], True)
-        self.assertEqual(parse["when"], "not spire_agent_svid_remote.stat.exists")
+        self.assertEqual(parse["when"], "not spire_agent_svid_usable")
         env = tasks["spire agent-only | render the overlay env"]
         self.assertIs(env["no_log"], True)
         self.assertEqual(env["ansible.builtin.template"]["mode"], "0600")

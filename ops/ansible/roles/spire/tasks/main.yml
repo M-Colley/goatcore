@@ -537,24 +537,24 @@
   loop_control:
     label: "{{ item.item.trust_domain | default('?') }}"
 
-- name: spire | is the agent already attested? (its attested data on disk, agent-data.json)
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent-data.json"
-  register: spire_agent_svid
+- name: spire | can the agent use the SVID it has stored (agent-svid.yml)
+  ansible.builtin.include_tasks: agent-svid.yml
+  vars:
+    spire_agent_svid_server: "{{ inventory_hostname }}"
 
-- name: spire | generate one-time join token (only when agent not yet attested)
+- name: spire | generate one-time join token (only when the agent holds no usable SVID)
   ansible.builtin.command:
     cmd: >-
       docker exec spire-server {{ spire_bin_dir }}/spire-server token generate
       -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}
   register: spire_token_gen
-  when: not spire_agent_svid.stat.exists
+  when: not spire_agent_svid_usable
   # Its output is the join token.
   no_log: true
   changed_when: true
 
 - name: spire | extract token + re-render .env.spire with it
-  when: not spire_agent_svid.stat.exists
+  when: not spire_agent_svid_usable
   block:
     - name: spire | parse token
       ansible.builtin.set_fact:

@@ -92,10 +92,10 @@
 
 # ---- join token: single-use, minted on the server for THIS node -------------
 
-- name: spire agent-only | does this agent already hold an SVID
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent-data.json"
-  register: spire_agent_svid_remote
+- name: spire agent-only | can this agent use the SVID it has stored (agent-svid.yml)
+  ansible.builtin.include_tasks: agent-svid.yml
+  vars:
+    spire_agent_svid_server: "{{ spire_ca_holder }}"
 
 - name: spire agent-only | mint a join token on the CA holder
   ansible.builtin.command:
@@ -106,13 +106,13 @@
   changed_when: true
   delegate_to: "{{ spire_ca_holder }}"
   no_log: true
-  when: not spire_agent_svid_remote.stat.exists
+  when: not spire_agent_svid_usable
 
 - name: spire agent-only | parse the token
   ansible.builtin.set_fact:
     spire_join_token: "{{ spire_token_gen_remote.stdout | regex_search('Token:\\s*(\\S+)', '\\1') | first }}"
   no_log: true
-  when: not spire_agent_svid_remote.stat.exists
+  when: not spire_agent_svid_usable
 
 # ---- render + run: agent only, no server -----------------------------------
 
@@ -153,12 +153,14 @@
   changed_when: "'Started' in spire_agent_up.stderr or 'Created' in spire_agent_up.stderr"
 
 - name: spire agent-only | the agent must actually obtain an SVID
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent-data.json"
+  ansible.builtin.script:
+    cmd: "spire-agent-svid-state.py {{ spire_data_dir }}/agent/agent-data.json"
+    executable: python3
   register: spire_agent_svid_after
+  changed_when: false
   retries: 12
   delay: 5
-  until: spire_agent_svid_after.stat.exists
+  until: (spire_agent_svid_after.stdout | from_json).state == 'valid'
 
 - name: spire agent-only | summary
   ansible.builtin.debug:
