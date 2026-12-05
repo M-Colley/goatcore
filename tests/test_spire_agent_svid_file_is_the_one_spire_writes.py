@@ -39,7 +39,10 @@ def stats(node):
         v = node.get("ansible.builtin.script")
         v = v.get("cmd") if isinstance(v, dict) else v
         if isinstance(v, str) and v.startswith("spire-agent-svid-state.py "):
-            yield node.get("name", "?"), v.split(" ", 1)[1].strip()
+            arg = v.split(" ", 1)[1].strip()
+            # A quoted path, {{ (spire_data_dir ~ '/x') | quote }}, reads as {{ spire_data_dir }}/x.
+            m = re.fullmatch(r"\{\{ \((\w+) ~ '([^']*)'\) \| quote \}\}", arg)
+            yield node.get("name", "?"), "{{ %s }}%s" % m.groups() if m else arg
 
 
 class AgentSvidFile(unittest.TestCase):

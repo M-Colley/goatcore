@@ -544,9 +544,15 @@
 
 - name: spire | generate one-time join token (only when the agent holds no usable SVID)
   ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server token generate
-      -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - token
+      - generate
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
   register: spire_token_gen
   when: not spire_agent_svid_usable
   # Its output is the join token.

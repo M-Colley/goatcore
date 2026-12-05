@@ -29,7 +29,7 @@ def server_socket():
 
 
 def commands(node):
-    """Every command string of a task list, through blocks."""
+    """Every command line of a task list (a string, or argv joined), through blocks."""
     if isinstance(node, list):
         for t in node:
             yield from commands(t)
@@ -39,7 +39,7 @@ def commands(node):
         for mod in ("ansible.builtin.command", "ansible.builtin.shell", "command", "shell"):
             v = node.get(mod)
             if isinstance(v, dict):
-                v = v.get("cmd") or v.get("_raw_params")
+                v = " ".join(v["argv"]) if "argv" in v else v.get("cmd") or v.get("_raw_params")
             if isinstance(v, str):
                 yield node.get("name", "?"), v
 

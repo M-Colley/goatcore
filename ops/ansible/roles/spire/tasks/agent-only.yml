@@ -154,7 +154,7 @@
 
 - name: spire agent-only | the agent must actually obtain an SVID
   ansible.builtin.script:
-    cmd: "spire-agent-svid-state.py {{ spire_data_dir }}/agent/agent-data.json"
+    cmd: "spire-agent-svid-state.py {{ (spire_data_dir ~ '/agent/agent-data.json') | quote }}"
     executable: python3
   register: spire_agent_svid_after
   changed_when: false

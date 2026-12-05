@@ -75,6 +75,14 @@ def tasks(node):
             yield node, None
 
 
+def command_text(task):
+    """A command task's command line: its cmd string, or its argv joined."""
+    c = task.get("ansible.builtin.command") or {}
+    if not isinstance(c, dict):
+        return str(c)
+    return " ".join(c["argv"]) if "argv" in c else c.get("cmd", "")
+
+
 def load(name):
     return yaml.safe_load((ROLE / "tasks" / name).read_text())
 
@@ -125,8 +133,7 @@ class BothPathsDecideByTheCheck(unittest.TestCase):
                 inc = t.get("ansible.builtin.include_tasks") or t.get("ansible.builtin.import_tasks")
                 if inc == CHECK:
                     seen_check = True
-                cmd = (t.get("ansible.builtin.command") or {})
-                cmd = cmd.get("cmd", "") if isinstance(cmd, dict) else str(cmd)
+                cmd = command_text(t)
                 if "token generate" in cmd:
                     mints += 1
                     self.assertTrue(seen_check, f"{f}: '{t.get('name')}' mints a token before {CHECK} runs")
@@ -143,8 +150,7 @@ class BothPathsDecideByTheCheck(unittest.TestCase):
     def test_the_check_moves_an_unusable_svid_aside_only_after_stopping_the_agent(self):
         stop = move = None
         for i, (t, block) in enumerate(tasks(load(CHECK))):
-            cmd = t.get("ansible.builtin.command") or {}
-            cmd = cmd.get("cmd", "") if isinstance(cmd, dict) else str(cmd)
+            cmd = command_text(t)
             if "docker stop spire-agent" in cmd:
                 stop = i
             if cmd.startswith("mv ") and "agent-data.json" in cmd:

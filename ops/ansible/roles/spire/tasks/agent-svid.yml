@@ -17,7 +17,7 @@
 
 - name: spire | read the agent's stored SVID (agent-data.json)
   ansible.builtin.script:
-    cmd: "spire-agent-svid-state.py {{ spire_data_dir }}/agent/agent-data.json"
+    cmd: "spire-agent-svid-state.py {{ (spire_data_dir ~ '/agent/agent-data.json') | quote }}"
     executable: python3
   register: spire_agent_svid_read
   changed_when: false
@@ -28,9 +28,17 @@
 
 - name: spire | does the server still know the agent the SVID names
   ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server agent show
-      -spiffeID {{ spire_agent_svid.spiffe_id }} -output json
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - agent
+      - show
+      - -spiffeID
+      - "{{ spire_agent_svid.spiffe_id }}"
+      - -output
+      - json
   register: spire_agent_svid_known
   changed_when: false
   # NotFound: evicted, or a re-created datastore. Anything else (the server is
@@ -45,18 +53,32 @@
 # node's ID, so each node agent is the parent of an entry for that ID.
 - name: spire | this node's agents on the server
   ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server entry show
-      -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }} -output json
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - entry
+      - show
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - -output
+      - json
   register: spire_agent_svid_entries
   changed_when: false
   delegate_to: "{{ spire_agent_svid_server }}"
 
 - name: spire | the server's banned agents
   ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server agent list
-      -output json
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - agent
+      - list
+      - -output
+      - json
   register: spire_agent_svid_agents
   changed_when: false
   delegate_to: "{{ spire_agent_svid_server }}"
@@ -111,9 +133,10 @@
 
 - name: spire | move the unusable agent-data.json aside, so the agent attests with the new token
   ansible.builtin.command:
-    cmd: >-
-      mv {{ spire_data_dir }}/agent/agent-data.json
-      {{ spire_data_dir }}/agent/agent-data.json.unusable-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}
+    argv:
+      - mv
+      - "{{ spire_data_dir }}/agent/agent-data.json"
+      - "{{ spire_data_dir }}/agent/agent-data.json.unusable-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
   changed_when: true
   when:
     - not spire_agent_svid_usable
