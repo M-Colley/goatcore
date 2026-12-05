@@ -46,7 +46,7 @@ spock-subscriptions  beta-core-1         converged  v1.2.0   v1.2.0
 zenoh-router         alpha-core-1        converged  v1.9.0   v1.9.0
 zenoh-router         alpha-core-2        converged  v1.9.0   v1.9.0
 zenoh-router         beta-core-1         converged  v1.9.0   v1.9.0
-assay plan: env=zagros  47 applicable rows, 49 N/A
+assay plan: env=zagros  48 applicable rows, 49 N/A
 
   data (1)
     prove  pgbackrest-stanza-and-first-backup           cmd-assert
@@ -77,11 +77,12 @@ assay plan: env=zagros  47 applicable rows, 49 N/A
     prove  goat-health-fabric                           goat-cli
     prove  goat-health-presence                         goat-cli
 
-  federation (9)
+  federation (10)
     prove  fed-inter-site-netbird-subscriptions-replicating cmd-assert
     prove  fed-netbird-mgmt-repset-carries-the-curated-tables cmd-assert
     prove  fed-founder-mgmt-rows-present-on-joiner      cmd-assert
     prove  fed-seed-from-peer-completed                 cmd-assert
+    prove  fed-signal-federation-proven                 cmd-assert
     prove  fed-ory-narrow-subscriptions-replicating     cmd-assert
     prove  fed-ory-identities-replicated-to-joiner      cmd-assert
     prove  fed-inter-site-postgres-dsn-reachable        cmd-assert
