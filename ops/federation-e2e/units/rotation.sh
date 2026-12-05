@@ -514,6 +514,17 @@ rot_confirmed() { # $1 side
   rec "rot-confirmed-$s" -- bash -c "cat '$co'; exit $crc"
 }
 
+# The peering comes up by goatbuilder's own route, whose cores start from the lab's seed
+# config; the first role admission renders the core's config for the first time (its
+# sovereign peerings and ACL) and restarts the router. That restart is the setup's: each core
+# is admitted through the role once here, before the flows start, so no key's window has it.
+rot_cores_by_role() {
+  local s
+  for s in "$NATED" "$PARTNER"; do
+    rec "rot-core-by-role-$s" -- bash -c "FAILS=0; review_and_admit '$s' '$(other "$s")' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+  done
+}
+
 # Each key's setup before the peering is stood up (rot_setup_<key>: ca asks for package v2).
 rot_setup_keys() {
   local k
@@ -524,6 +535,7 @@ unit_main() {
   rot_setup_keys
   rot_peering_up
   rot_confirmed "$NATED"; rot_confirmed "$PARTNER"
+  rot_cores_by_role
   say "rotation: a flow each way for the whole scenario, then each key in turn on each side"
   flow_start "$NATED" "$PARTNER" a2b reader
   flow_start "$PARTNER" "$NATED" b2a reader

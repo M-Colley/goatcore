@@ -2467,6 +2467,25 @@ def probe_leaves_from_agreed_issuer_checks():
           "onecmd.sh: oc_accept still copies the setup's probe leaves instead of minting them from the agreed leaf's issuer")
 
 
+def rotation_cores_admitted_before_flows_checks():
+    """The rotation unit's peering comes up by goatbuilder's own route, whose cores start from
+    the lab's seed config. The first role admission then renders the core's config for the
+    first time (its sovereign peerings and ACL) and restarts the router. That restart belongs
+    to the setup, not to a key's rotation: the unit admits each core through the role once
+    after the peering is up and before the flows start, so no key's window carries it."""
+    unit = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    body = unit.split("\nunit_main() {", 1)[-1].split("\n}\n", 1)[0] if "\nunit_main() {" in unit else ""
+    i_up = body.find("rot_peering_up"); i_core = body.find("rot_cores_by_role"); i_flow = body.find("flow_start")
+    check(0 <= i_up < i_core < i_flow,
+          f"rotation.sh: unit_main does not admit the cores through the role after the peering is up and before the flows start (up {i_up}, cores {i_core}, flows {i_flow})")
+    fn = unit.split("rot_cores_by_role() {", 1)[-1].split("\n}\n", 1)[0] if "rot_cores_by_role() {" in unit else ""
+    check("review_and_admit" in fn and "ADMIT_READMIT" not in fn and '"$NATED" "$PARTNER"' in fn and "rot-core-by-role-" in fn,
+          "rotation.sh: rot_cores_by_role does not run the role admission (a first admission, which must restart) on both sides, as rot-core-by-role-<side>")
+    cat = read_text(os.path.join(ROOT, "scenarios", "catalog.yaml"))
+    check('step: "rot-core-by-role-{A}"' in cat and 'step: "rot-core-by-role-{B}"' in cat,
+          "catalog.yaml: key-rotation has no row for each side's core admitted through the role before the flows")
+
+
 def driver_pull_meets_staged_copy_checks():
     """goatbuilder's phase 10 stages peerings.yml in the driver's checkout, uncommitted, for
     review. core_declare then commits the reviewed copy to the trunk and pulls it on the driver:
@@ -2993,6 +3012,7 @@ rotation_ca_checks()
 rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
 probe_leaves_from_agreed_issuer_checks()
+rotation_cores_admitted_before_flows_checks()
 readmit_core_may_be_unchanged_checks()
 rotation_ca_placement_checks()
 rotation_partner_fps_checks()

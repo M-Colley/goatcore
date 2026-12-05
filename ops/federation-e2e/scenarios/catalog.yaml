@@ -1359,12 +1359,17 @@ scenarios:
       our side resumes from phase 7, its leaves are under the new CA and its CA file holds it
       alone (ca-distrust-recovery-resumed, ca-distrust-recovery-leaves, ca-distrust-recovered).
       The data stops until both sides move: samples-ca-distrust takes --gap.
+      Before the flows start, each core is admitted through the role once (core-by-role-first,
+      core-by-role-second): the lab's cores start from a seed config, and that first role
+      admission's router restart belongs to the setup, not to a key's window.
       Values are stored during and after every rotation and the last five of each flow are
       stored (samples-resume), and no .rotation-pending file remains. How much a flow may lose
       during a rotation is the operator's criterion of 4 Dec (rows B3 and B4): each rotating side
       may have one gap in delivery of 5 to 60 s, and nothing is lost outside it; samples-loss
       passes when every key's samples-<key> row passed.
     checks:
+      - {id: core-by-role-first, step: "rot-core-by-role-{A}"}
+      - {id: core-by-role-second, step: "rot-core-by-role-{B}"}
       - {id: rotate-leaves-first-ran, step: "rot-rotate-leaves-{A}-ran"}
       - {id: rotated-leaves-first, step: "rot-rotated-leaves-{A}"}
       - {id: kept-leaves-first, step: "rot-kept-leaves-{A}"}
