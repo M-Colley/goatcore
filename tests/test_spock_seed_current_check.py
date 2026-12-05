@@ -62,11 +62,36 @@ state = json.load(open(os.path.join(d, "state.json")))
 def rows(tab):
     p = os.path.join(d, side, f"{db}.{tab}")
     return open(p).read().split("\n")[:-1] if os.path.exists(p) else []
+# A founder row may end in ` #o=<node id>`: the commit origin of the transaction
+# that wrote it (pg_xact_commit_timestamp_origin), which Spock sets to the
+# provider's node id; 0 is a local write. It is not row data.
+def body(x):
+    return x.split(" #o=")[0]
+def origin(x):
+    return int(x.split(" #o=")[1]) if " #o=" in x else 0
+def digest(r):
+    return hashlib.md5("".join(sorted(hashlib.md5(body(x).encode()).hexdigest() for x in r)).encode()).hexdigest()
+if "string_agg(n.node_id" in sql:
+    # The Spock nodes the founder knows; a founder with none answers no Spock schema.
+    if db not in state.get("nodes", {}):
+        sys.exit(2)
+    print(state["nodes"][db])
+    sys.exit(0)
+if "node_id::text || '|'" in sql:
+    # The joiner's own node id and name.
+    print("44|joiner_node")
+    sys.exit(0)
 if "seed-check-sums" in sql:
+    own = re.search(r"/\* own origins: ([0-9,]*) \*/", sql)
+    own = [int(i) for i in own.group(1).split(",") if i] if own else []
     for tab in re.findall(r"'([a-z_]+)' AS t", sql):
         r = rows(tab)
-        h = hashlib.md5("".join(sorted(hashlib.md5(x.encode()).hexdigest() for x in r)).encode()).hexdigest()
-        print(f"{tab}|{len(r)}|{h}")
+        line = f"{tab}|{len(r)}|{digest(r)}"
+        if own:
+            mine = [x for x in r if origin(x) in own]
+            seen = sorted({str(origin(x)) for x in r if origin(x) not in own})
+            line += f"|{len(mine)}|{digest(mine)}|{','.join(seen)}"
+        print(line)
     # A write in flight: it reaches the joiner just after the joiner's first comparison.
     if side == "joiner" and state.get("lag_once"):
         for tab, line in list(state["lag_once"].items()):
@@ -77,7 +102,7 @@ if "seed-check-sums" in sql:
         json.dump(state, open(os.path.join(d, "state.json"), "w"))
     sys.exit(0)
 if "local_node" in sql:
-    print("founder_node")
+    print(f"{side}_node")
     sys.exit(0)
 if "sub_show_status" in sql:
     # A query for replicating subscriptions only (the before-phase probe of a
@@ -104,8 +129,8 @@ class SeedCurrentCheck(unittest.TestCase):
         compare = (ROOT / "ops/ansible/tasks/spock-seed-compare.yml").read_text()
         # The default lives in the compare file: both plays that include it get it.
         self.assertEqual(compare.count("seed_check_usage_columns | default({'personal_access_tokens': ['last_used']})"), 2)
-        self.assertEqual(compare.count("(to_jsonb(x){% for c in _seed_usage[t] %} - '{{ c }}'{% endfor %})::text"), 4,
-                         "both sides, in the checksum and in its ordering")
+        self.assertEqual(compare.count("(to_jsonb(x){% for c in _seed_usage[t] %} - '{{ c }}'{% endfor %})::text"), 6,
+                         "both sides, in the checksum and in its ordering, and the founder's own rows")
         for play in (PLAY, SEED_PLAY):
             self.assertNotIn("seed_check_usage_columns", play.read_text())
 
@@ -191,6 +216,29 @@ class SeedCurrentCheck(unittest.TestCase):
             ("before", "resume: a database not yet subscribed differs since the seed: refused", changed, base,
              {"replicating": ["netbird", "hydra"]}, 2),
         ]
+        # Rows the founder took from a third site's subscription (node 7) never
+        # reach the joiner: subscriptions forward no origins. The joiner equals
+        # the founder's own rows (origin 0, or the joiner's node 44), so it is
+        # seeded, with a warning naming the third node.
+        nodes = "1:founder_node,7:test_node,44:joiner_node"
+        third_origin = {"nodes": {"netbird": nodes, "kratos": nodes, "hydra": nodes}}
+        gone = {"nodes": {"netbird": "1:founder_node,44:joiner_node", "kratos": "1:founder_node,44:joiner_node",
+                          "hydra": "1:founder_node,44:joiner_node"}}
+        from_third = dict(base, hydra_client=base["hydra_client"] + ["cl8|test #o=7", "cl9|test #o=7"])
+        cases += [
+            ("before", "rows a third site wrote, at the founder only: passes with a warning", from_third, base,
+             third_origin, 0),
+            ("after", "rows a third site wrote, at the founder only, after Spock: passes with a warning", from_third,
+             base, third_origin, 0),
+            ("before", "rows a third site wrote, that site since gone from spock.node: passes with a warning",
+             from_third, base, gone, 0),
+            ("before", "rows the joiner's own node wrote, missing at the joiner: refused",
+             dict(base, hydra_client=base["hydra_client"] + ["cl8|test #o=44"]), base, third_origin, 2),
+            ("before", "a third site's rows and a founder write since the seed: refused",
+             dict(from_third, identities=changed["identities"]), base, third_origin, 2),
+            ("before", "a third site's rows, and the joiner lacks one of the founder's own: refused",
+             from_third, dict(base, hydra_client=[]), third_origin, 2),
+        ]
         for phase, what, founder, joiner, state, want in cases:
             with self.subTest(phase=phase, case=what):
                 rc, printed, argv = run(phase, founder, joiner, state)
@@ -208,6 +256,10 @@ class SeedCurrentCheck(unittest.TestCase):
                     self.assertIn("Re-seed first", printed, printed[-3000:])
                 if "since the seed" in what and "resume" not in what:
                     self.assertIn("Re-seed first", printed, printed[-3000:])
+                if "third site wrote" in what:
+                    self.assertIn("hydra.hydra_client: founder 3 rows, joiner 1", printed, printed[-3000:])
+                    who = "Spock node 7, no longer in spock.node" if "since gone" in what else "test_node"
+                    self.assertIn(f"2 written by {who}", printed, printed[-3000:])
                 if "never catches up" in what:
                     self.assertIn("did not catch up", printed)
                 for leak in (secret, "me@example.org", "new@example.org"):

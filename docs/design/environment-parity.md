@@ -388,7 +388,10 @@ day.
   Every seed refuses an already registered Spock node before it changes anything.
   A seed on a node already seeded whose seed tables all still equal the
   founder's (the comparison of `spock-seed-current-check.yml`) loads nothing, so
-  a resumed join-node passes it; one that differs is refused, as before. It is a retry
+  a resumed join-node passes it; one that differs is refused, as before,
+  unless it differs only by rows a third site's subscription wrote at the
+  founder (their commit origin is a Spock node other than the joiner's), which
+  never reach the joiner: those pass with a warning naming the node. It is a retry
   before federation, not a detach-and-rejoin procedure. Regression coverage:
   `ops/postgres/spock/tests/seed-retry/test_seed_retry.py`.
 - A new terraform tree has `allowed_account_ids` on every provider block before

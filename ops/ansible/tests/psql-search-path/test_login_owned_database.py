@@ -1544,7 +1544,9 @@ def g_store_checks():
     trigger. Pass: the rows were read (the counts are the table's, equal peers
     show no drift, the inserted row is there) and the login is not a superuser."""
     c, login = PGC, CHECKS_LOGIN
-    start(c, "postgres:16")
+    # Commit timestamps on, as the postgres-spock image has them: the founder's
+    # seed compare reads each row's commit origin.
+    start(c, "postgres:16", "postgres", "-c", "track_commit_timestamp=on")
     psql(c, f"CREATE ROLE {login} LOGIN PASSWORD '{PW}'")
     for db in ("owned_db", "setting_db"):
         psql(c, f"CREATE DATABASE {db} OWNER {login}")
@@ -1641,13 +1643,18 @@ CREATE TRIGGER rt_trg BEFORE INSERT ON public.rt FOR EACH ROW EXECUTE FUNCTION p
             print(f"  {'ok  ' if ok else 'FAIL'} spock-drift-watch.sh: drift {drift} rc {r.returncode} {r.stderr.strip()[-160:]!r}")
     # seed-compare, founder's and joiner's seed tables, in the database with the role setting
     sc = "ops/ansible/tasks/spock-seed-compare.yml"
-    for name in ("seed-check {{ seed_check_attempt }} | the founder's seed tables",
-                 "seed-check {{ seed_check_attempt }} | the joiner's seed tables"):
+    # The founder's also with its own origins named, as where it runs Spock: that
+    # query reads each row's commit origin.
+    for name, own in (("seed-check {{ seed_check_attempt }} | the founder's seed tables", []),
+                      ("seed-check {{ seed_check_attempt }} | the founder's seed tables", ["0", "44"]),
+                      ("seed-check {{ seed_check_attempt }} | the joiner's seed tables", [])):
         t = task_of(sc, name)
-        ctx = {"item": {"db": "setting_db", "tables": ["td"]}, "_seed_usage": {}, "peer_postgres_container": c, "postgres_container": c}
+        ctx = {"item": {"db": "setting_db", "tables": ["td"]}, "_seed_usage": {}, "_own": own,
+               "peer_postgres_container": c, "postgres_container": c}
         ctx["_seed_sums_sql"] = render(t["vars"]["_seed_sums_sql"], ctx)
+        what = name.split('| ')[1] + (", with its own origins" if own else "")
         r = sh(render(t["ansible.builtin.command"]["argv"], ctx), timeout=120)
-        record(f"spock-seed-compare.yml {name.split('| ')[1]}, a role setting the login stored", c, login, [r.returncode])
+        record(f"spock-seed-compare.yml {what}, a role setting the login stored", c, login, [r.returncode])
     # reconcile insert, into a login's table with a trigger, in a database postgres owns
     ctx = dict(pem_facts(c), _pem_c=c, item={"spec": "rec_db.public.rt", "rel": "public.rt", "spock": False,
                                               "owner": login, "rows": [{"id": 5, "label": "e"}]})
