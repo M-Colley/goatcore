@@ -1,0 +1,106 @@
+---
+# goat-zenoh-portal / router-wait.yml: the role ends only once the router its
+# start recreates answers again. Included from main.yml after the portal has
+# started and passed its settle window.
+#
+# A portal of the per-uuid-slot-pool identity model renders the router's slot
+# fragment into the router's config.json5 at boot (cmd/portal/main.go,
+# GHSA-rr3p). On the router's host the path unit
+# <zenoh_stack>-slot-fragment-reload.path sees the change and starts
+# <zenoh_stack>-slot-fragment-reload.service, which recreates the router
+# (roles/goat-zenoh/templates/slot-fragment-reload.*.j2); a router with a
+# thousand slot storages answers again only after most of a minute. Without
+# this wait the next phase reaches a router that is still starting.
+#
+# The three steps: the portal has rendered its fragment (its log says so);
+# the router has loaded it: the role runs the reload unit and asks the reload
+# script (--check) until the script's loaded record matches the config, since
+# a run can exit 0 having only deferred the load to its batch window
+# (zenoh_slot_reload_interval_s, 300 s by default); the router answers
+# /@/local/router, polled as roles/goat-zenoh/handlers/main.yml polls after
+# its own restart. A render, a load or an answer that does not come within its
+# budget stops the play with GB-576. Where this host has no reload unit (the router runs
+# elsewhere, or zenoh_slot_reload_enabled is false), nothing here waits.
+
+- name: goat-zenoh-portal | is the router's slot-fragment reload on this host
+  ansible.builtin.command:
+    argv: [systemctl, cat, "{{ portal_slot_reload_unit }}"]
+  register: portal_slot_reload_unit_cat
+  changed_when: false
+  failed_when: false
+  when: portal_identity_model == 'per-uuid-slot-pool'
+
+- name: goat-zenoh-portal | wait for the router the portal's start recreates
+  when:
+    - portal_identity_model == 'per-uuid-slot-pool'
+    - portal_slot_reload_unit_cat.rc | default(1) == 0
+  block:
+    - name: goat-zenoh-portal | when the running portal started
+      ansible.builtin.command:
+        argv: [docker, inspect, -f, "{{ '{{.State.StartedAt}}' }}", "{{ portal_container_name }}"]
+      register: portal_router_wait_started
+      changed_when: false
+
+    - name: goat-zenoh-portal | the portal has rendered the router's slot fragment
+      ansible.builtin.command:
+        argv: [docker, logs, --since, "{{ portal_router_wait_started.stdout | trim }}", "{{ portal_container_name }}"]
+      register: portal_router_wait_render
+      changed_when: false
+      retries: "{{ portal_router_render_retries }}"
+      delay: "{{ portal_router_render_delay }}"
+      until: >-
+        'slot fragment rendered' in (portal_router_wait_render.stdout ~ portal_router_wait_render.stderr)
+        or 'slot fragment: boot render failed' in (portal_router_wait_render.stdout ~ portal_router_wait_render.stderr)
+      failed_when: false
+
+    - name: goat-zenoh-portal | the portal rendered the router's slot fragment
+      ansible.builtin.fail:
+        msg: >-
+          GB-576: {{ portal_container_name }} logged no boot render of the router's slot fragment within
+          {{ portal_router_render_retries | int * portal_router_render_delay | int }} s of its start.
+          Read: docker logs --tail 50 {{ portal_container_name }} on {{ inventory_hostname }}.
+      when: >-
+        not ('slot fragment rendered' in (portal_router_wait_render.stdout | default('') ~ portal_router_wait_render.stderr | default(''))
+        or 'slot fragment: boot render failed' in (portal_router_wait_render.stdout | default('') ~ portal_router_wait_render.stderr | default('')))
+
+    - name: goat-zenoh-portal | the router has loaded the slot fragment
+      ansible.builtin.shell:
+        cmd: >-
+          systemctl start {{ portal_slot_reload_unit | quote }} &&
+          /usr/bin/python3 {{ portal_slot_reload_script | quote }} --config {{ portal_acl_config_path | quote }} --check
+      register: portal_router_wait_load
+      changed_when: false
+      retries: "{{ portal_router_load_retries }}"
+      delay: "{{ portal_router_load_delay }}"
+      until: portal_router_wait_load.rc == 0
+      failed_when: false
+
+    - name: goat-zenoh-portal | the slot fragment was loaded
+      ansible.builtin.fail:
+        msg: >-
+          GB-576: the router did not load the portal's slot fragment within
+          {{ portal_router_load_retries | int * portal_router_load_delay | int }} s
+          (last: {{ (portal_router_wait_load.stdout | default('') ~ ' ' ~ portal_router_wait_load.stderr | default('')) | trim }}).
+          Read: journalctl -u {{ portal_slot_reload_unit }} -n 50 on {{ inventory_hostname }}.
+      when: portal_router_wait_load.rc != 0
+
+    - name: goat-zenoh-portal | the router answers after the reload
+      ansible.builtin.uri:
+        url: "{{ portal_router_rest_url }}/@/local/router"
+        status_code: [200]
+        timeout: 10
+      register: portal_router_wait_answer
+      retries: "{{ portal_router_wait_retries }}"
+      delay: "{{ portal_router_wait_delay }}"
+      until: portal_router_wait_answer.status | default(0) == 200
+      failed_when: false
+
+    - name: goat-zenoh-portal | the router answered
+      ansible.builtin.fail:
+        msg: >-
+          GB-576: the router did not answer {{ portal_router_rest_url }}/@/local/router within
+          {{ portal_router_wait_retries | int * portal_router_wait_delay | int }} s after the portal's
+          slot fragment was loaded (last status {{ portal_router_wait_answer.status | default('none') }}).
+          Read: docker logs --tail 50 {{ zenoh_stack | default('goat-zenoh') }}-router and
+          journalctl -u {{ portal_slot_reload_unit }} -n 50 on {{ inventory_hostname }}.
+      when: portal_router_wait_answer.status | default(0) != 200

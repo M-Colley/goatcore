@@ -1020,6 +1020,11 @@
     - portal_problem_pages_enabled | default(false)
     - portal_problem_pages_state_pre.stdout != portal_problem_pages_state_post.stdout
 
+# The portal's start rewrites the router's slot fragment, and the router is
+# recreated to load it: wait until it answers again (tasks/router-wait.yml).
+- name: Wait for the router the portal's start recreates
+  ansible.builtin.include_tasks: router-wait.yml
+
 # Deploy ledger (/var/lib/goat/goat-zenoh-portal/deploy-history.jsonl) is now
 # written by the shared `rollback-ledger` meta-dependency (meta/main.yml) per
 # ADR 1060 — no per-role ledger task here. Because portal_image can be pinned in

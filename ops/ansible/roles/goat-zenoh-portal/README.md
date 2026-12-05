@@ -37,6 +37,12 @@ Zenoh trial fabric onto a single host. Per design at
 | `portal_zenoh_rest_url` | zenohd REST plugin URL | `http://zenohd:8000` |
 | `portal_acl_config_path` | live zenohd `config.json5` the portal edits in place | `/etc/goat-zenoh/config.json5` |
 | `portal_acl_container_name` | zenohd container — target of the opt-in SIGHUP | `goat-zenoh-router` |
+| `portal_router_rest_url` | the router's REST port on this host, polled at `/@/local/router` after the portal starts (`tasks/router-wait.yml`) | `http://127.0.0.1:{{ goat_zenoh_rest_port \| default(8000) }}` |
+| `portal_slot_reload_unit` | the slot-fragment reload unit the goat-zenoh role installs; with none on this host the role does not wait | `{{ zenoh_stack }}-slot-fragment-reload.service` |
+| `portal_router_wait_retries`, `portal_router_wait_delay` | how long the role waits for the recreated router to answer before it stops with GB-576 | `100`, `3` (300 s) |
+| `portal_slot_reload_script` | the reload script the goat-zenoh role installs; the role runs it with `--check` until the router has loaded the portal's fragment | `/usr/local/sbin/{{ zenoh_stack }}-slot-fragment-reload` |
+| `portal_router_load_retries`, `portal_router_load_delay` | how long it waits for that load, longer than the reload's 300 s batch window | `40`, `10` (400 s) |
+| `portal_router_render_retries`, `portal_router_render_delay` | how long it waits for the portal's boot render of the slot fragment | `30`, `2` |
 | `portal_acl_docker_socket` | Docker Engine API socket for the opt-in router SIGHUP. Empty: no socket is mounted and no signal is sent. Set, it is mounted read-write and regrouped to the portal's gid, which makes the portal root on the host (GHSA-6828); zenohd 1.9 ignores SIGHUP, so leave it empty | `""` |
 | `portal_docker_host_socket`, `portal_docker_socket_group` | with `portal_acl_docker_socket` empty, a socket at this path that an earlier deploy left with the portal's gid (65532) is given back to this group, mode 0660 (`tasks/docker-socket.yml`) | `/var/run/docker.sock`, `docker` |
 | `portal_acl_storage_dir_prefix` | per-vendor rocksdb parent dir | `/var/lib/goat-zenoh/rocksdb` |

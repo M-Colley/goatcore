@@ -696,3 +696,21 @@ portal_slot_ranges: "{{ goatnet_slot_ranges | default('') }}"
 #     the hub it accepts every write; anywhere else it refuses every write
 #     whose class is not in the list. With no site it ignores the setting. ---
 portal_island_write_classes: "{{ island_write_classes | default([]) }}"
+
+# After the portal starts, tasks/router-wait.yml waits for the router its
+# start recreates (the slot-fragment reload, GHSA-rr3p) to answer again, and
+# refuses with GB-576 when it does not. The router's REST port on this host,
+# the reload unit and script the goat-zenoh role installs, and three budgets:
+# the portal's boot render (30 x 2 s); the load (40 x 10 s, longer than the
+# reload's 300 s batch window, zenoh_slot_reload_interval_s); the router's
+# answer (100 x 3 s; a router with a thousand slot storages answers after
+# about 45 s).
+portal_router_rest_url: "http://127.0.0.1:{{ goat_zenoh_rest_port | default(8000) }}"
+portal_slot_reload_unit: "{{ zenoh_stack | default('goat-zenoh') }}-slot-fragment-reload.service"
+portal_slot_reload_script: "/usr/local/sbin/{{ zenoh_stack | default('goat-zenoh') }}-slot-fragment-reload"
+portal_router_render_retries: 30
+portal_router_render_delay: 2
+portal_router_load_retries: 40
+portal_router_load_delay: 10
+portal_router_wait_retries: 100
+portal_router_wait_delay: 3

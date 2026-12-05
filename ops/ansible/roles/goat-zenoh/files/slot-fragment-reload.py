@@ -36,8 +36,15 @@ Exit 0 when in sync, waiting for the batch window, or reloaded; 1 when a
 recreate left the router down (the loaded state is then not advanced, so the
 next run retries).
 
+--check restarts nothing: it exits 0 when the router has loaded the config's
+slot fragment (or there is none to load) and 3 when the load is still owed,
+waiting for its window or retried. The portal role uses it after a deploy
+(roles/goat-zenoh-portal/tasks/router-wait.yml): a run of the unit that exits
+0 may only have deferred the load.
+
 usage: slot-fragment-reload.py --config PATH --restart CMD --container NAME
                                [--interval S] [--min-gap S] [--settle S]
+       slot-fragment-reload.py --config PATH --check
 """
 import argparse
 import hashlib
@@ -135,14 +142,18 @@ def atomic_write(path, text):
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--restart", required=True, help="shell command that recreates the router")
-    ap.add_argument("--container", required=True)
+    ap.add_argument("--restart", help="shell command that recreates the router")
+    ap.add_argument("--container")
+    ap.add_argument("--check", action="store_true",
+                    help="restart nothing: exit 0 when the config's fragment is loaded, 3 when it is owed")
     ap.add_argument("--interval", type=int, default=300)
     ap.add_argument("--min-gap", type=int, default=15)
     ap.add_argument("--settle", type=int, default=5)
     ap.add_argument("--prompt-burst", type=int, default=4,
                     help="prompt (removal) recreates allowed per --interval; further removals wait for the interval")
     a = ap.parse_args(argv)
+    if not a.check and not (a.restart and a.container):
+        ap.error("--restart and --container are required unless --check")
 
     loaded_path = os.path.join(os.path.dirname(a.config), "slot-fragment.loaded.json5")
     reloads_path = os.path.join(os.path.dirname(a.config), "slot-fragment.reloads")
@@ -167,6 +178,9 @@ def main(argv):
     if loaded == desired:
         print("in sync")
         return 0
+    if a.check:
+        print(f"not loaded: the router has not loaded the slot fragment in {a.config}")
+        return 3
 
     removed = leaf_cns(loaded) - leaf_cns(desired) if loaded is not None else {"(unknown loaded state)"}
     added = leaf_cns(desired) - leaf_cns(loaded)
