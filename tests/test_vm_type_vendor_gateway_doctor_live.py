@@ -47,8 +47,8 @@ class DoctorLive(unittest.TestCase):
         self.assertLess(at("phase-13-again"), at("doctor-live-stopped"))
         self.assertLess(at("doctor-live-stopped"), at("router-gone"))
 
-    def test_arm64_expects_the_small_computer_rows_to_fail(self):
-        self.assertIn('VG_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || VG_LIVE_EXIT=1', self.src)
+    def test_a_small_computer_expects_the_small_computer_rows_to_fail(self):
+        self.assertIn('VG_LIVE_EXIT=0; [ "$VM_FAMILY" != small-computer ] || VG_LIVE_EXIT=1', self.src)
 
 
 if __name__ == "__main__":

@@ -8,13 +8,15 @@
 GOATSTUFF_REPO="${GOATSTUFF_REPO:-https://github.com/usareur-af/goatstuff}"
 GOATSTUFF_REF=f878cab5cb20d541d1c13baf462ee632980fb1e4
 STAND_IN_IMAGE="registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a"
-# A small computer on arm64, whose doctor --target --live rows then say the VM
-# is not a Pi the builder made; on amd64 the family a Thor is, host-class.
-if [ "$VM_ARCH" = arm64 ]; then
+# The platform family: run.sh --family names it; else small-computer on arm64, whose
+# doctor --target --live rows then say the VM is not a Pi the builder made, and on
+# amd64 the family a Thor is, host-class.
+VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && echo small-computer || echo host-class)}"
+if [ "$VM_FAMILY" = small-computer ]; then
   HOST_VARS="platform_family: small-computer"
   LIVE_EXIT=1; LIVE_SAYS=("small-computer $NODE board" "small-computer $NODE root" "is not on an encrypted device")
 else
-  HOST_VARS="platform_family: host-class"
+  HOST_VARS="platform_family: $VM_FAMILY"
   LIVE_EXIT=0; LIVE_SAYS=("no machine of it declares the small-computer family")
 fi
 # The group does not take the site group's values: phase 13 mints the machine's SPIRE

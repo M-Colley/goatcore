@@ -79,7 +79,9 @@ TAP_RECORD="goatrope_record:
   filter: \"\"
   file_mb: 5
   files: 4"
-TAP_INLINE="platform_family: small-computer
+# The platform family: small-computer unless run.sh --family names another.
+VM_FAMILY="${VM_FAMILY:-small-computer}"
+TAP_INLINE="platform_family: $VM_FAMILY
 tap:
   mode: inline
   ports: [tap0, tap1]
@@ -87,7 +89,7 @@ tap:
 $TAP_RECORD
   ports: [tap0]
 tap_watchdog_module: i6300esb"
-TAP_LISTEN="platform_family: small-computer
+TAP_LISTEN="platform_family: $VM_FAMILY
 tap:
   mode: listen
   source: bypass-relay
@@ -268,11 +270,11 @@ tap_feed_first_bite() {
 }
 
 type_cases() {
-  tap_declare "no tap declared" "platform_family: small-computer
+  tap_declare "no tap declared" "platform_family: $VM_FAMILY
 $TAP_RECORD
   ports: [tap0]" > /dev/null
   step refused-no-mode 2 "GB-380" "declare no tap" "!Phase 1 ·" -- "${JOIN[@]}" --dry-run
-  tap_declare "management on a tap port" "platform_family: small-computer
+  tap_declare "management on a tap port" "platform_family: $VM_FAMILY
 tap:
   mode: inline
   ports: [tap0, tap1]

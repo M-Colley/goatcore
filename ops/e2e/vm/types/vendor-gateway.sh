@@ -13,8 +13,10 @@
 # listener on the machine), and phase 13 run again leaves the running bridge as it is.
 # The picogrid-ecn destination itself needs the vendor's service and its credentials,
 # which no public run has, so the configuration names only an open-standard destination.
-HOST_VARS="platform_family: host-class"
-[ "$VM_ARCH" != arm64 ] || HOST_VARS="platform_family: small-computer"
+# The platform family: run.sh --family names it; else host-class on amd64 and
+# small-computer on arm64.
+VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && echo small-computer || echo host-class)}"
+HOST_VARS="platform_family: $VM_FAMILY"
 PUBLIC="vendor-bridge-picogrid-ecn"
 OPT_IN="vendor-bridge-picogrid-ecn"
 VG_FILE="vendor-bridges-picogrid-ecn_0.1.0_linux_$VM_ARCH.tar.gz"
@@ -23,10 +25,10 @@ VG_ZENOH_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.
 VG_ZENOH="goat-vm-zenoh-$$"
 VG_COT_PORT=6969
 # doctor --target vendor-gateway --live reads the machine (each bridge's version, release,
-# configuration and service). On arm64 the machine is a small computer, whose board and
+# configuration and service). On the small-computer family, the machine's board and
 # root rows then say the VM is not a board the builder made, so doctor exits 1 there
 # while the vendor-bridges row passes.
-VG_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || VG_LIVE_EXIT=1
+VG_LIVE_EXIT=0; [ "$VM_FAMILY" != small-computer ] || VG_LIVE_EXIT=1
 GROUP_VARS="vendor_bridges:
   picogrid-ecn:
     gateway:

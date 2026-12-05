@@ -4,8 +4,12 @@
 # section 3.6). The real goatbuilder and the real plays run on a fresh clone of
 # this commit whose only goatnet is synthetic.
 #
-#   ops/e2e/vm/run.sh <type> --goatbuilder BIN [--arch amd64|arm64]
+#   ops/e2e/vm/run.sh <type> --goatbuilder BIN [--arch amd64|arm64] [--family F]
 #                     [--ubuntu 24.04] [--prepared] [--work DIR] [--record DIR] [--keep]
+#
+# --family (or VM_FAMILY) names the platform family the machine declares, one of
+# those its target type declares; without it the type file picks one. The record's
+# `family` says which.
 #
 # A VM here has no goatnet to join: there is no founder in it to enrol with, so
 # join-node's phases 3 and 7 to 12 and 15 are not run. The record names every
@@ -26,17 +30,18 @@ set -euo pipefail
 # (goatbuilder-output-levels.md: the default shows one line per step).
 export GOATBUILDER_LEVEL="${GOATBUILDER_LEVEL:-verbose}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../../.." && pwd)"
-TYPE=""; GB=""; VM_ARCH=amd64; VM_UBUNTU=24.04; WORK=""; RECORD=""; KEEP=0
+TYPE=""; GB=""; VM_FAMILY="${VM_FAMILY:-}"; VM_ARCH=amd64; VM_UBUNTU=24.04; WORK=""; RECORD=""; KEEP=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --goatbuilder) GB="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
     --arch) VM_ARCH="$2"; shift 2 ;;
+    --family) VM_FAMILY="$2"; shift 2 ;;
     --ubuntu) VM_UBUNTU="$2"; shift 2 ;;
     --work) WORK="$2"; shift 2 ;;
     --record) RECORD="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --prepared) export VM_PREPARED=yes; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     -*) echo "vm harness: unknown argument $1" >&2; exit 2 ;;
     *) TYPE="$1"; shift ;;
   esac
@@ -89,10 +94,24 @@ NODE=vm-node-1; SITE=zagros; ENV=zagros; GROUP="zagros_${TYPE//-/_}_hosts"; HOST
 COMPONENTS=""; GROUP_PINS=""; PUBLIC=""; OPT_IN=""
 # A type file may say its checkout doctor exits otherwise, and what it must show.
 DOCTOR_CHECKOUT_EXIT=0; DOCTOR_CHECKOUT_SAYS=()
+ASKED_FAMILY="$VM_FAMILY"
 # shellcheck disable=SC1090 # the type's own file
 . "$HERE/types/$TYPE.sh"
 # A type may hold its machine as another target type (TARGET), in that type's group.
 TARGET="${TARGET:-$TYPE}"; GROUP="zagros_${TARGET//-/_}_hosts"
+# A family named for the run is one the target type declares, and one the type file takes.
+if [ -n "$ASKED_FAMILY" ]; then
+  python3 - "$REPO/ops/goatbuilder/targets/$TARGET.yaml" "$TARGET" "$ASKED_FAMILY" <<'PY' || exit 2
+import sys, yaml
+path, target, asked = sys.argv[1:4]
+families = yaml.safe_load(open(path)).get("families") or []
+if asked not in families:
+    sys.exit("vm harness: %s declares the families %s, not %s" % (target, ", ".join(families), asked))
+PY
+  grep -q 'VM_FAMILY' "$HERE/types/$TYPE.sh" || { echo "vm harness: ops/e2e/vm/types/$TYPE.sh does not take a family; run it without --family" >&2; exit 2; }
+fi
+# The family the machine declares, for the record.
+FAMILY="${VM_FAMILY:-$(printf '%s\n' "$HOST_VARS" | sed -n 's/^platform_family: *//p' | head -1)}"
 
 export HOME_REAL="$HOME"; export HOME="$WORK/home"; mkdir -p "$HOME/.ssh" "$WORK/bin" "$WORK/tmp"; chmod 700 "$HOME/.ssh"
 export TMPDIR="$WORK/tmp" GOAT_MESH_PROBE=0 GOAT_DOOR_OPEN=0 GOAT_AWS_MODE=none GOAT_SECRET_STORE=env GOAT_NO_FUN=1 GOAT_EXPLAIN=0 GOAT_ANSIBLE_TRUNK_REMOTE=origin GIT_LFS_SKIP_SMUDGE=1
@@ -104,7 +123,7 @@ trap 'rc=$?; ! declare -F type_cleanup >/dev/null || type_cleanup; if [ "$KEEP" 
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-say "the VM: Ubuntu $VM_UBUNTU $VM_ARCH"
+say "the VM: Ubuntu $VM_UBUNTU $VM_ARCH${FAMILY:+, a machine of the $FAMILY family}"
 T0=$(date +%s)
 vm_up || exit 1
 BOOT=$(( $(date +%s) - T0 ))
@@ -183,15 +202,15 @@ type_cases
 not_run "phase 14: it reaches the machine at a mesh address, which needs phase 10"
 not_run "phase 15: the acceptance rows read a whole site"
 
-python3 - "$RECORD" "$TYPE" "$VM_ARCH" "$VM_UBUNTU" "$VM_ACCEL" "$VM_IMAGE_SHA256" "$VM_DISK_SHA256" "$VM_SIGNED" "$BOOT" "$(git -C "$REPO" rev-parse HEAD)" "$("$GB" --version 2>/dev/null | head -1)" "${NOT_RUN[@]}" <<'PY'
+python3 - "$RECORD" "$TYPE" "$VM_ARCH" "$FAMILY" "$VM_UBUNTU" "$VM_ACCEL" "$VM_IMAGE_SHA256" "$VM_DISK_SHA256" "$VM_SIGNED" "$BOOT" "$(git -C "$REPO" rev-parse HEAD)" "$("$GB" --version 2>/dev/null | head -1)" "${NOT_RUN[@]}" <<'PY'
 import json, os, sys
-rec, typ, arch, ubuntu, accel, sha, disk, signed, boot, commit, gb = sys.argv[1:12]
+rec, typ, arch, family, ubuntu, accel, sha, disk, signed, boot, commit, gb = sys.argv[1:13]
 steps = [json.loads(l) for l in open(os.path.join(rec, "steps.jsonl"))]
-json.dump({"schema": "goat-vm-type-run/v1", "type": typ, "arch": arch, "ubuntu": ubuntu, "accel": accel,
+json.dump({"schema": "goat-vm-type-run/v1", "type": typ, "arch": arch, "family": family or None, "ubuntu": ubuntu, "accel": accel,
            "image_sha256": sha, "disk_sha256": disk, "prepared_image": disk != sha, "image_signature_checked": signed == "yes", "boot_seconds": int(boot),
-           "goatcore": commit, "goatbuilder": gb, "steps": steps, "not_run": sys.argv[12:],
+           "goatcore": commit, "goatbuilder": gb, "steps": steps, "not_run": sys.argv[13:],
            "passed": all(s["ok"] for s in steps)}, open(os.path.join(rec, "result.json"), "w"), indent=1)
 PY
 for n in "${NOT_RUN[@]}"; do echo "NOT RUN $n"; done
-echo "vm harness: $TYPE on $VM_ARCH ($VM_ACCEL): $(grep -c '"ok": true' "$STEPS") of $(wc -l < "$STEPS" | tr -d ' ') steps as expected; record $RECORD/result.json"
+echo "vm harness: $TYPE on $VM_ARCH${FAMILY:+ ($FAMILY)} ($VM_ACCEL): $(grep -c '"ok": true' "$STEPS") of $(wc -l < "$STEPS" | tr -d ' ') steps as expected; record $RECORD/result.json"
 [ "$FAILS" = 0 ]

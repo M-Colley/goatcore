@@ -41,8 +41,8 @@ class DoctorLive(unittest.TestCase):
         self.assertLess(at("doctor-live-other-interface"), at("phase-13-put-right"))
         self.assertLess(at("decodes-after-rollback"), at("doctor-live-after-rollback"))
 
-    def test_arm64_expects_the_small_computer_rows_to_fail(self):
-        self.assertIn('FB_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || FB_LIVE_EXIT=1', self.src)
+    def test_a_small_computer_expects_the_small_computer_rows_to_fail(self):
+        self.assertIn('FB_LIVE_EXIT=0; [ "$VM_FAMILY" != small-computer ] || FB_LIVE_EXIT=1', self.src)
 
 
 if __name__ == "__main__":

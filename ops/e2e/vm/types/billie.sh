@@ -9,8 +9,10 @@
 # the machine to its declaration, and warns of a kid that runs undeclared.
 VM_TAPS=1
 VM_MEM=4096
-HOST_VARS="platform_family: host-class"
-[ "$VM_ARCH" != arm64 ] || HOST_VARS="platform_family: small-computer"
+# The platform family: run.sh --family names it; else host-class on amd64 and
+# small-computer on arm64.
+VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && echo small-computer || echo host-class)}"
+HOST_VARS="platform_family: $VM_FAMILY"
 # The public pins' rows, at open-billie 0.3.0's one signed SHA256SUMS.
 PUBLIC="billie-platform billie-kid-weather-station-bite"
 OPT_IN="billie-platform billie-kid-weather-station-bite"

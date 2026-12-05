@@ -17,14 +17,16 @@ FB_PIN2="USAREUR-AF/first-bite@v1.2.0-rc.2@sha256:2259c13ee71e79e37d7c35fb4b3e62
 FB2_amd64="first-bite-1.2.0-rc.2-x86_64-linux-gnu.tar.gz"
 FB2_arm64="first-bite-1.2.0-rc.2-aarch64-linux-gnu.tar.gz"
 FB_FILE2="$(eval echo "\$FB2_$VM_ARCH")"
-HOST_VARS="platform_family: host-class
+# The platform family: run.sh --family names it; else host-class on amd64 and
+# small-computer on arm64.
+VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && echo small-computer || echo host-class)}"
+HOST_VARS="platform_family: $VM_FAMILY
 first_bite_interface: tap0
 first_bite_dictionary: weather-station"
-[ "$VM_ARCH" != arm64 ] || HOST_VARS="${HOST_VARS/host-class/small-computer}"
 # doctor --target first-bite --live reads the machine (its release, settings and service).
-# On arm64 the machine is a small computer, whose board and root rows then say the VM is
+# On the small-computer family, the machine's board and root rows say the VM is
 # not a board the builder made, so doctor exits 1 there while the first-bite row passes.
-FB_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || FB_LIVE_EXIT=1
+FB_LIVE_EXIT=0; [ "$VM_FAMILY" != small-computer ] || FB_LIVE_EXIT=1
 COMPONENTS="  first-bite:
     var: first_bite_release
     artifact_type: release

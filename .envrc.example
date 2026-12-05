@@ -3528,6 +3528,9 @@ export VM_CPUS=""
 # ops/e2e/vm/vm.sh
 export VM_DISK_SIZE=""
 
+# ops/e2e/vm/run.sh, ops/e2e/vm/types/billie.sh …
+export VM_FAMILY=""
+
 # ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_IMAGES=""
 
