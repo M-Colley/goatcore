@@ -198,6 +198,12 @@ loop's lowest org id. The id stays an integer rather than the text id of §2 so 
 export copies it to SQLite unchanged. Both edges of a loop are kept; an operator breaks it.
 `console-x3-parent-cycle-both-sides` passes across a cut and inside the replication delay.
 
+Built, for rule X12 in the console's org registry (inventory C35; org store schema version 5,
+applied with a site, `orgstore/cutoff.go`): an org merge or unmerge is refused (409
+`org_merge_cut_off`) while any Spock subscription of the org registry's database is not
+`replicating`, read through `orgs_subscriptions_not_replicating()`. A single-site console makes
+no such check. `console-x12-merge-refused-while-cut-off` passes across a cut.
+
 Not built: `owner_site` on the other class 2 records; a check that `GOAT_SITE` names this
 database's Spock node (with the replication sets, P3); slot ranges; and
 `ownership_takeovers`.

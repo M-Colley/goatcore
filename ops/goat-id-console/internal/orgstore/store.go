@@ -40,10 +40,11 @@ var schemaSQL string
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
 // tables and columns unchanged. Version 2 adds orgs.owner_site (owner.go),
 // version 3 the value_collisions view (valuecollisions.go), version 4 site-unique
-// parent edge ids and parent cycles in that view (parentcycles.go); they are applied
+// parent edge ids and parent cycles in that view (parentcycles.go), version 5
+// the replication check a merge makes (cutoff.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
-var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}, {Version: 3, SQL: valueCollisionsSQL}, {Version: 4, SQL: parentCyclesSQL}}
+var Migrations = []pgstore.Migration{{Version: 1, SQL: schemaSQL}, {Version: 2, SQL: ownerSiteSQL}, {Version: 3, SQL: valueCollisionsSQL}, {Version: 4, SQL: parentCyclesSQL}, {Version: 5, SQL: cutOffSQL}}
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
 // comes after every table it references). cmd/store-migrate copies them in
@@ -89,7 +90,10 @@ var (
 	// the org (owner.go).
 	ErrNotOwnerSite = errors.New("another site owns this org")
 	ErrCycle        = errors.New("parent edge would create a cycle")
-	ErrValidation   = errors.New("validation")
+	// ErrCutOff: a merge or unmerge while the org registry is not
+	// replicating with every other site (cutoff.go).
+	ErrCutOff     = errors.New("org registry not replicating")
+	ErrValidation = errors.New("validation")
 )
 
 // Org is one registry row.
