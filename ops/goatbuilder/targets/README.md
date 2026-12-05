@@ -193,6 +193,20 @@ A pin that is not a release pin, or a `goatrope` that is not a release
 component, is refused before any phase (GB-381), never skipped. No site declares a tap, so `standup`
 builds none.
 
+## A goatrope machine
+
+`goatrope.yaml` is a network tap that also runs goatrope's decode-and-send
+role. It declares its `tap:` as a network tap does (GB-380), and two inputs
+goatrope's play is written from: `goatrope_record`, the recording, and
+`goatrope_extra_toml`, the `[[send]]` sections that make it more than a tap.
+Either one unset or empty is refused before any phase (GB-414); a machine that
+only records the link is a `network-tap`. Phase 13 is the network tap's:
+`network-tap-machine.yml`, then the release component `goatrope` where the
+pins have one for the type's group, else a declared skip. A goatnet that opts
+in to goatrope carries its pin on this type's group too. The type declares no
+NetBird group, so `join-node` refuses its enrolment (GB-430). goatrope's relay
+role is not part of the type.
+
 ## An octo-pod
 
 `octo-pod.yaml` names the release component `octo-pod`, as the tap names
