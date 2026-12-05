@@ -140,8 +140,12 @@ openssl verify -CAfile "$ROOT_CERT" "$LEAF_CERT" >/dev/null || die "leaf does no
 #     and checks it against the release's own .sha256 before installing.
 GOAT_RELEASES="${GOAT_RELEASES:-https://github.com/usareur-af/goatcore/releases/download}"
 if ! on_host "command -v goat >/dev/null"; then
-  ver="$(goat --version 2>/dev/null | awk '{print $2}')"
-  [ -n "$ver" ] || die "goat is on neither this machine nor $MGMT_HOST: build it first (docs/tutorials/00-goatlite.md section 1)"
+  # The version comes from this machine's goat; under pipefail a missing one
+  # would end the script at the pipe below, with no word of why.
+  command -v goat >/dev/null \
+    || die "goat is not on PATH here, and $MGMT_HOST has none: this step installs there the goat-cli release of this machine's goat. Build it (docs/tutorials/00-goatlite.md section 1), put it on PATH, then re-run"
+  ver="$(goat --version 2>/dev/null | awk '{print $2}')" || ver=""
+  [ -n "$ver" ] || die "goat is on PATH here but 'goat --version' names no version: rebuild it (docs/tutorials/00-goatlite.md section 1), then re-run"
   echo "installing goat $ver on $MGMT_HOST from $GOAT_RELEASES/goat-cli-v$ver"
   on_host "set -e; case \$(uname -m) in x86_64) a=amd64 ;; aarch64|arm64) a=arm64 ;; *) echo \"no goat-cli release for \$(uname -m)\" >&2; exit 1 ;; esac
     t=\$(mktemp -d); cd \"\$t\"

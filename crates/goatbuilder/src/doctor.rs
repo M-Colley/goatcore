@@ -281,6 +281,16 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             if !partners.is_empty() {
                 checks.push(compose_row(&env.name, &partners, Cmd::new("docker").args(["compose", "version"]).output()));
             }
+            // Phase 12's probe step installs on the management machine the goat-cli
+            // release of the goat on this machine (create-assay-probe-identity.sh).
+            for site in env.sites.iter().filter(|s| assay_probe_declared(repo, &s.name)) {
+                let goat = if which("goat") {
+                    Cmd::new("goat").arg("--version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                } else {
+                    None
+                };
+                checks.push(assay_goat_row(&site.name, goat));
+            }
             if env.converger != "pull-agent" {
                 checks.push(reach_check(repo, env));
             }
@@ -1552,6 +1562,33 @@ fn ansible_row(out: std::io::Result<std::process::Output>) -> Check {
     }
 }
 
+/// Whether site `site`'s group (`<site>_hosts`, hyphens as underscores, the
+/// group standup reads) declares `assay_probe_enabled` true in its vars.yml, read
+/// as phase 12 reads it: a top-level key with a true value (true, yes, on or 1,
+/// any case, quoted or not).
+fn assay_probe_declared(repo: &Path, site: &str) -> bool {
+    let f = repo.join("ops/ansible/group_vars").join(format!("{}_hosts", site.replace('-', "_"))).join("vars.yml");
+    let Ok(t) = std::fs::read_to_string(f) else { return false };
+    t.lines().any(|l| {
+        let Some(v) = l.strip_prefix("assay_probe_enabled:") else { return false };
+        let v = v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+        matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1")
+    })
+}
+
+/// goat on this machine (`version`, its `goat --version` line; None when it is
+/// not on PATH or does not run), for a site that declares assay_probe_enabled:
+/// phase 12's probe step installs on the management machine the goat-cli
+/// release of this machine's goat, and stops without one.
+fn assay_goat_row(site: &str, version: Option<String>) -> Check {
+    let name = format!("site:{site}:goat");
+    let why = format!("site {site} declares assay_probe_enabled, and phase 12 installs on its management machine the goat-cli release of the goat on this machine");
+    match version.filter(|v| !v.is_empty()) {
+        Some(v) => ok(&name, format!("{v} ({why})")),
+        None => refused(&name, format!("goat is not on PATH, or does not run: {why}"), "build goat (docs/tutorials/00-goatlite.md section 1) and put it on PATH, then: goat --version"),
+    }
+}
+
 /// `docker compose version` on this machine, for an environment that declares
 /// peerings with `partners`: `goatbuilder federate` phase 12 deploys the edge
 /// with `docker compose`, and `plan` refuses without it (GB-146). GB-543 says
@@ -2654,6 +2691,31 @@ mod tests {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    /// Phase 12's probe step installs on the management machine the goat-cli
+    /// release of the goat on this machine (create-assay-probe-identity.sh): a
+    /// site whose group declares assay_probe_enabled needs goat here.
+    #[test]
+    fn a_declared_assay_probe_needs_goat_on_this_machine() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        assert!(!assay_probe_declared(r, "dev-a"), "no group_vars: nothing declared");
+        write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", "site_id: dev-a\nassay_probe_enabled: false\n");
+        assert!(!assay_probe_declared(r, "dev-a"));
+        write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", "site_id: dev-a\n  assay_probe_enabled: true\n");
+        assert!(!assay_probe_declared(r, "dev-a"), "an indented key is a field inside a structure");
+        for v in ["true", "True", "yes", "on", "1", "\"true\"", "true  # the assay's goat rows"] {
+            write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", &format!("site_id: dev-a\nassay_probe_enabled: {v}\n"));
+            assert!(assay_probe_declared(r, "dev-a"), "{v}");
+        }
+        let missing = assay_goat_row("dev-a", None);
+        assert!(!missing.ok);
+        assert_eq!(missing.name, "site:dev-a:goat");
+        assert!(missing.detail.contains("goat is not on PATH") && missing.detail.contains("assay_probe_enabled"), "{}", missing.detail);
+        assert!(missing.fix.as_deref().unwrap_or("").contains("docs/tutorials/00-goatlite.md"), "{:?}", missing.fix);
+        let here = assay_goat_row("dev-a", Some("goat 0.12.0".into()));
+        assert!(here.ok && here.detail.starts_with("goat 0.12.0"), "{}", here.detail);
     }
 
     /// goat-get's release token lives in its role defaults, not group_vars: the
