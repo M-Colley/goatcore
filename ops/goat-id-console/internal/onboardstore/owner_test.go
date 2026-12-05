@@ -339,7 +339,12 @@ func TestOffboardRequeueOnlyAtTheClaimingSite(t *testing.T) {
 	if err := b.ClaimOffboard(ctx, p.ID); err != nil {
 		t.Fatalf("claim offboard at site_b: %v", err)
 	}
-	backdateClaim(t, a, p.ID, time.Now().Add(-20*time.Minute).Unix())
+	// The claim is site_b's own row (local.go); the two stores share one
+	// database here, so the site column is what keeps it site_b's.
+	if _, err := a.DB().ExecContext(ctx, `UPDATE offboard_claims SET claimed_at = $1 WHERE proposal_id = $2`,
+		time.Now().Add(-20*time.Minute).Unix(), p.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	moved, err := a.RequeueStaleClaims(ctx, 10*time.Minute)
 	if err != nil {

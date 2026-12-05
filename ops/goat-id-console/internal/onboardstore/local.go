@@ -11,7 +11,7 @@ import (
 // island-mode-multi-writer.md §3.2). They exist only in a store opened with a
 // site (migration version 7); spock_mesh_admin_local_tables lists them, and
 // ops/ci/check-admin-repset-tables.py holds the two lists equal.
-var LocalTables = []string{"ssh_key_installs"}
+var LocalTables = []string{"ssh_key_installs", "offboard_claims"}
 
 // localTablesSQL is migration version 7, applied only by a store opened with a
 // site. It moves the installer's reports on an ssh key off the replicated
@@ -110,4 +110,136 @@ func (s *Store) localReportLanded(ctx context.Context, id string, affected func(
 		return gerr
 	}
 	return ErrSSHKeyWrongState
+}
+
+// offboardClaimsSQL is migration version 8, applied only by a store opened
+// with a site. It moves an offboard's claim off the replicated proposal row
+// (inventory C11, class 3).
+//
+// Any site's runner may run an offboard: the NetBird and Kratos revokes are
+// idempotent and land in the revocation ledgers. Its claim, the lease that
+// stops a second runner at the same site from running it too, is that site's
+// own business. Written to onboard_proposals it was one more write of the row
+// both sites' results write, and so one more conflict on heal. With a site the
+// claim is a row of offboard_claims, which never replicates; the proposal
+// reads as offboarding at the site holding the claim, and the result moves
+// the replicated row from offboard-requested to its outcome.
+const offboardClaimsSQL = `
+CREATE TABLE IF NOT EXISTS offboard_claims (
+    proposal_id TEXT COLLATE "C" PRIMARY KEY,
+    site        TEXT COLLATE "C" NOT NULL,
+    claimed_at  BIGINT NOT NULL
+);
+`
+
+// effectiveStatus is the SQL for a proposal's status as this site reads it;
+// with a site it appends the site to args and names it.
+func (s *Store) effectiveStatus(args []any) (string, []any) {
+	if s.site.SingleSite() {
+		return "status", args
+	}
+	args = append(args, s.site.Site)
+	return fmt.Sprintf(`(CASE WHEN status = 'offboard-requested' AND EXISTS
+	          (SELECT 1 FROM offboard_claims c WHERE c.proposal_id = onboard_proposals.id AND c.site = $%d)
+	         THEN 'offboarding' ELSE status END)`, len(args)), args
+}
+
+// applyLocalClaims gives each proposal this site holds an offboard claim on
+// the claimed state: status offboarding, the claim's time, this site.
+func (s *Store) applyLocalClaims(ctx context.Context, ps []Proposal) error {
+	if s.site.SingleSite() {
+		return nil
+	}
+	var ids []string
+	for _, p := range ps {
+		if p.Status == ProposalOffboardRequested {
+			ids = append(ids, p.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var claims []struct {
+		ID string `db:"proposal_id"`
+		At int64  `db:"claimed_at"`
+	}
+	if err := s.db.SelectContext(ctx, &claims,
+		`SELECT proposal_id, claimed_at FROM offboard_claims WHERE proposal_id = ANY($1) AND site = $2`, ids, s.site.Site); err != nil {
+		return fmt.Errorf("read offboard claims: %w", err)
+	}
+	at := map[string]int64{}
+	for _, c := range claims {
+		at[c.ID] = c.At
+	}
+	for i := range ps {
+		if t, ok := at[ps[i].ID]; ok && ps[i].Status == ProposalOffboardRequested {
+			ps[i].Status, ps[i].ClaimedAt, ps[i].ClaimSite = ProposalOffboarding, t, s.site.Site
+		}
+	}
+	return nil
+}
+
+// claimOffboardHere takes this site's claim on a queued offboard.
+func (s *Store) claimOffboardHere(ctx context.Context, id string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO offboard_claims (proposal_id, site, claimed_at)
+		SELECT id, $4, $2 FROM onboard_proposals WHERE id = $1 AND status = $3
+		   AND NOT EXISTS (SELECT 1 FROM onboard_actions WHERE proposal_id = onboard_proposals.id AND status IN ('claimed', 'delivering'))
+		ON CONFLICT (proposal_id) DO NOTHING`,
+		id, time.Now().Unix(), ProposalOffboardRequested, s.site.Site)
+	if err != nil {
+		return 0, fmt.Errorf("claim offboard: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// requeueLocalOffboardClaims drops this site's offboard claims older than
+// cutoff, so the offboard is queued here again. The replicated row is not
+// written: it still says offboard-requested.
+func (s *Store) requeueLocalOffboardClaims(ctx context.Context, cutoff int64, note string) ([]Proposal, error) {
+	var ps []Proposal
+	if err := s.db.SelectContext(ctx, &ps,
+		`DELETE FROM offboard_claims c USING onboard_proposals p
+		  WHERE c.proposal_id = p.id AND c.claimed_at <= $1 AND c.site = $2
+		 RETURNING p.*`, cutoff, s.site.Site); err != nil {
+		return nil, fmt.Errorf("requeue stale offboard claims: %w", err)
+	}
+	for i := range ps {
+		ps[i].ClaimedAt = 0
+		ps[i].Note = note
+	}
+	return ps, nil
+}
+
+// setOffboardResultHere records the result of an offboard this site claimed,
+// moving the replicated row from offboard-requested to the outcome, and drops
+// the claim. Any site's result is accepted: both sites' runners may cut the
+// same person, and the result is the same. A row the replicated record already
+// says is offboarding (claimed before schema version 8, or by a site not yet
+// on it) takes its result as before.
+func (s *Store) setOffboardResultHere(ctx context.Context, id, status, note, operatorAudit string) error {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set offboard result: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE onboard_proposals SET status = $1,
+		   note = CASE WHEN $2 <> '' THEN $3 ELSE note END,
+		   offboard_operator_audit = $4
+		 WHERE id = $5 AND (status = $8 OR (status = $6
+		   AND EXISTS (SELECT 1 FROM offboard_claims c WHERE c.proposal_id = onboard_proposals.id AND c.site = $7)))`,
+		status, note, note, operatorAudit, id, ProposalOffboardRequested, s.site.Site, ProposalOffboarding)
+	if err != nil {
+		return fmt.Errorf("set offboard result: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("set offboard result: count affected rows: %w", err)
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM offboard_claims WHERE proposal_id = $1 AND site = $2`, id, s.site.Site); err != nil {
+		return fmt.Errorf("set offboard result: drop the claim: %w", err)
+	}
+	return tx.Commit()
 }

@@ -378,8 +378,10 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 	query := `SELECT * FROM onboard_proposals WHERE 1=1`
 	var args []any
 	if status != "" {
+		var eff string
+		eff, args = s.effectiveStatus(args)
 		args = append(args, status)
-		query += fmt.Sprintf(` AND status = $%d`, len(args))
+		query += fmt.Sprintf(` AND `+eff+` = $%d`, len(args))
 	}
 	if email != "" {
 		args = append(args, email)
@@ -388,6 +390,9 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 	query += ` ORDER BY ` + newestFirst
 	err := s.db.SelectContext(ctx, &ps, query, args...)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.applyLocalClaims(ctx, ps); err != nil {
 		return nil, err
 	}
 	return ps, nil
@@ -403,7 +408,11 @@ func (s *Store) GetProposal(ctx context.Context, id string) (*Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &p, nil
+	one := []Proposal{p}
+	if err := s.applyLocalClaims(ctx, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 // ActiveProposalForEmail returns the newest still-in-flight or already-onboarded
@@ -655,6 +664,9 @@ func (s *Store) ListDepartures(ctx context.Context) ([]Proposal, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list departures: %w", err)
 	}
+	if err := s.applyLocalClaims(ctx, ps); err != nil {
+		return nil, err
+	}
 	return ps, nil
 }
 
@@ -702,6 +714,9 @@ func (s *Store) SetOffboardResult(ctx context.Context, id, status, note, operato
 	if status != ProposalOffboarded && status != ProposalOffboardFailed {
 		return fmt.Errorf("set offboard result: %q is not an offboard result", status)
 	}
+	if !s.site.SingleSite() {
+		return s.setOffboardResultHere(ctx, id, status, note, operatorAudit)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET status = $1,
 		   note = CASE WHEN $2 <> '' THEN $3 ELSE note END,
@@ -727,21 +742,23 @@ func (s *Store) SetOffboardResult(ctx context.Context, id, status, note, operato
 // own initiative.
 func (s *Store) ClaimOffboard(ctx context.Context, id string) error {
 	// An offboard may be claimed at any site (inventory C11). With a site
-	// configured the claim records which one, so that only it requeues the
-	// claim (RequeueStaleClaims).
-	set, args := "", []any{ProposalOffboarding, time.Now().Unix(), id, ProposalOffboardRequested}
-	if !s.site.SingleSite() {
-		args = append(args, s.site.Site)
-		set = fmt.Sprintf(", claim_site = $%d", len(args))
-	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET status = $1, claimed_at = $2`+set+` WHERE id = $3 AND status = $4
+	// configured the claim is this site's own row (local.go, offboard_claims)
+	// and the replicated row is not written.
+	var n int64
+	var err error
+	if s.site.SingleSite() {
+		var res sql.Result
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_proposals SET status = $1, claimed_at = $2 WHERE id = $3 AND status = $4
          AND NOT EXISTS (SELECT 1 FROM onboard_actions WHERE proposal_id = onboard_proposals.id AND status IN ('claimed', 'delivering'))`,
-		args...)
-	if err != nil {
-		return fmt.Errorf("claim offboard: %w", err)
+			ProposalOffboarding, time.Now().Unix(), id, ProposalOffboardRequested)
+		if err != nil {
+			return fmt.Errorf("claim offboard: %w", err)
+		}
+		n, err = res.RowsAffected()
+	} else {
+		n, err = s.claimOffboardHere(ctx, id)
 	}
-	n, err := res.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("claim offboard: count affected rows: %w", err)
 	}
@@ -1286,6 +1303,14 @@ func (s *Store) RequeueStaleClaims(ctx context.Context, after time.Duration) ([]
 	now := time.Now()
 	cutoff := now.Add(-after).Unix()
 	var moved []Proposal
+	if !s.site.SingleSite() {
+		local, err := s.requeueLocalOffboardClaims(ctx, cutoff,
+			fmt.Sprintf("re-queued: runner did not report back within %s", after))
+		if err != nil {
+			return nil, err
+		}
+		moved = append(moved, local...)
+	}
 	for _, p := range ps {
 		// A row claimed before this column existed has claimed_at 0; fall back
 		// to created_at so it still recovers rather than staying stranded. It's

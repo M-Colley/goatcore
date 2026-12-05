@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
 )
@@ -84,5 +85,72 @@ func TestLocalTablesAreNotReplicated(t *testing.T) {
 	}
 	if !slices.Contains(LocalTables, "ssh_key_installs") {
 		t.Fatalf("LocalTables = %v, want ssh_key_installs", LocalTables)
+	}
+}
+
+// With a site, an offboard's claim is this site's own: the proposal reads as
+// offboarding here and offboard-requested on the replicated row, the result
+// moves the replicated row once, and a stale claim is dropped without writing
+// the row (inventory C11, class 3).
+func TestOffboardClaimStaysAtItsSite(t *testing.T) {
+	ctx := context.Background()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	p := &Proposal{ID: "prop-off-local", Sponsor: "s", Env: "zagros", Handle: "h", Email: "h@example.org",
+		Status: ProposalOffboardRequested, ManifestJSON: "{}"}
+	if err := a.CreateProposal(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	raw := func() string {
+		t.Helper()
+		var st string
+		if err := a.DB().QueryRowContext(ctx, `SELECT status FROM onboard_proposals WHERE id = $1`, p.ID).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if err := a.ClaimOffboard(ctx, p.ID); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	got, err := a.GetProposal(ctx, p.ID)
+	if err != nil || got.Status != ProposalOffboarding || got.ClaimedAt == 0 || got.ClaimSite != "site_a" {
+		t.Fatalf("after the claim = %+v, %v; want offboarding, claimed here", got, err)
+	}
+	if st := raw(); st != ProposalOffboardRequested {
+		t.Fatalf("replicated status = %s, want offboard-requested: a claim writes no replicated row", st)
+	}
+	if err := a.ClaimOffboard(ctx, p.ID); !errors.Is(err, ErrProposalNotOffboardRequested) {
+		t.Fatalf("second claim: err = %v, want ErrProposalNotOffboardRequested", err)
+	}
+	if queued, err := a.ListProposals(ctx, ProposalOffboardRequested); err != nil || slices.ContainsFunc(queued, func(x Proposal) bool { return x.ID == p.ID }) {
+		t.Fatalf("offboard queue = %v, %v; want the claimed proposal off it", queued, err)
+	}
+	if running, err := a.ListProposals(ctx, ProposalOffboarding); err != nil || !slices.ContainsFunc(running, func(x Proposal) bool { return x.ID == p.ID }) {
+		t.Fatalf("offboarding list = %v, %v; want the claimed proposal on it", running, err)
+	}
+
+	// A claim older than the window is dropped, and the offboard is queued here again.
+	if _, err := a.DB().ExecContext(ctx, `UPDATE offboard_claims SET claimed_at = 1 WHERE proposal_id = $1`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := a.RequeueStaleClaims(ctx, time.Minute)
+	if err != nil || !slices.ContainsFunc(moved, func(x Proposal) bool { return x.ID == p.ID && x.Status == ProposalOffboardRequested }) {
+		t.Fatalf("requeue = %v, %v; want the proposal back as offboard-requested", moved, err)
+	}
+	if got, _ := a.GetProposal(ctx, p.ID); got.Status != ProposalOffboardRequested {
+		t.Fatalf("after the requeue status = %s, want offboard-requested", got.Status)
+	}
+
+	if err := a.ClaimOffboard(ctx, p.ID); err != nil {
+		t.Fatalf("claim again: %v", err)
+	}
+	if err := a.SetOffboardResult(ctx, p.ID, ProposalOffboarded, "", "recorded"); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if st := raw(); st != ProposalOffboarded {
+		t.Fatalf("replicated status = %s, want offboarded", st)
+	}
+	var claims int
+	if err := a.DB().GetContext(ctx, &claims, `SELECT count(*) FROM offboard_claims WHERE proposal_id = $1`, p.ID); err != nil || claims != 0 {
+		t.Fatalf("claims left = %d, %v; want 0", claims, err)
 	}
 }

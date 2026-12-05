@@ -395,6 +395,7 @@ jobs:
           console-c2-reactivation-decline-owner-only
           console-c3-hold-release-both-sides
           console-c3-invite-revoke-vs-consume
+          console-c3-offboard-runs-at-both-sites
           console-c3-operator-key-revoke-both-sides
           console-c4-invite-token-both-sides
           console-c4-operator-key-both-sides

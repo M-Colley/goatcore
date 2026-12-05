@@ -290,9 +290,11 @@ spock_mesh_admin_local_tables:
     - carriage_pod_visits
     - vendor_topic_activity
   # onboardstore.LocalTables: an installer's reports on an ssh key, at the
-  # site the host reached (inventory C24, rule X9).
+  # site the host reached (inventory C24, rule X9); an offboard's claim, at
+  # the site whose runner took it (C11).
   id_console_onboard:
     - ssh_key_installs
+    - offboard_claims
   id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary

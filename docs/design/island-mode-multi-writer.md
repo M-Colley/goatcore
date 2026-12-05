@@ -239,7 +239,9 @@ replicated `ssh_keys` row is written only by submissions and decisions. The stor
 through the view `ssh_keys_effective`: an approved key reads as installed where this site
 holds an install report, and a revoke on the replicated row reads as revoked at every site.
 The table is in the onboarding store's own database, not a separate `console_local`
-database. `console-x9-installer-report-vs-revoke` passes across a cut and inside the
+database. Schema version 8 adds `offboard_claims` the same way (inventory C11): an
+offboard's claim is a row at the site whose runner took it, the proposal reads as
+`offboarding` there, and only the result writes the replicated row. `console-x9-installer-report-vs-revoke` passes across a cut and inside the
 replication delay.
 
 ### 3.3 The hub's authority over the other sites
