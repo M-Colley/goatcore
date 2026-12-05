@@ -701,6 +701,46 @@ mod tests {
         assert!(!dir.join(TARGET).exists());
     }
 
+    /// A goatlite checkout has no ops/goatbuilder/goatbuilder.yaml of its own, so
+    /// grow takes repo and components from the sources gen-config.py builds the
+    /// config from: ops/goatbuilder/project.yml's repo block and the components of
+    /// ops/pins/fleet-pins.yaml, in gen-config's shape.
+    #[test]
+    fn a_four_fact_goatlite_takes_repo_and_components_from_the_checkouts_sources() {
+        let dir = checkout();
+        let four = "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.50\n  ssh_user: ubuntu\n  admin: admin@example.org\n";
+        std::fs::write(dir.join(LITE_FILE), four).unwrap();
+        std::fs::create_dir_all(dir.join("ops/goatbuilder")).unwrap();
+        std::fs::create_dir_all(dir.join("ops/pins")).unwrap();
+        std::fs::write(
+            dir.join("ops/goatbuilder/project.yml"),
+            "repo:\n  source: example-org/pasture-release\n  image_namespace: ghcr.io/example-org\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ops/pins/fleet-pins.yaml"),
+            "components:\n  goat-zenoh:\n    image_workflow: .github/workflows/goat-zenoh.yml\n    var: goat_zenoh_image\n  goat-relay:\n    image_workflow: .github/workflows/goat-relay.yml\n    ledger_component: relay\n",
+        )
+        .unwrap();
+        grow(&dir, false).unwrap();
+        let grown = config::load_value(&dir.join(TARGET)).unwrap();
+        assert_eq!(
+            grown.pointer("/repo"),
+            Some(&serde_json::json!({
+                "source": "example-org/pasture-release",
+                "image_namespace": "ghcr.io/example-org",
+                "signing": "intent-sign"
+            }))
+        );
+        assert_eq!(
+            grown.pointer("/components"),
+            Some(&serde_json::json!({
+                "goat-relay": {"image_workflow": "goat-relay.yml", "declared_in": "ops/pins/fleet-pins.yaml", "ledger": "relay"},
+                "goat-zenoh": {"image_workflow": "goat-zenoh.yml", "declared_in": "ops/pins/fleet-pins.yaml", "var": "goat_zenoh_image"}
+            }))
+        );
+    }
+
     /// A renderer that fails stops the run before goatlite.yaml is removed, so the
     /// run can be repeated. It is a command the verb runs that failed (GB-258,
     /// exit 1), not a file that cannot be read or written (GB-254).

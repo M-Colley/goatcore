@@ -324,18 +324,63 @@ pub fn load_value(path: &Path) -> Result<Value> {
 
 /// The checkout's own config a lite file beside it may take `repo` and
 /// `components` from: `<dir of path>/ops/goatbuilder/goatbuilder.yaml`, when it
-/// exists and is not the file itself.
+/// exists and is not the file itself. A checkout with no config of its own (a
+/// goatlite's) gives them from the sources gen-config.py builds the config from.
 pub fn checkout_for(path: &Path) -> Option<Value> {
     let dir = path.parent()?;
     let own = dir.join("ops/goatbuilder/goatbuilder.yaml");
     if !own.is_file() {
-        return None;
+        return checkout_sources(dir);
     }
     let same = std::fs::canonicalize(&own).ok() == std::fs::canonicalize(path).ok();
     if same {
         return None;
     }
     load_value(&own).ok()
+}
+
+/// `repo` and `components` as ops/goatbuilder/gen-config.py writes them: the
+/// `repo` block of ops/goatbuilder/project.yml (signing defaults to
+/// intent-sign; with no project.yml, coordinates that belong to no one, as
+/// gen-config's DEFAULT_REPO), and each component of ops/pins/fleet-pins.yaml.
+/// None when the checkout has no fleet-pins.yaml.
+fn checkout_sources(dir: &Path) -> Option<Value> {
+    let pins = load_value(&dir.join("ops/pins/fleet-pins.yaml")).ok()?;
+    let project = dir.join("ops/goatbuilder/project.yml");
+    let mut repo = if project.is_file() {
+        let declared = load_value(&project).ok()?;
+        let block = declared.get("repo")?.as_object()?.clone();
+        if !block.contains_key("source") || !block.contains_key("image_namespace") {
+            return None;
+        }
+        block
+    } else {
+        serde_json::json!({"source": "example-org/example-repo", "image_namespace": "ghcr.io/example-org"})
+            .as_object()?
+            .clone()
+    };
+    repo.entry("signing").or_insert_with(|| Value::from("intent-sign"));
+    repo.retain(|k, _| ["source", "image_namespace", "release_source", "signing"].contains(&k.as_str()));
+    let mut components = serde_json::Map::new();
+    for (name, c) in pins.get("components")?.as_object()? {
+        let mut comp = serde_json::Map::new();
+        let workflow = c
+            .get("image_workflow")
+            .and_then(Value::as_str)
+            .map(|w| Value::from(w.rsplit('/').next().unwrap_or(w)))
+            .unwrap_or(Value::Null);
+        comp.insert("image_workflow".into(), workflow);
+        comp.insert("declared_in".into(), Value::from("ops/pins/fleet-pins.yaml"));
+        if let Some(var) = c.get("var").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+            comp.insert("var".into(), var.clone());
+        }
+        let ledger = c.get("ledger_component").and_then(Value::as_str).unwrap_or(name);
+        if ledger != name {
+            comp.insert("ledger".into(), Value::from(ledger));
+        }
+        components.insert(name.clone(), Value::Object(comp));
+    }
+    Some(serde_json::json!({"repo": repo, "components": components}))
 }
 
 /// Every problem with the config, as `where: what` lines; empty means valid.
@@ -543,7 +588,7 @@ pub fn grow(value: &Value, checkout: Option<&Value>) -> Result<Value> {
         let ask = if missing.is_empty() {
             String::new()
         } else {
-            format!("\n\nA full configuration declares {} of its own; the lite preset took them from the checkout's config, and this checkout has none. Add them to goatlite.yaml, then grow again.", missing.join(" and "))
+            format!("\n\nA full configuration declares {} of its own; the lite preset takes them from the checkout's config, or without one from ops/goatbuilder/project.yml and ops/pins/fleet-pins.yaml, and this checkout has neither. Add them to goatlite.yaml, then grow again.", missing.join(" and "))
         };
         return Err(goat_errors::coded(GROWN_INCOMPLETE_CODE, format!("the full configuration grown from this goatlite is incomplete:\n  {}{ask}", problems.join("\n  "))).into());
     }
