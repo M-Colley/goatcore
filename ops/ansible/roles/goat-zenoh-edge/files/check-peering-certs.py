@@ -44,6 +44,8 @@ Checks, all of them, reporting every failure rather than the first:
     for at least --min-valid-seconds, whose SHA-256 over DER is one the agreement
     names. Every certificate in that file is trusted on the partner-facing
     listener, so one the agreement does not name is refused, not ignored.
+  - with --only-distrusted (mount mode), only this: the partner CA file the edge
+    mounts holds none of the --distrusted CAs;
   - a partner CA this peering distrusted (--distrusted, from goatbuilder's
     `rotate <partner> ca distrust`, kept in the peering's CA rotation record) is
     left out of that set: the file holds the agreement's set less the distrusted
@@ -223,13 +225,48 @@ def read_agreement(raw, path, partner):
     return ours["sovereign_id"], ca_set(ours), ca_set(them)
 
 
+def only_distrusted(a):
+    """Mount mode (goat_zenoh_edge_install_certs off): the edge trusts the
+    partner CA file it mounts as placed, so its CAs are checked here against the
+    distrusted list alone. Any distrusted CA in it is refused; it is never
+    trusted again."""
+    refused = []
+    distrusted = [d.strip().lower() for d in a.distrusted]
+    for fp in distrusted:
+        if not FINGERPRINT.match(fp):
+            refused.append(f"the distrusted partner CA {fp!r} (goat_zenoh_edge_distrusted_cas) is not sha256:<64 lowercase hex>")
+    name = a.our_ca_name or a.partner_ca
+    try:
+        pem = sys.stdin.buffer.read(MAX_BYTES + 1) if a.partner_ca == "-" else read_once(a.partner_ca)[0]
+        if len(pem) > MAX_BYTES:
+            raise Refused(f"is larger than {MAX_BYTES} bytes")
+        held = [sha256(der) for der in ca_file_ders(pem)]
+    except Refused as e:
+        refused.append(f"partner CA {name} cannot be read: {e}")
+        held = []
+    for fp in held:
+        if fp in distrusted:
+            refused.append(f"partner CA {name} holds {fp}, a CA this peering distrusted; it is never trusted again. "
+                           f"goatbuilder federate rotate {a.partner_id} ca distrust --fingerprint {fp} rewrites the "
+                           "file without it.")
+    if not refused:
+        print(f"ok: partner CA {name} holds none of the distrusted CAs ({', '.join(distrusted) or 'none'}); "
+              f"it holds {', '.join(held) or 'no CA'}")
+    for line in refused:
+        print("refused: " + line)
+    return 1 if refused else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--src-dir", required=True)
+    ap.add_argument("--only-distrusted", action="store_true",
+                    help="mount mode: check only that --partner-ca (the file the edge trusts, '-' for "
+                         "stdin) holds no --distrusted CA")
+    ap.add_argument("--src-dir")
     ap.add_argument("--partner-ca", required=True)
-    ap.add_argument("--agreement", required=True)
+    ap.add_argument("--agreement")
     ap.add_argument("--partner-id", required=True)
-    ap.add_argument("--our-ca", required=True, help="our CA as PEM, '-' for stdin")
+    ap.add_argument("--our-ca", help="our CA as PEM, '-' for stdin")
     ap.add_argument("--our-ca-name", default="",
                     help="the path our CA was read from, named in a refusal when --our-ca is '-'")
     ap.add_argument("--our-ca-mode", choices=("hand", "exact"), default="hand",
@@ -242,6 +279,11 @@ def main():
     ap.add_argument("--keys-on-edge", action="store_true",
                     help="the edge holds its own keys: read none here, and print each leaf's public key")
     a = ap.parse_args()
+    if a.only_distrusted:
+        return only_distrusted(a)
+    missing = [f"--{n.replace('_', '-')}" for n in ("src_dir", "agreement", "our_ca") if getattr(a, n) is None]
+    if missing:
+        ap.error("the following arguments are required: " + ", ".join(missing))
 
     ok, refused = [], []
     sums = {}

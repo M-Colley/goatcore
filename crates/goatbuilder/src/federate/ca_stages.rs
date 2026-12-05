@@ -640,7 +640,7 @@ fn plan(stage: Stage, o: &super::Options, f: &Facts, place: &Path, work: &Path, 
             o.from.max(3)
         ),
         Stage::Distrust => format!(
-            "add {next} to the distrusted CAs of {p} in the CA rotation record {} (no rotation of ours is started); write {} without it, keeping the old file beside it; run phases {} to 14, phase 12 leaving it out of the edge's partner CA file",
+            "add {next} to the distrusted CAs of {p} in the CA rotation record {} (no rotation of ours is started); write {} without it, and the file the edge mounts when its group names goat_zenoh_edge_partner_ca_path, keeping each old file beside it; run phases {} to 14, phase 12 checking the edge's partner CA file holds none of them",
             place.display(),
             work.join("theirs-ca.pem").display(),
             o.from.max(11)
@@ -830,15 +830,15 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
 /// The distrust run (ADR 1242 decision 7, for the partner's CA): the record
 /// first (the CA added to the partner's distrusted CAs; no rotation of ours is
 /// started, so a new record's stage is `retired` and an existing record's stage
-/// is kept), then their CA file without every distrusted CA (the old file kept
-/// beside it, 0600, then the new one written beside it and renamed over it),
-/// then phases 11 to 14: phase 12 leaves the distrusted CAs out of the edge's
-/// partner CA file, so the edge accepts no leaf they issued. Phase 5 refuses a
+/// is kept), then every file an edge trusts as the partner's CA without every
+/// distrusted CA (their CA file in the working folder, and the file the edge
+/// mounts when its group names goat_zenoh_edge_partner_ca_path; each old file
+/// kept beside it, 0600, the new one written beside it and renamed over it),
+/// then phases 11 to 14: phase 12 checks the edge's partner CA file holds none
+/// of them in either mode, so the edge accepts no leaf they issued. Phase 5 refuses a
 /// package of theirs that still names one (GB-319). The same distrust again
 /// resumes it: the record already names the CA, and the file is written again.
 fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, fp: String) -> Result<crate::Report> {
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     let p = &f.partner;
     let left: Vec<&String> = f.their_set.iter().filter(|t| **t != fp && !f.record.as_ref().is_some_and(|r| r.is_partner_retired(t))).collect();
     if left.is_empty() {
@@ -848,32 +848,13 @@ fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Pat
     r.distrust_partner(&fp, &super::state::now());
     ca_rotation::write(place, &r)?;
     let distrusted: Vec<String> = r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect();
-    let their_ca = work.join("theirs-ca.pem");
-    let old = match std::fs::read(&their_ca) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(file_error(&their_ca, "cannot be read", e)),
-    };
-    let new = without_cas(&old, &distrusted)?;
-    if new != old {
-        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-        let mut kept = work.join(format!("theirs-ca.pem.distrusted-{stamp}"));
-        let mut n = 1;
-        while kept.exists() {
-            kept = work.join(format!("theirs-ca.pem.distrusted-{stamp}-{n}"));
-            n += 1;
-        }
-        std::fs::write(&kept, &old).map_err(|e| file_error(&kept, "cannot be written", e))?;
-        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).map_err(|e| file_error(&kept, "cannot be made 0600", e))?;
-        let staged = work.join(".theirs-ca.pem.distrust");
-        {
-            let mut w = std::fs::File::create(&staged).map_err(|e| file_error(&staged, "cannot be written", e))?;
-            w.write_all(&new).and_then(|_| w.sync_all()).map_err(|e| file_error(&staged, "cannot be written", e))?;
-        }
-        std::fs::rename(&staged, &their_ca).map_err(|e| file_error(&their_ca, "cannot be replaced", e))?;
-        if let Ok(d) = std::fs::File::open(work) {
-            let _ = d.sync_all();
-        }
+    // Every file an edge trusts as the partner's CA: phase 5's output, which an
+    // edge that installs its certificates (goat_zenoh_edge_install_certs) copies,
+    // and the file admission wrote for an edge that mounts it
+    // (goat_zenoh_edge_partner_ca_path).
+    drop_distrusted(&work.join("theirs-ca.pem"), &distrusted)?;
+    if let Some(mounted) = super::admit::edge_partner_ca_path(repo, &super::run_edge_group(o)) {
+        drop_distrusted(&mounted, &distrusted)?;
     }
     let from = o.from.max(11);
     let mut s = super::run::Surface {
@@ -883,6 +864,47 @@ fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Pat
         ..Default::default()
     };
     super::federate_with(repo, &super::Options { from, to: 14, ..*o }, &mut s)
+}
+
+/// `file` without the certificates of every CA in `distrusted`: the old file
+/// kept beside it as `<name>.distrusted-<UTC time>` (0600), the new one written
+/// beside it with the old file's mode and renamed over it. A missing file, or
+/// one that holds none of them, is left as it is.
+fn drop_distrusted(file: &Path, distrusted: &[String]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let old = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(file_error(file, "cannot be read", e)),
+    };
+    let new = without_cas(&old, distrusted)?;
+    if new == old {
+        return Ok(());
+    }
+    let dir = file.parent().unwrap_or(Path::new("."));
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let mut kept = dir.join(format!("{name}.distrusted-{stamp}"));
+    let mut n = 1;
+    while kept.exists() {
+        kept = dir.join(format!("{name}.distrusted-{stamp}-{n}"));
+        n += 1;
+    }
+    std::fs::write(&kept, &old).map_err(|e| file_error(&kept, "cannot be written", e))?;
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).map_err(|e| file_error(&kept, "cannot be made 0600", e))?;
+    let mode = std::fs::metadata(file).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644);
+    let staged = dir.join(format!(".{name}.distrust"));
+    {
+        let mut w = std::fs::File::create(&staged).map_err(|e| file_error(&staged, "cannot be written", e))?;
+        w.write_all(&new).and_then(|_| w.sync_all()).map_err(|e| file_error(&staged, "cannot be written", e))?;
+    }
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode)).map_err(|e| file_error(&staged, "cannot keep the old file's mode", e))?;
+    std::fs::rename(&staged, file).map_err(|e| file_error(file, "cannot be replaced", e))?;
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
 }
 
 /// The announce run (design §2.2): the record first (stage announced, our

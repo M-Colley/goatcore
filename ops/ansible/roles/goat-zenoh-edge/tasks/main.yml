@@ -105,6 +105,14 @@
   ansible.builtin.include_tasks: certificates-check.yml
   when: goat_zenoh_edge_install_certs | bool
 
+# Mount mode: the partner CA file the edge mounts holds no CA this peering
+# distrusted (the same rule certificates-check.yml applies in install mode).
+- name: edge | check the mounted partner CA file against the distrusted CAs
+  ansible.builtin.include_tasks: distrusted-check.yml
+  when:
+    - not (goat_zenoh_edge_install_certs | bool)
+    - goat_zenoh_edge_distrusted_cas | length > 0
+
 - name: edge | directories
   ansible.builtin.file:
     path: "{{ item }}"

@@ -424,6 +424,36 @@ fi
 W="$(case_work distrusted-bad)"; next_agreement "$W"
 expect_refusal "a distrusted CA that is not a fingerprint" "$W" "$T/edge/d4/tls" "is not sha256:<64 lowercase hex>" -e "$(distrusted '"sha256:nothex"')"
 
+# The same in mount mode (goat_zenoh_edge_install_certs off): the edge trusts the
+# file goat_zenoh_edge_partner_ca_path names, as placed (tasks/distrusted-check.yml).
+# One still holding a distrusted CA is refused before the edge changes; one without
+# it passes; an unreadable one is refused.
+mounted_check() { # extra ansible-playbook arguments
+  ANSIBLE_NOCOLOR=1 ANSIBLE_RETRY_FILES_ENABLED=0 ANSIBLE_LOCALHOST_WARNING=0 ANSIBLE_INVENTORY_UNPARSED_WARNING=0 \
+    ansible-playbook -i localhost, "$HERE/distrusted.yml" \
+    -e goat_zenoh_edge_partner_id=xab -e goat_zenoh_edge_install_certs=false "$@" > "$LOG" 2>&1
+}
+W="$(case_work distrusted-mounted)"
+cat "$T/theirs-ca.pem" "$T/theirs-next-ca.pem" > "$W/mounted-partner-ca.pem"
+if mounted_check -e "goat_zenoh_edge_partner_ca_path=$W/mounted-partner-ca.pem" -e "$(distrusted "\"$NEXT_FP\"")"; then
+  fail "a mounted partner CA file still holding a distrusted CA: the check passed"
+elif ! grep -qF "a CA this peering distrusted" "$LOG"; then
+  fail "a mounted partner CA file still holding a distrusted CA: no message naming it"; grep -E 'refused|fatal' "$LOG" | head -4
+else
+  pass "a mounted partner CA file still holding a distrusted CA is refused"
+fi
+cp "$T/theirs-ca.pem" "$W/mounted-partner-ca.pem"
+if mounted_check -e "goat_zenoh_edge_partner_ca_path=$W/mounted-partner-ca.pem" -e "$(distrusted "\"$NEXT_FP\"")"; then
+  pass "a mounted partner CA file without the distrusted CA passes the check"
+else
+  fail "a mounted partner CA file without the distrusted CA: the check refused it"; grep -E 'refused|fatal' "$LOG" | head -4
+fi
+if mounted_check -e "goat_zenoh_edge_partner_ca_path=$W/no-such-file.pem" -e "$(distrusted "\"$NEXT_FP\"")"; then
+  fail "a mounted partner CA file that is missing: the check passed"
+else
+  pass "a mounted partner CA file that is missing is refused"
+fi
+
 # Our own CA set (ADR 1242 decision 4): an agreement v2 that names OUR next CA
 # beside the current one. Our CA file holds both; our leaves may chain to either.
 ca ours-next

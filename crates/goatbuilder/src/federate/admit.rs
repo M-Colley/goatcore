@@ -1165,6 +1165,17 @@ pub(super) fn list_digest(list: &[CaLine]) -> String {
     sha256(body.as_bytes())
 }
 
+/// The controller-side file the edge router trusts as the partner's CA
+/// (goat_zenoh_edge_partner_ca_path in the edge group's vars), when the edge
+/// group names one: admission writes their CA set there, and distrust removes a
+/// distrusted CA from it. None when the role installs the CA itself
+/// (goat_zenoh_edge_install_certs) and no path is named.
+pub(crate) fn edge_partner_ca_path(repo: &Path, edge_group: &str) -> Option<PathBuf> {
+    super::preflight::group_var(repo, edge_group, "goat_zenoh_edge_partner_ca_path")
+        .filter(|v| !v.trim().is_empty() && !v.contains("{{"))
+        .map(PathBuf::from)
+}
+
 /// Phase 10 by the command: stage what our core will load, show it, take the
 /// approval bound to its digest, then place, dry-run, check slots, restart.
 /// An admission already placed and restarted, byte for byte, is not done
@@ -1436,8 +1447,7 @@ pub fn admit(
     // Where their CA goes for the edge router: the controller-side file the
     // edge role copies (goat_zenoh_edge_partner_ca_path), unless the role
     // installs it from <work>/theirs-ca.pem itself (goat_zenoh_edge_install_certs).
-    let edge_ca = super::preflight::group_var(repo, edge_group, "goat_zenoh_edge_partner_ca_path")
-        .filter(|v| !v.trim().is_empty() && !v.contains("{{"));
+    let edge_ca = edge_partner_ca_path(repo, edge_group);
     let role_installs =
         super::preflight::group_var(repo, edge_group, "goat_zenoh_edge_install_certs")
             .is_some_and(|v| matches!(v.trim(), "true" | "True" | "yes" | "1"));
@@ -1505,7 +1515,7 @@ pub fn admit(
         plan.push(("core-key.pem".into(), bytes.clone(), k.clone()));
     }
     if let Some(ca) = &edge_ca {
-        plan.push(("partner-ca.pem".into(), their_ca.clone(), PathBuf::from(ca)));
+        plan.push(("partner-ca.pem".into(), their_ca.clone(), ca.clone()));
     }
     // On a goat-zenoh role core, the core admits the partner in the role's own
     // declarations too: its zenoh_sovereign_peerings entry, from the fragment.

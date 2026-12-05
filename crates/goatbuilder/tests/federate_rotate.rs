@@ -1639,6 +1639,68 @@ impl Distrust {
     }
 }
 
+/// The file the edge mounts (goat_zenoh_edge_partner_ca_path, which admission
+/// writes and an edge without goat_zenoh_edge_install_certs trusts) loses the
+/// distrusted CA too, its old content kept beside it (0600). Distrusting their
+/// last CA (with --data-from-partner-stops) leaves it empty.
+#[test]
+fn distrust_drops_the_ca_from_the_file_a_mounting_edge_trusts() {
+    let d = distrust_world();
+    let mounted = d.w.root.path().join("edge/partner-ca.pem");
+    std::fs::create_dir_all(mounted.parent().unwrap()).unwrap();
+    std::fs::write(&mounted, format!("{}{}", d.current, d.next)).unwrap();
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.next_fp]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318") && !t.contains("GB-319"), "{t}");
+    assert_eq!(std::fs::read_to_string(&mounted).unwrap(), d.current, "the mounted partner CA file still holds the distrusted CA\n{t}");
+    use std::os::unix::fs::PermissionsExt;
+    let kept: Vec<_> = std::fs::read_dir(mounted.parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("partner-ca.pem.distrusted-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "one kept copy of the mounted file: {kept:?}");
+    assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), format!("{}{}", d.current, d.next));
+    assert_eq!(kept[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let out = d.run(&["rotate", "hello-ally", "ca", "distrust", "--fingerprint", &d.current_fp, "--data-from-partner-stops"]);
+    assert!(!text(&out).contains("GB-318"), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&mounted).unwrap(), "", "every CA of theirs distrusted: the mounted file is empty");
+}
+
+/// When the partner distrusts the next CA we announced, the way on is the
+/// existing `gap --compromised`: it is allowed while our rotation is still
+/// announced, and it replaces the announced next CA with a new one (stage
+/// gap, our current CA retired at once, the record marked compromised).
+#[test]
+fn gap_compromised_replaces_an_announced_next_ca_the_partner_distrusted() {
+    let a = announce_world();
+    let ours = federate_world::resigned("xaa", &federate_world::sha256_hex(b"our-ca-der"));
+    std::fs::write(a.w.work.join("ours.canonical.json"), ours).unwrap();
+    let distrusted = format!("sha256:{}", "d".repeat(64));
+    std::fs::create_dir_all(a.record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &a.record,
+        format!(
+            r#"{{"schema":"goatbuilder.ca-rotation/v1","stage":"announced","id":"ca-announce-1","since":"2026-12-01T00:00:00Z","current":"{}","next":"{distrusted}"}}"#,
+            federate_world::sha256_hex(b"our-ca-der")
+        ),
+    )
+    .unwrap();
+    let next_cert = std::fs::read_to_string(&a.next).unwrap();
+    profile_deriving(&a, "our next CA", &next_cert, &a.next_key);
+    let next = a.next.display().to_string();
+    let out = a.run(&["rotate", "hello-ally", "ca", "announce", "--next-ca", &next]);
+    assert!(text(&out).contains("GB-318"), "announce does not replace an announced next CA: {}", text(&out));
+    let out = a.run(&["rotate", "hello-ally", "ca", "gap", "--next-ca", &next, "--compromised"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318") && !t.contains("GB-319"), "{t}");
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!((r["stage"].as_str(), r["compromised"].as_bool()), (Some("gap"), Some(true)), "{r}");
+    assert_eq!(r["next"], a.next_fp.as_str(), "the new CA replaces the distrusted one: {r}");
+    let old = federate_world::sha256_hex(b"our-ca-der");
+    assert!(r["retired"].as_array().unwrap().iter().any(|x| x == old.as_str()), "{r}");
+}
+
 /// distrust of their next CA: the record first (the CA in partner_retired, no
 /// rotation of ours started), their CA file rewritten without it (the old file
 /// kept beside it, 0600), then phases 11 to 14, phase 12's edge play told
