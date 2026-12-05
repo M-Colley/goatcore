@@ -823,15 +823,18 @@ pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, 
     for t in &texts {
         words_of(t, &mut words);
     }
+    // A value that falls back to a literal (`lookup('env', 'X') or 'value'`,
+    // `| default('value'[, true])`) or only tests the name (`{% if lookup('env', 'X') %}`)
+    // deploys without it: optional, as a role default with a literal fallback is.
+    let optional = regex::Regex::new(r#"default\(\s*['"]|\)\s*or\s*['"]|\{%-?\s*if\s+lookup\("#).unwrap();
     let mut out = BTreeMap::new();
     for g in groups {
-        let dir = repo.join("ops/ansible/group_vars").join(g);
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "yml" || x == "yaml").unwrap_or(false)).collect();
-        files.sort();
-        for f in files {
+        for f in group_vars_files(repo, g) {
             let Ok(t) = std::fs::read_to_string(&f) else { continue };
             for line in t.lines() {
+                if optional.is_match(line) {
+                    continue;
+                }
                 // A top-level key only, as the script reads it (`^name:`): an indented key is a
                 // field inside a structure (a relay-health target can carry a `token:` lookup
                 // of another goatnet's bearer), and the word `token` is in every role.
@@ -897,16 +900,26 @@ pub fn satisfied(have: &std::collections::HashSet<String>, alts: &str) -> bool {
     alts.split('|').any(|e| have.contains(e))
 }
 
+/// The vars files of `group` as Ansible finds them: every .yml/.yaml in
+/// group_vars/<group>/, or when there is no such directory group_vars/<group>.yml
+/// (else .yaml). With the directory present Ansible skips the file. Mirrors
+/// `group_vars_files` in ops/scripts/deploy-secrets-needed.py.
+fn group_vars_files(repo: &Path, group: &str) -> Vec<PathBuf> {
+    let base = repo.join("ops/ansible/group_vars").join(group);
+    if let Ok(rd) = std::fs::read_dir(&base) {
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml")).collect();
+        files.sort();
+        return files;
+    }
+    ["yml", "yaml"].iter().map(|ext| repo.join("ops/ansible/group_vars").join(format!("{group}.{ext}"))).find(|p| p.is_file()).into_iter().collect()
+}
+
 /// The scalar top-level values of the groups' vars files (site_id and the like).
 pub(crate) fn group_scalars(repo: &Path, groups: &[String]) -> BTreeMap<String, String> {
     let re = regex::Regex::new(r"^([a-z][a-z0-9_]*):\s*(\S.*)$").unwrap();
     let mut out = BTreeMap::new();
     for g in groups {
-        let dir = repo.join("ops/ansible/group_vars").join(g);
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "yml" || x == "yaml").unwrap_or(false)).collect();
-        files.sort();
-        for f in files {
+        for f in group_vars_files(repo, g) {
             let Ok(t) = std::fs::read_to_string(&f) else { continue };
             for line in t.lines() {
                 if let Some(c) = re.captures(line) {
@@ -2958,6 +2971,35 @@ mod tests {
         write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_github_token: literal\n");
         let got = secrets_needed(r, &["dev_hosts".into()], "goat-get", "goat-get", &r.join("ops/ansible/goat-get-deploy.yml"));
         assert!(!got.contains_key("goat_get_github_token"));
+    }
+
+    /// A group's env lookup with a literal fallback is not a need, as for role
+    /// defaults, and a single-file group_vars/<group>.yml is read as Ansible reads
+    /// it: only when there is no group_vars/<group>/ directory (issue #2395).
+    #[test]
+    fn a_group_fallback_is_optional_and_a_group_file_is_read() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        let play = r.join("ops/ansible/app-deploy.yml");
+        write(r, "ops/ansible/app-deploy.yml", "- hosts: \"{{ target }}\"\n  roles: [app]\n");
+        write(r, "ops/ansible/roles/app/tasks/main.yml", "- debug: msg=\"{{ app_org }} {{ app_repo }} {{ app_bare }} {{ app_token }} {{ app_wrap }}\"\n");
+        let env = |n: &str| format!("lookup('env', '{n}')");
+        let vars = [
+            format!("app_org: \"{{{{ {} or 'example' }}}}\"", env("FIXTURE_ORG")),
+            format!("app_repo: \"{{{{ {} | default('example/repo', true) }}}}\"", env("FIXTURE_REPO")),
+            format!("app_bare: \"{{{{ {} | default('') }}}}\"", env("FIXTURE_BARE")),
+            format!("app_wrap: \"{{% if {} %}}{{% else %}}wrapped {{% endif %}}\"", env("FIXTURE_WRAP")),
+            format!("app_token: \"{{{{ {} }}}}\"", env("FIXTURE_TOKEN")),
+        ]
+        .join("\n")
+            + "\n";
+        let only_token: BTreeMap<String, String> = [("app_token".to_string(), "FIXTURE_TOKEN".to_string())].into();
+        write(r, "ops/ansible/group_vars/dir_hosts/vars.yml", &vars);
+        assert_eq!(secrets_needed(r, &["dir_hosts".into()], "app", "app", &play), only_token, "a literal fallback is not a need");
+        write(r, "ops/ansible/group_vars/file_hosts.yml", &vars);
+        assert_eq!(secrets_needed(r, &["file_hosts".into()], "app", "app", &play), only_token, "a group file is read");
+        write(r, "ops/ansible/group_vars/file_hosts/vars.yml", "site_id: dev-a\n");
+        assert!(secrets_needed(r, &["file_hosts".into()], "app", "app", &play).is_empty(), "a directory hides the file");
     }
 
     /// A component the environment's groups turn off by its catalog flag

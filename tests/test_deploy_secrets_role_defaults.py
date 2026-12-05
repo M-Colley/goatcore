@@ -128,3 +128,50 @@ class IncludedStoreRole(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def env(name):
+    """A lookup of `name`, assembled so .envrc.example's generator does not take a
+    fixture's name for one the repo reads."""
+    return "lookup('env', '" + name + "')"
+
+
+class GroupVars(unittest.TestCase):
+    """A group's env lookup with a literal fallback is not a need, as for role defaults,
+    and a single-file group_vars/<group>.yml is read as Ansible reads it: only when
+    there is no group_vars/<group>/ directory (issue #2395)."""
+
+    def fixture(self, files):
+        root = tempfile.mkdtemp()
+        write(root, "ops/ansible/app-deploy.yml", '- hosts: "{{ target }}"\n  roles: [app]\n')
+        write(root, "ops/ansible/roles/app/tasks/main.yml",
+              '- debug: msg="{{ app_org }} {{ app_repo }} {{ app_bare }} {{ app_token }} {{ app_wrap }}"\n')
+        for rel, text in files.items():
+            write(root, rel, text)
+        return root
+
+    def needed(self, root, group):
+        return load().needed_for(root, os.path.join(root, "ops/ansible/app-deploy.yml"), ["app"], [group])
+
+    VARS = "\n".join([
+        'app_org: "{{ ' + env("FIXTURE_ORG") + " or 'example' }}\"",
+        'app_repo: "{{ ' + env("FIXTURE_REPO") + " | default('example/repo', true) }}\"",
+        'app_bare: "{{ ' + env("FIXTURE_BARE") + " | default('') }}\"",
+        'app_wrap: "{% if ' + env("FIXTURE_WRAP") + ' %}{% else %}wrapped {% endif %}"',
+        'app_token: "{{ ' + env("FIXTURE_TOKEN") + ' }}"',
+    ]) + "\n"
+
+    def test_a_literal_fallback_is_not_a_need(self):
+        got = self.needed(self.fixture({"ops/ansible/group_vars/dev_hosts/vars.yml": self.VARS}), "dev_hosts")
+        self.assertEqual(got, {"app_token": ["FIXTURE_TOKEN"]})
+
+    def test_a_single_file_group_is_read(self):
+        got = self.needed(self.fixture({"ops/ansible/group_vars/dev_hosts.yml": self.VARS}), "dev_hosts")
+        self.assertEqual(got, {"app_token": ["FIXTURE_TOKEN"]})
+
+    def test_a_directory_hides_the_file_of_the_same_group(self):
+        got = self.needed(self.fixture({
+            "ops/ansible/group_vars/dev_hosts.yml": self.VARS,
+            "ops/ansible/group_vars/dev_hosts/vars.yml": "site_id: dev-a\n",
+        }), "dev_hosts")
+        self.assertEqual(got, {})

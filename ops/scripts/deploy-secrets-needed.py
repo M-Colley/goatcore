@@ -19,20 +19,35 @@ LOOKUP = re.compile(r"""^([a-z][a-z0-9_]*):\s.*lookup\(\s*['"]env['"]\s*,\s*['"]
 WORD = re.compile(r"\b[a-z][a-z0-9_]+\b")
 
 
+# A group value that falls back to a literal (`lookup('env', 'X') or 'value'`,
+# `| default('value'[, true])`) or only tests the name (`{% if lookup('env', 'X') %}`)
+# deploys without it: optional, as a role default with a literal fallback is.
+OPTIONAL = re.compile(r"""default\(\s*['"]|\)\s*or\s*['"]|\{%-?\s*if\s+lookup\(""")
+
+
+def group_vars_files(repo, group):
+    """The vars files of `group` as Ansible finds them: every .yml/.yaml in
+    group_vars/<group>/, or when there is no such directory group_vars/<group>.yml
+    (else .yaml). With the directory present Ansible skips the file."""
+    base = os.path.join(repo, "ops/ansible/group_vars", group)
+    if os.path.isdir(base):
+        return [os.path.join(base, fn) for fn in sorted(os.listdir(base)) if fn.endswith((".yml", ".yaml"))]
+    for ext in (".yml", ".yaml"):
+        if os.path.isfile(base + ext):
+            return [base + ext]
+    return []
+
+
 def env_bindings(repo, group):
-    """ansible var -> ENV NAME, for every env lookup in the group's vars files."""
+    """ansible var -> ENV NAME, for every env lookup in the group's vars files that
+    has no literal fallback."""
     out = {}
-    d = os.path.join(repo, "ops/ansible/group_vars", group)
-    if not os.path.isdir(d):
-        return out
-    for fn in sorted(os.listdir(d)):
-        if not fn.endswith((".yml", ".yaml")):
-            continue
+    for path in group_vars_files(repo, group):
         try:
-            with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as fh:
+            with open(path, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     m = LOOKUP.match(line)
-                    if m:
+                    if m and not OPTIONAL.search(line):
                         out[m.group(1)] = m.group(2)
         except OSError:
             continue
@@ -86,19 +101,15 @@ SCALAR = re.compile(r"^([a-z][a-z0-9_]*):\s*(\S.*)$")
 def site_vars(repo, group):
     """The scalar top-level values in the group's vars files (site_id and the like)."""
     out = {}
-    d = os.path.join(repo, "ops/ansible/group_vars", group)
-    if not os.path.isdir(d):
-        return out
-    for fn in sorted(os.listdir(d)):
-        if fn.endswith((".yml", ".yaml")):
-            try:
-                with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as fh:
-                    for line in fh:
-                        m = re.match(r"^([a-z][a-z0-9_]*):\s*(\S.*)$", line)
-                        if m:
-                            out.setdefault(m.group(1), m.group(2).split(" #")[0].strip().strip("'\""))
-            except OSError:
-                continue
+    for path in group_vars_files(repo, group):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = re.match(r"^([a-z][a-z0-9_]*):\s*(\S.*)$", line)
+                    if m:
+                        out.setdefault(m.group(1), m.group(2).split(" #")[0].strip().strip("'\""))
+        except OSError:
+            continue
     return out
 
 
