@@ -466,11 +466,25 @@
             );
           END IF;
         END $$;
+  # The argv carries the replicator password, so the task hides its own output;
+  # the task after it says why a subscription was not created.
   no_log: true
+  register: spock_mesh_local_subs
+  failed_when: false
   changed_when: true
   loop: "{{ spock_mesh_target_peers }}"
   loop_control:
     label: "[{{ spock_db.name }}] sub_{{ item.node_name }}_to_{{ spock_mesh_local_node_name }} (pull from {{ item.site_id }})"
+
+# One task, no loop: each registered result holds the create task's argv and
+# stderr, both with the password, and a failed loop item is printed in full.
+- name: "spock-mesh | [{{ spock_db.name }}] local-side: a subscription that was not created says why"
+  ansible.builtin.fail:
+    msg: |-
+      {% for r in spock_mesh_local_subs.results if r.rc | default(0) != 0 %}
+      sub_{{ r.item.node_name }}_to_{{ spock_mesh_local_node_name }} was not created (pull from {{ r.item.site_id }} at publisher host {{ r.item.publisher_host }}): {{ ((r.stderr | default('')) | replace(spock_mesh_replicator_password, '********') if spock_mesh_replicator_password | length > 0 else (r.stderr | default(''))) | trim }}
+      {% endfor %}
+  when: spock_mesh_local_subs.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list | length > 0
 
 # ----------------------------------------------------------------------
 # Per-peer remote-side subscription (delegate_to peer)
