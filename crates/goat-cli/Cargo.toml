@@ -35,6 +35,10 @@ goat-provenance = { path = "../../ops/provenance/goat-provenance" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util", "process", "net"] }
+# The offboard's Kratos revoke at a replicated site calls goat_revoke_identity as
+# goat_identity_revoker (GOAT_KRATOS_REVOKER_DSN); plain connection, as the
+# database is the sibling container on the host's Docker network.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

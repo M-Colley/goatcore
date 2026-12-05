@@ -8289,9 +8289,14 @@ fn print_collab_follow_up(handle: &str, outcome: &'static str) {
     }
 }
 
-/// The Ory leg (R2): GET the identity by email, then PATCH state=inactive
+/// The Ory leg (R2): GET the identity by email, then deactivate it
 /// (reversible) and delete its sessions, or DELETE (--purge; Kratos drops the
-/// sessions with the identity). An absent identity is `already-absent`, not an
+/// sessions with the identity). With GOAT_KRATOS_REVOKER_DSN set (the
+/// onboard-runner at a replicated site) the deactivation is
+/// goat_revoke_identity, which records a kratos.identity revocation and leaves
+/// the identity's credential rows alone, so two sites revoking the same person
+/// while cut off do not collide on heal; without it, PATCH state=inactive.
+/// An absent identity is `already-absent`, not an
 /// error (idempotent). Returns the outcome tag and the identity id.
 ///
 /// Sessions are per site (never replicated, ADR 1010 D8): this call ends them
@@ -8363,22 +8368,35 @@ async fn revoke_ory_identity(
             );
         }
     } else {
-        let patch = format!(
-            "curl -sS --max-time 30 -X PATCH -H 'Content-Type: application/json' \
-             --data-binary @- -w '\\n%{{http_code}}' '{}/admin/identities/{id}'",
-            cfg.kratos_admin_url
-        );
-        let (c, b) = run_ssh_curl(
-            cfg,
-            &patch,
-            Some("[{\"op\":\"replace\",\"path\":\"/state\",\"value\":\"inactive\"}]"),
-        )
-        .await?;
-        if c != 200 {
-            anyhow::bail!(
-                "Kratos PATCH HTTP {c}: {}",
-                b.chars().take(200).collect::<String>()
+        if let Some(dsn) = kratos_revoker_dsn() {
+            let actor = std::env::var("GOAT_OPERATOR_HANDLE")
+                .ok()
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "GOAT_OPERATOR_HANDLE is empty: the Kratos revoker records who revoked"
+                    )
+                })?;
+            revoke_identity_through_ledger(&dsn, &id, &actor).await?;
+        } else {
+            let patch = format!(
+                "curl -sS --max-time 30 -X PATCH -H 'Content-Type: application/json' \
+                 --data-binary @- -w '\\n%{{http_code}}' '{}/admin/identities/{id}'",
+                cfg.kratos_admin_url
             );
+            let (c, b) = run_ssh_curl(
+                cfg,
+                &patch,
+                Some("[{\"op\":\"replace\",\"path\":\"/state\",\"value\":\"inactive\"}]"),
+            )
+            .await?;
+            if c != 200 {
+                anyhow::bail!(
+                    "Kratos PATCH HTTP {c}: {}",
+                    b.chars().take(200).collect::<String>()
+                );
+            }
         }
         let sessions = format!(
             "curl -sS --max-time 30 -X DELETE -w '\\n%{{http_code}}' '{}/admin/identities/{id}/sessions'",
@@ -8395,6 +8413,51 @@ async fn revoke_ory_identity(
             );
         }
     }
+}
+
+/// GOAT_KRATOS_REVOKER_DSN: this site's Kratos database as goat_identity_revoker
+/// (onboard-runner renders it from /etc/goat/kratos-revoker.env). Unset or
+/// blank, the deactivation is the Kratos admin PATCH.
+fn kratos_revoker_dsn() -> Option<String> {
+    std::env::var("GOAT_KRATOS_REVOKER_DSN")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Calls goat_revoke_identity(id, actor) as goat_identity_revoker, whose only
+/// grant is EXECUTE on it (ops/postgres/spock/revocation-guard/kratos.sql). An
+/// identity the database does not hold is an error. No message carries the DSN.
+async fn revoke_identity_through_ledger(dsn: &str, id: &str, actor: &str) -> anyhow::Result<()> {
+    let work = async {
+        let (client, connection) = tokio_postgres::connect(dsn, tokio_postgres::NoTls)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!("Kratos revoker: connect to this site's database: {e}")
+            })?;
+        let driver = tokio::spawn(connection);
+        let row = client
+            .query_one(
+                "SELECT goat_revoke_identity(($1::text)::uuid, $2::text)",
+                &[&id, &actor],
+            )
+            .await;
+        drop(client);
+        let _ = driver.await;
+        let revoked: bool = row
+            .map_err(|e| anyhow::anyhow!("Kratos revoker: goat_revoke_identity: {e}"))?
+            .get(0);
+        anyhow::ensure!(
+            revoked,
+            "Kratos revoker: this site's database holds no identity {id}"
+        );
+        Ok(())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), work)
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("Kratos revoker: no answer from this site's database in 30 s")
+        })?
 }
 
 // Durable per-target checkpoints are additive: a later UUID using the same
@@ -15103,6 +15166,180 @@ pub(crate) mod revocation_retry_tests {
             .unwrap_err()
             .to_string()
             .contains("did not persist"));
+    }
+
+    /// Sets GOAT_KRATOS_REVOKER_DSN and GOAT_OPERATOR_HANDLE (None removes one)
+    /// while it lives, and restores both on drop. Take it while holding a
+    /// LocalCurl, which serializes the tests that touch these variables.
+    struct RevokerEnv {
+        old: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+    impl RevokerEnv {
+        fn set(_held: &LocalCurl, dsn: Option<&str>, actor: Option<&str>) -> Self {
+            let mut old = Vec::new();
+            for (key, value) in [
+                ("GOAT_KRATOS_REVOKER_DSN", dsn),
+                ("GOAT_OPERATOR_HANDLE", actor),
+            ] {
+                old.push((key, std::env::var_os(key)));
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+            Self { old }
+        }
+    }
+    impl Drop for RevokerEnv {
+        fn drop(&mut self) {
+            for (key, value) in &self.old {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    /// A Kratos fixture holding one identity, which checks on drop how many
+    /// PATCHes and session DELETEs it was sent.
+    async fn kratos_holding(id: &str, patches: u64, session_deletes: u64) -> MockServer {
+        let server = MockServer::start().await;
+        let listed = serde_json::json!([{ "id": id }]);
+        Mock::given(method("GET"))
+            .and(path("/admin/identities"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(format!("/admin/identities/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": id })))
+            .expect(patches)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/admin/identities/{id}/sessions")))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(session_deletes)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    // With a revoker DSN the deactivation goes through the ledger only: when the
+    // database cannot be reached the revoke fails, and Kratos is never PATCHed,
+    // as a PATCH rewrites the identity's credential rows.
+    #[tokio::test]
+    async fn deactivation_with_a_revoker_dsn_never_patches_kratos() {
+        let local = LocalCurl::enable().await;
+        let server = kratos_holding(ID, 0, 0).await;
+        let _env = RevokerEnv::set(
+            &local,
+            Some("host=127.0.0.1 port=1 dbname=kratos user=goat_identity_revoker password=fixture connect_timeout=2"),
+            Some("onboard-runner-fixture"),
+        );
+        let root = tempfile::tempdir().unwrap();
+        let targets = root.path().join("revoke-targets").join("fixture");
+        let err = revoke_ory_identity(
+            &ory_fixture(server.uri()),
+            "person@example.test",
+            false,
+            false,
+            &targets,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Kratos revoker"), "{err}");
+        assert!(
+            !err.contains("password=fixture"),
+            "the DSN's password is in the error: {err}"
+        );
+    }
+
+    // The revoke is attributed: a revoker DSN with no operator handle refuses
+    // before it connects.
+    #[tokio::test]
+    async fn deactivation_through_the_ledger_needs_an_actor() {
+        let local = LocalCurl::enable().await;
+        let server = kratos_holding(ID, 0, 0).await;
+        let _env = RevokerEnv::set(&local, Some("host=127.0.0.1 port=1 dbname=kratos"), None);
+        let root = tempfile::tempdir().unwrap();
+        let targets = root.path().join("revoke-targets").join("fixture");
+        let err = revoke_ory_identity(
+            &ory_fixture(server.uri()),
+            "person@example.test",
+            false,
+            false,
+            &targets,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("GOAT_OPERATOR_HANDLE"), "{err}");
+    }
+
+    // With no revoker DSN (a single-site goatnet) the deactivation is the
+    // Kratos PATCH it always was.
+    #[tokio::test]
+    async fn deactivation_with_no_revoker_dsn_patches_kratos() {
+        let local = LocalCurl::enable().await;
+        let server = kratos_holding(ID, 1, 1).await;
+        let _env = RevokerEnv::set(&local, None, Some("onboard-runner-fixture"));
+        let root = tempfile::tempdir().unwrap();
+        let targets = root.path().join("revoke-targets").join("fixture");
+        let outcome = revoke_ory_identity(
+            &ory_fixture(server.uri()),
+            "person@example.test",
+            false,
+            false,
+            &targets,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, ("deactivated", Some(ID.to_string())));
+    }
+
+    // Against a real Kratos database carrying revocation-guard/kratos.sql, with
+    // goat_identity_revoker given a login (ops/postgres/spock/tests/
+    // revoke-identity-role/run.sh with GOAT_RUN_AFTER_LOGIN runs it): the
+    // identity is deactivated through the ledger, twice without error, Kratos
+    // is never PATCHed, and an identity the database does not hold is refused.
+    #[tokio::test]
+    #[ignore = "needs GOAT_TEST_KRATOS_REVOKER_DSN and GOAT_TEST_KRATOS_IDENTITY"]
+    async fn deactivation_through_a_real_revoker() {
+        let dsn =
+            std::env::var("GOAT_TEST_KRATOS_REVOKER_DSN").expect("GOAT_TEST_KRATOS_REVOKER_DSN");
+        let id = std::env::var("GOAT_TEST_KRATOS_IDENTITY").expect("GOAT_TEST_KRATOS_IDENTITY");
+        let local = LocalCurl::enable().await;
+        let _env = RevokerEnv::set(&local, Some(&dsn), Some("onboard-runner-fixture"));
+        let root = tempfile::tempdir().unwrap();
+        let targets = root.path().join("revoke-targets").join("fixture");
+        for _ in 0..2 {
+            let server = kratos_holding(&id, 0, 1).await;
+            let outcome = revoke_ory_identity(
+                &ory_fixture(server.uri()),
+                "person@example.test",
+                false,
+                false,
+                &targets,
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, ("deactivated", Some(id.clone())));
+        }
+        let server = kratos_holding(OTHER, 0, 0).await;
+        let err = revoke_ory_identity(
+            &ory_fixture(server.uri()),
+            "person@example.test",
+            false,
+            false,
+            &targets,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("holds no identity"), "{err}");
     }
 }
 

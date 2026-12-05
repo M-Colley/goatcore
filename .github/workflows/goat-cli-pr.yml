@@ -23,6 +23,8 @@ on:
       - 'crates/goat-fun/**'
       - 'crates/goat-selfupdate/**'
       - 'ops/scripts/translate-ftl.py'
+      - 'ops/postgres/spock/revocation-guard/kratos.sql'
+      - 'ops/postgres/spock/tests/revoke-identity-role/**'
 
 permissions:
   contents: read
@@ -81,6 +83,23 @@ jobs:
 
       - name: cargo test
         run: cargo test -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate
+
+      # The offboard's revoke through goat_revoke_identity against a real Kratos
+      # database carrying revocation-guard/kratos.sql, as goat_identity_revoker
+      # with a login (the test is #[ignore] outside this step).
+      # The published image while its inputs are unchanged; else a build from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure).
+      - name: The postgres-spock image, for the revoker test
+        working-directory: .
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:smoke
+      - name: The CLI revokes through the ledger as goat_identity_revoker
+        working-directory: .
+        env:
+          IMAGE: postgres-spock:smoke
+          GOAT_RUN_AFTER_LOGIN: cd crates && cargo test -p goat-cli deactivation_through_a_real_revoker -- --ignored
+        run: ops/postgres/spock/tests/revoke-identity-role/run.sh
 
       - name: Every message has a translation in every shipped language
         working-directory: .

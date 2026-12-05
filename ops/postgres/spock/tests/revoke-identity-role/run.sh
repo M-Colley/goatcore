@@ -16,8 +16,14 @@
 #     password.
 #
 #   IMAGE=postgres-spock:smoke ./run.sh
+#
+# GOAT_RUN_AFTER_LOGIN, when set, is run with bash, in the directory run.sh was
+# started from, once the role has its login,
+# with GOAT_TEST_KRATOS_REVOKER_DSN and GOAT_TEST_KRATOS_IDENTITY naming this
+# database and its identity (goat-cli-pr.yml runs the CLI's revoker test so).
 
 set -euo pipefail
+CALLER_DIR="$PWD"
 cd "$(dirname "$0")"
 
 IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
@@ -160,6 +166,16 @@ expect_refused "login to another database" "$(by_password "$PW" "SELECT 1;" post
 expect "goat_revoke_identity over the network" "$(by_password "$PW" "SELECT goat_revoke_identity('$ID', 'onboard-runner');")" t
 expect_refused "SELECT identities over the network" "$(by_password "$PW" "SELECT count(*) FROM identities;")" "permission denied"
 expect_refused "goat_reinstate_identity over the network" "$(by_password "$PW" "SELECT goat_reinstate_identity('$ID', 'x');")" "permission denied"
+
+if [[ -n "${GOAT_RUN_AFTER_LOGIN:-}" ]]; then
+  echo "== GOAT_RUN_AFTER_LOGIN, with this database as goat_identity_revoker"
+  if GOAT_TEST_KRATOS_REVOKER_DSN="host=$ADDR port=5432 dbname=kratos user=goat_identity_revoker password=$PW connect_timeout=5" \
+     GOAT_TEST_KRATOS_IDENTITY="$ID" bash -c "cd \"\$1\" && $GOAT_RUN_AFTER_LOGIN" hook "$CALLER_DIR"; then
+    echo "ok    GOAT_RUN_AFTER_LOGIN"
+  else
+    echo "FAIL  GOAT_RUN_AFTER_LOGIN"; fail=1
+  fi
+fi
 
 echo "== reapplying kratos.sql keeps the grants"
 docker exec -i "$NAME" psql -U postgres -d kratos -v ON_ERROR_STOP=1 -q < "$GUARD"
