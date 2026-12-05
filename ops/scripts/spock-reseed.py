@@ -67,7 +67,11 @@ Steps, in order; each refuses with its catalog code and exit 1:
              copied instead as the node's own superuser, in one transaction
              inside the reseed marker, as --copy-as owner does; it is refused
              before the truncate (GB-485) only when the node's psql is not a
-             superuser. No role is widened. Each database is journaled as truncated
+             superuser. No role is widened. A database where the node runs the
+             platform-admin guard but has no copy marker (public.goat_reseed_copy;
+             its hub-authority SQL is older) is refused before anything changes
+             in it (GB-603) when the founder is the hub: the guard would strip
+             every platform admin the copy carries. Each database is journaled as truncated
              before its truncate; run again after it, the step and the export
              step keep the accepted export (the file beside the journal, when
              a refusal dropped its name), and copies exactly the tables the
@@ -1256,6 +1260,42 @@ def copy_name_check(node, d, state):
                       f"{state}; give the subscription a name of 58 bytes or fewer")
 
 
+def ceiling_guard(side, db):
+    """True where the platform-admin ceiling (hub-authority/kratos.sql) runs
+    in `db`: an enabled goat_platform_admin_ceiling trigger."""
+    return is_true(side.one(db, """SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                                      JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+                                      WHERE NOT t.tgisinternal AND t.tgenabled <> 'D'
+                                        AND p.proname = 'goat_platform_admin_ceiling');"""))
+
+
+MARKER_FIX = (f"install the current hub-authority SQL at the node first (the ory-narrow-repset role, which creates {MARKER}), "
+              "then run this step again")
+
+
+def marker_check(node, d, state):
+    """Refuse (GB-603) a copy from the hub into a database whose platform-admin
+    guard predates the copy marker: the guard runs (the ceiling trigger) but
+    there is no public.goat_reseed_copy to name the copy, so it reads the copy's session as
+    from no known site and strips every platform admin the copy carries.
+    `state` says what this run has changed in the database so far."""
+    db = d["db"]
+    if ceiling_guard(node, db) and not has_marker(node, db) and founder_is_hub(node, db, d["site_node"]):
+        raise Refused("GB-603", f"{db}: the node's platform-admin guard (goat_platform_admin_ceiling) runs, but the node has no {MARKER}, "
+                      f"so it cannot tell the copy from the hub {d['site_node']} through {d['founder_sub']['sub']} and would strip "
+                      f"every platform admin the copy carries: {state}; {MARKER_FIX}")
+
+
+def identities_hint(node, db, d):
+    """GB-349's hint for an identities table whose digests differ."""
+    if ceiling_guard(node, db) and not has_marker(node, db) and founder_is_hub(node, db, d["site_node"]):
+        return (f"; the node's platform-admin guard runs with no {MARKER}, so it removed PLATFORM-ADMIN from the rows the copy "
+                f"brought from the hub (compare goat_ceiling_refused at the node); a copy again would remove them again: {MARKER_FIX}, "
+                "then repair the rows from the hub")
+    return ("; on identities a mismatch is most often the platform-admin guard removing PLATFORM-ADMIN from rows "
+            "copied outside the reseed marker: compare goat_ceiling_refused at the node, and copy again with --copy-as owner")
+
+
 def founder_is_hub(node, db, founder):
     """True when the node's guard takes `founder` to be the hub."""
     if not is_true(node.one(db, "SELECT to_regprocedure('goat_is_hub_node(text)') IS NOT NULL;")):
@@ -1423,6 +1463,7 @@ def step_reseed(node, site, peers, j, a):
         # at 63 bytes. Whatever the export planned: what this step copies is
         # read after the subscription from the founder stops.
         copy_name_check(node, d, f"{d['db']} was truncated by an earlier run of this step" if d["db"] in truncated else f"nothing was changed in {d['db']}")
+        marker_check(node, d, f"{d['db']} was truncated by an earlier run of this step" if d["db"] in truncated else f"nothing was changed in {d['db']}")
         if planned.get(d["db"]):
             st = f"{d['db']} was truncated by an earlier run of this step, and its copy waits for this one" if d["db"] in truncated else None
             tables = j.get("reseed").get("copied", {}).get(d["db"]) or planned[d["db"]]
@@ -1524,6 +1565,8 @@ def step_reseed(node, site, peers, j, a):
             # The name check ran before any change; it runs again here, before
             # the roles, the marker and the truncate, as the last word.
             copy_name_check(node, d, state or f"in {db}, the subscription from the founder {fsub} and those this step pauses are disabled, "
+                                              "and no table was truncated")
+            marker_check(node, d, state or f"in {db}, the subscription from the founder {fsub} and those this step pauses are disabled, "
                                               "and no table was truncated")
             owner, members = copy_mode(node, site, db, fsub, copy, state, a)
             if not owner:
@@ -1765,9 +1808,7 @@ def step_converged(node, site, peers, j, a):
                 if dn == ds:
                     break
                 if time.time() > deadline:
-                    hint = ("; on identities a mismatch is most often the platform-admin guard removing PLATFORM-ADMIN from rows "
-                            "copied outside the reseed marker: compare goat_ceiling_refused at the node, and copy again with --copy-as owner"
-                            if t.split(".")[-1].strip('"') == "identities" else "")
+                    hint = identities_hint(node, db, d) if t.split(".")[-1].strip('"') == "identities" else ""
                     raise Refused("GB-349", f"{db} {t}: the node holds '{dn}' and the site '{ds}' (count and digest) after {a.wait}s{hint}")
                 time.sleep(2)
             print(f"converged: {db} {t}: {dn.split()[0]} rows, the same on both")
@@ -2255,6 +2296,25 @@ def self_test():
                 assert all(f"s.sub_name = {shown(lit(long_name))}" in x and "s.sub_enabled" in x for x in swept), swept
     finally:
         globals().update(saved)
+    # A node that guards platform admins with no copy marker is refused at
+    # the reseed step (GB-603) before it pauses, marks or truncates anything.
+    stubs603 = dict(stubs, has_marker=lambda side, db: False, ceiling_guard=lambda side, db: True)
+    saved = {k: globals()[k] for k in stubs603}
+    globals().update(stubs603)
+    try:
+        jd = Journal(None)
+        jd.put("lost", ok=True, dbs=[{"db": "kratos", "founder_sub": {"sub": "sub_a_to_b", "sets": ["default"]}, "site_node": "zagros_a",
+                                      "other_in": [], "lost_in": [], "out_founder": None, "out_peers": []}])
+        jd.put("export", ok=True, rows_digest="r")
+        n_side, s_side = RecSide(), RecSide()
+        try:
+            step_reseed(n_side, s_side, {}, jd, argparse.Namespace(accept=None, journal=None))
+            raise AssertionError("a node guarding platform admins with no copy marker was copied")
+        except Refused as err:
+            assert err.code == "GB-603", err
+        assert all(x.lstrip().startswith("SELECT") and "TRUNCATE" not in x and "sub_" not in x for x in n_side.sql), n_side.sql
+    finally:
+        globals().update(saved)
     # A copy marker is kept only for the subscription from the founder this
     # rebuild copies through, in a database it rebuilds, while that copy is
     # under way (enabled, a table not yet copied); every other marker is
@@ -2501,6 +2561,33 @@ def self_test():
             assert "synced step has not passed" in e.line, e.line
         Journal(jp).put("synced", ok=True)
         assert step_writers(WritersSide([]), argparse.Namespace(journal=jp)) == 0
+    # A node whose platform-admin guard predates the copy marker (it has the
+    # ceiling trigger and no goat_reseed_copy) strips every platform admin a
+    # copy from the hub carries: refused (GB-603) before anything changes,
+    # naming the install that adds the marker. A marker, or a founder that is
+    # not the hub, passes.
+    d603 = {"db": "kratos", "site_node": "zagros_a", "founder_sub": {"sub": "sub_a_to_b"}}
+    for guard, marker, hub, want in ((True, False, True, "GB-603"), (True, True, True, None), (True, False, False, None),
+                                     (False, False, True, None)):
+        stubs603 = {"ceiling_guard": lambda side, db, g=guard: g, "has_marker": lambda side, db, m=marker: m,
+                    "founder_is_hub": lambda side, db, f, h=hub: h}
+        saved = {k: globals()[k] for k in stubs603}
+        globals().update(stubs603)
+        try:
+            got = None
+            try:
+                marker_check(None, d603, "nothing was changed in kratos")
+            except Refused as err:
+                got = err.code
+                assert "ory-narrow-repset" in err.line and MARKER in err.line and "nothing was changed in kratos" in err.line, err.line
+            assert got == want, (guard, marker, hub, got)
+            hint = identities_hint(None, "kratos", d603)
+            if want:
+                assert "ory-narrow-repset" in hint and "--copy-as owner" not in hint, hint
+            else:
+                assert "--copy-as owner" in hint, hint
+        finally:
+            globals().update(saved)
     print("spock-reseed: self-test ok")
     return 0
 

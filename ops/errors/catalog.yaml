@@ -5360,10 +5360,12 @@ entries:
       - "writes still arriving on one side: a busy table converges a little later"
       - "a write the copy did not carry, or a conflict resolved differently on each side"
       - "an identity granted PLATFORM-ADMIN on the node, not at the hub"
+      - "identities that lost PLATFORM-ADMIN in the copy from the hub, because the node's platform-admin guard has no public.goat_reseed_copy (hub-authority SQL older than the copy marker); the message says so"
     fixes:
       - "run the re-seed again; it starts at this step and compares again"
       - "for PLATFORM-ADMIN: remove the group from each named identity on the node, or grant it at the hub, then run the re-seed again"
       - "compare the table with drift-watch, as the post-partition convergence runbook's step 4 does"
+      - "where the node has no public.goat_reseed_copy: run the ory-narrow-repset role at the node's site first, which installs it, then repair the identities from the hub; copying again before that removes their PLATFORM-ADMIN again (GB-603 now refuses such a copy)"
     read: docs/design/goatbuilder-hardware-measurement.md
     exit: 1
     matches:
