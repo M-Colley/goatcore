@@ -111,6 +111,11 @@ steps:
     label: "generate relay inventory from terraform"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: founder-relay-inventory-early
+    phase: 5
+    label: "generate the founder's ("
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: relay-connect
     phase: 5
     label: "relay-connect"
@@ -139,6 +144,11 @@ steps:
   - id: founder-mirror
     phase: 6
     label: "founder-side mirror"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: peer-mirror
+    phase: 6
+    label: "peer-side mirror"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: joiner-spock-again
@@ -228,7 +238,7 @@ steps:
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: spire
     phase: 9
-    label: "SPIRE server on the founder"
+    label: "SPIRE server on this site"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: obs-stack

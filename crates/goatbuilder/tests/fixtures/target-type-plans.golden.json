@@ -16233,7 +16233,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -16543,7 +16543,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -17309,7 +17309,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -17724,7 +17724,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -17774,7 +17774,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-netbird / api_token. THEN resume: goatbuilder standup zagros --site zagros --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/zagros_hosts/vars.yml): '<mesh_ip_a> dashboard.zagros.zagros.example.org mgmt.zagros.zagros.example.org oauth2.zagros.zagros.example.org auth.zagros.zagros.example.org', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-netbird / api_token. THEN resume: goatbuilder standup zagros --site zagros --from 12"
     },
     {
       "name": "phase",
@@ -18886,7 +18886,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -19166,7 +19166,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -19892,7 +19892,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site (workload identity)"
     },
     {
       "name": "graph",
@@ -19973,11 +19973,6 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  acceptance suite (values derived from config; all appl..."
-    },
-    {
-      "name": "graph",
-      "ok": true,
-      "detail": " 14  join the cross-goatnet surfaces (this goatnet's own re..."
     },
     {
       "name": "phase",
@@ -20252,7 +20247,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -20455,9 +20450,9 @@
       "detail": "=== Phase 14 [A] join the cross-goatnet surfaces (this goatnet's own relay-health box) ==="
     },
     {
-      "name": "cmd",
+      "name": "note",
       "ok": true,
-      "detail": "'<repo>/ops/goatnets/cross-env-apply.sh' --require zagros-b --only zagros-b"
+      "detail": "SKIPPED — a joining site: the relay-health box is the goatnet's, stood up with its founder zagros; cross-env.yaml names the goatnet, not this site"
     },
     {
       "name": "input",
@@ -20933,7 +20928,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -21203,7 +21198,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",

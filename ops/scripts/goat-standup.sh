@@ -639,6 +639,28 @@ RELAY_HOSTS_W="$(sh_word "inventory/hosts-$JOIN_FOUNDER_SITE.ini")"
 JFS_W="$(sh_word "$JOIN_FOUNDER_SITE")"; JFS_TF_W="$(sh_word "terraform-$JOIN_FOUNDER_SITE")"
 RELAY_ALIAS_W="$(sh_word "inventory/$JOIN_FOUNDER_SITE-goat-relay-alias.ini")"
 FOUNDER_SITE_W="$(sh_word "founder_site=$JOIN_FOUNDER_SITE")"
+# Phase 11's /etc/hosts step, as standup.rs's dashboard_hosts_step writes it:
+# the four names a dashboard sign-in resolves, at the first host's mesh address.
+SITE_DNS_ZONE="$(grep -E '^[[:space:]]*site_dns_zone:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d "\"'" || true)"
+DASH_ZONE="$SITE_DNS_ZONE"; [ -n "$DASH_ZONE" ] || DASH_ZONE="<site_dns_zone>"
+DASHBOARD_HOSTS_STEP="pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/$GROUP/vars.yml): '<mesh_ip_a> dashboard.$SITE.$DASH_ZONE mgmt.$SITE.$DASH_ZONE oauth2.$SITE.$DASH_ZONE auth.$SITE.$DASH_ZONE'"
+# Island mode (inter_site_spock_topology: explicit): the peers besides the
+# founder a joiner names in inter_site_spock_peers, each owed the mirror
+# (standup.rs spock_mirror_peers).
+SPOCK_PEERS=()
+if [ "$JOINER" = 1 ]; then
+  while IFS= read -r _peer; do [ -n "$_peer" ] && SPOCK_PEERS+=("$_peer"); done < <(python3 -c '
+import sys, yaml
+try:
+    d = yaml.safe_load(open(sys.argv[1])) or {}
+except (OSError, yaml.YAMLError):
+    sys.exit(0)
+if isinstance(d, dict) and d.get("inter_site_spock_topology") == "explicit":
+    for p in d.get("inter_site_spock_peers") or []:
+        if isinstance(p, str) and p and p not in sys.argv[2:4]:
+            print(p)
+' "$GV_FILE" "$SITE" "$JOIN_FOUNDER_SITE" 2>/dev/null || true)
+fi
 RELAY_MISSING_Q="$(sh_quote "founder relay inventory inventory/hosts-$JOIN_FOUNDER_SITE.ini missing — generate it first: inventory/generate-relays.sh $JOIN_FOUNDER_SITE terraform-$JOIN_FOUNDER_SITE")"
 
 # intra_site_pair: an A/B core pair runs A->B streaming replication (inside
@@ -1281,10 +1303,19 @@ RATHOLE_PLAY=site-rathole-client.yml
 # output and writes inventory/hosts-<site>.ini, which this phase's relay
 # connection and phase 7's relay tier both pass to ansible. It was a phase-7
 # step, after the first play that needs its file.
+# A joiner owns no relays: it shares its founder's fleet (ADR 1085), so it
+# connects to them from the founder's relay inventory.
+if [ "$JOINER" = 1 ]; then
+step 5 T "[joiner] generate the founder's (${JOIN_FOUNDER_SITE:-?}) relay inventory from terraform" \
+  "{ [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && '$REPO/ops/ansible/inventory/generate-relays.sh' $JFS_W $JFS_TF_W"
+step 5 A "[joiner] relay-connect to the founder's (${JOIN_FOUNDER_SITE:-?}) relays (rathole-client, $RATHOLE_PLAY)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i $RELAY_HOSTS_W ${INV[*]} $RATHOLE_PLAY -e rathole_client_target=$GROUP"
+else
 step 5 T "[internet] generate relay inventory from terraform" \
   "'$REPO/ops/ansible/inventory/generate-relays.sh' $SITE terraform-$SITE"
 step 5 A "[internet] relay-connect (rathole-client, $RATHOLE_PLAY)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-${SITE}.ini ${INV[*]} $RATHOLE_PLAY -e rathole_client_target=$GROUP"
+fi
 fi
 
 # Phase 6. Ory (must precede account-seed). ory-deploy.yml is `hosts: all` and reads
@@ -1354,6 +1385,13 @@ fi
 if [ "$JOINER" = 1 ]; then
 step 6 A "[joiner] founder-side mirror (spock-mesh-wire on ${JOIN_FOUNDER_GROUP:-?}, peer=$SITE only — both-direction subscriptions)" \
   "cd '$REPO/ops/ansible' && { [ -n $JFG_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $JFG_W -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false}'"
+# Island mode: every other peer the joiner names gets the same mirror, since
+# the joiner's wiring next asserts each one's reverse subscription.
+for _peer in ${SPOCK_PEERS[@]+"${SPOCK_PEERS[@]}"}; do
+  _pg="${_peer//-/_}_hosts"
+  step 6 A "[joiner] peer-side mirror (spock-mesh-wire on $_pg, peer=$SITE only — both-direction subscriptions; inter_site_spock_peers in group_vars/$GROUP/vars.yml names it)" \
+    "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $(sh_word "$_pg") -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false}'"
+done
 step 6 A "[joiner] the joiner's Spock wiring again, now that the founder's half exists (Ory subscription + history reconcile)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $GROUP"
 fi
@@ -1361,8 +1399,13 @@ fi
 # Phase 7. [internet] Public TLS via ACME (traefik-acme.yml). DNS-01 through Cloudflare;
 #    needs the site's CF API token from the env.
 if [ "$PROFILE" = internet ]; then
+# A joiner's certificate is under its founder's zone: the token is the one its
+# own group_vars declare as cloudflare_api_token, which traefik-acme.yml reads
+# when no -e names another.
+CF_TOKEN_E=" -e 'cf_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+[ "$JOINER" = 1 ] && CF_TOKEN_E=""
 step 7 A "[internet] public TLS certificate (traefik-acme)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} traefik-acme.yml -e target=$GROUP -e 'cf_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} traefik-acme.yml -e target=$GROUP$CF_TOKEN_E"
 fi
 
 # Phase 7. [internet] RELAY TIER — inventory, then deploy. The phase this script did
@@ -1382,8 +1425,9 @@ fi
 #     (generate-relays.sh). Without that file it silently matches zero hosts.
 #
 #     LAN goatnets have no relay tier and skip this whole block: enrollment is
-#     on the LAN and there is nothing to relay through.
-if [ "$PROFILE" = internet ]; then
+#     on the LAN and there is nothing to relay through. A joiner has none of its
+#     own either: it shares its founder's (below).
+if [ "$PROFILE" = internet ] && [ "$JOINER" = 0 ]; then
 
 # The token is asserted by the play itself (>= 30 chars, F-500), and
 # standup-phase-run refuses the phase when a variable the play reads is empty:
@@ -1511,7 +1555,9 @@ step 9 A "zenoh router" \
 #      role does nothing on a host not declared the CA holder, so the founder is
 #      declared here rather than relying on a host_vars line a new goatnet may
 #      not have (SPIRE was reached only by a hand-run play).
-step 9 A "SPIRE server on the founder (workload identity)" \
+SPIRE_LABEL="SPIRE server on this site, the founder (workload identity)"
+[ "$JOINER" = 1 ] && SPIRE_LABEL="SPIRE server on this site (workload identity)"
+step 9 A "$SPIRE_LABEL" \
   "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} spire-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # The obs STACK starts now: the router is up, and on an internet site phase 8
@@ -1588,7 +1634,7 @@ elif [ -n "$FOUNDER_NB_TOKEN" ]; then
 nb_token_available || joiner_phase11_step
 else
 step 11 MANUAL "[internet] first login, admin-promote, the bootstrap NetBird token" \
-  "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, add 'export ${SITE_UPPER}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as ${SITE}-netbird / api_token. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+  "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), $DASHBOARD_HOSTS_STEP, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, add 'export ${SITE_UPPER}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as ${SITE}-netbird / api_token. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
 fi
 fi
 
@@ -1941,6 +1987,12 @@ if [ "$LITE" = 1 ]; then
     "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
     "goatlite (ADR 1213): one box on its own LAN; it has no relay-health box" \
     "declared reason: cross-env.yaml carries this goatnet as relay_health absent; the overviews pick its roster row up on their next deploy"
+elif [ "$JOINER" = 1 ]; then
+  # The relay-health box is the goatnet's, built with its founder; a joining
+  # site has none of its own and no entry in cross-env.yaml.
+  printf '\n=== Phase 14 [A] %s ===\n    SKIPPED — %s\n' \
+    "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
+    "a joining site: the relay-health box is the goatnet's, stood up with its founder ${JOIN_FOUNDER_SITE:-?}; cross-env.yaml names the goatnet, not this site"
 else
 step 14 A "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
   "'$REPO/ops/goatnets/cross-env-apply.sh' --require $SITE --only $SITE"

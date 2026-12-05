@@ -651,7 +651,8 @@ phases:
     NetBird management,
     signal and Traefik,
     everything that does not need Ory (a joiner runs site-bootstrap-for).
-    An internet site then connects to its relays (rathole client).
+    An internet site then connects to its relays (rathole client);
+    a joiner owns none and connects to its founder's, from the founder's relay inventory.
   why: Ory and the account seed need this stack up; the seed waits for Ory and runs in phase 6.
   changes: >-
     The mgmt stack's containers and their configuration on the site's hosts;
@@ -688,6 +689,9 @@ phases:
     A joiner seeds its data from the founder,
     re-runs site-bootstrap with Spock on,
     and wires Spock replication in both directions with the founder.
+    In island mode (inter_site_spock_topology: explicit),
+    every other peer the joiner names in inter_site_spock_peers is wired the same way,
+    before the joiner's own wiring checks each one.
   why: >-
     Ory must be up before the account seed,
     and a joiner's replication needs both halves wired before its data is consistent with the founder's.
@@ -727,7 +731,9 @@ phases:
     and the relay tier (coturn,
     rathole,
     TLS renewal).
-    A joiner is wired into its founder's relay ingress.
+    A joiner has no relay tier of its own:
+    it takes its certificate on the token its group_vars declare
+    and is wired into its founder's relay ingress.
     A LAN site skips this phase.
   why: >-
     Peers on the internet reach the site through its relays and public names;
@@ -790,7 +796,7 @@ phases:
   what: >-
     Deploys the per-site zenoh router,
     bound to the host's mesh IP with the certificate from phase 4 or 8,
-    and the SPIRE server on the founder's first host for workload identity.
+    and the SPIRE server on the site's first host for workload identity.
     A joiner first turns on signal federation with its founder,
     with join-node phase 13's own steps:
     a gate on both sites' declarations,
@@ -1091,6 +1097,7 @@ phases:
     and the network-jump host,
     ADR 1131),
     then deploys the relay-health role on this goatnet's own box and on no other.
+    A joining site skips that step: the box is the goatnet's, stood up with its founder.
     The other goatnets' overviews gain the new goatnet when each is next deployed through its own release ladder.
   why: >-
     The rescue nodes are the way in when the mesh and the control plane are both down;

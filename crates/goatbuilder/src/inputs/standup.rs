@@ -638,6 +638,8 @@ mod tests {
                 peer_group: "zagros_a_hosts".into(),
             }),
             mesh_dns_hub: None,
+            site_dns_zone: String::new(),
+            spock_peers: Vec::new(),
         }
     }
 

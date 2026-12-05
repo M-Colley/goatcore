@@ -117,7 +117,7 @@ steps:
     component: netbird-dashboard
     project: /opt/mgmt-host
     services: [dashboard, dashboard-admin]
-  - label: "SPIRE server on the founder"
+  - label: "SPIRE server on this site"
     action: service-stop
     component: spire
     project: /opt/mgmt-host

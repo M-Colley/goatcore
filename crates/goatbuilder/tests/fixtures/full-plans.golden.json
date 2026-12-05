@@ -153,7 +153,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -423,7 +423,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -1139,7 +1139,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -1514,7 +1514,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -1549,7 +1549,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/dev_hosts/vars.yml): '<mesh_ip_a> dashboard.dev.<site_dns_zone> mgmt.dev.<site_dns_zone> oauth2.dev.<site_dns_zone> auth.dev.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
     },
     {
       "name": "phase",
@@ -2205,7 +2205,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -2475,7 +2475,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -3191,7 +3191,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -3566,7 +3566,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -3601,7 +3601,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-preprod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PREPROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as preprod-netbird / api_token. THEN resume: goatbuilder standup preprod --site preprod --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/preprod_hosts/vars.yml): '<mesh_ip_a> dashboard.preprod.<site_dns_zone> mgmt.preprod.<site_dns_zone> oauth2.preprod.<site_dns_zone> auth.preprod.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-preprod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PREPROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as preprod-netbird / api_token. THEN resume: goatbuilder standup preprod --site preprod --from 12"
     },
     {
       "name": "phase",
@@ -4257,7 +4257,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -4527,7 +4527,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -5243,7 +5243,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -5618,7 +5618,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -5653,7 +5653,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/alpha_hosts/vars.yml): '<mesh_ip_a> dashboard.alpha.<site_dns_zone> mgmt.alpha.<site_dns_zone> oauth2.alpha.<site_dns_zone> auth.alpha.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
     },
     {
       "name": "phase",
@@ -6309,7 +6309,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -6579,7 +6579,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -7295,7 +7295,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -7670,7 +7670,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -7705,7 +7705,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/alpha_hosts/vars.yml): '<mesh_ip_a> dashboard.alpha.<site_dns_zone> mgmt.alpha.<site_dns_zone> oauth2.alpha.<site_dns_zone> auth.alpha.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
     },
     {
       "name": "phase",
@@ -8361,7 +8361,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -8631,7 +8631,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -9347,7 +9347,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -9722,7 +9722,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -9757,7 +9757,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/beta_hosts/vars.yml): '<mesh_ip_a> dashboard.beta.<site_dns_zone> mgmt.beta.<site_dns_zone> oauth2.beta.<site_dns_zone> auth.beta.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
     },
     {
       "name": "phase",
@@ -10413,7 +10413,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -10683,7 +10683,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -11399,7 +11399,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -11774,7 +11774,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -11809,7 +11809,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/alpha_hosts/vars.yml): '<mesh_ip_a> dashboard.alpha.<site_dns_zone> mgmt.alpha.<site_dns_zone> oauth2.alpha.<site_dns_zone> auth.alpha.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
     },
     {
       "name": "phase",
@@ -12465,7 +12465,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -12735,7 +12735,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -13451,7 +13451,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -13826,7 +13826,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -13861,7 +13861,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/beta_hosts/vars.yml): '<mesh_ip_a> dashboard.beta.<site_dns_zone> mgmt.beta.<site_dns_zone> oauth2.beta.<site_dns_zone> auth.beta.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
     },
     {
       "name": "phase",
@@ -14517,7 +14517,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -14787,7 +14787,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -15503,7 +15503,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -15878,7 +15878,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -15913,7 +15913,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/alpha_hosts/vars.yml): '<mesh_ip_a> dashboard.alpha.<site_dns_zone> mgmt.alpha.<site_dns_zone> oauth2.alpha.<site_dns_zone> auth.alpha.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup zagros --site alpha --from 12"
     },
     {
       "name": "phase",
@@ -16569,7 +16569,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -16839,7 +16839,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -17555,7 +17555,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -17930,7 +17930,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -17965,7 +17965,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/beta_hosts/vars.yml): '<mesh_ip_a> dashboard.beta.<site_dns_zone> mgmt.beta.<site_dns_zone> oauth2.beta.<site_dns_zone> auth.beta.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-beta-netbird-infra (Team > Service Users, role admin), create its token, add 'export BETA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as beta-netbird / api_token. THEN resume: goatbuilder standup zagros --site beta --from 12"
     },
     {
       "name": "phase",
@@ -18621,7 +18621,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -18891,7 +18891,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -19607,7 +19607,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -19982,7 +19982,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -20017,7 +20017,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-gamma-netbird-infra (Team > Service Users, role admin), create its token, add 'export GAMMA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as gamma-netbird / api_token. THEN resume: goatbuilder standup zagros --site gamma --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/gamma_hosts/vars.yml): '<mesh_ip_a> dashboard.gamma.<site_dns_zone> mgmt.gamma.<site_dns_zone> oauth2.gamma.<site_dns_zone> auth.gamma.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-gamma-netbird-infra (Team > Service Users, role admin), create its token, add 'export GAMMA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as gamma-netbird / api_token. THEN resume: goatbuilder standup zagros --site gamma --from 12"
     },
     {
       "name": "phase",
@@ -20673,7 +20673,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -20943,7 +20943,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -21659,7 +21659,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -22034,7 +22034,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -22069,7 +22069,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-delta-netbird-infra (Team > Service Users, role admin), create its token, add 'export DELTA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as delta-netbird / api_token. THEN resume: goatbuilder standup zagros --site delta --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/delta_hosts/vars.yml): '<mesh_ip_a> dashboard.delta.<site_dns_zone> mgmt.delta.<site_dns_zone> oauth2.delta.<site_dns_zone> auth.delta.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-delta-netbird-infra (Team > Service Users, role admin), create its token, add 'export DELTA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as delta-netbird / api_token. THEN resume: goatbuilder standup zagros --site delta --from 12"
     },
     {
       "name": "phase",
@@ -22725,7 +22725,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -22995,7 +22995,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -23711,7 +23711,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -24086,7 +24086,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -24121,7 +24121,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-dev-netbird / api_token. THEN resume: goatbuilder standup zagros-dev --site zagros-dev --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/zagros_dev_hosts/vars.yml): '<mesh_ip_a> dashboard.zagros-dev.<site_dns_zone> mgmt.zagros-dev.<site_dns_zone> oauth2.zagros-dev.<site_dns_zone> auth.zagros-dev.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-dev-netbird / api_token. THEN resume: goatbuilder standup zagros-dev --site zagros-dev --from 12"
     },
     {
       "name": "phase",
@@ -24777,7 +24777,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -25047,7 +25047,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -25763,7 +25763,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -26138,7 +26138,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -26173,7 +26173,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup dev --site alpha --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/alpha_hosts/vars.yml): '<mesh_ip_a> dashboard.alpha.<site_dns_zone> mgmt.alpha.<site_dns_zone> oauth2.alpha.<site_dns_zone> auth.alpha.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-alpha-netbird-infra (Team > Service Users, role admin), create its token, add 'export ALPHA_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as alpha-netbird / api_token. THEN resume: goatbuilder standup dev --site alpha --from 12"
     },
     {
       "name": "phase",
@@ -26829,7 +26829,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -27099,7 +27099,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -27815,7 +27815,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -28190,7 +28190,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -28225,7 +28225,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-dev-netbird / api_token. THEN resume: goatbuilder standup zagros_dev --site zagros-dev --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/zagros_dev_hosts/vars.yml): '<mesh_ip_a> dashboard.zagros-dev.<site_dns_zone> mgmt.zagros-dev.<site_dns_zone> oauth2.zagros-dev.<site_dns_zone> auth.zagros-dev.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-zagros-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export ZAGROS_DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as zagros-dev-netbird / api_token. THEN resume: goatbuilder standup zagros_dev --site zagros-dev --from 12"
     },
     {
       "name": "phase",
@@ -28881,7 +28881,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -29151,7 +29151,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -29867,7 +29867,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -30242,7 +30242,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -30277,7 +30277,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/dev_hosts/vars.yml): '<mesh_ip_a> dashboard.dev.<site_dns_zone> mgmt.dev.<site_dns_zone> oauth2.dev.<site_dns_zone> auth.dev.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
     },
     {
       "name": "phase",
@@ -30933,7 +30933,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -31203,7 +31203,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -31919,7 +31919,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -32294,7 +32294,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -32329,7 +32329,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-prod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as prod-netbird / api_token. THEN resume: goatbuilder standup prod --site prod --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/prod_hosts/vars.yml): '<mesh_ip_a> dashboard.prod.<site_dns_zone> mgmt.prod.<site_dns_zone> oauth2.prod.<site_dns_zone> auth.prod.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-prod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as prod-netbird / api_token. THEN resume: goatbuilder standup prod --site prod --from 12"
     },
     {
       "name": "phase",
@@ -32985,7 +32985,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -33255,7 +33255,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -33971,7 +33971,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -34346,7 +34346,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -34381,7 +34381,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/dev_hosts/vars.yml): '<mesh_ip_a> dashboard.dev.<site_dns_zone> mgmt.dev.<site_dns_zone> oauth2.dev.<site_dns_zone> auth.dev.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-dev-netbird-infra (Team > Service Users, role admin), create its token, add 'export DEV_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as dev-netbird / api_token. THEN resume: goatbuilder standup dev --site dev --from 12"
     },
     {
       "name": "phase",
@@ -35037,7 +35037,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -35307,7 +35307,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -36023,7 +36023,7 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  9  SPIRE server on the founder (workload identity)"
+      "detail": "  9  SPIRE server on this site, the founder (workload ident..."
     },
     {
       "name": "graph",
@@ -36398,7 +36398,7 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 9 [A] SPIRE server on the founder (workload identity) ==="
+      "detail": "=== Phase 9 [A] SPIRE server on this site, the founder (workload identity) ==="
     },
     {
       "name": "cmd",
@@ -36433,7 +36433,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-preprod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PREPROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as preprod-netbird / api_token. THEN resume: goatbuilder standup preprod --site preprod --from 12"
+      "detail": "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/preprod_hosts/vars.yml): '<mesh_ip_a> dashboard.preprod.<site_dns_zone> mgmt.preprod.<site_dns_zone> oauth2.preprod.<site_dns_zone> auth.preprod.<site_dns_zone>', read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-preprod-netbird-infra (Team > Service Users, role admin), create its token, add 'export PREPROD_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as preprod-netbird / api_token. THEN resume: goatbuilder standup preprod --site preprod --from 12"
     },
     {
       "name": "phase",

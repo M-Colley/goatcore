@@ -166,6 +166,12 @@ pub(crate) struct Site {
     pub(crate) targets: Targets,
     /// The obs host's three legs, from its type's file.
     pub(crate) obs_legs: [Vec<Play>; 3],
+    /// `site_dns_zone` in the site's group_vars: the zone its dashboard,
+    /// management, Hydra and Kratos names sit under (`<name>.<site>.<zone>`).
+    pub(crate) site_dns_zone: String,
+    /// The peers besides the founder a joining site's Spock wiring subscribes
+    /// to, each owed the mirror before it (island mode, [`spock_mirror_peers`]).
+    pub(crate) spock_peers: Vec<String>,
 }
 
 impl Site {
@@ -285,6 +291,22 @@ pub(crate) fn gv_value(file: &Path, key: &str) -> Option<String> {
         other => serde_yaml::to_string(other).unwrap_or_default(),
     };
     Some(s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The sites besides `founder` a joining `site` names as its Spock peers in
+/// island mode (`inter_site_spock_topology: explicit`, `inter_site_spock_peers`
+/// in its group_vars). Its own wiring at phase 6 asserts each one's reverse
+/// subscription, so each is owed the mirror the founder gets. Any other
+/// topology, or no such list, owes none beyond the founder.
+pub(crate) fn spock_mirror_peers(gv: &Path, site: &str, founder: &str) -> Vec<String> {
+    let doc: Option<serde_yaml::Value> = std::fs::read_to_string(gv).ok().and_then(|t| serde_yaml::from_str(&t).ok());
+    let Some(doc) = doc.filter(|d| d.get("inter_site_spock_topology").and_then(|v| v.as_str()) == Some("explicit")) else {
+        return Vec::new();
+    };
+    doc.get("inter_site_spock_peers")
+        .and_then(|v| v.as_sequence())
+        .map(|peers| peers.iter().filter_map(|p| p.as_str()).filter(|p| *p != site && *p != founder && !p.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// The limit the plays that run on the site's first management host alone
@@ -466,6 +488,7 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
         },
         None => None,
     };
+    let spock_peers = if joiner { spock_mirror_peers(&gv, &site, &join_founder_site) } else { Vec::new() };
     let mut s = Site {
         targets,
         obs_legs,
@@ -494,6 +517,8 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
         join_founder_group,
         acl_site,
         mgmt_fqdn: mgmt_fqdn(&gv, lite_cfg.as_ref().and_then(|c| c.lite.as_ref())),
+        site_dns_zone: gv_first(&gv, "site_dns_zone"),
+        spock_peers,
         intra_pair: gv_matches(&gv, "intra_site_pair", "true"),
         fenced: gv_matches(&gv, "dashboard_oauth2_proxy_enabled", "true") || gv_matches(&gv, "netbird_dashboard_split_enabled", "true"),
         obs,
@@ -554,6 +579,18 @@ fn declares_founder(gv: &Path, lite: bool) -> bool {
 
 /// Phase 11 on a joining site while the founder's token is not available: the
 /// person stores the founder's token, never a first login or a mint here.
+/// Phase 11's /etc/hosts step: the four names a dashboard sign-in resolves
+/// under `<site>.<zone>` (the dashboard, the management API, Hydra as the
+/// dashboard's AUTH_AUTHORITY, Kratos), on one line at the first host's mesh
+/// address, which phase 8 records as mesh_ip_a. A site that declares no
+/// site_dns_zone is told where it goes. ops/scripts/goat-standup.sh and
+/// ops/scripts/standup-bootstrap-token.py print the same words.
+fn dashboard_hosts_step(site: &str, group: &str, zone: &str) -> String {
+    let z = if zone.is_empty() { "<site_dns_zone>" } else { zone };
+    let names = ["dashboard", "mgmt", "oauth2", "auth"].map(|n| format!("{n}.{site}.{z}")).join(" ");
+    format!("pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/{group}/vars.yml): '<mesh_ip_a> {names}'")
+}
+
 fn joiner_phase11_cmd(founder_token: &str, upper: &str, resume: &str) -> String {
     format!("a joining site takes the founder's bootstrap NetBird token (ADR 1274): NetBird's users and tokens replicate from the founder, so this site never logs in first and never mints one. Store {founder_token} under the declared secrets posture (goatbuilder secrets hint {founder_token} says where); the founder site's standup made it in its phase 11. Each later phase of this run reads it as {upper}_NB_API_TOKEN, in its own environment only. THEN resume: {resume} --from 12")
 }
@@ -792,10 +829,18 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         // site-rathole-client.yml is the generic play; a site that keeps its
         // own <site>-rathole-client.yml gets that one instead.
         let rathole_play = site_play(repo, site, "rathole-client.yml");
-        // The relay inventory first: phase 5's relay connection and phase 7's
-        // relay tier both pass ansible the file this writes.
-        ev.push(p(5, "T", "[internet] generate relay inventory from terraform".into(), format!("'{r}/ops/ansible/inventory/generate-relays.sh' {site} terraform-{site}")));
-        ev.push(p(5, "A", format!("[internet] relay-connect (rathole-client, {rathole_play})"), format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini {inv} {rathole_play} -e rathole_client_target={g}")));
+        if s.joiner {
+            // A joiner owns no relays: it shares its founder's fleet (ADR 1085),
+            // so it connects to them from the founder's relay inventory.
+            let jfs = &s.join_founder_site;
+            ev.push(p(5, "T", format!("[joiner] generate the founder's ({}) relay inventory from terraform", or_q(jfs)), format!("{{ [ -n {q} ] || {{ echo 'joiner: join_founder_site not set in group_vars/{g}/vars.yml'; exit 1; }}; }} && '{r}/ops/ansible/inventory/generate-relays.sh' {w} {tf}", q = sh_quote(jfs), w = sh_word(jfs), tf = sh_word(&format!("terraform-{jfs}")))));
+            ev.push(p(5, "A", format!("[joiner] relay-connect to the founder's ({}) relays (rathole-client, {rathole_play})", or_q(jfs)), format!("cd '{r}/ops/ansible' && {pre} -i {} {inv} {rathole_play} -e rathole_client_target={g}", sh_word(&format!("inventory/hosts-{jfs}.ini")))));
+        } else {
+            // The relay inventory first: phase 5's relay connection and phase 7's
+            // relay tier both pass ansible the file this writes.
+            ev.push(p(5, "T", "[internet] generate relay inventory from terraform".into(), format!("'{r}/ops/ansible/inventory/generate-relays.sh' {site} terraform-{site}")));
+            ev.push(p(5, "A", format!("[internet] relay-connect (rathole-client, {rathole_play})"), format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini {inv} {rathole_play} -e rathole_client_target={g}")));
+        }
     }
     ev.push(p(6, "A", "ory (kratos/hydra/ui)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} ory-deploy.yml --limit {g} -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
     let jfs = &s.join_founder_site;
@@ -822,10 +867,22 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     }
     if s.joiner {
         ev.push(p(6, "A", format!("[joiner] founder-side mirror (spock-mesh-wire on {}, peer={site} only — both-direction subscriptions)", or_q(jfg)), format!("cd '{r}/ops/ansible' && {{ [ -n {jfg_q} ] || {{ echo 'joiner: join_founder_site not set in group_vars/{g}/vars.yml'; exit 1; }}; }} && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(jfg))));
+        // Island mode: every other peer the joiner names gets the same mirror,
+        // since the joiner's wiring next asserts each one's reverse subscription.
+        for peer in &s.spock_peers {
+            let pg = format!("{}_hosts", peer.replace('-', "_"));
+            ev.push(p(6, "A", format!("[joiner] peer-side mirror (spock-mesh-wire on {pg}, peer={site} only — both-direction subscriptions; inter_site_spock_peers in group_vars/{g}/vars.yml names it)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(&pg))));
+        }
         ev.push(p(6, "A", "[joiner] the joiner's Spock wiring again, now that the founder's half exists (Ory subscription + history reconcile)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {g}")));
     }
     if internet {
-        ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} traefik-acme.yml -e target={g} -e 'cf_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'")));
+        // A joiner's certificate is under its founder's zone: the token is the
+        // one its own group_vars declare as cloudflare_api_token, which
+        // traefik-acme.yml reads when no -e names another.
+        let cf = if s.joiner { String::new() } else { format!(" -e 'cf_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'") };
+        ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} traefik-acme.yml -e target={g}{cf}")));
+    }
+    if internet && !s.joiner {
         // The relay's renewal proof (a full ACME round trip, minutes) runs
         // beside phases 8 to 12 when the run reaches acceptance, which joins
         // it; a run that stops earlier keeps it inside the relay tier. A
@@ -841,9 +898,11 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
                 log: format!("{}/standup-{site}-relay-renewal.log", s.state_dir),
             });
         }
+    }
+    if internet {
         if s.joiner {
-            // The founder's relay inventory first: the wiring passes it to
-            // ansible, and a fresh checkout does not hold that generated file.
+            // The founder's relay inventory again: phase 5 wrote it, but a run
+            // resumed from phase 6 or 7 on a fresh checkout does not hold it.
             ev.push(p(7, "T", format!("[joiner] generate the founder's ({}) relay inventory from terraform", or_q(jfs)), format!("{{ [ -n {jfs_q} ] || {{ echo 'joiner: join_founder_site not set in group_vars/{g}/vars.yml'; exit 1; }}; }} && '{r}/ops/ansible/inventory/generate-relays.sh' {w} {tf}", w = sh_word(jfs), tf = sh_word(&format!("terraform-{jfs}")))));
             ev.push(p(7, "A", format!("[joiner] wire {site} into the founder ({}) relay ingress + re-render", or_q(jfs)), format!("cd '{r}/ops/ansible' && {{ [ -n {jfs_q} ] || {{ echo 'joiner: join_founder_site not set in group_vars/{g}/vars.yml'; exit 1; }}; }} && {{ ls {hosts} >/dev/null 2>&1 || {{ echo {missing}; exit 1; }}; }} && {pre} -i {hosts} -i {alias} {inv} relay-ingress-add-site.yml -e target=goat_relay_hosts -e {founder} -e join_site={site}",
                 hosts = sh_word(&format!("inventory/hosts-{jfs}.ini")),
@@ -879,7 +938,8 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     // (ops/ansible/tasks/zenoh-slot-fragment-first-render.yml); otherwise the
     // role's refusal stands.
     ev.push(p(9, "A", "zenoh router".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} zenoh-deploy.yml -e target={g} -e zenoh_slot_fragment_bootstrap_if_unassigned=true")));
-    ev.push(p(9, "A", "SPIRE server on the founder (workload identity)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} spire-deploy.yml -e target={g} -l '{lim}' -e spire_enabled=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
+    let spire_label = if s.joiner { "SPIRE server on this site (workload identity)" } else { "SPIRE server on this site, the founder (workload identity)" };
+    ev.push(p(9, "A", spire_label.into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} spire-deploy.yml -e target={g} -l '{lim}' -e spire_enabled=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
     if s.obs && o.to >= 9 {
         ev.push(Event::LegStart { leg: "stack", label: "observability host: stack (Prometheus/Alertmanager/Grafana) — needs obs_scrape_targets".into(), cmd: leg_o3, log: format!("{}/standup-{site}-obs-stack.log", s.state_dir) });
     }
@@ -923,7 +983,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
                 ev.push(p(11, "MANUAL", "[joiner] the founder's bootstrap NetBird token".into(), joiner_phase11_cmd(&f, &s.upper, resume)));
             }
         } else {
-            ev.push(p(11, "MANUAL", "[internet] first login, admin-promote, the bootstrap NetBird token".into(), format!("handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/{oe}.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-{site}-netbird-infra (Team > Service Users, role admin), create its token, add 'export {u}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as {site}-netbird / api_token. THEN resume: {resume} --from 12")));
+            ev.push(p(11, "MANUAL", "[internet] first login, admin-promote, the bootstrap NetBird token".into(), format!("handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), {}, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/{oe}.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-{site}-netbird-infra (Team > Service Users, role admin), create its token, add 'export {u}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as {site}-netbird / api_token. THEN resume: {resume} --from 12", dashboard_hosts_step(site, g, &s.site_dns_zone))));
         }
     }
     let fqdn = &s.mgmt_fqdn;
@@ -1106,6 +1166,11 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         // deploy.cross_goatnet: false (goatlite-growth.md §6).
         ev.push(Event::Skip { n: 14, kind: "A", label: "join the cross-goatnet surfaces (this goatnet's own relay-health box)".into(), lines: vec![
             "SKIPPED — declared: deploy.cross_goatnet: false; this goatnet joins no cross-goatnet surface".into()] });
+    } else if s.joiner {
+        // The relay-health box is the goatnet's, built with its founder; a
+        // joining site has none of its own and no entry in cross-env.yaml.
+        ev.push(Event::Skip { n: 14, kind: "A", label: "join the cross-goatnet surfaces (this goatnet's own relay-health box)".into(), lines: vec![
+            format!("SKIPPED — a joining site: the relay-health box is the goatnet's, stood up with its founder {}; cross-env.yaml names the goatnet, not this site", or_q(&s.join_founder_site))] });
     } else {
         ev.push(p(14, "A", "join the cross-goatnet surfaces (this goatnet's own relay-health box)".into(), format!("'{r}/ops/goatnets/cross-env-apply.sh' --require {site} --only {site}")));
     }
@@ -3539,7 +3604,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&dns.dirs).unwrap(), r#"[{"var":"lan_coredns_dir","default":"/opt/lan-dns"}]"#);
         let routes = teardown_decl(&decls, "[lan] TLS routes for the mgmt stack (file certs)").unwrap();
         assert_eq!((routes.action.as_str(), routes.component.as_str()), ("service-stop", "traefik"));
-        let spire = teardown_decl(&decls, "SPIRE server on the founder (workload identity)").unwrap();
+        let spire = teardown_decl(&decls, "SPIRE server on this site, the founder (workload identity)").unwrap();
         assert_eq!(serde_json::to_string(&spire.services).unwrap(), r#"["spire-server","spire-agent"]"#);
     }
 
@@ -3713,7 +3778,7 @@ mod tests {
             repo: String::new(), site: "zagros".into(), group: "zagros_hosts".into(), upper: "ZAGROS".into(), obs_group: String::new(),
             state_dir: t.display().to_string(), ansible_pre: String::new(), inv: "", profile: "lan".into(), joiner: false,
             join_founder_site: String::new(), join_founder_group: String::new(), acl_site: "zagros".into(), mgmt_fqdn: String::new(),
-            intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None,
+            intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(),
             owner_email: "$OWNER_EMAIL".to_string(),
         };
         let mk = |id: &str, needs: &[&str], cmd: &str| Queued { id: id.into(), needs: needs.iter().map(|x| x.to_string()).collect(), label: id.into(), cmd: cmd.into() };
@@ -3762,7 +3827,7 @@ mod tests {
             state_dir: "/s".into(), ansible_pre: "PRE".into(), inv: "INV", profile: "lan".into(), joiner,
             join_founder_site: if joiner { "alpha".into() } else { String::new() }, join_founder_group: if joiner { "alpha_hosts".into() } else { String::new() },
             acl_site: "zagros".into(), mgmt_fqdn: String::new(), intra_pair: false, fenced: false, obs: false, obs_why: String::new(),
-            group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, owner_email: "$OWNER_EMAIL".to_string(),
+            group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(), owner_email: "$OWNER_EMAIL".to_string(),
         }
     }
 
@@ -3786,6 +3851,137 @@ mod tests {
 
     fn phase_lines(s: &Site, o: &Options) -> Vec<(u32, String, String)> {
         plan(&repo_root(), s, o, "RESUME").into_iter().filter_map(|e| match e { Event::Phase(p) => Some((p.n, p.label, p.cmd)), _ => None }).collect()
+    }
+
+    fn dry_run_options(from: u32, to: u32) -> Options<'static> {
+        Options { ack: "", env: "e", site: "zagros", profile: None, from, to, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false }
+    }
+
+    /// A joining internet site shares its founder's relay fleet (ADR 1085): it
+    /// connects to the founder's relays from the founder's relay inventory,
+    /// takes its certificate on the token its own group_vars declare (the
+    /// founder's zone token), and plans no relay tier, no relay renewal proof
+    /// and no relay inventory of its own. A founder keeps all of them.
+    #[test]
+    fn a_joining_internet_site_uses_its_founders_relays_and_plans_none_of_its_own() {
+        let o = dry_run_options(1, 14);
+        let mut j = test_site(true);
+        j.profile = "internet".into();
+        j.mesh_dns = Some(test_mesh_dns());
+        let lines = phase_lines(&j, &o);
+        assert!(!lines.iter().any(|l| l.2.contains("hosts-zagros.ini") || l.2.contains("terraform-zagros")), "a joiner's plan reads a relay inventory of its own");
+        assert!(!lines.iter().any(|l| l.2.contains("CLOUDFLARE_API_TOKEN_ZAGROS")), "a joiner's plan reads a Cloudflare token of its own");
+        assert!(!lines.iter().any(|l| l.1.contains("relay tier")), "a joiner's plan deploys relays");
+        assert!(!plan(&repo_root(), &j, &o, "RESUME").iter().any(|e| matches!(e, Event::RenewalStart { .. } | Event::RenewalJoin { .. })), "a joiner proves a relay renewal it does not own");
+        let gen = lines.iter().position(|l| l.0 == 5 && l.2.ends_with("ops/ansible/inventory/generate-relays.sh' alpha terraform-alpha")).expect("phase 5 generates the founder's relay inventory");
+        let connect = lines.iter().position(|l| l.0 == 5 && l.1.contains("relay-connect")).expect("phase 5 relay-connect");
+        assert!(gen < connect, "the founder's relay inventory comes before the relay connection");
+        assert!(lines[connect].2.contains(" -i inventory/hosts-alpha.ini ") && lines[connect].2.contains("-e rathole_client_target=zagros_hosts"), "{}", lines[connect].2);
+        let tls_row = lines.iter().find(|l| l.0 == 7 && l.1.contains("public TLS certificate")).expect("phase 7 TLS row");
+        assert!(tls_row.2.ends_with("traefik-acme.yml -e target=zagros_hosts"), "the TLS row passes no token of the joiner's own");
+        assert!(lines.iter().any(|l| l.0 == 7 && l.2.contains("relay-ingress-add-site.yml")), "the joiner is still wired into the founder's relay ingress");
+        // A founder keeps its own relays.
+        let mut f = test_site(false);
+        f.profile = "internet".into();
+        let fl = phase_lines(&f, &o);
+        assert!(fl.iter().any(|l| l.0 == 5 && l.2.ends_with("generate-relays.sh' zagros terraform-zagros")));
+        assert!(fl.iter().any(|l| l.0 == 5 && l.1.contains("relay-connect") && l.2.contains("-i inventory/hosts-zagros.ini")));
+        assert!(fl.iter().any(|l| l.0 == 7 && l.1.contains("public TLS certificate") && l.2.contains("CLOUDFLARE_API_TOKEN_ZAGROS")));
+        assert!(fl.iter().any(|l| l.0 == 7 && l.1.contains("relay tier")));
+    }
+
+    /// In island mode (inter_site_spock_topology: explicit) a joiner's own
+    /// wiring asserts the reverse subscription of every peer it names, so each
+    /// of those peers gets the mirror before it, not the founder alone.
+    #[test]
+    fn in_island_mode_every_peer_the_joiner_names_gets_the_mirror() {
+        let o = dry_run_options(1, 14);
+        let mut j = test_site(true);
+        j.spock_peers = vec!["gamma-c".into()];
+        let lines = phase_lines(&j, &o);
+        let founder = lines.iter().position(|l| l.0 == 6 && l.1.starts_with("[joiner] founder-side mirror")).expect("the founder's mirror");
+        let peer = lines.iter().position(|l| l.0 == 6 && l.1.starts_with("[joiner] peer-side mirror")).expect("the other peer's mirror");
+        let again = lines.iter().position(|l| l.1.starts_with("[joiner] the joiner's Spock wiring again")).unwrap();
+        assert!(founder < peer && peer < again, "both mirrors come before the joiner's wiring asserts them");
+        assert!(lines[founder].2.contains("spock-mesh-wire.yml --limit alpha_hosts -e '{\"inter_site_spock_peers\":[\"zagros\"]"), "{}", lines[founder].2);
+        assert!(lines[peer].1.contains("gamma_c_hosts"), "{}", lines[peer].1);
+        assert!(lines[peer].2.contains("spock-mesh-wire.yml --limit gamma_c_hosts -e '{\"inter_site_spock_peers\":[\"zagros\"],\"ory_spock_reconcile_history\":false}'"), "{}", lines[peer].2);
+        // Each mirror is its own node of the graph.
+        let dag = load_graph(&repo_root());
+        assert_eq!(graph_node(&dag, 6, &lines[peer].1).map(|d| d.id.as_str()), Some("peer-mirror"));
+        assert_eq!(graph_node(&dag, 6, &lines[founder].1).map(|d| d.id.as_str()), Some("founder-mirror"));
+    }
+
+    /// The peers owed a mirror, as read_site reads them from the joiner's
+    /// group_vars: in island mode the sites it names other than itself and its
+    /// founder (whose mirror is always planned); in any other topology none.
+    #[test]
+    fn the_peers_owed_a_mirror_are_the_ones_an_island_mode_joiner_names() {
+        let t = crate::testdir::path("gb-spock-peers-");
+        std::fs::create_dir_all(&t).unwrap();
+        let gv = t.join("vars.yml");
+        std::fs::write(&gv, "site_id: zagros\ninter_site_spock_topology: explicit\ninter_site_spock_peers:\n  - alpha\n  - gamma-c\n  - zagros\n  - delta\n").unwrap();
+        assert_eq!(spock_mirror_peers(&gv, "zagros", "alpha"), vec!["gamma-c".to_string(), "delta".to_string()]);
+        std::fs::write(&gv, "inter_site_spock_topology: explicit\ninter_site_spock_peers: [alpha]\n").unwrap();
+        assert!(spock_mirror_peers(&gv, "zagros", "alpha").is_empty());
+        std::fs::write(&gv, "inter_site_spock_topology: full_mesh\ninter_site_spock_peers: [alpha, gamma-c]\n").unwrap();
+        assert!(spock_mirror_peers(&gv, "zagros", "alpha").is_empty());
+        assert!(spock_mirror_peers(&t.join("absent.yml"), "zagros", "alpha").is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// Phase 9's SPIRE row names the site it changes: this site's own server,
+    /// called the founder's only on the founder. Both labels keep their graph
+    /// node and their teardown declaration.
+    #[test]
+    fn the_spire_row_names_the_site_it_changes() {
+        let o = dry_run_options(1, 14);
+        let spire = |s: &Site| phase_lines(s, &o).into_iter().find(|l| l.0 == 9 && l.2.contains("spire-deploy.yml")).expect("the SPIRE row").1;
+        let (j, f) = (spire(&test_site(true)), spire(&test_site(false)));
+        assert_eq!(j, "SPIRE server on this site (workload identity)");
+        assert_eq!(f, "SPIRE server on this site, the founder (workload identity)");
+        let (dag, decls) = (load_graph(&repo_root()), load_teardown(&repo_root()).unwrap());
+        for l in [&j, &f] {
+            assert_eq!(graph_node(&dag, 9, l).map(|d| d.id.as_str()), Some("spire"), "{l}");
+            assert_eq!(serde_json::to_string(&teardown_decl(&decls, l).expect(l).services).unwrap(), r#"["spire-server","spire-agent"]"#);
+        }
+    }
+
+    /// The founder's phase 11 step names the four names a sign-in resolves,
+    /// under the site's zone, on one /etc/hosts line at the first host's mesh
+    /// address: the dashboard, the management API, Hydra (the dashboard's
+    /// AUTH_AUTHORITY) and Kratos.
+    #[test]
+    fn the_founders_phase_11_step_names_the_four_dashboard_hosts() {
+        let o = dry_run_options(1, 14);
+        let mut f = test_site(false);
+        f.profile = "internet".into();
+        f.site_dns_zone = "zagros.example.org".into();
+        let step = phase_lines(&f, &o).into_iter().find(|l| l.0 == 11 && l.1.contains("first login")).expect("the phase 11 step").2;
+        assert!(step.contains("'<mesh_ip_a> dashboard.zagros.zagros.example.org mgmt.zagros.zagros.example.org oauth2.zagros.zagros.example.org auth.zagros.zagros.example.org'"), "{step}");
+        assert!(step.contains("mesh_ip_a in group_vars/zagros_hosts/vars.yml"), "{step}");
+        assert!(!step.contains("three dashboard hosts"), "{step}");
+        // A site that declares no zone is told where it goes.
+        f.site_dns_zone.clear();
+        let step = phase_lines(&f, &o).into_iter().find(|l| l.0 == 11 && l.1.contains("first login")).unwrap().2;
+        assert!(step.contains("dashboard.zagros.<site_dns_zone>"), "{step}");
+    }
+
+    /// The cross-goatnet row deploys the goatnet's own relay-health box, which
+    /// is the founder's: a joining site skips it and says whose it is.
+    #[test]
+    fn a_joining_site_skips_the_goatnets_relay_health_box() {
+        let o = dry_run_options(1, 14);
+        let rows = |s: &Site| plan(&repo_root(), s, &o, "RESUME").into_iter().filter_map(|e| match e {
+            Event::Phase(p) if p.label.starts_with("join the cross-goatnet surfaces") => Some(format!("RUN {}", p.cmd)),
+            Event::Skip { label, lines, .. } if label.starts_with("join the cross-goatnet surfaces") => Some(lines.join(" | ")),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let j = rows(&test_site(true));
+        assert_eq!(j.len(), 1, "{j:?}");
+        assert!(j[0].starts_with("SKIPPED — a joining site") && j[0].contains("founder alpha"), "{}", j[0]);
+        let f = rows(&test_site(false));
+        assert!(f.len() == 1 && f[0].starts_with("RUN ") && f[0].ends_with("cross-env-apply.sh' --require zagros --only zagros"), "{f:?}");
     }
 
     /// A joining internet site runs its own mesh DNS replica at phase 12, as
@@ -4524,7 +4720,7 @@ mod tests {
             repo: "/r".into(), site: "pasture".into(), group: "pasture_hosts".into(), upper: "PASTURE".into(), obs_group: "pasture_obs_hosts".into(),
             state_dir: "/h/.goat/state".into(), ansible_pre: "PRE".into(), inv: INV, profile: "lan".into(), joiner: false,
             join_founder_site: String::new(), join_founder_group: String::new(), acl_site: "pasture".into(), mgmt_fqdn: "mgmt.pasture.lan".into(),
-            intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: false, lite, nb_token_available, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None,
+            intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: false, lite, nb_token_available, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(),
             owner_email: if lite { "a.learner@example.org".to_string() } else { "$OWNER_EMAIL".to_string() },
         }
     }

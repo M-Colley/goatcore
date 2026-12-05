@@ -253,13 +253,39 @@ def main(argv=None):
         return 1
 
 
-def manual_steps(a):
+def site_dns_zone(group):
+    """site_dns_zone in group_vars/<group>/vars.yml, as goat-standup.sh reads it
+    (the first such line's value), or "" when the file or the key is absent."""
+    try:
+        text = (REPO / "ops/ansible/group_vars" / group / "vars.yml").read_text()
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        m = re.match(r"\s*site_dns_zone:\s*(\S*)", line)
+        if m:
+            return m.group(1).strip("\"'")
+    return ""
+
+
+def dashboard_hosts_step(site, group, zone):
+    """Phase 11's /etc/hosts step, as standup.rs's dashboard_hosts_step writes
+    it: the dashboard, the management API, Hydra (the dashboard's
+    AUTH_AUTHORITY) and Kratos under <site>.<zone>, at the first host's mesh
+    address."""
+    z = zone or "<site_dns_zone>"
+    names = " ".join(f"{n}.{site}.{z}" for n in ("dashboard", "mgmt", "oauth2", "auth"))
+    return (f"pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address "
+            f"(mesh_ip_a in group_vars/{group}/vars.yml): '<mesh_ip_a> {names}'")
+
+
+def manual_steps(a, zone=None):
     """The person's phase 11, as the MANUAL row of `standup` and
     goat-standup.sh prints it for the profile (ADR 1274 keeps it the route
     wherever the run cannot mint)."""
     site, upper, owner = a.site, a.site.upper().replace("-", "_"), a.owner
     group = a.group or site.replace("-", "_") + "_hosts"
     resume = a.resume or f"goatbuilder standup <env> --site {site} --from 12"
+    zone = site_dns_zone(group) if zone is None else zone
     if a.profile == "lan":
         return (f"handbook §'Phase 11' has the exact block; on a LAN site the dashboard is the dashboard.* name under this "
                 f"site's zone (site_dns_zone in group_vars/{group}/vars.yml), resolved by the host's LAN CoreDNS: point the "
@@ -268,8 +294,8 @@ def manual_steps(a):
                 f"ONCE (promotes you to admin — the UI 403s until then); create service user svc-{site}-netbird-infra "
                 f"(Team > Service Users, role admin), create its token, and store it as {upper}_NB_API_TOKEN under the declared "
                 f"secrets posture (goatbuilder secrets hint {upper}_NB_API_TOKEN says where). THEN resume: {resume}")
-    return (f"handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard "
-            f"hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/{owner}.txt, log in; "
+    return (f"handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), "
+            f"{dashboard_hosts_step(site, group, zone)}, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/{owner}.txt, log in; "
             f"re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service "
             f"user svc-{site}-netbird-infra (Team > Service Users, role admin), create its token, add 'export "
             f"{upper}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as "
