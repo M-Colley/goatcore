@@ -67,8 +67,8 @@ class LabTimeServer(unittest.TestCase):
 
 class LabDeclaresIt(unittest.TestCase):
     def goatlite_yaml(self):
-        m = re.search(r'cat > ~/goatcore/goatlite\.yaml" <<EOF\n(.*?)\nEOF\n', LAB_SH, re.S)
-        self.assertIsNotNone(m, "lab.sh writes goatlite.yaml from a heredoc")
+        m = re.search(r'^goatlite_yaml\(\) \{\n  cat <<EOF\n(.*?)\nEOF\n', LAB_SH, re.S | re.M)
+        self.assertIsNotNone(m, "lab.sh writes goatlite.yaml from a heredoc in goatlite_yaml()")
         return yaml.safe_load(m.group(1).replace("$NAME", "zsaas"))
 
     def test_goatlite_yaml_declares_the_laptop_as_time_source(self):
@@ -98,6 +98,48 @@ class LabDeclaresIt(unittest.TestCase):
     def test_the_summary_lists_the_lab_arrangements(self):
         self.assertIn('"lab_arrangements"', LAB_SH)
         self.assertRegex(LAB_SH, r"lab time server: .*lab-sntp\.py", "the time server is one of them, by name")
+
+
+def function_body(name):
+    """The body of a shell function in lab.sh, from its opening line to the first closing brace at column 0."""
+    m = re.search(r"^" + name + r"\(\) \{\n(.*?)^\}", LAB_SH, re.S | re.M)
+    assert m, f"lab.sh defines {name}()"
+    return m.group(1)
+
+
+class LabStandsUpFromTheSiteBundle(unittest.TestCase):
+    """The box installs its packages from a site bundle the laptop built before the clock.
+
+    A site with no route out brings its packages with it (docs/design/site-bundle.md):
+    `goatbuilder bundle --ubuntu` builds the package mirror where the network is, and
+    `standup --bundle` makes it each host's apt source; with --offline, the only one.
+    """
+
+    def test_the_laptop_builds_the_bundle_before_the_clock(self):
+        prepare = function_body("prepare_laptop")
+        self.assertRegex(prepare, r"goatbuilder bundle \$NAME --site \$NAME --ubuntu 24\.04 --out ~/site-bundle",
+                         "prepare-laptop, with outside network, builds the site bundle")
+        self.assertNotIn("goatbuilder bundle", function_body("run"), "nothing is fetched on the clock")
+
+    def test_goatlite_yaml_is_in_place_before_the_bundle_reads_the_checkout(self):
+        prepare = function_body("prepare_laptop")
+        self.assertLess(prepare.find("goatlite_yaml |"), prepare.find("goatbuilder bundle $NAME"),
+                        "the bundle takes a goatlite's images from goatlite.yaml, so it is written first")
+
+    def test_both_standup_calls_install_from_the_bundle(self):
+        calls = re.findall(r'gb "goatbuilder \$GB_FLAGS standup [^"]*"', function_body("run"))
+        self.assertEqual(len(calls), 2, calls)
+        for c in calls:
+            self.assertIn("--bundle ~/site-bundle", c)
+
+    def test_the_run_is_offline_so_the_bundle_is_the_only_apt_source(self):
+        self.assertIn('GB_FLAGS="${LAB_GOATBUILDER_FLAGS---offline}"', LAB_SH)
+
+    def test_the_laptop_has_what_the_bundle_needs(self):
+        prov = (LAB / "laptop-provision.sh").read_text()
+        self.assertRegex(prov, r"apt-get[^\n]*install[^\n]*\bdocker\.io\b", "docker, from the Ubuntu archive")
+        self.assertRegex(prov, r"go install github\.com/google/go-containerregistry/cmd/crane@v\d+\.\d+\.\d+",
+                         "crane, at a pinned version")
 
 
 if __name__ == "__main__":

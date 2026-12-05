@@ -146,8 +146,8 @@ jobs:
         with:
           name: goatlite-ubuntu-24.04-amd64
           path: ${{ runner.temp }}/vm-image
-      - name: The laptop VM (tutorial 00 section 1; before the clock, with network)
-        timeout-minutes: 60
+      - name: The laptop VM (tutorial 00 section 1, and the site bundle; before the clock, with network)
+        timeout-minutes: 90
         run: ops/vm-image/zero-saas/lab.sh prepare-laptop --work "$RUNNER_TEMP/lab"
       - name: The standup with no route out, and the judge
         timeout-minutes: 170

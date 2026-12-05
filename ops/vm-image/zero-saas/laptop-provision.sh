@@ -45,6 +45,11 @@ export PATH="$HOME/.local/bin:/usr/local/go/bin:$HOME/.cargo/bin:$PATH"
 EOF
 export PATH="$HOME/.local/bin:/usr/local/go/bin:$PATH"
 
+say "for the site bundle (goatbuilder bundle --ubuntu): docker from the Ubuntu archive, and crane"
+sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq docker.io
+sudo usermod -aG docker "$USER"  # the next SSH login, prepare-laptop's bundle step, has the group
+GOBIN="$HOME/.local/bin" go install github.com/google/go-containerregistry/cmd/crane@v0.20.2
+
 say "the checkout at $COMMIT"
 git clone -q "$BUNDLE" "$HOME/goatcore"
 # The checkout a learner's clone of the published repository is at that commit: main and

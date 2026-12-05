@@ -71,6 +71,20 @@ record. The checkout's `main` and `origin/main` both name the commit under test.
 `LAB_GOATBUILDER_FLAGS=` (empty) runs the default path instead, and the record then
 shows the fetch.
 
+**The site's packages.** A site with no route out brings its packages with it
+([site-bundle.md](../../../docs/design/site-bundle.md)). `prepare-laptop`, which has the
+network, runs `goatbuilder bundle zsaas --site zsaas --ubuntu 24.04 --out ~/site-bundle` on
+the laptop; the provisioning installs `docker.io` and `crane` for it, and docker is
+stopped and disabled before the laptop image is saved. Both standup calls on the clock
+pass `--bundle ~/site-bundle`, and with `--offline` the bundle's `apt/` is the box's only
+apt source for the run. The bundle's `bin/` holds the files the roles download, and
+the run puts each where its role looks. The bundle also mirrors the apt sources other
+than Ubuntu's archive that the site's roles install from: Docker's, for docker-ce and the
+rest of docker-engine's list, with the key docker-engine pins. The run lists that mirror
+only with that key (GB-583), and offline docker-engine reaches nothing of Docker's.
+Tailscale is not carried: only breakglass-node installs it, and the lab does not set
+`breakglass_tailscale_installed`.
+
 ## Run it
 
 It needs Linux, `qemu-system-x86_64` (KVM if it can, emulation is very slow), `qemu-img`,

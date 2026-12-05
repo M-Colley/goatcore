@@ -44,6 +44,22 @@ LAPTOP_MAC_UP=52:54:00:00:01:01; LAPTOP_MAC_LAN=52:54:00:00:01:02; BOX_MAC_LAN=5
 LAB_NETS="10.88.0.0/24,fd88::/64,10.0.2.0/24,fec0::/64"
 die() { echo "lab: $*" >&2; exit 2; }
 say() { printf '\n=== [%s] %s ===\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+# The lab's goatlite.yaml. prepare-laptop writes it so the site bundle reads a goatlite's
+# images; run writes it again before the clock.
+goatlite_yaml() {
+  cat <<EOF
+schema: goatbuilder/v1
+preset: lite
+lite:
+  name: $NAME
+  host: 10.88.0.2
+  ssh_user: ubuntu
+  admin: admin@example.org
+  disk_encryption: false
+  time_sources: [10.88.0.1]
+  nts_sources: []
+EOF
+}
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 WORK=""; IMAGE=""; RECORD=""; UB_FILE=""
@@ -135,6 +151,16 @@ prepare_laptop() {
     2>&1 | tee "$WORK/laptop-provision.log" || die "laptop provisioning failed (laptop-provision.log)"
   scp -q "${SSH_O[@]}" -i "$WORK/laptop-key" -P "$PORT" lab@127.0.0.1:.ssh/id_ed25519.pub "$WORK/laptop-admin.pub"
   echo "$commit" > "$WORK/laptop-commit"
+  # A site with no route out brings its packages with it (docs/design/site-bundle.md):
+  # the laptop builds the site bundle here, where the network is, and the run installs
+  # from it. With --offline (GB_FLAGS) the bundle is the box's only apt source.
+  say "the site bundle: goatbuilder bundle --ubuntu 24.04, with outside network (before the clock)"
+  goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"
+  on_laptop "bash -lc 'cd ~/goatcore && goatbuilder bundle $NAME --site $NAME --ubuntu 24.04 --out ~/site-bundle'" \
+    2>&1 | tee "$WORK/laptop-bundle.log" || die "the site bundle was not built (laptop-bundle.log)"
+  # Docker was only for building the bundle: it does not run on the clock.
+  on_laptop "sudo systemctl disable --now docker.service docker.socket containerd.service" >/dev/null 2>&1 \
+    || die "could not stop docker on the laptop VM"
   on_laptop 'sudo cloud-init clean --logs >/dev/null; sudo systemctl poweroff' >/dev/null 2>&1 || true
   wait_gone "$q"
   say "done: $WORK/laptop.qcow2 (checkout $commit)"
@@ -197,18 +223,7 @@ EOF
 
   local zone="$NAME.lan"
   say "goatlite.yaml, and the hosts line of tutorial 00 section 5 step 1"
-  on_laptop "cat > ~/goatcore/goatlite.yaml" <<EOF
-schema: goatbuilder/v1
-preset: lite
-lite:
-  name: $NAME
-  host: 10.88.0.2
-  ssh_user: ubuntu
-  admin: admin@example.org
-  disk_encryption: false
-  time_sources: [10.88.0.1]
-  nts_sources: []
-EOF
+  goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"
   on_laptop "echo '10.88.0.2 dashboard.$NAME.$zone auth.$NAME.$zone oauth2.$NAME.$zone portal.$NAME.$zone mgmt.$NAME.$zone netbird.$zone' | sudo tee -a /etc/hosts >/dev/null"
   to_laptop "$HERE/phase11-answer.mjs" "$HERE/laptop-phase11.sh" "$HERE/lab-sntp.py" lab@127.0.0.1:/tmp/
 
@@ -237,13 +252,13 @@ EOF
   gb() { on_laptop "bash -lc 'cd ~/goatcore && timeout $STEP_TIMEOUT $*'" ; }
   t0="$(date +%s.%N)"; echo "$t0" > "$RECORD/clock-start"
   say "the clock starts: goatbuilder standup $NAME"
-  gb "goatbuilder $GB_FLAGS standup $NAME --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-1.log" || rc=$?
+  gb "goatbuilder $GB_FLAGS standup $NAME --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-1.log" || rc=$?
   if [ "$rc" = 0 ] && grep -q "OPERATOR STEP" "$RECORD/standup-1.log"; then
     say "phase 11: the lab's stand-in for the person (laptop-phase11.sh, lab only)"
     on_laptop "bash -lc 'GB_FLAGS=\"$GB_FLAGS\" bash /tmp/laptop-phase11.sh $NAME $zone admin@example.org /tmp/phase11-answer.mjs'" 2>&1 \
       | tee "$RECORD/phase11.log" || rc=$?
     if [ "$rc" = 0 ]; then
-      gb "goatbuilder $GB_FLAGS standup $NAME --site $NAME --from 12 --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-12.log" || rc=$?
+      gb "goatbuilder $GB_FLAGS standup $NAME --site $NAME --from 12 --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-12.log" || rc=$?
     fi
   elif [ "$rc" = 0 ]; then
     echo "lab: the standup did not stop at phase 11; nothing to answer"

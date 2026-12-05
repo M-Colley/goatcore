@@ -165,12 +165,14 @@ class MinimalShape(unittest.TestCase):
         self.assertEqual(accepted - schema_keys, set())
 
     def test_the_zero_saas_lab_goatlite_yaml_validates(self):
-        # ops/vm-image/zero-saas/lab.sh writes this file on the lab laptop and stands up from it.
+        # ops/vm-image/zero-saas/lab.sh prints the lab's goatlite.yaml from goatlite_yaml()
+        # and writes it on the lab laptop, which bundles and stands up from it.
         import re
         import yaml
         sh = open(os.path.join(HERE, "..", "vm-image", "zero-saas", "lab.sh")).read()
-        m = re.search(r'cat > ~/goatcore/goatlite.yaml" <<EOF\n(.*?)\nEOF\n', sh, re.S)
-        self.assertIsNotNone(m, "lab.sh: goatlite.yaml heredoc not found")
+        m = re.search(r'\ngoatlite_yaml\(\) \{\n  cat <<EOF\n(.*?)\nEOF\n\}\n', sh, re.S)
+        self.assertIsNotNone(m, "lab.sh: goatlite_yaml() heredoc not found")
+        self.assertIn('goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"', sh, "lab.sh writes goatlite_yaml() to the laptop's goatlite.yaml")
         c = yaml.safe_load(m.group(1).replace("$NAME", "zsaas"))
         self.assertEqual(validate.errors_for(c), [])
 
