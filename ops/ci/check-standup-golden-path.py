@@ -113,15 +113,29 @@ def unhandled_absences(driver_text, exists, declared=PLAYS_OUTSIDE_THIS_TREE):
     return sorted(n for n, (_, handling) in declared.items()
                   if not exists(n) and handling not in driver_text)
 
+def narrowed(pb, line):
+    """Whether the line narrows `pb`'s run: `--limit` anywhere on it, as this
+    check has always read it, or Ansible's short form `-l` in the play's own
+    command (from the play's name to the next `&&`, `||` or `;`), so a `-l`
+    of another command on the line does not count."""
+    if "--limit" in line:
+        return True
+    at = line.find(pb)
+    if at < 0:
+        return False
+    own = re.split(r"&&|\|\||;", line[at + len(pb):], maxsplit=1)[0]
+    return re.search(r"(?:^|\s)-l\s+\S", own) is not None
+
 def scoping_violations(driver_text, hosts_all_playbooks):
     """A `hosts: all` playbook invoked with a bare `-e target=` and no `--limit`
-    is not narrowed — it runs against every mgmt host (the F-376 class)."""
+    (or `-l`, its short form) is not narrowed — it runs against every mgmt host
+    (the F-376 class)."""
     bad = []
     for pb, line in driver_playbooks(driver_text):
         base = re.sub(r'^\$\{SITE[^}]*\}-?', "", pb)  # strip $SITE- prefix for match
         for hp in hosts_all_playbooks:
             if pb == hp or base == hp or pb.endswith(hp):
-                if "--limit" not in line:
+                if not narrowed(pb, line):
                     bad.append((pb, line.strip()))
     return bad
 
@@ -339,6 +353,16 @@ def self_test():
         problems.append("a deployment tree should get no excuses")
     if unhandled_absences(uses_gone, lambda n: False, declared) != ["gone.yml"]:
         problems.append("a declared absence whose handling left the driver")
+    # Ansible's short form of --limit narrows a play the same, as the step
+    # that writes a joining site's nameserver group at the hub uses it; a -l
+    # of another command on the same line does not narrow the play.
+    short = {"goat-coredns.yml"}
+    if scoping_violations('step 12 A "x" "cd y && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -l zagros_hosts --tags netbird-nameserver"\n', short):
+        problems.append("a hosts:all play narrowed by -l")
+    if not scoping_violations('step 12 A "x" "grep -l k f && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -e target=$G"\n', short):
+        problems.append("a -l of another command does not narrow the play")
+    if not scoping_violations('step 12 A "x" "$ANSIBLE_PRE ${INV[*]} goat-coredns.yml -e target=$G && ls -l x"\n', short):
+        problems.append("a -l after the play's command ends does not narrow it")
     if problems:
         print("SELF-TEST FAILED — the checker did NOT catch planted violations:")
         for s in problems:
