@@ -192,7 +192,7 @@ type_cases() {
   step prepared-as-03 0 "sbin/cryptsetup" "sbin/encrypt-rootfs.sh" "bin/dropbear" "goat-vm-hold" -- sc_prepare
   step initramfs-reached 0 "the initramfs answers" -- sc_to_initramfs
   step encrypt-rootfs 0 "Reencryption complete" "Encryption complete!" "!ERROR" -- sc_encrypt
-  step root-opened 0 "the root is open" "/dev/mapper/rootfs" "LUKS2" "aes-xts-plain64" "512 bits" -- sc_open
+  step root-opened 0 "the root is open" "/dev/mapper/rootfs" "LUKS2" "aes-xts-plain64" "keysize: 512" -- sc_open
   step bind-tang 0 "keyslot" "pbkdf2-sha256, 600000 iterations" "the Tang binding opens" "holds clevis" -- sc_bind_tang
   step unlocked-unattended 0 "the system answers" "/dev/mapper/rootfs" "!goat.hold" -- sc_reboot_unattended
   step enable-fips 0 "This image is FIPS-MODE" "!FIPS provider still not active" -- sc_fips

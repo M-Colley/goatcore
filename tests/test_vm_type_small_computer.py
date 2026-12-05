@@ -78,6 +78,16 @@ class PiStepsOnAGrubMachine(unittest.TestCase):
         r = subprocess.run(["bash", "-c", "dpkg-architecture() { return 127; }; " + line + '; echo "$ARCH_TRIPLET"'], capture_output=True, text=True, env=env)
         self.assertEqual(r.stdout.strip(), "%s-linux-gnu" % platform.machine())
 
+    def test_root_opened_reads_the_key_size_as_each_release_prints_it(self):
+        # cryptsetup status prints "keysize: 512 bits" on Ubuntu 24.04 and
+        # "keysize: 512 [bits]" on 26.04 (pm-arm64-small-computer-2604-1).
+        line = next(l for l in TYPE.read_text().splitlines() if l.strip().startswith("step root-opened "))
+        words = re.findall(r'"([^"]*)"', line.split(" -- ")[0])
+        for printed in ("keysize: 512 bits", "keysize: 512 [bits]"):
+            status = "/dev/mapper/rootfs\nthe root is open\n/dev/mapper/rootfs is active and is in use.\n  type:    LUKS2\n  cipher:  aes-xts-plain64\n  %s\n" % printed
+            for w in words:
+                self.assertIn(w, status, (printed, w))
+
     def test_the_fips_step_reads_the_scripts_own_last_words(self):
         self.assertIn('step enable-fips 0 "This image is FIPS-MODE"', TYPE.read_text())
 
