@@ -216,6 +216,30 @@
       changed_when: true
       no_log: true
 
+    # The exporter counts spock.exception_log in every database that has it
+    # (compose/goat-obs/postgres-exporter/queries.yml). pg_monitor does not
+    # reach Spock's schema: the login gets USAGE on it and SELECT on that one
+    # table, in each such database, and nothing else there.
+    - name: Databases the exporter discovers
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres,
+               -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+               postgres-a, psql, -X, -At, -U, postgres, -d, postgres, -v, ON_ERROR_STOP=1,
+               -c, "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1"]
+      register: _obs_databases
+      changed_when: false
+
+    - name: The exporter's login may read spock.exception_log in each database that has it
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres,
+               -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+               postgres-a, psql, -X, -At, -U, postgres, -d, "{{ item }}", -v, ON_ERROR_STOP=1,
+               -c, "SELECT CASE WHEN to_regclass('spock.exception_log') IS NULL THEN 'none' WHEN has_schema_privilege('{{ pg_monitoring_role }}', 'spock', 'USAGE') AND has_table_privilege('{{ pg_monitoring_role }}', 'spock.exception_log', 'SELECT') THEN 'had' ELSE 'grant' END",
+               -c, "DO $$ BEGIN IF to_regclass('spock.exception_log') IS NOT NULL THEN EXECUTE 'GRANT USAGE ON SCHEMA spock TO {{ pg_monitoring_role }}'; EXECUTE 'GRANT SELECT ON spock.exception_log TO {{ pg_monitoring_role }}'; END IF; END $$"]
+      loop: "{{ _obs_databases.stdout_lines }}"
+      register: _obs_exception_grant
+      changed_when: _obs_exception_grant.stdout_lines[0] | default('') == 'grant'
+
     # ---------------------------------------------------------------------
     # 2. Register Grafana OAuth2 client at site Hydra.
     # ---------------------------------------------------------------------

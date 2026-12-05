@@ -256,6 +256,14 @@ services:
       # Connects to postgres-a (the mgmt-host postgres) over the
       # shared mgmt docker network.
       DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/postgres?sslmode=disable"
+      # Beside the defaults, the queries in postgres-exporter/queries.yml, run in
+      # every database (the Spock counts live in each replicated database's own
+      # spock schema). The templates are not databases anyone reads.
+      PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yml"
+      PG_EXPORTER_AUTO_DISCOVER_DATABASES: "true"
+      PG_EXPORTER_EXCLUDE_DATABASES: "template0,template1"
+    volumes:
+      - ./postgres-exporter/queries.yml:/etc/postgres-exporter/queries.yml:ro
     ports:
       - "127.0.0.1:9187:9187"
     networks:

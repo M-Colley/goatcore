@@ -1,0 +1,60 @@
+# goat-obs: a change Spock skips on apply fires SpockApplyExceptionLogged for
+# that database only; a database whose log the exporter may not read fires
+# SpockExceptionLogUnreadable after 30 minutes, and a readable one does not.
+rule_files:
+- ../rules/spock-exceptions.yml
+evaluation_interval: 30s
+tests:
+- interval: 1m
+  external_labels:
+    site: zagros
+  input_series:
+  - series: spock_exceptions_total{datname="kratos",instance="postgres-exporter:9187",job="postgres-exporter"}
+    values: 0 0 1 1 1 1 1 1 1 1
+  - series: spock_exceptions_total{datname="netbird",instance="postgres-exporter:9187",job="postgres-exporter"}
+    values: 0 0 0 0 0 0 0 0 0 0
+  alert_rule_test:
+  - alertname: SpockApplyExceptionLogged
+    eval_time: 1m
+    exp_alerts: []
+  - alertname: SpockApplyExceptionLogged
+    eval_time: 3m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: spock
+        datname: kratos
+        instance: postgres-exporter:9187
+        job: postgres-exporter
+      exp_annotations:
+        summary: "Spock skipped remote change(s) at zagros in kratos in last 5m"
+        description: "New rows in spock.exception_log: a change from another site failed to apply here and was skipped (spock.exception_behaviour = discard). The usual cause after a partition is an update to a row this site deleted, which is correct to skip. Anything else means the sites now disagree on that row. Review with the post-partition runbook §3."
+        runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+  - alertname: SpockApplyExceptionLogged
+    eval_time: 9m
+    exp_alerts: []
+- interval: 5m
+  external_labels:
+    site: zagros
+  input_series:
+  - series: spock_exceptions_readable{datname="hydra",instance="postgres-exporter:9187",job="postgres-exporter"}
+    values: 0x10
+  - series: spock_exceptions_readable{datname="netbird",instance="postgres-exporter:9187",job="postgres-exporter"}
+    values: 1x10
+  alert_rule_test:
+  - alertname: SpockExceptionLogUnreadable
+    eval_time: 20m
+    exp_alerts: []
+  - alertname: SpockExceptionLogUnreadable
+    eval_time: 35m
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        component: spock
+        datname: hydra
+        instance: postgres-exporter:9187
+        job: postgres-exporter
+      exp_annotations:
+        summary: "The exporter at zagros may not read spock.exception_log in hydra"
+        description: "postgres-exporter's login (monitoring) has no USAGE on schema spock or no SELECT on spock.exception_log in hydra, so changes Spock skips there are not counted and SpockApplyExceptionLogged cannot fire. Re-run obs.yml for this host; it grants both in every database that has the table."
+        runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"

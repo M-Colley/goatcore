@@ -149,6 +149,14 @@ jobs:
         working-directory: ops/compose/goat-obs/prometheus
         run: promtool test rules tests/*.yml
 
+      # The exporter's own queries (postgres-exporter/queries.yml) against the
+      # exporter image the stack pins and a real PostgreSQL: a query that
+      # fails in one database fails the whole scrape, which no promtool test
+      # can see.
+      - name: postgres-exporter queries against a real PostgreSQL
+        timeout-minutes: 5
+        run: bash ops/compose/goat-obs/postgres-exporter/test-queries.sh
+
       # The mgmt-host compose stack's own Prometheus (docker-compose.obs.yml,
       # the same v2.54.1) loads monitoring/rules/*.yml, which no step checked:
       # the Spock and postgres alerts among them. Its tests sit beside, under

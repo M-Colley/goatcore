@@ -867,7 +867,7 @@ export DEV_EVID=""
 # ops/federation-e2e/env
 export DIRECTORY_REF=""
 
-# docs/measurements/spock-process-cost-2026-12/spock-process-cost.sh, ops/postgres/admin-stores-merge/drive.sh …
+# docs/measurements/spock-process-cost-2026-12/spock-process-cost.sh, ops/compose/goat-obs/postgres-exporter/test-queries.sh …
 export DOCKER=""
 
 # .github/workflows/_image-build.yml
@@ -2750,6 +2750,9 @@ export PGDSN=""
 
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh, ops/postgres/admin-stores-merge/drive.sh …
 export PG_CONTAINER=""
+
+# ops/compose/goat-obs/postgres-exporter/test-queries.sh
+export PG_IMAGE=""
 
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh
 export PG_USER=""
