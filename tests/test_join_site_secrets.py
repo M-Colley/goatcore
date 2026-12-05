@@ -115,6 +115,73 @@ os.execvpe(sys.argv[1], sys.argv[1:], env)
         self.assertEqual(refs["ZAGROS_B_PG_PASS"], "test://zagros-b/ZAGROS_B_PG_PASS")
         self.assertEqual(sorted(self.c.refs.iterdir()), [], "nothing written to the checkout's own directory")
 
+    def team_folder(self):
+        team = self.c.root.parent / (self.c.root.name + "-team")
+        team.mkdir(mode=0o700)
+        self.addCleanup(shutil.rmtree, team)
+        return team
+
+    def test_a_linked_reference_file_is_read_and_written_through_its_link(self):
+        # A team's reference file linked into the folder, as with-secrets and
+        # direnv read it: phase 3 follows the link both ways and keeps it a link.
+        team = self.team_folder()
+        shared = team / "team.refs"
+        shared.write_text(self.target.read_text())
+        self.target.unlink()
+        self.target.symlink_to(shared)
+        r = self.c.run("zagros-b", "--founder", "zagros-a")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.target.is_symlink(), "the link is kept")
+        refs = self.refs()
+        for x in SHARED:
+            self.assertEqual(refs[f"ZAGROS_B_{x}"], f"test://zagros-a/ZAGROS_A_{x}", x)
+        self.assertEqual(refs["ZAGROS_B_PG_PASS"], "test://zagros-b/ZAGROS_B_PG_PASS")
+        self.assertEqual(oct(shared.stat().st_mode & 0o777), "0o600")
+
+    def test_a_linked_reference_folder_is_read_and_written_through_its_link(self):
+        team = self.team_folder()
+        (team / "30-site-services.refs").write_text(self.target.read_text())
+        self.target.unlink()
+        self.c.refs.rmdir()
+        self.c.refs.symlink_to(team)
+        r = self.c.run("zagros-b", "--founder", "zagros-a")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.c.refs.is_symlink(), "the link is kept")
+        self.target = team / "30-site-services.refs"
+        refs = self.refs()
+        for x in SHARED:
+            self.assertEqual(refs[f"ZAGROS_B_{x}"], f"test://zagros-a/ZAGROS_A_{x}", x)
+        self.assertEqual(refs["ZAGROS_B_PG_PASS"], "test://zagros-b/ZAGROS_B_PG_PASS")
+
+    def test_a_reference_link_to_no_regular_file_is_refused(self):
+        (self.c.refs / "40-gone.refs").symlink_to(self.c.root / "nowhere.refs")
+        r = self.c.run("zagros-b", "--founder", "zagros-a")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("40-gone.refs: a reference file must be a regular file", r.stdout + r.stderr)
+
+    def test_a_written_link_that_names_nothing_is_refused(self):
+        # The file phase 3 appends to is a link whose file is gone: nothing is written there.
+        team = self.team_folder()
+        self.target.rename(self.c.refs / "20-founder.refs")
+        self.target.symlink_to(team / "gone.refs")
+        r = self.c.run("zagros-b", "--founder", "zagros-a")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((team / "gone.refs").exists(), "nothing written through a dangling link")
+
+    def test_the_generator_refuses_a_link_that_names_nothing_or_loops(self):
+        team = self.team_folder()
+        for name, to in (("gone", team / "gone.refs"), ("loop", None)):
+            link = self.c.refs / f"50-{name}.refs"
+            link.symlink_to(to if to else link)
+            r = subprocess.run(["python3", str(self.c.root / "ops/scripts/newsite-secret-store.py"),
+                                "zagros-b", "--file", str(link)], input="ZAGROS_B_PG_PASS|hex32|db\n",
+                               env=self.c.env, capture_output=True, text=True, cwd=self.c.root)
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertNotIn("Traceback", r.stderr, name)
+            self.assertIn("a linked reference file", r.stderr, name)
+            self.assertFalse((team / "gone.refs").exists(), name)
+            link.unlink()
+
     def test_a_second_run_changes_nothing(self):
         self.assertEqual(self.c.run("zagros-b", "--founder", "zagros-a").returncode, 0)
         before = self.target.read_text()
