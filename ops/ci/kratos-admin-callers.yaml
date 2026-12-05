@@ -44,6 +44,9 @@ callers:
   - path: ops/compose/goat-obs/identity-reconcile/reconcile.py
     count: 1
     check: "reads only"
+  - path: ops/e2e/vm/seed-platform-admin.py
+    count: 5
+    check: "a lab script against its own Kratos (GB-556: a goatnet the VM harness built, Kratos on loopback): it creates, reads and deletes its own tagged test identity at the founder, which the store stamps as the identity's owner (goat_owner_stamp), and PATCHes that identity's group only after it signed in at the same Kratos's public port"
   - path: ops/goat-id-console/internal/handlers/candidate_invites.go
     count: 2
     check: "create then recovery link: the store stamps the creating site as the new identity's owner (goat_owner_stamp), so the link is minted at the owner; an identity that already exists gets no link here"

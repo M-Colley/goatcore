@@ -698,7 +698,7 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 | G1 step A | Round-trip rehearsal byte-equal on the dev goatnet; three goatnets on Postgres |
 | G2 step B | Migration table at the §3 schema on three goatnets; SQLite gone from main |
 | G3 per class | Harness scenarios for that class green; ADR 1084 D3 lifted for that class in group_vars. Computed per class, built: `ops/ci/island-g3-record.py` (§9.2, the gate) |
-| G4 drills | Partition drill passes on a two-node dev goatnet, then on preprod |
+| G4 drills | Partition drill passes on a two-node dev goatnet, then on preprod. Its preflight is built (`ops/e2e/partition-drill.py preflight`): it stops the drill until every class is open at every site and has passed G3; the drill steps after it are designed, not built |
 
 ## 9. Turning on a write class (program step 6)
 

@@ -839,6 +839,9 @@ on_laptop "echo '10.88.0.2 dashboard.$NET.$zone auth.$NET.$zone oauth2.$NET.$zon
 on_laptop "mkdir -p ~/goatcore/ops/ansible/group_vars/${NET}_hosts && cat > ~/goatcore/ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml" <<EOF
 mesh_enrollment_url: "https://netbird.$zone:443"
 netbird_version: "$NB_VERSION"
+# Only this harness writes this key; ops/e2e/vm/seed-platform-admin.py runs on no goatnet without it (GB-556).
+goat_lab_harness: vm-founder
+goat_lab_harness_zone: $zone
 EOF
 # A full founder declares its disk as the goatlite does (no time on disk encryption, the
 # operator 4 Dec 2026): the lab's cloud image is not encrypted (GB-481).
