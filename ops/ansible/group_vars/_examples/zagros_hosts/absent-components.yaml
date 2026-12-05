@@ -1,0 +1,112 @@
+# The components a one-core-host site does not run: each is declared absent
+# for the goatnet under its `deviations:` in ops/pins/fleet-pins.yaml. A
+# scaffold from this example prints the block for the new goatnet.
+components:
+  goat-fed-republisher:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  consistency-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  consistency-console:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  id-admin-console:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  audit-subscriber:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  microscope:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  netvis:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  consistency-aggregator:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  crypto-posture:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  fabric-crawler:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  fabric-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  goat-topology:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  flashlight:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  grant-keyd:
+    zagros:
+      absent: true
+      reason: its fleet row is null and this goatnet runs no image of its own for it
+  herd:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  herd-connector:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  mesh-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  node-net-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  ntp-health-pub:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  panoscope:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  presence-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  stethoscope:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  time-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  peer-health:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  e2e-canary:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  goat-get:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
+  goat-docs:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)

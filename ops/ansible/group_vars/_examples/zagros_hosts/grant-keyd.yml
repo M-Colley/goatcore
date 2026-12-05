@@ -1,0 +1,13 @@
+# Example site: one core host on a LAN for the synthetic goatnet zagros, written
+# by ops/scripts/example-site.py from the goatlite preset at this release. Start a
+# site from it with
+#   ops/scripts/standup-config-preflight.py <site>_hosts --scaffold <site> --scaffold-from _examples/zagros_hosts
+# which re-threads the name zagros and marks every decision TBD_. Comments below
+# that say "goatlite" describe the preset these values come from.
+# -- end of the example's header --
+---
+# grant-keyd on zagros (phase 12). Everything else is the role default.
+# No obs stack on a goatlite, so no scrape job; the container healthcheck stays
+# default-off (distroless; instance-variability-model.md §1 C.1).
+grant_keyd_metrics_scrape_enabled: false
+grant_keyd_healthcheck_enabled: false

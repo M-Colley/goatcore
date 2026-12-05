@@ -1,0 +1,19 @@
+# The goatnet's ACL groups, as they go into ops/ansible/netbird_acl_taxonomy.yml.
+  zagros:
+    # goatlite (ADR 1213): the smallest taxonomy a goatnet can carry: the box,
+    # its administrator, and every later participant, plus the two rescue
+    # classes every site declares (ADR 1183), so join-node can add either
+    # machine later (ADR 1114, ADR 1280). No observer or monitor tiers until
+    # the goatnet grows them.
+    site_prefix: ZAGROS
+    groups:
+    - suffix: INFRA
+      description: "The one box: substrate, DNS, data-fabric router, dashboard."
+    - suffix: PLATFORM-ADMIN
+      description: "The administrator's own devices. Humans only."
+    - suffix: DEVELOPER
+      description: "Every later participant enrolled onto the mesh."
+    - suffix: BREAKGLASS
+      description: "A break-glass machine (ADR 1114): reached by the administrator and the box; reaches the box on SSH and mesh DNS only."
+    - suffix: NETWORK-JUMP
+      description: "A network-gear jump box (ADR 1131): reached by nothing; reaches the box on the gear management plane only."

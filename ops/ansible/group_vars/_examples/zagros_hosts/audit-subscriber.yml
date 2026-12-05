@@ -1,0 +1,17 @@
+# Example site: one core host on a LAN for the synthetic goatnet zagros, written
+# by ops/scripts/example-site.py from the goatlite preset at this release. Start a
+# site from it with
+#   ops/scripts/standup-config-preflight.py <site>_hosts --scaffold <site> --scaffold-from _examples/zagros_hosts
+# which re-threads the name zagros and marks every decision TBD_. Comments below
+# that say "goatlite" describe the preset these values come from.
+# -- end of the example's header --
+---
+# audit-subscriber on zagros (essential tier — the ADR 0811 tier-2 write path into MinIO).
+audit_subscriber_id: "zagros-A"
+# mesh_ip_a is the LAN address on a goatlite (services LAN-bound).
+audit_subscriber_s3_endpoint: "http://{{ mesh_ip_a }}:9000"
+audit_subscriber_s3_bucket: "audit-integrity"
+audit_subscriber_s3_region: "us-east-1"
+audit_subscriber_s3_access_key_envvar: "ZAGROS_AUDIT_SUBSCRIBER_S3_ACCESS_KEY"
+audit_subscriber_s3_secret_key_envvar: "ZAGROS_AUDIT_SUBSCRIBER_S3_SECRET_KEY"
+audit_subscriber_identity_model: per-uuid-slot-pool

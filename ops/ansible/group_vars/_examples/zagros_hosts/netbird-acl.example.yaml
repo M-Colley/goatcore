@@ -1,0 +1,169 @@
+# The goatnet's ACL rules (under netbird_acl_matrix:) and the assertions the
+# assay's goat-acl-declaration-holds row checks (under netbird_acl_tests:), as
+# they go into ops/warrant/rule-intents/netbird-acl.yaml.
+netbird_acl_matrix:
+  zagros:
+    # goatlite (ADR 1213): the zagros posture (operator intent 2026-07-15) shrunk
+    # to one box. A: everyone <-> INFRA (the box). B: participants <->
+    # participants (a goatlite's mesh is LAN P2P). The administrator keeps
+    # any-port reach to the box, because the cutover deletes the Default
+    # policy, and a rule set that locks out the only administrator is the
+    # known mistake this file warns about. PROPOSED with the preset: a goatlite had no declared
+    # ACL at all, and ADR 1185 refuses a goatnet without one.
+    site_prefix: ZAGROS
+    rules:
+      - name: "infra → all (host reaches everyone)"
+        description: "The box can initiate to every peer (probes, health, admin)."
+        sources: [INFRA]
+        destinations: [PLATFORM-ADMIN, DEVELOPER]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "all → infra (web/dns/fabric tcp)"
+        description: "Every peer reaches the box's peer-facing TCP services: traefik :443, DNS, zenoh."
+        sources: [PLATFORM-ADMIN, DEVELOPER]
+        destinations: [INFRA]
+        protocol: tcp
+        port_set: substrate
+        action: accept
+        bidirectional: false
+
+      - name: "all → infra (dns/fabric udp)"
+        description: "Every peer reaches the box's peer-facing UDP services: DNS, zenoh."
+        sources: [PLATFORM-ADMIN, DEVELOPER]
+        destinations: [INFRA]
+        protocol: udp
+        port_set: substrate
+        action: accept
+        bidirectional: false
+
+      - name: "all → infra (icmp)"
+        description: "Every peer can ping the box (health, diagnostics)."
+        sources: [PLATFORM-ADMIN, DEVELOPER]
+        destinations: [INFRA]
+        protocol: icmp
+        action: accept
+        bidirectional: false
+
+      - name: "platform-admin → infra (any port)"
+        description: "The administrator reaches the box on any port (SSH :22, direct service diagnosis)."
+        sources: [PLATFORM-ADMIN]
+        destinations: [INFRA]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "participants ↔ participants"
+        description: "Participants reach one another directly (LAN P2P)."
+        sources: [PLATFORM-ADMIN, DEVELOPER]
+        destinations: [PLATFORM-ADMIN, DEVELOPER]
+        protocol: all
+        action: accept
+        bidirectional: true
+
+      - name: "platform-admin → breakglass (any port)"
+        description: "ADR 1114 §2: the administrator reaches a break-glass machine on any port, one way."
+        sources: [PLATFORM-ADMIN]
+        destinations: [BREAKGLASS]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "infra → breakglass (any port)"
+        description: "ADR 1114 §2: the box reaches a break-glass machine on any port, one way."
+        sources: [INFRA]
+        destinations: [BREAKGLASS]
+        protocol: all
+        action: accept
+        bidirectional: false
+
+      - name: "breakglass → infra (ssh)"
+        description: "ADR 1114 §2: a break-glass machine reaches the box on SSH only."
+        sources: [BREAKGLASS]
+        destinations: [INFRA]
+        protocol: tcp
+        port_set: shell
+        action: accept
+        bidirectional: false
+
+      - name: "breakglass → infra (mesh dns)"
+        description: "ADR 1114 §2: a break-glass machine resolves mesh names at the box."
+        sources: [BREAKGLASS]
+        destinations: [INFRA]
+        protocol: udp
+        port_set: mesh-dns
+        action: accept
+        bidirectional: false
+
+      - name: "network-jump → infra (gear management plane, tcp)"
+        description: "ADR 1131 §2: a jump box reaches the box's management services; nothing reaches it."
+        sources: [NETWORK-JUMP]
+        destinations: [INFRA]
+        protocol: tcp
+        port_set: netadmin
+        action: accept
+        bidirectional: false
+
+      - name: "network-jump → infra (gear management plane, udp)"
+        description: "ADR 1131 §2: DNS, mesh DNS and NTP at the box for a jump box."
+        sources: [NETWORK-JUMP]
+        destinations: [INFRA]
+        protocol: udp
+        port_set: netadmin
+        action: accept
+        bidirectional: false
+    cutover:
+      # ADR 1185: only delete. The explicit permits above are the whole surface.
+      default_policy_action: delete
+      default_policy_name_pattern: "Default"
+netbird_acl_tests:
+  zagros:
+    # goatlite (ADR 1213): written by ops/scripts/goatlite-render.py with the
+    # rules above; `goat acl test zagros` evaluates them.
+    - name: "every participant reaches the box's peer-facing TCP services"
+      src: [PLATFORM-ADMIN, DEVELOPER]
+      proto: tcp
+      accept: ["INFRA:443", "INFRA:53", "INFRA:5353", "INFRA:7447"]
+    - name: "every participant resolves DNS and reaches the fabric over UDP"
+      src: [PLATFORM-ADMIN, DEVELOPER]
+      proto: udp
+      accept: ["INFRA:53", "INFRA:5353", "INFRA:7448"]
+    - name: "the administrator keeps a way in (SSH to the box)"
+      src: PLATFORM-ADMIN
+      proto: tcp
+      accept: ["INFRA:22"]
+    - name: "the box reaches every peer it administers"
+      src: INFRA
+      proto: any
+      accept: ["PLATFORM-ADMIN:*", "DEVELOPER:*"]
+    - name: "participants reach one another (LAN P2P)"
+      src: [PLATFORM-ADMIN, DEVELOPER]
+      proto: any
+      accept: ["PLATFORM-ADMIN:*", "DEVELOPER:*"]
+    - name: "a participant is not the administrator: no SSH to the box"
+      src: DEVELOPER
+      proto: tcp
+      deny: ["INFRA:22"]
+    - name: "the administrator and the box reach a break-glass machine"
+      src: [PLATFORM-ADMIN, INFRA]
+      proto: tcp
+      accept: ["BREAKGLASS:22"]
+    - name: "a break-glass machine reaches the box on SSH, and not its web or fabric"
+      src: BREAKGLASS
+      proto: tcp
+      accept: ["INFRA:22"]
+      deny: ["INFRA:443", "INFRA:7447"]
+    - name: "a break-glass machine resolves mesh names at the box, and has no fabric"
+      src: BREAKGLASS
+      proto: udp
+      accept: ["INFRA:5353"]
+      deny: ["INFRA:7448"]
+    - name: "a participant cannot reach a break-glass machine"
+      src: DEVELOPER
+      proto: tcp
+      deny: ["BREAKGLASS:22"]
+    - name: "nothing reaches a network-gear jump box"
+      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS]
+      proto: tcp
+      deny: ["NETWORK-JUMP:22"]

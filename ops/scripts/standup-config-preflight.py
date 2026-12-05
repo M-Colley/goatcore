@@ -453,6 +453,89 @@ def apply_machine_class(name, group, v):
     return {**declared, **v}
 
 
+def _load_module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _acl_tests():
+    """netbird_acl_tests from ops/warrant/rule-intents/netbird-acl.yaml, by goatnet."""
+    path = REPO / "ops/warrant/rule-intents/netbird-acl.yaml"
+    if not path.is_file():
+        return {}
+    return (yaml.safe_load(path.read_text()) or {}).get("netbird_acl_tests") or {}
+
+
+def check_assay_probe_blocks(v, raw, acl_tests=None):
+    """[assay probe] A site that turns the assay probe on gives it the two things
+    its goat rows need: fabric read (zenoh_universal_read_cns lists its CN, rule 2
+    of ops/ci/check-assay-probe-identity.py) and ACL assertions for the goatnet
+    (netbird_acl_tests.<site>). Without the first, fabric-put-subscribe-roundtrip
+    hears nothing; without the second, goat-acl-declaration-holds has nothing to
+    hold. group_vars/_examples/zagros_hosts carries both."""
+    if str(v.get("assay_probe_enabled", "")).lower() != "true":
+        return
+    rule = REPO / "ops/ci/check-assay-probe-identity.py"
+    why = None
+    if rule.is_file():
+        why = _load_module("check_assay_probe_identity", rule).universal_read_error(raw)
+    else:
+        warn(f"assay probe fabric-read check skipped: this tree has no {rule.relative_to(REPO)}")
+    if why:
+        fail(f"assay_probe_enabled is true, but {why}. Add it under zenoh_universal_read_cns, "
+             "as group_vars/_examples/zagros_hosts/vars.yml does")
+    site = str(v.get("site_id", "") or "")
+    tests = _acl_tests() if acl_tests is None else acl_tests
+    if not (tests or {}).get(site):
+        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {site} "
+             "in ops/warrant/rule-intents/netbird-acl.yaml, so the assay row "
+             "goat-acl-declaration-holds fails. Add them as "
+             "group_vars/_examples/zagros_hosts/netbird-acl.example.yaml does")
+
+
+_COMPOSE_REQUIRED = re.compile(r"\$\{([A-Z0-9_]+_IMAGE):\?")
+
+
+def check_compose_required_present(group, pins, compose):
+    """[compose pins] A component whose image the management compose file requires
+    (an `_IMAGE` variable it interpolates with `:?`) cannot be declared absent for this goatnet: the image var
+    goes unset and phase 5 stops when compose interpolates the file."""
+    required = set(_COMPOSE_REQUIRED.findall(compose))
+    goatnet = next((gn for gn, spec in (pins.get("goatnets") or {}).items()
+                    if group in ((spec or {}).get("members") or [])), None)
+    for cname, spec in (pins.get("components") or {}).items():
+        env_var = str(spec.get("var", "")).upper()
+        if env_var not in required:
+            continue
+        devs = spec.get("deviations") or {}
+        dev = devs.get(group) or (devs.get(goatnet) if goatnet else None) or {}
+        if dev.get("absent") is True:
+            fail(f"{cname} is declared absent for {goatnet or group} in ops/pins/fleet-pins.yaml, "
+                 f"but ops/compose/mgmt-host/docker-compose.yml requires {env_var} (its "
+                 f"{spec.get('var')} pin). Remove the deviation; phase 5 stops without it")
+
+
+def _pin_tables():
+    """fleet-pins.yaml merged with its lite sidecar, as the resolver reads them;
+    None when they cannot be read here."""
+    lib = REPO / "ops/consistency/python"
+    if not (lib / "goat_consistency/resolve.py").is_file():
+        warn(f"compose-pins check skipped: this tree has no pin resolver ({lib.relative_to(REPO)})")
+        return None
+    sys.path.insert(0, str(lib))
+    from goat_consistency import resolve
+    try:
+        t = resolve.load_tables()
+    except (resolve.SchemaError, OSError) as e:  # generate-pins.py reports a bad table
+        warn(f"compose-pins check skipped: the pin tables did not load ({e})")
+        return None
+    return {"goatnets": {**(t.goatnets or {}), **(t.lite_goatnets or {})}, "components": t.components}
+
+
 def load_group(group):
     d = GV / group
     if not d.is_dir():
@@ -633,6 +716,45 @@ def _looks_env_specific(ref_env, site, val):
     return False
 
 
+# A reference under group_vars/_examples/ is an example site for a synthetic
+# goatnet (ops/scripts/example-site.py), not a goatnet of the operator's. Its
+# name is re-threaded to the new site, which is a pure function of the site; its
+# documentation addresses (RFC 5737) name the example's host and become TBD_.
+EXAMPLES_DIR = "_examples/"
+EXAMPLE_HEADER_END = "# -- end of the example's header --"
+_DOC_V4 = re.compile(r"(?<![\d.])(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}(?![\d.])")
+
+
+def _example_name(ref):
+    """The example goatnet's name when the reference is an example site, else None."""
+    if not ref.startswith(EXAMPLES_DIR):
+        return None
+    return Path(ref).name.removesuffix("_hosts")
+
+
+def _rethread(text, example, site):
+    """`text` with the example goatnet's name replaced by the new site's."""
+    us = site.replace("-", "_")
+    text = text.replace(example.upper(), us.upper()).replace(example.capitalize(), site.capitalize())
+    text = re.sub(rf"{re.escape(example)}(?=_)", us, text)
+    return text.replace(example, site)
+
+
+def _example_absent_block(ref, site):
+    """The deviations a new goatnet copies from the example's absent-components.yaml."""
+    path = GV / ref / "absent-components.yaml"
+    if not path.is_file():
+        return ""
+    example = _example_name(ref)
+    comps = (yaml.safe_load(path.read_text()) or {}).get("components") or {}
+    out = []
+    for cname, by_goatnet in comps.items():
+        dev = (by_goatnet or {}).get(example) or {}
+        out += [f"  {cname}:", "    deviations:", f"      {site}:", "        absent: true",
+                f"        reason: {_rethread(str(dev.get('reason', '')), example, site)}"]
+    return "\n".join(out)
+
+
 def scaffold(group, site, ref_override=None, force=False):
     """--scaffold: write the owed config surface as reviewable TBD_-marked files.
 
@@ -652,6 +774,7 @@ def scaffold(group, site, ref_override=None, force=False):
     excl = (spec.get("exclusions", {}) or {}).get(group, {}) or {}
     file_excl, group_class = split_exclusions(excl)
 
+    example = _example_name(ref)
     dest = GV / group
     dest.mkdir(parents=True, exist_ok=True)
     upper = site.replace("-", "_").upper()
@@ -667,7 +790,12 @@ def scaffold(group, site, ref_override=None, force=False):
             continue
         lines, n, stale = [], 0, []
         parent = "VALUE"
-        for line in src.read_text(errors="ignore").split("\n"):
+        source = src.read_text(errors="ignore")
+        if example:
+            if EXAMPLE_HEADER_END in source:
+                source = source.split(EXAMPLE_HEADER_END + "\n", 1)[1]
+            source = _rethread(source, example, site)
+        for line in source.split("\n"):
             m = re.match(r"^([a-z0-9_]+):[ \t]*(.*)$", line)
             if not m:
                 if line.lstrip().startswith("#"):
@@ -683,7 +811,8 @@ def scaffold(group, site, ref_override=None, force=False):
                 item = re.match(r"^(\s*)-\s+(.*)$", code)
                 nested = re.match(r"^(\s+)([A-Za-z0-9_]+):[ \t]*(.+)$", code)
                 val = item.group(2) if item else (nested.group(3) if nested else "")
-                if val and (_looks_env_specific(ref, site, val) or _names_reference_address(val)):
+                if val and (_looks_env_specific(ref, site, val) or _names_reference_address(val)
+                            or (example and _DOC_V4.search(val))):
                     if item:
                         lines.append(f"{item.group(1)}- TBD_{parent.upper()}   # was: {val.strip()[:48]}")
                     else:
@@ -699,7 +828,8 @@ def scaffold(group, site, ref_override=None, force=False):
             elif any(x in key for x in _NEVER_CARRY) and val and not val.startswith("#"):
                 lines.append(f"{key}: TBD_{key.upper()}")
                 n += 1
-            elif _looks_env_specific(ref, site, val) or _names_reference_address(val):
+            elif (_looks_env_specific(ref, site, val) or _names_reference_address(val)
+                  or (example and _DOC_V4.search(val.split(" #", 1)[0]))):
                 lines.append(f"{key}: TBD_{key.upper()}   # was: {val[:48]}")
                 n += 1
             else:
@@ -711,6 +841,10 @@ def scaffold(group, site, ref_override=None, force=False):
             f"# `standup-config-preflight.py {group}` fails closed while any remain.\n"
             f"# Env-var prefix for this site is {upper}_.\n"
         )
+        if example:
+            hdr += (f"# The reference is the example site for the synthetic goatnet {example}:\n"
+                    f"# its name is re-threaded to {site}, and comments that say \"goatlite\"\n"
+                    f"# describe the preset its values come from.\n")
         if stale:
             hdr += (
                 f"#\n# {len(stale)} comment line(s) below name another goatnet and were\n"
@@ -736,6 +870,13 @@ def scaffold(group, site, ref_override=None, force=False):
     print(f"  {len(written)} written · {len(skipped)} skipped · {tbds} TBD_ sentinels"
           + (f" · {stale_total} stale comment line(s) flagged" if stale_total else ""))
     print()
+    block = _example_absent_block(ref, site) if example else ""
+    if block:
+        print(f"  Pins: a one-core-host site runs none of the components below. Add this")
+        print(f"  absent block for {site} under each one's `deviations:` in")
+        print(f"  ops/pins/fleet-pins.yaml, then run python3 ops/pins/generate-pins.py:")
+        print(block)
+        print()
     print("  NOTHING HERE IS DEPLOYABLE YET, by design. Each TBD_ is a decision the")
     print("  scaffold refused to guess. Work through them, then run:")
     print(f"    ops/scripts/standup-config-preflight.py {group}")
@@ -855,6 +996,15 @@ def main():
     if fips_flag and zimg and "fips" not in zimg:
         fail("goat_zenoh_fips_variant true but the pinned zenoh image is "
              "not a fips variant — the paired pin moved without its partner")
+
+    # [assay probe] fabric read and ACL assertions for the probe identity.
+    check_assay_probe_blocks(v, raw)
+
+    # [compose pins] nothing the management compose file requires is absent.
+    compose = REPO / "ops/compose/mgmt-host/docker-compose.yml"
+    pins = _pin_tables() if compose.is_file() else None
+    if pins is not None:
+        check_compose_required_present(args.group, pins, compose.read_text())
 
     # [54-class] six Class-A cert-identity strings (CI also gates these once
     # portal_image renders; assert here so it fails BEFORE generate-pins).

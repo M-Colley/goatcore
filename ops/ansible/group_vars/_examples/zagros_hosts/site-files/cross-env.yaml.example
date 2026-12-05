@@ -1,0 +1,8 @@
+# Goes into ops/goatnets/cross-env.yaml: the goatnet's entry under its top-level map.
+# Re-thread the name zagros and the documentation address 192.0.2.10 for your site.
+  zagros:
+    id: zagros
+    label: zagros
+    role: dev
+    relay_health:
+      absent: "goatlite (ADR 1213): a LAN goatnet with no relay tier and no cloud host"

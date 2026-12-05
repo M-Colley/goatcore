@@ -1,0 +1,47 @@
+# Goes into ops/dns/<site>/<site>.lan.hosts: the whole file, the LAN zone the site's CoreDNS serves.
+# Re-thread the name zagros and the documentation address 192.0.2.10 for your site.
+# LAN zone for zagros.lan, consumed by the lan-coredns role through CoreDNS's hosts plugin.
+# Every name resolves to the one host.
+
+192.0.2.10    mgmt-zagros-01 mgmt-zagros-01.zagros.lan
+192.0.2.10    netbird.zagros.lan
+192.0.2.10    admin-dashboard.zagros.zagros.lan
+192.0.2.10    airdefenders.zagros.zagros.lan
+192.0.2.10    auth.zagros.zagros.lan
+192.0.2.10    brief.zagros.zagros.lan
+192.0.2.10    compliance.zagros.zagros.lan
+192.0.2.10    consistency.zagros.zagros.lan
+192.0.2.10    dashboard.zagros.zagros.lan
+192.0.2.10    dataflows.zagros.zagros.lan
+192.0.2.10    flashlight.zagros.zagros.lan
+192.0.2.10    goat-docs.zagros.zagros.lan
+192.0.2.10    goat-get.zagros.zagros.lan
+192.0.2.10    goat-map.zagros.zagros.lan
+192.0.2.10    grafana.zagros.zagros.lan
+192.0.2.10    gym.zagros.zagros.lan
+192.0.2.10    herd.zagros.zagros.lan
+192.0.2.10    id-admin-console.zagros.zagros.lan
+192.0.2.10    isitup.zagros.zagros.lan
+192.0.2.10    mgmt.zagros.zagros.lan
+192.0.2.10    mgmt-admin.zagros.zagros.lan
+192.0.2.10    mgmt-read.zagros.zagros.lan
+192.0.2.10    microscope.zagros.zagros.lan
+192.0.2.10    minio.zagros.zagros.lan
+192.0.2.10    minio-console.zagros.zagros.lan
+192.0.2.10    netview.zagros.zagros.lan
+192.0.2.10    netview-response.zagros.zagros.lan
+192.0.2.10    netvis.zagros.zagros.lan
+192.0.2.10    oauth2.zagros.zagros.lan
+192.0.2.10    onboard-api.zagros.zagros.lan
+192.0.2.10    onboarding-guide.zagros.zagros.lan
+192.0.2.10    ops.zagros.zagros.lan
+192.0.2.10    panoscope.zagros.zagros.lan
+192.0.2.10    peerview-demand.zagros.zagros.lan
+192.0.2.10    peerview-peers.zagros.zagros.lan
+192.0.2.10    portal.zagros.zagros.lan
+192.0.2.10    stethoscope.zagros.zagros.lan
+192.0.2.10    trust-sandbox.zagros.zagros.lan
+192.0.2.10    zenoh.zagros.zagros.lan
+192.0.2.10    zenoh-portal.zagros.zagros.lan
+192.0.2.10    zenoh-router.zagros.zagros.lan
+192.0.2.10    zenoh-sandbox.zagros.zagros.lan

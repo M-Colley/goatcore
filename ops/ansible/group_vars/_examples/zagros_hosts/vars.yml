@@ -1,0 +1,332 @@
+# Example site: one core host on a LAN for the synthetic goatnet zagros, written
+# by ops/scripts/example-site.py from the goatlite preset at this release. Start a
+# site from it with
+#   ops/scripts/standup-config-preflight.py <site>_hosts --scaffold <site> --scaffold-from _examples/zagros_hosts
+# which re-threads the name zagros and marks every decision TBD_. Comments below
+# that say "goatlite" describe the preset these values come from.
+# -- end of the example's header --
+---
+# zagros — a goatlite goatnet (ADR 1213, docs/design/goatlite.md): ONE box on a LAN,
+# stood up by docs/operations/goatnet-standup.md in its lan profile, tier ceiling 1.
+# The values below are the preset's decisions (goatlite.md §3); the four facts
+# (name, host, ssh_user, admin) come from goatlite.yaml. Edit goatlite.yaml and
+# re-run `goatlite-render.py --site zagros`, or delete the first line and own this file.
+
+# -- Site identity -----------------------------------------------------------
+environment: zagros
+site_id: zagros
+site_id_upper: ZAGROS
+site_description: >-
+  zagros — goatlite goatnet (ADR 1213): one LAN host, own NetBird mesh (LAN P2P, no
+  relays), own internal CA, own Ory + Postgres (no Spock), own Zenoh router;
+  core + essential tiers only
+goatnet_founder: true
+goatlite_host: "192.0.2.10"
+
+# -- Criticality tier ceiling (service-criticality-tiers.md §4) --------------
+site_deploy_tier_max: 1
+
+# -- Mgmt-stack profile + axis vars ------------------------------------------
+mgmt_stack_profile: full
+has_mgmt_api: true
+intra_site_pair: false
+has_durable_independent_state: true
+participates_in_spock: false
+spock_peered: false
+inter_site_spock_topology: none
+inter_site_spock_peers: []
+has_obs_host: false
+# -- What this one box runs and does not, named for the end state (ADR 1206) --
+# No observability stack on a goatlite (goatlite.md §7); the obs rows read N/A.
+prometheus_enabled: false
+alertmanager_enabled: false
+grafana_enabled: false
+# Off on a goatlite today (see LITE_ABSENT): MinIO and the audit subscriber (the
+# pinned MinIO image no longer exists upstream), the identity console (mail and
+# external identity doors). The served goat and goatbuilder fetch release
+# assets with a GitHub token, an account a goatlite does not need; a learner
+# downloads both binaries from the release page.
+minio_enabled: false
+id_admin_console_enabled: false
+goat_get_enabled: false
+goat_docs_enabled: false
+# With no goat-get there is no served goat to sync the host's from, so the
+# onboard-runner role records the goat-cli payload as absent, as declared.
+onboard_runner_goat_autoupdate: false
+# The LAN name server phase 10 brings up; no relay fleet to watch on a goatlite.
+lan_coredns_enabled: true
+relay_health_enabled: false
+# Phase 12 deploys grant-keyd and the mgmt stack runs admit-audit; the
+# peripheral surfaces are not part of a goatlite.
+grant_keyd_enabled: true
+admit_audit_enabled: true
+isitup_enabled: false
+airdefenders_enabled: false
+brief_enabled: false
+compliance_proxy_enabled: false
+dataflows_enabled: false
+goat_logship_enabled: false
+goat_trashgoat_enabled: false
+has_acme: false
+has_internal_ca: true
+
+# -- rescue nodes (ADR 1183) --------------------------------------------------
+has_breakglass_node: false
+breakglass_absent_reason: >-
+  goatlite is one box on a LAN its operator can walk to (ADR 1213); there is no
+  remote reach to lose and no second machine. Recovery is the console.
+has_network_jump_node: false
+network_jump_absent_reason: >-
+  No NETWORK-class gear is enrolled on a goatlite goatnet.
+snitch_enabled: false
+name_snapshot_enabled: false
+
+# -- Host LAN identity --------------------------------------------------------
+# Every service bind, cert SAN and zagros.lan record derives from the one host.
+lan_allowlist_cidr: "192.0.2.0/24"
+
+# -- Disk encryption: ON (goatnet-standup.md decision 1; os-baseline-and-luks.md R4) --
+# One data disk (goatlite.yaml data_disk, default /dev/nvme0n1 — CHECK IT: phase 2
+# formats an unformatted device), passphrase slot 0 as break-glass, no Tang (a
+# single host has no sibling to bind to). ZAGROS_A_LUKS_PASS is the passphrase.
+docker_engine_data_root: "/opt/docker-data/docker"
+docker_engine_containerd_root: "/opt/docker-data/containerd"
+require_docker_data_separate_mount: true
+luks_passphrase_envvar: "{{ site_id_upper }}_{{ router_role | upper }}_LUKS_PASS"
+luks_volumes_mgmt_host:
+  - name: docker-data
+    device: /dev/nvme0n1
+    mount_point: /opt/docker-data
+    filesystem: ext4
+    unlock_modes: [passphrase]
+    format_if_unformatted: true
+    passphrase: "{{ lookup('env', luks_passphrase_envvar) | default('', true) }}"
+    systemd_requires: [docker.service, containerd.service]
+luks_fido2_user_presence: false
+luks_fido2_with_pin: false
+
+# -- Timing -------------------------------------------------------------------
+# NTS servers the box reads, from lite.nts_sources (three public servers unless
+# declared). A site with no route out sets it to [], so its box looks up no
+# outside name.
+chrony_nts_sources: ["time.cloudflare.com", "virginia.time.system76.com", "oregon.time.system76.com"]
+# LAN time servers the box reads, from lite.time_sources (none unless declared). A
+# site with no route out reaches no NTS server above and needs one here; with
+# none selected, phase 5 stops with GB-514.
+chrony_plain_ntp_sources: []
+chrony_max_offset_ms: 500
+chrony_max_drift_ppm: 50
+
+# -- Internal CA (minted by phase 4, mint-site-certs.sh --mint-ca-if-missing) --
+# The var name is the one the goat-zenoh role reads; the VALUE is this goatnet's own CA.
+goat_ca_id: "dev-zagros-ca-ecdsa-2026-12-05"
+goat_ca_root_cert: "ops/enrollment/ca/zagros/root-cert.pem"
+goat_ca_root_cert_path: "{{ playbook_dir }}/../enrollment/ca/zagros/root-cert.pem"
+internal_ca_root_path: "{{ playbook_dir }}/../enrollment/ca/zagros/root-cert.pem"
+trust_domain: zagros-goatnet
+
+# -- DNS zone (LAN CoreDNS authoritative — no public DNS) ---------------------
+# FQDNs render <svc>.zagros.zagros.lan; the enrolment apex netbird.zagros.lan and the
+# wildcard both resolve to the host via the zagros.lan CoreDNS zone.
+site_dns_zone: zagros.lan
+public_mgmt_fqdn: netbird.zagros.lan
+site_enrollment_dns: "netbird.zagros.lan"
+site_vip_dns: "mgmt.{{ site_id }}.{{ site_dns_zone }}"
+lan_dns_zone: zagros.lan
+lan_dns_resolver_ip: "{{ goatlite_host }}"
+lan_dns_resolver_port: 53
+# The address the zone's server listens on: the one the zone's names resolve to.
+# site-services.yml otherwise takes the default route's address, which on a box
+# with a second network card is not the LAN the site's machines are on.
+lan_bind_ip: "192.0.2.10"
+# The box resolves its own zone: the lan-coredns role writes the zone's names
+# into its hosts file, so tools on the box use the site's names.
+lan_coredns_host_zone_route_enabled: true
+# lan-coredns serves zagros.lan on :53; consumed by goat-netbird-account-init's nameserver seed.
+mesh_coredns_port: 53
+
+# -- Traefik TLS (internal-CA file certs; no ACME anywhere) -------------------
+traefik_services: []
+mgmt_dynamic_cert_mode: file
+mgmt_dynamic_include_grafana: false
+dashboard_cert_delivery_mode: file
+
+# -- mgmt-host-compose-watch allowlist ---------------------------------------
+mgmt_host_compose_watch_services: "postgres-a signal-a management-a admit-audit traefik kratos hydra selfservice-ui dashboard oauth2-proxy-dashboard"
+
+# -- Required at deploy time (generated by newsite-secrets.sh, phase 3) -------
+required_env_vars:
+  - ZAGROS_PG_PASS
+  - ZAGROS_NB_ENCKEY
+  - ZAGROS_BKP_KEY
+  - ZAGROS_REPLICATOR_PASS
+  - ZAGROS_RELAY_SECRET
+
+# -- Ory + netbird-dashboard ---------------------------------------------------
+kratos_cookie_secret: "{{ lookup('env', 'ZAGROS_KRATOS_COOKIE') }}"
+kratos_cipher_secret: "{{ lookup('env', 'ZAGROS_KRATOS_CIPHER') }}"
+hydra_secrets_system: "{{ lookup('env', 'ZAGROS_HYDRA_SYSTEM') }}"
+hydra_secrets_cookie: "{{ lookup('env', 'ZAGROS_HYDRA_COOKIE') }}"
+netbird_dashboard_oidc_client_secret: "{{ lookup('env', 'ZAGROS_DASHBOARD_OIDC_CLIENT_SECRET') | default('', true) }}"
+ory_recovery_enabled: true
+# Courier OFF: no mail sender exists on a goatlite; password reset is an
+# operator-minted link from the console.
+ory_courier_smtp_enabled: false
+ui_cookie_secret: "{{ lookup('env', 'ZAGROS_UI_COOKIE_SECRET') }}"
+ui_csrf_secret: "{{ lookup('env', 'ZAGROS_UI_CSRF_SECRET') }}"
+ory_shared_nid: "{{ lookup('env', 'ZAGROS_ORY_SHARED_NID') }}"
+
+auth_audience: "{{ netbird_dashboard_oidc_client_id | default('netbird-dashboard') }}"
+auth_issuer: "https://oauth2.{{ site_id }}.{{ site_dns_zone }}/"
+auth_oidc_config_endpoint: "http://hydra:4444/.well-known/openid-configuration"
+auth_idp_sign_key_refresh: true
+# The Ory containers by the names this host's compose gives them: the project
+# is the compose directory (/opt/mgmt-host) and ops/compose/mgmt-host sets no
+# container_name. ory-narrow-repset and postgres-encoding-migrate wait for them
+# by name, and their defaults (kratos-a, hydra-a) are another shape's: a
+# goatlite that grows a second site waited on containers that do not exist.
+ory_spock_kratos_container: mgmt-host-kratos-1
+ory_spock_hydra_container: mgmt-host-hydra-1
+
+# First administrator (goatnet-standup.md decision 2): the one person named in
+# goatlite.yaml. Widen the roster via goat-user, never by hand-editing Kratos.
+site_admins:
+  - email: admin@example.org
+    name: "admin@example.org"
+    groups: ["PLATFORM-ADMIN"]
+
+# Setup-key enrolment only, on purpose (check-identity-plane-completeness.sh).
+netbird_pkce_client_id: ""
+
+# -- Signal / STUN / relay posture (LAN-only) ---------------------------------
+signal_proto: https
+stun_host: "{{ goatlite_host }}"
+relay_addresses: []
+relay_secret: "{{ lookup('env', 'ZAGROS_RELAY_SECRET') }}"
+relay_credentials_ttl: "24h"
+
+# -- Mesh --------------------------------------------------------------------
+# The host enrols on its own mesh; services bind the LAN address (the router
+# cert's SAN is this address — a LAN site never re-mints it, goatnet-standup.md phase 8).
+install_netbird_daemon: true
+mesh_ip_a: "192.0.2.10"
+federation_peers_for_a: ""
+
+# -- Management container port (loopback) -------------------------------------
+mgmt_container_host_port: "8081"
+
+# -- Acceptance assay probe ----------------------------------------------------
+# The assay's goat rows need a fabric identity to probe from, and a goatlite
+# has no enrolled person to borrow one from. The probe identity is the
+# designed answer: its manifest row is rendered above, and this flag lets
+# ops/scripts/create-assay-probe-identity.sh mint and install it. The mint
+# itself stays an operator command, never a playbook side effect.
+assay_probe_enabled: true
+# The founder's own fabric identity: a goatlite runs no identity console,
+# so ops/scripts/create-founder-identity.sh mints a person leaf with this CN from
+# the goatnet's CA and installs it as a goat context on the laptop. The router
+# admits it (founder-w in roles/goat-zenoh) only where this is set.
+zenoh_founder_cn: goat-founder-trial-peer
+
+# -- Portal registry store -----------------------------------------------------
+# The box runs its own Postgres, and every portal image pinned today stores
+# the registry in Postgres. A new goatnet starts there directly: there is no
+# SQLite data to move, so the cutover playbook does not apply. The password is
+# bound here with a literal name so `secrets init` and the phase 1 scan see it
+# (a role default computes the name, which the scanners cannot read).
+portal_store: postgres
+portal_db_password: "{{ lookup('env', 'ZAGROS_PORTAL_DB_PASS') }}"
+# No one has been admitted to a new goatnet yet, so there is no roster to
+# serve. An empty path is the role's documented way to say that; the
+# data-access panel reports the gap instead of failing. When this goatnet
+# admits people, generate its roster (ops/operators/gen-roster.py --env zagros)
+# and set this to the role's default again.
+portal_roster_path: ""
+
+# SPIRE server host port. Its role default is also 8081, which management-a
+# holds (just above), and traefik holds 8082. The container still listens on
+# 8081 internally.
+spire_server_host_port: "8083"
+
+# -- Setup-key TTLs ------------------------------------------------------------
+setup_key_ttl_days_bootstrap: 1
+setup_key_ttl_days_admin: 7
+setup_key_ttl_days_operator: 30
+setup_key_ttl_days_peer: 7
+# Where phase 6 tells the learner to keep the bootstrap key it prints: a
+# goatlite has no outside password manager (site-bootstrap.yml's default).
+setup_key_custody: "Keep it only until it enrols your first peer (tutorial 00, section 6), and only in this goatnet's local secrets store (goatbuilder secrets store names it), never in the repository."
+
+# -- Backup --------------------------------------------------------------------
+pgbackrest_stanza: "{{ site_id }}-netbird"
+
+# -- Zenoh fabric (per-uuid slot pool, LAN-address bind) -----------------------
+zenoh_stack: "zagros-zenoh"
+zenoh_identity_model: per-uuid-slot-pool
+# In this model the router's universal read names its non-slot readers. The
+# assay probe identity (assay_probe_enabled above) is one; without it here the
+# probe's fabric round trip hears nothing (ops/ci/check-assay-probe-identity.py).
+zenoh_universal_read_cns:
+  - goat-assay-probe-trial-peer
+zenoh_slot_pool_salt: "{{ lookup('env', 'ZAGROS_SLOT_POOL_SALT') }}"
+zenoh_slot_pool_size: 1000
+zenoh_listen_host_override: "{{ goatlite_host }}"
+goat_zenoh_rest_host: "127.0.0.1"
+# The fleet zenoh pin is the pqc-fips variant; the flag must move with it (row 25, F-260).
+goat_zenoh_fips_variant: true
+
+# -- goat-zenoh-portal (essential tier) ----------------------------------------
+portal_traefik_host: "portal.{{ site_id }}.{{ site_dns_zone }}"
+portal_traefik_network: "mgmt"
+portal_traefik_cert_resolver: ""
+# A learning box shows the example goatnet's release lanes; a goatnet of its own
+# declares portal_release_sets instead (roles/goat-zenoh-portal refuses neither set).
+portal_release_sets_use_example: true
+portal_zenoh_network: "{{ zenoh_stack }}_default"
+portal_zenoh_rest_url: "http://{{ zenoh_stack }}-router:8000"
+portal_identity_model: per-uuid-slot-pool
+portal_slot_pool_salt: "{{ lookup('env', 'ZAGROS_SLOT_POOL_SALT') }}"
+portal_slot_pool_size: 1000
+# Cert identity — Class A, freeze-critical (CI: check-portal-cert-identity-override.sh)
+portal_cert_sign_site_id: "zagros"
+portal_cert_sign_uri_prefix: "urn:goat:zagros:org="
+portal_cert_sign_cn_suffix: "-peer"
+portal_cert_sign_dns_suffix: "zagros.peer"
+portal_onboarding_packet_name: "zagros-fabric-onboarding.md"
+portal_onboarding_tarball_stem: "zagros-onboarding"
+portal_onboarding_root_cert_name: "zagros-ca-root.pem"
+portal_router_endpoint: "tls/zenoh.{{ site_id }}.{{ site_dns_zone }}:7447"
+portal_public_url: "https://portal.{{ site_id }}.{{ site_dns_zone }}"
+portal_publish_cloudflare_dns: false
+# Display lexicon (display-only — portal-lexicon.md)
+portal_lex_product_name: "zagros"
+portal_lex_product_title: "zagros Portal"
+portal_lex_org: "slot"
+portal_kratos_admin_url: "http://kratos:4434"
+portal_ca_bundle_dir: "/etc/zagros-ca"
+portal_age_identity_path: "/etc/zagros-age/keys.txt"
+portal_ca_root_cert: "/etc/zagros-ca/root-cert.pem"
+portal_cert_sign_ca_id: "{{ goat_ca_id }}"
+portal_bundle_create_bin: "/usr/local/bin/bundle-create"
+portal_operator_api_key: "{{ lookup('env', 'ZAGROS_PORTAL_OPERATOR_API_KEY') }}"
+portal_traefik_mesh_only_middleware: "lan-mesh-allowlist@file"
+
+# -- Onboarding-email environment identity (goatnet-turnkey-standup.md) -------
+id_admin_console_notify_goatnet_tagline: "zagros goatlite"
+id_admin_console_notify_goatnet_purpose: >-
+  zagros is a goatlite goatnet: one host on a LAN, stood up from one file so its
+  operator can learn goat by using it. Nothing on it is production data.
+
+# -- Fail-loud placeholders for role defaults above the tier ceiling -----------
+smtp_from: "FAIL-LOUD-zagros-has-no-smtp"
+snitch_collector_url: "FAIL-LOUD-zagros-has-no-snitch-collector"
+airdefenders_url_host: "FAIL-LOUD-airdefenders-is-nicety-tier"
+
+# File-provider TLS for the per-service dynamic routers (no ACME resolver here).
+goat_get_traefik_cert_resolver: ""
+goat_docs_traefik_cert_resolver: ""
+goat_get_traefik_mesh_only_middleware: "lan-mesh-allowlist@file"
+goat_docs_traefik_mesh_only_middleware: "lan-mesh-allowlist@file"
+
+# -- netbird boot/wedge self-heal: off; one box, nothing to probe ------
+netbird_selfheal_enabled: false

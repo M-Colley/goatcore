@@ -111,10 +111,41 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 1. **Hardware.** The host-site baseline is four nodes (a core pair and an
    observability pair); one core host is enough to start. Each runs the fleet OS
    with disk encryption.
-2. **The site's declaration.** A `group_vars/<site>_hosts/vars.yml` written from
-   the nearest existing site, with this site's own zone, addresses and flags. Do
-   not copy another goatnet's addresses: a renamed copy keeps them in forms a
-   rename does not fix.
+2. **The site's declaration.** Start from the example site in
+   `ops/ansible/group_vars/_examples/zagros_hosts/`, one core host on a LAN for
+   the synthetic goatnet `zagros`, written from this release by
+   `ops/scripts/example-site.py`. For a site `meadow`:
+
+   ```bash
+   python3 ops/scripts/standup-config-preflight.py meadow_hosts --scaffold meadow \
+       --scaffold-from _examples/zagros_hosts
+   ```
+
+   writes `group_vars/meadow_hosts/` with the name re-threaded and every
+   decision (the host's address, secrets, image pins) marked `TBD_`, and prints
+   the absent block for the pins (item 3). If you already run a goatnet, pass its
+   group instead. Work through every `TBD_`: the preflight fails while one
+   remains. A site owes these files, and the example holds a starting point for
+   each:
+
+   | File | From the example |
+   |---|---|
+   | `ops/ansible/group_vars/<site>_hosts/*.yml` | the scaffold above |
+   | each pinned component the site does not run, declared absent under its `deviations:` in `ops/pins/fleet-pins.yaml` | `absent-components.yaml` (the scaffold prints the block) |
+   | `ops/ansible/inventory/mgmt-hosts.ini` | `site-files/mgmt-hosts.ini.example` |
+   | `ops/ansible/inventory/doors.yaml` | `site-files/doors.yaml.example` |
+   | `ops/dns/<site>/<site>.lan.hosts` | `site-files/lan.hosts.example` |
+   | `ops/enrollment/manifests/<site>-certs.yaml` | `site-files/certs.yaml.example` |
+   | `ops/goatnets/cross-env.yaml` | `site-files/cross-env.yaml.example` |
+   | `ops/validation/goatnet-runners.yaml` | `site-files/goatnet-runners.yaml.example` |
+   | the goatnet's ACL rules and assertions in `ops/warrant/rule-intents/netbird-acl.yaml` | `netbird-acl.example.yaml` |
+   | its ACL groups in `ops/ansible/netbird_acl_taxonomy.yml` | `netbird-acl-taxonomy.example.yaml` |
+
+   The site-files entries are copied by hand: replace `zagros` and the
+   documentation address `192.0.2.10` with your site's name and address. With
+   `assay_probe_enabled: true` (the example's value), phase 1 refuses the site
+   until `zenoh_universal_read_cns` lists `goat-assay-probe-trial-peer` and the
+   goatnet has `netbird_acl_tests`; both come from the example.
 3. **The goatnet's entries.** The goatnet's row in `ops/pins/fleet-pins.yaml`,
    its rung in `ops/release/ladder.yaml`, and its door in
    `ops/ansible/inventory/doors.yaml` if your laptop will not sit on its mesh.
@@ -139,8 +170,8 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 
    in `ops/release/ladder.yaml`. Without the rung the generator stops with
    `ladder.yaml has no live rungs`. Then `goatbuilder validate` checks the
-   generated file. A complete example declaration of `zagros`, written as a
-   goatlite, is the `usareur-af/goatenv` repository.
+   generated file. The example site of item 2 is the complete declaration of
+   `zagros` at this release.
 4. **Secrets.** The variables the plays template live in the team password
    store; your laptop holds references only, one `op://` line each, in
    `.envrc.local.d/<file>.refs`. `goatbuilder doctor` names every one it needs.

@@ -1,0 +1,30 @@
+# Example site: one core host on a LAN for the synthetic goatnet zagros, written
+# by ops/scripts/example-site.py from the goatlite preset at this release. Start a
+# site from it with
+#   ops/scripts/standup-config-preflight.py <site>_hosts --scaffold <site> --scaffold-from _examples/zagros_hosts
+# which re-threads the name zagros and marks every decision TBD_. Comments below
+# that say "goatlite" describe the preset these values come from.
+# -- end of the example's header --
+---
+# MinIO on zagros (essential tier — the audit tier-2 store, ADR 0811), scaled to one
+# box (service-criticality-tiers.md §3: 1 GiB mem cap; small quotas).
+minio_root_user_envvar: "ZAGROS_MINIO_ROOT_USER"
+minio_root_password_envvar: "ZAGROS_MINIO_ROOT_PASSWORD"
+minio_audit_retention_days: 30
+minio_audit_object_lock_mode: "GOVERNANCE"
+minio_audit_bucket_quota_gib: 20
+minio_telemetry_bucket_quota_gib: 2
+minio_runtime_detection_bucket_quota_gib: 2
+minio_mem_limit: "1g"
+minio_extra_users:
+  - name: goat-portal-audit-read
+    policy_name: goat-portal-audit-read
+    policy_src: "{{ playbook_dir }}/../minio/policies/audit-read.json"
+    secret_envvar: ZAGROS_PORTAL_AUDIT_S3_SECRET_KEY
+  - name: audit-subscriber
+    policy_name: audit-write
+    policy_src: "{{ playbook_dir }}/../minio/policies/audit-write.json"
+    secret_envvar: ZAGROS_AUDIT_SUBSCRIBER_S3_SECRET_KEY
+# Console OIDC off: fewest moving parts on one box.
+minio_operator_idp_enabled: false
+minio_console_traefik_enabled: false

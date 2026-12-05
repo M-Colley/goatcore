@@ -561,20 +561,53 @@ def validate(goatnets, components):
             die("component '%s' declares `release:` but its artifact_type is '%s'; "
                 "only a release component names a release" % (cname, atype))
 
-        # `fleet: null` is only resolvable if every listed goatnet deviates.
-        if fleet is None:
-            for gn, spec_gn in goatnets.items():
-                if opted_out(spec, gn):
-                    continue
-                members = (spec_gn or {}).get("members") or []
-                for m in members:
-                    if m not in devs and gn not in devs:
-                        die("component '%s' has `fleet: null` but '%s' (goatnet "
-                            "'%s') carries no deviation — the pin is unresolvable"
-                            % (cname, m, gn))
+    # `fleet: null` is only resolvable if every listed goatnet deviates. All of
+    # them are named in one refusal: a new goatnet lacks several at once.
+    missing = unresolved_null_pins(goatnets, components)
+    if missing:
+        die(null_pins_refusal(missing))
     check_placement(components)
     check_member_over(goatnets, components, member_of)
     return member_of
+
+
+# The one-core-host example site's absent list, the block a new goatnet copies.
+EXAMPLE_ABSENT = "ops/ansible/group_vars/_examples/zagros_hosts/absent-components.yaml"
+
+
+def unresolved_null_pins(goatnets, components):
+    """(component, member, goatnet) for each `fleet: null` component a listed
+    goatnet neither deviates from nor opts out of, in table order."""
+    out = []
+    for cname, spec in components.items():
+        if spec.get("fleet") is not None:
+            continue
+        devs = spec.get("deviations") or {}
+        for gn, spec_gn in goatnets.items():
+            if opted_out(spec, gn):
+                continue
+            for m in (spec_gn or {}).get("members") or []:
+                if m not in devs and gn not in devs:
+                    out.append((cname, m, gn))
+    return out
+
+
+def null_pins_refusal(missing):
+    """The refusal for unresolved_null_pins: every component, and the block that
+    declares each absent for its goatnet under the component's `deviations:`."""
+    lines = ["%d component(s) have `fleet: null` and no deviation for a goatnet that "
+             "lists them, so their pins are unresolvable:" % len(missing)]
+    for cname, m, gn in missing:
+        lines.append("  %s: '%s' (goatnet '%s') carries no deviation" % (cname, m, gn))
+    lines.append("For each component this goatnet does not run, add under its "
+                 "`deviations:` in ops/pins/fleet-pins.yaml:")
+    for gn in sorted({gn for _, _, gn in missing}):
+        lines.append("      %s:\n        absent: true\n        reason: <why this goatnet does not run it>"
+                     % gn)
+    lines.append("A one-core-host site also declares absent the components no standup phase "
+                 "deploys on one host; %s lists them all (a scaffold from the example prints "
+                 "the block for the new goatnet)." % EXAMPLE_ABSENT)
+    return "\n".join(lines)
 
 
 # A release component's signer: the workflow that signs its releases, as

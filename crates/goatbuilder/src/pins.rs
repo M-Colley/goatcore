@@ -454,6 +454,53 @@ fn load_lite(path: &Path, goatnets: &mut Map<String, Value>, components: &mut Ma
     Ok(declared)
 }
 
+/// The one-core-host example site's absent list, the block a new goatnet copies.
+pub const EXAMPLE_ABSENT: &str = "ops/ansible/group_vars/_examples/zagros_hosts/absent-components.yaml";
+
+/// (component, member, goatnet) for each `fleet: null` component a listed goatnet
+/// neither deviates from nor opts out of, in table order (as resolve.py).
+pub fn unresolved_null_pins(t: &Table) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for (cname, spec) in &t.components {
+        if !matches!(get(spec, "fleet"), Some(Value::Null)) {
+            continue;
+        }
+        let devs = get(spec, "deviations").and_then(|d| d.as_object()).cloned().unwrap_or_default();
+        for (gn, spec_gn) in &t.goatnets {
+            if opted_out(spec, gn) {
+                continue;
+            }
+            for m in members_of(spec_gn) {
+                if !devs.contains_key(&m) && !devs.contains_key(gn) {
+                    out.push((cname.clone(), m, gn.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The refusal for unresolved_null_pins: every component, and the block that
+/// declares each absent for its goatnet under the component's `deviations:`.
+pub fn null_pins_refusal(missing: &[(String, String, String)]) -> String {
+    let mut lines = vec![format!(
+        "{} component(s) have `fleet: null` and no deviation for a goatnet that lists them, so their pins are unresolvable:",
+        missing.len()
+    )];
+    for (cname, m, gn) in missing {
+        lines.push(format!("  {cname}: '{m}' (goatnet '{gn}') carries no deviation"));
+    }
+    lines.push("For each component this goatnet does not run, add under its `deviations:` in ops/pins/fleet-pins.yaml:".into());
+    let goatnets: BTreeSet<&String> = missing.iter().map(|(_, _, gn)| gn).collect();
+    for gn in goatnets {
+        lines.push(format!("      {gn}:\n        absent: true\n        reason: <why this goatnet does not run it>"));
+    }
+    lines.push(format!(
+        "A one-core-host site also declares absent the components no standup phase deploys on one host; {EXAMPLE_ABSENT} lists them all (a scaffold from the example prints the block for the new goatnet)."
+    ));
+    lines.join("\n")
+}
+
 fn members_of(spec: &Value) -> Vec<String> {
     get(spec, "members").and_then(|m| m.as_array()).map(|a| a.iter().map(py_str).collect()).unwrap_or_default()
 }
@@ -696,18 +743,12 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
         } else if get(spec, "release").is_some() {
             return die(format!("component '{cname}' declares `release:` but its artifact_type is '{atype}'; only a release component names a release"));
         }
-        if fleet.is_null() {
-            for (gn, spec_gn) in &t.goatnets {
-                if opted_out(spec, gn) {
-                    continue;
-                }
-                for m in members_of(spec_gn) {
-                    if !devs.contains_key(&m) && !devs.contains_key(gn) {
-                        return die(format!("component '{cname}' has `fleet: null` but '{m}' (goatnet '{gn}') carries no deviation — the pin is unresolvable"));
-                    }
-                }
-            }
-        }
+    }
+    // `fleet: null` is only resolvable if every listed goatnet deviates. All of
+    // them are named in one refusal: a new goatnet lacks several at once.
+    let missing = unresolved_null_pins(t);
+    if !missing.is_empty() {
+        return die(null_pins_refusal(&missing));
     }
     check_member_over(t, &member_of)?;
     Ok(member_of)
@@ -1986,6 +2027,24 @@ mod tests {
     fn over_refusal(devs: Value, fleet: Value) -> Option<String> {
         let (t, m) = over_table(devs, fleet);
         check_member_over(&t, &m).err().map(|e| format!("{e:#}"))
+    }
+
+    #[test]
+    fn one_refusal_names_every_null_component_a_goatnet_lacks_and_points_at_the_example() {
+        let comps = json!({
+            "a-one": {"var": "a_one_image", "fleet": null},
+            "b-two": {"var": "b_two_image", "fleet": null},
+            "c-three": {"var": "c_three_image", "fleet": null, "deviations": {"meadow": {"absent": true, "reason": "r"}}},
+        });
+        let goatnets = json!({"meadow": {"members": ["meadow_hosts"]}});
+        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
+        let missing = unresolved_null_pins(&t);
+        let want: Vec<(String, String, String)> = ["a-one", "b-two"].iter().map(|c| (c.to_string(), "meadow_hosts".into(), "meadow".into())).collect();
+        assert_eq!(missing, want);
+        let msg = null_pins_refusal(&missing);
+        for needle in ["a-one", "b-two", "      meadow:\n        absent: true", EXAMPLE_ABSENT] {
+            assert!(msg.contains(needle), "{needle} missing from {msg}");
+        }
     }
 
     const OLD: &str = "ghcr.io/example/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -71,7 +71,11 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build",
              # A frozen copy of another tree (a byte-for-byte record kept beside
              # the tree it was taken from) reads nothing here: counting it lists
              # every variable twice, and only where the copy has been unpacked.
-             "frozen"}
+             "frozen",
+             # An example site (group_vars/_examples, ops/scripts/example-site.py)
+             # is no inventory group: no play reads it, so its variables are no
+             # deployment's and this file would list a synthetic goatnet's.
+             "_examples"}
 
 PATTERNS = [
     # (compiled regex, capture group index, source label)
