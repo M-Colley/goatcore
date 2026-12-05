@@ -64,9 +64,10 @@ check "and records it" "site_c" "$(sql 'SELECT name FROM goat_installer.site')"
 play -e goatnet_hub_site=site_a -e goatnet_site=site_c -e '{"portal_site": " site_d "}'
 check "portal_site, trimmed, is the name recorded" "site_d" "$(sql 'SELECT name FROM goat_installer.site')"
 play -e goatnet_hub_site=site_a
-check "a hub with no site name records no hub" "0" "$(sql 'SELECT count(*) FROM goat_installer.hub')"
-check "and no site name" "0" "$(sql 'SELECT count(*) FROM goat_installer.site')"
-check "and says why" "said" "$(grep -q 'the installer records no hub' "$PG.log" && echo said || echo missing)"
+check "a hub with no site name, where a site is recorded, runs clean" "changed=0" "$(changed)"
+check "and leaves the record as it was" "site_d" "$(sql 'SELECT name FROM goat_installer.site')"
+check "and the hub as it was" "site_a" "$(sql 'SELECT site FROM goat_installer.hub')"
+check "and says why" "said" "$(grep -q 'the record is left as it is, not cleared' "$PG.log" && echo said || echo missing)"
 play -e goatnet_hub_site=site_a -e goatnet_site=site_b
 check "the site reader returns it" "site_b" "$(sql 'SELECT goat_installer.site_name()' portal)"
 o="$(sql 'SELECT goat_installer.site_name()' other)"

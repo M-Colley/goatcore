@@ -630,7 +630,10 @@ while any site is below version 26 (`spock_mesh_schema_floor`; version 19 is §5
   the portal's own site row changes none of them. A start whose `GOAT_SITE` is not that
   name is refused. Where the installer records the hub but no name for this site,
   `portal_site()` refuses, and with it every write that reads the site, and a start is
-  refused; the store role fails a run that names a hub and no site, and records
+  refused. The store role records the hub only beside a site name: a run that
+  names a hub and no site records no hub where no site name is recorded (a
+  goatnet not in island mode, whose portal reads its own row), and leaves the
+  record as it is where one is, and records
   `portal_site` (default `goatnet_site`), trimmed, the value the portal is given as
   `GOAT_SITE`. A start is refused too where the installer records the hub without its
   site reader (a record from before version 13, or a reader the installer did not make).
