@@ -224,9 +224,9 @@ The console's admin invites were a process map (`internal/store/invites.go`, `Me
 
 | # | Route → method | Today | Class | Change | Scenario |
 |---|---|---|---|---|---|
-| C38 | `POST /invites` ag (`handlers.go:2486`) → `AdminInvites.Create` `admin_invites.go:156` | `admin_invites` row with a random id, stamped with the minting site (built) | **1** | — | `console-c1-invite-mint-both-sides` |
-| C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:57`) → `GetForAccept`, then `AdminInvites.MarkUsed` `admin_invites.go:254`, then Kratos `CreateIdentity` and the recovery mint | `MarkUsed` takes the invite in one `UPDATE … RETURNING` that holds every condition, before the identity is created, and the identity is built from the row it took, so one site creates one identity per token (built). Two sites that each take the token while cut off each create one: each accept also writes an insert-only `admin_invite_uses` row for its site in the same transaction; the rows replicate, so after heal `value_collisions` lists the invite under its id as one queue entry at every site (`valuecollisions.go`, built) | **4** | — | `console-c4-invite-token-both-sides` |
-| C40 | `POST /invites/{token}/revoke` ag (`handlers.go:2404`) → `Revoke` `:160` | in memory | **3** | Ledger row `console.invite` (designed; it needs the Postgres table of C38, not built) | `console-c3-invite-revoke-vs-consume` |
+| C38 | `POST /invites` ag (`handlers.go:2486`) → `AdminInvites.Create` `admin_invites.go:156` | `admin_invites` row with a random id, stamped with the minting site (built) | **1** | — | `console-c1-admin-invite-mint-both-sides` |
+| C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:57`) → `GetForAccept`, then `AdminInvites.MarkUsed` `admin_invites.go:254`, then Kratos `CreateIdentity` and the recovery mint | `MarkUsed` takes the invite in one `UPDATE … RETURNING` that holds every condition, before the identity is created, and the identity is built from the row it took, so one site creates one identity per token (built). Two sites that each take the token while cut off each create one: each accept also writes an insert-only `admin_invite_uses` row for its site in the same transaction; the rows replicate, so after heal `value_collisions` lists the invite under its id as one queue entry at every site (`valuecollisions.go`, built) | **4** | — | `console-c4-admin-invite-accept-both-sides` |
+| C40 | `POST /invites/{token}/revoke` ag, the path naming the invite's id (`handlers.go:2586`) → `AdminInvites.Revoke` `admin_invites.go:303` | `admin_invites.revoked_at` and, where the database holds the ledger, a `goat_revocations` row of kind `console.invite` for the id; every read takes the revocation from the ledger (built) | **3** | — | `console-c3-admin-invite-revoke-vs-accept` |
 
 ### 4.4 Kratos admin writes from the console (`internal/kratos/client.go`)
 
@@ -488,7 +488,8 @@ issued to two subjects.
 | `portal-x8-first-multipub-both-sides` | P28 | One pool handle |
 | `portal-x8-govern-reconcile-both-sides` | P38 | One nomination row |
 | `portal-x9-runtime-write-vs-rekey` | P34, P35 | Rekey survives B's runtime writes |
-| `console-c1-invite-mint-both-sides` | C12, C38 | Two invites |
+| `console-c1-invite-mint-both-sides` | C12 | Two invites |
+| `console-c1-admin-invite-mint-both-sides` | C38 | Two admin invites, one minted at each site: both at both sites |
 | `console-c1-reactivation-request-both-sides` | C21 | One request row |
 | `console-c1-negative-pair-both-sides` | C36 | One override row |
 | `console-c2-decide-off-owner-refused` | C4-C6, C9, C20 | The non-owner transition is refused |
@@ -498,11 +499,13 @@ issued to two subjects.
 | `console-c2-operator-key-approve-owner-only` | C27 | One secret issued |
 | `console-c2-org-edit-owner-only` | C32 | The non-owner edit is refused |
 | `console-c3-offboard-runs-at-both-sites` | C11 | Both sites' runners finish; no error from the second |
-| `console-c3-invite-revoke-vs-consume` | C14, C40 | Token refused at both sites after heal |
+| `console-c3-invite-revoke-vs-consume` | C14 | Token refused at both sites after heal |
+| `console-c3-admin-invite-revoke-vs-accept` | C40 | An admin invite revoked at one site and accepted at the other: token refused at both sites after heal |
 | `console-c3-operator-key-revoke-both-sides` | C28 | Key revoked; key directory without it at both sites |
 | `console-c3-hold-release-both-sides` | C17 | One release per hold; the finished release's outcome kept at both sites, and the second site's runner has nothing to claim |
 | `console-c4-same-email-both-sides` | C1, C3 | One queue entry for the email |
-| `console-c4-invite-token-both-sides` | C2, C39 | One queue entry for the token |
+| `console-c4-invite-token-both-sides` | C2 | One queue entry for the token |
+| `console-c4-admin-invite-accept-both-sides` | C39 | One admin invite accepted at both sites: used at both sites after heal, the token refused at both |
 | `console-c4-ssh-key-both-sides` | C23 | One queue entry |
 | `console-c4-operator-key-both-sides` | C26 | One queue entry |
 | `console-c4-org-slug-both-sides` | C31, C34 | One queue entry, resolved by org merge after heal |
@@ -731,9 +734,9 @@ and, for a one-site-only path, when its refusal scenario passes.
 | C34 | 4 | every site, a collision to the resolution queue | `console-c4-org-slug-both-sides`: built | `console-c4-org-slug-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C36 | 1 | every site | `console-c1-negative-pair-both-sides`: built | `console-c1-negative-pair-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C37 | 5 | one site only: the row's owner (the hub for a row with no owner) | `console-c5-boot-backfill-owner-edit`: built (with `console-c5-boot-backfill-once`; both passed across a cut and inside the 15 s delay in run 47474826534) | `console-c5-boot-backfill-owner-edit` with `HARNESS_MODE=delay`: built, run in the partition harness job | built: `console-c5-boot-backfill-once`, `console-c5-boot-backfill-owner-edit` (while `orgs` replicates, `Open` rewrites only the orgs this site owns: B's start leaves the hub's legacy org, and the hub's start leaves the org B owns and renamed) |
-| C38 | 1 | every site | `console-c1-invite-mint-both-sides`: built | `console-c1-invite-mint-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
-| C39 | 4 | every site, a collision to the resolution queue | `console-c4-invite-token-both-sides`: built | `console-c4-invite-token-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
-| C40 | 3 | every site | `console-c3-invite-revoke-vs-consume`: designed (the in-memory invite store has no Postgres table until C38's is built) | not measured in the partition harness job: designed | n/a |
+| C38 | 1 | every site | `console-c1-admin-invite-mint-both-sides`: built | `console-c1-admin-invite-mint-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
+| C39 | 4 | every site, a collision to the resolution queue | `console-c4-admin-invite-accept-both-sides`: built | `console-c4-admin-invite-accept-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
+| C40 | 3 | every site | `console-c3-admin-invite-revoke-vs-accept`: built | `console-c3-admin-invite-revoke-vs-accept` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C41 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C43 | X6 | every site, by the X6 rule | `kratos-x6-group-remove-at-a-edit-at-b`: built (the console's PatchGroups removal, written as the row change Kratos makes, is captured as ledger kind `kratos.identity.group`; B's later save keeps the group off at both sites, as for K6) | `kratos-x6-group-remove-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C44 | 3 | every site | `kratos-c3-deactivate-by-api-at-a-edit-at-b`: built (the console's `PATCH /state` to inactive at A, crossing B's edit, is captured as ledger kind `kratos.identity` at both sites, and after heal the owner B resaves the identity's credentials, so both sites hold the same credential and identifier rows) | `kratos-c3-deactivate-by-api-at-a-edit-at-b` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |

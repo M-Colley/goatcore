@@ -415,6 +415,7 @@ jobs:
           HARNESS_DELAY_SECONDS: '15'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
+          console-c1-admin-invite-mint-both-sides
           console-c1-invite-mint-both-sides
           console-c1-negative-pair-both-sides
           console-c1-reactivation-request-both-sides
@@ -425,9 +426,11 @@ jobs:
           console-c2-org-edit-owner-only
           console-c2-reactivation-decline-owner-only
           console-c3-hold-release-both-sides
+          console-c3-admin-invite-revoke-vs-accept
           console-c3-invite-revoke-vs-consume
           console-c3-offboard-runs-at-both-sites
           console-c3-operator-key-revoke-both-sides
+          console-c4-admin-invite-accept-both-sides
           console-c4-invite-token-both-sides
           console-c4-operator-key-both-sides
           console-c4-org-slug-both-sides
