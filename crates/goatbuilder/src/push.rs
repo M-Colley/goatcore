@@ -397,8 +397,51 @@ fn has_door(repo: &Path, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Step 4: the transport, in the script's order and words.
+/// Step 4: the transport, in the script's order and words. Its inventories
+/// also carry each member group's typed inventory ([`typed_inventories`]).
 pub fn transport(repo: &Path, name: &str, members: &[String], dry_run: bool) -> Result<Transport> {
+    let mut t = base_transport(repo, name, members, dry_run)?;
+    for i in typed_inventories(repo, members)? {
+        if !t.inventories.contains(&i) {
+            t.inventories.push(i);
+        }
+    }
+    Ok(t)
+}
+
+/// The inventory a target type names for a member group of its own
+/// (network-jump: inventory/{site}-network-jump.ini), when the checkout has
+/// that file. A typed group's machines are listed there alone, so without it
+/// Ansible answers for none of them.
+fn typed_inventories(repo: &Path, members: &[String]) -> Result<Vec<String>> {
+    let targets = crate::targets::load(repo)?;
+    let mut out = Vec::new();
+    for g in members {
+        for ty in targets.names().into_iter().filter_map(|n| targets.get(n)) {
+            let Some(site) = site_of_group(&ty.group_template(), g) else { continue };
+            if ty.group(&site) != *g {
+                continue;
+            }
+            if let Some(i) = ty.inventory(&site).filter(|i| repo.join("ops/ansible").join(i).is_file()) {
+                if !out.contains(&i) {
+                    out.push(i);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The site a group template gives `group`: `{site_us}_network_jump_hosts`
+/// and `zagros_network_jump_hosts` give `zagros`. None when the template holds
+/// no site or does not match.
+fn site_of_group(template: &str, group: &str) -> Option<String> {
+    let (key, at) = ["{site_us}", "{site}"].iter().find_map(|k| template.find(k).map(|at| (*k, at)))?;
+    let mid = group.strip_prefix(&template[..at])?.strip_suffix(&template[at + key.len()..])?;
+    (!mid.is_empty()).then(|| if key == "{site_us}" { mid.replace('_', "-") } else { mid.to_string() })
+}
+
+fn base_transport(repo: &Path, name: &str, members: &[String], dry_run: bool) -> Result<Transport> {
     let (profile, mgmt) = netbird_status();
     let mesh = mesh_host(repo, members);
     let base = "inventory/mgmt-hosts.ini".to_string();
@@ -1931,3 +1974,29 @@ mod more_tests {
     }
 }
 
+
+#[cfg(test)]
+mod typed_inventory_tests {
+    use super::*;
+
+    /// A typed group's machine is listed only in the inventory its target type
+    /// names (network-jump: inventory/{site}-network-jump.ini). The transport
+    /// loads that file too, so diff, status and deploy reach the machine; a
+    /// group whose type file is absent adds nothing.
+    #[test]
+    fn a_typed_groups_own_inventory_is_loaded() {
+        let t = tempfile::tempdir().unwrap();
+        let inv = t.path().join("ops/ansible/inventory");
+        std::fs::create_dir_all(&inv).unwrap();
+        std::fs::write(inv.join("mgmt-hosts.ini"), "[zagros_hosts]\nzagros-core-1 ansible_host=192.0.2.10\n").unwrap();
+        std::fs::write(inv.join("zagros-network-jump.ini"), "[zagros_network_jump_hosts]\nzagros-network-jump-1 ansible_host=192.0.2.20\n").unwrap();
+        // No mesh inventory and no door in the fixture: the transport is direct.
+        let members = ["zagros_hosts".to_string(), "zagros_network_jump_hosts".to_string()];
+        let tr = transport(t.path(), "zagros", &members, true).unwrap();
+        assert_eq!(tr.inventories, ["inventory/mgmt-hosts.ini", "inventory/zagros-network-jump.ini"], "{tr:?}");
+        assert_eq!(tr.detail, "direct (mgmt-hosts.ini)");
+        // Another site's jump group: its file is not in the checkout, so nothing is added.
+        let tr = transport(t.path(), "zagros", &["beta_network_jump_hosts".to_string()], true).unwrap();
+        assert_eq!(tr.inventories, ["inventory/mgmt-hosts.ini"], "{tr:?}");
+    }
+}
