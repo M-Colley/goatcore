@@ -474,8 +474,12 @@ fi
 #      reports `local_subscribed 1` and `edge_linked 1` with one `release -> wire`
 #      line per offered set.
 # ---------------------------------------------------------------------------
+#      Both plays defer their restarts (goat_peering_restart_together); the
+#      republisher's run, limited to the edge and our core, restarts both in one
+#      task at its end, so a CA stage stops the flow once.
+TOGETHER="-e goat_peering_restart_together=true"
 step 12 A "deploy the sovereign edge router and the outbound republisher" \
-  "$(play peering-zenoh-edge.yml) && $(play peering-republisher.yml "$CORE_GROUP")"
+  "$(play "$TOGETHER peering-zenoh-edge.yml") && $(play "$TOGETHER peering-republisher.yml" "$EDGE_GROUP:$CORE_GROUP")"
 
 # ---------------------------------------------------------------------------
 # Phase 13 — ADR 1157 STEP 2. Each side federates the other's SPIRE trust domain:

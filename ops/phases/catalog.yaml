@@ -393,7 +393,8 @@ phases:
   title: >-
     deploy the edge,
     then the outbound republisher (`peering-zenoh-edge.yml`,
-    then `peering-republisher.yml` with `--limit <peering>_core`)
+    then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`,
+    whose last play restarts the edge and the republisher together)
   verify: >-
     the edge dials our core and accepts the partner's CN;
     the container `goat-fed-republisher-<them>` runs on the core host,
@@ -409,15 +410,17 @@ phases:
     the goat-zenoh-edge container and its configuration and certificates.
     On the core host:
     the goat-fed-republisher-<them> container and its files.
-  runs: ops/ansible/peering-zenoh-edge.yml, then ops/ansible/peering-republisher.yml --limit <peering>_core
+  runs: ops/ansible/peering-zenoh-edge.yml, then ops/ansible/peering-republisher.yml --limit <edge-group>:<peering>_core
   by_hand: >-
     cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
     ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
     <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
-    peering-zenoh-edge.yml && cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    -e goat_peering_restart_together=true peering-zenoh-edge.yml && cd ops/ansible
+    && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
     ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
-    <core-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
-    peering-republisher.yml
+    <edge-group>:<core-group> -e fed_edge_group=<edge-group> -e fed_work=<work>
+    -e fed_counterparty=<counterparty-file>
+    -e goat_peering_restart_together=true peering-republisher.yml
   read: docs/operations/sovereign-federation-runbook.md#step-4--stand-up-your-edge-router
   failed_because: the edge does not link to your core, or the republisher is not subscribed
   then: read the edge log on your side; the [symptom table](#if-something-does-not-work)

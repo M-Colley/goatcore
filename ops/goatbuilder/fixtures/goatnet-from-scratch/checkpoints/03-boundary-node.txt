@@ -50,7 +50,7 @@ What each phase runs:
     cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-edge.yml
 
 12  Deploy the edge router, and the republisher on our core
-    cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-zenoh-edge.yml && cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_core' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-republisher.yml
+    cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' -e goat_peering_restart_together=true peering-zenoh-edge.yml && cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge:hello-ally_core' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' -e goat_peering_restart_together=true peering-republisher.yml
 
 13  Trust the other party's identity service
     cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-spire.yml
@@ -109,6 +109,11 @@ What it reads, and where each value comes from:
       <peering>_edge
   core_group=hello-ally_core derived from the peering hello-ally by
       <peering>_core (the core the republisher play is limited to)
+  republisher_limit=hello-ally_edge:hello-ally_core derived from edge_group and
+      core_group (above) by <edge_group>:<core_group> (phase 12's republisher
+      run, whose last play restarts the edge and the republisher together)
+  goat_peering_restart_together=true default: phase 12's two plays owe their
+      restarts; the republisher run's last play restarts both in one task
   as=zagros argument --as
   counterparty=/tmp/goat-peering-rehearsal/theirs.canonical.json derived from
       the working directory /tmp/goat-peering-rehearsal by

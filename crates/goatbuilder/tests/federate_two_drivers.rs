@@ -4490,6 +4490,12 @@ fn phase_12_stops_with_the_edge_router_hand_off_carrying_certificates_never_a_ke
     assert_eq!(st["phases"]["12"]["handoff_carried"], carried_digest(&h).as_str(), "{st}");
 }
 
+/// A play whose last word on the switch is off restarts its stack in its own
+/// play: the two-driver halves never owe a restart to a play the other runs.
+fn restarts_in_its_own_play(play: &str) -> bool {
+    play.rfind("goat_peering_restart_together=false") > play.rfind("goat_peering_restart_together=true")
+}
+
 /// The edge driver runs phase 12's edge router play alone, told the edge
 /// holds its own keys, writing its result; never the republisher. The
 /// controller imports it, and `--from 12` runs the republisher on our core
@@ -4514,7 +4520,8 @@ fn the_edge_driver_runs_phase_12s_edge_router_and_the_controller_the_republisher
             && plays[0].contains("peering_edge_router_peering=hello-ally")
             && plays[0].contains(&format!("fed_work={}", edge_work.display()))
             && plays[0].contains(&format!("goat_zenoh_edge_core_checked={CHECKED_GRANT}"))
-            && !plays[0].contains("peering-republisher"),
+            && !plays[0].contains("peering-republisher")
+            && restarts_in_its_own_play(plays[0]),
         "{log}"
     );
     let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&written).unwrap()).unwrap();
@@ -4544,6 +4551,11 @@ fn the_edge_driver_runs_phase_12s_edge_router_and_the_controller_the_republisher
     assert_eq!(plays.len(), 2, "the controller ran the core checks again, then the republisher: {log}");
     assert!(is_core_checks_play(plays[0], &w, "handoff/12/core-checks.again.json"), "{log}");
     assert!(plays[1].starts_with("play peering-republisher.yml") && plays[1].contains("hello-ally_core") && !plays[1].contains("peering-zenoh-edge"), "{log}");
+    // Two drivers: the controller's runs reach our core alone and restart
+    // the republisher in its own play; the edge is the edge driver's.
+    for p in &plays {
+        assert!(p.contains("--limit hello-ally_core ") && restarts_in_its_own_play(p), "{p}");
+    }
     assert_eq!(w.state()["phases"]["12"]["outcome"], "passed", "{}", w.state());
 }
 

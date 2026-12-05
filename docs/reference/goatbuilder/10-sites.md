@@ -106,7 +106,7 @@ explain federate <phase>` prints one phase's whole entry.
 | 9 | T | `apply --confirm` |
 | 10 | MANUAL | admit the edge on our core |
 | 11 | A | open the transport the AGREEMENT selected |
-| 12 | A | deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <peering>_core`) |
+| 12 | A | deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`, whose last play restarts the edge and the republisher together) |
 | 13 | A | federate the SPIRE trust domains (ADR 1157 step 2) |
 | 14 | GATE | acceptance: carries, refuses, and round-trips |
 

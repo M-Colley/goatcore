@@ -50,3 +50,59 @@
         name: goat-host-firewall
         tasks_from: off.yml
       when: not (goat_host_firewall_baseline | default(false) | bool)
+
+# With goat_peering_restart_together on (goatbuilder's phase 12, one driver), the
+# edge router's play and the republisher's play above restarted nothing: each
+# recorded the restart it owes on its host. This play restarts every owed stack in
+# one task, on the edge and core hosts at once, so a CA stage stops the flow once
+# rather than twice. A mark is removed only after its stack restarted, so a failed
+# run leaves the restart to the next. Then each edge's check that it dialled our core
+# runs on the restarted container (the edge play skips it when it defers). Off, this play reads our core alone and
+# restarts only what an earlier run left owed there.
+- name: Restart together what the edge and the republisher owe
+  hosts: "{{ 'peering_edges:peering_cores' if (goat_peering_restart_together | default(false) | bool) else 'peering_cores' }}"
+  gather_facts: false
+  become: true
+  tags: [peering-restart-together]
+  tasks:
+    - name: restart every stack this run owes on this host
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -u
+          failed=0
+          [ -d "$OWED" ] || exit 0
+          for mark in "$OWED"/*; do
+            [ -f "$mark" ] || continue
+            case "$mark" in *.tmp) continue ;; esac
+            project=$(sed -n 1p "$mark")
+            if docker compose --project-directory "$project" restart; then
+              sed -n '2,$p' "$mark" | while IFS= read -r done_file; do
+                [ -n "$done_file" ] && rm -f -- "$done_file"
+              done
+              rm -f -- "$mark"
+              echo "restarted $project"
+            else
+              echo "restart of $project failed; $mark stays for the next run" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+      environment:
+        OWED: "{{ goat_restart_owed_dir | default('/var/lib/goat/restart-owed') }}"
+      register: _restart_together
+      changed_when: "'restarted ' in _restart_together.stdout"
+
+    # The edge restarted here, so its check that it dialled our core runs now, on the
+    # container that runs, with the values the edge play read.
+    - name: the edge play's rendered values
+      ansible.builtin.import_tasks: tasks/peering-applied-vars.yml
+      when:
+        - goat_peering_restart_together | default(false) | bool
+        - inventory_hostname in groups['peering_edges'] | default([])
+
+    - name: the restarted edge reaches our core
+      ansible.builtin.import_tasks: roles/goat-zenoh-edge/tasks/inward-link-check.yml
+      when:
+        - goat_peering_restart_together | default(false) | bool
+        - inventory_hostname in groups['peering_edges'] | default([])

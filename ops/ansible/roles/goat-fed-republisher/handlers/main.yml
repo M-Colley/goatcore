@@ -1,5 +1,22 @@
 ---
+# With goat_peering_restart_together on (goatbuilder's phase 12 sets it), the
+# republisher does not restart in its own play: "Owe goat fed republisher restart"
+# records the restart on this host, and the last play of peering-republisher.yml
+# restarts it together with the edge, in one task. Off, it restarts here as before.
 - name: Restart goat fed republisher
   community.docker.docker_compose_v2:
     project_src: "/opt/{{ goat_fed_republisher_stack }}"
     state: restarted
+  when: not (goat_peering_restart_together | default(false) | bool)
+
+- name: Owe goat fed republisher restart
+  ansible.builtin.shell:
+    cmd: >-
+      mkdir -p "$OWED" && printf '%s\n' "$PROJECT" > "$OWED/$STACK.tmp"
+      && mv "$OWED/$STACK.tmp" "$OWED/$STACK"
+  environment:
+    OWED: "{{ goat_restart_owed_dir | default('/var/lib/goat/restart-owed') }}"
+    STACK: "{{ goat_fed_republisher_stack }}"
+    PROJECT: "/opt/{{ goat_fed_republisher_stack }}"
+  listen: Restart goat fed republisher
+  when: goat_peering_restart_together | default(false) | bool

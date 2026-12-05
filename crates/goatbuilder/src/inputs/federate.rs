@@ -161,6 +161,19 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
             "<peering>_core (the core the republisher play is limited to)",
         ),
     ));
+    v.push(Input::new(
+        "republisher_limit",
+        format!("{edge_group}:{}_core", o.with),
+        Source::derived(
+            "edge_group and core_group (above)",
+            "<edge_group>:<core_group> (phase 12's republisher run, whose last play restarts the edge and the republisher together)",
+        ),
+    ));
+    v.push(Input::new(
+        "goat_peering_restart_together",
+        "true",
+        Source::default("phase 12's two plays owe their restarts; the republisher run's last play restarts both in one task".to_string()),
+    ));
     match o.r#as {
         Some(a) => v.push(Input::new("as", a, Source::arg("--as"))),
         None => {

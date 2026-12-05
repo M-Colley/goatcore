@@ -15,7 +15,7 @@ federate: 14 phases. goatbuilder explain federate <phase> answers for one, by nu
   9  apply       plan    T        `apply --confirm`
  10  admit       deploy  MANUAL   admit the edge on our core
  11  transport   deploy  A        open the transport the AGREEMENT selected
- 12  edge        deploy  A        deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <peering>_core`)
+ 12  edge        deploy  A        deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`, whose last play restarts the edge and the republisher together)
  13  spire       deploy  A        federate the SPIRE trust domains (ADR 1157 step 2)
  14  acceptance  test    GATE     acceptance: carries, refuses, and round-trips
 """

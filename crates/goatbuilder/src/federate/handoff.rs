@@ -1590,14 +1590,32 @@ pub fn phase_12_half(cmd: &str, half: Half12) -> Option<String> {
     let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     Some(match half {
         Half12::Edge(result, with, checked) => format!(
-            "{} -e goat_zenoh_edge_keys_on_edge=true -e peering_edge_router_result={} -e peering_edge_router_peering={} -e goat_zenoh_edge_core_checked={}{EDGE}",
+            "{} -e goat_zenoh_edge_keys_on_edge=true -e peering_edge_router_result={} -e peering_edge_router_peering={} -e goat_zenoh_edge_core_checked={}{ALONE}{EDGE}",
             &cmd[..at],
             sq(&result.display().to_string()),
             sq(with),
             sq(checked)
         ),
-        Half12::Core => cmd[at + JOIN.len()..].to_string(),
+        Half12::Core => core_alone(&cmd[at + JOIN.len()..]),
     })
+}
+
+/// Each half of a two-driver phase 12 restarts its own stack in its own play:
+/// the edge driver's play is the only one on the edge.
+const ALONE: &str = " -e goat_peering_restart_together=false";
+
+/// The republisher's play as the controller runs it with two drivers: on our
+/// core alone (the one-driver limit `<edge>:<core>` becomes `<core>`), its
+/// restart in its own play.
+fn core_alone(core: &str) -> String {
+    let core = match core.split_once("--limit '").and_then(|(before, rest)| rest.split_once('\'').map(|(limit, after)| (before, limit, after))) {
+        Some((before, limit, after)) => format!("{before}--limit '{}'{after}", limit.rsplit(':').next().unwrap_or(limit)),
+        None => core.to_string(),
+    };
+    match core.strip_suffix(" peering-republisher.yml") {
+        Some(base) => format!("{base}{ALONE} peering-republisher.yml"),
+        None => core,
+    }
 }
 
 /// The refusal of a two-driver phase 12 whose command is not its two plays.
