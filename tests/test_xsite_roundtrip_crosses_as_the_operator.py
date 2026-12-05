@@ -87,7 +87,19 @@ class OperatorIdentity(unittest.TestCase):
         self.assertIn("operator-trial-peer", r.stderr)
         self.assertIn("192.0.2.2", r.stderr)
 
-    def install(self, goat=None):
+    def test_a_joining_site_with_no_goatlite_host_points_at_its_recorded_mesh_address(self):
+        d, r = self.install(vars_text='site_dns_zone: zagros.lan\nmesh_ip_a: TBD_BETA_MESH_IP_A\nmesh_ip_a: "100.127.0.3"\n')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        prof = (d / "goat/contexts/zagros-operator/profile.toml").read_text()
+        self.assertIn('router_endpoint = "tls/100.127.0.3:7447"', prof)
+
+    def test_a_site_with_neither_address_names_both(self):
+        d, r = self.install(vars_text="site_dns_zone: zagros.lan\nmesh_ip_a: TBD_BETA_MESH_IP_A\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("goatlite_host", r.stderr)
+        self.assertIn("mesh_ip_a", r.stderr)
+
+    def install(self, goat=None, vars_text="site_dns_zone: zagros.lan\ngoatlite_host: 192.0.2.2\n"):
         d = Path(tempfile.mkdtemp())
         repo = d / "repo"
         (repo / "ops/scripts").mkdir(parents=True)
@@ -95,7 +107,7 @@ class OperatorIdentity(unittest.TestCase):
             (ROOT / "ops/scripts/create-founder-identity.sh").read_text())
         gv = repo / "ops/ansible/group_vars/zagros_hosts"
         gv.mkdir(parents=True)
-        (gv / "vars.yml").write_text("site_dns_zone: zagros.lan\ngoatlite_host: 192.0.2.2\n")
+        (gv / "vars.yml").write_text(vars_text)
         ca = repo / "ops/enrollment/ca/zagros"
         ca.mkdir(parents=True)
         out = d / "leaves"
@@ -156,7 +168,11 @@ class RoundTrip(unittest.TestCase):
         (d / "bus").mkdir()
         (d / "bin/goat").write_text(GOAT)
         (d / "bin/goat").chmod(0o755)
+        for ctx in ("beta-operator", "zagros-operator"):
+            (d / f"goat/contexts/{ctx}").mkdir(parents=True)
+            (d / f"goat/contexts/{ctx}/profile.toml").write_text("")
         env = dict(os.environ, PATH=f"{d / 'bin'}:{os.environ['PATH']}", GOAT_BUS=str(d / "bus"),
+                   GOAT_PROFILE_DIR=str(d / "goat"),
                    GOAT_SITES="beta zagros", GOAT_CROSS=cross, GOAT_XSITE_SETTLE="1", GOAT_XSITE_WAIT="6s")
         return subprocess.run(["bash", str(XSITE), "beta-operator", "zagros-operator"],
                               env=env, capture_output=True, text=True, timeout=60)

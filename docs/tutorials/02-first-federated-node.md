@@ -510,13 +510,20 @@ ops/scripts/create-founder-identity.sh <joiner-site> --operator
 The first is the context tutorial 0 installed, and running it again changes
 nothing. The joiner's two read the joiner's `vars.yml` and its certificate manifest,
 `ops/enrollment/manifests/<joiner-site>-certs.yaml`, and point each context at
-the router on the joiner's `goatlite_host` (port 7447). If the joiner's
+the router on the joiner's `goatlite_host` (port 7447), or, at a joining site
+that declares no `goatlite_host` (a full preset), on the `mesh_ip_a` that
+`join-node` records at phase 10. If the joiner's
 `vars.yml` still holds the founder's address there, the contexts reach the
 founder's router, their `verified` lines still print, and the cross-site row
 proves only one router: set it as in step 1 of "Before the real run". Each ends `verified: goat --context <site> status opens an
 mTLS session to the router`; check the joiner's with
 `goat --context <joiner-site> status`. On a goatnet whose identity console
-issues welcome packages, each site's context comes from the package instead.
+issues welcome packages, each site's context can come from the package; a
+joining site runs no portal until the goatnet opens a write class (gate row I4),
+so until then its two contexts come from the commands above, on the machine
+that holds the goatnet's certificate authority. A context missing on the machine
+that runs the row reads `UNKNOWN`, naming the context and the command that
+installs it, never a failed link.
 Add `--var goat_context=<name> --var goat_context_peer=<name>` to the assay
 when your contexts are named otherwise; the operator contexts are then
 `<name>-operator`. **Checkpoint 3**, the federation

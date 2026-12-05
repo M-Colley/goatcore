@@ -18,6 +18,7 @@ import shlex
 import shutil
 import ssl
 import subprocess
+import time
 import socket
 import sys
 from dataclasses import dataclass, field
@@ -1469,6 +1470,15 @@ def goat_cli(params) -> Verdict:
         jq = subprocess.run(["jq", "-e", params["expect_jq"]], input=stdout,
                             capture_output=True, text=True)
         if jq.returncode != 0:
+            # reread_after_s: a beat sampled soon after a restart can be the one
+            # before the publisher's first green; the row reads it once more
+            # after that many seconds, and the second answer decides.
+            wait = int(params.get("reread_after_s") or 0)
+            if wait > 0:
+                time.sleep(wait)
+                again = goat_cli({k: v for k, v in params.items() if k != "reread_after_s"})
+                return Verdict(again.status, f"{again.evidence} (read again after {wait}s; "
+                               f"first: {stdout[:60]})", "goat-cli")
             return Verdict(FAIL, f"{params['expect_jq']} is false on: {stdout[:110]}", "goat-cli")
     return Verdict(PASS, f"ok{where}: {stdout[:110]}", "goat-cli")
 

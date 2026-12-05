@@ -15,7 +15,8 @@
 # same-site check (row goat-hello-roundtrip): hello/** never crosses.
 #
 # Prints `xsite: PASS …` when both directions arrived, `xsite: FAIL …` naming
-# the direction that did not; exit 0 only on PASS. Nothing is stored.
+# the direction that did not; exit 0 only on PASS, exit 3 when a context is not
+# installed on this machine. Nothing is stored.
 # Used by the acceptance assay's tutorial-2 row (ops/validation/acceptance-tests.yaml).
 set -euo pipefail
 
@@ -23,6 +24,21 @@ set -euo pipefail
 export NO_COLOR=1 GOAT_NO_FUN=1 RUST_LOG=error
 wait_for="${GOAT_XSITE_WAIT:-40s}"
 settle="${GOAT_XSITE_SETTLE:-4}"
+
+# goat runs its in-process sandbox for a context with no profile: the put would
+# reach nothing and read as a broken link between the sites. A missing context
+# is exit 3 (the row reads it UNKNOWN), naming the command that installs it.
+ctx_root="${GOAT_PROFILE_DIR:-$HOME/.goat}/contexts"
+for ctx in "$1" "$2"; do
+  if [ ! -f "$ctx_root/$ctx/profile.toml" ]; then
+    how="the operator context of that site (tutorial 02, checkpoint 2)"
+    case "$ctx" in
+      *-operator) how="ops/scripts/create-founder-identity.sh ${ctx%-operator} --operator (tutorial 02, checkpoint 2)" ;;
+    esac
+    echo "xsite: no goat context $ctx at $ctx_root/$ctx; install it with $how"
+    exit 3
+  fi
+done
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

@@ -245,6 +245,7 @@ services:
     surfaces: [netview, netview-response, peerview-peers, peerview-demand]
     oidc_clients: [isitup]
     joiner_oidc_clients: ["isitup-{site}"]
+    assay: [isitup]
 
   # --- identity and onboarding ---------------------------------------------
   id-admin-console:

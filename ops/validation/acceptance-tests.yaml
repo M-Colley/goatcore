@@ -594,14 +594,14 @@ tests:
     aspect: dns/mesh-zone
     probe: dns-resolve
     params: {names_from: isitup_services, resolver: "{{ mesh_ip_a }}:5353", expect: "{{ mesh_ip_a }}"}
-    requires: [mesh-coredns]
+    requires: [mesh-coredns, isitup]   # isitup's service list: N/A where isitup is declared absent
     caught_would_have: "F-197 — declared-but-unresolvable deploys dark"
   - id: declared-service-actually-deployed
     applies_when: {goatlite: false}   # a goatlite runs no isitup and declares no isitup_services
     aspect: services/deploy-join
     probe: cmd-assert
     params: {host: "{{ orin_a }}", cmd_template: "docker ps --format '{{ '{{' }}.Names{{ '}}' }}' | grep -qx {item}", for_each: isitup_containers}
-    requires: [mesh-coredns]
+    requires: [mesh-coredns, isitup]   # isitup's service list: N/A where isitup is declared absent
     caught_would_have: "row 30 — whole tiers declared in isitup_services, silently never deployed. EXACT: each declared service's own container name (isitup_containers) must be running, or this row hard-FAILs — a goatnet cannot pass the gate with a declared service missing."
   - id: public-auth-fqdns-not-flagged
     applies_when: {goatlite: false}   # a goatlite's names live under its LAN zone; none is public
@@ -1271,7 +1271,8 @@ tests:
     aspect: fabric/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain fabric --json",
-             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 60}
+             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 60,
+             reread_after_s: 30}
     requires: [fabric-health]
     caught_would_have: >-
       Health publishers declared and never deployed, so every health surface is
@@ -1280,31 +1281,36 @@ tests:
     aspect: mesh/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain mesh --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [mesh-health]
   - id: goat-health-presence
     aspect: fabric/presence-health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain presence --json",
-             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90,
+             reread_after_s: 30}
     requires: [presence-health]
   - id: goat-health-time
     aspect: time/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain time --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [time-health]
   - id: goat-health-net
     aspect: host/net-health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain net --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [node-net-health]
   - id: goat-health-consistency
     aspect: deploy/consistency
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain consistency --json",
-             expect_jq: ".beat and .age_secs <= 600 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 600 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90,
+             reread_after_s: 30}
     requires: [consistency-health]
   - id: goat-who-roster
     aspect: identity/roster
@@ -1364,7 +1370,7 @@ tests:
     probe: cmd-assert
     applies_when: spock_joiner
     params: {host: localhost, cmd: "ops/validation/goat-xsite-roundtrip.sh {{ goat_context }}-operator {{ goat_context_peer }}-operator",
-             expect: "xsite: PASS", timeout: 120}
+             expect: "xsite: PASS", timeout: 120, unknown_rc: [3]}
     requires: [goat-zenoh]
     caught_would_have: >-
       two routers that each answer their own operators while the link between

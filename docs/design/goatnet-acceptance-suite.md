@@ -69,11 +69,15 @@ UNKNOWN with the reason:
 | a goat older than the row's `min_goat` (default 0.5.4), or one without the verb or flag | — | UNKNOWN, naming `goat update` |
 | the portal answered 404, 429, 5xx, or refused | `E_PORTAL_NOT_FOUND`, `E_PORTAL_RATE_LIMITED`, `E_PORTAL_SERVER_ERROR` (7, 8, 9), `E_PORTAL_REFUSED`, … | FAIL with the code |
 | a clean exit whose JSON does not satisfy the row | `expect_jq` false | FAIL |
+| the same, on a row with `reread_after_s` (every `goat health` row: 30 s) | `expect_jq` false twice | the second read decides: a first beat taken soon after a restart is read again before it fails |
 | an answer that cannot grade the row either way (an empty presence set: idle, or a silently denied query, F-177) | `unknown_jq` true | UNKNOWN, with the row's `unknown_reason` |
 | a verb whose exit code summarises legs the row grades one by one (`goat status`) | `expect_rc: graded-by-json` | the JSON decides; no JSON is FAIL |
 
 A goat older than #2111 prints no code; its exit decides (3–6 UNKNOWN, 7–9 FAIL).
-A health beat nobody publishes is FAIL, never green. A control-node Python
+A health beat nobody publishes is FAIL, never green. The fabric, presence and
+consistency rows accept `idle` beside `green`: a site that has produced no events
+in that domain yet can report nothing else. The mesh, time and net rows accept
+`green` only. A control-node Python
 probe runs under the assay runner's own interpreter (which imports PyYAML), and
 a module missing on the probing machine is UNKNOWN with X-PY-001, never a FAIL
 of the goatnet.

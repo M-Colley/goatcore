@@ -21,6 +21,9 @@
 # one goatnet carry between sites (ADR 1020), so the cross-site round trip
 # (ops/validation/goat-xsite-roundtrip.sh) runs as each site's operator.
 #
+# The context points at the router on the site's goatlite_host, or, at a site
+# that declares none (a joining site on a full preset), on its recorded mesh_ip_a.
+#
 # OPERATOR-RUN: minting key material is a deliberate act, never a playbook side
 # effect. Idempotent: an existing leaf is reused; an installed context whose
 # cert already matches is left alone.
@@ -79,8 +82,15 @@ if [ "$MODE" = "--revoke" ]; then
 fi
 
 ZONE="$(grep -E '^site_dns_zone:' "$GV" | head -1 | sed -E 's/^site_dns_zone:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]*#.*$//')"
-HOST="$(grep -E '^goatlite_host:' "$GV" | head -1 | sed -E 's/^goatlite_host:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]*#.*$//')"
-[ -n "$ZONE" ] && [ -n "$HOST" ] || die "$GV lacks site_dns_zone or goatlite_host"
+HOST="$(sed -n -E '/^goatlite_host:/{s/^goatlite_host:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]*#.*$//; p; q;}' "$GV")"
+if [ -z "$HOST" ]; then
+  # A site that is not a goatlite (a joining site on a full preset) has no
+  # goatlite_host; its router binds the node's mesh address, which join-node
+  # records as mesh_ip_a at phase 10. The last address recorded wins; a placeholder is not an address.
+  HOST="$(sed -n 's/^mesh_ip_a:[[:space:]]*"\{0,1\}\([0-9.]*\)"\{0,1\}[[:space:]]*\(#.*\)\{0,1\}$/\1/p' "$GV" | tail -1)"
+fi
+[ -n "$ZONE" ] || die "$GV lacks site_dns_zone"
+[ -n "$HOST" ] || die "$GV declares neither goatlite_host nor a recorded mesh_ip_a (join-node records it at phase 10)"
 PORTAL="https://portal.${GOATNET}.${ZONE}"
 ROUTER="tls/${HOST}:7447"
 ROOT_CERT="$REPO/$(yq -r '.ca.root_cert' "$MANIFEST")"
