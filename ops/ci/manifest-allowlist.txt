@@ -70,6 +70,7 @@ ops/zenoh/loadgen/go.mod | @USAREUR-AF/goat-owners | Go tool: Zenoh load generat
 signal-server/go.mod | @USAREUR-AF/goat-owners | Go service: federated signal server
 
 # --- Python (ADR 0112)
+ops/ansible/requirements.txt | @USAREUR-AF/goat-owners | Python: boto3 and botocore, which the community.aws aws_ssm connection imports on the operator machine; goatbuilder doctor names them
 ops/goat-zenoh-portal/requirements-spec-lint.txt | @USAREUR-AF/goat-owners | Python: hash-pinned OpenAPI spec lint for the portal
 ops/grant-crypto/sdk/bindings/python/pyproject.toml | @USAREUR-AF/goat-owners | Python binding of the grant-crypto SDK (ADR 1106)
 ops/serve/requirements.txt | @USAREUR-AF/goat-owners | Python: PyYAML for the hosted-services generator

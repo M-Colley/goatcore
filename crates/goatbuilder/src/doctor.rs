@@ -106,6 +106,7 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
     } else {
         None
     };
+    let mut ansible_version: Option<String> = None;
     for (tool, why, fix) in [
         ("git", "the source of record", "install git"),
         (
@@ -145,7 +146,9 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             }
         }
         if tool == "ansible-playbook" && which(tool) {
-            checks.push(ansible_row(Cmd::new(tool).arg("--version").output()));
+            let out = Cmd::new(tool).arg("--version").output();
+            ansible_version = out.as_ref().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+            checks.push(ansible_row(out));
             continue;
         }
         if which(tool) {
@@ -200,6 +203,32 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             format!("python3 not runnable: {e}"),
             "install python3",
         )),
+    }
+
+    // 2a. What the plays need from the ansible that runs them: the collections
+    // ops/ansible/requirements.yml lists, read by the ansible-galaxy beside
+    // ansible-playbook; and, where a connection goes through AWS Systems
+    // Manager, boto3 and botocore in ansible's own Python and the Session
+    // Manager plugin.
+    if let Some(playbook) = which_path("ansible-playbook") {
+        let required = required_collections(repo);
+        if !required.is_empty() {
+            let galaxy = playbook.with_file_name("ansible-galaxy");
+            let listed = Cmd::new(&galaxy)
+                .args(["collection", "list", "--format", "json"])
+                .output()
+                .map_err(|e| e.to_string())
+                .and_then(|o| galaxy_listing(o.status.success(), &String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr)));
+            checks.push(collections_row(&required, &galaxy, listed));
+        }
+    }
+    if let Some(reason) = aws_ssm_reason(repo, cfg.as_ref()) {
+        if let Some(skip) = aws_skip.as_deref() {
+            checks.push(ok("python:aws-ssm", format!("skipped: declared: {skip}")));
+        } else {
+            let py = ansible_version.as_deref().and_then(ansible_python).unwrap_or_else(|| "python3".to_string());
+            checks.extend(aws_ssm_rows(&reason, &py, python_at_has(&py, &["boto3", "botocore"]), which("session-manager-plugin")));
+        }
     }
 
     // 2b. The environment's own op:// references. `op run` validates EVERY
@@ -1747,6 +1776,113 @@ fn ansible_row(out: std::io::Result<std::process::Output>) -> Check {
     }
 }
 
+/// The collections `ops/ansible/requirements.yml` lists, by name (`- name: ansible.posix`).
+fn required_collections(repo: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(repo.join("ops/ansible/requirements.yml")) else { return Vec::new() };
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("- name:"))
+        .map(|v| v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// Where `tool` is on PATH, as the shell resolves it.
+fn which_path(tool: &str) -> Option<PathBuf> {
+    let out = Cmd::new("sh").args(["-c", &format!("command -v {tool}")]).output().ok()?;
+    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !p.is_empty()).then(|| PathBuf::from(p))
+}
+
+/// The Python interpreter ansible-playbook runs on, from its `--version` text
+/// (`python version = 3.12.3 (main, ...) [GCC 13.3.0] (/usr/bin/python3)`).
+fn ansible_python(version_text: &str) -> Option<String> {
+    let line = version_text.lines().find_map(|l| l.trim().strip_prefix("python version = "))?;
+    let start = line.rfind(" (")? + 2;
+    let path = line[start..].strip_suffix(')')?;
+    path.starts_with('/').then(|| path.to_string())
+}
+
+/// `ansible-galaxy collection list --format json`'s answer: its JSON, or why it
+/// gave none. On a machine where no collection was ever installed, no collection
+/// directory exists and it refuses with "None of the provided paths were usable":
+/// that is an empty listing, so the row names every collection as missing.
+fn galaxy_listing(success: bool, stdout: &str, stderr: &str) -> std::result::Result<String, String> {
+    if success {
+        return Ok(stdout.to_string());
+    }
+    if stderr.contains("None of the provided paths were usable") {
+        return Ok("{}".to_string());
+    }
+    Err(stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string())
+}
+
+/// Every collection requirements.yml lists is installed where the ansible-galaxy
+/// beside ansible-playbook looks (`galaxy`, its path; `listed`, its
+/// `collection list --format json` output or why it did not run). A second
+/// ansible-galaxy elsewhere on PATH can answer an install for another ansible.
+fn collections_row(required: &[String], galaxy: &Path, listed: std::result::Result<String, String>) -> Check {
+    let name = "ansible:collections";
+    let fix = format!("{} collection install -r ops/ansible/requirements.yml", galaxy.display());
+    let text = match listed {
+        Ok(t) => t,
+        Err(e) => return refused(name, format!("{} did not list the installed collections: {e}", galaxy.display()), &fix),
+    };
+    let have: std::collections::BTreeSet<String> = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .map(|paths| paths.values().filter_map(|c| c.as_object()).flat_map(|c| c.keys().cloned().collect::<Vec<_>>()).collect())
+        .unwrap_or_default();
+    let missing: Vec<&str> = required.iter().map(String::as_str).filter(|c| !have.contains(*c)).collect();
+    if missing.is_empty() {
+        ok(name, format!("{} collection(s) of ops/ansible/requirements.yml installed for {}", required.len(), galaxy.display()))
+    } else {
+        refused(name, format!("not installed for {}: {} (ops/ansible/requirements.yml lists them; a play using one stops at parse time)", galaxy.display(), missing.join(", ")), &fix)
+    }
+}
+
+/// Why this checkout connects through AWS Systems Manager, or None: an inventory
+/// under ops/ansible/inventory/ sets an `aws_ssm` connection (the relays'), or an
+/// environment's transport is `ssm`.
+fn aws_ssm_reason(repo: &Path, cfg: Option<&config::Config>) -> Option<String> {
+    let dir = repo.join("ops/ansible/inventory");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ini")).collect())
+        .unwrap_or_default();
+    files.sort();
+    for f in files {
+        let Ok(t) = std::fs::read_to_string(&f) else { continue };
+        if t.lines().any(|l| !l.trim_start().starts_with(['#', ';']) && l.contains("ansible_connection") && l.contains("aws_ssm")) {
+            return Some(format!("{} connects over aws_ssm", rel(repo, &f)));
+        }
+    }
+    cfg.and_then(|c| c.environments.iter().find(|e| e.transport.as_deref() == Some("ssm")))
+        .map(|e| format!("environment {} uses the ssm transport", e.name))
+}
+
+/// The aws_ssm connection's needs on this machine: boto3 and botocore in the
+/// Python ansible runs on (`py`, that interpreter; `has`, whether both import),
+/// and the Session Manager plugin on PATH.
+fn aws_ssm_rows(reason: &str, py: &str, has: Result<bool>, plugin: bool) -> Vec<Check> {
+    let pip = format!("{py} -m pip install -r ops/ansible/requirements.txt");
+    let modules = match has {
+        Ok(true) => ok("python:aws-ssm", format!("boto3 + botocore present in {py} ({reason})")),
+        Ok(false) => refused("python:aws-ssm", format!("boto3 or botocore missing from {py}, the Python ansible runs on: {reason}, and that connection imports both"), &pip),
+        Err(e) => refused("python:aws-ssm", format!("{py} not runnable: {e:#}"), &pip),
+    };
+    let plugin = if plugin {
+        ok("tool:session-manager-plugin", format!("on PATH ({reason})"))
+    } else {
+        refused("tool:session-manager-plugin", format!("session-manager-plugin is not on PATH: {reason}, and that connection runs it"), "install the AWS Session Manager plugin (macOS: brew install --cask session-manager-plugin)")
+    };
+    vec![modules, plugin]
+}
+
+fn python_at_has(py: &str, modules: &[&str]) -> Result<bool> {
+    let code = format!("import {}", modules.join(", "));
+    let status = Cmd::new(py).args(["-c", &code]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start {py}: {e}")))?;
+    Ok(status.success())
+}
+
 /// Whether site `site`'s group (`<site>_hosts`, hyphens as underscores, the
 /// group standup reads) declares `assay_probe_enabled` true in its vars.yml, read
 /// as phase 12 reads it: a top-level key with a true value (true, yes, on or 1,
@@ -2184,10 +2320,18 @@ fn site_input_rows(site: &str, v: &serde_json::Value) -> Vec<Check> {
     };
     let mut rows = Vec::new();
     for m in list("missing") {
+        let (var, group) = (s(&m, "var"), s(&m, "group"));
+        // Two kinds of input are not group variables: an environment variable a
+        // phase's command line expands, and an inventory file a phase passes.
+        let fix = match group.as_str() {
+            "(environment)" => format!("export {var} before the run (a file under .envrc.local.d/, which direnv loads, does it), or put its reference in your secrets posture and run under it (ops/scripts/with-secrets <command>)"),
+            "(inventory)" => format!("write ops/ansible/{var}, or run the step that generates it (a relay inventory: ops/ansible/inventory/generate-relays.sh <site>)"),
+            _ => format!("set {var} in ops/ansible/group_vars/{group}/ (or the inventory)"),
+        };
         rows.push(refused(
-            &format!("input:{}", s(&m, "group")),
-            format!("{} is required and not set: required by {}", s(&m, "var"), by(&m)),
-            &format!("set {} in ops/ansible/group_vars/{}/ (or the inventory)", s(&m, "var"), s(&m, "group")),
+            &format!("input:{group}"),
+            format!("{var} is required and not set: required by {}", by(&m)),
+            &fix,
         ));
     }
     for m in list("secrets") {
@@ -3328,6 +3472,78 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(bad[0].detail.contains("GB-071") && bad[0].detail.contains("zagros-leaves/router-cert.pem"));
         assert!(bad[0].fix.as_deref().unwrap_or("").contains("mint-site-certs.sh zagros --only router"));
+    }
+
+    #[test]
+    fn site_inputs_name_a_real_home_for_an_environment_variable_and_an_inventory() {
+        let v = serde_json::json!({
+            "checked": 3, "secrets": [], "conditional": [], "skipped": [],
+            "missing": [{"group": "(environment)", "var": "OWNER_EMAIL", "required_by": ["phase 5 (mgmt stack)"]},
+                        {"group": "(inventory)", "var": "inventory/hosts-zagros.ini", "required_by": ["phase 5 (relays)"]},
+                        {"group": "zagros_hosts", "var": "alpha_zone", "required_by": ["x"]}]
+        });
+        let rows = site_input_rows("zagros", &v);
+        let fix = |needle: &str| rows.iter().find(|r| r.detail.contains(needle)).and_then(|r| r.fix.clone()).unwrap_or_default();
+        for f in [fix("OWNER_EMAIL"), fix("hosts-zagros.ini")] {
+            assert!(!f.contains("group_vars/("), "a fix names a group_vars directory that is not a place: {f}");
+        }
+        assert!(fix("OWNER_EMAIL").contains("export OWNER_EMAIL") && fix("OWNER_EMAIL").contains(".envrc.local.d/") && fix("OWNER_EMAIL").contains("ops/scripts/with-secrets"));
+        assert!(fix("hosts-zagros.ini").contains("ops/ansible/inventory/hosts-zagros.ini") && fix("hosts-zagros.ini").contains("generate-relays.sh"));
+        assert!(fix("alpha_zone").contains("ops/ansible/group_vars/zagros_hosts/"));
+    }
+
+    #[test]
+    fn requirements_collections_are_read_by_name() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "ops/ansible/requirements.yml", "collections:\n  - name: ansible.posix\n    version: \">=1.5.0\"   # sysctl\n  - name: community.aws\n");
+        assert_eq!(required_collections(d.path()), vec!["ansible.posix".to_string(), "community.aws".to_string()]);
+    }
+
+    #[test]
+    fn collections_row_names_each_missing_collection_and_the_galaxy_beside_the_playbook() {
+        let req = vec!["ansible.posix".to_string(), "community.docker".to_string()];
+        let galaxy = Path::new("/venv/bin/ansible-galaxy");
+        let listed = r#"{"/venv/lib/ansible_collections": {"community.docker": {"version": "3.4.0"}}}"#;
+        let r = collections_row(&req, galaxy, Ok(listed.to_string()));
+        assert!(!r.ok && r.detail.contains("ansible.posix") && !r.detail.contains("community.docker"), "{}", r.detail);
+        assert_eq!(r.fix.as_deref(), Some("/venv/bin/ansible-galaxy collection install -r ops/ansible/requirements.yml"));
+        let both = r#"{"/a": {"community.docker": {"version": "3.4.0"}}, "/b": {"ansible.posix": {"version": "1.5.4"}}}"#;
+        assert!(collections_row(&req, galaxy, Ok(both.to_string())).ok);
+        assert!(!collections_row(&req, galaxy, Ok("{}".to_string())).ok);
+        assert!(!collections_row(&req, galaxy, Err("No such file".to_string())).ok);
+    }
+
+    #[test]
+    fn a_machine_with_no_collection_directory_lists_every_collection_as_missing() {
+        let err = "[ERROR]: - None of the provided paths were usable. Please specify a valid path with --collections-path\n";
+        let listed = galaxy_listing(false, "", err);
+        assert_eq!(listed.as_deref(), Ok("{}"));
+        let r = collections_row(&["ansible.posix".to_string()], Path::new("/venv/bin/ansible-galaxy"), listed);
+        assert!(!r.ok && r.detail.starts_with("not installed for /venv/bin/ansible-galaxy: ansible.posix"), "{}", r.detail);
+        assert_eq!(galaxy_listing(false, "", "boom\n"), Err("boom".to_string()));
+    }
+
+    #[test]
+    fn ansible_python_is_read_from_the_version_text() {
+        let t = "ansible-playbook [core 2.20.0]\n  config file = None\n  python version = 3.12.3 (main, Nov  6 2025, 13:44:16) [GCC 13.3.0] (/home/op/.venvs/goat/bin/python3)\n  jinja version = 3.1.6\n";
+        assert_eq!(ansible_python(t).as_deref(), Some("/home/op/.venvs/goat/bin/python3"));
+        assert_eq!(ansible_python("ansible-playbook [core 2.20.0]\n"), None);
+    }
+
+    #[test]
+    fn an_aws_ssm_inventory_needs_boto3_botocore_and_the_session_manager_plugin() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(aws_ssm_reason(d.path(), None), None);
+        write(d.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[mgmt]\ncore-a ansible_host=192.0.2.10\n# ansible_connection=community.aws.aws_ssm in a comment\n");
+        assert_eq!(aws_ssm_reason(d.path(), None), None);
+        write(d.path(), "ops/ansible/inventory/hosts-zagros.ini", "[goat_relay_hosts]\nrelay-1 ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=i-0\n");
+        let why = aws_ssm_reason(d.path(), None).expect("an aws_ssm inventory is a reason");
+        assert!(why.contains("hosts-zagros.ini"), "{why}");
+        let rows = aws_ssm_rows(&why, "/venv/bin/python3", Ok(false), false);
+        assert!(rows.iter().all(|r| !r.ok));
+        assert!(rows[0].fix.as_deref().unwrap_or("").starts_with("/venv/bin/python3 -m pip install -r ops/ansible/requirements.txt"));
+        assert!(rows[1].name == "tool:session-manager-plugin");
+        assert!(aws_ssm_rows(&why, "/venv/bin/python3", Ok(true), true).iter().all(|r| r.ok));
     }
 
     #[test]
