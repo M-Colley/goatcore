@@ -993,10 +993,12 @@ site_dns_zone: $zone
 obs_colocated_site_zones:
   $JSITE: $zone
 mesh_ip_a: TBD_${JUP}_MESH_IP_A
-# The node's own LAN address for what binds on it: the router's listener and the
-# LAN resolver. goatlite_host stays the founder's goatlite (resolver, STUN, registry).
+# The node's own LAN address for the LAN resolver; the router binds the node's mesh
+# address, as a site's router does (zenoh-deploy.yml, ADR 0844), where the founder's
+# copied override would name the founder's goatlite. goatlite_host stays the founder's
+# goatlite (resolver, STUN, registry).
 lan_bind_ip: $NODE_ADDR
-zenoh_listen_host_override: $NODE_ADDR
+zenoh_listen_host_override: "{{ mesh_ip_a }}"
 has_breakglass_node: false
 breakglass_absent_reason: the lab's operator machine sits on the same segment
 has_network_jump_node: false
@@ -1265,7 +1267,7 @@ EOF
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
     [ "$CLASS:$n" != phone:2 ] || continue
     # Before a joining site's acceptance: a goat context for each site, its own pointed at its router (tutorial 2, checkpoint 2).
-    if [ "$n" = 15 ] && [ -n "$JSITE" ] && [ "$NODE_SITE" = "$JSITE" ]; then step goat-contexts "bash ops/e2e/vm/joiner-goat-contexts.sh $NET $JSITE $NODE_ADDR" || { STOPPED="the goat contexts for $NET and $JSITE"; break; }; fi
+    if [ "$n" = 15 ] && [ -n "$JSITE" ] && [ "$NODE_SITE" = "$JSITE" ]; then step goat-contexts "bash ops/e2e/vm/joiner-goat-contexts.sh $NET $JSITE" || { STOPPED="the goat contexts for $NET and $JSITE"; break; }; fi
     step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS $REACH --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
     # The site's mesh address is recorded now: the founder's router takes its entry for it.
     if [ "$n" = 12 ] && [ -n "$JSITE" ]; then

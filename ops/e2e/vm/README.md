@@ -85,8 +85,9 @@ with its group under `[mgmt_hosts:children]` and no mesh line before phase 12 wr
 it; the goatnet's mesh DNS zone (two services in the founder's `isitup_services`,
 then `ops/dns/generate-mesh-hosts.py --init`); the site's group_vars, copied from the
 founder's with the joining site's own facts (join-node reads a site's facts from the
-top level of its `vars.yml`), binding on the node's own LAN address (`lan_bind_ip` and
-`zenoh_listen_host_override`, which a goatlite's copied values set to the founder's
+top level of its `vars.yml`), binding the LAN resolver on the node's own LAN address
+(`lan_bind_ip`) and the router on the node's mesh address (`zenoh_listen_host_override:
+"{{ mesh_ip_a }}"`, as a site's router binds; the copied values name the founder's
 box), mapping its site_id to its DNS zone in `obs_colocated_site_zones` (so `join-node` builds
 the obs stack on its core node, the site having no obs host of its own), signing in at the founder's public `oauth2.` name with
 the goatnet's CA in `netbird_mgmt_trust_certs`; its ACL assertions, `netbird_acl_tests.<site>`

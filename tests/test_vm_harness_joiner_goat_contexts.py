@@ -9,16 +9,19 @@ failed with E_PROFILE_MISSING.
 
 The script points a context at the site's goatlite_host. The harness keeps a
 joining site's goatlite_host at the founder's machine (its resolver, STUN and
-registry) and binds the site's router to the site's node (zenoh_listen_host_override),
-so a context left at goatlite_host would reach the founder's router and the
-cross-site row would prove one router. ops/e2e/vm/joiner-goat-contexts.sh installs
-both contexts with the script, points the joining site's at its node's router, and
-checks a session opens there.
+registry), so a context left at goatlite_host would reach the founder's router and
+the cross-site row would prove one router. The joining site's router binds its
+node's mesh address, mesh_ip_a, as a site's router does (zenoh-deploy.yml, ADR 0844),
+and router-tls-identity-mesh-ip asks for it there. ops/e2e/vm/joiner-goat-contexts.sh
+installs both contexts with the script, points the joining site's at its router on
+mesh_ip_a, and checks a session opens there.
 
 1. The helper, run against stand-ins for the script and goat, installs both
-   contexts, rewrites only the joining site's router endpoint, and stops when the
-   session at the site's router does not open.
+   contexts, rewrites only the joining site's router endpoint to the site's
+   mesh_ip_a, and stops when the session there does not open or the site has no
+   mesh_ip_a recorded.
 2. founder.sh runs it before the joining site's phase 15, and only for a joining site.
+3. founder.sh binds the joining site's router to its mesh_ip_a, not its LAN address.
 
 Run: python3 -m pytest tests/test_vm_harness_joiner_goat_contexts.py -v
 """
@@ -50,7 +53,7 @@ case " $GOAT_OPEN " in *" $ep "*) echo '{"session":{"ok":true}}' ;; *) echo '{"s
 
 
 class Helper(unittest.TestCase):
-    def run_helper(self, open_eps):
+    def run_helper(self, open_eps, mesh='mesh_ip_a: TBD_BETA_MESH_IP_A\nmesh_ip_a: "100.127.0.3"\n'):
         d = Path(tempfile.mkdtemp())
         repo = d / "repo"
         (repo / "ops/scripts").mkdir(parents=True)
@@ -59,30 +62,37 @@ class Helper(unittest.TestCase):
         ident = repo / "ops/scripts/create-founder-identity.sh"
         ident.write_text(IDENTITY)
         ident.chmod(0o755)
+        (repo / "ops/ansible/group_vars/beta_hosts").mkdir(parents=True)
+        (repo / "ops/ansible/group_vars/beta_hosts/vars.yml").write_text("site_id: beta\n" + mesh)
         (d / "bin").mkdir()
         (d / "bin/goat").write_text(GOAT)
         (d / "bin/goat").chmod(0o755)
         calls = d / "calls.log"
         env = dict(os.environ, PATH=f"{d / 'bin'}:{os.environ['PATH']}", CALLS=str(calls),
                    GOAT_PROFILE_DIR=str(d / "goat"), GOAT_OPEN=" ".join(open_eps))
-        r = subprocess.run(["bash", str(repo / "ops/e2e/vm/joiner-goat-contexts.sh"), "zagros", "beta", "192.0.2.3"],
+        r = subprocess.run(["bash", str(repo / "ops/e2e/vm/joiner-goat-contexts.sh"), "zagros", "beta"],
                            cwd=repo, env=env, capture_output=True, text=True)
         profile = lambda c: (d / "goat/contexts" / c / "profile.toml").read_text()
-        return r, calls.read_text().splitlines(), profile
+        return r, (calls.read_text().splitlines() if calls.exists() else []), profile
 
     def test_both_contexts_and_the_joining_sites_router(self):
-        r, calls, profile = self.run_helper(["tls/192.0.2.2:7447", "tls/192.0.2.3:7447"])
+        r, calls, profile = self.run_helper(["tls/192.0.2.2:7447", "tls/100.127.0.3:7447"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([c for c in calls if not c.startswith("status")], ["zagros", "beta"])
         self.assertIn('router_endpoint = "tls/192.0.2.2:7447"', profile("zagros"))
-        self.assertIn('router_endpoint = "tls/192.0.2.3:7447"', profile("beta"))
+        self.assertIn('router_endpoint = "tls/100.127.0.3:7447"', profile("beta"))
         self.assertIn('goatnet = "beta"', profile("beta"))
-        self.assertIn("status beta tls/192.0.2.3:7447", calls)
+        self.assertIn("status beta tls/100.127.0.3:7447", calls)
 
     def test_no_session_at_the_joining_sites_router_stops(self):
         r, _, _ = self.run_helper(["tls/192.0.2.2:7447"])
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("192.0.2.3", r.stdout + r.stderr)
+        self.assertIn("100.127.0.3", r.stdout + r.stderr)
+
+    def test_no_mesh_address_recorded_stops(self):
+        r, _, _ = self.run_helper(["tls/192.0.2.2:7447"], mesh="mesh_ip_a: TBD_BETA_MESH_IP_A\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("mesh_ip_a", r.stdout + r.stderr)
 
 
 class HarnessRunsIt(unittest.TestCase):
@@ -92,7 +102,14 @@ class HarnessRunsIt(unittest.TestCase):
         line = next(l for l in text[loop - 1500:loop].splitlines() if "joiner-goat-contexts.sh" in l)
         self.assertIn('"$n" = 15', line)
         self.assertIn('"$NODE_SITE" = "$JSITE"', line)
-        self.assertIn("joiner-goat-contexts.sh $NET $JSITE $NODE_ADDR", line)
+        self.assertIn("joiner-goat-contexts.sh $NET $JSITE", line)
+        self.assertNotIn("$NODE_ADDR", line)
+
+    def test_the_joining_sites_router_binds_its_mesh_address(self):
+        text = HARNESS.read_text()
+        block = text[text.index("join_founder_site: $NET"):text.index("has_breakglass_node: false")]
+        self.assertIn('zenoh_listen_host_override: "{{ mesh_ip_a }}"', block)
+        self.assertIn("lan_bind_ip: $NODE_ADDR", block)
 
 
 if __name__ == "__main__":

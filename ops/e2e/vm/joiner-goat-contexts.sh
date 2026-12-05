@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# joiner-goat-contexts.sh <goatnet> <joining-site> <joining-site's router address>
+# joiner-goat-contexts.sh <goatnet> <joining-site>
 #
 # The goat contexts a joining site's acceptance needs on the laptop, as tutorial 2's
 # checkpoint 2 has an operator install them: one per site, named after the site, from
@@ -8,12 +8,16 @@
 #
 # The script points a context at the site's goatlite_host. The VM harness keeps a
 # joining site's goatlite_host at the founder's machine (its resolver, STUN and
-# registry) and binds the site's router to the site's node (zenoh_listen_host_override),
-# so the joining site's context is pointed at that router here, and a session must
-# open there. Run from the checkout's root on the laptop.
+# registry), and the site's router binds its node's mesh address, mesh_ip_a, which
+# join-node records in the site's group_vars at phase 10. So the joining site's
+# context is pointed at that router here, and a session must open there. Run from
+# the checkout's root on the laptop.
 set -euo pipefail
-[ $# -eq 3 ] || { echo "usage: joiner-goat-contexts.sh <goatnet> <joining-site> <router address>" >&2; exit 2; }
-net=$1 site=$2 addr=$3
+[ $# -eq 2 ] || { echo "usage: joiner-goat-contexts.sh <goatnet> <joining-site>" >&2; exit 2; }
+net=$1 site=$2
+vars="ops/ansible/group_vars/${site}_hosts/vars.yml"
+addr="$(sed -n 's/^mesh_ip_a:[[:space:]]*"\{0,1\}\([0-9.]*\)"\{0,1\}[[:space:]]*\(#.*\)\{0,1\}$/\1/p' "$vars" 2>/dev/null | tail -1)"
+[ -n "$addr" ] || { echo "joiner-goat-contexts: no mesh_ip_a recorded for $site in $vars (join-node records it at phase 10)" >&2; exit 1; }
 ctx_root="${GOAT_PROFILE_DIR:-$HOME/.goat}/contexts"
 
 bash ops/scripts/create-founder-identity.sh "$net"
