@@ -60,6 +60,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ory_hub import refuse_unless_hub  # noqa: E402  (ops/identity/ory_hub.py, copied beside it)
+
 DEFAULT_ADMIN = "http://127.0.0.1:4434"
 PAGE_SIZE = 500
 # The identity schema's aff constraints (roles/ory/templates/ory/identity-schema.json.j2).
@@ -363,6 +366,12 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    # Class 5 (inventory K8): --apply writes only at the hub, as this site's own
+    # record says, checked before anything is read or written.
+    if args.apply:
+        refused = refuse_unless_hub("backfill-aff-trait")
+        if refused:
+            return refused
     assign = parse_assignments(args.assign)
     path = catalog_path(args.catalog, args.env)
     if not path and not args.verify:

@@ -6,6 +6,15 @@
 # own password, at the joiner. The pattern is described above the include in
 # tasks/main.yml.
 
+# Class 5 (island-mode-write-inventory.md K13): the first administrators are
+# created only at the hub, as this site's own record says (tasks/hub-only.yml),
+# before anything below writes.
+- name: bootstrap-admin | only at the hub (GB-562, GB-563, GB-564)
+  ansible.builtin.include_tasks: hub-only.yml
+  vars:
+    ory_hub_only_tool: ory bootstrap-admin
+  when: site_admins | length > 0
+
 - name: bootstrap-admin | Ensure password-output dir exists (mode 0700, root)
   ansible.builtin.file:
     path: "{{ ory_compose_dir }}/.bootstrap-passwords"

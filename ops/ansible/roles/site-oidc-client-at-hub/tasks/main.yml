@@ -12,6 +12,14 @@
 # only when Hydra holds none of this id or one that records the same three.
 # Every task that holds the secret runs with no_log.
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "site-oidc-client-at-hub | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: site-oidc-client-at-hub
+
 - name: The surface is one whose client a joining site gets at the hub
   ansible.builtin.assert:
     that:

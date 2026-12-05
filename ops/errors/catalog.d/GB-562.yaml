@@ -1,0 +1,16 @@
+code: GB-562
+tool: goatbuilder
+title: a hub-only Ory write was asked at a site that is not the hub
+what: "A tool that writes Ory data once for the whole goatnet (ory-group-mirror.sh with APPLY=1, an ops/identity backfill with --apply, the ory role's first administrators, or a Hydra OAuth2 client play or role) ran at a site whose own record names another site as the hub. These writes replicate to every site, so they run at the hub only (island-mode-write-inventory.md K7, K8, K13, K15). The tool read the record from the site's kratos database (goat_hub_site against this database's Spock node) and stopped before it wrote anything. The message names this site's node and the hub."
+causes:
+  - "the tool was run on a mgmt host of a site that is not the hub"
+  - "a joining site's play wrote its own OAuth2 client instead of writing it at the hub (site-oidc-client-at-hub.yml and the other *-at-hub plays)"
+  - "goatnet_hub_site in this site's group_vars names another site, and ory-narrow-repset wrote that into goat_hub_site"
+fixes:
+  - "run the tool on the hub's mgmt host; the write reaches this site by replication"
+  - "for a joining site's OAuth2 client, run its *-oidc-client-at-hub.yml play against the hub (goatbuilder join-node does this)"
+  - "if this site is meant to be the hub, set goatnet_hub_site to it and run ory-narrow-repset, then run the tool again"
+read: docs/design/island-mode-write-inventory.md
+exit: 2
+matches:
+  - "GB-562: "

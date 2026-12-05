@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# A become executable for play tests that use the stand-in docker beside it:
+# the real sudo, with this PATH (and the stand-in's HUB_RECORD settings) set
+# again inside it, since sudo's secure_path would drop the stand-in. Ansible's
+# sudo line ends in `/bin/sh -c '<command>'`. Set ANSIBLE_BECOME_EXE to this file.
+args=()
+while [[ $# -gt 0 && "$1" != /bin/sh ]]; do args+=("$1"); shift; done
+exec /usr/bin/sudo "${args[@]}" /usr/bin/env PATH="$PATH" HUB_RECORD="${HUB_RECORD:-hub}" \
+  HUB_RECORD_LOG="${HUB_RECORD_LOG:-}" "$@"

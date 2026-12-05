@@ -20,6 +20,11 @@ import tempfile
 import threading
 import unittest
 
+# The hub-only gate each Hydra client writer runs first (roles/ory/tasks/hub-only.yml)
+# reads the site's hub record through docker, with become; a stand-in answers as
+# the hub, and a pass-through become keeps it on PATH.
+HUB_RECORD_PATH = f"{Path(__file__).resolve().parents[1] / 'hub-record'}{os.pathsep}{os.environ.get('PATH', '')}"
+HUB_RECORD_SUDO = str(Path(__file__).resolve().parents[1] / 'hub-record' / 'sudo')
 PLAY = Path(__file__).resolve().parents[2] / "dashboard-oidc-client-at-hub.yml"
 SITE_URL = "https://dashboard.zagros-b.zagros.example.org"
 
@@ -105,7 +110,7 @@ class DashboardClientAtHub(unittest.TestCase):
             del inv["all"]["vars"]["goatnet_hub_site"]
         if expected_hub is None:
             expected_hub = inv["all"]["vars"].get("goatnet_hub_site") or "zagros"
-        env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
+        env = dict(os.environ, PATH=HUB_RECORD_PATH, ANSIBLE_BECOME_EXE=HUB_RECORD_SUDO, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini",
                    ANSIBLE_ROLES_PATH=str(PLAY.parent / "roles"))
         with tempfile.TemporaryDirectory() as tmp:

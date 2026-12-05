@@ -327,6 +327,9 @@ jobs:
           python3 ops/ansible/tests/site-oidc-client-at-hub/test_site_oidc_client_at_hub.py
           python3 ops/ansible/tests/site-oidc-client-at-hub/test_surface_client_at_hub_switch.py
 
+      - name: Hub-only Ory writes read the site's own record, with become (localhost only)
+        run: python3 ops/ansible/tests/hub-record/test_ory_site_is_hub.py
+
   # Its own job: per-role-syntax-check is near its limit.
   netbird-dashboard-read-only:
     runs-on: ubuntu-24.04

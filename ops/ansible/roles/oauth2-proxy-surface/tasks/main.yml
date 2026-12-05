@@ -63,6 +63,14 @@
     mode: "0750"
   become: true
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "oauth2-proxy-surface | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: oauth2-proxy-surface
+
 # POST + 409-on-exists is the idempotent create. PUT is only valid on
 # /admin/clients/{id} and 404s on the collection: PUT here reports "ok" while
 # creating nothing, and the miss only shows when the sidecar is first enabled.

@@ -23,6 +23,13 @@ on:
       - 'ops/ansible/roles/spock-drift-watch/**'
       - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
       - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
+      - 'ops/ansible/roles/ory/tasks/hub-only.yml'
+      - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
+      - 'ops/ansible/roles/isitup-oidc-client/**'
+      - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/identity/backfill-*.py'
+      - 'ops/identity/ory_hub.py'
       - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
       - 'ops/pins/fleet-pins.yaml'
       - 'ops/validation/identity-roundtrip.sh'
@@ -44,6 +51,13 @@ on:
       - 'ops/ansible/roles/spock-drift-watch/**'
       - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
       - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
+      - 'ops/ansible/roles/ory/tasks/hub-only.yml'
+      - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
+      - 'ops/ansible/roles/isitup-oidc-client/**'
+      - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/identity/backfill-*.py'
+      - 'ops/identity/ory_hub.py'
       - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
       - 'ops/pins/fleet-pins.yaml'
       - 'ops/validation/identity-roundtrip.sh'
@@ -80,8 +94,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Install PyYAML
-        run: python3 -I -m pip install pyyaml==6.0.2
+      # ansible-core runs the ory role's and a Hydra client role's real tasks in
+      # the class 5 refusal scenarios (*-off-hub-refused).
+      - name: Install PyYAML and ansible-core
+        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
       - name: Coverage registry (no containers)
         run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
       - name: The shards take every scenario exactly once (no containers)

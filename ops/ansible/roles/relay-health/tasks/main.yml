@@ -646,6 +646,17 @@
 #    join-node` runs the play with relay_health_oidc_client_at_hub=true and
 #    relay_health_oauth2_proxy_oidc_client_id=relay-health-<site_id>.
 # ---------------------------------------------------------------------------
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "relay-health | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: relay-health oidc-client
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
+
 - name: relay-health | Hydra admin reachable
   ansible.builtin.uri:
     url: "{{ relay_health_oidc_hydra_admin }}/health/ready"

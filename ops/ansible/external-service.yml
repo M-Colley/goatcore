@@ -403,6 +403,16 @@
         - external_service_state == 'present'
         - ext.client is defined
 
+    # Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+    # only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+    # before any write to Hydra.
+    - name: "external-service | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: external-service
+      when:
+        - ext.client is defined or external_service_state == 'absent'
+
     - name: Hydra admin is reachable on loopback
       ansible.builtin.uri:
         url: "{{ hydra_admin }}/health/ready"
@@ -697,6 +707,15 @@
         project_src: "/opt/mgmt-host/oauth2-proxy-ext-{{ ext.name }}"
         state: absent
       failed_when: false
+      when: admit_door_on and external_service_state == 'absent'
+
+    # Class 5 (island-mode-write-inventory.md K15): the door's OAuth2 client is
+    # deleted only at the hub, as the site's own record says
+    # (roles/ory/tasks/hub-only.yml), before the write to Hydra.
+    - name: "external-service admit door | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: external-service admit door
       when: admit_door_on and external_service_state == 'absent'
 
     - name: Delete the door's Hydra client (absent)

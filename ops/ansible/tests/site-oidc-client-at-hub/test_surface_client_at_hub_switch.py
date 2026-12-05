@@ -26,19 +26,24 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_site_oidc_client_at_hub import Hydra  # noqa: E402
 
+# The hub-only gate each Hydra client writer runs first (roles/ory/tasks/hub-only.yml)
+# reads the site's hub record through docker, with become; a stand-in answers as
+# the hub, and a pass-through become keeps it on PATH.
+HUB_RECORD_PATH = f"{Path(__file__).resolve().parents[1] / 'hub-record'}{os.pathsep}{os.environ.get('PATH', '')}"
+HUB_RECORD_SUDO = str(Path(__file__).resolve().parents[1] / 'hub-record' / 'sudo')
 ANSIBLE = Path(__file__).resolve().parents[2]
 SECRET = "S" * 40
 # Each surface's play, the task its client step starts at (None: the play
 # starts with it), the variables it needs, its switch, and the id its
 # client step writes when the switch is off.
 PLAYS = {
-    "isitup": ("isitup-deploy.yml", "Require isitup OIDC client secret",
+    "isitup": ("isitup-deploy.yml", "isitup-oidc-client | only at the hub (GB-562, GB-563, GB-564)",
                {"isitup_oidc_client_secret": SECRET}, "isitup_oidc_client_at_hub", "isitup"),
     "consistency-console": ("consistency-console-deploy.yml", None,
                             {"consistency_console_enabled": True,
                              "consistency_console_oauth2_proxy_client_secret": SECRET},
                             "consistency_console_oidc_client_at_hub", "consistency-console"),
-    "relay-health": ("relay-health-deploy.yml", "relay-health | Hydra admin reachable",
+    "relay-health": ("relay-health-deploy.yml", "relay-health | only at the hub (GB-562, GB-563, GB-564)",
                      {"relay_health_enabled": True, "relay_health_oauth2_proxy_client_secret": SECRET},
                      "relay_health_oidc_client_at_hub", "oauth2-proxy-relay-health"),
 }
@@ -70,7 +75,7 @@ class SurfaceClientAtHubSwitch(unittest.TestCase):
         gvars = dict({"site_id": "zagros-b", "site_dns_zone": "zagros.example.org",
                       "hydra_admin_host_port": port}, **needs)
         inv = {"all": {"children": {"zagros_b_hosts": {"hosts": {"joiner-1": local}, "vars": gvars}}}}
-        env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
+        env = dict(os.environ, PATH=HUB_RECORD_PATH, ANSIBLE_BECOME_EXE=HUB_RECORD_SUDO, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini",
                    ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"))
         with tempfile.TemporaryDirectory() as tmp:

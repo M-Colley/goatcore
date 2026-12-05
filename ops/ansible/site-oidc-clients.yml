@@ -91,6 +91,14 @@
       retries: 5
       delay: 2
 
+    # Class 5 (island-mode-write-inventory.md K15): these OAuth2 clients are
+    # written only at the hub, as the site's own record says
+    # (roles/ory/tasks/hub-only.yml), before any write to Hydra.
+    - name: "site-oidc-clients | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: site-oidc-clients
+
   roles:
     - role: oauth2-proxy-dashboard-oidc-client
     - role: isitup-oidc-client

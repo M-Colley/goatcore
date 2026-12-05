@@ -281,7 +281,9 @@ def stored_with_body(identity_id, body):
 def run_main(fake, *argv):
     """(exit code, stdout, stderr) of main() against a fake Kratos."""
     out, err = io.StringIO(), io.StringIO()
-    with unittest.mock.patch.object(backfill, "_req", fake), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with unittest.mock.patch.object(backfill, "_req", fake), \
+            unittest.mock.patch.object(backfill, "refuse_unless_hub", return_value=None), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             code = backfill.main(["--admin", "http://kratos.test", *argv])
         except SystemExit as exc:
@@ -512,6 +514,19 @@ class ApplyTest(MainTest):
         self.assertEqual(code, 2)
         self.assertIn("carries aff.id None", err)
         self.assertIn("0 set, 1 failed", out)
+
+
+class HubOnlyTest(unittest.TestCase):
+    """--apply asks ory_hub.refuse_unless_hub first; a refusal stops it before
+    Kratos is read (the real refusal: partition harness,
+    kratos-c5-tools-off-hub-refused)."""
+
+    def test_a_refusal_stops_apply_before_kratos_is_called(self):
+        with unittest.mock.patch.object(backfill, "_req") as req, \
+                unittest.mock.patch.object(backfill, "refuse_unless_hub", return_value=3) as gate:
+            self.assertEqual(backfill.main(["--admin", "http://kratos.test", "--catalog", "x.json", "--apply"]), 3)
+        gate.assert_called_once_with("backfill-aff-trait")
+        req.assert_not_called()
 
 
 if __name__ == "__main__":

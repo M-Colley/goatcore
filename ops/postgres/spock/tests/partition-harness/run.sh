@@ -394,6 +394,22 @@ kratos_create() { # kratos_create <site> <email> <name> [metadata_public json]  
   [[ "$own" == "site_$1" ]] || { echo "kratos_create: identity $id at site_$1 has owner_site '$own'" >&2; return 1; }
   echo "$id"
 }
+# The hub-only Ory tools read their site's record only from the mgmt host's
+# Postgres, the container postgres-a (ops/ansible/roles/ory/files/ory-site-is-hub.sh).
+# ory_pg_path <site> prints a PATH whose docker sends postgres-a to that
+# site's container and everything else to the real docker.
+ory_pg_path() {
+  local d="$WORK/ory-pg-$1" real
+  real="$(command -v docker)"
+  if [[ ! -x "$d/docker" ]]; then
+    mkdir -p "$d"
+    printf '%s\n' '#!/usr/bin/env bash' 'args=()' \
+      "for a in \"\$@\"; do [[ \"\$a\" == postgres-a ]] && a='$PFX-$1'; args+=(\"\$a\"); done" \
+      "exec '$real' \"\${args[@]}\"" > "$d/docker"
+    chmod 755 "$d/docker"
+  fi
+  echo "$d:$PATH"
+}
 kname() { kr "$1" "SELECT traits->>'name' FROM identities WHERE id='$2';"; }
 pa_admin() { # pa_admin <site> <identity id>  -> yes|no: metadata_public.groups holds PLATFORM-ADMIN
   kr "$1" "SELECT CASE WHEN coalesce(metadata_public->'groups', '[]'::jsonb) ? 'PLATFORM-ADMIN' THEN 'yes' ELSE 'no' END
