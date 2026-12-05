@@ -2,10 +2,11 @@
 """ops/e2e/partition-drill.py preflight (gate row I5, the design's gate G4).
 
 The drill admits a person and enrols a machine at each of two sites while they
-are cut apart, so it can pass only on a goatnet where every write class is open
-at every site (docs/design/island-mode-multi-writer.md §9.4). Preflight answers
-that in seconds, from the goatnet's own group_vars and the gate G3 record, before
-any host is touched, and the drill's record names the step that stopped it."""
+are cut apart, so it can pass only on a goatnet where the write classes those
+writes use are open at every site. The drill file names the classes; preflight
+checks each against the goatnet's own group_vars and the gate G3 record in
+seconds, before any host is touched, and the drill's record names the step that
+stopped it."""
 import http.server
 import json
 import subprocess
@@ -22,11 +23,18 @@ DRILL = ROOT / "ops/e2e/partition-drill.py"
 EVERY_CLASS = ["1", "2", "3", "4", "5"]
 
 
-def run(vars_text, record=None, extra=()):
+# The classes the drill's own writes use: intake and the runner's Kratos identity (4),
+# approve, claim, result and the portal enrolment (2), setup keys (1).
+DRILL_CLASSES = [1, 2, 4]
+
+
+def run(vars_text, record=None, extra=(), classes=EVERY_CLASS):
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "vars.yml").write_text(vars_text)
-        args = [sys.executable, str(DRILL), "preflight", "--vars", str(d / "vars.yml"), "--record", str(d / "rec")]
+        (d / "drill.yml").write_text(yaml.safe_dump({} if classes is None else {"write_classes": list(classes)}))
+        args = [sys.executable, str(DRILL), "preflight", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
+                "--drill", str(d / "drill.yml")]
         if record is not None:
             (d / "g3.json").write_text(json.dumps(record))
             args += ["--g3", str(d / "g3.json")]
@@ -59,7 +67,7 @@ class Preflight(unittest.TestCase):
         p, rec = run("island_write_classes: ['1', 2, 3, 4, 5]\n", passed(*EVERY_CLASS))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIsNone(rec["stopped_at"])
-        self.assertEqual(rec["steps"][0], {"step": "preflight", "result": "ok"})
+        self.assertEqual(rec["steps"][0], {"step": "preflight", "result": "ok", "write_classes": EVERY_CLASS})
 
     def test_the_record_lists_every_drill_step_and_which_ran(self):
         _, rec = run("island_write_classes: []\n", passed())
@@ -80,6 +88,50 @@ class Preflight(unittest.TestCase):
         p, rec = run((ROOT / "ops/ansible/group_vars/all.yml").read_text(), extra=())
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertEqual(rec["stopped_at"], "preflight")
+
+
+class NamedClasses(unittest.TestCase):
+    """Preflight requires the classes the drill file names, not all five: the drill runs
+    the hour the classes its admission and enrolment use pass gate G3."""
+
+    def test_the_named_classes_clear_preflight_when_only_they_have_passed_g3(self):
+        p, rec = run("island_write_classes: [1, 2, 4]\n", passed("1", "2", "4"), classes=DRILL_CLASSES)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIsNone(rec["stopped_at"])
+        self.assertEqual(rec["steps"][0], {"step": "preflight", "result": "ok", "write_classes": ["1", "2", "4"]})
+        self.assertIn("class 1, 2, 4", p.stderr)
+
+    def test_a_named_class_that_has_not_passed_g3_is_refused(self):
+        p, rec = run("island_write_classes: [1, 2, 3, 4]\n", passed("1", "2", "4"), classes=[1, 2, 3, 4])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("GB-475", p.stderr)
+        self.assertIn("class 3", p.stderr)
+        self.assertNotIn("class 1", p.stderr.split("GB-475", 1)[1])
+        self.assertEqual(rec["stopped_at"], "preflight")
+
+    def test_a_named_class_the_goatnet_does_not_open_is_refused(self):
+        p, rec = run("island_write_classes: [1, 2]\n", passed(*EVERY_CLASS), classes=DRILL_CLASSES)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("does not open class 4", p.stderr)
+        self.assertEqual(rec["stopped_at"], "preflight")
+
+    def test_a_drill_file_naming_no_class_is_not_usable(self):
+        p, rec = run("island_write_classes: [1, 2, 4]\n", passed(*EVERY_CLASS), classes=None)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("write_classes", p.stderr)
+        self.assertEqual(rec["stopped_at"], "drill file")
+
+    def test_a_drill_file_omitting_a_class_the_drills_writes_use_is_not_usable(self):
+        p, rec = run("island_write_classes: [1]\n", passed("1"), classes=[1])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("class 2, 4", p.stderr)
+        self.assertEqual(rec["stopped_at"], "drill file")
+
+    def test_a_class_outside_one_to_five_is_not_usable(self):
+        p, rec = run("island_write_classes: [1, 2, 4]\n", passed(*EVERY_CLASS), classes=[1, 6])
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("6", p.stderr)
+        self.assertEqual(rec["stopped_at"], "drill file")
 
 
 class Teardown(unittest.TestCase):
@@ -127,11 +179,12 @@ class Teardown(unittest.TestCase):
         stub = d / "seed-stub.py"
         stub.write_text(f"import json, sys\njson.dump(sys.argv[1:], open({str(argv)!r}, 'w'))\n")
         (d / "vars.yml").write_text("island_write_classes: []\n")
+        (d / "drill.yml").write_text(yaml.safe_dump({"write_classes": DRILL_CLASSES}))
         p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
                             "--seed-tool", str(stub), "--checkout", "/home/lab/goatcore", "--goatnet", "zagros",
                             "--email", "drill-admin@example.org", "--out", "/tmp/platform-admin.json",
                             "--kratos-admin", "http://127.0.0.1:14434", "--kratos-public", "http://127.0.0.1:14433",
-                            "--drill", str(d / "unread.yml")],
+                            "--drill", str(d / "drill.yml")],
                            capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(p.returncode, 3, p.stderr)
         rec = json.loads((d / "rec/drill.json").read_text())
@@ -144,10 +197,11 @@ class Teardown(unittest.TestCase):
         stub = d / "seed-stub.py"
         stub.write_text("import sys\nsys.exit(1)\n")
         (d / "vars.yml").write_text("island_write_classes: []\n")
+        (d / "drill.yml").write_text(yaml.safe_dump({"write_classes": DRILL_CLASSES}))
         p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
                             "--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros", "--email", "e@example.org",
                             "--out", "f", "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2",
-                            "--drill", str(d / "unread.yml")],
+                            "--drill", str(d / "drill.yml")],
                            capture_output=True, text=True, cwd=ROOT)
         self.assertNotIn(p.returncode, (0, 3))
         self.assertIn("teardown failed", p.stderr)
@@ -318,7 +372,8 @@ if "/dev/tcp/" in cmd:
                                                                      "name": "Drill Person"}}))
         doc = {"goatnet": "zagros", "manifest": str(self.d / "person.json"), "custodian": "drill-custodian",
                "node_class": "SENSOR-FEED", "autonomy": "manual", "probe_port": 5432, "timeout_s": 3,
-               "ssh": [sys.executable, str(self.ssh)], "ssh_timeout_s": 2, "sites": sites}
+               "ssh": [sys.executable, str(self.ssh)], "ssh_timeout_s": 2, "write_classes": DRILL_CLASSES,
+               "sites": sites}
         doc.update(over)
         f = self.d / "drill.yml"
         f.write_text(yaml.safe_dump(doc))

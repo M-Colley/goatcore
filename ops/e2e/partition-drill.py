@@ -4,21 +4,28 @@ design's gate G4 (docs/design/island-mode-multi-writer.md §8).
 
 On a standing two-site goatnet the drill cuts the sites apart, admits a person
 and enrols a machine at each side, heals the link, and checks that the sites
-agree. It runs only on a goatnet with every write class open at every site
-(§9.4): a person is admitted at a joining site through its id console and
-onboard-runner, which a joining site runs only once a class is open (gate row
-I3), and a class opens only after it passes gate G3 (gate row I4, GB-475).
+agree. It runs only on a goatnet where the write classes its writes use are
+open at every site: a person is admitted at a joining site through its id
+console and onboard-runner, which a joining site runs only once a class is open
+(gate row I3), and a class opens only after it passes gate G3 (gate row I4,
+GB-475). The drill file names those classes (write_classes); the drill's own
+writes use classes 1, 2 and 4: intake (inventory C1) and the runner's Kratos
+identity (K1) are class 4, approve, claim and result (C4, C7, C8) and the
+portal's enrolment (P9) class 2, the runner's setup key (N1) class 1.
 
-    partition-drill.py preflight --vars <goatnet group_vars file> --record DIR [--g3 FILE]
+    partition-drill.py preflight --vars <goatnet group_vars file> --drill FILE --record DIR [--g3 FILE]
     partition-drill.py teardown  --record DIR --checkout DIR --goatnet NET --email E --out FILE
                                  --kratos-admin URL --kratos-public URL
     partition-drill.py run       --vars FILE --record DIR [--g3 FILE] --drill FILE and teardown's arguments
 
-preflight reads the goatnet's `island_write_classes` and the gate G3 record
-(default ops/ansible/files/island-write-class-g3.json), touches no host, and
-writes DIR/drill.json: the goatcore commit, each drill step with its result,
-and the step that stopped the drill. Exit 0 when preflight clears, 3 when it
-stops the drill, 2 on a usage error.
+preflight reads the classes the drill file names, the goatnet's
+`island_write_classes` and the gate G3 record (default
+ops/ansible/files/island-write-class-g3.json), touches no host, and writes
+DIR/drill.json: the goatcore commit, each drill step with its result (preflight's
+with the classes it required), and the step that stopped the drill. Exit 0 when
+preflight clears, 3 when a named class is not open or has not passed G3, 2 when
+the drill file names no class, one that is not 1 to 5, or omits one of 1, 2 and 4,
+or on a usage error.
 
 teardown removes the drill's synthetic platform administrator and its secrets
 file (ops/e2e/vm/seed-platform-admin.py remove --out FILE) and records the
@@ -28,11 +35,12 @@ fails. It runs whether or not the drill got past preflight.
 run is the drill whole: preflight, then the steps it allows, with teardown in a
 finally, so the administrator is removed however the drill ends. It exits with
 preflight's code (0 or 3), 1 when a drill step or teardown fails, 2 when the
-drill file is not usable (read only after preflight clears, before any host is
-touched).
+drill file is not usable (its classes read by preflight, the rest only after
+preflight clears, before any host is touched).
 
 The drill file (--drill, YAML) names the goatnet's two sites and how to reach them:
 
+    write_classes: [1, 2, 4]           # the classes preflight requires open and passed G3
     goatnet: zagros                    # the console's env for the admission
     manifest: person.json              # an onboarding manifest the console lints; the drill
                                        # sets identity.handle and identity.email in it
@@ -91,6 +99,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 G3_RECORD = ROOT / "ops/ansible/files/island-write-class-g3.json"
 EVERY_CLASS = ["1", "2", "3", "4", "5"]
+# The classes the drill's own writes use (C1 and K1 class 4; C4, C7, C8 and P9 class 2;
+# N1 class 1). A drill file that names fewer would cut two sites apart, then fail at admit.
+DRILL_WRITE_CLASSES = ["1", "2", "4"]
 STEPS = ["preflight", "cut", "admit-a", "admit-b", "enrol-a", "enrol-b", "heal", "agree", "teardown"]
 SEED_TOOL = ROOT / "ops/e2e/vm/seed-platform-admin.py"
 TAG = "goat-partition-drill"
@@ -323,19 +334,40 @@ def listed_classes(vars_file):
     return sorted({str(c).strip() for c in doc.get("island_write_classes") or []})
 
 
-def preflight(vars_file, g3_file):
-    """The reason the drill cannot run on this goatnet, or None."""
+def named_classes(drill_file):
+    """The write classes the drill file names, as "1".."5"; DrillFileError when it names none
+    or one that is not a class."""
+    try:
+        doc = yaml.safe_load(Path(drill_file).read_text()) or {}
+    except (OSError, yaml.YAMLError) as e:
+        raise DrillFileError(f"{drill_file}: {e}")
+    named = doc.get("write_classes") if isinstance(doc, dict) else None
+    if not isinstance(named, list) or not named:
+        raise DrillFileError(f"{drill_file} lacks write_classes, the list of write classes the drill's writes use")
+    bad = [c for c in named if isinstance(c, bool) or str(c).strip() not in EVERY_CLASS]
+    if bad:
+        raise DrillFileError(f"{drill_file}: write_classes {', '.join(map(repr, bad))} is not a write class (1 to 5)")
+    named = sorted({str(c).strip() for c in named})
+    short = [c for c in DRILL_WRITE_CLASSES if c not in named]
+    if short:
+        raise DrillFileError(f"{drill_file}: write_classes omits class {', '.join(short)}, which the drill's own writes "
+                             f"use (it needs at least class {', '.join(DRILL_WRITE_CLASSES)})")
+    return named
+
+
+def preflight(vars_file, g3_file, named):
+    """The reason the drill cannot run on this goatnet with the named classes, or None."""
     listed = listed_classes(vars_file)
-    missing = [c for c in EVERY_CLASS if c not in listed]
+    missing = [c for c in named if c not in listed]
     if missing:
-        return (f"island_write_classes ({vars_file}) does not open class {', '.join(missing)}: the drill admits a person "
-                "and enrols a machine at each site while cut off, so it runs only once every write class is open at "
-                "every site (docs/design/island-mode-multi-writer.md §9.4)")
+        return (f"island_write_classes ({vars_file}) does not open class {', '.join(missing)}, which the drill file "
+                "names: the drill admits a person and enrols a machine at each site while cut off, so it runs only "
+                "once the classes those writes use are open at every site (docs/design/island-mode-multi-writer.md §9.2)")
     try:
         record = json.loads(Path(g3_file).read_text())
     except FileNotFoundError:
         return f"GB-475: there is no gate G3 record at {g3_file}, so no class can be shown to have passed"
-    held = [c for c in EVERY_CLASS if (record.get("passed") or {}).get(c) is not True]
+    held = [c for c in named if (record.get("passed") or {}).get(c) is not True]
     if held:
         return (f"GB-475: gate G3 has not passed for class {', class '.join(held)} ({g3_file}), so the admin surfaces "
                 "refuse to run with it open; `python3 ops/ci/island-g3-record.py --explain` lists what holds each back")
@@ -424,18 +456,30 @@ def run_drill(a):
 
 
 def preflight_step(a):
-    why = preflight(a.vars, a.g3)
-    steps = [{"step": "preflight", "result": "ok" if why is None else "stopped", **({"why": why} if why else {})}]
-    steps += [{"step": s, "result": "not run"} for s in STEPS[1:]]
+    unusable, named, why = None, [], None
+    try:
+        named = named_classes(a.drill)
+        why = preflight(a.vars, a.g3, named)
+    except DrillFileError as e:
+        unusable = str(e)
+    first = ({"step": "preflight", "result": "not run"} if unusable else
+             {"step": "preflight", "result": "ok" if why is None else "stopped", **({"why": why} if why else {}),
+              "write_classes": named})
+    steps = [first] + [{"step": s, "result": "not run"} for s in STEPS[1:]]
+    stopped = "drill file" if unusable else None if why is None else "preflight"
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     rec = Path(a.record)
     rec.mkdir(parents=True, exist_ok=True)
-    (rec / "drill.json").write_text(json.dumps({"goatcore": commit, "stopped_at": None if why is None else "preflight",
-                                                 "steps": steps}, indent=2) + "\n")
+    (rec / "drill.json").write_text(json.dumps({"goatcore": commit, "stopped_at": stopped, "steps": steps}, indent=2)
+                                    + "\n")
+    if unusable:
+        print(f"partition-drill: the drill file is not usable: {unusable}", file=sys.stderr)
+        return 2
     if why:
         print(f"partition-drill: stopped at preflight: {why}", file=sys.stderr)
         return 3
-    print("partition-drill: preflight ok: every write class is open and has passed gate G3", file=sys.stderr)
+    print(f"partition-drill: preflight ok: class {', '.join(named)}, which the drill file names, is open at every "
+          "site and has passed gate G3", file=sys.stderr)
     return 0
 
 
@@ -446,6 +490,7 @@ def main(argv):
     pf.add_argument("--vars", required=True, help="the goatnet's group_vars file that declares island_write_classes")
     pf.add_argument("--record", required=True, help="directory for drill.json")
     pf.add_argument("--g3", default=str(G3_RECORD), help="the gate G3 record")
+    pf.add_argument("--drill", required=True, help="the drill file; preflight reads only its write_classes")
 
     def teardown_args(p):
         p.add_argument("--seed-tool", default=str(SEED_TOOL), help="default: ops/e2e/vm/seed-platform-admin.py")

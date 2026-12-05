@@ -1000,7 +1000,7 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 | G1 step A | Round-trip rehearsal byte-equal on the dev goatnet; three goatnets on Postgres |
 | G2 step B | Migration table at the §3 schema on three goatnets; SQLite gone from main |
 | G3 per class | Harness scenarios for that class green; ADR 1084 D3 lifted for that class in group_vars. Computed per class, built: `ops/ci/island-g3-record.py` (§9.2, the gate) |
-| G4 drills | Partition drill passes on a two-node dev goatnet, then on preprod. Its preflight is built (`ops/e2e/partition-drill.py preflight`): it stops the drill until every class is open at every site and has passed G3; the steps after it (cut, admit and enrol at each side, heal, agree) are built and tested against stand-in sites, not run on a goatnet |
+| G4 drills | Partition drill passes on a two-node dev goatnet, then on preprod. Its preflight is built (`ops/e2e/partition-drill.py preflight`): it stops the drill until each write class the drill file names (`write_classes`) is open at every site and has passed G3. The drill's own writes use classes 1, 2 and 4: intake (inventory C1) and the runner's Kratos identity (K1) are class 4, approve, claim and result (C4, C7, C8) and the portal's enrolment (P9) class 2, the runner's setup key (N1) class 1. Enrolment at a site that is not the hub also needs the portal to accept a write there, which no class opens yet (`siteid.RefuseWritesAwayFromHub`); the steps after it (cut, admit and enrol at each side, heal, agree) are built and tested against stand-in sites, not run on a goatnet |
 
 ## 9. Turning on a write class (program step 6)
 
@@ -1179,7 +1179,8 @@ class starts from:
 
 - The outbound mail queue (program step 7) and per-site SPIRE (step 8). A class opened
   without them still needs mail and workload identity from the hub.
-- Drills (gate G4) run after a goatnet has every class open.
+- Drills (gate G4) run once the classes their writes use are open at every site; a drill
+  with every class open is a later step.
 
 ---
 
