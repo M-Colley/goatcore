@@ -14,7 +14,7 @@ use anyhow::{Result};
 use crate::config::{self, Component};
 use crate::{Check, Report, EXIT_REFUSED};
 
-pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool, browser_tests: bool) -> Result<Report> {
+pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen: bool, credentials: bool, browser_tests: bool) -> Result<Report> {
     let mut checks = Vec::new();
 
     // 1. The config itself.
@@ -357,12 +357,14 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
         // probe's answer in its record).
         let mut wanted = Vec::new();
         let table = crate::pins::load_table(&crate::pins::Paths::new(repo).table()).ok();
-        for env in cfg
+        let scoped: Vec<config::Environment> = cfg
             .environments
             .iter()
             .filter(|e| only_env.map(|o| o == e.name).unwrap_or(true))
             .filter(|e| e.converger != "pull-agent" && !e.groups.is_empty())
-        {
+            .map(|e| config::Environment { groups: secrets_groups(e, only_site), ..e.clone() })
+            .collect();
+        for env in &scoped {
             for (name, comp) in &cfg.components {
                 if let Some(var) = declared_off(repo, &env.groups, comp.ledger.as_deref().unwrap_or(name)) {
                     checks.push(declared_off_row(&env.name, &env.groups, name, &var));
@@ -627,6 +629,19 @@ fn component_secrets(repo: &Path, env: &config::Environment, name: &str, comp: &
         .find(|p| p.is_file())?;
     let needed = secrets_needed(repo, &env.groups, name, ledger, &start);
     (!needed.is_empty()).then_some(needed)
+}
+
+/// The groups whose deploys the secrets rows of `env` are computed over: with
+/// `--site`, only the site's own group when the environment holds it, so a
+/// component the site declares absent or turns off is a declared skip there and
+/// not a missing secret (no run of that site reaches it); otherwise every
+/// group of the environment.
+fn secrets_groups(env: &config::Environment, only_site: Option<&str>) -> Vec<String> {
+    let own = only_site.map(|s| format!("{}_hosts", s.replace('-', "_")));
+    match own {
+        Some(g) if env.groups.contains(&g) => vec![g],
+        _ => env.groups.clone(),
+    }
 }
 
 /// The variable that turns `component` off (the endstate catalog's
@@ -3227,6 +3242,27 @@ mod tests {
         assert!(row.ok && row.skipped(), "a declared skip did not run: {row:?}");
         assert_eq!(row.name, "secrets:meadow:audit-subscriber");
         assert!(row.detail.starts_with("not checked: declared: audit-subscriber is absent for meadow in ops/pins/fleet-pins.yaml"), "{row:?}");
+    }
+
+    /// `doctor --site <site>` judges the secrets of what a run of that site
+    /// deploys: a component the site's member declares absent is a declared
+    /// skip, though another member of the goatnet runs it. Without --site, or
+    /// for an environment that does not hold the site, every group counts.
+    #[test]
+    fn doctor_site_reads_the_secrets_of_what_that_site_runs() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  portal:\n    present: {pin: portal}\n    ledger: portal\n");
+        write(r, "ops/pins/fleet-pins.yaml", "goatnets:\n  meadow:\n    members: [meadow_hosts, meadow_b_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"p@sha256:1\"\n    deviations:\n      meadow_b_hosts:\n        absent: true\n        reason: the admin write surfaces stay at the founder\n");
+        let table = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
+        let env: config::Environment = serde_yaml::from_str("name: meadow\nconverger: push\ngroups: [meadow_hosts, meadow_b_hosts]\n").unwrap();
+        let joiner = secrets_groups(&env, Some("meadow-b"));
+        assert_eq!(joiner, ["meadow_b_hosts"]);
+        assert_eq!(declared_absent(r, Some(&table), &joiner, "portal").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"), "the joiner runs no portal");
+        assert_eq!(declared_absent(r, Some(&table), &secrets_groups(&env, Some("meadow")), "portal"), None, "the founder runs it");
+        assert_eq!(secrets_groups(&env, None), env.groups, "no --site: the whole environment");
+        assert_eq!(secrets_groups(&env, Some("elsewhere")), env.groups, "an environment without the site keeps every group");
+        assert_eq!(declared_absent(r, Some(&table), &secrets_groups(&env, None), "portal"), None);
     }
 
     /// The site's NetBird API token is made at phase 11, the first login, so a
