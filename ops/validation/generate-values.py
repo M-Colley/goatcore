@@ -1084,18 +1084,16 @@ def _relay_public_ips(apex):
     resolve."""
     if not apex:
         return []
-    # A site with no route out (goatbuilder --offline) has no public relay tier to
-    # find, and asks no outside resolver: the rows stay UNKNOWN, as for a name that
-    # does not resolve.
+    # A site with no route out (goatbuilder --offline) asks no outside resolver, only
+    # the system one, which there is the site's own DNS.
     import os
-    if os.environ.get("GOAT_DEPLOY_OFFLINE") == "1":
-        return []
+    offline = os.environ.get("GOAT_DEPLOY_OFFLINE") == "1"
     import ipaddress
     import shutil
     import socket
     import subprocess
     found = []
-    if shutil.which("dig"):
+    if not offline and shutil.which("dig"):
         try:
             out = subprocess.run(["dig", "+short", "+time=3", "+tries=1", "A", apex, "@1.1.1.1"],
                                  capture_output=True, text=True, timeout=10)
