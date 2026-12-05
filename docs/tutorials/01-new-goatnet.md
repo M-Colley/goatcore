@@ -146,6 +146,22 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    `.envrc.local.d/<file>.refs`. `goatbuilder doctor` names every one it needs.
 5. **Tools.** `goatbuilder doctor` checks them; the runbook lists the rest
    (`yq`, `sshpass`, `go`, `age`, `aws-vault`).
+6. **The goatnet's CA.** A new goatnet creates its own certificate authority.
+   Write the site's cert manifest, `ops/enrollment/manifests/<founder-site>-certs.yaml`,
+   from `TEMPLATE-certs.yaml` with this goatnet's `ca.ca_id`, then create the CA:
+
+   ```text
+   ops/scripts/mint-site-certs.sh <founder-site> --mint-ca-only
+   ```
+
+   It writes the root certificate at the manifest's `ca.root_cert` and the root key,
+   encrypted to your age identity (`~/.config/age/keys.txt`, created if absent), at
+   `ca.root_key`. Back that identity up: it is the only way to decrypt the CA key.
+7. **The values only you have.** Phase 1 refuses the run without `OWNER_EMAIL`, the
+   first administrator's email address, and `PLATFORM_ADMIN_SSH_PUBKEYS`, the SSH
+   public key of each person who will SSH into the hosts, one per line.
+   `goatbuilder secrets init` lists both as `OPERATOR` values and fills the second
+   from your own SSH public key when `~/.ssh` holds exactly one.
 
 ## 4. Run it on your hardware
 
@@ -176,8 +192,8 @@ ops/scripts/with-secrets \
 declares (`secrets: store:`): 1Password or OpenBao references, sops,
 git-crypt, a gitignored env file, or variables already exported. With no store
 set up yet, `goatbuilder secrets init --env <env>` writes a local env file of
-generated values and names the few that only an outside service can issue
-(ADR 1204).
+generated values, names the few that only an outside service can issue, and
+names the values only you can supply (ADR 1204).
 
 A run of an hour or more depends on the store answering throughout. Before
 phase 1 the run checks that the store takes both a read and a write. A store

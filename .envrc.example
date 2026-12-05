@@ -351,6 +351,9 @@ export PAGERDUTY_INTEGRATION_KEY=""  # SECRET
 export PAGERDUTY_INTEGRATION_KEY_EU=""  # SECRET
 
 # crates/goatbuilder/src/joinnode.rs, ops/ansible/group_vars/all.yml …
+# source: the platform administrators' SSH public keys, one per line: the
+# source: people who SSH into the hosts. goatbuilder secrets init writes
+# source: yours from ~/.ssh/*.pub
 export PLATFORM_ADMIN_SSH_PUBKEYS=""  # SECRET
 
 # ops/scripts/create-decode-health-identity.sh, ops/scripts/create-provenance-guard-identity.sh
@@ -2639,6 +2642,12 @@ export OUT_DIR=""
 
 # ops/scripts/rc.sh
 export OVERLAY=""
+
+# crates/goatbuilder/src/standup.rs, ops/scripts/goat-standup.sh
+# source: the goatnet's first administrator's email address, the person who
+# source: signs in at standup phase 11; a grown goatnet may declare it as
+# source: deploy.owner in ops/goatbuilder/goatbuilder.yaml instead
+export OWNER_EMAIL=""
 
 # ops/ansible/roles/deadman-watch/defaults/main.yml, ops/deadman-watch/deadman-check.sh
 export PAGERDUTY_EVENTS_URL=""
