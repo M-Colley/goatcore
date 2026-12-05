@@ -5,6 +5,7 @@
 #
 #   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|vendor-gateway|goat-processors|federation-boundary|overlay|network-tap|first-bite]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
+#   founder.sh ... --phase-11-stand-in --joiner-site NAME --write-classes N[,N...]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump --node-address USER@ADDRESS
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
@@ -185,18 +186,26 @@
 # the other way round. The wire NIC's MAC ends in the address's last byte, so the two
 # ends differ. Unset, the box has its LAN alone.
 #
+# --write-classes N[,N...] (with --joiner-site) opens those write classes on the
+# goatnet: island_write_classes, once in group_vars/all, which every host of the
+# goatnet reads, so join-node builds the joining site's admin surfaces
+# (gate rows I3 and I4). Whether a class may be opened is the gate G3 record's
+# (ops/ansible/files/island-write-class-g3.json): join-node refuses one it has not
+# passed (GB-475), and the harness leaves that record as it is.
+#
 # Needs Linux, qemu, KVM (emulation is refused: it would show nothing in the time),
 # about 14 GB of memory. No root. Exit 0: every phase that ran passed; 1: one did
 # not; 2: usage or environment.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WORK=""; IMAGE=""; RECORD=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; PRESET="${FOUNDER_PRESET:-lite}"; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""; REAL=""
+WORK=""; IMAGE=""; RECORD=""; WRITE_CLASSES=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; PRESET="${FOUNDER_PRESET:-lite}"; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""; REAL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
     --record) RECORD="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --write-classes) WRITE_CLASSES="${2:-}"; shift 2 ;;
     --phase-11-stand-in) ANSWER11=1; shift ;;
     --phase-11-self) SELF11=1; shift ;;
     --joiner-site) JSITE="$2"; shift 2 ;;
@@ -209,11 +218,15 @@ while [ $# -gt 0 ]; do
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
     --preset) PRESET="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,184p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,198p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "founder: $*" >&2; exit 2; }
+if [ -n "$WRITE_CLASSES" ]; then
+  printf '%s' "$WRITE_CLASSES" | grep -Eqx '[1-5](,[1-5])*' || die "--write-classes is a comma-separated list of write classes 1 to 5: $WRITE_CLASSES"
+  [ -n "$JSITE" ] || die "--write-classes needs --joiner-site <site>: it opens the classes at both sites of a two-site goatnet"
+fi
 NET="${FOUNDER_NET:-zagros}"
 printf '%s' "$NET" | grep -Eqx '[a-z][a-z0-9]{1,15}' || die "FOUNDER_NET is lowercase letters and digits, starting with a letter: $NET"
 # --preset (FOUNDER_PRESET): lite, the default, stands the founder up as a goatlite; full
@@ -1073,6 +1086,14 @@ PY
     HUBN="$(printf '%s' "$NET" | tr '-' '_')"; JN="$(printf '%s' "$JSITE" | tr '-' '_')"
     on_laptop "cd ~/goatcore/ops/ansible/group_vars && pool=\$(sed -n 's/^portal_slot_pool_size: *//p' ${NET}_hosts/vars.yml | tail -1) && [ -n \"\$pool\" ] && half=\$((pool / 2)) && ranges=\"$HUBN:0-\$((half - 1)),$JN:\$half-\$((pool - 1))\" && for p in ${NET}_hosts:$HUBN $JG:$JN; do g=\${p%%:*}; f=\$g/zz-vm-hub.yml; grep -qs '^goatnet_hub_site:' \$f || printf 'goatnet_hub_site: $HUBN\n' >> \$f; grep -qs '^goatnet_site:' \$f || printf 'goatnet_site: %s\n' \${p#*:} >> \$f; grep -qs '^goatnet_slot_ranges:' \$f || printf 'goatnet_slot_ranges: \"%s\"\n' \$ranges >> \$f; done"
     DECLS+=("the goatnet's hub, the founder site $HUBN, and each site's own name: goatnet_hub_site, goatnet_site and the goatnet's slot ranges (goatnet_slot_ranges, the founder's portal pool split in half) in group_vars/${NET}_hosts and group_vars/$JG (zz-vm-hub.yml), which ory-narrow-repset writes into goat_hub_site at each site (ADR 1205 D8, D10)")
+    # --write-classes: one island_write_classes for every host of the goatnet. The
+    # admin-write guard reads the list from every host of the inventory, the obs
+    # and network-jump hosts too, and refuses a play whose hosts carry different
+    # lists, so it goes in group_vars/all, which every one of them reads.
+    if [ -n "$WRITE_CLASSES" ]; then
+      on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p all && printf 'island_write_classes: [%s]\n' \"$WRITE_CLASSES\" > all/zz-vm-write-classes.yml"
+      DECLS+=("island_write_classes: [$WRITE_CLASSES] in group_vars/all (zz-vm-write-classes.yml), read by every host of the goatnet: the goatnet opens those write classes, so join-node builds the joining site's admin surfaces; the gate G3 record decides whether each may open (GB-475)")
+    fi
     # The joining site and the founder recognise each other's SPIRE trust domains by
     # federation (ADR 1164 D2; join-node refuses without it, GB-467): each publishes
     # its bundle endpoint on its mesh address and takes the other's bundle from the
