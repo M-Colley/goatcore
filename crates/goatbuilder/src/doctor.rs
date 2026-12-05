@@ -2911,9 +2911,18 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     if is_tap {
         for m in &machines {
             let name = format!("tap {m}");
-            checks.push(match targets.declarations(repo, t, site, m) {
-                Ok(lines) => ok(&name, lines.into_iter().map(|(line, at)| format!("{line} ({at})")).collect::<Vec<_>>().join("; ")),
+            checks.push(match crate::tap::required(repo, type_name, m) {
+                Ok((tap, at)) => ok(&name, format!("{} ({at})", tap.line())),
                 Err(e) => refused(&name, format!("{e:#}"), "declare the tap's mode, ports and management interface in the machine's host_vars (docs/design/goatbuilder-build-targets.md section 3.8)"),
+            });
+        }
+    }
+    if t.declares.iter().any(|d| d == crate::goatrope_roles::DECLARES) {
+        for m in &machines {
+            let name = format!("{} {m}", crate::goatrope_roles::DECLARES);
+            checks.push(match crate::goatrope_roles::required(repo, type_name, m) {
+                Ok((line, at)) => ok(&name, format!("{line} ({at})")),
+                Err(e) => refused(&name, format!("{e:#}"), "declare the machine's [[send]] or [[decode]] in goatrope_extra_toml in its host_vars, with no [relay] (ops/goatbuilder/targets/README.md)"),
             });
         }
     }

@@ -52,13 +52,14 @@
       ]
     },
     "declares": {
-      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor.",
+      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor. decode-and-send: a goatrope machine's goatrope_extra_toml, the [[send]] and [[decode]] tables of goatrope's declaration, at least one, and no [relay], [tap] or key before its first table.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
           "tap",
-          "sensors"
+          "sensors",
+          "decode-and-send"
         ]
       }
     },

@@ -36,6 +36,7 @@ mod federate;
 mod first_bite_machine;
 mod fresh;
 mod fun;
+mod goatrope_roles;
 mod grow;
 mod image;
 mod i18n;

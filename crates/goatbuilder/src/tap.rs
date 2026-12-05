@@ -74,6 +74,18 @@ fn interface(s: &str) -> bool {
 /// second declaration is refused (GB-380) rather than guessed at. None when
 /// nothing declares one.
 pub(crate) fn declared(repo: &Path, node: &str) -> Result<Option<(Tap, String)>> {
+    match one_host_var(repo, node, KEY, |at, why| refused(node, at, why))? {
+        None => Ok(None),
+        Some((v, at)) => check(node, &at, &v).map(|t| Some((t, at))),
+    }
+}
+
+/// The value of `key` in the machine's host_vars and the file it is in, read
+/// from its host_vars file and the files of its host_vars directory. Exactly
+/// one file may set it: which of two Ansible applies is its own precedence, so
+/// a second one is refused (through `refused`, which takes the file and why)
+/// rather than guessed at. None when nothing sets it.
+pub(crate) fn one_host_var(repo: &Path, node: &str, key: &str, refused: impl Fn(&str, String) -> anyhow::Error) -> Result<Option<(Value, String)>> {
     let dir = repo.join("ops/ansible/host_vars");
     let mut paths: Vec<std::path::PathBuf> = ["yml", "yaml"]
         .iter()
@@ -96,32 +108,28 @@ pub(crate) fn declared(repo: &Path, node: &str) -> Result<Option<(Tap, String)>>
             p.strip_prefix(&dir).unwrap_or(p).display()
         );
         let text = std::fs::read_to_string(p)
-            .map_err(|e| refused(node, &at, format!("it cannot be read: {e}")))?;
-        if !text.contains(KEY) {
+            .map_err(|e| refused(&at, format!("it cannot be read: {e}")))?;
+        if !text.contains(key) {
             continue;
         }
         let doc: Value = serde_yaml::from_str(&text)
-            .map_err(|e| refused(node, &at, format!("it is not readable YAML: {e}")))?;
-        if let Some(v) = doc.get(KEY) {
+            .map_err(|e| refused(&at, format!("it is not readable YAML: {e}")))?;
+        if let Some(v) = doc.get(key) {
             hits.push((v.clone(), at));
         }
     }
     if hits.len() > 1 {
         let files: Vec<&str> = hits.iter().map(|(_, at)| at.as_str()).collect();
         return Err(refused(
-            node,
             files[0],
             format!(
-                "{KEY} is declared in {} files ({}); declare it in one",
+                "{key} is declared in {} files ({}); declare it in one",
                 files.len(),
                 files.join(", ")
             ),
         ));
     }
-    match hits.pop() {
-        None => Ok(None),
-        Some((v, at)) => check(node, &at, &v).map(|t| Some((t, at))),
-    }
+    Ok(hits.pop())
 }
 
 /// The declaration a machine of a tap type must have: GB-380 when it has none.

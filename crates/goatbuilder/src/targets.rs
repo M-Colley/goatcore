@@ -1069,7 +1069,8 @@ impl Targets {
 
     /// What the machine must declare besides its family, checked: for a type
     /// that `declares: [tap]`, the tap's line (GB-380 when it has none or it
-    /// is not valid). Empty for any other type.
+    /// is not valid); for one that declares decode-and-send, its roles line
+    /// (GB-605). Empty for any other type.
     pub(crate) fn declarations(&self, repo: &Path, t: &TargetType, site: &str, node: &str) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
         if t.declares.iter().any(|d| d == crate::sensors::DECLARES) {
@@ -1083,6 +1084,9 @@ impl Targets {
         if t.declares.iter().any(|d| d == crate::tap::KEY) {
             let (tap, at) = crate::tap::required(repo, &t.name, node)?;
             out.push((tap.line(), at));
+        }
+        if t.declares.iter().any(|d| d == crate::goatrope_roles::DECLARES) {
+            out.push(crate::goatrope_roles::required(repo, &t.name, node)?);
         }
         for i in &t.inputs {
             out.push(input(repo, t, site, node, i)?);

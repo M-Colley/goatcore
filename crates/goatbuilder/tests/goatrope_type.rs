@@ -3,9 +3,10 @@
 //! decode-and-send. It states its tap as a network tap does (mode,
 //! source, ports, management; no default), and two values goatrope's play is
 //! written from: the recording (`goatrope_record`) and the sections that make
-//! it more than a tap (`goatrope_extra_toml`, its `[[send]]` sections). A
-//! machine that only records the link is a network tap, so an empty
-//! `goatrope_extra_toml` is refused before any phase, as each missing value is.
+//! it more than a tap (`goatrope_extra_toml`, its `[[send]]` or `[[decode]]`,
+//! tests/goatrope_roles.rs). A machine that only records the link is a network
+//! tap, so an empty `goatrope_extra_toml` is refused before any phase, as each
+//! missing value is.
 //! Its phase 13 puts what goatrope needs on the machine, then installs goatrope
 //! at its release pin, or is a skip that says why there is none; a goatnet that
 //! opts in to goatrope carries its pin on the type's group. The release is a
@@ -140,8 +141,8 @@ fn a_machine_with_no_tap_is_refused_before_any_phase() {
 fn a_machine_that_only_records_or_has_no_recording_is_refused_before_any_phase() {
     let t = checkout();
     let (rc, out) = run(t.path(), &join("rope-3"));
-    assert!(rc != 0 && out.contains("GB-414") && out.contains("goatrope_extra_toml"), "{out}");
-    assert!(out.contains("only records the link is a network tap"), "the refusal says which type such a machine is: {out}");
+    assert!(rc != 0 && out.contains("GB-605") && out.contains("goatrope_extra_toml"), "{out}");
+    assert!(out.contains("a machine that only records is a network-tap"), "the refusal says which type such a machine is: {out}");
     assert!(!out.contains("Phase 1"), "refused before any phase: {out}");
     let (rc, out) = run(t.path(), &join("rope-4"));
     assert!(rc != 0 && out.contains("GB-414") && out.contains("goatrope_record"), "{out}");
@@ -155,7 +156,8 @@ fn doctor_target_reads_each_machines_tap_and_inputs() {
     assert!(!out.contains("GB-247"), "doctor knows the type: {out}");
     let r = rows(&out);
     assert!(row(&r, "tap rope-1")["detail"].as_str().unwrap().starts_with("listen from a mirror-port, fail-open: "), "{out}");
-    assert!(out.contains("goatrope_extra_toml"), "the inputs are rows of the doctor: {out}");
+    assert!(out.contains("input rope-1 goatrope_record"), "the recording is a row of the doctor: {out}");
+    assert!(row(&r, "decode-and-send rope-1")["ok"] == true, "what the machine sends is a row of the doctor: {out}");
     let enc = row(&r, "encryption");
     assert!(enc["ok"] == false && enc["detail"].as_str().unwrap().starts_with("UNKNOWN — goatrope requires an encrypted root"), "{enc}");
     assert!(row(&r, "plays")["ok"] == true, "the type's one play is in the checkout: {out}");

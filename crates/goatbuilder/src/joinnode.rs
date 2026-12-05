@@ -2406,8 +2406,9 @@ impl Converge<'_> {
 ///   goat-processors type only (ADR 1275 2d: the `goat` CLI's node classes
 ///   name it for that function);
 /// - SIMPLE-BOUNDARY, for the simple-boundary type only, and TAP, for the
-///   network-tap type only: node classes that are never delegable (ADR 1275
-///   2a and 2b);
+///   network-tap and goatrope types only: node classes that are never
+///   delegable (ADR 1275 2a and 2b; goatrope declares TAP while it declares
+///   no relay, which GB-605 refuses);
 /// - FIRST-BITE, for the first-bite type only: a node class that is never
 ///   delegable, with KID's reach (ADR 1284);
 /// - VENDOR-GATEWAY, for the vendor-gateway type only: a node class that is
@@ -2421,7 +2422,20 @@ impl Converge<'_> {
 /// group, and a one-way rule of its rule intents declares PLATFORM-ADMIN
 /// reaching it, or, for a group in UNREACHED_GROUPS, no rule reaches it at
 /// all. Never PLATFORM-ADMIN or another person tier.
-const DECLARABLE_GROUPS: &[(&str, &str)] = &[("BREAKGLASS", "breakglass"), ("INFRA", "obs"), ("NETWORK-JUMP", "network-jump"), ("FUSION", "goat-processors"), ("SIMPLE-BOUNDARY", "simple-boundary"), ("TAP", "network-tap"), ("FIRST-BITE", "first-bite"), ("VENDOR-GATEWAY", "vendor-gateway"), ("PEERING-EDGE", "federation-boundary")];
+const DECLARABLE_GROUPS: &[(&str, &str)] = &[("BREAKGLASS", "breakglass"), ("INFRA", "obs"), ("NETWORK-JUMP", "network-jump"), ("FUSION", "goat-processors"), ("SIMPLE-BOUNDARY", "simple-boundary"), ("TAP", "network-tap"), ("TAP", "goatrope"), ("FIRST-BITE", "first-bite"), ("VENDOR-GATEWAY", "vendor-gateway"), ("PEERING-EDGE", "federation-boundary")];
+
+/// Each declarable group with the types that may declare it, in the order of
+/// [`DECLARABLE_GROUPS`].
+fn declarable_by() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (g, t) in DECLARABLE_GROUPS {
+        match out.iter_mut().find(|(o, _)| o == g) {
+            Some((_, ts)) => ts.push(t),
+            None => out.push((g, vec![t])),
+        }
+    }
+    out
+}
 
 /// The declarable groups nothing on the mesh may reach (ADR 1131 §2:
 /// "Reachable by Nothing"). Their machines are finished at a declared address
@@ -2446,7 +2460,7 @@ const PLACED_GROUPS: &[&str] = &["PEERING-EDGE"];
 fn declared_group_problem(repo: &Path, site: &str, class: &str, overlay: bool, suffix: &str) -> Option<String> {
     if !DECLARABLE_GROUPS.iter().any(|(g, t)| *g == suffix && *t == class) {
         if !overlay {
-            let may = DECLARABLE_GROUPS.iter().map(|(g, t)| format!("{g} for {t} only")).collect::<Vec<_>>().join(", ");
+            let may = declarable_by().iter().map(|(g, ts)| format!("{g} for {} only", ts.join(" and "))).collect::<Vec<_>>().join(", ");
             return Some(format!("{suffix} is not a group a {class} type may declare (only {may})"));
         }
         // A private overlay's type declares a group of its site's own taxonomy
@@ -4331,7 +4345,7 @@ mod tests {
         // decision puts there (INFRA, obs: ADR 1275). An overlay's type takes
         // neither.
         let not = declared_group_problem(t.path(), "zagros", "breakglass", false, "INFRA").unwrap();
-        assert!(not.contains("INFRA is not a group a breakglass type may declare (only BREAKGLASS for breakglass only, INFRA for obs only, NETWORK-JUMP for network-jump only, FUSION for goat-processors only, SIMPLE-BOUNDARY for simple-boundary only, TAP for network-tap only, FIRST-BITE for first-bite only, VENDOR-GATEWAY for vendor-gateway only, PEERING-EDGE for federation-boundary only)"), "{not}");
+        assert!(not.contains("INFRA is not a group a breakglass type may declare (only BREAKGLASS for breakglass only, INFRA for obs only, NETWORK-JUMP for network-jump only, FUSION for goat-processors only, SIMPLE-BOUNDARY for simple-boundary only, TAP for network-tap and goatrope only, FIRST-BITE for first-bite only, VENDOR-GATEWAY for vendor-gateway only, PEERING-EDGE for federation-boundary only)"), "{not}");
         assert!(declared_group_problem(t.path(), "zagros", "acme", false, "INFRA").is_some(), "an overlay's type");
         assert!(declared_group_problem(t.path(), "zagros", "breakglass", false, "PLATFORM-ADMIN").is_some());
         assert!(declared_group_problem(t.path(), "zagros", "obs", false, "PLATFORM-ADMIN").is_some());
@@ -4598,6 +4612,32 @@ mod tests {
         }
     }
 
+    /// A goatrope node declares TAP, network-tap's class (ADR 1275 2b as its
+    /// amendment reads: goatrope declares TAP while it declares no relay, and
+    /// GB-605 refuses one that does), held to the same checks: the taxonomy
+    /// has TAP, and a one-way rule lets PLATFORM-ADMIN reach it at least on
+    /// SSH. No other type may declare TAP, an overlay's included, and goatrope
+    /// declares no other class.
+    #[test]
+    fn a_goatrope_node_may_declare_tap_and_no_other_class() {
+        let t = joiner_checkout();
+        let acl = t.path().join("ops/ansible");
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n").unwrap();
+        assert!(declared_group_problem(t.path(), "zagros", "goatrope", false, "TAP").unwrap().contains("the taxonomy of zagros has no TAP group"));
+        std::fs::write(acl.join("netbird_acl_taxonomy.yml"), "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZG\n    groups:\n    - suffix: INFRA\n    - suffix: TAP\n    - suffix: PLATFORM-ADMIN\n").unwrap();
+        std::fs::write(acl.join("netbird_acl_matrix.yml"), "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZG\n    rules:\n    - {name: ssh, sources: [PLATFORM-ADMIN], destinations: [TAP], protocol: tcp, ports: [\"22\"], action: accept, bidirectional: false}\n").unwrap();
+        assert_eq!(declared_group_problem(t.path(), "zagros", "goatrope", false, "TAP"), None);
+        assert_eq!(declared_group_problem(t.path(), "zagros", "network-tap", false, "TAP"), None);
+        for other in ["first-bite", "obs", "vendor-gateway", "acme"] {
+            let not = declared_group_problem(t.path(), "zagros", other, false, "TAP").unwrap();
+            assert!(not.contains(&format!("TAP is not a group a {other} type may declare")) && not.contains("TAP for network-tap and goatrope only"), "{not}");
+        }
+        assert!(declared_group_problem(t.path(), "zagros", "acme", true, "TAP").unwrap().contains("TAP is one of goatcore's reserved tiers"));
+        for g in ["INFRA", "FIRST-BITE", "SIMPLE-BOUNDARY", "VENDOR-GATEWAY"] {
+            assert!(declared_group_problem(t.path(), "zagros", "goatrope", false, g).unwrap().contains(&format!("{g} is not a group a goatrope type may declare")), "{g}");
+        }
+    }
+
     /// A private overlay's type declares a group of its site's own taxonomy
     /// (ADR 1275 2e): only one the site's taxonomy has, never one of
     /// goatcore's reserved tiers, and only where a one-way rule lets
@@ -4647,6 +4687,7 @@ mod tests {
         // The reserved tiers are exactly the groups goatcore's own types declare.
         let mut own: Vec<&str> = DECLARABLE_GROUPS.iter().map(|(g, _)| *g).collect();
         own.sort_unstable();
+        own.dedup();
         let mut reserved = RESERVED_GROUPS.to_vec();
         reserved.sort_unstable();
         assert_eq!(own, reserved);
