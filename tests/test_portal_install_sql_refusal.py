@@ -25,6 +25,10 @@ CATALOG = ROOT / "ops/errors/catalog.d/GB-586.yaml"
 
 FAKE_DOCKER = r'''#!/usr/bin/env bash
 printf 'docker %s\n' "$*" >> "$FAKE_LOG"
+# docker exec -i reads all of its stdin, as the role's script copy needs; a stand-in
+# that exits without reading it fails that task with a broken pipe whenever it exits
+# before Ansible has written the script.
+case "$1 $2" in "exec -i") cat > /dev/null ;; esac
 case "$*" in
   *"install-sql --schema-version"*)
     if [ "$FAKE_HAS_INSTALLER" = 1 ]; then echo 22; exit 0; fi
