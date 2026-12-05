@@ -244,6 +244,30 @@ tests:
       look healthy. The removed marker is the only durable evidence the seed
       actually ran. Paired with fed-founder-mgmt-rows-present-on-joiner it
       distinguishes "seeded" from "marker never existed".
+  # Checkpoint 3's signal federation evidence (tutorial 2): a joiner that runs
+  # signal federation (federation_peers_for_a) proves it with
+  # signal-federation-verify.yml from both nodes; one that does not wrote down
+  # why (signal_federation_absent_reason), and the row reads SKIP with that
+  # reason verbatim; a joiner that declares neither fails.
+  - id: fed-signal-federation-proven
+    aspect: federation/signal
+    probe: cmd-assert
+    applies_when: spock_joiner
+    declared_off_by: signal_federation_absent_reason
+    declared_on_by: federation_peers_for_a
+    params:
+      host: localhost
+      cmd: "ops/validation/signal-federation-proven.py {{ site_id }}"
+      expect: "signal-federation: PASS"
+      unknown_rc: 2
+      timeout: 900
+    requires: []
+    severity: gate
+    caught_would_have: >-
+      A joiner whose peers home on two signals with no forward between them:
+      a call between them never connects while every replication row passes.
+      A LAN pair with no relays declares the reason instead, and the row says
+      which it was.
   - id: fed-ory-narrow-subscriptions-replicating
     aspect: federation/ory-narrow
     probe: cmd-assert

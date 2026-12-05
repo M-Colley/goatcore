@@ -211,6 +211,8 @@ probe type only when no existing one fits.
 capability flags + fleet-pins components + cloud-parity rows — decide which rows apply to
 which goatnet. A row whose `applies_when` is false renders N/A, not green.
 
+**Declared off** (built): a row with `declared_off_by: <key>` reads SKIP when the site sets that key to a reason, and the report prints the reason whole; with no reason the row runs, so leaving the key out never passes. A row's `declared_on_by: <key>` wins over the reason: a site that sets it is checked. `fed-signal-federation-proven` uses `signal_federation_absent_reason` (`ops/validation/run-acceptance.py`; `tests/test_assay_checkpoint_3_signal_federation.py` holds this).
+
 **Severity** (built): a row's `severity` is `gate` (the default) or `warn`. A failing `warn` row is recorded as WARN, listed with its evidence, and counted in its own column and on the GATE line; it does not fail the gate (`ops/validation/run-acceptance.py`, `warn_rows`) or `goatbuilder assay` (`crates/goatbuilder/src/assay.rs`). A failing `gate` row is FAIL and fails both. `tests/test_acceptance_severity_warn.py` holds this.
 
 ## Triggering — the deploy ledger is the event source

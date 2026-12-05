@@ -399,7 +399,11 @@ evidence: every replication subscription reports `replicating` in both
 directions (`goatbuilder assay <founder-site>` reads the founder's half); a write on the founder appears in the joiner's database; the
 same deletion replicates back; and `signal-federation-verify.yml` passes, naming
 which directions a forward proved (a direction whose target peer is homed on
-the sender's own signal reports UNPROVEN until peers home on the joiner).
+the sender's own signal reports UNPROVEN until peers home on the joiner). The
+assay's `fed-signal-federation-proven` row runs that play when the joiner sets
+`federation_peers_for_a`, reads SKIP with the joiner's
+`signal_federation_absent_reason` printed as written when it declares federation
+off (and runs the play when both are set), and fails when it declares neither.
 
 The write and the deletion have their own probe. It writes, so it is optional
 on a live goatnet and runs only with `--write`:

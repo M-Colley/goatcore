@@ -325,6 +325,16 @@ def run(argv=None):
         if not truthy_applies(t.get("applies_when"), values):
             results.append((vid, probes.Verdict(probes.NA, "applies_when false", probe_type), t))
             continue
+        # declared_off_by: <key>: the site wrote down why this does not run here
+        # (a reason, not a boolean). The row reads SKIP with that reason verbatim;
+        # with no reason it runs, so leaving the key out is never a pass.
+        # declared_on_by: <key>: the key that turns the thing on wins over the
+        # reason, so a site that turned it on and kept an old reason is checked.
+        off, on = t.get("declared_off_by"), t.get("declared_on_by")
+        if off and str(values.get(off) or "").strip() and not (on and str(values.get(on) or "").strip()):
+            results.append((vid, probes.Verdict(
+                probes.SKIPPED, f"declared off ({off}): {str(values[off]).strip()}", probe_type), t))
+            continue
         # eligibility (deploy-ledger gated); if no deployed set given, attempt anyway
         req = set(t.get("requires", []))
         if deployed and not req.issubset(deployed):
@@ -619,7 +629,9 @@ def report(args, results):
     for vid, v, t in results:
         mark = {"PASS": "PASS ", "FAIL": "FAIL ", "UNKNOWN": "UNK  ",
                 "SKIPPED": "SKIP ", "N/A": "N/A  ", "WARN": "WARN "}.get(v.status, v.status)
-        line = f"  {mark} {vid:38s} {v.evidence[:90]}"
+        # A declared reason is the site's own words: printed whole, never cut.
+        shown = v.evidence if t.get("declared_off_by") and v.status == "SKIPPED" else v.evidence[:90]
+        line = f"  {mark} {vid:38s} {shown}"
         if v.status in ("FAIL", "WARN") and t.get("caught_would_have"):
             line += f"\n         ↳ would have caught: {t['caught_would_have']}"
         print(line)
