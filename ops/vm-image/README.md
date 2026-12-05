@@ -89,4 +89,4 @@ An image built before a pin changed still works: a pin the image does not hold i
 |---|---|
 | a timed standup from the image (the gate above) | M-126 timed a standup on an AWS `m6i.xlarge`; the same shape from this image needs the image imported as an AMI, which needs a cloud account the CI does not hold. The timing is read from `~/.goat/state/standup-<name>-timings.tsv`, which both standup drivers write, and set against M-126's table in goatlite.md §11 |
 | cloud images (AMI, Azure, GCE) | each needs an account in that cloud to import into |
-| arm64 | the M-126 shape and the runner are amd64; an arm64 build needs an arm64 runner |
+| arm64 in CI | the M-126 shape and the workflow's runner are amd64. `build.sh --arch arm64 [--ubuntu 26.04]` builds `goatlite-ubuntu-<ubuntu>-arm64.qcow2` on an arm64 machine with KVM (built; not yet measured), as the founder harness's arm64 runs need |

@@ -5,13 +5,18 @@
 #
 #   founder.sh --work DIR --image GOATLITE.qcow2 --record DIR [--phase-11-stand-in --joiner-site NAME [--then obs|breakglass|network-jump|simple-boundary|vendor-gateway|goat-processors|federation-boundary|overlay|network-tap|first-bite]]
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
+#              [--arch amd64|arm64] [--ubuntu 24.04]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --write-classes N[,N...]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump --node-address USER@ADDRESS
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
 # DIR/laptop.qcow2 is `ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR`;
-# the image is ops/vm-image/build.sh's. Three VMs on one private segment, which is the
+# the image is ops/vm-image/build.sh's, both built for the run's --arch (amd64 unless
+# given; arm64 boots QEMU's virt machine with UEFI firmware, ops/e2e/vm/vm.sh vm_machine,
+# and needs an arm64 machine with KVM). The node and every --then machine are Ubuntu
+# --ubuntu (24.04 unless given) for that architecture. The phone's stand-in and
+# --then first-bite are amd64 only. Three VMs on one private segment, which is the
 # box's and the node's only network, as a site's LAN is:
 #   laptop 10.88.0.1   runs goatbuilder, from the checkout it was prepared with, and is
 #                      the segment's way out, for packages
@@ -200,7 +205,7 @@
 # not; 2: usage or environment.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WORK=""; IMAGE=""; RECORD=""; WRITE_CLASSES=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; PRESET="${FOUNDER_PRESET:-lite}"; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""; REAL=""
+WORK=""; IMAGE=""; RECORD=""; WRITE_CLASSES=""; KEEP=0; ANSWER11=0; JSITE=""; CLASS=core; AVENUE=cli; CHECK=""; ASSAY=0; PRESET="${FOUNDER_PRESET:-lite}"; THEN=""; SELF11=0; NODE_IMAGE=""; MODE=""; REAL=""; ARCH=amd64; UBUNTU=24.04
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
@@ -220,11 +225,17 @@ while [ $# -gt 0 ]; do
     --acceptance) CHECK=" --check"; shift ;;
     --assay) ASSAY=1; shift ;;
     --preset) PRESET="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,198p' "$0"; exit 0 ;;
+    --arch) ARCH="${2:-}"; shift 2 ;;
+    --ubuntu) UBUNTU="${2:-}"; shift 2 ;;
+    -h|--help) sed -n '2,203p' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "founder: $*" >&2; exit 2; }
+case "$ARCH" in amd64|arm64) ;; *) die "--arch is amd64 or arm64: $ARCH" ;; esac
+printf '%s' "$UBUNTU" | grep -Eqx '[0-9]{2}\.[0-9]{2}' || die "--ubuntu is a release number such as 24.04: $UBUNTU"
+[ "$ARCH" = amd64 ] || [ -z "$NODE_IMAGE" ] || die "--node-image debian-13 is an amd64 image (the phone's stand-in): it takes no --arch $ARCH"
+[ "$ARCH" = amd64 ] || [ "$THEN" != first-bite ] || die "--then first-bite runs the release's amd64 file: it takes no --arch $ARCH"
 if [ -n "$WRITE_CLASSES" ]; then
   printf '%s' "$WRITE_CLASSES" | grep -Eqx '[1-5](,[1-5])*' || die "--write-classes is a comma-separated list of write classes 1 to 5: $WRITE_CLASSES"
   [ -n "$JSITE" ] || die "--write-classes needs --joiner-site <site>: it opens the classes at both sites of a two-site goatnet"
@@ -250,6 +261,7 @@ if [ -n "${FOUNDER_BOX_WIRE:-}" ]; then
   WIRE_HOST="${WIRE_ADDR%/*}"; WIRE_MAC="$(printf '52:54:00:01:00:%02x' "${WIRE_HOST##*.}")"   # opsec-allow: QEMU's own prefix
 fi
 [ -n "$WORK" ] && [ -f "$WORK/laptop.qcow2" ] || die "--work holds laptop.qcow2 (ops/vm-image/zero-saas/lab.sh prepare-laptop --work DIR)"
+[ "$(cat "$WORK/laptop-arch" 2>/dev/null || echo amd64)" = "$ARCH" ] || die "$WORK/laptop.qcow2 is an $(cat "$WORK/laptop-arch") VM: run with --arch $(cat "$WORK/laptop-arch")"
 [ -n "$IMAGE" ] && [ -f "$IMAGE" ] || die "--image names the goatlite image (ops/vm-image/build.sh)"
 [ -n "$RECORD" ] || die "--record names the directory for the run's record"
 [ "$SELF11$ANSWER11" != 11 ] || die "--phase-11-self and --phase-11-stand-in are two answers to phase 11: give one"
@@ -257,7 +269,7 @@ fi
 # Past phase 12 a second core at the founder's site is its streaming standby, which the
 # harness does not declare: join-node phase 13 refuses it (GB-440).
 [ "$ANSWER11" = 0 ] || [ -n "$JSITE" ] || die "--phase-11-stand-in and --phase-11-self need --joiner-site <site>: the node joins as the first core of a new site (a second core at $NET's own site is its standby, which this harness does not declare; join-node refuses it, GB-440)"
-for t in qemu-system-x86_64 qemu-img ssh scp curl python3 sha256sum xorriso; do command -v "$t" >/dev/null || die "$t is needed"; done
+for t in qemu-img ssh scp curl python3 sha256sum xorriso; do command -v "$t" >/dev/null || die "$t is needed"; done
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "no usable /dev/kvm"
 WORK="$(cd "$WORK" && pwd)"; IMAGE="$(cd "$(dirname "$IMAGE")" && pwd)/$(basename "$IMAGE")"
 mkdir -p "$RECORD"; RECORD="$(cd "$RECORD" && pwd)"
@@ -388,9 +400,11 @@ if [ -n "$REAL" ]; then
   fi
 fi
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
-export VM_WORK="$R" VM_ARCH=amd64 VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
+export VM_WORK="$R" VM_ARCH="$ARCH" VM_UBUNTU="$UBUNTU" VM_IMAGES="${VM_IMAGES:-$HOME/.cache/goat-vm-images}"
 # shellcheck source=ops/e2e/vm/vm.sh
 . "$HERE/vm.sh"
+vm_machine "$VM_ARCH" kvm || die "no machine line for $VM_ARCH"
+command -v "${VM_QEMU[0]}" >/dev/null || die "${VM_QEMU[0]} is needed"
 vm_image || die "the node's cloud image"
 # The phone's stand-in: Debian 13's cloud image, held to the SHA-512 Debian published for
 # this build (cloud.debian.org), as the phone's Terminal app runs Debian 13.
@@ -459,7 +473,7 @@ boot() { # boot <name> <disk> <n> <memory> <cpus> <the way out, or nothing> [mor
   [ -z "$6" ] || out=(-netdev "user,id=out,$6" -device "virtio-net-pci,netdev=out,mac=$(mac "$3" 1)")
   local -a wire=()
   [ "$1" != box ] || [ -z "$WIRE_PORTS" ] || wire=(-netdev "dgram,id=wire,local.type=inet,local.host=127.0.0.1,local.port=${WIRE_PORTS%%:*},remote.type=inet,remote.host=127.0.0.1,remote.port=${WIRE_PORTS##*:}" -device "virtio-net-pci,netdev=wire,mac=$WIRE_MAC")
-  qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m "$4" -smp "$5" -display none -serial "file:$RECORD/$1.console" \
+  "${VM_QEMU[@]}" -m "$4" -smp "$5" -display none -serial "file:$RECORD/$1.console" \
     -drive "file=$2,if=virtio,format=qcow2" -drive "file=$R/$1-seed.iso,if=virtio,format=raw,readonly=on" \
     ${out[@]+"${out[@]}"} ${more[@]+"${more[@]}"} \
     -netdev "socket,id=lan,mcast=230.0.0.1:$SEG,localaddr=127.0.0.1" -device "virtio-net-pci,netdev=lan,mac=$(mac "$3" 2)" \
@@ -1802,7 +1816,7 @@ PY
     if [ -n "$REAL" ]; then
       DECLS+=("the network tap $TP, the real machine $REAL_ADDR: the network-tap class at $NET in goatbuilder.yaml, its line under [$TPG] in inventory/mgmt-hosts.ini as $TP_USER, group_vars/$TPG with its site (site_id), the $TP_FAMILY family and the NetBird client the run pins ($NB_VERSION), and host_vars/$TP.yml: $TAP_MODE on $TAP_PORTS, management on lan0, every port recorded in a ring of 4 files of 5 MB$([ -z "$TAP_WATCHDOG" ] || echo ", and its watchdog's module $TAP_WATCHDOG")")
     else
-    DECLS+=("the network tap $TP: the network-tap class at $NET in goatbuilder.yaml, its line under [$TPG] in inventory/mgmt-hosts.ini, group_vars/$TPG with its site (site_id), the host-class family (an amd64 VM) and the NetBird client the run pins ($NB_VERSION), and host_vars/$TP.yml: listen from a bypass relay on tap0 and tap1, management on lan0, both ports recorded in a ring of 4 files of 5 MB, and its watchdog's module i6300esb")
+    DECLS+=("the network tap $TP: the network-tap class at $NET in goatbuilder.yaml, its line under [$TPG] in inventory/mgmt-hosts.ini, group_vars/$TPG with its site (site_id), the host-class family (an $ARCH VM) and the NetBird client the run pins ($NB_VERSION), and host_vars/$TP.yml: listen from a bypass relay on tap0 and tap1, management on lan0, both ports recorded in a ring of 4 files of 5 MB, and its watchdog's module i6300esb")
     STAND_INS+=("the network tap's monitored link: two QEMU hubs, tap0 and tap1, each with two far ends that are UDP endpoints on the run's host (ops/e2e/vm/tap-farend.py sends and counts a known feed of 500 frames); its watchdog is QEMU's i6300esb, and its root is the cloud image's, not encrypted")
     fi
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '    opt_in: \[goatrope\]' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/a\    opt_in: [goatrope]' ops/pins/lite-pins.yaml; } && grep -qx '    opt_in: \[goatrope\]' ops/pins/lite-pins.yaml" || STOPPED="listing goatrope for $NET"

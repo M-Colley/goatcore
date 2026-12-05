@@ -5,7 +5,7 @@
 #
 # VM_TAP_MODEL: a card that reports a link speed, as a wired port does (virtio has none).
 VM_TAP_MODEL="${VM_TAP_MODEL:-e1000}"
-# Set before vm_up: VM_WORK, VM_ARCH (amd64|arm64), VM_UBUNTU (24.04), VM_PORT,
+# Set before vm_up: VM_WORK, VM_ARCH (amd64|arm64), VM_UBUNTU (24.04, 26.04), VM_PORT,
 # VM_MEM, VM_CPUS, VM_TAPS (how many extra wired interfaces), VM_IMAGES (the cache).
 # VM_TAP_FAREND=<udp port base>: each extra interface's hub also carries two far ends,
 # a and b (ops/e2e/vm/tap-farend.py).
@@ -104,6 +104,22 @@ vm_tap_net() {
 # vm_mac N: QEMU's own locally administered prefix, and the interface's number.
 vm_mac() { printf '%s:%02x' "$(printf '%s:' 52 54 00 00 00 | sed 's/:$//')" "$1"; }
 
+# vm_accel ARCH: kvm where this machine runs ARCH itself and /dev/kvm is usable, else tcg.
+vm_accel() {
+  if [ "$1" = "$(dpkg --print-architecture 2>/dev/null || echo amd64)" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm; else echo tcg; fi
+}
+
+# vm_machine ARCH ACCEL: sets VM_QEMU to the emulator and its machine line for ARCH, the
+# one every harness VM boots with (vm_up, founder.sh, ops/vm-image/build.sh and
+# zero-saas/lab.sh): q35 for amd64; virt with UEFI firmware (VM_UEFI) for arm64.
+vm_machine() {
+  case "$1" in
+    amd64) VM_QEMU=(qemu-system-x86_64 -machine "q35,accel=$2" -cpu "$([ "$2" = kvm ] && echo host || echo max)") ;;
+    arm64) VM_QEMU=(qemu-system-aarch64 -machine "virt,accel=$2" -cpu "$([ "$2" = kvm ] && echo host || echo cortex-a72)" -bios "${VM_UEFI:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}") ;;
+    *) vm_die "no architecture $1"; return 1 ;;
+  esac
+}
+
 # vm_up: boot, and wait for SSH.
 vm_up() {
   vm_image && vm_seed || return 1
@@ -113,9 +129,8 @@ vm_up() {
   # NVMe one, and stops at the seed, which holds no boot loader.
   local -a root=(-drive "file=$VM_WORK/disk.qcow2,if=virtio,format=qcow2")
   [ "${VM_ROOT_BUS:-virtio}" != nvme ] || root=(-drive "file=$VM_WORK/disk.qcow2,if=none,id=root,format=qcow2" -device "nvme,drive=root,serial=goatroot,bootindex=0")
-  VM_ACCEL=tcg
+  VM_ACCEL="$(vm_accel "$VM_ARCH")"
   local -a m net
-  if [ "$VM_ARCH" = "$(dpkg --print-architecture 2>/dev/null || echo amd64)" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then VM_ACCEL=kvm; fi
   net=(-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$VM_PORT-:22" -device "virtio-net-pci,netdev=n0,mac=$(vm_mac 0)")
   # Each extra interface is one end of a QEMU hub, with nothing else on it but the far
   # ends VM_TAP_FAREND puts there: a link that is up and carries what the test sends.
@@ -125,11 +140,8 @@ vm_up() {
   done
   # The wire to the other VM: its frames go as UDP datagrams between two loopback ports.
   [ -z "${VM_LINK:-}" ] || net+=(-netdev "dgram,id=l0,local.type=inet,local.host=127.0.0.1,local.port=${VM_LINK%%:*},remote.type=inet,remote.host=127.0.0.1,remote.port=${VM_LINK##*:}" -device "virtio-net-pci,netdev=l0,mac=$(vm_mac "$VM_LINK_MAC")")
-  case "$VM_ARCH" in
-    amd64) m=(qemu-system-x86_64 -machine "q35,accel=$VM_ACCEL" -cpu "$([ "$VM_ACCEL" = kvm ] && echo host || echo max)" -device i6300esb -action watchdog=none) ;;
-    arm64) m=(qemu-system-aarch64 -machine "virt,accel=$VM_ACCEL" -cpu "$([ "$VM_ACCEL" = kvm ] && echo host || echo cortex-a72)" -bios "${VM_UEFI:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}" -device i6300esb -action watchdog=none) ;;
-    *) vm_die "no architecture $VM_ARCH"; return 1 ;;
-  esac
+  vm_machine "$VM_ARCH" "$VM_ACCEL" || return 1
+  m=("${VM_QEMU[@]}" -device i6300esb -action watchdog=none)
   local -a wrap=()
   if ! command -v "${m[0]}" >/dev/null; then
     # A machine with no emulator for this architecture runs it from a container.

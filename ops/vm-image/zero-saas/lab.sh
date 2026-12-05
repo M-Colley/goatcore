@@ -3,11 +3,11 @@
 # of the run recorded (ops/vm-image/zero-saas/README.md). LAB ONLY: nothing here is
 # part of goatbuilder.
 #
-#   lab.sh prepare-laptop --work DIR [--ubuntu-img FILE]
-#   lab.sh run --work DIR --image GOATLITE.qcow2 --record DIR
+#   lab.sh prepare-laptop --work DIR [--arch amd64|arm64] [--ubuntu 24.04] [--ubuntu-img FILE]
+#   lab.sh run --work DIR --image GOATLITE.qcow2 --record DIR [--arch amd64|arm64]
 #
 # prepare-laptop  (before the clock, with outside network) builds DIR/laptop.qcow2: an
-#                 Ubuntu 24.04 VM with what tutorial 00 section 1 installs on a laptop,
+#                 Ubuntu VM (--ubuntu, 24.04 unless given; --arch, amd64 unless given) with what tutorial 00 section 1 installs on a laptop,
 #                 the checkout of this repository's HEAD, goatbuilder and goat built
 #                 from it (laptop-provision.sh).
 # run             the clock. Two VMs on one private segment and nothing else:
@@ -27,7 +27,8 @@
 # Env: LAB_BOX_MEMORY_MB (10240), LAB_LAPTOP_MEMORY_MB (3072), LAB_CPUS (2 each),
 #      LAB_SSH_PORT (2321), LAB_NAME (zsaas), LAB_STEP_TIMEOUT (5400 s per standup call),
 #      LAB_GOATBUILDER_FLAGS (--offline; empty runs the default, which fetches origin).
-# Needs: qemu-system-x86_64, qemu-img, xorriso or cloud-localds, ssh, curl, python3.
+# Needs: qemu-system-x86_64 (amd64) or qemu-system-aarch64 and UEFI firmware (arm64,
+# ops/e2e/vm/vm.sh vm_machine), qemu-img, xorriso or cloud-localds, ssh, curl, python3.
 # Exit: 0 the standup verified and the judge passed; 1 the judge failed (the record names
 # every outside packet and name); 3 the standup or verify failed; 2 usage or environment.
 set -euo pipefail
@@ -38,8 +39,6 @@ PORT="${LAB_SSH_PORT:-2321}"; NAME="${LAB_NAME:-zsaas}"; STEP_TIMEOUT="${LAB_STE
 # goatbuilder's own flag for a site with no route to its source of record (C3,
 # ops/scripts/fresh-source.sh): the run is judged against the checkout's cached origin/main.
 GB_FLAGS="${LAB_GOATBUILDER_FLAGS---offline}"
-UBUNTU_BASE="${UBUNTU_BASE:-https://cloud-images.ubuntu.com/releases/24.04/release}"
-UBUNTU_IMG=ubuntu-24.04-server-cloudimg-amd64.img
 LAPTOP_MAC_UP=52:54:00:00:01:01; LAPTOP_MAC_LAN=52:54:00:00:01:02; BOX_MAC_LAN=52:54:00:00:02:02  # opsec-allow: synthetic QEMU NIC address the lab assigns to its own VM
 LAB_NETS="10.88.0.0/24,fd88::/64,10.0.2.0/24,fec0::/64"
 die() { echo "lab: $*" >&2; exit 2; }
@@ -62,23 +61,31 @@ EOF
 }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-WORK=""; IMAGE=""; RECORD=""; UB_FILE=""
+WORK=""; IMAGE=""; RECORD=""; UB_FILE=""; ARCH=amd64; UBUNTU=24.04
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) WORK="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
     --record) RECORD="$2"; shift 2 ;;
     --ubuntu-img) UB_FILE="$2"; shift 2 ;;
+    --arch) ARCH="$2"; shift 2 ;;
+    --ubuntu) UBUNTU="$2"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 [ -n "$WORK" ] || die "usage: lab.sh prepare-laptop|run --work DIR ..."
+case "$ARCH" in amd64|arm64) ;; *) die "--arch is amd64 or arm64: $ARCH" ;; esac
+printf '%s' "$UBUNTU" | grep -Eqx '[0-9]{2}\.[0-9]{2}' || die "--ubuntu is a release number such as 24.04: $UBUNTU"
+UBUNTU_BASE="${UBUNTU_BASE:-https://cloud-images.ubuntu.com/releases/$UBUNTU/release}"
+UBUNTU_IMG="ubuntu-$UBUNTU-server-cloudimg-$ARCH.img"
+# shellcheck source=ops/e2e/vm/vm.sh
+. "$REPO/ops/e2e/vm/vm.sh"
+ACCEL="$(vm_accel "$ARCH")"
+vm_machine "$ARCH" "$ACCEL" || die "no machine line for $ARCH"
 mkdir -p "$WORK"; WORK="$(cd "$WORK" && pwd)"
-for t in qemu-system-x86_64 qemu-img ssh scp ssh-keygen curl python3 sha256sum; do
+for t in "${VM_QEMU[0]}" qemu-img ssh scp ssh-keygen curl python3 sha256sum; do
   command -v "$t" >/dev/null || die "$t is not installed"
 done
-ACCEL=tcg; CPU=max
-if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ACCEL=kvm; CPU=host; fi
 
 PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null || true; done; }
@@ -121,7 +128,7 @@ wait_gone() { for _ in $(seq 1 120); do kill -0 "$1" 2>/dev/null || return 0; sl
 
 prepare_laptop() {
   local img="$WORK/$UBUNTU_IMG"
-  say "the laptop VM: Ubuntu 24.04 cloud image"
+  say "the laptop VM: Ubuntu $UBUNTU $ARCH cloud image"
   if [ -n "$UB_FILE" ]; then cp "$UB_FILE" "$img"; else curl -fsSL "$UBUNTU_BASE/$UBUNTU_IMG" -o "$img"; fi
   curl -fsSL "$UBUNTU_BASE/SHA256SUMS" -o "$WORK/SHA256SUMS"
   local want got
@@ -136,7 +143,7 @@ prepare_laptop() {
   printf 'version: 2\nethernets:\n  up:\n    match: {macaddress: "%s"}\n    dhcp4: true\n' "$LAPTOP_MAC_UP" > "$s/network-config"
   seed_iso "$WORK/laptop-seed.iso" "$s"
   say "boot it with outside network (before the clock)"
-  qemu-system-x86_64 -machine "q35,accel=$ACCEL" -cpu "$CPU" -m 6144 -smp 4 -display none \
+  "${VM_QEMU[@]}" -m 6144 -smp 4 -display none \
     -serial "file:$WORK/laptop-prepare.console" \
     -drive "file=$WORK/laptop.qcow2,if=virtio,format=qcow2,discard=unmap" \
     -drive "file=$WORK/laptop-seed.iso,if=virtio,format=raw,readonly=on" \
@@ -151,12 +158,13 @@ prepare_laptop() {
     2>&1 | tee "$WORK/laptop-provision.log" || die "laptop provisioning failed (laptop-provision.log)"
   scp -q "${SSH_O[@]}" -i "$WORK/laptop-key" -P "$PORT" lab@127.0.0.1:.ssh/id_ed25519.pub "$WORK/laptop-admin.pub"
   echo "$commit" > "$WORK/laptop-commit"
+  echo "$ARCH" > "$WORK/laptop-arch"
   # A site with no route out brings its packages with it (docs/design/site-bundle.md):
   # the laptop builds the site bundle here, where the network is, and the run installs
   # from it. With --offline (GB_FLAGS) the bundle is the box's only apt source.
-  say "the site bundle: goatbuilder bundle --ubuntu 24.04, with outside network (before the clock)"
+  say "the site bundle: goatbuilder bundle --arch $ARCH --ubuntu $UBUNTU, with outside network (before the clock)"
   goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"
-  on_laptop "bash -lc 'cd ~/goatcore && goatbuilder bundle $NAME --site $NAME --ubuntu 24.04 --out ~/site-bundle'" \
+  on_laptop "bash -lc 'cd ~/goatcore && goatbuilder bundle $NAME --site $NAME --arch $ARCH --ubuntu $UBUNTU --out ~/site-bundle'" \
     2>&1 | tee "$WORK/laptop-bundle.log" || die "the site bundle was not built (laptop-bundle.log)"
   # Docker was only for building the bundle: it does not run on the clock.
   on_laptop "sudo systemctl disable --now docker.service docker.socket containerd.service" >/dev/null 2>&1 \
@@ -168,6 +176,7 @@ prepare_laptop() {
 
 run() {
   [ -f "$WORK/laptop.qcow2" ] || die "no $WORK/laptop.qcow2: run prepare-laptop first"
+  [ "$(cat "$WORK/laptop-arch" 2>/dev/null || echo amd64)" = "$ARCH" ] || die "$WORK/laptop.qcow2 is an $(cat "$WORK/laptop-arch") VM: run with --arch $(cat "$WORK/laptop-arch")"
   [ -n "$IMAGE" ] && [ -f "$IMAGE" ] || die "--image names the goatlite prepared image (ops/vm-image/build.sh)"
   [ -n "$RECORD" ] || die "--record names the directory for the run's record"
   mkdir -p "$RECORD"; RECORD="$(cd "$RECORD" && pwd)"
@@ -198,7 +207,7 @@ EOF
 
   say "boot the laptop and the box on the private segment (accel=$ACCEL)"
   local sock="$r/lan.sock"
-  qemu-system-x86_64 -machine "q35,accel=$ACCEL" -cpu "$CPU" -m "$LAPTOP_MEM" -smp "$CPUS" -display none \
+  "${VM_QEMU[@]}" -m "$LAPTOP_MEM" -smp "$CPUS" -display none \
     -serial "file:$RECORD/laptop.console" \
     -drive "file=$r/laptop.qcow2,if=virtio,format=qcow2" -drive "file=$r/laptop-seed.iso,if=virtio,format=raw,readonly=on" \
     -netdev "user,id=up,restrict=on,ipv6-net=fec0::/64,hostfwd=tcp:127.0.0.1:$PORT-:22" \
@@ -208,7 +217,7 @@ EOF
   local ql=$!; PIDS="$PIDS $ql"
   for _ in $(seq 1 100); do [ -S "$sock" ] && break; sleep 0.2; done
   [ -S "$sock" ] || die "the laptop VM did not open the segment socket"
-  qemu-system-x86_64 -machine "q35,accel=$ACCEL" -cpu "$CPU" -m "$BOX_MEM" -smp "$CPUS" -display none \
+  "${VM_QEMU[@]}" -m "$BOX_MEM" -smp "$CPUS" -display none \
     -serial "file:$RECORD/box.console" \
     -drive "file=$r/box.qcow2,if=virtio,format=qcow2" -drive "file=$r/box-seed.iso,if=virtio,format=raw,readonly=on" \
     -netdev "stream,id=lan,server=off,addr.type=unix,addr.path=$sock" -device "virtio-net-pci,netdev=lan,mac=$BOX_MAC_LAN" &

@@ -69,6 +69,13 @@ ops/e2e/vm/founder.sh --work /path/lab --image /path/image/goatlite-ubuntu-24.04
   [--phase-11-stand-in [--joiner-site beta]] [--keep]
 ```
 
+`--arch arm64` and `--ubuntu 26.04`, given the same to all three commands, run the
+founder, the node and every `--then` machine as arm64 VMs of that Ubuntu release, on
+an arm64 machine with KVM (built; not yet measured). The emulator and its machine line
+come from one place, `vm_machine` in `vm.sh`: q35 for amd64, virt with UEFI firmware for
+arm64. The phone's stand-in (`--node-image debian-13`) and `--then first-bite` are
+amd64 only, and refuse `--arch arm64`.
+
 Three shapes, each named in the record (`declared_stop`, `node_site`, `stand_ins`,
 `declarations`, `not_run`):
 

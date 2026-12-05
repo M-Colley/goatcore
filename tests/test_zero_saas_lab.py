@@ -117,7 +117,7 @@ class LabStandsUpFromTheSiteBundle(unittest.TestCase):
 
     def test_the_laptop_builds_the_bundle_before_the_clock(self):
         prepare = function_body("prepare_laptop")
-        self.assertRegex(prepare, r"goatbuilder bundle \$NAME --site \$NAME --ubuntu 24\.04 --out ~/site-bundle",
+        self.assertRegex(prepare, r"goatbuilder bundle \$NAME --site \$NAME --arch \$ARCH --ubuntu \$UBUNTU --out ~/site-bundle",
                          "prepare-laptop, with outside network, builds the site bundle")
         self.assertNotIn("goatbuilder bundle", function_body("run"), "nothing is fetched on the clock")
 
