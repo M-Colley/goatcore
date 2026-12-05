@@ -48,11 +48,23 @@ def run(*args: str, input: str | None = None) -> str:
     return p.stdout
 
 
-def gh_api(path: str, method: str = "GET", fields: dict | None = None) -> object:
+def api_args(path: str, method: str = "GET", fields: dict | None = None) -> list[str]:
+    """The gh api command line. A string field goes as -f (sent as a string);
+    a bool or int goes as -F, which gh sends as a JSON boolean or number, so
+    {"force": True} reaches GitHub as force: true (a string "true" is refused, HTTP 422)."""
     args = ["gh", "api", "-X", method, path]
     for k, v in (fields or {}).items():
-        args += ["-f", f"{k}={v}"]
-    out = run(*args)
+        if isinstance(v, bool):
+            args += ["-F", f"{k}={'true' if v else 'false'}"]
+        elif isinstance(v, int):
+            args += ["-F", f"{k}={v}"]
+        else:
+            args += ["-f", f"{k}={v}"]
+    return args
+
+
+def gh_api(path: str, method: str = "GET", fields: dict | None = None) -> object:
+    out = run(*api_args(path, method, fields))
     return json.loads(out) if out.strip() else None
 
 
@@ -146,7 +158,7 @@ def main() -> int:
 
     # A fresh commit of the split's tree on sync/goatcore, starting at main.
     if pr or gh_api_exists(a.repo, BRANCH):
-        gh_api(f"repos/{a.repo}/git/refs/heads/{BRANCH}", "PATCH", {"sha": main_head, "force": "true"})
+        gh_api(f"repos/{a.repo}/git/refs/heads/{BRANCH}", "PATCH", {"sha": main_head, "force": True})
     else:
         gh_api(f"repos/{a.repo}/git/refs", "POST", {"ref": f"refs/heads/{BRANCH}", "sha": main_head})
     changes = file_changes("refs/mirror/main", a.split)

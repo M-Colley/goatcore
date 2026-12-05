@@ -47,7 +47,7 @@ jobs:
             exit 1
           fi
 
-      - name: Mint the App's installation token (this repository, contents and workflows)
+      - name: Mint the App's installation token (this repository: contents, pull requests and workflows)
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -93,6 +93,10 @@ jobs:
             git -c http.extraheader="AUTHORIZATION: basic $auth" push --force-with-lease="refs/heads/goatcore-history:${current}" "$remote" split:refs/heads/goatcore-history
             echo "goatcore-history -> $(git rev-parse --short split)"
           fi
+
+      - name: The sync script's own tests pass
+        working-directory: goatcore
+        run: python3 -m unittest discover -s ops/postgres/change-journal/mirror -p 'test_*.py'
 
       - name: Bring main to the split's tree through a pull request
         working-directory: goatcore
