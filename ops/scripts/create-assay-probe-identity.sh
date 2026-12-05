@@ -146,6 +146,13 @@ if ! on_host "command -v goat >/dev/null"; then
     || die "goat is not on PATH here, and $MGMT_HOST has none: this step installs there the goat-cli release of this machine's goat. Build it (docs/tutorials/00-goatlite.md section 1), put it on PATH, then re-run"
   ver="$(goat --version 2>/dev/null | awk '{print $2}')" || ver=""
   [ -n "$ver" ] || die "goat is on PATH here but 'goat --version' names no version: rebuild it (docs/tutorials/00-goatlite.md section 1), then re-run"
+  if [ "${GOAT_DEPLOY_OFFLINE:-}" = 1 ]; then
+    # A site with no route out cannot reach the release: the host gets the goat this
+    # machine runs, sent over the ssh connection this script already uses.
+    echo "installing goat $ver on $MGMT_HOST from this machine ($(command -v goat)); offline, the host fetches nothing"
+    on_host "set -e; t=\$(mktemp); cat > \"\$t\"; sudo install -m 0755 \"\$t\" /usr/local/bin/goat; rm -f \"\$t\"" < "$(command -v goat)" \
+      || die "could not install this machine's goat on $MGMT_HOST (no sudo, or no room): install goat there by hand, then re-run"
+  else
   echo "installing goat $ver on $MGMT_HOST from $GOAT_RELEASES/goat-cli-v$ver"
   on_host "set -e; case \$(uname -m) in x86_64) a=amd64 ;; aarch64|arm64) a=arm64 ;; *) echo \"no goat-cli release for \$(uname -m)\" >&2; exit 1 ;; esac
     t=\$(mktemp -d); cd \"\$t\"
@@ -155,6 +162,7 @@ if ! on_host "command -v goat >/dev/null"; then
     sudo install -m 0755 goat-linux-\$a /usr/local/bin/goat
     rm -f goat-linux-\$a goat-linux-\$a.sha256; cd /; rmdir \"\$t\"" \
     || die "could not install goat $ver on $MGMT_HOST (no release goat-cli-v$ver, no network, or no sudo): install goat there by hand, then re-run"
+  fi
   on_host "goat --version" || die "goat installed on $MGMT_HOST but does not run"
 fi
 

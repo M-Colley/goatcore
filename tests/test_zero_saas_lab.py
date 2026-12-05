@@ -144,3 +144,61 @@ class LabStandsUpFromTheSiteBundle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabFinishesWithTheAcceptanceGate(unittest.TestCase):
+    """The lab's goatlite is finished as tutorial 00 section 7 says: the values the assay
+    reads, the goatnet's probe identity, then `goatbuilder assay`, whose every applicable
+    row is PASS (it exits non-zero while any is not). `goatbuilder verify` reads one
+    component's deploy ledger (it takes a component) and does not finish a site."""
+
+    def test_the_run_finishes_with_the_tutorial_s_assay_on_the_clock(self):
+        run = function_body("run")
+        self.assertNotRegex(run, r'goatbuilder \$GB_FLAGS verify --env \$NAME"', "verify takes a component: it is not the site's acceptance gate")
+        values = run.find("python3 ops/validation/generate-values.py $NAME")
+        ident = run.find("ops/scripts/create-assay-probe-identity.sh $NAME")
+        assay = run.find("goatbuilder $GB_FLAGS assay $NAME")
+        self.assertTrue(values > 0 and ident > values and assay > ident, "values, then the probe identity, then the assay, as tutorial 00 section 7")
+        self.assertLess(assay, run.find('t1="$(date +%s.%N)"'), "the assay runs on the clock, so the judge sees its packets")
+        self.assertIn('tee "$RECORD/assay.log"', run)
+
+    def test_an_offline_run_s_probe_identity_fetches_nothing_on_the_box(self):
+        # The script installs goat on the box; offline it sends this machine's goat
+        # instead of having the box fetch the release (tests/test_create_assay_probe_identity.py).
+        run = function_body("run")
+        self.assertIn('*" --offline "*) offline_env="env GOAT_DEPLOY_OFFLINE=1 "', run)
+        self.assertIn('gb "${offline_env}ops/scripts/create-assay-probe-identity.sh $NAME"', run)
+        self.assertIn('gb "${offline_env}python3 ops/validation/generate-values.py $NAME"', run, "nor does the values step ask an outside resolver")
+
+    def test_the_laptop_trusts_the_goatnet_s_root_before_the_assay(self):
+        # Tutorial 00 has the person trust the goatnet's root on the laptop before the
+        # assay; without it every HTTPS row the laptop runs answers HTTP 000.
+        run = function_body("run")
+        trust = run.find("sudo cp ops/enrollment/ca/$NAME/root-cert.pem /usr/local/share/ca-certificates/$NAME-root.crt && sudo update-ca-certificates")
+        self.assertTrue(0 < trust < run.find("goatbuilder $GB_FLAGS assay $NAME"), "the root is trusted, as the tutorial says, before the assay")
+        tut = (ROOT / "docs/tutorials/00-goatlite.md").read_text()
+        self.assertIn("sudo cp ops/enrollment/ca/pasture/root-cert.pem /usr/local/share/ca-certificates/pasture-root.crt", tut)
+
+    def test_the_tutorial_still_finishes_that_way(self):
+        tut = (ROOT / "docs/tutorials/00-goatlite.md").read_text()
+        for line in ("python3 ops/validation/generate-values.py pasture", "ops/scripts/create-assay-probe-identity.sh pasture", "goatbuilder assay pasture"):
+            self.assertIn(line, tut)
+
+
+class LabNamesTheStepThatFailed(unittest.TestCase):
+    """A run that ends with exit 3 (the stand-up or its acceptance gate did not exit 0)
+    names the step that failed and its log, in its output and in summary.json, so a
+    reader of the job's log needs nothing else to find it."""
+
+    def test_every_step_on_the_clock_names_itself_when_it_fails(self):
+        run = function_body("run")
+        self.assertNotRegex(run, r"\|\| rc=\$\?\n", "no step sets rc without naming itself")
+        for log in ("standup-1.log", "phase11.log", "standup-12.log", "assay-setup.log", "assay.log"):
+            self.assertRegex(run, r'tee "\$RECORD/' + re.escape(log) + r'" \|\| failed "[^"]+" "' + re.escape(log) + r'"',
+                             f"the step writing {log} names itself on failure")
+
+    def test_exit_3_prints_the_failed_step_and_the_summary_keeps_it(self):
+        # run()'s summary is a Python heredoc whose dict closes at column 0, so read the file.
+        self.assertRegex(LAB_SH, r'echo "lab: FAILED: \$FAILED_STEP[^"]*"[^\n]*\n[^\n]*exit 3', "exit 3 follows a line naming the failed step")
+        self.assertIn('"failed_step": failed_step', LAB_SH, "summary.json keeps the failed step")
+        self.assertIn("lab: FAILED", LAB_SH)

@@ -20,7 +20,8 @@
 #                 every packet either machine sends is in the record whatever the guests
 #                 do. On the laptop: goatlite.yaml, `goatbuilder standup`, the phase-11
 #                 stand-in (phase11-answer.mjs, lab only), the resume from 12, then
-#                 `goatbuilder verify` and `status`. judge.py then reads the pcaps over the
+#                 the acceptance gate (`goatbuilder assay`, tutorial 00 section 7) and
+#                 `status`. judge.py then reads the pcaps over the
 #                 clock's window: PASS only with no packet to an outside address and no DNS
 #                 question for an outside name.
 #
@@ -180,6 +181,10 @@ run() {
   [ -n "$IMAGE" ] && [ -f "$IMAGE" ] || die "--image names the goatlite prepared image (ops/vm-image/build.sh)"
   [ -n "$RECORD" ] || die "--record names the directory for the run's record"
   mkdir -p "$RECORD"; RECORD="$(cd "$RECORD" && pwd)"
+  # The step on the clock that failed first, and its log, named in the output and in
+  # summary.json: exit 3 says which step it was.
+  FAILED_STEP=""
+  failed() { rc=${PIPESTATUS[0]:-1}; [ "$rc" != 0 ] || rc=1; [ -n "$FAILED_STEP" ] || FAILED_STEP="$1 (exit $rc; record/$2)"; }
   IMAGE="$(cd "$(dirname "$IMAGE")" && pwd)/$(basename "$IMAGE")"
   local r="$WORK/run"; rm -rf "$r"; mkdir -p "$r"
   qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$r/laptop.qcow2"
@@ -261,20 +266,33 @@ EOF
   gb() { on_laptop "bash -lc 'cd ~/goatcore && timeout $STEP_TIMEOUT $*'" ; }
   t0="$(date +%s.%N)"; echo "$t0" > "$RECORD/clock-start"
   say "the clock starts: goatbuilder standup $NAME"
-  gb "goatbuilder $GB_FLAGS standup $NAME --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-1.log" || rc=$?
+  gb "goatbuilder $GB_FLAGS standup $NAME --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-1.log" || failed "the stand-up, phases 1-14" "standup-1.log"
   if [ "$rc" = 0 ] && grep -q "OPERATOR STEP" "$RECORD/standup-1.log"; then
     say "phase 11: the lab's stand-in for the person (laptop-phase11.sh, lab only)"
     on_laptop "bash -lc 'GB_FLAGS=\"$GB_FLAGS\" bash /tmp/laptop-phase11.sh $NAME $zone admin@example.org /tmp/phase11-answer.mjs'" 2>&1 \
-      | tee "$RECORD/phase11.log" || rc=$?
+      | tee "$RECORD/phase11.log" || failed "the phase-11 stand-in (laptop-phase11.sh)" "phase11.log"
     if [ "$rc" = 0 ]; then
-      gb "goatbuilder $GB_FLAGS standup $NAME --site $NAME --from 12 --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-12.log" || rc=$?
+      gb "goatbuilder $GB_FLAGS standup $NAME --site $NAME --from 12 --bundle ~/site-bundle --ack zero-saas-lab --yes" 2>&1 | tee "$RECORD/standup-12.log" || failed "the stand-up from phase 12" "standup-12.log"
     fi
   elif [ "$rc" = 0 ]; then
     echo "lab: the standup did not stop at phase 11; nothing to answer"
   fi
   if [ "$rc" = 0 ]; then
-    say "verify and status"
-    gb "goatbuilder $GB_FLAGS verify --env $NAME" 2>&1 | tee "$RECORD/verify.log" || rc=$?
+    # Finished as tutorial 00 section 7 says: the values the assay reads, the goatnet's
+    # probe identity, then the acceptance gate, which exits non-zero until every
+    # applicable row is PASS. On the clock, so the judge sees what the assay sends.
+    say "the acceptance gate (tutorial 00 section 7): goatbuilder assay $NAME"
+    # Offline, the values step asks no outside resolver, and the probe identity's script
+    # sends the box this laptop's goat rather than have the box fetch the release.
+    local offline_env=""
+    case " $GB_FLAGS " in *" --offline "*) offline_env="env GOAT_DEPLOY_OFFLINE=1 " ;; esac
+    # The laptop trusts the goatnet's root, as tutorial 00 has the person do before the
+    # assay: the rows it runs from the laptop reach the box over HTTPS.
+    { gb "sudo cp ops/enrollment/ca/$NAME/root-cert.pem /usr/local/share/ca-certificates/$NAME-root.crt && sudo update-ca-certificates" \
+        && gb "${offline_env}python3 ops/validation/generate-values.py $NAME" && gb "${offline_env}ops/scripts/create-assay-probe-identity.sh $NAME"; } 2>&1 | tee "$RECORD/assay-setup.log" || failed "the assay set-up (the root trusted, generate-values.py, create-assay-probe-identity.sh)" "assay-setup.log"
+    if [ "$rc" = 0 ]; then
+      gb "goatbuilder $GB_FLAGS assay $NAME" 2>&1 | tee "$RECORD/assay.log" || failed "the acceptance gate, goatbuilder assay" "assay.log"
+    fi
     gb "goatbuilder $GB_FLAGS status --env $NAME" 2>&1 | tee "$RECORD/status.log" || true
   fi
   t1="$(date +%s.%N)"; echo "$t1" > "$RECORD/clock-stop"
@@ -295,13 +313,14 @@ EOF
   local jrc=0
   python3 "$HERE/judge.py" --lab "$LAB_NETS" --zone "$zone" --from "$t0" --to "$t1" \
     --out "$RECORD/verdict.json" "$RECORD/laptop-up.pcap" "$RECORD/segment.pcap" > /dev/null || jrc=$?
-  python3 - "$RECORD" "$stand" "$jrc" "$t0" "$t1" "$(git -C "$REPO" rev-parse HEAD)" "$(cat "$WORK/laptop-commit")" "$ACCEL" <<'PY'
+  python3 - "$RECORD" "$stand" "$jrc" "$t0" "$t1" "$(git -C "$REPO" rev-parse HEAD)" "$(cat "$WORK/laptop-commit")" "$ACCEL" "$FAILED_STEP" <<'PY'
 import json, sys
-rec, stand, jrc, t0, t1, head, laptop, accel = sys.argv[1:9]
+rec, stand, jrc, t0, t1, head, laptop, accel, failed_step = sys.argv[1:10]
 v = json.load(open(f"{rec}/verdict.json"))
 summary = {
     "schema": "goatlite-zero-saas-run/v1",
     "standup_and_verify_exit": int(stand),
+    "failed_step": failed_step or None,
     "judge_exit": int(jrc),
     "result": "pass" if int(stand) == 0 and int(jrc) == 0 else "fail",
     "clock_seconds": round(float(t1) - float(t0)),
@@ -315,7 +334,10 @@ print(json.dumps(summary, indent=2))
 print("outside packets:", json.dumps(v["outside_packets"], indent=2))
 print("outside names:", json.dumps(v["outside_names"], indent=2))
 PY
-  if [ "$stand" != 0 ]; then exit 3; fi
+  if [ "$stand" != 0 ]; then
+    echo "lab: FAILED: $FAILED_STEP" >&2
+    exit 3
+  fi
   [ "$jrc" = 0 ] || exit 1
 }
 

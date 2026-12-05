@@ -14,7 +14,7 @@ outside address or asks DNS for an outside name.** A run that passes this also p
 account", since an account is always reached over the network.
 
 - **The machines:** the laptop that runs `goatbuilder` and the box it stands up.
-- **The clock:** from `goatbuilder standup` starting to `goatbuilder verify` finishing,
+- **The clock:** from `goatbuilder standup` starting to `goatbuilder assay`, the acceptance gate of tutorial 00 section 7, finishing,
   including phase 11.
 - **Outside the clock, as for every timed run:** building the box image
   (`ops/vm-image/build.sh`, which pulls every image) and preparing the laptop

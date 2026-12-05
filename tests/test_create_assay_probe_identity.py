@@ -32,7 +32,7 @@ def write(p, text, mode=0o644):
 
 
 class GoatOnPath(unittest.TestCase):
-    def run_script(self, goat_here):
+    def run_script(self, goat_here, offline=False, seen=None):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             repo = d / "repo"
@@ -68,17 +68,28 @@ class GoatOnPath(unittest.TestCase):
                 if w:
                     (bin_ / t).symlink_to(w)
             # The host answers every command, and has no goat.
-            write(bin_ / "ssh", """\
+            # Each command the host is sent, and what came on its stdin, are recorded.
+            log = d / "ssh.log"
+            write(bin_ / "ssh", f"""\
                 #!/bin/sh
                 case "$*" in *"command -v goat"*) exit 1 ;; esac
+                printf '%s\\n' "$*" >> {log}
+                case "$*" in *"install"*) cat > {d}/stdin.bin ;; esac
                 exit 0
                 """, 0o755)
             if goat_here:
                 write(bin_ / "goat", "#!/bin/sh\necho 'goat 0.12.0'\n", 0o755)
             env = {"PATH": str(bin_), "HOME": str(d), "ASSAY_VALUES": str(values),
                    "MGMT_HOST": "100.127.0.10", "GOAT_RELEASES": "http://192.0.2.1/none"}
-            return subprocess.run(["bash", str(repo / "ops" / "scripts" / SCRIPT.name), "zagros"],
-                                  capture_output=True, text=True, timeout=60, env=env)
+            if offline:
+                env["GOAT_DEPLOY_OFFLINE"] = "1"
+            r = subprocess.run(["bash", str(repo / "ops" / "scripts" / SCRIPT.name), "zagros"],
+                               capture_output=True, text=True, timeout=60, env=env)
+            if seen is not None:
+                seen["ssh"] = log.read_text() if log.exists() else ""
+                seen["stdin"] = (d / "stdin.bin").read_bytes() if (d / "stdin.bin").exists() else b""
+                seen["goat"] = (bin_ / "goat").read_bytes() if (bin_ / "goat").exists() else b""
+            return r
 
     def test_no_goat_here_or_on_the_host_says_so(self):
         r = self.run_script(goat_here=False)
@@ -89,6 +100,23 @@ class GoatOnPath(unittest.TestCase):
     def test_goat_here_is_the_version_installed_on_the_host(self):
         r = self.run_script(goat_here=True)
         self.assertIn("installing goat 0.12.0 on 100.127.0.10", r.stdout, r.stderr)
+
+    def test_offline_the_host_gets_this_machine_s_goat_and_fetches_nothing(self):
+        # A site with no route out (GOAT_DEPLOY_OFFLINE=1, as goatbuilder --offline
+        # sets it) cannot reach the release; its host gets the goat this machine runs,
+        # over the ssh connection the script already uses.
+        seen = {}
+        r = self.run_script(goat_here=True, offline=True, seen=seen)
+        self.assertIn("installing goat 0.12.0 on 100.127.0.10 from this machine", r.stdout, r.stderr)
+        self.assertNotIn("curl", seen["ssh"], "the host fetches nothing")
+        self.assertNotIn("192.0.2.1", seen["ssh"])
+        self.assertEqual(seen["stdin"], seen["goat"], "the host is sent this machine's goat binary")
+
+    def test_online_the_host_fetches_the_release(self):
+        seen = {}
+        self.run_script(goat_here=True, seen=seen)
+        self.assertIn("curl", seen["ssh"])
+        self.assertIn("http://192.0.2.1/none/goat-cli-v0.12.0/", seen["ssh"])
 
 
 if __name__ == "__main__":
