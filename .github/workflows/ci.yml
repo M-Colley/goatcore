@@ -39,6 +39,7 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
       rpi: ${{ steps.classify.outputs.rpi }}
       go: ${{ steps.classify.outputs.go }}
+      portal: ${{ steps.classify.outputs.portal }}
     steps:
       # A pull_request checkout is the test merge commit; its first parent is
       # the base, so depth 2 is enough to diff the pull request's own changes.
@@ -52,6 +53,7 @@ jobs:
           code=false
           rpi=false
           go=false
+          portal=false
           # The go job's inputs: every Go module, plus the paths outside them
           # that Go code reads (ops/ci/go-job-inputs.txt, kept complete by
           # ops/ci/check-go-job-inputs.py).
@@ -60,11 +62,13 @@ jobs:
             code=true
             rpi=true
             go=true
+            portal=true
           elif ! files=$(git diff --name-only HEAD^1 HEAD); then
             echo "cannot diff against the base: running everything"
             code=true
             rpi=true
             go=true
+            portal=true
           else
             while IFS= read -r f; do
               [ -z "$f" ] && continue
@@ -81,6 +85,9 @@ jobs:
               case "$f" in
                 ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
               esac
+              case "$f" in
+                ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
+              esac
               for d in $go_inputs; do
                 case "$f" in "$d"|"$d"/*) go=true ;; esac
               done
@@ -92,6 +99,8 @@ jobs:
           echo "rpi=$rpi" >> "$GITHUB_OUTPUT"
           echo "go=$go"
           echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "portal=$portal"
+          echo "portal=$portal" >> "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -170,6 +179,15 @@ jobs:
             ( cd "$gm" && go test ./... ) || rc=1
           done
           exit $rc
+
+  # The portal backend's tests against Postgres (goat-zenoh-portal-test.yml);
+  # the go job runs them without a database, where the registry tests skip.
+  goat-zenoh-portal-test:
+    needs: changes
+    if: needs.changes.outputs.portal == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/goat-zenoh-portal-test.yml
 
   python-and-ansible:
     needs: changes
@@ -803,7 +821,7 @@ jobs:
   # `needs`. docs/design/ci-discipline.md, "Merge queue".
   ci-result:
     if: always()
-    needs: [changes, rust, go, python-and-ansible, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards]
+    needs: [changes, rust, go, python-and-ansible, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
