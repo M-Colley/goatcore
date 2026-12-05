@@ -11,3 +11,6 @@
 # 0.6.0: the known issue of a federate run killed in phase 11, added after the release
 # by its notes change (#598).
 0.6.0 sha256:cf31ee31d6a695d8d8cba6f02f518e2ca296c0a5f536019ae087f7b137afc5c6
+# 0.17.0: marked withdrawn, not released, before any tag (#2504); its release commit
+# merged before the fixes it was cut for. The 0.18.0 release change folds it into 0.18.0.
+0.17.0 sha256:265299351efebe185979f3ebbab066ad509d0a0fc2e600615ac6bc33649c0cc0

@@ -12,6 +12,8 @@ Changes since the last release are one file each in `crates/goatbuilder/changelo
 
 ## 0.17.0 — 2026-12-05
 
+Withdrawn, not released: its release commit merged before the fixes it was cut for, and it was never tagged. Its changes ship in 0.18.0.
+
 ### For someone deploying
 
 #### Added: goatbuilder bundle reads a host-wide image cache before any registry (GOATBUILDER_IMAGE_CACHE)
