@@ -1057,6 +1057,14 @@ PY
     # Written after the copy above: a copied file sorts after the site's vars.yml and
     # would name the joining site as its own peer.
     on_laptop "cd ~/goatcore && printf 'participates_in_spock: true\ninter_site_spock_topology: explicit\ninter_site_spock_peers: [$JSITE]\nory_spock_enabled: true\n' >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml"
+    # The goatnet's hub (ADR 1205 D8, D10): the founder site, named the same in both sites'
+    # group_vars, as every site of a goatnet names its hub. Without it ory-narrow-repset
+    # leaves goat_hub_site empty and the Kratos store refuses every PLATFORM-ADMIN grant at
+    # every site, the founder's own included (ops/postgres/spock/hub-authority/kratos.sql).
+    # join-node phase 13 writes goat_hub_site from it at both sites: spock-mesh-wire, on the
+    # founder (its mirror) and on the joiner, runs ory-narrow-repset.
+    on_laptop "cd ~/goatcore/ops/ansible/group_vars && for g in ${NET}_hosts $JG; do grep -qs '^goatnet_hub_site:' \$g/zz-vm-hub.yml || printf 'goatnet_hub_site: $NET\n' >> \$g/zz-vm-hub.yml; done"
+    DECLS+=("the goatnet's hub, the founder site $NET: goatnet_hub_site in group_vars/${NET}_hosts and group_vars/$JG (zz-vm-hub.yml), which ory-narrow-repset writes into goat_hub_site at each site (ADR 1205 D8, D10)")
     # The joining site and the founder recognise each other's SPIRE trust domains by
     # federation (ADR 1164 D2; join-node refuses without it, GB-467): each publishes
     # its bundle endpoint on its mesh address and takes the other's bundle from the

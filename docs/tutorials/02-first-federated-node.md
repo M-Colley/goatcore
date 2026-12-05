@@ -97,6 +97,12 @@ checkpoint 2 on hardware proves.
    `[mgmt_hosts:children]` in `inventory/mgmt-hosts.ini`: replication finds its
    peers by walking that group, and the config preflight fails, naming the line
    to add, when a site running the management stack is missing from it.
+   Both sites also name the goatnet's hub, the founder site, with the same
+   `goatnet_hub_site: <founder-site>` in their group_vars
+   ([`goatnet-hub.example.yml`](../../ops/ansible/group_vars/_examples/goatnet-hub.example.yml)).
+   Without it no site can make a platform admin, the founder included: the
+   identity store refuses the grant until the hub is named before `join-node`
+   wires replication (its phase 13 records the hub at both sites).
 3. **The pins.** The joiner's member group added to the goatnet's row in
    `ops/pins/fleet-pins.yaml`, with `absent: true` for components that are
    single-homed on the founder. The admin write components (portal, id console,
