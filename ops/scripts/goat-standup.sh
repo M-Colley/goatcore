@@ -517,9 +517,102 @@ if [ "$JOINER" = 1 ] && [ "$PROFILE" = internet ] && [ -n "$JOIN_FOUNDER_SITE" ]
   fi
   [ -n "$FOUNDER_ZONE" ] || FOUNDER_ZONE="$MESH_DNS_ZONE"
   MESH_DNS_GROUP_NAME="$SITE-mesh-dns"
-  MESH_DNS_API="https://$FOUNDER_ZONE/api"
   MESH_DNS_TOKEN="$(printf '%s' "$FOUNDER_US" | tr '[:lower:]' '[:upper:]')_NB_API_TOKEN"
   MESH_DNS_PEER_GROUP="${FOUNDER_US}_hosts"
+  # The founder's management and, on a goatnet that names a hub, where the
+  # site's nameserver group is written (class 5, GB-560), as joinnode.rs
+  # mesh_dns_values, declared_hub and mesh_dns_at_hub read them: a key's value
+  # is the last of the group's files that sets it, taken only as a plain string
+  # (group_value). Printed as shell assignments, each value quoted.
+  mesh_dns_hub_vars="$(python3 - "$REPO/ops/ansible/group_vars" "$GROUP" "${FOUNDER_US}_hosts" "$SITE" <<'PY'
+import glob, os, shlex, sys
+import yaml
+gv, group, founder_group, site = sys.argv[1:]
+def docs(g):
+    files = [os.path.join(gv, g + ".yml"), os.path.join(gv, g + ".yaml")]
+    d = os.path.join(gv, g)
+    if os.path.isdir(d):
+        files += sorted(p for p in glob.glob(os.path.join(d, "*")) if p.endswith((".yml", ".yaml")))
+    out = []
+    for f in reversed(files):
+        try:
+            with open(f) as fh:
+                out.append(yaml.safe_load(fh))
+        except Exception:
+            continue
+    return [x for x in out if isinstance(x, dict)]
+def value(g, k):
+    for x in docs(g):
+        if k in x:
+            return x[k]
+    return None
+def plain(g, k):
+    v = value(g, k)
+    return v.strip() if isinstance(v, str) and v.strip() and "{{" not in v else None
+def abool(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v == 1
+    return isinstance(v, str) and v.lower() in ("yes", "on", "1", "true")
+def first(path, key):
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return ""
+    for l in lines:
+        s = l.lstrip()
+        if s.startswith(key + ":"):
+            w = s[len(key) + 1:].split()
+            return (w[0] if w else "").replace('"', "").replace("'", "")
+    return ""
+def pair(path):
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return False
+    return any(l.lstrip().startswith("intra_site_pair:") and l.lstrip()[len("intra_site_pair:"):].lstrip().startswith("true") for l in lines)
+def hub_group(hub):
+    found = []
+    for e in sorted(os.listdir(gv)) if os.path.isdir(gv) else []:
+        vars_ = os.path.join(gv, e, "vars.yml")
+        i = first(vars_, "site_id").replace("-", "_")
+        if i and e == i + "_hosts" and i + ("_a" if pair(vars_) else "") == hub:
+            found.append(e)
+    return found[0] if len(found) == 1 else None
+say = lambda k, v: print(f"{k}={shlex.quote(v)}")
+api_zone = plain(founder_group, "public_mgmt_fqdn") or plain(founder_group, "site_dns_zone")
+if not api_zone:
+    print(f"GB-497: {site}'s mesh DNS step registers its nameserver group through {founder_group.removesuffix('_hosts').replace('_', '-')}'s management API, and group_vars/{founder_group} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there (public_mgmt_fqdn: the name the founder's management answers at), then run again", file=sys.stderr)
+    sys.exit(3)
+say("MESH_DNS_API", f"https://{api_zone}/api")
+hub = plain(group, "goatnet_hub_site") or plain("all", "goatnet_hub_site")
+hg = hub_group(hub) if hub else None
+if not hg or hg == group:
+    sys.exit(0)
+if hg == founder_group:
+    api, token = f"https://{api_zone}/api", founder_group.removesuffix("_hosts").upper() + "_NB_API_TOKEN"
+else:
+    z = plain(hg, "public_mgmt_fqdn") or plain(hg, "site_dns_zone")
+    if not z:
+        print(f"GB-497: {site}'s nameserver group is written through the goatnet's hub's management ({hub}), and group_vars/{hg} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there, then run again", file=sys.stderr)
+        sys.exit(3)
+    api, token = f"https://{z}/api", hg.removesuffix("_hosts").upper() + "_NB_API_TOKEN"
+own, allv = value(group, "handset_dns_enabled"), value("all", "handset_dns_enabled")
+if abool(own if own is not None else allv):
+    prefix = plain(group, "netbird_site_prefix") or site.upper()
+    handset = f"-e handset_dns_enabled=true -e handset_dns_group_name={site}-handset-dns -e handset_dns_group_member={prefix}-HANDSET"
+else:
+    handset = "-e handset_dns_enabled=false"
+say("MESH_DNS_HUB", hub)
+say("MESH_DNS_HUB_GROUP", hg)
+say("MESH_DNS_HUB_API", api)
+say("MESH_DNS_HUB_TOKEN", token)
+say("MESH_DNS_HUB_HANDSET", handset)
+PY
+)" || exit 1
+  MESH_DNS_HUB=""; MESH_DNS_HUB_GROUP=""; MESH_DNS_HUB_API=""; MESH_DNS_HUB_TOKEN=""; MESH_DNS_HUB_HANDSET=""
+  eval "$mesh_dns_hub_vars"
 fi
 
 # The NetBird ACL this standup applies and checks (ADR 1185). A founder applies
@@ -1605,7 +1698,19 @@ fi
 #      A joining site serves the goatnet's zone as its own nameserver group,
 #      this replica first and the founder's second, written through the
 #      founder's management (ADR 1235), after a gate on the founder's API token.
-if [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ]; then
+#      On a goatnet that names a hub, only the hub creates a nameserver group
+#      (class 5, GB-560): the site's run deploys the replica and writes no
+#      NetBird object, and the group is written by the play's NetBird part run
+#      on the hub's group, as join-node and goatbuilder standup do.
+if [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ] && [ -n "$MESH_DNS_HUB" ]; then
+mesh_dns_servers='{"mesh_dns_servers": [{"host": "{{ groups[\"'"$GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$GROUP"'\"][0]].mesh_ip_a }}"}, {"host": "{{ groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0]].mesh_ip_a }}"}]}'
+step 12 GATE "[internet, joiner] the hub's management API token ($MESH_DNS_HUB_TOKEN) resolves, before the site changes; the play asserts it on every run" \
+  "'$REPO/ops/scripts/with-secrets' '$REPO/ops/scripts/require-secret.sh' GB-281 $(sh_word "$MESH_DNS_HUB_TOKEN") $(sh_quote "the mesh DNS step registers this site's nameserver group through the founder's management API with it")"
+step 12 A "[internet, joiner] mesh CoreDNS: a replica of the goatnet's zone ($MESH_DNS_ZONE, ops/dns/$MESH_DNS_DIR/mesh-hosts); it writes no NetBird object: the site's nameserver group is written at the goatnet's hub, next" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml --limit $GROUP -e mesh_dns_zone_dir_name=$(sh_word "$MESH_DNS_DIR") -e mesh_coredns_smoke_test_name=$(sh_word "$MESH_DNS_NAME") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") -e mesh_dns_register_group=false"
+step 12 A "[internet, joiner] the site's own nameserver group $MESH_DNS_GROUP_NAME, its replica first and $JOIN_FOUNDER_SITE's second, written at the goatnet's hub ($MESH_DNS_HUB, $MESH_DNS_HUB_GROUP; goat-coredns.yml's NetBird part, whose class-5 check judges the hub)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -l $MESH_DNS_HUB_GROUP --tags netbird-nameserver -e netbird_nameserver_group_name=$(sh_word "$MESH_DNS_GROUP_NAME") -e netbird_nameserver_domain=$(sh_word "$MESH_DNS_ZONE") -e netbird_api=$(sh_word "$MESH_DNS_HUB_API") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") $MESH_DNS_HUB_HANDSET -e $(sh_quote "$mesh_dns_servers")"
+elif [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ]; then
 step 12 GATE "[internet, joiner] the founder's management API token ($MESH_DNS_TOKEN) resolves, before anything registers the site's nameserver group" \
   "'$REPO/ops/scripts/with-secrets' '$REPO/ops/scripts/require-secret.sh' GB-281 $(sh_word "$MESH_DNS_TOKEN") $(sh_quote "the mesh DNS step registers this site's nameserver group through the founder's management API with it")"
 step 12 A "[internet, joiner] mesh CoreDNS: a replica of the goatnet's zone ($MESH_DNS_ZONE, ops/dns/$MESH_DNS_DIR/mesh-hosts), as the site's own nameserver group $MESH_DNS_GROUP_NAME, this replica first and $JOIN_FOUNDER_SITE's second, written through $JOIN_FOUNDER_SITE's management (ADR 1235)" \

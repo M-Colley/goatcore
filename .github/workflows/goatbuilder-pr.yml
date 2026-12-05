@@ -489,6 +489,14 @@ jobs:
           for store in env-file 1password openbao; do
             GOAT_SECRET_STORE="$store" "$RUNNER_TEMP/standup-parity/ops/goatbuilder/parity-standup.sh" "$PWD/crates/target/debug/goatbuilder" zagros_dev:zagros-dev
           done
+          # A joining internet site of that founder: its mesh DNS replica and
+          # nameserver group (ADR 1235), written at the goatnet's hub when the
+          # site names one (class 5, GB-560), else through the founder's
+          # management. Both drivers must plan each the same.
+          for mode in hub no-hub; do
+            ops/goatbuilder/fixtures/standup-parity/joiner.sh "$RUNNER_TEMP/standup-parity" "$mode"
+            "$RUNNER_TEMP/standup-parity/ops/goatbuilder/parity-standup.sh" "$PWD/crates/target/debug/goatbuilder" zagros_dev:beta
+          done
       - name: Parity gate — `federate --dry-run` plans exactly the phases peering-standup.sh plans
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
