@@ -16,6 +16,14 @@ a step tutorial 1 must name for that reader, where the reader needs it:
     LAN site too (phase 11 calls the management service from the laptop), and
     the laptop trusts the goatnet's root certificate before phase 13's assay;
   * section 5: checkpoint 3 waits for a second goatnet.
+
+A second cold read, which reached green, added the steps it had to find for
+itself: the cosign download and its checksum; that the scaffold exits 1 until
+every TBD_ is filled; the values of a host with no data disk and the parity
+entry that records the choice; one starting file for the cert manifest; the
+command that writes the ACL matrix; and which of tutorial 0's tools a reader
+of the release binaries needs; and that the observability host is optional,
+with where adding one is described.
 """
 import re
 import unittest
@@ -81,6 +89,43 @@ class TutorialOneWithoutATeamStore(unittest.TestCase):
     def test_section_5_says_checkpoint_3_waits_for_a_second_goatnet(self):
         cp3 = self.s5[self.s5.find("**Checkpoint 3.**"):]
         self.assertRegex(cp3, r"(?i)second goatnet", "checkpoint 3 does not say it waits for a second goatnet")
+
+    def test_section_1_downloads_and_checks_cosign(self):
+        for needed in ("sigstore/cosign/releases/download/v", "cosign_checksums.txt",
+                       "mkdir -p ~/.local/bin", "install -m 0755 cosign-<os>-<arch> ~/.local/bin/cosign", 'PATH="$HOME/.local/bin:$PATH"'):
+            self.assertIn(needed, self.s1, f"section 1 does not download and check cosign ({needed})")
+
+    def test_section_1_installs_with_flags_macos_install_has(self):
+        self.assertNotIn("install -D", self.s1, "macOS's BSD install has no -D")
+
+    def test_section_3_says_the_scaffold_exits_1_until_every_tbd_is_filled(self):
+        self.assertIn("NOTHING HERE IS DEPLOYABLE YET", self.s3,
+                      "section 3 does not say the scaffold's exit status 1 is expected")
+
+    def test_section_3_writes_out_a_host_with_no_data_disk(self):
+        for needed in ("luks_volumes_mgmt_host: []", 'docker_engine_data_root: "/var/lib/docker"',
+                       'docker_engine_containerd_root: "/var/lib/containerd"',
+                       "require_docker_data_separate_mount: false", "__group_class__",
+                       "ops/ansible/group_vars/.groupvars-parity.yaml"):
+            self.assertIn(needed, self.s3, f"section 3's host with no data disk does not write {needed}")
+
+    def test_section_3_names_one_starting_file_for_the_cert_manifest(self):
+        self.assertNotIn("TEMPLATE-certs.yaml", self.s3,
+                         "section 3 names two starting files for the cert manifest")
+
+    def test_section_3_runs_the_acl_matrix_generator(self):
+        self.assertIn("python3 ops/warrant/generate.py", self.s3, "section 3 does not write the ACL matrix")
+
+    def test_section_3_says_which_tools_a_release_reader_needs(self):
+        for needed in ("rustup", "sshpass", "aws-vault", "go"):
+            self.assertIn(needed, self.s3, f"section 3 does not say whether a release reader needs {needed}")
+        self.assertIn("ops/enrollment", self.s3, "section 3 does not say why go is still needed")
+
+    def test_section_3_says_the_observability_host_is_optional_and_where_adding_one_is(self):
+        item1 = self.s3[self.s3.find("1. **Hardware.**"):self.s3.find("2. **The site's declaration.**")]
+        self.assertRegex(item1, r"optional", "item 1 does not say the observability host is optional")
+        self.assertIn("goatnet-standup.md#", item1, "item 1 does not link where adding an observability host is described")
+        self.assertIn("Forgejo", item1, "item 1 does not say an observability host needs a Forgejo the goatnet runs")
 
 
 if __name__ == "__main__":

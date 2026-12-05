@@ -48,6 +48,12 @@ REL="https://github.com/usareur-af/goatcore/releases/download/$TAG"
 curl -fsSLO "$REL/goatbuilder-<os>-<arch>"
 curl -fsSLO "$REL/SHA256SUMS"
 curl -fsSLO "$REL/SHA256SUMS.cosign-bundle"
+mkdir -p ~/.local/bin
+COSIGN="https://github.com/sigstore/cosign/releases/download/v3.1.6"
+curl -fsSLO "$COSIGN/cosign-<os>-<arch>"
+curl -fsSL "$COSIGN/cosign_checksums.txt" | grep " cosign-<os>-<arch>$" | shasum -a 256 -c
+install -m 0755 cosign-<os>-<arch> ~/.local/bin/cosign
+export PATH="$HOME/.local/bin:$PATH"
 cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
   --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goatbuilder/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
@@ -58,7 +64,10 @@ goatbuilder --version
 
 `goatbuilder --version` prints the version in the tag. `cosign` is Sigstore's
 verifier, a single binary from its releases page,
-https://github.com/sigstore/cosign/releases, and it is the check on a first
+https://github.com/sigstore/cosign/releases; the lines above take v3.1.6 and
+check it against that release's checksums. `~/.local/bin` must be on your `PATH`:
+the `export` line does it for this terminal; Ubuntu adds it at the next login
+once the directory exists, and on macOS tutorial 0's `~/.zprofile` line does. It is the check on a first
 install. Once a verified goatbuilder is installed, it checks each newer release
 you download into a directory, without cosign:
 `goatbuilder update verify-release <dir> --signer USAREUR-AF/goatcore --version <version>`.
@@ -128,10 +137,13 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 
 1. **Hardware.** The host-site baseline is four nodes (a core pair and an
    observability pair); one core host is enough to start. Each runs the fleet OS
-   with disk encryption. A first site of one core host declares
-   `has_obs_host: false` in its `vars.yml`, as the example below does; the
-   observability host's own group, when you add one, is row 6 of the runbook's
-   prerequisites.
+   with disk encryption. One core host is a whole first site: the observability
+   host is optional, and a site without one declares `has_obs_host: false` in
+   its `vars.yml`, as the example below does. Adding one later is row 6 of the
+   runbook's [prerequisites](../operations/goatnet-standup.md#before-phase-1--what-the-driver-assumes-already-exists)
+   and [the obs leg](../operations/goatnet-standup.md#the-obs-leg--built-in-parallel);
+   it needs a Forgejo that you run for the goatnet, as goatcore ships no Forgejo
+   role.
 2. **The site's declaration.** Start from the example site in
    `ops/ansible/group_vars/_examples/zagros_hosts/`, one core host on a LAN for
    the synthetic goatnet `zagros`, written from this release by
@@ -145,8 +157,9 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    writes `group_vars/meadow_hosts/` with the name re-threaded and every
    decision (the host's address, secrets, image pins) marked `TBD_`, and prints
    the absent block for the pins (item 3). If you already run a goatnet, pass its
-   group instead. Work through every `TBD_`: the preflight fails while one
-   remains. A site owes these files, and the example holds a starting point for
+   group instead. The scaffold ends `NOTHING HERE IS DEPLOYABLE YET` with exit
+   status 1: that is its result when it worked. Work through every `TBD_`: the
+   preflight fails while one remains. A site owes these files, and the example holds a starting point for
    each:
 
    | File | From the example |
@@ -166,7 +179,31 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    documentation address `192.0.2.10` with your site's name and address. With
    `assay_probe_enabled: true` (the example's value), phase 1 refuses the site
    until `zenoh_universal_read_cns` lists `goat-assay-probe-trial-peer` and the
-   goatnet has `netbird_acl_tests`; both come from the example.
+   goatnet has `netbird_acl_tests`; both come from the example. Once the ACL
+   rules are in place, `python3 ops/warrant/generate.py` writes
+   `ops/ansible/netbird_acl_matrix.yml` from them; phase 1's ACL gate reads that
+   file.
+
+   The example encrypts a data disk at `/dev/nvme0n1` (check the device with
+   `lsblk`: phase 2 formats it). A host with no second disk, or a VM, runs
+   unencrypted at rest, the one exception the runbook's decision 1 allows. Its
+   `vars.yml` then reads:
+
+   ```text
+   docker_engine_data_root: "/var/lib/docker"
+   docker_engine_containerd_root: "/var/lib/containerd"
+   require_docker_data_separate_mount: false
+   luks_volumes_mgmt_host: []
+   ```
+
+   and the choice is recorded under `exclusions:` in
+   `ops/ansible/group_vars/.groupvars-parity.yaml`:
+
+   ```text
+   exclusions:
+     meadow_hosts:
+       __group_class__: "one core host with no second disk: unencrypted at rest (goatnet-standup.md decision 1)"
+   ```
 3. **The goatnet's entries.** The goatnet's row in `ops/pins/fleet-pins.yaml`,
    its rung in `ops/release/ladder.yaml`, and its door in
    `ops/ansible/inventory/doors.yaml` if your laptop will not sit on its mesh.
@@ -229,9 +266,16 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    (`yq`, `sshpass`, `go`, `age`, `aws-vault`). On Ubuntu 24.04, tutorial 0
    installs them: [On Ubuntu 24.04](00-goatlite.md#on-ubuntu-2404) and
    [Set up Python, Ansible and the browser](00-goatlite.md#set-up-python-ansible-and-the-browser).
+   With the release binaries, skip its `rustup` step, which builds goatbuilder
+   and goat from source. Keep `go`: `mint-site-certs.sh` and phase 1 build the
+   programs in `ops/enrollment` themselves. `sshpass` is needed only for a host
+   that has a factory password and not your SSH key (phase 2's `seed-ssh-key.sh`
+   uses it once), and `aws-vault` only with an AWS account; with
+   `GOAT_AWS_MODE=none` it is not used.
 6. **The goatnet's CA.** A new goatnet creates its own certificate authority.
-   Write the site's cert manifest, `ops/enrollment/manifests/<founder-site>-certs.yaml`,
-   from `TEMPLATE-certs.yaml` with this goatnet's `ca.ca_id`, then create the CA:
+   The site's cert manifest, `ops/enrollment/manifests/<founder-site>-certs.yaml`,
+   is the one item 2 copied from the example; set its `ca.ca_id` for this
+   goatnet, then create the CA:
 
    ```text
    ops/scripts/mint-site-certs.sh <founder-site> --mint-ca-only
