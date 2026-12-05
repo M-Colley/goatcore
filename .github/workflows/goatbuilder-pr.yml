@@ -551,12 +551,25 @@ jobs:
           key: target-goatbuilder-pr-macos-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
             target-goatbuilder-pr-macos-
+      # The Python every other workflow pins: ansible-core 2.20, which row E4 runs,
+      # does not import under the newest Python macos-15 may carry (3.15).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Install the Python the pins and promote flows render with
         run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
       - name: Mark the time before the tests, for the state-directory guard
         run: touch "$RUNNER_TEMP/goatbuilder-tests-start"
       - name: cargo test
         run: cargo test -p goatbuilder
+      # Gate row E4 on darwin-arm64, as the host job runs it on linux-amd64. Without
+      # GOAT_GET_RELEASE_TEST_REQUIRED the test returns early when ansible-playbook
+      # is not on PATH, which the plain `cargo test` above allows.
+      - name: The goat-get deploy serves goatbuilder only once its signature verifies (gate row E4)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/e4-ansible"
+          "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet ansible-core==2.20.11
+          PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test -p goatbuilder --test goat_get_verifies_release
       # Gate rows E1, E2 and E3 on darwin-arm64, as the host job runs them on
       # linux-amd64: the released darwin-arm64 binaries, from a cache keyed on their
       # pinned checksums, checked by fetch.sh. REQUIRED=1: a missing binary fails the job.
