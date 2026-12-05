@@ -260,3 +260,85 @@ func TestOperatorKeySelfDecisionIsRefusedBeforeTheOwnerCheck(t *testing.T) {
 		t.Fatalf("self-rejection at site_a: err = %v, want ErrOperatorKeySelfDecision", err)
 	}
 }
+
+// A release of one hold asked at two sites cut off from each other is one row
+// once they heal (inventory C17): both sites derive the same action id from the
+// hold, so replication meets the second insert of that id as a conflict on one
+// row, not as a second release a runner carries out. A release asked again
+// after one that failed is a new row with its own id. Each site is its own
+// schema here, as two cut-off sites are two databases.
+func TestHoldReleaseAtTwoCutOffSitesIsOneAction(t *testing.T) {
+	ctx := t.Context()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	b := openAt(t, pgtest.DSN(t), siteOther)
+	entered := time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)
+	params := `{"site":"zagros","peer_id":"peer-1","hold_entered_at":"2027-01-15T08:00:00Z"}`
+	atA, err := a.EnqueueHoldAction(ctx, "zagros", "peer-1", entered, "pat", "ops@example.org", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	atB, err := b.EnqueueHoldAction(ctx, "zagros", "peer-1", entered, "pat", "ops@example.org", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atA.ID != atB.ID {
+		t.Fatalf("release of one hold at site_a is %s and at site_b %s; want one id", atA.ID, atB.ID)
+	}
+	if atA.ID != HoldActionID("zagros", "peer-1", entered, 0) {
+		t.Fatalf("release id %s is not the hold's first release id %s", atA.ID, HoldActionID("zagros", "peer-1", entered, 0))
+	}
+	other, err := a.EnqueueHoldAction(ctx, "zagros", "peer-2", entered, "pat", "ops@example.org",
+		`{"site":"zagros","peer_id":"peer-2","hold_entered_at":"2027-01-15T08:00:00Z"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.ID == atA.ID {
+		t.Fatal("releases of two holds share an id")
+	}
+
+	if err := a.ClaimAction(ctx, atA.ID, "runner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetReleaseActionResult(ctx, atA.ID, claimedActionToken(t, a, atA.ID), ActionFailed, `{}`, "mesh unreachable",
+		"peer-1", entered, "ops@example.org", false); err != nil {
+		t.Fatal(err)
+	}
+	again, err := a.EnqueueHoldAction(ctx, "zagros", "peer-1", entered, "pat", "ops@example.org", params)
+	if err != nil {
+		t.Fatalf("release asked again after a failed one: %v", err)
+	}
+	if again.ID == atA.ID || again.ID != HoldActionID("zagros", "peer-1", entered, 1) {
+		t.Fatalf("second release of the hold is %s; want %s, not the failed %s", again.ID, HoldActionID("zagros", "peer-1", entered, 1), atA.ID)
+	}
+}
+
+// A site that has not seen the other site's finished release of a hold derives
+// the id of that release for its own ask: the two asks are one release action
+// (inventory C17). The finished release's outcome is a row of its own, so heal
+// keeps it whichever copy of the action row last write wins keeps
+// (TestHoldReleaseOutcomeSurvivesHealInEitherOrder).
+func TestHoldReleaseAskedBeforeTheOtherSiteFinishedIsThatRelease(t *testing.T) {
+	ctx := t.Context()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	b := openAt(t, pgtest.DSN(t), siteOther)
+	entered := time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)
+	params := `{"site":"zagros","peer_id":"peer-1","hold_entered_at":"2027-01-15T08:00:00Z"}`
+	first, err := a.EnqueueHoldAction(ctx, "zagros", "peer-1", entered, "pat", "ops@example.org", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ClaimAction(ctx, first.ID, "runner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetReleaseActionResult(ctx, first.ID, claimedActionToken(t, a, first.ID), ActionFailed, `{}`, "mesh unreachable",
+		"peer-1", entered, "ops@example.org", false); err != nil {
+		t.Fatal(err)
+	}
+	atB, err := b.EnqueueHoldAction(ctx, "zagros", "peer-1", entered, "pat", "ops@example.org", params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if atB.ID != first.ID {
+		t.Fatalf("site_b's ask is %s; want the id of site_a's finished release %s, one row after heal", atB.ID, first.ID)
+	}
+}

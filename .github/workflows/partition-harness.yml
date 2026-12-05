@@ -274,6 +274,8 @@ jobs:
           console-c2-invite-edit-owner-only
           console-c2-operator-key-approve-owner-only
           console-c2-org-edit-owner-only
+          console-c2-reactivation-decline-owner-only
+          console-c3-hold-release-both-sides
           console-c3-invite-revoke-vs-consume
           console-c3-operator-key-revoke-both-sides
           console-c4-invite-token-both-sides
@@ -286,3 +288,4 @@ jobs:
           console-x3-two-reissues-both-sides
           console-x3-parent-cycle-both-sides
           console-x10-expiry-is-derived
+          console-x10-reactivation-close-is-derived

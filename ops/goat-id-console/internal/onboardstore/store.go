@@ -34,7 +34,8 @@ var schemaSQL string
 // Migrations is the store's versioned schema. Version 1 is the SQLite schema,
 // tables and columns unchanged. Versions 2 and 3 add owner_site (owner.go),
 // version 4 the value_collisions view (valuecollisions.go), version 5 the
-// revocation ledger goat_revocations (ledger.go); they are applied
+// revocation ledger goat_revocations (ledger.go), version 6 the release
+// outcomes onboard_action_outcomes (outcomes.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
 var Migrations = []pgstore.Migration{
@@ -43,6 +44,7 @@ var Migrations = []pgstore.Migration{
 	{Version: 3, SQL: ownerSiteKeysSQL},
 	{Version: 4, SQL: valueCollisionsSQL},
 	{Version: 5, SQL: revocationLedgerSQL},
+	{Version: 6, SQL: actionOutcomesSQL},
 }
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
@@ -56,8 +58,9 @@ var Tables = []string{"onboard_proposals", "onboard_invites", "ssh_keys", "opera
 // two-person rule (inventory C27), and a checkpoint import must still carry
 // no filer (GHSA-2w7v), so it is not in Tables. Its rows are insert-only.
 // goat_revocations is the revocation ledger (ledger.go), present in a store
-// opened with a site; its rows are insert-only too.
-var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations"}
+// opened with a site; its rows are insert-only too, as are those of
+// onboard_action_outcomes, a release's outcome (outcomes.go).
+var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations", "onboard_action_outcomes"}
 
 // Store wraps the Postgres handle for the onboarding tables.
 type Store struct {
@@ -67,6 +70,9 @@ type Store struct {
 	site siteid.Identity
 	// ledger is whether the database holds goat_revocations (ledger.go).
 	ledger bool
+	// outcomes is whether the database holds onboard_action_outcomes
+	// (outcomes.go).
+	outcomes bool
 }
 
 // Option configures Open.
@@ -230,6 +236,10 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
 	}
 	if st.ledger, err = openLedger(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if st.outcomes, err = openActionOutcomes(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

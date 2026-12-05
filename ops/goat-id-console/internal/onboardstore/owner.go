@@ -101,7 +101,8 @@ func logOwnerSiteMigration(before int, site siteid.Identity) {
 }
 
 // siteVersions names the site-only schema versions from to last, as a log
-// line states them: "versions 2 to 5 (owner_site, value_collisions, goat_revocations)".
+// line states them: "versions 2 to 6 (owner_site, value_collisions,
+// goat_revocations, onboard_action_outcomes)".
 func siteVersions(from, last int) string {
 	var names []string
 	if from <= 3 {
@@ -112,6 +113,9 @@ func siteVersions(from, last int) string {
 	}
 	if last >= 5 {
 		names = append(names, "goat_revocations")
+	}
+	if last >= 6 {
+		names = append(names, "onboard_action_outcomes")
 	}
 	if from == last {
 		return fmt.Sprintf("version %d (%s)", last, strings.Join(names, ", "))

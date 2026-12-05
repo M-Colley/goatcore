@@ -241,6 +241,11 @@ spock_mesh_id_console_onboard_tables:
   # console with a site), kinds console.invite and console.operator_key.
   # Insert-only; never copied by store-migrate.
   - goat_revocations
+  # onboardstore.ReplicatedTables: a hold release's outcome (schema version 6),
+  # one row per action and the site whose runner carried it out, so a release
+  # finished at one site reads as finished at every site after heal (inventory
+  # C17). Insert-only; never copied by store-migrate.
+  - onboard_action_outcomes
 
 spock_mesh_id_console_orgs_tables:
   - orgs

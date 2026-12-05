@@ -160,7 +160,7 @@ goat_table() { [[ "$1" == goat_* ]]; }
 # Insert-only tables stay across scenarios, as the ledgers do: a trigger fired
 # ALWAYS refuses their DELETE, in replica mode too. Their rows have random ids
 # and replicate, so they are equal at both sites (onboardstore.ReplicatedTables).
-insert_only_table() { goat_table "$1" || [[ "$1" == operator_key_requesters ]]; }
+insert_only_table() { goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == onboard_action_outcomes ]]; }
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
 nb_list="'$(IFS=,; echo "${NB_TABLES[*]}" | sed "s/,/','/g")'"
 for s in a b; do
@@ -509,8 +509,9 @@ fi
 # Scenarios leave rows behind, and one that diverges would make every later
 # one fail on its drift. After each scenario, both sites go back to the rows
 # they held at baseline, the tables a store keeps at each site included
-# (harness.py reset-tables). The revocation ledgers and the operator-key filer
-# table are insert-only and keep every row; no scenario reuses an id.
+# (harness.py reset-tables). The revocation ledgers, the operator-key filer
+# table and the console's release outcomes are insert-only and keep every row;
+# no scenario reuses an id.
 snapshot_baseline() {
   local s db t
   for s in a b; do for db in "${DBS[@]}"; do

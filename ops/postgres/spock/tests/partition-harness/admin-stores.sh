@@ -20,7 +20,7 @@
 # (58081). Images built here are tagged with the run's prefix.
 
 DBS+=(portal_registry id_console_onboard id_console_orgs)
-EXTRA+=("$PFX-console-a" "$PFX-console-b" "$PFX-operator-proxy")
+EXTRA+=("$PFX-console-a" "$PFX-console-b" "$PFX-operator-proxy" "$PFX-netbird-api")
 CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
 CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
 CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
@@ -37,6 +37,10 @@ CONSOLE_HUB="site_a"
 # replication does with them. Without this, the console at site B refuses
 # every write.
 CONSOLE_WRITE_CLASSES="1,2,3,4,5"
+# The group a dormancy hold puts a peer in, and the one it took the peer out of
+# (hold_record); the stand-in's group list holds both.
+NB_HOLD_GROUP="ZAGROS-PROBATION-member"
+NB_PRIOR_GROUP="zagros-members"
 STORES_BUILT="$WORK/admin-stores.built"
 
 admin_stores_build() { # in the background while the sites come up; writes $STORES_BUILT on success
@@ -50,6 +54,10 @@ admin_stores_build() { # in the background while the sites come up; writes $STOR
     sh -ec 'cp -r /src /tmp/m && mkdir -p /tmp/m/cmd/harness-schema &&
             grep -v "^//go:build ignore" /helper.go > /tmp/m/cmd/harness-schema/main.go &&
             cd /tmp/m && go build -o /out/harness-schema ./cmd/harness-schema' >/dev/null
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e GOWORK=off \
+    -v "$HERE/netbird-api-standin/main.go:/standin.go:ro" -v "$WORK:/out" "$go_image" \
+    sh -ec 'mkdir -p /tmp/s && grep -v "^//go:build ignore" /standin.go > /tmp/s/main.go &&
+            cd /tmp/s && go build -o /out/netbird-api-standin main.go' >/dev/null
   if [[ -z "${CONSOLE_IMAGE:-}" ]]; then
     CONSOLE_IMAGE="goat-id-console:partition-harness-$PFX"
     docker build -q -t "$CONSOLE_IMAGE" "$REPO/ops/goat-id-console" >/dev/null
@@ -86,6 +94,20 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
   # console's TRUSTED_PROXY_HOSTS. The console trusts that identity from no
   # other peer (checked below).
   docker run -d --name "$PFX-operator-proxy" --network "$NET" --entrypoint sleep "$IMAGE" infinity >/dev/null
+  # The live mesh state the console reads for a hold release and for the
+  # reactivation queue (C17, C22): a stand-in for NetBird management's
+  # GET /api/peers and /api/groups, serving files the scenarios write (live_peer),
+  # and the hold-record file the lifecycle sweep keeps (hold_record), one for both
+  # sites. Every console's enrollment watcher reads the same API; its interval
+  # is longer than a run, so it reads once, at start, before any proposal.
+  mkdir -p "$WORK/netbird-api/api" "$WORK/hold-records"
+  echo '[]' > "$WORK/netbird-api/api/peers"
+  echo "[{\"id\": \"g-all\", \"name\": \"All\"}, {\"id\": \"g-hold\", \"name\": \"$NB_HOLD_GROUP\"}, {\"id\": \"g-prior\", \"name\": \"$NB_PRIOR_GROUP\"}]" \
+    > "$WORK/netbird-api/api/groups"
+  : > "$WORK/hold-records/hold-records.jsonl"
+  docker run -d --name "$PFX-netbird-api" --network "$NET" --user "$(id -u):$(id -g)" \
+    -v "$WORK/netbird-api:/srv:ro" -v "$WORK/netbird-api-standin:/usr/local/bin/netbird-api-standin:ro" \
+    --entrypoint /usr/local/bin/netbird-api-standin "$IMAGE" /srv :8080 >/dev/null
   for s in a b; do
     port="CONSOLE_PORT_$s"
     # Each site's operator-key directory (OPERATOR_KEY_DIR, read by that site's
@@ -101,6 +123,10 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       -e GOAT_SITE="site_$s" -e GOAT_HUB_SITE="$CONSOLE_HUB" -e GOAT_ISLAND_WRITE_CLASSES="$CONSOLE_WRITE_CLASSES" \
       -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
       -e STEP_UP_ENFORCED=false \
+      -e NOTIFY_GOATNET="$CONSOLE_ENV" -e NOTIFY_MGMT_URL="http://$PFX-netbird-api:8080" \
+      -e ENROLL_WATCH_NB_TOKEN=partition-harness-netbird-token-not-secret -e ENROLL_WATCH_INTERVAL=24h \
+      -e MEMBERSHIP_AUTHORITY=ungoverned \
+      -e HOLD_RECORDS_PATH=/hold-records/hold-records.jsonl -v "$WORK/hold-records:/hold-records:ro" \
       -e TRUSTED_PROXY_HOSTS="$PFX-operator-proxy" \
       -e PERMISSIONS_YAML_PATH=/etc/goat-id-console/group-permissions.yml \
       -v "$REPO/ops/permissions/group-permissions.yml:/etc/goat-id-console/group-permissions.yml:ro" \
@@ -163,6 +189,20 @@ op() { # op <site> <METHOD> <path> [curl args ...]   an operator page, through t
 }
 op_csrf() { # op_csrf <site>  -> the console's form token, read from the invite page's form
   op "$1" GET /onboarding/invite | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1
+}
+hold_record() { # hold_record <peer id> <hold began, unix s>   a dormancy hold record, as the lifecycle sweep writes one
+  jq -cn --arg peer "$1" --argjson at "$2" --arg site "$CONSOLE_ENV" \
+    --arg hold "$NB_HOLD_GROUP" --arg prior "$NB_PRIOR_GROUP" \
+    '{v: 1, lane: "dormancy", site: $site, peer_id: $peer, peer_name: ("host-" + $peer), handle: "harness",
+      entered_at: ($at | todate), hold_group: $hold, prior_groups: [$prior], actor: "lifecycle-sweep"}' \
+    >> "$WORK/hold-records/hold-records.jsonl"
+}
+live_peer() { # live_peer <peer id> <group> ...   the peer as NetBird management lists it, in these groups
+  local f="$WORK/netbird-api/api/peers" groups
+  groups="$(printf '%s\n' "$@" | tail -n +2 | jq -R '{id: ("g-" + .), name: .}' | jq -cs .)"
+  jq -c --arg peer "$1" --argjson groups "$groups" \
+    '[.[] | select(.id != $peer)] + [{id: $peer, name: ("host-" + $peer), connected: true, ip: "100.127.0.10", groups: $groups}]' \
+    "$f" > "$f.new" && mv "$f.new" "$f"
 }
 reg() { q "$1" portal_registry "$2"; }
 cdb() { q "$1" id_console_onboard "$2"; }
