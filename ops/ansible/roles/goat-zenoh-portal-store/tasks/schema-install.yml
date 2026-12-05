@@ -21,10 +21,12 @@
 # is compared with it (a database or role setting on it, any relation, index or
 # constraint the schema does not have, or any column whose name, position, type
 # or collation differs fails here, naming it, before anything stops), the
-# portal is stopped, the old database's schema version is matched with the
-# build's, the rows are copied, both sides are counted, and the old database is
-# renamed and kept with connections off until the operator removes it by name
-# (portal_registry_remove_kept). A failure after the portal stopped gives the
+# portal is stopped, the old database's schema versions are matched with the
+# ones the new database was installed with (the build's, or the old database's
+# own when it is older), the rows are copied, both sides are counted, and the
+# old database is renamed and kept with connections off until the operator
+# removes it by name (portal_registry_remove_kept); a database moved at an older
+# version is then brought forward to the build's by the install step. A failure after the portal stopped gives the
 # old database back to the owner and connection limit it had before the move,
 # and starts the portal again; the failure message says where the registry is.
 
@@ -143,6 +145,41 @@
     gzps_schema: >-
       {{ dict(gzps_schema_state.stdout_lines | last | split(' ') | map('split', '=', 1)) }}
 
+# A registry the login owns at a schema version older than the build's (a
+# portal that migrated its own database left it there) moves at its own
+# version: <db>_next is installed up to that version, the rows are copied, and
+# the install step below brings the moved database forward to the build's
+# version as the owner role. The copy step reads the versions again once the
+# old database is closed and refuses any set that is not the one installed.
+- name: goat-zenoh-portal-store | schema — the version the move installs at
+  ansible.builtin.set_fact:
+    gzps_move_upto: >-
+      {{ (gzps_schema.version | default('0') | int)
+         if (gzps_schema.state == 'cutover'
+             and (gzps_schema.version | default('0')) is match('^[0-9]+$')
+             and 0 < (gzps_schema.version | int) < (gzps_install_sql_version.stdout | trim | int))
+         else 0 }}
+
+- name: goat-zenoh-portal-store | schema — the install SQL at the old database's version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - "{{ portal_image }}"
+      - install-sql
+      - --owner
+      - "{{ portal_db_owner }}"
+      - --login
+      - "{{ portal_db_user }}"
+      - --upto
+      - "{{ gzps_move_upto }}"
+  register: gzps_move_sql
+  changed_when: false
+  when: gzps_move_upto | int > 0
+
 - name: goat-zenoh-portal-store | schema — move the registry from the login's database
   when: gzps_schema.state == 'cutover'
   block:
@@ -150,7 +187,7 @@
       ansible.builtin.command:
         argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'check',
                "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]
-        stdin: "{{ gzps_install_sql.stdout }}"
+        stdin: "{{ gzps_move_sql.stdout if (gzps_move_upto | int > 0) else gzps_install_sql.stdout }}"
       changed_when: true
 
     - name: goat-zenoh-portal-store | schema — is the portal running

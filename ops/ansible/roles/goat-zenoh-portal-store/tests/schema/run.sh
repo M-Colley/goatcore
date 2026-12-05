@@ -25,9 +25,13 @@
 #     included), or a setting the old database's sessions start with fails
 #     before the portal is stopped, naming it, and leaves the old database as
 #     it was;
-#   - a schema older than the build's, or a copy that fails after the portal
-#     was stopped, leaves the old database serving, no new database behind,
-#     and the portal started again;
+#   - a database the login owns at a schema version older than the build's
+#     moves in one run: it is copied at its own version, then brought forward
+#     to the build's as the owner role;
+#   - a version set that is not one the build installs, a schema newer than
+#     the build's, or a copy that fails after the portal was stopped, leaves
+#     the old database serving, no new database behind, and the portal started
+#     again;
 #   - a move stopped after its first step, twice, still gives the old
 #     database back to its first owner with its connection limit, and a
 #     failed copy gives a database the bootstrap role owned its connection
@@ -86,6 +90,19 @@ WANT="$("$SCHEMA_TEST_PORTAL_BIN" install-sql --schema-version)"
 legacy() { # legacy <database>
   sql postgres "CREATE DATABASE $1 OWNER portal" >/dev/null || return 1
   "$SCHEMA_TEST_PORTAL_BIN" install-sql --owner legacy_owner --login portal |
+    "$DOCKER" exec -i "$PG" psql -U postgres -d "$1" -X -q -v ON_ERROR_STOP=1 >/dev/null || return 1
+  sql "$1" "REASSIGN OWNED BY legacy_owner TO portal" >/dev/null || return 1
+  sql "$1" "ALTER DATABASE $1 OWNER TO portal; GRANT ALL ON SCHEMA public TO portal" >/dev/null || return 1
+  sql "$1" "INSERT INTO audit_events (occurred_at, actor, action, target, details)
+            SELECT n, 'a', 'b', 'c', 'd' FROM generate_series(1, 3) n;
+            INSERT INTO govern_meta (key, value, updated_at) VALUES ('k', 'v', 1)" portal >/dev/null
+}
+
+# The same, at an older schema version: what a portal that migrated its own
+# database left when its build carried versions up to <version>.
+legacy_at() { # legacy_at <database> <version>
+  sql postgres "CREATE DATABASE $1 OWNER portal" >/dev/null || return 1
+  "$SCHEMA_TEST_PORTAL_BIN" install-sql --owner legacy_owner --login portal --upto "$2" |
     "$DOCKER" exec -i "$PG" psql -U postgres -d "$1" -X -q -v ON_ERROR_STOP=1 >/dev/null || return 1
   sql "$1" "REASSIGN OWNED BY legacy_owner TO portal" >/dev/null || return 1
   sql "$1" "ALTER DATABASE $1 OWNER TO portal; GRANT ALL ON SCHEMA public TO portal" >/dev/null || return 1
@@ -275,16 +292,46 @@ for d in legacy_c legacy_d legacy_g legacy_h legacy_i legacy_j legacy_k; do
 done
 check "none of them stopped the portal" "" "$(calls)"
 
-echo "a schema older than the build's"
-legacy legacy_e || exit 1
-sql legacy_e "DELETE FROM public.schema_migrations WHERE version = $WANT" >/dev/null
+echo "a database the login owns, at a schema version older than the build's"
+# As a portal from before the installer left it: its own migrations, up to the
+# last version such a portal carries, all of it the login's, with rows.
+OLD=17
+legacy_at legacy_e "$OLD" || exit 1
 running
-refused "the play fails, naming both versions" "version $((WANT - 1)) and this build installs version $WANT" -e portal_db_name=legacy_e
-check "it names the step that brings it forward" "yes" "$(grep -qF "previous portal" "$LOG" && echo yes)"
+: > "$SCHEMA_TEST_RUNS"
+ok_play -e portal_db_name=legacy_e
+check "it moves in one run, the portal stopped once" "stop goat-zenoh-portal" "$(calls)"
+check "the owner role owns the database" "portal_registry_owner" "$(owner_of legacy_e)"
+check "it ends at the build's schema" "$WANT" "$(sql legacy_e 'SELECT max(version) FROM public.schema_migrations')"
+check "every version up to the build's is recorded once" "$WANT|$WANT" "$(sql legacy_e 'SELECT count(*) || $$|$$ || count(DISTINCT version) FROM public.schema_migrations')"
+same_catalog "its catalog is a fresh install's" legacy_e
+check "every row came across" "3|1" "$(sql legacy_e 'SELECT (SELECT count(*) FROM public.audit_events) || $$|$$ || (SELECT count(*) FROM public.govern_meta)')"
+check "the login writes a row after the copied ones" "4" "$(sql legacy_e "INSERT INTO audit_events (occurred_at, actor, action, target, details) VALUES (4, 'a', 'b', 'c', 'd') RETURNING id" portal)"
+check "the old database is kept, connections off" "false" \
+  "$(sql postgres "SELECT datallowconn || '' FROM pg_database WHERE datname LIKE 'legacy\_e\_before\_installer\_%'")"
+check "no new database is left behind" "0" "$(exists legacy_e_next)"
+running
+ok_play -e portal_db_name=legacy_e
+check "a second run changes nothing" "changed=0" "$(changed)"
+
+echo "a database the login owns, its versions not the build's own"
+legacy legacy_l || exit 1
+sql legacy_l "DELETE FROM public.schema_migrations WHERE version = 5" >/dev/null
+running
+refused "the play fails, naming both sets" "the registry moves only from a version the build installs" -e portal_db_name=legacy_l
 check "the portal is started again" "stop goat-zenoh-portal start goat-zenoh-portal" "$(calls)"
 check "the old database is the login's again, with its connection limit" "portal|-1" \
-  "$(sql postgres "SELECT pg_get_userbyid(datdba) || '|' || datconnlimit FROM pg_database WHERE datname = 'legacy_e'")"
-check "no new database is left behind" "0" "$(exists legacy_e_next)"
+  "$(sql postgres "SELECT pg_get_userbyid(datdba) || '|' || datconnlimit FROM pg_database WHERE datname = 'legacy_l'")"
+check "no new database is left behind" "0" "$(exists legacy_l_next)"
+
+echo "a database the login owns, at a schema version newer than the build's"
+legacy legacy_newer || exit 1
+sql legacy_newer "INSERT INTO public.schema_migrations (version, applied_at) VALUES ($((WANT + 1)), 1)" >/dev/null
+running
+refused "the play fails, naming both versions" "version $((WANT + 1)), newer than the version $WANT this build installs" -e portal_db_name=legacy_newer
+check "the portal is started again" "stop goat-zenoh-portal start goat-zenoh-portal" "$(calls)"
+check "the old database is the login's again" "portal" "$(owner_of legacy_newer)"
+check "no new database is left behind" "0" "$(exists legacy_newer_next)"
 
 echo "a copy that fails after the portal stopped"
 legacy legacy_f || exit 1
@@ -313,7 +360,7 @@ for attempt in 1 2; do
 done
 check "the database is closed after the stopped steps" "postgres|0" \
   "$(sql postgres "SELECT pg_get_userbyid(datdba) || '|' || datconnlimit FROM pg_database WHERE datname = 'legacy_s'")"
-check "its state names the first owner and limit" "state=cutover owner=portal connlimit=7" "$(rs state)"
+check "its state names the first owner and limit" "state=cutover owner=portal connlimit=7 version=$WANT" "$(rs state)"
 running
 export SCHEMA_TEST_ON_STOP="$DOCKER exec $PG psql -U postgres -d legacy_s_next -qc \"INSERT INTO public.govern_meta (key, value, updated_at) VALUES ('k', 'x', 2)\""
 refused "a third attempt that fails" "legacy_s is as it was" -e portal_db_name=legacy_s

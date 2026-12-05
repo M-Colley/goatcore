@@ -11,7 +11,10 @@
 # Modes:
 #   state        prints state=absent|installed|empty|cutover, with the
 #                database's owner and connection limit (for a move that began
-#                and did not finish, the ones it had before the move)
+#                and did not finish, the ones it had before the move), and for
+#                cutover the old database's highest recorded schema version
+#                (read with COPY; 0 when it has none), so the move can install
+#                <database>_next at that version
 #   install      (install SQL on stdin) creates the database for <owner> when
 #                it is absent and installs the schema; a database without the
 #                schema is refused first when its public schema holds anything,
@@ -33,7 +36,10 @@
 #   copy         makes <database>_next the registry: the old database is taken
 #                from the login and closed to it (its owner and connection
 #                limit recorded once, on the database), checked and compared
-#                again, its schema version read and matched with the build's,
+#                again, its schema versions read and matched with the ones
+#                <database>_next was installed with (the build's, or the old
+#                database's own version when it is older; the install step then
+#                brings it forward),
 #                its rows copied (data only, in one transaction) with the
 #                sequences and counted on both sides, and it is renamed and kept with
 #                connections off, all in one transaction
@@ -50,7 +56,9 @@
 # foreign table, and standard_conforming_strings on, and names every object
 # outside pg_catalog with its schema. In the database the registry moves from,
 # this script reads the catalog, and reads table data only with COPY and
-# pg_dump, after that database is closed to the login.
+# pg_dump: its schema versions once before the move (state), as a hint for the
+# version <database>_next is installed at, and everything, versions included
+# and checked again, after that database is closed to the login.
 set -eu
 [ $# -ge 4 ] || { echo "usage: registry-schema <mode> <database> <owner> <login> [<arg>]" >&2; exit 2; }
 mode=$1 db=$2 owner=$3 login=$4 arg=${5:-}
@@ -306,19 +314,31 @@ compare() {
   differ "constraints" "$work/old.constraints" "$work/new.constraints" || exit 1
 }
 
-# The old database's schema versions, read with COPY, against the build's.
+# The old database's schema versions, read with COPY, against the ones
+# <database>_next was installed with.
 same_version() {
   pg -qtA -d "$db" -c "COPY public.schema_migrations (version) TO STDOUT" > "$work/old.versions" ||
     refuse "reading $db's schema versions failed"
   old_v=$(sort -n "$work/old.versions" | tr '\n' ',' | sed 's/,$//')
-  new_v=$(q "$next" "SELECT pg_catalog.string_agg(version::text, ',' ORDER BY version) FROM public.schema_migrations")
+  new_v=$(q "$next" "SELECT pg_catalog.string_agg(pg_catalog.format('%s', version), ',' ORDER BY version) FROM public.schema_migrations")
   old_max=${old_v##*,} new_max=${new_v##*,}
   if [ "$old_v" != "$new_v" ]; then
-    if [ -z "$old_max" ] || [ "$old_max" -lt "$new_max" ]; then
-      refuse "$db is at schema version ${old_max:-0} and this build installs version $new_max. Run the previous portal once against it (it brings its own schema to version $new_max), then deploy again"
+    if [ -n "$old_max" ] && [ "$old_max" -gt "$new_max" ]; then
+      refuse "$db is at schema version $old_max, newer than the version $new_max this build installs; deploy a portal build at version $old_max or later"
     fi
-    refuse "$db records schema versions [$old_v] and this build installs [$new_v]; the registry moves only from the build's own version"
+    refuse "$db records schema versions [$old_v] and $next was installed with [$new_v]; the registry moves only from a version the build installs, every version from the first up to its own recorded once"
   fi
+}
+
+# The old database's highest recorded schema version, read with COPY, or 0
+# when it has no schema_migrations table; any other shape is "unknown".
+old_version() {
+  k=$(q "$db" "SELECT relkind FROM pg_catalog.pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'schema_migrations'")
+  [ -n "$k" ] || { echo 0; return 0; }
+  [ "$k" = r ] || { echo unknown; return 0; }
+  pg -qtA -d "$db" -c "COPY public.schema_migrations (version) TO STDOUT" > "$work/state.versions" 2>/dev/null || { echo unknown; return 0; }
+  v=$(sort -n "$work/state.versions" | tail -1)
+  case $v in '') echo 0 ;; *[!0-9]*) echo unknown ;; *) echo "$v" ;; esac
 }
 
 case $mode in
@@ -335,7 +355,9 @@ case $mode in
     elif [ "$o" = "$boot" ] && [ "$(public_objects "$db")" = 0 ]; then s=empty
     else s=cutover
     fi
-    echo "state=$s owner=$o connlimit=$limit"
+    v=0
+    [ "$s" != cutover ] || v=$(old_version)
+    echo "state=$s owner=$o connlimit=$limit version=$v"
     ;;
 
   install)
