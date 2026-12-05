@@ -192,6 +192,7 @@ jobs:
           kratos-x13-recovery-link-other-site
           netbird-x6-group-remove-at-a-edit-at-b
           netbird-x6-role-demote-at-a-login-at-b
+          netbird-x15-enrol-both-sides-serial
           kratos-x6-group-remove-at-a-edit-at-b
           kratos-x11-session-revoke-reaches-b
           hydra-x11-consent-revoke-reaches-b
