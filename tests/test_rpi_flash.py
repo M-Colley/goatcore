@@ -369,6 +369,7 @@ class OneElevationPerStep(FlashTestCase):
         ud = builder / "cloud-init-configs/user-data"
         ud.write_text(ud.read_text().replace("REPLACE_WITH_YOUR_PUBLIC_KEY", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5TestKeyOnly test"))
         script = 'source "$1"; SCRIPT_DIR="$2"; disk_refusal() { return 0; }; main "$3" "$4"'
+        kw.setdefault("FLASH_ERASE_CONFIRMED", disk)  # goatbuilder's --yes, for this disk
         return subprocess.run([BASH, "-c", script, "_", str(builder / "01-flash.sh"), str(builder), disk, str(self.image)],
                               input="\n", capture_output=True, text=True, timeout=30,
                               env=self.env(STUB_OS=os_name, STUB_CALLS=str(self.calls), STUB_DD_OUT=str(self.out),
@@ -388,6 +389,18 @@ class OneElevationPerStep(FlashTestCase):
         sudo = [l for l in self.lines() if l.startswith("sudo ")]
         self.assertEqual(len(sudo), 1, self.lines())
         self.assertTrue(sudo[0].startswith("sudo -- env "), sudo)
+
+    def test_with_no_terminal_and_no_yes_nothing_is_written(self):
+        r = self.run_main("Darwin", "/dev/disk4", FLASH_ERASE_CONFIRMED="")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no terminal to confirm erasing /dev/disk4", r.stderr)
+        self.assertEqual([l for l in self.lines() if l.startswith(("sudo ", "dd "))], [], self.lines())
+        self.assertFalse(self.out.exists(), "nothing is written")
+
+    def test_yes_for_another_disk_does_not_confirm_this_one(self):
+        r = self.run_main("Darwin", "/dev/disk4", FLASH_ERASE_CONFIRMED="/dev/disk5")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse(self.out.exists(), "nothing is written")
 
     def askpass_run(self, answer):
         """main with no terminal, a sudo that asks SUDO_ASKPASS again after a
@@ -596,6 +609,7 @@ class AuthorizedKeyList(OneElevationPerStep):
         if not builder.exists():
             shutil.copytree(FLASH.parent, builder)
         script = 'source "$1"; SCRIPT_DIR="$2"; disk_refusal() { return 0; }; main "$3" "$4"'
+        kw.setdefault("FLASH_ERASE_CONFIRMED", disk)  # goatbuilder's --yes, for this disk
         return subprocess.run([BASH, "-c", script, "_", str(builder / "01-flash.sh"), str(builder), disk, str(self.image)],
                               input="\n", capture_output=True, text=True, timeout=30,
                               env=self.env(STUB_OS=os_name, STUB_CALLS=str(self.calls), STUB_DD_OUT=str(self.out),

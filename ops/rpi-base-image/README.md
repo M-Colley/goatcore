@@ -221,6 +221,10 @@ with any mounted partition, so unmount a desktop automount first:
 that really is the target, such as an NVMe in a second slot (`/dev/nvmeXnY`),
 add `--allow-non-removable`; the `/` check still applies.
 
+Before it writes, `01-flash.sh` asks you to press Enter at the terminal. With no
+terminal it erases only the disk it is told to: goatbuilder's `--yes` names that
+disk (`FLASH_ERASE_CONFIRMED`); otherwise it refuses before writing.
+
 On Linux the script writes with `dd bs=4M conv=fsync status=progress iflag=fullblock`,
 re-reads the partition table, mounts the boot partition (`/dev/sdX1`, or
 `/dev/mmcblkNp1` / `/dev/nvmeXnYp1`) at a temporary directory, copies, and
@@ -509,8 +513,8 @@ the proofs that need one say so.
 | Step | Where | What runs | What proves it |
 |---|---|---|---|
 | `prerequisites` (00) | workstation | `00-prerequisites.sh`, with the key list | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; the key list holds at least one key |
-| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list | `01b-verify-image.sh` holds, with the key list |
-| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
+| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list; `--yes` confirms erasing that device | `01b-verify-image.sh` holds, with the key list (01-flash.sh reads the card back itself; on macOS it then ejects the card) |
+| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list; after a flash on macOS, put the card in the reader again first | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
 | `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished, and the keys row: the login user's `~/.ssh/authorized_keys` holds every listed key (a key beside the list is reported, not failed) |
 | `clone` (02) | the Pi | `02-clone-to-nvme.sh` (its first pass applies the NVMe power fix and reboots: run the step again); then a person takes the SD card out | the root's disk is the NVMe, and the boot order is `0xf416`, which 02 sets once it has cloned. Whether the NVMe held an install before is not read: start from a blank one |
 | `prepare-encryption` (03) | the Pi | `03-prepare-encryption.sh` | the next boot's `cmdline.txt` boots `root=/dev/mapper/...` with `cryptdevice=`; cryptsetup in the initramfs |

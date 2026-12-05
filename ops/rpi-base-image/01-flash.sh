@@ -550,10 +550,18 @@ main() {
         exit 1
     fi
 
-    # Safety check
+    # Safety check: a person confirms at a terminal; goatbuilder's --yes confirms
+    # by naming the same disk in FLASH_ERASE_CONFIRMED. With neither, nothing is written.
     printf "${YELLOW}${BOLD}WARNING:${NC} This will erase ${BOLD}%s${NC}\n" "$disk"
-    echo "Press Ctrl+C to cancel, Enter to continue..."
-    read -r
+    if [ "${FLASH_ERASE_CONFIRMED:-}" = "$disk" ]; then
+        info "Erasing $disk: confirmed with --yes"
+    elif [ -t 0 ]; then
+        echo "Press Ctrl+C to cancel, Enter to continue..."
+        read -r
+    else
+        error "There is no terminal to confirm erasing $disk: run it at a terminal, or confirm it with goatbuilder's --yes"
+        exit 1
+    fi
 
     # One elevation for the whole step, asked before any progress output.
     if [ "$(id -u)" -ne 0 ]; then

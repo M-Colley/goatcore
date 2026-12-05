@@ -144,7 +144,8 @@ else
 fi
 
 echo "== full flash"
-if printf '\n' | bash "$RPI/01-flash.sh" "$DISK" "$WORK/pi.img.xz"; then
+# No terminal here: confirm erasing this disk the way goatbuilder's --yes does.
+if FLASH_ERASE_CONFIRMED="$DISK" bash "$RPI/01-flash.sh" "$DISK" "$WORK/pi.img.xz" </dev/null; then
     pass "01-flash.sh completed"
 else
     fail "01-flash.sh exited non-zero"

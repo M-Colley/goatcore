@@ -1422,6 +1422,9 @@ export FLASH_BOARDID=""
 # ops/bootstrap/build-image-orin.sh
 export FLASH_BOARDSKU=""
 
+# ops/rpi-base-image/01-flash.sh
+export FLASH_ERASE_CONFIRMED=""
+
 # ops/bootstrap/build-image-orin.sh
 export FLASH_TARGET=""
 
