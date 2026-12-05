@@ -1,16 +1,26 @@
 # Partner onboarding — the track, and where it is documented
 
+> **Scope: partner members onboard only in an exercise or learning goatnet,** such as the
+> `zagros` sandbox stood up to exercise partner onboarding
+> ([ADR 1027](../adr/1027-partner-release-set-governance.md)). A sovereign's production
+> environment hosts only that sovereign
+> ([ADR 1208](../adr/1208-sovereign-environments-release-namespaces-and-grant-encryption.md)):
+> another nation's people work in their own nation's environment, and data reaches them only by
+> deliberate release across federated boundary nodes
+> ([ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md)). Everything below
+> describes the exercise setting.
+
 | Field | Value |
 |---|---|
-| Status | Built (guide partner view + partner-data topic + tool surfacing, 2026-08-11); live when the console pin carrying it is deployed to both goatnets |
+| Status | Built (guide partner view + partner-data topic + tool surfacing, 2026-08-11); live when the console pin carrying it is deployed to both sandbox goatnets (`zagros`, `nova-a`) |
 | Audience | Internal — author / reviewer / admins who onboard partner-org people. The partner-facing surface is the mesh-hosted guide itself: `guide.<site>.<zone>/public/onboarding-guide?role=partner` |
 | Anchors | [three-stage-candidate-onboarding.md](three-stage-candidate-onboarding.md) (ADR 1062); [partner-data-exchange.md](partner-data-exchange.md) (ADR 1027); partner-read-partition.md; machine-enrollment.md (ADR 1096); identity-grammar.md (ADR 1043); partner-standalone-goatnet.md (the three on-ramps) |
 | Companion | `ops/goat-id-console/internal/welcome/` — `guide_model.go` (partner role view), `guide_topics.go` (`partner-data` topic) |
 
 ## Why a separate track
 
-A partner-organisation member is onboarded by the same machinery as everyone
-else — that is the point, and this track adds **no new machinery**. What
+In an exercise goatnet, a partner-organisation member is onboarded by the same
+machinery as everyone else — that is the point, and this track adds **no new machinery**. What
 partners need is separate **documentation**, because their concerns differ in
 one dimension the tier paths never cover: what happens where data crosses
 organisation lines. The release-lane model, the write-grant model, the

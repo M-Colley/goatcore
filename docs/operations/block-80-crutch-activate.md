@@ -235,6 +235,8 @@ Different activation rationales gate on different evidence. After §3, check the
 
 ### 4.2 Partner device on-ramp
 
+Exercise goatnets only. A production environment hosts one sovereign ([ADR 1208](../adr/1208-sovereign-environments-release-namespaces-and-grant-encryption.md)); there a partner's devices stay in the partner's own environment, and data crosses by release over a boundary node ([ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md)).
+
 - [ ] Partner Data-Sharing Charter signed.
 - [ ] Per-partner offline-CA leaf custody confirmed (operator-side).
 - [ ] `release/<partner>/` namespace ACL pre-staged per ADR 0821.

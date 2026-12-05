@@ -239,7 +239,7 @@ var Topics = map[string]Topic{
 
 	"partner-data": {
 		Key: "partner-data", Title: "Data across organization lines",
-		Standfirst: "Your namespace is yours alone. What crosses between organizations moves through release lanes that somebody deliberately opened — and it is worth knowing plainly what is enforced today and what is not.",
+		Standfirst: "Your namespace is yours alone. What crosses between organizations moves through release lanes that somebody deliberately opened — and it is worth knowing plainly what is enforced today and what is not. Partner organizations take part only in exercise goatnets: a production environment hosts one nation, and another nation's data reaches it only by deliberate release.",
 		Audience:   "Partner organizations", Essential: true, ReadMin: 8, DoMin: 0,
 		Sections: []Section{
 			{Heading: "Your namespace is yours alone", Paras: []string{

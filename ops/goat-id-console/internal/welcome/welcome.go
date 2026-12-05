@@ -1399,9 +1399,10 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 		// on the partner view, and an email that never mentions it leaves them
 		// to find it by accident.
 		if strings.EqualFold(strings.TrimSpace(r.AffiliationKind), "partner") {
-			d.para("Your organisation is a foreign government or military organisation on this")
-			d.para("goatnet, so read the PARTNER view as well — it covers what is different")
-			d.para("where data crosses organisation lines (your namespace, release lanes, and sharing):")
+			d.para("Your organisation is a foreign government or military organisation taking")
+			d.para("part in this exercise goatnet, so read the PARTNER view as well — it covers")
+			d.para("what is different where data crosses organisation lines (your namespace,")
+			d.para("release lanes, and sharing):")
 			d.blank()
 			d.cmd("  " + cat.Guide + "?role=partner")
 			d.blank()
