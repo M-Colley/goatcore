@@ -1343,8 +1343,21 @@ scenarios:
       re-issues our leaves under the new CA, and our CA file holds it alone. Once both sides
       rotated, the partner's CA file for each side holds that side's new CA alone, and after
       the gap each record is retired and still compromised (old-retired-ca,
-      old-retired-ca-gap). Both take --gap in samples-ca and samples-ca-gap. `rotate <partner>
-      ca distrust` is refused with GB-189 and not driven (ca-distrust, BLOCKED).
+      old-retired-ca-gap). Both take --gap in samples-ca and samples-ca-gap.
+      ca-distrust, for each side, before ca: the harness mints a CA and our side announces it
+      as ca does, and the partner takes it (ca-distrust-announced, ca-distrust-partner-step);
+      then, with our leaves still on our current CA, the partner runs `rotate <partner> ca
+      distrust --fingerprint <sha256>` on it (ca-distrust-ran); its record names the CA in
+      partner_retired, its file of our CAs and its edge's file hold our current CA alone, and
+      the old file is kept beside it (ca-distrusted); acceptance passes on both sides
+      (acceptance-ca-distrusted); the partner's phase 5 refuses our package while it names the
+      distrusted CA, with GB-319 (ca-distrust-refuses-package); our side recovers with `rotate
+      <partner> ca gap --compromised --next-ca <pem>`, which replaces the announced CA and
+      retires our current one at once (ca-distrust-recovery-gap, ca-distrust-recovery-recorded);
+      the partner takes the package naming the new CA alone (ca-distrust-partner-step-after);
+      our side resumes from phase 7, its leaves are under the new CA and its CA file holds it
+      alone (ca-distrust-recovery-resumed, ca-distrust-recovery-leaves, ca-distrust-recovered).
+      The data stops until both sides move: samples-ca-distrust takes --gap.
       Values are stored during and after every rotation and the last five of each flow are
       stored (samples-resume), and no .rotation-pending file remains. How much a flow may lose
       during a rotation is the operator's criterion of 4 Dec (rows B3 and B4): each rotating side
@@ -1452,6 +1465,25 @@ scenarios:
       - {id: ca-gap-resumed-ran-first, step: "rot-ca-gap-resumed-{A}-ran"}
       - {id: ca-gap-leaves-next-first, step: "rot-ca-gap-leaves-next-{A}"}
       - {id: ca-gap-file-next-first, step: "rot-ca-gap-file-next-{A}"}
+      - {id: rotate-ca-distrust-first-ran, step: "rot-rotate-ca-distrust-{A}-ran"}
+      - {id: rotated-ca-distrust-first, step: "rot-rotated-ca-distrust-{A}"}
+      - {id: kept-ca-distrust-first, step: "rot-kept-ca-distrust-{A}"}
+      - {id: partner-kept-ca-distrust-first, step: "rot-partner-kept-ca-distrust-{A}"}
+      - {id: acceptance-ca-distrust-first, step: "rot-acceptance-ca-distrust-{A}"}
+      - {id: rerun-after-ca-distrust-first, step: "rot-rerun-after-ca-distrust-{A}"}
+      - {id: refused-changed-nothing-ca-distrust-first, step: "rot-refused-ca-distrust-{A}-changed-nothing"}
+      - {id: ca-distrust-announced-first, step: "rot-ca-distrust-announced-{A}"}
+      - {id: ca-distrust-partner-step-first, step: "rot-ca-partner-step-distrust-{A}"}
+      - {id: ca-distrust-ran-first, step: "rot-ca-distrust-ran-{A}"}
+      - {id: ca-distrusted-first, step: "rot-ca-distrusted-{A}"}
+      - {id: acceptance-ca-distrusted-first, step: "rot-acceptance-ca-distrusted-{A}"}
+      - {id: ca-distrust-refuses-package-first, step: "rot-ca-distrust-refuses-package-{A}"}
+      - {id: ca-distrust-recovery-gap-first, step: "rot-ca-distrust-recovery-gap-{A}"}
+      - {id: ca-distrust-recovery-recorded-first, step: "rot-ca-distrust-recovery-recorded-{A}"}
+      - {id: ca-distrust-partner-step-after-first, step: "rot-ca-partner-step-after-distrust-{A}"}
+      - {id: ca-distrust-recovery-resumed-first, step: "rot-ca-distrust-recovery-resumed-{A}"}
+      - {id: ca-distrust-recovery-leaves-first, step: "rot-ca-distrust-recovery-leaves-{A}"}
+      - {id: ca-distrust-recovered-first, step: "rot-ca-distrust-recovered-{A}"}
       - {id: rotate-ca-second-ran, step: "rot-rotate-ca-{B}-ran"}
       - {id: rotated-ca-second, step: "rot-rotated-ca-{B}"}
       - {id: kept-ca-second, step: "rot-kept-ca-{B}"}
@@ -1487,11 +1519,30 @@ scenarios:
       - {id: ca-gap-resumed-ran-second, step: "rot-ca-gap-resumed-{B}-ran"}
       - {id: ca-gap-leaves-next-second, step: "rot-ca-gap-leaves-next-{B}"}
       - {id: ca-gap-file-next-second, step: "rot-ca-gap-file-next-{B}"}
+      - {id: rotate-ca-distrust-second-ran, step: "rot-rotate-ca-distrust-{B}-ran"}
+      - {id: rotated-ca-distrust-second, step: "rot-rotated-ca-distrust-{B}"}
+      - {id: kept-ca-distrust-second, step: "rot-kept-ca-distrust-{B}"}
+      - {id: partner-kept-ca-distrust-second, step: "rot-partner-kept-ca-distrust-{B}"}
+      - {id: acceptance-ca-distrust-second, step: "rot-acceptance-ca-distrust-{B}"}
+      - {id: rerun-after-ca-distrust-second, step: "rot-rerun-after-ca-distrust-{B}"}
+      - {id: refused-changed-nothing-ca-distrust-second, step: "rot-refused-ca-distrust-{B}-changed-nothing"}
+      - {id: ca-distrust-announced-second, step: "rot-ca-distrust-announced-{B}"}
+      - {id: ca-distrust-partner-step-second, step: "rot-ca-partner-step-distrust-{B}"}
+      - {id: ca-distrust-ran-second, step: "rot-ca-distrust-ran-{B}"}
+      - {id: ca-distrusted-second, step: "rot-ca-distrusted-{B}"}
+      - {id: acceptance-ca-distrusted-second, step: "rot-acceptance-ca-distrusted-{B}"}
+      - {id: ca-distrust-refuses-package-second, step: "rot-ca-distrust-refuses-package-{B}"}
+      - {id: ca-distrust-recovery-gap-second, step: "rot-ca-distrust-recovery-gap-{B}"}
+      - {id: ca-distrust-recovery-recorded-second, step: "rot-ca-distrust-recovery-recorded-{B}"}
+      - {id: ca-distrust-partner-step-after-second, step: "rot-ca-partner-step-after-distrust-{B}"}
+      - {id: ca-distrust-recovery-resumed-second, step: "rot-ca-distrust-recovery-resumed-{B}"}
+      - {id: ca-distrust-recovery-leaves-second, step: "rot-ca-distrust-recovery-leaves-{B}"}
+      - {id: ca-distrust-recovered-second, step: "rot-ca-distrust-recovered-{B}"}
       - {id: old-retired-ca, step: "rot-old-retired-ca"}
       - {id: old-retired-ca-gap, step: "rot-old-retired-ca-gap"}
       - {id: samples-ca, step: "rot-samples-ca"}
       - {id: samples-ca-gap, step: "rot-samples-ca-gap"}
-      - {id: ca-distrust, step: "rot-ca-distrust"}
+      - {id: samples-ca-distrust, step: "rot-samples-ca-distrust"}
       - {id: samples-resume, step: "rot-samples-resume"}
       - {id: samples-loss, step: "rot-samples-loss"}
       - {id: no-pending, step: "rot-no-pending"}

@@ -2604,6 +2604,9 @@ export OAUTH2_PROXY_RELAY_HEALTH_OIDC_HOST_ENTRY=""
 # ops/compose/goat-obs/docker-compose.yml
 export OBS_PREFIX=""
 
+# ops/federation-e2e/units/onecmd.sh
+export OC_ACCEPT_CMD=""
+
 # ops/federation-e2e/units/nohand.sh, ops/federation-e2e/units/onecmd.sh
 export OC_ACC_ADDED=""
 

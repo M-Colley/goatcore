@@ -322,6 +322,15 @@ oc_accept() { # $1 us, $2 them
   done
   stage=(test "$them"); "$GB" federate --help 2>/dev/null | grep -q 'test <partner>' || stage=("$them" --from 14 --to 14)
   oc_env "$s" "$them"
+  # OC_ACCEPT_CMD: a goatbuilder command that runs phase 14 itself (`rotate <partner> ca
+  # distrust` runs phases 11 to 14 in one call), run in place of phase 14 alone, with the drive's
+  # environment (oc_env_more, where the unit has one) beside the acceptance surfaces.
+  if [ -n "${OC_ACCEPT_CMD:-}" ]; then
+    read -r -a stage <<EOF_CMD
+$OC_ACCEPT_CMD
+EOF_CMD
+    if declare -F oc_env_more >/dev/null; then oc_env_more "$s" "$them"; fi
+  fi
   # shellcheck disable=SC2046 # oc_as gives nothing or two words (--as <us>)
   docker exec "${OC_ENV[@]}" -e FED_ACCEPTANCE_STRICT=1 \
     -e "FED_THEIRS_REST=http://127.0.0.1:8000" -e "FED_SSH_THEIRS=ssh://goat@$(core_ip "$them")" \

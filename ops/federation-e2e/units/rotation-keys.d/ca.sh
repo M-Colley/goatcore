@@ -31,8 +31,15 @@
 # keys/ca-current.pem and keys/ca-current-key.pem (FE2E_CA_FILE, made by gen_sovereign from the
 # setup's CA), as FED_CA_CERT and FED_CA_KEY; from the announce on the key of that pair is the
 # next CA's (announce checks the key it reaches signs for the next CA, and the switch signs
-# with it), and the certificate moves with the site's CA as goatbuilder reads it. `rotate <partner> ca distrust` is
-# refused with GB-189 and is not driven (rotation.sh marks ca-distrust BLOCKED).
+# with it), and the certificate moves with the site's CA as goatbuilder reads it.
+#
+# `ca-distrust` is the partner distrusting a CA of ours (`rotate <partner> ca distrust
+# --fingerprint <sha256>`, federation-key-rotation.md §4): our side announces a next CA as `ca`
+# does and the partner takes it; then, while our leaves are still on our current CA, the
+# partner distrusts the announced one. Its record names the CA in partner_retired, its file of
+# our CAs and its edge's drop it, and the data keeps flowing (no gap is allowed). Its phase 5
+# then refuses our package that still names the CA (GB-319). Our side announces another CA,
+# which the partner takes, so the peering ends on a package the partner accepts.
 
 ROT_CA_DIR=/etc/fed-e2e
 # rot_ca_fp, rot_ca_now and rot_ca_partner_fps are units/rotation.sh's: every phase 5 the
@@ -119,9 +126,10 @@ t = open(path).read().strip()
 if not t:
     print("no CA rotation record"); sys.exit(1)
 r = json.loads(t)
-print(json.dumps({k: r.get(k) for k in ("stage", "current", "next", "compromised", "retired", "since")}))
+print(json.dumps({k: r.get(k) for k in ("stage", "current", "next", "compromised", "retired", "partner_retired", "since")}))
 bad = []
-if r.get("stage") != rest[0]:
+def norm(f): return f.lower().removeprefix("sha256:").replace(":", "")
+if rest[0] != "*" and r.get("stage") != rest[0]:
     bad.append(f"stage {r.get('stage')!r}, want {rest[0]!r}")
 for c in rest[1:]:
     k, _, v = c.partition("=")
@@ -129,6 +137,8 @@ for c in rest[1:]:
         if r.get("compromised") is not True: bad.append("not marked compromised")
     elif k == "retired":
         if v not in r.get("retired", []): bad.append(f"{v} not retired")
+    elif k == "partner_retired":
+        if norm(v) not in [norm(d.get("fingerprint", "")) for d in r.get("partner_retired", [])]: bad.append(f"{v} not in partner_retired")
     elif (r.get(k) or "") != v:
         bad.append(f"{k} {r.get(k)!r}, want {v!r}")
 print("problems:", bad or "none")
@@ -301,9 +311,11 @@ rot_ca_ours_on() { # $1 side, $2 partner, $3 stage, [$4 plain | the words after 
 # names its own CA pair, ca-current, which the CA leg moves (lib/engine.sh gen_sovereign).
 rot_setup_ca() { export "NH_PACKAGE_$A=v2" "NH_PACKAGE_$B=v2" FE2E_CA_FILE=ca-current; }
 rot_setup_ca-gap() { rot_setup_ca; }
+rot_setup_ca-distrust() { rot_setup_ca; }
 
 rot_rotate_args_ca() { echo "ca announce --next-ca $ROT_CA_DIR/ca-next.pem"; }
 rot_rotate_args_ca-gap() { echo "ca gap --compromised --next-ca $ROT_CA_DIR/ca-gap.pem"; }
+rot_rotate_args_ca-distrust() { echo "ca announce --next-ca $ROT_CA_DIR/ca-distrusted.pem"; }
 
 # Before announce: the next CA, and its key where FED_CA_KEY names it.
 rot_before_ca() { # $1 side, $2 partner
@@ -321,6 +333,69 @@ rot_before_ca-gap() { # $1 side, $2 partner
   rot_ca_key_to "$s" ca-gap
   rot_ca_core_roots "$s" ca-gap "$old"
   rot_ca_as_goatbuilder_reads "$s" ca-gap "rot-ca-gap-profile-next-$s"
+}
+
+# Before the announce of the CA the partner distrusts: that CA, and its key where FED_CA_KEY names it.
+rot_before_ca-distrust() { # $1 side, $2 partner
+  rot_ca_mint "$1" ca-distrusted
+  rot_ca_key_to "$1" ca-distrusted
+}
+
+# The partner's state after it distrusts our CA $4 ($3 the step): its record names $4 in
+# partner_retired, its file of our CAs (theirs-ca.pem) holds our current CA $5 alone with the
+# old file kept beside it, and the file its edge trusts our edge by holds the same: in the lab
+# the edge mounts <work>/pki/partner-ca.pem from the driver (goat_zenoh_edge_install_certs off).
+rot_ca_distrusted_is() { # $1 the partner, $2 our side, $3 step, $4 the distrusted CA's fingerprint, $5 our current CA's name
+  local them="$1" s="$2" step="$3" fp="$4" cur="$5" f="$RECORD/$3"
+  rot_ca_record "$them" > "$f.json" 2>&1 || true
+  docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/theirs-ca.pem" "$f-file.pem" 2>/dev/null || : > "$f-file.pem"
+  docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/pki/partner-ca.pem" "$f-edge.pem" 2>/dev/null || : > "$f-edge.pem"
+  rec "$step" -- bash -c "rot_ca_judge record '$f.json' '*' 'partner_retired=$fp'; a=\$?
+    docker exec '$(drv_host "$them")' sh -c 'ls /var/lib/goat-federation/$s/theirs-ca.pem.distrusted-*' || { echo 'no kept copy of the old file'; a=1; }
+    echo '## the file of our CAs'; rot_ca_judge set '$f-file.pem' $(rot_ca_fp "$WORK/$s/keys/$cur.pem") || a=1
+    echo '## the edge'\''s file of our CAs'; rot_ca_judge set '$f-edge.pem' $(rot_ca_fp "$WORK/$s/keys/$cur.pem") || a=1
+    exit \$a"
+}
+
+# After the announce of the CA the partner distrusts (rot_one's rotate).
+rot_partner_step_ca-distrust() { # $1 side, $2 partner, $3 first|second
+  local s="$1" them="$2" cur fp d pub fps o rc=0; cur="$(rot_ca_now "$s")"
+  fp="$(rot_ca_fp "$WORK/$s/keys/ca-distrusted.pem")"
+  rot_ca_record_is "$s" "rot-ca-distrust-announced-$s" announced "current=$(rot_ca_fp "$WORK/$s/keys/$cur.pem")" "next=$fp"
+  rot_ca_partner_takes "$s" "$them" distrust "$cur" ca-distrusted
+  rot_ca_ours_on "$s" "$them" distrust "$(rot_rotate_args_ca-distrust "$s")"
+  # The partner distrusts it; our leaves stay on our current CA. Distrust runs phases 11 to 14
+  # in one call, so it runs as phase 14 does (accept_as, with the acceptance surfaces): its own
+  # phase 14 is strict acceptance from the partner's side.
+  o="$RECORD/rot-ca-distrust-ran-$s.out"; rc=0
+  OC_ACCEPT_CMD="rotate $s ca distrust --fingerprint $fp" rot_here "$o" accept_as "$them" "$s" "$AVENUE" || rc=$?
+  rec "rot-ca-distrust-ran-$s" -- bash -c "tail -40 '$o'; exit $rc"
+  [ "$rc" = 0 ] || rot_die "\`goatbuilder federate rotate $s ca distrust\` failed on $them (exit $rc): $o"
+  rc=0
+  rot_ca_distrusted_is "$them" "$s" "rot-ca-distrusted-$s" "$fp" "$cur"
+  rot_ca_accept "$s" "$them" distrusted
+  # The partner's phase 5 refuses our package while it names the distrusted CA (GB-319).
+  d="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/ours.canonical.json" | cut -d' ' -f1)"
+  pub="$(cat "$WORK/$s/keys/signing.pub")"; fps="$(rot_ca_partner_fps "$s" "$cur" ca-distrusted)"
+  o="$RECORD/rot-ca-distrust-refuses-package-$s.out"
+  DRIVE_EXTRA="--accept-partner-package $d --partner-key $pub $fps" rot_here "$o" drive_x "$them" "$s" "$AVENUE" 5 5 || rc=$?
+  rec "rot-ca-distrust-refuses-package-$s" -- bash -c "cat '$o'; [ $rc != 0 ] && grep -q 'GB-319' '$o'"
+  # Our side recovers by the gap to another CA: announce refuses while our rotation is announced
+  # (GB-318), and the gap replaces the next CA and retires our current one at once, so the data
+  # stops until both sides move. The partner takes the package naming the new CA alone; our
+  # side resumes from phase 7 and re-issues its leaves under it, as the ca-gap key does.
+  rot_ca_mint_after_distrust "$s"
+  rot_ca_stage "$s" "$them" "ca gap --compromised --next-ca $ROT_CA_DIR/ca-after-distrust.pem" "rot-ca-distrust-recovery-gap-$s"
+  rot_ca_record_is "$s" "rot-ca-distrust-recovery-recorded-$s" gap "next=$(rot_ca_fp "$WORK/$s/keys/ca-after-distrust.pem")" compromised "retired=$(rot_ca_fp "$WORK/$s/keys/$cur.pem")"
+  rot_ca_partner_takes "$s" "$them" after-distrust ca-after-distrust
+  rot_ca_stage "$s" "$them" "ca gap --compromised --next-ca $ROT_CA_DIR/ca-after-distrust.pem --from 7" "rot-ca-distrust-recovery-resumed-$s"
+  rot_ca_ours_on "$s" "$them" after-distrust
+  rot_ca_leaves_under "$s" "rot-ca-distrust-recovery-leaves-$s" ca-after-distrust
+  rot_ca_file_is "$s" "rot-ca-distrust-recovered-$s" ca-after-distrust
+}
+rot_ca_mint_after_distrust() { # $1 side
+  rot_ca_mint "$1" ca-after-distrust
+  rot_ca_key_to "$1" ca-after-distrust
 }
 
 # After announce (rot_one's rotate): the partner, our side, then switch and retire.
