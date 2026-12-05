@@ -33,6 +33,9 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
   GB-602  a joining site's Zenoh router dials at least one router: a joiner
           that declares no goat_zenoh_connect_endpoints runs a router that only
           listens, and no sample crosses to or from the founder.
+  GB-614  a site whose group is a member of a goatnet in the pin tables has its
+          group_vars/<group>/pins.yml, which generate-pins.py writes and phase 5
+          reads for the images it starts.
   GB-585  each existing Spock site has free space under its PGDATA of at least
           8 GiB or twice its max_slot_wal_keep_size, whichever is larger: the
           slots the new site takes may hold that much WAL there.
@@ -295,6 +298,32 @@ def check_identity_source(res: Result, site: str, target_vars: dict) -> None:
         res.fail("GB-509", f"{site} sets fabric_health_identity_source: spire, and a joining site has no SPIRE agent (a site's own SPIRE is designed, not built): fabric-health would crash-loop on /run/spire/sockets/agent.sock. Set fabric_health_identity_source: \"static\" in group_vars/{site_us(site)}_hosts/fabric-health.yml (phase 13 stages its leaf from the site's certificate manifest)")
 
 
+PIN_TABLES = ("ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml")
+
+
+def check_pins_rendered(res: Result, repo: Path, site: str) -> None:
+    """GB-614: the site's group is a member of a goatnet in a pin table, and
+    generate-pins.py has not written its group_vars/<group>/pins.yml, so phase 5
+    would start the site's images with no pins."""
+    group = f"{site_us(site)}_hosts"
+    tables = []
+    for rel in PIN_TABLES:
+        f = repo / rel
+        if not f.is_file():
+            continue
+        try:
+            goatnets = (yaml.safe_load(f.read_text()) or {}).get("goatnets") or {}
+        except yaml.YAMLError:
+            continue  # a table that does not parse is generate-pins.py's to report
+        if any(group in ((g or {}).get("members") or []) for g in goatnets.values() if isinstance(g, dict)):
+            tables.append(rel)
+    pins = repo / "ops/ansible/group_vars" / group / "pins.yml"
+    if tables and not pins.is_file():
+        res.fail("GB-614", f"{group} is a member of a goatnet in {', '.join(tables)}, and ops/ansible/group_vars/{group}/pins.yml does not exist: "
+                           f"phase 5 would start {site}'s images with no pins. Render it with python3 ops/pins/generate-pins.py "
+                           f"(re-sign the goatnet's intent with the command it prints if it says the intent is stale), then re-run join-node")
+
+
 def check_lock(res: Result, site: str, lock) -> None:
     """The goatnet's mutation lock (ADR 1294): free, or this holder's. lock(group) -> (exit code, text)."""
     code, text = lock(f"{site_us(site)}_hosts")
@@ -492,6 +521,7 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
         check_declarations(res, repo, site, gvars)
         check_zenoh_both_ways(res, repo, site, gvars, groups)
         check_identity_source(res, site, gvars)
+    check_pins_rendered(res, repo, site)
     check_disk(res, state_dir, usage)
     if lock is not None:
         check_lock(res, site, lock)

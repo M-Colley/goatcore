@@ -283,6 +283,27 @@ class ReadinessTest(unittest.TestCase):
         self._peer_vars("gamma_hosts", 'fabric_health_identity_source: "static"\n')
         self.assertEqual(codes(self.repo.run()), [])
 
+    def test_a_member_group_without_rendered_pins_is_refused(self):
+        # gamma_hosts is a member of a goatnet in the pins table, and generate-pins.py
+        # never wrote its pins.yml: phase 5 would start the site's images with no pins.
+        pins = self.repo.dir / "ops/pins"
+        pins.mkdir(parents=True)
+        (pins / "lite-pins.yaml").write_text("goatnets:\n  zagros:\n    members: [alpha_hosts, gamma_hosts]\n")
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-614"])
+        self.assertIn("ops/ansible/group_vars/gamma_hosts/pins.yml", res.findings[0].text)
+        self.assertIn("python3 ops/pins/generate-pins.py", res.findings[0].text)
+        self.assertIn("ops/pins/lite-pins.yaml", res.findings[0].text)
+        (self.repo.dir / "ops/ansible/group_vars/gamma_hosts/pins.yml").write_text("goat_zenoh_image: x\n")
+        self.assertEqual(codes(self.repo.run()), [])
+
+    def test_a_group_in_no_goatnets_members_is_not_this_check(self):
+        # Membership is phase 3's preflight (GB-582); this check reads members only.
+        pins = self.repo.dir / "ops/pins"
+        pins.mkdir(parents=True)
+        (pins / "fleet-pins.yaml").write_text("goatnets:\n  zagros:\n    members: [alpha_hosts]\ncomponents: {}\n")
+        self.assertEqual(codes(self.repo.run()), [])
+
     def test_endpoint_host(self):
         self.assertEqual(jr.endpoint_host("tls/192.0.2.1:7447"), "192.0.2.1")
         self.assertEqual(jr.endpoint_host("tls/[2001:db8::1]:7447"), "2001:db8::1")
