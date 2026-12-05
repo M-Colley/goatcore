@@ -1096,6 +1096,21 @@ def mint_ca(keys, name):
     return "sha256:" + hashlib.sha256(der).hexdigest()
 
 
+def rotation_kept_reads_every_key_checks():
+    """The kept checks compare every key's material across a rotation, not only the keys the
+    run rotates: a run of FE2E_ROT_KEYS="ca ca-gap" still reads leaves, carrier, transport and
+    signing, so the CA leg's kept check has something to compare."""
+    with tempfile.TemporaryDirectory() as d:
+        script = ('set -u; ROT_KEYS="ca ca-gap"; '
+                  'rot_material() { echo "material of $2 on $1"; }; '
+                  'eval "$(sed -n \'/^ROT_ALL_KEYS=/p; /^rot_all_material()/,/^}/p\' units/rotation.sh)"; '
+                  'rot_all_material xaa "$1"')
+        p = subprocess.run(["bash", "-c", script, "x", os.path.join(d, "m.txt")], cwd=ROOT, capture_output=True, text=True)
+        got = [l[3:].strip() for l in read_text(os.path.join(d, "m.txt")).splitlines() if l.startswith("## ")] if os.path.exists(os.path.join(d, "m.txt")) else []
+        check(p.returncode == 0 and set(got) >= {"leaves", "carrier", "transport", "signing", "ca", "ca-gap"},
+              f"rotation kept: rot_all_material reads only the rotated keys: {got} {p.stderr.strip()[-200:]}")
+
+
 def rotation_partner_fps_checks():
     """Every phase 5 the unit drives is given our CA fingerprint read from the CA file the lab
     minted for the side, the CA it issues under now (ca, or the one the CA leg moved it to,
@@ -2536,6 +2551,7 @@ rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
 rotation_ca_placement_checks()
 rotation_partner_fps_checks()
+rotation_kept_reads_every_key_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")

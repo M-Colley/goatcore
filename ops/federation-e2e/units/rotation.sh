@@ -109,7 +109,9 @@ rot_load_key_steps
 # (a key left out is not rotated and its checks are not recorded). ca is our CA's rotation in
 # stages (announce, switch, retire) and ca-gap its gap rotation with --compromised, both from
 # units/rotation-keys.d/ca.sh.
-ROT_KEYS="${FE2E_ROT_KEYS:-leaves carrier transport signing ca ca-gap}"
+# Every key the scenario knows; the kept checks read all of them, whichever the run rotates.
+ROT_ALL_KEYS="leaves carrier transport signing ca ca-gap"
+ROT_KEYS="${FE2E_ROT_KEYS:-$ROT_ALL_KEYS}"
 
 # drive with more arguments for the command (DRIVE_EXTRA, split on spaces): the partner's
 # step passes --accept-partner-package with it.
@@ -165,7 +167,7 @@ rot_material() {
 export -f rot_material
 
 rot_all_material() { # $1 side, $2 file
-  local k; for k in $ROT_KEYS; do echo "## $k"; rot_material "$1" "$k"; done > "$2" 2>&1
+  local k; for k in $ROT_ALL_KEYS; do echo "## $k"; rot_material "$1" "$k"; done > "$2" 2>&1
 }
 
 # The checks of one key on one side, and of the key itself, as the catalog names them.
