@@ -148,7 +148,7 @@ def establish(env, doors, files):
             f"  A FOUNDER declares its own door (ssm: type+instance+region+port+user; "
             f"tailscale: type+ip+user; direct: type+host+user — a LAN goatnet with no door).\n"
             f"  A JOINER (goatnet_founder: false) is reached through its founder's door — "
-            f"list its nodes under that door with gv_group: {env}_hosts.\n"
+            f"list its nodes under that door with gv_group: {env.replace('-', '_')}_hosts.\n"
             f"  See docs/design/env-doors.md.")
     out = dict(files)
     missing = []

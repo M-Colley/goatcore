@@ -54,7 +54,7 @@ group_vars and the mesh inventory do. `standup-mesh-record.py` (standup phase 8,
 join-node phase 10) writes all three: it updates a listed host's `mesh_ip` under
 its goatnet's door, a joiner's under its founder's (`join_founder_site`), and,
 for join-node (`--add-missing`), adds a joiner's node to its founder's door with
-`gv_group: <site>_hosts`, so the joiner's first standup finds its door. A site
+`gv_group: <site>_hosts` (the site's name with `-` as `_`, as the door lookup reads it; the refusal for a joiner with no door names the group the same way), so the joiner's first run finds its door. A site
 with no door, and no founder's door, is left as it is: declaring a door is the
 goatnet's. **Built.** Not built: the generator adds, never reformats, so a mesh
 address that changes on re-enrolment reaches `doors.yaml` but not a host line
