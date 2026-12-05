@@ -154,8 +154,10 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
        --scaffold-from _examples/zagros_hosts
    ```
 
-   writes `group_vars/meadow_hosts/` with the name re-threaded and every
-   decision (the host's address, secrets, image pins) marked `TBD_`, and prints
+   writes `group_vars/meadow_hosts/` with the name re-threaded, each secret
+   kept as a lookup of an environment variable under the site's prefix
+   (`MEADOW_` for the example's `ZAGROS_`), and every other decision (the
+   host's address, image pins) marked `TBD_`, and prints
    the absent block for the pins (item 3). If you already run a goatnet, pass its
    group instead. The scaffold ends `NOTHING HERE IS DEPLOYABLE YET` with exit
    status 1: that is its result when it worked. Work through every `TBD_`: the
