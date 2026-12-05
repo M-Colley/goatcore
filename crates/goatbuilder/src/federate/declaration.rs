@@ -178,6 +178,22 @@ pub fn declaration_path() -> Result<PathBuf> {
     Ok(dir.join("contexts").join(context).join(DECLARATION_FILE))
 }
 
+/// The federation.toml phase 3 reads for `peering`: FED_DECLARATION as this
+/// run sets it, else the peering's own declaration when goatbuilder renders it
+/// ([`super::preflight::peering_declaration`], which preflight exports as
+/// FED_DECLARATION and phase 3 passes to `init --declaration`), else the goat
+/// context's ([`declaration_path`]), which `init` reads without
+/// `--declaration`.
+pub fn phase3_declaration(repo: &Path, peering: Option<&crate::config::Peering>) -> Result<PathBuf> {
+    if let Some(set) = crate::federate::runenv::var("FED_DECLARATION").ok().filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(set));
+    }
+    match peering.and_then(|p| super::preflight::peering_declaration(repo, p)) {
+        Some(generated) => Ok(generated),
+        None => declaration_path(),
+    }
+}
+
 fn current_context(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let v: toml::Value = toml::from_str(&text).ok()?;
@@ -319,11 +335,7 @@ pub fn driver_check(cfg: &Config, with: &str, env: Option<&str>, repo: &Path) ->
         return Ok(None);
     }
     let p = peering(cfg, with, env)?;
-    // The file phase 3 reads: the peering's generated federation.toml, else the context's.
-    let path = match p.and_then(|p| super::preflight::peering_declaration(repo, p)) {
-        Some(generated) => generated,
-        None => declaration_path()?,
-    };
+    let path = phase3_declaration(repo, p)?;
     match check_offer(cfg, with, env, &path)? {
         Some(c) => phase3_can_offer(with, c).map(Some),
         None => Ok(None),

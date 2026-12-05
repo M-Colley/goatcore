@@ -123,6 +123,8 @@ pub struct Facts {
     /// `term_days` (phase 3's `expires` is today plus it), or why it cannot be
     /// read.
     pub term_days: std::result::Result<i64, String>,
+    /// The declaration `term_days` was read from (or looked for at).
+    pub term_days_source: String,
     /// Our CA as the goat profile derives it (`identity.ca_fingerprint`, what
     /// phase 3 puts in our package), or why it could not be derived.
     pub profile_ca: std::result::Result<String, String>,
@@ -388,7 +390,7 @@ fn next_ca(f: &Facts, w: &str) -> Result<String> {
     let need = term.max(declared).max(0) + f.min_valid_seconds;
     let left = cert.validity().not_after.timestamp() - chrono::Utc::now().timestamp();
     if left < need {
-        return Err(not_yet(p, w, format!("--next-ca is valid for {left} more seconds; it must be valid for at least {need}: the longer of the agreement's term ({term} seconds left) and the term the next agreement is offered for (term_days, {declared} seconds), plus a leaf's lifetime ({} seconds). Nothing ran", f.min_valid_seconds)));
+        return Err(not_yet(p, w, format!("--next-ca is valid for {left} more seconds; it must be valid for at least {need}: the longer of the agreement's term ({term} seconds left) and the term the next agreement is offered for (term_days of {}, {declared} seconds), plus a leaf's lifetime ({} seconds). Nothing ran", if f.term_days_source.is_empty() { "the declaration" } else { f.term_days_source.as_str() }, f.min_valid_seconds)));
     }
     use sha2::{Digest, Sha256};
     let fp = format!("sha256:{}", Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -593,11 +595,18 @@ pub(crate) fn term_left(agreement: &Path) -> std::result::Result<i64, String> {
     Ok((end - chrono::Utc::now()).num_seconds().max(0))
 }
 
-/// The declaration's `term_days` (`<context>/federation.toml`): phase 3 offers
-/// our package until today plus it.
-fn declared_term_days(site: &goat_federation::verbs::Site) -> std::result::Result<i64, String> {
-    let path = site.declaration_path();
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("no declaration at {} ({e})", path.display()))?;
+/// The `term_days` of the declaration phase 3 reads
+/// ([`super::declaration::phase3_declaration`]: the peering's rendered one, or
+/// the goat context's): phase 3 offers our package until today plus it.
+fn declared_term_days(repo: &Path, peering: &crate::config::Peering) -> (std::result::Result<i64, String>, String) {
+    match super::declaration::phase3_declaration(repo, Some(peering)) {
+        Ok(path) => (term_days_at(&path), path.display().to_string()),
+        Err(e) => (Err(format!("the declaration phase 3 reads could not be found ({e})")), String::new()),
+    }
+}
+
+fn term_days_at(path: &Path) -> std::result::Result<i64, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("no declaration at {} ({e})", path.display()))?;
     let v: toml::Value = toml::from_str(&text).map_err(|e| format!("the declaration {} is not TOML ({e})", path.display()))?;
     v.get("term_days").and_then(|d| d.as_integer()).ok_or_else(|| format!("the declaration {} carries no integer term_days", path.display()))
 }
@@ -655,6 +664,7 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
     };
     let site = super::verbs::resolve_site(&super::verbs::SiteArgs::default()).map_err(|e| e.to_string());
     let leaf_days: i64 = super::runenv::var("FED_LEAF_DAYS").ok().and_then(|d| d.parse().ok()).unwrap_or(90);
+    let (term_days, term_days_source) = declared_term_days(repo, peering);
     let f = Facts {
         partner: o.with.to_string(),
         v2: peering.package_version() == "v2",
@@ -669,7 +679,8 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         leaves: None,
         min_valid_seconds: leaf_days * 86_400,
         term_seconds: term_left(&work.join("agreement.json")),
-        term_days: site.as_ref().map_err(|e| e.clone()).and_then(declared_term_days),
+        term_days,
+        term_days_source,
         leaf_faults: Vec::new(),
         profile_ca: site.and_then(|site| goat_federation::derive::ca_fingerprint(&site.ca_roots_path, &site.cert_path).outcome),
     };
@@ -992,6 +1003,7 @@ mod tests {
             leaves: None,
             min_valid_seconds: 86_400,
             term_days: Ok(0),
+            term_days_source: String::new(),
             term_seconds: Ok(0),
             profile_ca: Err("no goat profile in this test".into()),
             leaf_faults: Vec::new(),
