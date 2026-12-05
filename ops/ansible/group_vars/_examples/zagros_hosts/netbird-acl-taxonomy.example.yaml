@@ -1,4 +1,6 @@
-# The goatnet's ACL groups, as they go into ops/ansible/netbird_acl_taxonomy.yml.
+# The goatnet's ACL groups, as they go into ops/ansible/netbird_acl_taxonomy.yml:
+# the goatnet's stanza under netbird_acl_taxonomy:, that file's first key.
+netbird_acl_taxonomy:
   zagros:
     # goatlite (ADR 1213): the smallest taxonomy a goatnet can carry: the box,
     # its administrator, and every later participant, plus the two rescue

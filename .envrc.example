@@ -293,6 +293,9 @@ export LOGSHIP_S3_SECRET_ACCESS_KEY=""  # SECRET
 # ops/rpi-base-image/04-bind-tang.sh, ops/rpi-base-image/dracut/04-bind-tang.sh
 export LUKS_KEY_FILE=""  # SECRET
 
+# docs/design/goatnet-deployment-doctrine.md, ops/scripts/standup-config-preflight.py
+export MEADOW_RELAY_SECRET=""  # SECRET
+
 # ops/ci/check-membership-reconcile.py
 export MEMBERSHIP_UNUSED_KEY_DAYS=""  # SECRET
 

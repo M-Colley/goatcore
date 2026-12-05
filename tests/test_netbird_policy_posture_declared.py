@@ -34,6 +34,15 @@ class DeclaredGate(unittest.TestCase):
         rc, out = self.run_gate({"netbird_acl_taxonomy": {"_default": {}}})
         self.assertEqual(rc, 1)
         self.assertIn("no stanza", out)
+        self.assertIn("under netbird_acl_taxonomy:", out)
+
+    def test_groups_without_rules_names_the_command_that_writes_the_matrix(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = posture.check_declared("meadow", MATRIX, {"netbird_acl_taxonomy": {"meadow": {}}})
+        self.assertEqual(rc, 1)
+        self.assertIn("no entry", out.getvalue())
+        self.assertIn("python3 ops/warrant/generate.py", out.getvalue())
 
 
 if __name__ == "__main__":

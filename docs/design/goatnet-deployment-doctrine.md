@@ -64,7 +64,14 @@ from the goatlite preset of the same tree, with the site's entries in the files
 outside group_vars and the pin deviations a one-core-host site declares absent.
 `--scaffold <site> --scaffold-from _examples/zagros_hosts` re-threads the
 example's name, marks its documentation addresses `TBD_`, and prints the absent
-block for `ops/pins/fleet-pins.yaml`. `tests/test_example_site.py` fails when
+block for `ops/pins/fleet-pins.yaml`. A secret in the example is a binding to an
+environment variable, never a value; the scaffold keeps a binding under the new
+site's prefix (`lookup('env', 'MEADOW_RELAY_SECRET')`) and marks any other secret
+`TBD_`. From a real goatnet's group, which is not re-threaded, every secret is
+marked `TBD_`. The example's inventory entry carries the site's line under
+`[mgmt_hosts:children]`, and its ACL groups carry their parent key
+`netbird_acl_taxonomy:`. The config preflight refuses a site with no stanza
+there before the run, as phase 1's ACL gate does. `tests/test_example_site.py` fails when
 the committed example is not what the script writes from the tree, so the
 example ships at the release it belongs to.
 

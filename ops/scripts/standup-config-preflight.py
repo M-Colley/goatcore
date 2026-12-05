@@ -497,6 +497,28 @@ def check_assay_probe_blocks(v, raw, acl_tests=None):
              "group_vars/_examples/zagros_hosts/netbird-acl.example.yaml does")
 
 
+def _acl_taxonomy():
+    path = REPO / "ops/ansible/netbird_acl_taxonomy.yml"
+    return yaml.safe_load(path.read_text()) if path.is_file() else None
+
+
+def check_acl_taxonomy_stanza(v, taxonomy=None):
+    """[ACL taxonomy] The goatnet's ACL groups are declared under
+    netbird_acl_taxonomy: in ops/ansible/netbird_acl_taxonomy.yml. Phase 1's ACL
+    gate (netbird-policy-posture.py --declared) refuses a site without them; a
+    joining site's ACL is its founder's (join_founder_site), as there."""
+    joiner = str(v.get("goatnet_founder", "")).lower() == "false"
+    site = str((v.get("join_founder_site") if joiner else v.get("site_id")) or "")
+    tax = _acl_taxonomy() if taxonomy is None else taxonomy
+    if tax is None:
+        warn("ACL taxonomy check skipped: this tree has no ops/ansible/netbird_acl_taxonomy.yml")
+        return
+    if site and site not in (tax.get("netbird_acl_taxonomy") or {}):
+        fail(f"'{site}' has no stanza under netbird_acl_taxonomy: in ops/ansible/netbird_acl_taxonomy.yml, "
+             "so phase 1's ACL gate refuses it. Add it as "
+             "group_vars/_examples/zagros_hosts/netbird-acl-taxonomy.example.yaml does")
+
+
 _COMPOSE_REQUIRED = re.compile(r"\$\{([A-Z0-9_]+_IMAGE):\?")
 
 
@@ -712,6 +734,30 @@ _NEVER_CARRY = (
 )
 
 
+# A secret's binding names the environment variable that holds it, never the
+# value: `"{{ lookup('env', 'MEADOW_RELAY_SECRET') }}"`, or a bare variable name
+# under a key ending in _envvar. From the example site, whose name the scaffold
+# re-threads first, a binding under the new site's prefix (or built from
+# site_id_upper) is a function of the site, so the scaffold keeps it. A real
+# goatnet's group is not re-threaded: its bindings name its own variables, and a
+# prefix check alone would keep ALPHA_TWO_ for a site alpha, so none is kept.
+_ENV_LOOKUP = re.compile(r"""^"?\{\{\s*lookup\('env',\s*'([A-Z0-9_]+)'\)(?:\s*\|\s*default\('',\s*true\))?\s*\}\}"?$""")
+_ENV_NAME = re.compile(r'^"?((?:[A-Z0-9_]|\{\{\s*[a-z_]+(?:\s*\|\s*upper)?\s*\}\})+)"?$')
+
+
+def _env_binding(key, val, upper):
+    """Is `val` a binding to an environment variable of this site's prefix?"""
+    m = _ENV_LOOKUP.match(val)
+    if m:
+        return m.group(1).startswith(upper + "_")
+    if key.endswith("_envvar"):
+        m = _ENV_NAME.match(val)
+        if m:
+            name = m.group(1)
+            return name.startswith(upper + "_") or name.startswith("{{ site_id_upper }}_")
+    return False
+
+
 def _names_other_goatnet(site, text):
     """Does this prose name a goatnet that is not this one?
 
@@ -868,6 +914,8 @@ def scaffold(group, site, ref_override=None, force=False):
             key, val = m.group(1), m.group(2).strip()
             if any(key.endswith(x) for x in _DERIVE_SUFFIX):
                 lines.append(f"{key}: {site}")
+            elif example and any(x in key for x in _NEVER_CARRY) and _env_binding(key, val, upper):
+                lines.append(line)
             elif any(x in key for x in _NEVER_CARRY) and val and not val.startswith("#"):
                 lines.append(f"{key}: TBD_{key.upper()}")
                 n += 1
@@ -887,7 +935,9 @@ def scaffold(group, site, ref_override=None, force=False):
         if example:
             hdr += (f"# The reference is the example site for the synthetic goatnet {example}:\n"
                     f"# its name is re-threaded to {site}, and comments that say \"goatlite\"\n"
-                    f"# describe the preset its values come from.\n")
+                    f"# describe the preset its values come from.\n"
+                    f"# A secret keeps its binding to a variable of this site's prefix;\n"
+                    f"# `goatbuilder secrets init` writes the variable.\n")
         if stale:
             hdr += (
                 f"#\n# {len(stale)} comment line(s) below name another goatnet and were\n"
@@ -1042,6 +1092,9 @@ def main():
 
     # [assay probe] fabric read and ACL assertions for the probe identity.
     check_assay_probe_blocks(v, raw)
+
+    # [ACL taxonomy] phase 1's ACL gate refuses a site with no stanza.
+    check_acl_taxonomy_stanza(v)
 
     # [compose pins] nothing the management compose file requires is absent.
     compose = REPO / "ops/compose/mgmt-host/docker-compose.yml"

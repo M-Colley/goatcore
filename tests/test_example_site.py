@@ -121,12 +121,75 @@ class ScaffoldFromTheExample(unittest.TestCase):
         self.assertNotIn("192.0.2.10", values)
         self.assertIn("goatlite_host: TBD_GOATLITE_HOST", text)
 
+    def test_a_secret_keeps_its_env_binding_under_the_new_prefix(self):
+        # The example binds each secret to an environment variable; it holds no
+        # value. The binding is a pure function of the site, so it is re-threaded.
+        self.scaffold()
+        gv = self.gv / "meadow_hosts"
+        vars_ = yaml.safe_load((gv / "vars.yml").read_text())
+        self.assertEqual(vars_["kratos_cookie_secret"], "{{ lookup('env', 'MEADOW_KRATOS_COOKIE') }}")
+        self.assertEqual(vars_["netbird_dashboard_oidc_client_secret"],
+                         "{{ lookup('env', 'MEADOW_DASHBOARD_OIDC_CLIENT_SECRET') | default('', true) }}")
+        self.assertEqual(vars_["luks_passphrase_envvar"], "{{ site_id_upper }}_{{ router_role | upper }}_LUKS_PASS")
+        self.assertEqual(yaml.safe_load((gv / "spire.yml").read_text())["spire_db_password"],
+                         "{{ lookup('env', 'MEADOW_SPIRE_DB_PASS') }}")
+        self.assertEqual(yaml.safe_load((gv / "minio.yml").read_text())["minio_root_password_envvar"],
+                         "MEADOW_MINIO_ROOT_PASSWORD")
+        for p in gv.glob("*.yml"):
+            for line in p.read_text().splitlines():
+                if not line.startswith("#"):
+                    self.assertNotRegex(line, r"(secret|password|_key|_token|passphrase)[a-z_]*: TBD_", f"{p.name}: {line}")
+
+    def test_a_secret_bound_to_another_prefix_or_holding_a_value_is_a_decision(self):
+        ref = self.gv / "_examples/zagros_hosts/vars.yml"
+        ref.write_text(ref.read_text()
+                       .replace("lookup('env', 'ZAGROS_RELAY_SECRET')", "lookup('env', 'OTHER_RELAY_SECRET')")
+                       .replace("\"{{ lookup('env', 'ZAGROS_UI_CSRF_SECRET') }}\"", "an-inline-value"))
+        self.scaffold()
+        text = (self.gv / "meadow_hosts/vars.yml").read_text()
+        self.assertIn("relay_secret: TBD_RELAY_SECRET", text)
+        self.assertIn("ui_csrf_secret: TBD_UI_CSRF_SECRET", text)
+
+    def test_a_real_goatnets_bindings_are_never_kept(self):
+        # A real goatnet's group is not re-threaded, so its bindings name its own
+        # variables. A new site whose name is a leading part of the reference's
+        # (alpha from alpha-two) must not keep ALPHA_TWO_RELAY_SECRET: that is
+        # the other goatnet's secret in the operator's environment.
+        ref = self.gv / "alpha_two_hosts"
+        ref.mkdir()
+        (ref / "vars.yml").write_text(
+            "site_id: alpha-two\n"
+            "relay_secret: \"{{ lookup('env', 'ALPHA_TWO_RELAY_SECRET') }}\"\n"
+            "minio_root_password_envvar: \"ALPHA_TWO_MINIO_ROOT_PASSWORD\"\n"
+            "luks_passphrase_envvar: \"{{ site_id_upper }}_{{ router_role | upper }}_LUKS_PASS\"\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            preflight.scaffold("alpha_hosts", "alpha", "alpha_two_hosts")
+        text = (self.gv / "alpha_hosts/vars.yml").read_text()
+        self.assertIn("relay_secret: TBD_RELAY_SECRET", text)
+        self.assertIn("minio_root_password_envvar: TBD_MINIO_ROOT_PASSWORD_ENVVAR", text)
+        self.assertNotIn("ALPHA_TWO_", text.split("Env-var prefix")[1])
+
     def test_the_scaffold_prints_the_absent_block_for_the_new_goatnet(self):
         _, out = self.scaffold()
         self.assertIn("ops/pins/fleet-pins.yaml", out)
         self.assertIn("      meadow:\n        absent: true", out)
         self.assertIn("  peer-health:", out)
         self.assertNotIn("zagros", out.split("absent block")[-1].lower())
+
+
+class SiteFilesGoWhereTheyAreRead(unittest.TestCase):
+
+    def test_the_inventory_example_carries_the_mgmt_hosts_child_line(self):
+        ini = (EXAMPLE / "site-files/mgmt-hosts.ini.example").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            inv = Path(d) / "mgmt-hosts.ini"
+            inv.write_text(ini)
+            self.assertEqual(preflight._mgmt_hosts_children(inv), {"zagros_hosts"})
+
+    def test_the_taxonomy_example_carries_its_parent_key(self):
+        t = yaml.safe_load((EXAMPLE / "netbird-acl-taxonomy.example.yaml").read_text())
+        self.assertEqual(list(t), ["netbird_acl_taxonomy"])
+        self.assertEqual(t["netbird_acl_taxonomy"]["zagros"]["site_prefix"], "ZAGROS")
 
 
 class PreflightRefuses(unittest.TestCase):
@@ -154,6 +217,28 @@ class PreflightRefuses(unittest.TestCase):
         acl = yaml.safe_load((EXAMPLE / "netbird-acl.example.yaml").read_text())["netbird_acl_tests"]
         preflight.check_assay_probe_blocks(yaml.safe_load(raw), raw, acl_tests=acl)
         self.assertEqual(preflight.FAILS, [])
+
+    def test_a_site_with_no_taxonomy_stanza_fails(self):
+        # Phase 1's ACL gate (netbird-policy-posture.py --declared) refuses it; the
+        # preflight says so before the run, naming the key the stanza goes under.
+        preflight.check_acl_taxonomy_stanza({"site_id": "meadow"},
+                                            taxonomy={"netbird_acl_taxonomy": {"zagros": {}}, "meadow": {}})
+        self.assertEqual(len(preflight.FAILS), 1, preflight.FAILS)
+        self.assertIn("meadow", preflight.FAILS[0])
+        self.assertIn("under netbird_acl_taxonomy:", preflight.FAILS[0])
+
+    def test_a_site_with_its_stanza_passes(self):
+        preflight.check_acl_taxonomy_stanza({"site_id": "meadow"},
+                                            taxonomy={"netbird_acl_taxonomy": {"meadow": {}}})
+        self.assertEqual(preflight.FAILS, [])
+
+    def test_a_joining_site_is_checked_against_its_founders_stanza(self):
+        # A joiner's ACL is its founder's: phase 1 checks join_founder_site.
+        v = {"site_id": "beta", "goatnet_founder": False, "join_founder_site": "meadow"}
+        preflight.check_acl_taxonomy_stanza(v, taxonomy={"netbird_acl_taxonomy": {"meadow": {}}})
+        self.assertEqual(preflight.FAILS, [])
+        preflight.check_acl_taxonomy_stanza(v, taxonomy={"netbird_acl_taxonomy": {"beta": {}}})
+        self.assertEqual(len(preflight.FAILS), 1, preflight.FAILS)
 
     def test_no_assay_probe_no_check(self):
         preflight.check_assay_probe_blocks({"site_id": "meadow"}, "site_id: meadow\n", acl_tests={})
