@@ -30,7 +30,8 @@ STORES = {
          ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
         "spock_mesh_portal_registry_tables"),
     "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
-                            ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables")],
+                            ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables"),
+                            ("ops/goat-id-console/internal/onboardstore/local.go", "LocalTables")],
                            "spock_mesh_id_console_onboard_tables"),
     "id_console_orgs": ([("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
                         "spock_mesh_id_console_orgs_tables"),
@@ -38,6 +39,7 @@ STORES = {
 
 LOCAL_SOURCES = {
     "portal_registry": ("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables"),
+    "id_console_onboard": ("ops/goat-id-console/internal/onboardstore/local.go", "LocalTables"),
 }
 
 

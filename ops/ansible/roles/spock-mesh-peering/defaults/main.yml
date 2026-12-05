@@ -282,7 +282,10 @@ spock_mesh_admin_local_tables:
     - vendor_progress
     - trashgoat_specs
     - vendor_topic_activity
-  id_console_onboard: []
+  # onboardstore.LocalTables: an installer's reports on an ssh key, at the
+  # site the host reached (inventory C24, rule X9).
+  id_console_onboard:
+    - ssh_key_installs
   id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary

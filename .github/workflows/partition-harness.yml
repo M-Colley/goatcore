@@ -397,6 +397,7 @@ jobs:
           console-c5-boot-backfill-once
           console-c5-boot-backfill-owner-edit
           console-x3-two-reissues-both-sides
+          console-x9-installer-report-vs-revoke
           console-x3-parent-cycle-both-sides
           console-c5-operator-key-dir-converges
           console-x10-expiry-is-derived

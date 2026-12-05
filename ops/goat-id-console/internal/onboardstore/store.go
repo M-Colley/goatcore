@@ -35,7 +35,8 @@ var schemaSQL string
 // tables and columns unchanged. Versions 2 and 3 add owner_site (owner.go),
 // version 4 the value_collisions view (valuecollisions.go), version 5 the
 // revocation ledger goat_revocations (ledger.go), version 6 the release
-// outcomes onboard_action_outcomes (outcomes.go); they are applied
+// outcomes onboard_action_outcomes (outcomes.go), version 7 this site's own
+// tables (local.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
 var Migrations = []pgstore.Migration{
@@ -45,6 +46,7 @@ var Migrations = []pgstore.Migration{
 	{Version: 4, SQL: valueCollisionsSQL},
 	{Version: 5, SQL: revocationLedgerSQL},
 	{Version: 6, SQL: actionOutcomesSQL},
+	{Version: 7, SQL: localTablesSQL},
 }
 
 // Tables are the store's tables in version 1, in foreign-key order (a table

@@ -9,13 +9,14 @@
 # Driven by: the real console's machine API at each site (../admin-stores.sh):
 # POST /api/onboard/ssh-keys and .../approve at A before the cut, then
 # .../revoke at A (RevokeSSHKey) and .../installed at B (MarkSSHKeyInstalled,
-# ops/goat-id-console/internal/onboardstore/sshkeys.go), which writes the same
-# ssh_keys row. The key is a throwaway made for the scenario; its private half
-# stays in the scenario's scratch directory.
+# ops/goat-id-console/internal/onboardstore/sshkeys.go). With a site the report
+# goes to B's own ssh_key_installs table (onboardstore/local.go), which never
+# replicates, so only A's revoke writes the replicated ssh_keys row. The key is
+# a throwaway made for the scenario; its private half stays in the scenario's
+# scratch directory.
 
 WHO="x9-ssh-$RUN"
-# Only B logs the conflict: A applies B's later row as it arrives.
-EXPECT="b id_console_onboard resolution ssh_keys update_update:keep_local 1"
+EXPECT=""
 
 seed() {
   ssh-keygen -q -t ed25519 -N '' -C "$WHO" -f "$SCRATCH/key" > /dev/null
@@ -33,5 +34,9 @@ check() {
   expect_eq "b: installer report while cut off" "$(cat "$SCRATCH/b")" "200 -"
   for s in a b; do
     expect_eq "$s: status of $WHO's key" "$(cdb "$s" "SELECT status FROM ssh_keys WHERE id = '$(cat "$SCRATCH/id")';")" revoked
+    expect_eq "$s: status of $WHO's key as this site reads it" \
+      "$(cdb "$s" "SELECT status FROM ssh_keys_effective WHERE id = '$(cat "$SCRATCH/id")';")" revoked
   done
+  expect_eq "a: install reports held at A" "$(cdb a "SELECT count(*) FROM ssh_key_installs WHERE key_id = '$(cat "$SCRATCH/id")';")" 0
+  expect_eq "b: install reports held at B" "$(cdb b "SELECT count(*) FROM ssh_key_installs WHERE key_id = '$(cat "$SCRATCH/id")';")" 1
 }

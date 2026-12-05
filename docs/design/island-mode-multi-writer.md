@@ -217,6 +217,17 @@ per-site database (`portal_local`, `console_local`) outside every repset.
 `vendor_topic_activity` has had no writer since `progress.go:233` and is dropped.
 `govern_meta` replicates, because its marker gates a one-time migration.
 
+Built in the console's onboarding store (schema version 7, applied with a site;
+`onboardstore/local.go`): an installer's report on an ssh key, installed or skipped, is a
+row of `ssh_key_installs` at the site the host reached, listed in `onboardstore.LocalTables`
+and `spock_mesh_admin_local_tables` and in no repset (inventory C24, rule X9). The
+replicated `ssh_keys` row is written only by submissions and decisions. The store reads keys
+through the view `ssh_keys_effective`: an approved key reads as installed where this site
+holds an install report, and a revoke on the replicated row reads as revoked at every site.
+The table is in the onboarding store's own database, not a separate `console_local`
+database. `console-x9-installer-report-vs-revoke` passes across a cut and inside the
+replication delay.
+
 ### 3.3 The hub's authority over the other sites
 
 **Plain:** every site writes, so one site broken into could otherwise reach every other.
