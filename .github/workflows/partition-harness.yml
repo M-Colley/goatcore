@@ -400,3 +400,4 @@ jobs:
           console-x10-expiry-is-derived
           console-x10-lease-reaper-owner-only
           console-x10-reactivation-close-is-derived
+          console-x12-merge-refused-while-cut-off
