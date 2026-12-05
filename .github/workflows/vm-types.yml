@@ -1,9 +1,10 @@
 name: vm-types
 
 # One machine of each target type that has an ops/e2e/vm/types/<type>.sh, from a
-# published Ubuntu cloud image to `doctor --target`, in a VM on the runner (gate
-# J1; docs/design/goatbuilder-build-targets.md section 3.6). Reads nothing but
-# this checkout and the public image and package mirrors; no secret, no host.
+# published Ubuntu cloud image (amd64: 24.04 and 26.04) to `doctor --target`, in
+# a VM on the runner (gate J1; docs/design/goatbuilder-build-targets.md section
+# 3.6). Reads nothing but this checkout and the public image and package
+# mirrors; no secret, no host.
 # Every job prints whether its runner has /dev/kvm before anything uses it.
 # fed-peering (gate J8) builds two federation-boundary machines and runs a
 # peering's acceptance over them (ops/e2e/vm/fed-peering.sh); the router image it
@@ -54,13 +55,26 @@ permissions:
 
 jobs:
   amd64:
-    name: ${{ matrix.type }} (amd64)
+    name: ${{ matrix.type }} (amd64, ${{ matrix.ubuntu }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie, small-computer]
+        # Ubuntu 26.04 runs in CI; the host-class family keeps 26.04 'not built' until
+        # every type passes it. Each exclude is a type not yet passing on 26.04, and the
+        # change that makes it pass removes its line.
+        ubuntu: ['24.04', '26.04']
+        exclude:
+          # billie-platform-deploy.yml installs the Billie platform on Ubuntu 24.04 only.
+          - {type: billie, ubuntu: '26.04'}
+          # The simple-bn role's IPsec stage is built for Ubuntu 24.04 only.
+          - {type: simple-boundary, ubuntu: '26.04'}
+          # The bridge's release archive is built for Python 3.12; 26.04 has 3.14.
+          - {type: vendor-gateway, ubuntu: '26.04'}
+          # The small-computer family declares no Ubuntu 26.04 build.
+          - {type: small-computer, ubuntu: '26.04'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,12 +113,12 @@ jobs:
         # the per-address limit of unauthenticated reads.
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ops/e2e/vm/run.sh "${{ matrix.type }}" --goatbuilder crates/target/debug/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
+        run: ops/e2e/vm/run.sh "${{ matrix.type }}" --ubuntu "${{ matrix.ubuntu }}" --goatbuilder crates/target/debug/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
       - name: Upload the run record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vm-types-${{ matrix.type }}-amd64
+          name: vm-types-${{ matrix.type }}-amd64-${{ matrix.ubuntu }}
           path: ${{ runner.temp }}/vm-record
           if-no-files-found: warn
 
