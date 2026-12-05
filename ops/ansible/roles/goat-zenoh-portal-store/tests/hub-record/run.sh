@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tasks/hub-record.yml against a real Postgres (a throwaway container): it
 # records the hub and epoch the play names, and this site's name (portal_site,
-# trimmed, else goatnet_site), fails where a hub has no site name, reports a change only when the
+# trimmed, else goatnet_site), records no hub where a hub has no site name, reports a change only when the
 # record changes, replaces it on a re-run, empties it when goatnet_hub_site is
 # unset (the site's name when goatnet_site is), lets only portal_db_user call the readers and take the
 # enrolment writers' mark, which runs as a role that cannot log in, leaves the login that owns
@@ -63,14 +63,10 @@ check "a change of the site alone reports a change" "changed=1" "$(changed)"
 check "and records it" "site_c" "$(sql 'SELECT name FROM goat_installer.site')"
 play -e goatnet_hub_site=site_a -e goatnet_site=site_c -e '{"portal_site": " site_d "}'
 check "portal_site, trimmed, is the name recorded" "site_d" "$(sql 'SELECT name FROM goat_installer.site')"
-if ansible-playbook -i localhost, playbook.yml -e goatnet_hub_site=site_a > "$PG.log" 2>&1; then
-  echo "  FAIL a hub with no site name is accepted"; fail=1
-elif grep -q 'goatnet_site is' "$PG.log"; then
-  echo "  ok   a hub with no site name fails the task"
-else
-  echo "  FAIL the task failed, but not on the missing site name"; sed -n '1,120p' "$PG.log"; fail=1
-fi
-check "and leaves the record as it was" "site_d" "$(sql 'SELECT name FROM goat_installer.site')"
+play -e goatnet_hub_site=site_a
+check "a hub with no site name records no hub" "0" "$(sql 'SELECT count(*) FROM goat_installer.hub')"
+check "and no site name" "0" "$(sql 'SELECT count(*) FROM goat_installer.site')"
+check "and says why" "said" "$(grep -q 'the installer records no hub' "$PG.log" && echo said || echo missing)"
 play -e goatnet_hub_site=site_a -e goatnet_site=site_b
 check "the site reader returns it" "site_b" "$(sql 'SELECT goat_installer.site_name()' portal)"
 o="$(sql 'SELECT goat_installer.site_name()' other)"

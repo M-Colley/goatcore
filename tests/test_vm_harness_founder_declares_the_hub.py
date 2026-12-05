@@ -212,13 +212,14 @@ class TheRolesAcceptWhatTheStepWrites(unittest.TestCase):
                 self.assertGreaterEqual(ran, 3, f"{g}: the portal's two site asserts and the store's hub one run")
                 self.assertEqual(bad, [], g)
 
-    def test_the_check_says_no_to_a_hub_without_a_site_or_ranges(self):
-        # The two ways the step broke the founder's standup, so this test can fail.
+    def test_the_check_says_no_to_a_site_without_ranges(self):
+        # A hub with no site name is not refused: the store records no hub, as a
+        # goatnet not in island mode needs. A site named without slot ranges is.
         with tempfile.TemporaryDirectory() as d:
             g = Path(d) / "zagros_hosts"
             g.mkdir()
             (g / "zz-vm-hub.yml").write_text("goatnet_hub_site: zagros\n")
-            self.assertIn("goat-zenoh-portal-store: goat-zenoh-portal-store | a recorded hub needs this site's name", failing_asserts(g)[0])
+            self.assertEqual([b for b in failing_asserts(g)[0] if b.startswith("goat-zenoh-portal-store:")], [])
             (g / "zz-vm-hub.yml").write_text("goatnet_hub_site: zagros\ngoatnet_site: zagros\n")
             self.assertIn("goat-zenoh-portal: Require the goatnet's slot ranges when this host declares its site", failing_asserts(g)[0])
 
