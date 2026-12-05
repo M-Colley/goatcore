@@ -246,6 +246,11 @@ pub(crate) struct TargetType {
     /// pins (a tap that runs first-bite, section 3.8).
     #[serde(default)]
     pub may_run: Vec<String>,
+    /// Components whose pins the type's own phases read (a builtin or a play
+    /// installs them): its group carries their pins, and neither join-node nor
+    /// `goatbuilder deploy` puts them on a machine as components.
+    #[serde(default)]
+    pub carries: Vec<String>,
     /// What `doctor --target --live` reads on each machine of the type, beyond
     /// a tap's end state (`automatic-updates`).
     #[serde(default)]
@@ -791,12 +796,12 @@ pub(crate) fn ini_address(path: &Path, group: &str, node: &str) -> Option<String
 }
 
 /// Which components each member group carries, from every type's group and
-/// the components it declares (its `services:`, its `may_run:` and its phases'
-/// `component:`), for `goatbuilder pins` ([`crate::pins::Placement`]).
+/// the components it declares (its `services:`, its `may_run:`, its `carries:`
+/// and its phases' `component:`), for `goatbuilder pins` ([`crate::pins::Placement`]).
 pub(crate) fn placement(repo: &Path) -> Result<crate::pins::Placement> {
     let t = load(repo)?;
     Ok(crate::pins::Placement::new(t.types.values().map(|ty| {
-        let comps = ty.services.iter().chain(&ty.may_run).cloned().chain(ty.phases.iter().filter_map(|e| e.component.clone())).collect();
+        let comps = ty.services.iter().chain(&ty.may_run).chain(&ty.carries).cloned().chain(ty.phases.iter().filter_map(|e| e.component.clone())).collect();
         (ty.group_template(), comps)
     })))
 }

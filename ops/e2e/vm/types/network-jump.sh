@@ -17,7 +17,11 @@ else
   HOST_VARS="platform_family: host-class"
   LIVE_EXIT=0; LIVE_SAYS=("no machine of it declares the small-computer family")
 fi
-GROUP_VARS="herd_connector_enabled: true
+# The group does not take the site group's values: phase 13 mints the machine's SPIRE
+# join token for <site_id>.<site_dns_zone>, so the group declares both (GB-589).
+GROUP_VARS="site_id: zagros
+site_dns_zone: zagros.example.org
+herd_connector_enabled: true
 herd_connector_image: \"$STAND_IN_IMAGE\"
 herd_connector_site: zagros
 herd_connector_console_ws_url: wss://herd.zagros.example.org/ws/gear-connector"

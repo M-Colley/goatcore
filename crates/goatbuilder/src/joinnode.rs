@@ -2722,6 +2722,11 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
             ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} resolves the site facts its enrolment reads (netbird_version; its site, for the goatnet's root): refused before the node changes (GB-460)", o.class), format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
+    // GB-589: a machine whose phase 13 runs the agent-only SPIRE node resolves its trust domain.
+    if let Some(why) = spire_trust_domain_facts(repo, target, o)? {
+        let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+        ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} resolves the SPIRE trust domain its phase 13 mints the join token for (spire_trust_domain, or site_id and site_dns_zone): refused before the node changes (GB-589)", o.class), format!("echo {} >&2; exit 1", sh_quote(&why))));
+    }
     if let Some(Err(why)) = &declared_at {
         // At the run's first phase (after GB-430's, which is put before it), so a resume (--from 11) is refused before the node changes too.
         if o.from <= 14 && o.to >= 11 {
@@ -3016,6 +3021,40 @@ fn class_site_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result
             t.group(o.site),
             t.group(o.site)
         )))
+}
+
+/// GB-589: a type whose phase 13 runs the agent-only SPIRE node (the
+/// network-jump type's site-spire-agent) mints the machine's join token for
+/// spire_trust_domain, which the spire role derives as
+/// `<site_id>.<site_dns_zone>` (roles/spire/defaults/main.yml), read for the
+/// machine itself. Its group is not the site's, so it takes neither from there,
+/// and the task that would fail hides its output (no_log). Judged for a run
+/// that reaches phase 13; every missing one is named at once, before the node
+/// changes. A machine that resolves spire_trust_domain itself needs neither.
+fn spire_trust_domain_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result<Option<String>> {
+    if !t.phases.iter().any(|e| e.builtin.as_deref() == Some("site-spire-agent")) || o.from > 13 || o.to < 13 {
+        return Ok(None);
+    }
+    if targets::resolves(repo, t, o.site, o.node, "spire_trust_domain")? {
+        return Ok(None);
+    }
+    let mut missing = Vec::new();
+    for key in ["site_id", "site_dns_zone"] {
+        if !targets::resolves(repo, t, o.site, o.node, key)? {
+            missing.push(key);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let group = t.group(o.site);
+    Ok(Some(format!(
+        "GB-589: {}, a {} machine at {}, does not resolve {}: phase 13 mints its SPIRE join token for spire_trust_domain, which the spire role derives as <site_id>.<site_dns_zone> for the machine itself, and its group, {group}, is not the site's group, so it takes neither from there. Declare them in group_vars/{group}/vars.yml with the site's own values (the zone the site's SPIRE server's trust domain uses), or set spire_trust_domain there to that server's trust domain. Nothing on the machine was changed",
+        o.node,
+        t.name,
+        o.site,
+        missing.join(", ")
+    )))
 }
 
 /// The site facts an obs machine's own plays read: the client it enrols with
@@ -4603,6 +4642,41 @@ mod tests {
         std::fs::write(acl.join("netbird_acl_matrix.yml"), "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: in, sources: [PLATFORM-ADMIN], destinations: [BREAKGLASS], protocol: all, action: accept, bidirectional: false}\n").unwrap();
         let ph = plan(t.path(), &opts("zagros", "breakglass", "zagros")).unwrap();
         assert!(ph.iter().any(|p| p.n == 1 && p.kind == "GATE" && p.cmd.contains("GB-460: node-x, a --class breakglass machine")), "{}", ph[0].cmd);
+    }
+
+    /// A network-jump machine's phase 13 mints its SPIRE join token for
+    /// spire_trust_domain, which the spire role derives from site_id and
+    /// site_dns_zone read for the machine itself; its group is not the site's,
+    /// so it takes neither from there. A run that reaches phase 13 is refused
+    /// at its first phase (GB-589), naming each one it does not resolve, unless
+    /// the machine resolves spire_trust_domain itself.
+    #[test]
+    fn a_network_jump_machine_needs_its_spire_trust_domain_before_any_phase() {
+        let t = joiner_checkout();
+        let targets = targets::load(t.path()).unwrap();
+        let nj = targets.require("network-jump").unwrap();
+        let g = t.path().join("ops/ansible/group_vars/zagros_network_jump_hosts");
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::write(g.join("vars.yml"), "site_id: zagros\n").unwrap();
+        let o = opts("zagros", "network-jump", "zagros");
+        let e = spire_trust_domain_facts(t.path(), nj, &o).unwrap().expect("refused");
+        assert!(e.starts_with("GB-589: node-x, a network-jump machine at zagros, does not resolve site_dns_zone"), "{e}");
+        assert!(!e.contains("site_id,") && e.contains("group_vars/zagros_network_jump_hosts/vars.yml"), "{e}");
+        assert!(e.contains("spire_trust_domain"), "names the other way: {e}");
+        std::fs::write(g.join("vars.yml"), "herd_connector_image: x\n").unwrap();
+        let e = spire_trust_domain_facts(t.path(), nj, &o).unwrap().expect("refused");
+        assert!(e.contains("does not resolve site_id, site_dns_zone"), "both named at once: {e}");
+        std::fs::write(g.join("vars.yml"), "site_id: zagros\nsite_dns_zone: zagros.example.org\n").unwrap();
+        assert_eq!(spire_trust_domain_facts(t.path(), nj, &o).unwrap(), None);
+        std::fs::write(g.join("vars.yml"), "spire_trust_domain: zagros.zagros.example.org\n").unwrap();
+        assert_eq!(spire_trust_domain_facts(t.path(), nj, &o).unwrap(), None);
+        // Not judged: a run that does not reach phase 13, and a class with no SPIRE agent.
+        std::fs::write(g.join("vars.yml"), "site_id: zagros\n").unwrap();
+        assert_eq!(spire_trust_domain_facts(t.path(), nj, &Options { to: 12, ..opts("zagros", "network-jump", "zagros") }).unwrap(), None);
+        assert_eq!(spire_trust_domain_facts(t.path(), nj, &Options { from: 14, ..opts("zagros", "network-jump", "zagros") }).unwrap(), None);
+        assert!(spire_trust_domain_facts(t.path(), nj, &Options { from: 13, to: 13, ..opts("zagros", "network-jump", "zagros") }).unwrap().is_some());
+        let bg = targets.require("breakglass").unwrap();
+        assert_eq!(spire_trust_domain_facts(t.path(), bg, &opts("zagros", "breakglass", "zagros")).unwrap(), None);
     }
 
     /// NetBird's SSH client configuration on the operator machine makes every

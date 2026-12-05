@@ -122,8 +122,8 @@ components:
   them. A rung that has not opted in refuses the candidate's value deviation.
 - **A member group of a target type carries the type's components** (built;
   ADR 1257 decision 2). When a member group is the group of a target type that
-  declares components (its `services:`, its `may_run:` and its phases'
-  `component:`, in
+  declares components (its `services:`, its `may_run:`, its `carries:` and its
+  phases' `component:`, in
   `ops/goatbuilder/targets/` or the overlay's), its `pins.yml` names exactly
   those components and no other: a goat-processors machine's group carries
   `goat_processors_runner_release` and none of the core set. An opt-in
@@ -137,7 +137,10 @@ components:
   of it may also run, put there by `goatbuilder deploy` and never by
   `join-node`: the network tap lists first-bite, so a tap's group carries
   `first_bite_release` beside `goatrope_release`
-  (`crates/goatbuilder/tests/tap_may_run_first_bite.rs`).
+  (`crates/goatbuilder/tests/tap_may_run_first_bite.rs`). A type's `carries:`
+  names components whose pins its own phases read: network-jump's group carries
+  the two SPIRE images and herd-connector's and no other
+  (`crates/goatbuilder/tests/network_jump_carries_its_images.rs`).
   `goatbuilder diff`, `verify`, `status` and `deploy` read which groups carry a
   component from these files, so each expects the type's components on its
   machines and nothing else. Both avenues render the same bytes

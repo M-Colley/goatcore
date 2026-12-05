@@ -107,6 +107,17 @@ class ThenNetworkJump(unittest.TestCase):
         pinned = {c.get("var") for c in fleet["components"].values()}
         self.assertTrue({"spire_server_image", "spire_agent_image"} <= pinned)
 
+    def test_the_vm_type_gives_the_jump_group_its_spire_trust_domain(self):
+        # Phase 13 mints the jump machine's SPIRE join token for <site_id>.<site_dns_zone>,
+        # and the jump group does not take the site group's values, so join-node refuses
+        # the machine before any phase without both (GB-589). run.sh's site is zagros.
+        for arch in ("amd64", "arm64"):
+            script = f'VM_ARCH={arch}; NODE=vm-node-1; . "{TYPE}"; printf "%s" "$GROUP_VARS"'
+            v = yaml.safe_load(subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                              timeout=30, check=True).stdout)
+            self.assertEqual(v.get("site_id"), "zagros", arch)
+            self.assertTrue(v.get("site_dns_zone"), f"{arch}: no site_dns_zone")
+
     def test_the_vm_type_supplies_every_input_its_target_type_declares(self):
         # join-node refuses a machine without one of its type's inputs before any phase
         # (GB-414). The VM type gives each, in its group or host vars, or as a fleet-pins

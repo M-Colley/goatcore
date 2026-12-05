@@ -98,7 +98,8 @@ fn zagros() -> tempfile::TempDir {
     // the connector's image, and the goatnet's SPIRE images, as goatbuilder pins
     // writes them into a member group's pins.yml.
     for site in ["zagros", "zagros_b", "zagros_c"] {
-        write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/vars.yml")), "herd_connector_image: \"ghcr.io/example-org/herd-connector:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001\"\n");
+        // Its SPIRE agent's trust domain is <site_id>.<site_dns_zone>, read for the machine itself (GB-589).
+        write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/vars.yml")), &format!("herd_connector_image: \"ghcr.io/example-org/herd-connector:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001\"\nsite_id: {site}\nsite_dns_zone: zagros.example.org\n"));
         write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/pins.yml")), "spire_server_image: \"ghcr.io/spiffe/spire-server:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000002\"\nspire_agent_image: \"ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003\"\n");
     }
     for site in ["zagros-b", "zagros-c"] {

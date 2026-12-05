@@ -27,6 +27,9 @@ inputs:
     why: "phase 13's SPIRE agent reads the goatnet's SPIRE images from the group's pins.yml, which goatbuilder pins writes only for a member group of the goatnet: list the machine's group under the goatnet's members in ops/pins (fleet-pins.yaml, or lite-pins.yaml on a goatlite), then run goatbuilder pins and sign the goatnet's intent again"
   - var: spire_agent_image
     why: "phase 13's SPIRE agent reads the goatnet's SPIRE images from the group's pins.yml, which goatbuilder pins writes only for a member group of the goatnet: list the machine's group under the goatnet's members in ops/pins (fleet-pins.yaml, or lite-pins.yaml on a goatlite), then run goatbuilder pins and sign the goatnet's intent again"
+# Its own phases install the goatnet's SPIRE agent (the role reads both SPIRE
+# images) and herd-connector, so its group carries those pins and no other.
+carries: [spire, spire-agent, herd-connector]
 phases:
   # An agent-only SPIRE node attesting to the site's own server (ADR 1164), on
   # the path the site declares for the attestation port.
