@@ -86,6 +86,8 @@ on:
       - 'ops/ansible/roles/*/meta/**'
       - 'ops/ansible/roles/*/handlers/**'
       - 'ops/ci/check-rollback-coverage.sh'
+      - 'ops/ci/rollback-coverage-argv.py'
+      - 'ops/ci/test-rollback-coverage.sh'
       - 'ops/ci/rollback-coverage-allowlist.txt'
       - 'ops/ansible/roles/goat-get/meta/**'
       - 'ops/ansible/roles/goat-docs/meta/**'
@@ -333,6 +335,9 @@ jobs:
       # without it fails here, on its own pull request.
       - name: every deploying role carries the rollback ledger
         run: bash ops/ci/check-rollback-coverage.sh
+
+      - name: the rollback coverage check sees a role whose deploy command is a YAML list
+        run: bash ops/ci/test-rollback-coverage.sh
 
       # A serving surface (goat-get, goat-docs) is versioned by role vars, not by
       # its image: the ledger row records what the host serves, and both avenues
