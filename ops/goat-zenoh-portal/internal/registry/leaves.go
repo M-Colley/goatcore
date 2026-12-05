@@ -399,11 +399,15 @@ func (r *Registry) HasLeafAt(ctx context.Context, slotID string, gen int64) (boo
 	return n > 0, nil
 }
 
-// SlotLeaves returns every leaf recorded for slotID, oldest first.
+// SlotLeaves returns every leaf recorded for slotID, oldest first. A slot's
+// generation only grows, and a superseded leaf is older than the leaf of its
+// generation that is not, so those order leaves issued in one second; the id,
+// random since version 19, says nothing about age.
 func (r *Registry) SlotLeaves(ctx context.Context, slotID string) ([]SlotLeaf, error) {
 	var out []SlotLeaf
 	if err := r.reader().SelectContext(ctx, &out,
-		`SELECT * FROM slot_leaves WHERE slot_id = $1 ORDER BY issued_at, id`, slotID); err != nil {
+		`SELECT * FROM slot_leaves WHERE slot_id = $1
+		  ORDER BY issued_at, generation, superseded_at IS NULL, superseded_at, id`, slotID); err != nil {
 		return nil, fmt.Errorf("slot leaves: %w", err)
 	}
 	return out, nil

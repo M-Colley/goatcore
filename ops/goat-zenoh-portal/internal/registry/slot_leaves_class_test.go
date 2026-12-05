@@ -178,3 +178,28 @@ func TestSlotLeafIDsFromBeforeTheClassAreTheSameAtEverySite(t *testing.T) {
 		}
 	}
 }
+
+// SlotLeaves lists a slot's leaves oldest first when several are issued in
+// one second: by generation, then a superseded leaf before the current one,
+// whatever their ids (random since version 19).
+func TestSlotLeavesIssuedInOneSecondAreOldestFirst(t *testing.T) {
+	r := testRegistry(t)
+	ctx := context.Background()
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO slot_leaves (id, slot_id, generation, serial, not_before, not_after, issued_at, superseded_at) VALUES
+		('a-current', 'order-slot', 2, 'c3', 100, 200, 100, NULL),
+		('m-replaced', 'order-slot', 2, 'c2', 100, 200, 100, 100),
+		('z-first', 'order-slot', 1, 'c1', 100, 200, 100, 100)`); err != nil {
+		t.Fatal(err)
+	}
+	leaves, err := r.SlotLeaves(ctx, "order-slot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range leaves {
+		got = append(got, l.ID)
+	}
+	if want := []string{"z-first", "m-replaced", "a-current"}; !slices.Equal(got, want) {
+		t.Errorf("SlotLeaves order = %v, want %v", got, want)
+	}
+}
