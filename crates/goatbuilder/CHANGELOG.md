@@ -10,6 +10,60 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.17.0 — 2026-12-05
+
+### For someone deploying
+
+#### Added: goatbuilder bundle reads a host-wide image cache before any registry (GOATBUILDER_IMAGE_CACHE)
+
+Set `GOATBUILDER_IMAGE_CACHE` to a directory, an OCI image layout, and `goatbuilder bundle`
+copies each pinned image whose digest the cache already holds from it, with no request
+to the registry. A request by digest still counts against a registry's pull limit, such
+as Docker Hub's. Only the images the cache lacks are pulled, and they are added to it
+for the next bundle on the host. A cached file is used only when its bytes have the
+digest that names it. Unset, every image is pulled as before (#2377).
+
+#### Fixed: join-node writes a joining site's mesh DNS nameserver group at the goatnet's hub
+
+On a goatnet that names its hub (`goatnet_hub_site`), only the hub creates a NetBird
+nameserver group (GB-560), and `join-node` phase 13 stopped there for every joining site.
+The node's run now deploys the zone's replica and writes no NetBird object; the site's
+group `<site>-mesh-dns`, its replica first and the founder's second, is then written by
+`goat-coredns.yml`'s NetBird part run on the hub's group, through the hub's management.
+A goatnet that names no hub keeps the single step at the node (#2372).
+
+#### Fixed: `join-node` leaves a joining site's portal as a gap until its registry replicates
+
+A portal away from the hub starts only once the hub's slot ranges reach its registry, and the registry replicates only at ADR 1165 step 6. The end-state model now keeps a joining site's portal as a gap that waits on replication of the portal registry (gate row I4), so `join-node` no longer deploys a portal that could not start, even with a write class open (#2370).
+
+#### Fixed: `join-node` refuses a joining site whose data router dials no router
+
+A joining site starts from a copy of its founder's group_vars, which declare no `goat_zenoh_connect_endpoints`, so its router only listened and samples never crossed between the sites. `goatbuilder join-node` phase 0 now refuses a joining site with an empty `goat_zenoh_connect_endpoints` (GB-602), naming both routers' mesh addresses by reference (`tls/{{ hostvars['<host>'].mesh_ip_a }}:7447`) and the founder's router redeploy. Tutorial 2 declares the link at both sites the same way (#2376), and its founder router redeploy runs under `ops/scripts/with-secrets`, which the play needs to read `zenoh_slot_pool_salt` (#2381).
+
+#### Fixed: the config preflight refuses a site with no `netbird_acl_taxonomy:` stanza, and the example site keeps its secret bindings
+
+`standup`'s config preflight refuses a site whose NetBird ACL taxonomy is not under `netbird_acl_taxonomy:`, checking the founder's stanza for a joining site, as phase 1's gate does; before, a stanza under the wrong key passed the preflight and failed phase 1 (GB-331). A site scaffolded from the example keeps each secret that is a binding to an environment variable under the new site's prefix, instead of marking it `TBD_`, and the example's `mgmt-hosts.ini` and ACL taxonomy files carry the section and key the preflight asks for (#2308).
+
+#### Fixed: `join-node` installs the acceptance probe identity and goat before phase 15
+
+When a joining site declares `assay_probe_enabled`, phase 15's goat rows run `goat` on the site's first management machine. `join-node` now runs `ops/scripts/create-assay-probe-identity.sh <site> --from-config` in phase 14, the same command `standup` runs in phase 12, so that machine has the probe identity and `goat` before the acceptance gate. A site that does not declare the probe skips the step (#2375).
+
+#### Fixed: `diff`, `deploy` and the other transport verbs reach a typed group's machines
+
+A network-jump machine is listed only in its target type's inventory (`inventory/<site>-network-jump.ini`), which the transport did not load, so `goatbuilder diff` reported the group unreachable. The transport now also loads each member group's typed inventory when the checkout has it, the breakglass type's included. Every caller gains it: `diff`, `status`, `deploy`, `rollback`, `play-rollback`, `release deploy` and doctor's reach (#2314).
+
+#### Fixed: a joining site's NetBird token readers use its founder's token
+
+A joining site has no NetBird API token of its own. The onboard runner, the service-identity gate, `goat-zenoh-portal`'s token variable and `mesh-health`'s registry token now name `<FOUNDER>_NB_API_TOKEN` at a joining site and the site's own token elsewhere, so `join-node` phase 3 no longer requires a `<SITE>_NB_API_TOKEN` that no joining site has (GB-480). The secrets scan that `join-node` and `goatbuilder doctor` run resolves the founder-first name (#2393).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
 ## 0.16.0 — 2026-12-05
 
 ### For someone deploying

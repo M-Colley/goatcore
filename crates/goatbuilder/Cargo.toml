@@ -1,6 +1,6 @@
 [package]
 name = "goatbuilder"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 description = "The build/release command-line for a goat environment: one config, one deploy contract, enforced in one place (ADR 1198)"
 publish = false
