@@ -3006,6 +3006,9 @@ export ROOT_PART=""
 # ops/observability/wide-events/spike/run-spike.sh
 export ROTATION_WAIT_SEC=""
 
+# ops/federation-e2e/units/rotation.sh
+export ROT_NA=""
+
 # ops/loadtest/rca-throughput-decomposition.sh
 export ROUTED=""
 

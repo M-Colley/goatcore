@@ -48,7 +48,7 @@ units:
   onecmd: {parties: "xaa xab"}
   nohand: {parties: "xaa xab"}
   twodrivers: {parties: "xaa xab"}
-  rotation: {parties: "xaa xab xac"}
+  rotation: {parties: "xaa xab"}
   flow: {parties: "xaa xab xac"}
   offer: {parties: "xaa xab"}
   bilateral: {parties: "xaa xab"}
@@ -1281,8 +1281,9 @@ scenarios:
     unit: {goatbuilder: rotation}
     runs_where: local
     pass_condition: >
-      The proving scenario of docs/design/federation-key-rotation.md §6, on the forwarder unit's
-      peering ({A} behind NAT through its forwarder). A flow of one numbered sample a second
+      The proving scenario of docs/design/federation-key-rotation.md §6, on the
+      forwarder-by-goatbuilder unit's peering ({B} behind NAT, through the forwarder
+      goatbuilder.yaml declares and goatbuilder applies). A flow of one numbered sample a second
       runs each way for the whole scenario (lib/flow.sh), with a reader on each receiving core
       recording each number's arrival time (lib/samples.py). For each key in turn (leaves, carrier,
       transport, signing), first {A} and then {B}: `goatbuilder federate rotate <partner> <key>`
@@ -1307,13 +1308,15 @@ scenarios:
       transport, whose step restarts what carries the flow, each rotating side may have at
       most one gap of at most 60 s inside its window, and nothing is lost outside it, each gap named in
       seconds (samples-<key>). A key the goatbuilder under test
-      refuses (GB-189, GB-282, GB-312 for a carrier whose forwarder is declared by hand, or GB-317 for a carrier on a side with no forwarder) has every check of its own marked BLOCKED with the refusal's
-      words, and the next key goes on. The forced SPIRE CA rotation is not driven yet
+      refuses (GB-189, GB-282, or GB-312 for a carrier whose forwarder is declared by hand) has every check of its own marked BLOCKED with the refusal's
+      words, and the next key goes on. {A} has no forwarder, so no carrier: its GB-317 marks its
+      own carrier checks NOT APPLICABLE, and the key's checks read {B}'s carrier rotation. The forced SPIRE CA rotation is not driven yet
       (spire-ca-rotation, BLOCKED).
       Values are stored during and after every rotation and the last five of each flow are
       stored (samples-resume), and no .rotation-pending file remains. How much a flow may lose
-      during a rotation is an operator decision not yet made (the same as gate row B4's
-      re-convergence): samples-loss reads BLOCKED until it is, with the flow's figures kept. The partner's step
+      during a rotation is the operator's criterion of 4 Dec (rows B3 and B4): each rotating side
+      may have one gap in delivery of 5 to 60 s, and nothing is lost outside it; samples-loss
+      passes when every key's samples-<key> row passed. The partner's step
       after a transport or signing rotation waits on §5's decision.
     checks:
       - {id: rotate-leaves-first-ran, step: "rot-rotate-leaves-{A}-ran"}

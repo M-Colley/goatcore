@@ -711,22 +711,22 @@ def samples_checks():
     # covers 14, and phase 14 through drive has no acceptance surfaces.
     one = re.search(r"(?ms)^rot_one\(\).*?^}\n", unit)
     body1 = one.group(0) if one else ""
-    step = body1.find("drive_x '$them' '$s' '$AVENUE' 5 14")
+    step = body1.find('drive_x "$them" "$s" "$AVENUE" 5 14')
     back = body1.find('rec "rot-tunnel-back-$k-$s"')
-    on = body1.find("drive '$them' '$s' '$AVENUE' 11 13", step if step >= 0 else 0)
+    on = body1.find('drive "$them" "$s" "$AVENUE" 11 13', step if step >= 0 else 0)
     check(step >= 0 and back > step and step < on < back,
           "rotation: the partner's step does not go on from phase 11 (drive $them $s $AVENUE 11 13) before the tunnel check")
-    # The partner's step from phase 11 runs through rec.py, which starts its command as
-    # a program: a shell function named there is not found and the step never starts.
-    # The line is run here through the real rec.py, with `drive` a stub exported the
-    # way lib/engine.sh's export_helpers exports it.
+    # The partner's step from phase 11 runs drive in the unit's own shell (rot_here), and
+    # rec.py, which starts its command as a program, records its output. The line is run
+    # here through the real rec.py, with `drive` a stub that is NOT exported.
     line = next((l.strip() for l in unit.splitlines() if 'rec "rot-partner-step-from-11-' in l), "")
     with tempfile.TemporaryDirectory() as d:
         script = (f'REC={os.path.join(os.path.dirname(ROOT), "e2e", "rec.py")!r}; export E2E_RECORD_DIR={d!r}; FAILS=0\n'
                   'rec() { python3 "$REC" "$@" || FAILS=$((FAILS + 1)); }\n'
-                  'drive() { echo "drive $*" > "$E2E_RECORD_DIR/drive.called"; }; export -f drive\n'
-                  'k=transport s=xaa them=xab AVENUE=wg\n'
-                  f'{line}\n'
+                  'drive() { echo "drive $*" > "$E2E_RECORD_DIR/drive.called"; }\n'
+                  'rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }\n'
+                  'RECORD="$E2E_RECORD_DIR"; k=transport s=xaa them=xab AVENUE=wg\n'
+                  f'{line.replace("local ", "")}\n'
                   'echo "FAILS=$FAILS"\n')
         p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True)
         called = os.path.join(d, "drive.called")
@@ -735,7 +735,8 @@ def samples_checks():
               f"rotation: the partner's step from phase 11 does not start through rec.py: {line!r} {got!r} {p.stdout.strip()} {p.stderr.strip()[-300:]}")
     # The samples check is given each rotated side's window: from the side's rotation to
     # the end of its partner's step, recorded around rot_one.
-    check(re.search(r"side-start\\t%s\\n' \"\$\(date [^)]*\)\" \"\$s\"", unit) and re.search(r"side-end\\t%s\\n' \"\$\(date [^)]*\)\" \"\$s\"", unit) and "--rotation" in unit,
+    kr = unit.split("rot_key_round() {", 1)[1].split("\n}\n", 1)[0] if "rot_key_round() {" in unit else ""
+    check("side-start" in kr and "side-end" in kr and "rot_one" in kr and "--rotation" in unit,
           "rotation: each side's rotation window is not recorded and passed to samples.py (--rotation)")
     cat = read_yaml(os.path.join(ROOT, "scenarios", "catalog.yaml"))
     ids = {c["id"] for sc in cat["scenarios"] if sc["id"] == "key-rotation" for c in sc.get("checks", [])}
@@ -1102,7 +1103,7 @@ def rotation_confirmed_checks():
                   '*ca_fingerprint*) echo "FP-on-$2" ;; *) echo "docker $*" ;; esac; }; '
                   'drive_x() { echo "drive_x $* :: $DRIVE_EXTRA"; }; '
                   'export -f other drv_host docker drive_x; '
-                  'eval "$(sed -n \'/^rot_confirmed()/,/^}/p\' units/rotation.sh)"; '
+                  'eval "$(sed -n \'/^rot_here()/p; /^rot_confirmed()/,/^}/p\' units/rotation.sh)"; '
                   'WORK="$1"; rot_confirmed xaa; rot_confirmed xab')
         p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
         out = (p.stdout + p.stderr).strip()
@@ -1128,16 +1129,20 @@ def rotation_leaves_leg_checks():
              'mark() { :; }; say() { :; }; die() { echo "die $*"; exit 1; }; rot_die() { die "$@"; }\n'
              'rot_all_material() { :; }; rot_keep_old_leaf() { :; }; rot_drop_old_leaf() { :; }\n'
              'drive_rotate() { echo rotated; }; rot_checks() { :; }; rot_refused_marks() { :; }\n'
-             'docker() { echo x; }; date() { echo 1; }\n'
+             'docker() { echo x; }; date() { echo 1; }; accept_as() { :; }\n'
+             # A step that reaches goatbuilder runs in the unit's shell (rot_here), its
+             # output recorded by rec: each such command, named by its output file.
+             'rot_here() { local o="$1"; shift; printf "HERE %s :: %s\\n" "$(basename "$o" .out)" "$*"; }\n'
              'eval "$(sed -n \'/^rot_snap()/,/^}/p\' units/rotation.sh)"\n'
              'eval "$(sed -n \'/^rot_one()/,/^}/p\' units/rotation.sh)"\n')
     with tempfile.TemporaryDirectory() as d:
-        steps = {}
+        steps, here = {}, {}
         os.makedirs(os.path.join(d, "xaa", "keys"))
         write_text(os.path.join(d, "xaa", "keys", "signing.pub"), "PUB\n")
         for k in ("leaves", "carrier", "transport"):
             p = subprocess.run(["bash", "-c", stubs + f"rot_one {k} xaa", "x", d], cwd=ROOT, capture_output=True, text=True)
             steps[k] = [l[5:].split(" :: ", 1) for l in p.stdout.splitlines() if l.startswith("STEP ")]
+            here[k] = dict(l[5:].split(" :: ", 1) for l in p.stdout.splitlines() if l.startswith("HERE "))
             check(p.returncode == 0, f"rotation leaves leg: rot_one {k} did not run with stubs: {p.returncode} {p.stderr.strip()[-300:]}")
         names = [n for n, _ in steps["leaves"]]
         cmd = dict((n, c) for n, c in steps["leaves"])
@@ -1150,13 +1155,14 @@ def rotation_leaves_leg_checks():
               f"rotation leaves leg: phase 10's admission and phases 11 to 13 do not run after the kept checks and before acceptance: {names}")
         check("review_and_admit 'xaa' 'xab'" in cmd.get("rot-admit-leaves-xaa", ""),
               f"rotation leaves leg: phase 10 is not the setup's review_and_admit on the rotating side: {cmd.get('rot-admit-leaves-xaa')!r}")
-        check(cmd.get("rot-from-11-leaves-xaa", "").strip() == "drive 'xaa' 'xab' 'goatbuilder' 11 13",
-              f"rotation leaves leg: phases 11 to 13 are not driven on the rotating side: {cmd.get('rot-from-11-leaves-xaa')!r}")
+        check(here["leaves"].get("rot-from-11-leaves-xaa", "").strip() == "drive xaa xab goatbuilder 11 13",
+              f"rotation leaves leg: phases 11 to 13 are not driven on the rotating side: {here['leaves'].get('rot-from-11-leaves-xaa')!r}")
         # The ordinary command again runs phases 1 to 13: drive has no acceptance surfaces for
         # phase 14, and the acceptance steps before it cover 14.
         for k in ("leaves", "carrier"):
             rr = dict((n, c) for n, c in steps[k]).get(f"rot-rerun-after-{k}-xaa", "")
-            check("drive 'xaa' 'xab' 'goatbuilder' 1 13 >" in rr and "for n in 3 6 9" in rr and "--rotate" in rr
+            check(here[k].get(f"rot-rerun-after-{k}-xaa", "").strip() == "drive xaa xab goatbuilder 1 13"
+                  and "for n in 3 6 9" in rr and "--rotate" in rr
                   and "grep -q 'Phase 13 '" in rr and "phase 13 unchanged since it passed" in rr,
                   f"rotation: rerun-after-{k} does not drive phases 1 to 13 with its skip, phase-13-ran and no-rotate checks: {rr!r}")
         # rerun-after's verdict on the ordinary command's output. Phase 13 runs after the
@@ -1170,8 +1176,8 @@ def rotation_leaves_leg_checks():
                              ("transport", skips + ran13, 0), ("transport", stop10, 1), ("transport", skips + ran13 + "--rotate\n", 1)):
             cf = os.path.join(d, f"cmd-rot-rerun-after-{k}-xaa")
             c = pathlib.Path(cf).read_text() if os.path.exists(cf) else "exit 9"
-            q = subprocess.run(["bash", "-c", 'drive() { printf %s "$OUT"; }; export -f drive\n' + c],
-                               env=dict(os.environ, OUT=out), capture_output=True, text=True)
+            write_text(os.path.join(d, f"rot-rerun-after-{k}-xaa.out"), out)
+            q = subprocess.run(["bash", "-c", c], capture_output=True, text=True)
             check((q.returncode == 0) == (want == 0),
                   f"rotation: rerun-after-{k} on {'phase 13 run' if 'Phase 13' in out else 'the stop at 10'}"
                   f"{'' if '3 unchanged' in out else ' without the skips'}{' with a rotation' if '--rotate' in out else ''} "
@@ -1708,6 +1714,151 @@ def acceptance_level_checks():
                       f"{fn_name} ({path}): goatbuilder ran at {out!r}, not {want!r} (GOATBUILDER_LEVEL {given or 'unset'})")
 
 
+def rotation_carrier_by_goatbuilder_checks():
+    """key-rotation's carrier is rotated: the peering comes up with the forwarder goatbuilder
+    declares and applies (units/forwarder-gb.sh), not the hand-declared one of
+    units/forwarder.sh, which goatbuilder refuses to rotate (GB-312). The side with no
+    forwarder has no carrier (GB-317): its own carrier checks are NOT APPLICABLE, and the
+    key's checks still read the forwarder side's rotation. First and second are {A} and {B},
+    the catalog's, whichever side is behind the NAT."""
+    u = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
+    check('. "$HERE/units/forwarder-gb.sh"' in u and '. "$HERE/units/forwarder.sh"' not in u,
+          "carrier: units/rotation.sh still brings its peering up with the hand-declared forwarder (units/forwarder.sh)")
+    cat = read_yaml(os.path.join(ROOT, "scenarios", "catalog.yaml"))
+    check(cat.get("units", {}).get("rotation", {}).get("parties") == "xaa xab",
+          f"carrier: the rotation unit's parties are not forwarder-gb's two: {cat.get('units', {}).get('rotation')}")
+    fns = ('eval "$(sed -n \'/^rot_ord()/,/^}/p; /^rot_checks()/,/^}/p; /^rot_refused_marks()/,/^}/p; /^rot_one()/,/^}/p\' units/rotation.sh)"; ')
+    def run(side, code):
+        script = ('set -euo pipefail; A=xaa; B=xab; NATED=xab; PARTNER=xaa; HP=fe; RECORD="$1"; ROT_REFUSED=""; '
+                  'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; drv_host() { echo "fe-$1-ops"; }; '
+                  'rot_snap() { echo "$RECORD/snap-$1-$2-$3-$4"; }; rot_all_material() { echo m > "$2"; }; '
+                  'rot_keep_old_leaf() { :; }; rot_drop_old_leaf() { :; }; say() { :; }; '
+                  'rec() { :; }; mark() { printf "%s\\t%s\\n" "$1" "$2" >> "$RECORD/marks.txt"; }; '
+                  'drive_rotate() { echo "Nothing ran ($CODE). x"; return 1; }; '
+                  + fns + 'rot_one carrier "$SIDE"; echo "REFUSED=[$ROT_REFUSED]"')
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True,
+                               env={**os.environ, "SIDE": side, "CODE": code})
+            mk = os.path.join(d, "marks.txt")
+            marks = dict(l.split("\t", 1) for l in read_text(mk).splitlines()) if os.path.exists(mk) else {}
+            return p, marks
+    # {A} (xaa) is not behind the NAT here: it has no forwarder, so no carrier.
+    p, marks = run("xaa", "GB-317")
+    check(p.returncode == 0, f"carrier: a GB-317 refusal stops the unit: {p.stderr[-300:]}")
+    check(marks.get("key-rotation.rotate-carrier-first-ran") == "NOT APPLICABLE"
+          and all(v == "NOT APPLICABLE" for v in marks.values()),
+          f"carrier: the side with no forwarder does not read NOT APPLICABLE: {marks}")
+    check(not any(k.endswith(("samples-carrier", "old-retired-carrier")) or "-second" in k for k in marks),
+          f"carrier: GB-317 on the side with no forwarder marks the key's or the other side's checks: {sorted(marks)}")
+    check("REFUSED=[]" in p.stdout, f"carrier: GB-317 on the side with no forwarder counts the key as refused: {p.stdout[-200:]}")
+    # acceptance-carrier-first is recorded during {B}'s rotation (both sides' acceptance after
+    # each rotation): a real result, which a mark would outrank.
+    check("key-rotation.acceptance-carrier-first" not in marks,
+          f"carrier: GB-317 on the side with no forwarder marks acceptance-carrier-first, which {{B}}'s rotation records: {sorted(marks)}")
+    # The forwarder's own side refused, by GB-312 or GB-317 alike, is still BLOCKED and the key refused.
+    for code in ("GB-312", "GB-317"):
+        p, marks = run("xab", code)
+        check(marks.get("key-rotation.rotate-carrier-second-ran") == "BLOCKED" and "carrier" in p.stdout.split("REFUSED=", 1)[-1],
+              f"carrier: {code} on the forwarder's side is not BLOCKED: {marks} {p.stdout[-200:]}")
+    # First and second follow the catalog's {A} and {B}, not which side is behind the NAT.
+    check(re.search(r'for s in "\$A" "\$B"; do', u) is not None and 'ord="$([ "$s" = "$NATED" ]' not in u,
+          "carrier: the rotation order or first/second still follows the NAT side, not {A} then {B}")
+
+
+def rotation_goatbuilder_route_checks():
+    """The rotation unit's peering is forwarder-gb's (goatbuilder's own route, units/nohand.sh):
+    every goatbuilder call the unit makes after it, the rotate, the partner's steps and the
+    rerun, carries that route's environment (oc_env, then oc_env_more), never the engine
+    route's drive() values (FED_CORE_CN=core-<s>, FED_CORE_CONFIG_PATH), and acceptance is
+    the route's own strict run with the probe launcher (oc_accept), and the far edge is read
+    from the agreement on the side's driver host, which the engine route's agreement-<them>.json
+    copy never holds on this route."""
+    with tempfile.TemporaryDirectory() as d:
+        for x in ("bin", "rec", "work"):
+            os.makedirs(os.path.join(d, x))
+        ag = {"transport": {"link_subnet": "169.254.40.0/30"}, "parties": [{"sovereign_id": "xaa"}, {"sovereign_id": "xab"}]}
+        write_text(os.path.join(d, "ag.json"), json.dumps(ag))
+        write_text(os.path.join(d, "bin", "docker"), '#!/bin/sh\ncase "$*" in *agreement.json*) cat "%s/ag.json" ;; esac\nexit 0\n' % d)
+        write_text(os.path.join(d, "bin", "gbx"), "#!/bin/sh\nexit 0\n")
+        for f in ("docker", "gbx"):
+            os.chmod(os.path.join(d, "bin", f), 0o755)
+        env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"], SRC=os.path.dirname(os.path.dirname(ROOT)),
+                   GOAT=os.path.join(d, "bin", "gbx"), GB=os.path.join(d, "bin", "gbx"), AVENUE="goatbuilder",
+                   WORK=os.path.join(d, "work"), RECORD=os.path.join(d, "rec"), RP_IMAGE="x", FE2E_PARTIES="xaa xab")
+        script = (f'set -euo pipefail; HERE={ROOT}; REPO={os.path.dirname(os.path.dirname(ROOT))}; UNIT=rotation; '
+                  f'. "$HERE/lib/engine.sh"; mark() {{ :; }}; . "$HERE/units/rotation.sh"; '
+                  'for f in drive drive_x drive_rotate accept_as; do echo "== $f"; declare -f "$f"; done; '
+                  'echo "== far"; rot_far_edge xaa xab; rot_far_edge xab xaa')
+        p = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, cwd=ROOT, timeout=120)
+        out = p.stdout
+        parts = dict((b.split("\n", 1)[0].strip(), b.split("\n", 1)[1] if "\n" in b else "") for b in out.split("== ")[1:])
+        for f in ("drive", "drive_x", "drive_rotate"):
+            body = parts.get(f, "")
+            check("OC_ENV" in body and "oc_env_more" in body and "FED_CORE_CONFIG_PATH" not in body,
+                  f"goatbuilder route: {f} does not carry forwarder-gb's environment (oc_env, oc_env_more): rc {p.returncode} {p.stderr[-300:]}")
+        check("oc_accept" in parts.get("accept_as", ""), "goatbuilder route: acceptance is not the route's own strict run (oc_accept)")
+        check(parts.get("far", "").split() == ["169.254.40.1", "169.254.40.0"] or parts.get("far", "").split() == ["169.254.40.2", "169.254.40.1"],
+              f"goatbuilder route: the far edge is not read from the agreement on the driver host: {parts.get('far', '')!r} {p.stderr[-300:]}")
+
+
+def rotation_route_in_child_shells_checks():
+    """rec runs a step's command as a program (bash -c), where the route's helpers (oc_env,
+    the loop's oc_env_more, oc_accept) and the values they read are not defined. So every
+    step that reaches goatbuilder (drive, drive_x, accept_as) runs in a subshell of the unit's
+    own shell, and rec records its output: there the route's -e words are made."""
+    with tempfile.TemporaryDirectory() as d:
+        for x in ("bin", "rec", "work"):
+            os.makedirs(os.path.join(d, x))
+        write_text(os.path.join(d, "bin", "docker"), '#!/bin/sh\necho "DOCKER $*"\nexit 0\n')
+        write_text(os.path.join(d, "bin", "gbx"), "#!/bin/sh\nexit 0\n")
+        for f in ("docker", "gbx"):
+            os.chmod(os.path.join(d, "bin", f), 0o755)
+        env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"], SRC=os.path.dirname(os.path.dirname(ROOT)),
+                   GOAT=os.path.join(d, "bin", "gbx"), GB=os.path.join(d, "bin", "gbx"), AVENUE="goatbuilder",
+                   WORK=os.path.join(d, "work"), RECORD=os.path.join(d, "rec"), RP_IMAGE="x", FE2E_PARTIES="xaa xab")
+        script = (f'set -euo pipefail; HERE={ROOT}; REPO={os.path.dirname(os.path.dirname(ROOT))}; UNIT=rotation; '
+                  f'. "$HERE/lib/engine.sh"; mark() {{ :; }}; . "$HERE/units/rotation.sh"; '
+                  'set_partners xaa xab; set_partners xab xaa; NH_CORE_CN=core-from-run; '
+                  'rot_here "$RECORD/one" drive xaa xab goatbuilder 1 14; cat "$RECORD/one"; echo ==; '
+                  'DRIVE_EXTRA="--partner-key K" rot_here "$RECORD/two" drive_x xab xaa goatbuilder 5 14; cat "$RECORD/two"')
+        p = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, cwd=ROOT, timeout=120)
+    one, _, two = p.stdout.partition("==")
+    check(p.returncode == 0 and "command not found" not in p.stdout + p.stderr,
+          f"route: a step lacks the route's helpers: rc {p.returncode} {(p.stdout + p.stderr)[-400:]}")
+    for label, out, them in (("drive", one, "xab"), ("drive_x", two, "xaa")):
+        check("GOAT_CONTEXT=" in out and "FED_SIGNING_KEY=/etc/fed-e2e/signing.key" in out and "FED_CORE_CN=core-from-run" in out
+              and f"federate {them}" in out and (label == "drive" or "--partner-key K" in out),
+              f"route: {label} does not carry the route's environment: {out.strip()[-400:]}")
+    unit = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
+    bad = [l.strip() for l in unit.splitlines() if re.search(r'bash -c\s.*\b(drive|drive_x|accept_as)\s', l)]
+    check(not bad, f"route: a step runs drive, drive_x or accept_as under rec's bash -c: {bad}")
+
+
+def rotation_windows_checks():
+    """samples.py --gap takes a lossy gap only inside a rotating side's window: a side whose
+    rotation did not run (its carrier checks NOT APPLICABLE) writes no window, so a gap there
+    is not excused and one gap per rotating side holds."""
+    fns = 'eval "$(sed -n \'/^rot_key_round()/,/^}/p\' units/rotation.sh)"; '
+    script = ('set -euo pipefail; A=xaa; B=xab; RECORD="$1"; '
+              'rot_one() { ROT_NA=""; [ "$2" = xab ] || ROT_NA=1; }; '
+              + fns + 'rot_key_round carrier; cat "$RECORD/rot-carrier.window"')
+    with tempfile.TemporaryDirectory() as d:
+        p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
+    lines = [l.split("\t") for l in p.stdout.splitlines()]
+    sides = [l[2] for l in lines if len(l) > 2 and l[1] in ("side-start", "side-end")]
+    check(p.returncode == 0 and sides == ["xab", "xab"],
+          f"windows: a side whose rotation did not run writes a rotation window, or the round is missing: rc {p.returncode} {sides} {p.stderr[-200:]}")
+
+
+def samples_loss_decided_checks():
+    """The operator decided the loss tolerance (4 Dec): each rotating side may have at most one gap
+    of at most 60 s, and nothing is lost outside it, which samples.py check --gap judges. So
+    samples-loss is a result, passing only when every key's samples row passed, never BLOCKED."""
+    u = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")
+    check('mark "key-rotation.samples-loss" BLOCKED' not in u, "samples-loss: still BLOCKED on a decision the operator has made")
+    check(re.search(r'rec "rot-samples-loss"', u) is not None, "samples-loss: no rot-samples-loss step is recorded")
+
+
 def old_retired_leaves_checks():
     """old-retired-leaves is driven, not BLOCKED (federation-key-rotation.md §6): before a side
     rotates its leaves, its old peering-outward pair is kept on its edge (goatbuilder removes
@@ -1851,6 +2002,11 @@ twodriver_end_state_checks()
 rest_relay_checks()
 acceptance_level_checks()
 old_retired_leaves_checks()
+rotation_carrier_by_goatbuilder_checks()
+samples_loss_decided_checks()
+rotation_goatbuilder_route_checks()
+rotation_windows_checks()
+rotation_route_in_child_shells_checks()
 role_core_commits_ca_root_checks()
 for f in FAIL:
     print(f"FAIL {f}")
