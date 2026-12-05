@@ -10,7 +10,9 @@
 #     SCHEMA_TEST_CALLS; a stop runs SCHEMA_TEST_ON_STOP when it is set;
 #   with SCHEMA_TEST_FAIL_AFTER=<mode>, an exec of the schema script in that
 #     mode runs to its end and then reports a failure, as a connection lost
-#     after the script finished would.
+#     after the script finished would;
+#   docker image inspect <image>  prints SCHEMA_TEST_IMAGE_LABELS (the gate's
+#     read of the image's store label; tests/shared-database).
 # Anything else fails.
 set -u
 case "${1:-}" in
@@ -40,6 +42,10 @@ case "${1:-}" in
     [[ $# -gt 0 ]] || { echo "stand-in docker: run only install-sql" >&2; exit 2; }
     [[ -z "${SCHEMA_TEST_RUNS:-}" ]] || echo "$image install-sql" >> "$SCHEMA_TEST_RUNS"
     exec "$SCHEMA_TEST_PORTAL_BIN" "$@"
+    ;;
+  image)
+    [[ "${2:-}" == inspect && -n "${SCHEMA_TEST_IMAGE_LABELS:-}" ]] || { echo "stand-in docker: not image ${2:-}" >&2; exit 2; }
+    echo "$SCHEMA_TEST_IMAGE_LABELS"
     ;;
   inspect)
     cat "$SCHEMA_TEST_STATE" 2>/dev/null || { echo "Error: No such object: ${!#}" >&2; exit 1; }

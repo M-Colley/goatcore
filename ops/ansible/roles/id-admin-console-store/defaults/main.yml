@@ -54,6 +54,28 @@ id_admin_console_db_port: 5432
 id_admin_console_db_user: id_console
 id_admin_console_onboard_db_name: id_console_onboard
 id_admin_console_org_db_name: id_console_orgs
+# ADR 1296 D1: goat's admin stores (the console's two and the portal
+# registry) share one database, admin_stores_database, one schema each, when
+# admin_stores_shared_database is true. Off (the default) each store is in its
+# own database, as before. goat-zenoh-portal-store carries the same two
+# defaults; a goatnet sets the flag once in group_vars for both. An existing
+# site turns it on only through
+# ops/postgres/admin-stores-merge/drive.sh, after its stores are merged; until
+# then tasks/main.yml refuses it (GB-593). The console applies its own
+# migrations at start, so its login owns its two schemas there, as it owns its
+# two databases otherwise, and holds no right in the database beyond CONNECT.
+admin_stores_shared_database: false
+admin_stores_database: goat_admin
+# Each store's schema in the shared database (its old database's name, ADR
+# 1296 D1), and the database each store's DSN names.
+id_admin_console_onboard_db_schema: id_console_onboard
+id_admin_console_org_db_schema: id_console_orgs
+id_admin_console_onboard_db_database: "{{ admin_stores_database if (admin_stores_shared_database | bool) else id_admin_console_onboard_db_name }}"
+id_admin_console_org_db_database: "{{ admin_stores_database if (admin_stores_shared_database | bool) else id_admin_console_org_db_name }}"
+# The schema each store's tables are in under the flag's current value; the
+# readers outside this role take each store's place from these.
+id_admin_console_onboard_db_tables_schema: "{{ id_admin_console_onboard_db_schema if (admin_stores_shared_database | bool) else 'public' }}"
+id_admin_console_org_db_tables_schema: "{{ id_admin_console_org_db_schema if (admin_stores_shared_database | bool) else 'public' }}"
 # Same delivery as the spire role's database password: the deployer's
 # environment, resolved per command from the secret store (ADR 1186; the
 # .envrc.local.d reference file holds only an op:// reference). The name is
@@ -65,10 +87,14 @@ id_admin_console_db_password: "{{ lookup('env', id_admin_console_db_password_env
 # Percent-encoded in full ('/' included, which urlencode leaves alone), so any
 # password survives the URL and the compose env file unchanged.
 id_admin_console_db_password_url: "{{ id_admin_console_db_password | urlencode | replace('/', '%2F') }}"
+# One login for both stores, so in the shared database each DSN carries its
+# store's schema (pgx passes search_path to the server as a session setting).
 id_admin_console_onboard_db_dsn: >-
-  postgres://{{ id_admin_console_db_user }}:{{ id_admin_console_db_password_url }}@{{ id_admin_console_db_host }}:{{ id_admin_console_db_port }}/{{ id_admin_console_onboard_db_name }}?sslmode=disable
+  postgres://{{ id_admin_console_db_user }}:{{ id_admin_console_db_password_url }}@{{ id_admin_console_db_host }}:{{ id_admin_console_db_port }}/{{ id_admin_console_onboard_db_database }}?sslmode=disable{{
+  ('&search_path=' ~ id_admin_console_onboard_db_schema) if (admin_stores_shared_database | bool) else '' }}
 id_admin_console_org_db_dsn: >-
-  postgres://{{ id_admin_console_db_user }}:{{ id_admin_console_db_password_url }}@{{ id_admin_console_db_host }}:{{ id_admin_console_db_port }}/{{ id_admin_console_org_db_name }}?sslmode=disable
+  postgres://{{ id_admin_console_db_user }}:{{ id_admin_console_db_password_url }}@{{ id_admin_console_db_host }}:{{ id_admin_console_db_port }}/{{ id_admin_console_org_db_database }}?sslmode=disable{{
+  ('&search_path=' ~ id_admin_console_org_db_schema) if (admin_stores_shared_database | bool) else '' }}
 
 # --- Cutover archive (docs/design/island-mode-multi-writer.md §5) -------------
 # Where the cutover keeps the read-only SQLite copies, one dated directory per

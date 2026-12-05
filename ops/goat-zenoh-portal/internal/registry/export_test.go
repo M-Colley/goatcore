@@ -9,5 +9,5 @@ func InstallScriptThrough(owner, login string, version int) (string, error) {
 			ms = append(ms, m)
 		}
 	}
-	return installScript(owner, login, ms, false)
+	return installScript(owner, login, "", ms, false)
 }

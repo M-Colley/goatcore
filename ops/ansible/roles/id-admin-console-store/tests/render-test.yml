@@ -35,11 +35,46 @@
         id_admin_console_db_password: "{{ idrt_password }}"
       loop: [sqlite, postgres]
 
+    # ADR 1296: the flag set false is the default, byte for byte; set true,
+    # each DSN names the shared database and its store's schema.
+    - name: Render postgres with admin_stores_shared_database false, then true
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../id-admin-console/templates/id-admin-console.env.j2"
+        dest: "{{ idrt_dir }}/idrt-shared-{{ item | lower }}.env"
+        mode: "0600"
+      vars:
+        id_admin_console_store: postgres
+        id_admin_console_db_password: "{{ idrt_password }}"
+        admin_stores_shared_database: "{{ item }}"
+      loop: [False, True]
+
     - name: Read both renders
       ansible.builtin.slurp:
         src: "{{ idrt_dir }}/idrt-{{ item }}.env"
-      loop: [sqlite, postgres]
+      loop: [sqlite, postgres, shared-false, shared-true]
       register: idrt_out
+
+    - name: admin_stores_shared_database false renders byte-identical to the default
+      ansible.builtin.assert:
+        that:
+          - idrt_out.results[2].content == idrt_out.results[1].content
+        fail_msg: "a render with admin_stores_shared_database false differs from the default's"
+
+    - name: admin_stores_shared_database true points each DSN at its store's schema of goat_admin
+      ansible.builtin.assert:
+        that:
+          - idrt_shared_onboard is match('^postgres://id_console:[A-Za-z0-9%._~-]+@postgres-a:5432/goat_admin[?]sslmode=disable&search_path=id_console_onboard$')
+          - idrt_shared_org is match('^postgres://id_console:[A-Za-z0-9%._~-]+@postgres-a:5432/goat_admin[?]sslmode=disable&search_path=id_console_orgs$')
+          - (idrt_shared_org | urlsplit('password') | urldecode) == idrt_password
+          - >-
+            (idrt_out.results[3].content | b64decode | regex_replace('(?m)^(ONBOARD|ORG)_DB_DSN=.*$', ''))
+            == (idrt_out.results[1].content | b64decode | regex_replace('(?m)^(ONBOARD|ORG)_DB_DSN=.*$', ''))
+        fail_msg: "ONBOARD_DB_DSN={{ idrt_shared_onboard }} ORG_DB_DSN={{ idrt_shared_org }}, or another line changed"
+      vars:
+        idrt_shared_onboard: >-
+          {{ ((idrt_out.results[3].content | b64decode) | regex_search('(?m)^ONBOARD_DB_DSN=(.*)$', '\1') | first) }}
+        idrt_shared_org: >-
+          {{ ((idrt_out.results[3].content | b64decode) | regex_search('(?m)^ORG_DB_DSN=(.*)$', '\1') | first) }}
 
     - name: The server gets the right store keys
       ansible.builtin.assert:
@@ -49,7 +84,7 @@
         fail_msg: "store keys: sqlite={{ idrt_keys[0] }} postgres={{ idrt_keys[1] }}"
       vars:
         idrt_keys: >-
-          {{ idrt_out.results | map(attribute='content') | map('b64decode')
+          {{ idrt_out.results[:2] | map(attribute='content') | map('b64decode')
              | map('regex_findall', '(?m)^((?:ONBOARD|ORG)_DB_(?:DSN|PATH))=') | map('sort') | list }}
 
     - name: The DSN carries the password percent-encoded, and it decodes back
@@ -66,4 +101,4 @@
       ansible.builtin.file:
         path: "{{ idrt_dir }}/idrt-{{ item }}.env"
         state: absent
-      loop: [sqlite, postgres]
+      loop: [sqlite, postgres, shared-false, shared-true]

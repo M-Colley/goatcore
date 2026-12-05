@@ -144,6 +144,7 @@
     # (tasks/registry-database.yml).
     - name: goat-zenoh-portal-store | postgres — the registry database
       ansible.builtin.include_tasks: registry-database.yml
+      when: not (admin_stores_shared_database | default(false) | bool)
 
     # The portal login may own this database (with portal_store_install_sql,
     # tasks/schema-install.yml moves it), so the query starts with search_path
@@ -164,7 +165,7 @@
           - -U
           - postgres
           - -d
-          - "{{ portal_db_name }}"
+          - "{{ portal_db_database | default(portal_db_name) }}"
           - -tAc
           - "SELECT count(*) FROM pg_extension WHERE extname = 'spock'"
       register: gzps_pg_spock
@@ -228,7 +229,7 @@
       set -eu
       HBA=$(docker exec {{ portal_db_container }} psql -U postgres -tAc 'SHOW hba_file')
       ROLE='{{ portal_db_user }}'
-      for DB in {{ ([portal_db_name] + ([portal_netbird_db_name] if portal_netbird_ledger_enabled | default(false) | bool else [])) | map('quote') | join(' ') }}; do
+      for DB in {{ ([portal_db_database | default(portal_db_name)] + ([portal_netbird_db_name] if portal_netbird_ledger_enabled | default(false) | bool else [])) | map('quote') | join(' ') }}; do
         RULE="host $DB $ROLE 0.0.0.0/0 scram-sha-256"
         if ! docker exec {{ portal_db_container }} grep -qE "^host[[:space:]]+$DB[[:space:]]+$ROLE[[:space:]]" "$HBA"; then
           docker exec -u 0 {{ portal_db_container }} sh -c "echo '$RULE' >> '$HBA'"

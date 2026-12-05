@@ -14,20 +14,32 @@
 files:
   # The store roles: database, owner, grants, DSNs, hub record.
   - path: ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml
-    class: pending
-    why: portal_db_name, the database the portal store role creates and the portal's DSN names
-  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/**
-    class: pending
-    why: the role's tests run against the database portal_db_name names
+    class: follows-flag
+    why: portal_db_database is portal_db_name only while the flag is false, goat_admin (schema portal_db_schema) otherwise; the DSN follows it
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/render-test.yml
+    class: follows-flag
+    why: renders the DSN with the flag false (the old database, byte for byte) and true (goat_admin)
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/shared-database/run.sh
+    class: follows-flag
+    why: the role with the flag true, on a new site, a refused one and one merge.sh moved; one run with it false
+  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/schema/**
+    class: old-layout
+    why: tests the registry in its own database, the layout while the flag is false; a throwaway container
+  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/hub-record/**
+    class: old-layout
+    why: tests the hub record in the registry's own database, the layout while the flag is false; a throwaway container
   - path: ops/ansible/roles/id-admin-console-store/defaults/main.yml
-    class: pending
-    why: the console's two databases, created by the role and named in its DSNs
+    class: follows-flag
+    why: each store's database is its old one only while the flag is false, goat_admin (its schema) otherwise; the DSNs follow it
   - path: ops/ansible/roles/id-admin-console-store/tests/render-test.yml
-    class: pending
-    why: the role's render test asserts the DSNs name the old databases
+    class: follows-flag
+    why: renders the DSNs with the flag false (the old databases, byte for byte) and true (goat_admin)
+  - path: ops/ansible/roles/id-admin-console-store/tests/shared-database/run.sh
+    class: follows-flag
+    why: the role with the flag true, on a new host, a refused site and one merge.sh moved; one run with it false
   - path: ops/goat-zenoh-portal/installer/hub.sql
-    class: pending
-    why: the hub installer runs in the portal's database
+    class: follows-flag
+    why: installed into the registry's database, goat_admin when the flag is true; finds the re-seed table in schema portal_registry there, in public otherwise
   - path: ops/ansible/roles/goat-zenoh-portal/templates/portal.env.j2
     class: pending
     why: the portal's env file comments the database its DSN opens
@@ -35,8 +47,8 @@ files:
     class: pending
     why: a new site's first boot creates the three old databases
   - path: ops/postgres/spock/conf/pg_hba.conf
-    class: pending
-    why: pg_hba admits each login to its old database only
+    class: follows-flag
+    why: admits each login to its old database and to goat_admin; opens nothing itself
 
   # Readers outside the store roles.
   - path: ops/ansible/roles/budget-notify/defaults/main.yml
@@ -67,8 +79,8 @@ files:
     class: pending
     why: tests the helper's database name
   - path: tests/test_portal_install_sql_refusal.py
-    class: pending
-    why: renders the store role with portal_db_name set to the old database
+    class: old-layout
+    why: renders the store role's image check with the flag unset, the old layout; runs a stand-in docker, opens no database
   - glob: ops/compose/mgmt-host/monitoring/tests/**
     class: pending
     why: the Spock alert tests label series with the old database names
@@ -95,6 +107,18 @@ files:
     why: the SQLite-to-Postgres cutover runbook moves a site's console stores into their old databases
 
   # The old layout on purpose.
+  - path: ops/errors/catalog.d/GB-593.yaml
+    class: old-layout
+    why: the refusal names the old databases a site's data may still be in; opens nothing
+  - path: docs/reference/errors/GB-593.md
+    class: old-layout
+    why: the page generated from GB-593.yaml
+  - path: ops/goat-zenoh-portal/internal/registry/shared_database_test.go
+    class: schema
+    why: installs the registry into schema portal_registry of a test database
+  - path: ops/goat-zenoh-portal/internal/registrytest/registrytest.go
+    class: schema
+    why: REGISTRYTEST_SCHEMA=portal_registry installs every test registry in that schema
   - path: ops/ci/check-postgres-psql-search-path.py
     class: old-layout
     why: its self-test fixtures name a database in psql command lines; no database is opened

@@ -1,0 +1,49 @@
+---
+# id-admin-console-store / shared-schemas.yml: the console's two stores as
+# schemas of admin_stores_database (ADR 1296 D1), after
+# ops/ansible/tasks/admin-stores-shared-database.yml has checked the old
+# databases and made the shared one ready. Runs on every Postgres deploy with
+# admin_stores_shared_database, through the container's local socket as its
+# bootstrap role, so it needs no password.
+#
+# The console applies its own migrations at start (pgstore.Migrate), so its
+# login owns both schemas, as it owns both databases otherwise: a schema
+# ops/postgres/admin-stores-merge/merge.sh left with the bootstrap role or
+# pg_database_owner is given to it, one another role holds, or holding an
+# object the login does not own, is refused. The login may connect to the
+# shared database and nothing more there; it has no right in another store's
+# schema.
+
+- name: id-admin-console-store | shared — the schemas' names
+  ansible.builtin.assert:
+    that:
+      - id_admin_console_onboard_db_schema != id_admin_console_org_db_schema
+      - "'public' not in [id_admin_console_onboard_db_schema, id_admin_console_org_db_schema]"
+    fail_msg: >-
+      id_admin_console_onboard_db_schema ({{ id_admin_console_onboard_db_schema }}) and
+      id_admin_console_org_db_schema ({{ id_admin_console_org_db_schema }}) are two schemas, neither public.
+    quiet: true
+
+- name: id-admin-console-store | shared — put the script inside the Postgres container
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ id_admin_console_db_container }}", "sh", "-c",
+           "umask 077 && cat > /tmp/goat-admin-stores-shared-database.sh"]
+    stdin: "{{ lookup('ansible.builtin.file', '../../../files/admin-stores-shared-database.sh') }}"
+  changed_when: false
+
+- name: id-admin-console-store | shared — the login may connect to the shared database
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ id_admin_console_db_container }}", "sh", "/tmp/goat-admin-stores-shared-database.sh",
+           "connect", "{{ admin_stores_database }}", "{{ id_admin_console_db_user }}"]
+  register: idac_shared_connect
+  changed_when: idac_shared_connect.stdout is search('granted')
+
+- name: id-admin-console-store | shared — each store's schema is the login's
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ id_admin_console_db_container }}", "sh", "/tmp/goat-admin-stores-shared-database.sh",
+           "login-schema", "{{ admin_stores_database }}", "{{ id_admin_console_db_user }}", "{{ item }}"]
+  loop:
+    - "{{ id_admin_console_onboard_db_schema }}"
+    - "{{ id_admin_console_org_db_schema }}"
+  register: idac_shared_schema
+  changed_when: (idac_shared_schema.stdout | trim | length) > 0

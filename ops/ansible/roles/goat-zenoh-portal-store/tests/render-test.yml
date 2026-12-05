@@ -46,6 +46,19 @@
         portal_db_password: "{{ gzrt_password }}"
       loop: "{{ ['sqlite', 'postgres'] | product(['portal.env', 'docker-compose.yml']) | list }}"
 
+    # ADR 1296: the flag set false is the default, byte for byte; set true,
+    # the DSN names the shared database and the registry's schema.
+    - name: Render postgres with admin_stores_shared_database false, then true
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../goat-zenoh-portal/templates/{{ item.1 }}.j2"
+        dest: "{{ gzrt_dir }}/gzrt-shared-{{ item.0 | lower }}-{{ item.1 }}"
+        mode: "0600"
+      vars:
+        portal_store: postgres
+        portal_db_password: "{{ gzrt_password }}"
+        admin_stores_shared_database: "{{ item.0 }}"
+      loop: "{{ [False, True] | product(['portal.env', 'docker-compose.yml']) | list }}"
+
     - name: Read every render
       ansible.builtin.slurp:
         src: "{{ gzrt_dir }}/gzrt-{{ item }}"
@@ -56,7 +69,29 @@
         - sqlite-docker-compose.yml
         - postgres-portal.env
         - postgres-docker-compose.yml
+        - shared-false-portal.env
+        - shared-false-docker-compose.yml
+        - shared-true-portal.env
+        - shared-true-docker-compose.yml
       register: gzrt_out
+
+    - name: admin_stores_shared_database false renders byte-identical to the default
+      ansible.builtin.assert:
+        that:
+          - gzrt_out.results[6].content == gzrt_out.results[4].content
+          - gzrt_out.results[7].content == gzrt_out.results[5].content
+        fail_msg: "a render with admin_stores_shared_database false differs from the default's"
+
+    - name: admin_stores_shared_database true points the DSN at the registry's schema of goat_admin
+      ansible.builtin.assert:
+        that:
+          - gzrt_shared_dsn is match('^postgres://portal:[A-Za-z0-9%._~-]+@postgres-a:5432/goat_admin[?]sslmode=disable&search_path=portal_registry$')
+          - (gzrt_shared_dsn | urlsplit('password') | urldecode) == gzrt_password
+          - gzrt_out.results[9].content == gzrt_out.results[5].content
+        fail_msg: "PORTAL_DB_DSN rendered as {{ gzrt_shared_dsn }}, or the compose file changed"
+      vars:
+        gzrt_shared_dsn: >-
+          {{ ((gzrt_out.results[8].content | b64decode) | regex_search('(?m)^PORTAL_DB_DSN=(.*)$', '\1') | first) }}
 
     - name: On sqlite both files are byte-identical to the baseline
       ansible.builtin.assert:
@@ -100,3 +135,7 @@
         - sqlite-docker-compose.yml
         - postgres-portal.env
         - postgres-docker-compose.yml
+        - shared-false-portal.env
+        - shared-false-docker-compose.yml
+        - shared-true-portal.env
+        - shared-true-docker-compose.yml

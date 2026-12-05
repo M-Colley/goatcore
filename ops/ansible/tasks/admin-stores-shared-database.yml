@@ -1,0 +1,65 @@
+---
+# ops/ansible/tasks/admin-stores-shared-database.yml: the database goat's admin
+# stores share, one schema each (ADR 1296 D1), checked and made ready before a
+# store role installs its schema there. Included by goat-zenoh-portal-store and
+# id-admin-console-store when admin_stores_shared_database is true, through the
+# container's local socket as its bootstrap role, so it needs no password.
+#
+# Inputs:
+#   asd_container  the Postgres container (postgres-a)
+#   asd_stores     the stores the including role serves, each
+#                  {database: <its old database>, schema: <its schema>}
+#   admin_stores_database (goat_admin), spock_mesh_databases
+#
+# 1. D4: refuses (GB-593), before anything is written, a site where an old
+#    store database holds rows in a table the shared database's schema does
+#    not have, or rows while the schema holds none (an empty table a service
+#    makes on every start does not count): such a site's data has not
+#    moved, and only ops/postgres/admin-stores-merge/drive.sh moves it.
+# 2. The shared database: created for the bootstrap role from template0 when
+#    absent (a new goatnet's init script makes it at first boot), closed to
+#    PUBLIC, and not replicated yet (ADR 1296 rollout step 5).
+
+- name: admin-stores-shared-database | names
+  ansible.builtin.assert:
+    that:
+      - admin_stores_database is match('^[a-z_][a-z0-9_]{0,40}$')
+      - asd_stores | length > 0
+      - asd_stores | map(attribute='database') | select('match', '^[a-z_][a-z0-9_]{0,40}$') | list | length == asd_stores | length
+      - asd_stores | map(attribute='schema') | select('match', '^[a-z_][a-z0-9_]{0,40}$') | list | length == asd_stores | length
+      - "'public' not in (asd_stores | map(attribute='schema') | list)"
+    fail_msg: >-
+      admin_stores_database ({{ admin_stores_database }}) and each store's database and schema
+      ({{ asd_stores }}) are lower-case names of letters, digits and _; no store's schema is public.
+    quiet: true
+
+- name: admin-stores-shared-database | the shared database is not federated yet
+  ansible.builtin.assert:
+    that:
+      - admin_stores_database not in (spock_mesh_databases | default([]) | map(attribute='name') | list)
+    fail_msg: >-
+      spock_mesh_databases names {{ admin_stores_database }}. The admin stores join a Spock
+      replication set only at ADR 1296 rollout step 5.
+    quiet: true
+
+- name: admin-stores-shared-database | where the script lives inside the Postgres container
+  ansible.builtin.set_fact:
+    asd_sh: /tmp/goat-admin-stores-shared-database.sh
+
+- name: admin-stores-shared-database | put the script there
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ asd_container }}", "sh", "-c", "umask 077 && cat > {{ asd_sh }}"]
+    stdin: "{{ lookup('ansible.builtin.file', '../files/admin-stores-shared-database.sh') }}"
+  changed_when: false
+
+- name: admin-stores-shared-database | each store's data is in the shared database, or nowhere yet (GB-593)
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'exec', '-i', asd_container, 'sh', asd_sh, 'check', admin_stores_database]
+              + (asd_stores | map(attribute='database') | zip(asd_stores | map(attribute='schema')) | map('join', ':') | list) }}"
+  changed_when: false
+
+- name: admin-stores-shared-database | the shared database, the bootstrap role's, closed to PUBLIC
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ asd_container }}", "sh", "{{ asd_sh }}", "database", "{{ admin_stores_database }}"]
+  register: asd_database
+  changed_when: asd_database.stdout is search('^created ', multiline=true)

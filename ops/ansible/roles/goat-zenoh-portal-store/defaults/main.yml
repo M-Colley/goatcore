@@ -59,6 +59,24 @@ portal_db_host: postgres-a
 portal_db_port: 5432
 portal_db_user: portal
 portal_db_name: portal_registry
+# ADR 1296 D1: goat's admin stores (this registry and the ID console's two)
+# share one database, admin_stores_database, one schema each, when
+# admin_stores_shared_database is true. Off (the default) the registry is in
+# its own database, portal_db_name, exactly as before. id-admin-console-store
+# carries the same two defaults; a goatnet sets the flag once in group_vars for
+# both. A host's Postgres makes goat_admin at first boot
+# (ops/postgres/spock/init/01-databases.sql). An existing site turns it on only through
+# ops/postgres/admin-stores-merge/drive.sh, after its stores are merged; until
+# then tasks/main.yml refuses it (GB-593).
+admin_stores_shared_database: false
+admin_stores_database: goat_admin
+# The registry's schema in the shared database (the old database's name, ADR
+# 1296 D1), and the database the portal connects to.
+portal_db_schema: portal_registry
+portal_db_database: "{{ admin_stores_database if (admin_stores_shared_database | bool) else portal_db_name }}"
+# The schema the registry's tables are in under the flag's current value; the
+# readers outside this role take the registry's place from these two.
+portal_db_tables_schema: "{{ portal_db_schema if (admin_stores_shared_database | bool) else 'public' }}"
 # Whether the installer installs the registry schema from the portal image
 # (`install-sql`, tasks/schema-install.yml) and the database belongs to
 # portal_db_owner. Off: the database belongs to the portal's login and the
@@ -95,8 +113,11 @@ portal_db_password: "{{ lookup('env', portal_db_password_env) }}"  # when: porta
 # Percent-encoded in full ('/' included, which urlencode leaves alone), so any
 # password survives the URL and the compose env file unchanged.
 portal_db_password_url: "{{ portal_db_password | urlencode | replace('/', '%2F') }}"
+# In the shared database the schema travels in the DSN (pgx passes
+# search_path to the server as a session setting).
 portal_db_dsn: >-
-  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_name }}?sslmode=disable
+  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_database }}?sslmode=disable{{
+  ('&search_path=' ~ portal_db_schema) if (admin_stores_shared_database | bool) else '' }}
 
 # Rule X5 (docs/design/island-mode-write-inventory.md): the portal records a
 # retired machine in NetBird's revocation ledger, so a key minted for it at a

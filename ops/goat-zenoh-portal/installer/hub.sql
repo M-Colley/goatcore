@@ -1,6 +1,7 @@
 -- The portal registry's own record of the goatnet's hub at this site (design
--- island-mode-multi-writer.md §5.2), installed into portal_registry by the
--- goat-zenoh-portal-store role as the database's postgres role
+-- island-mode-multi-writer.md §5.2), installed into the registry's database
+-- (portal_registry, or goat_admin with admin_stores_shared_database, ADR 1296)
+-- by the goat-zenoh-portal-store role as the database's postgres role
 -- (tasks/hub-record.yml), which then writes the hub's row from goatnet_hub_site
 -- and goatnet_hub_epoch and this site's name from goatnet_site, and lets the
 -- portal's login call the readers.
@@ -175,8 +176,10 @@ REVOKE ALL ON FUNCTION goat_installer.enrolment_mark(), goat_installer.enrolment
 -- backend_type to "spock apply <database oid>:<subscription id>", and the
 -- subscription's sub_origin is the node it receives from. A re-seed's table
 -- copy is a client backend with an origin session: its node is the provider of
--- the subscription that public.goat_reseed_copy names for this session's role
--- and application_name, which the re-seed writes (ops/scripts/spock-reseed.py).
+-- the subscription that the registry's goat_reseed_copy names for this session's
+-- role and application_name, which the re-seed writes (ops/scripts/spock-reseed.py).
+-- The registry is in schema portal_registry where it shares goat_admin with the
+-- other admin stores (ADR 1296), otherwise in its own database's public schema.
 -- Anything else reads 'unknown'. Runs as the installer, which reads the spock
 -- catalogs; no role but the installer may call it.
 CREATE OR REPLACE FUNCTION goat_installer.sending_node() RETURNS text
@@ -185,6 +188,8 @@ DECLARE
   btype text;
   sub   text;
   node  text;
+  copy  regclass := coalesce(pg_catalog.to_regclass('portal_registry.goat_reseed_copy'),
+                             pg_catalog.to_regclass('public.goat_reseed_copy'));
 BEGIN
   IF NOT pg_catalog.pg_replication_origin_session_is_setup() THEN
     RETURN NULL;
@@ -196,15 +201,14 @@ BEGIN
   sub := pg_catalog.substring(btype, '^spock apply [0-9]+:([0-9]+)$');
   IF sub IS NULL THEN
     IF btype <> 'client backend'
-       OR (SELECT c.relkind FROM pg_catalog.pg_class c
-            WHERE c.oid = pg_catalog.to_regclass('public.goat_reseed_copy')) IS DISTINCT FROM 'r' THEN
+       OR (SELECT c.relkind FROM pg_catalog.pg_class c WHERE c.oid = copy) IS DISTINCT FROM 'r' THEN
       RETURN 'unknown';
     END IF;
-    EXECUTE 'SELECT n.node_name::text FROM public.goat_reseed_copy m
+    EXECUTE pg_catalog.format('SELECT n.node_name::text FROM %s m
                JOIN spock.subscription s ON s.sub_name = m.sub_name
                JOIN spock.node n ON n.node_id = s.sub_origin
               WHERE m.copy_user = session_user
-                AND pg_catalog.left(m.sub_name || ''_copy'', 63) = pg_catalog.current_setting(''application_name'')'
+                AND pg_catalog.left(m.sub_name || ''_copy'', 63) = pg_catalog.current_setting(''application_name'')', copy)
       INTO node;
     RETURN coalesce(node, 'unknown');
   END IF;

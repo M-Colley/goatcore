@@ -11,9 +11,35 @@
 #    on every Postgres deploy, before the portal starts: the running portal
 #    changes no schema. Without it the portal migrates its own database.
 # 4. On that new host, the marker that says its rows are in Postgres.
+#
+# With admin_stores_shared_database (ADR 1296), before step 2: the registry's
+# old database must hold nothing its schema in admin_stores_database lacks
+# (GB-593), and that database is made ready; steps 2 and 3 then work there.
 
 - name: goat-zenoh-portal-store | gate
   ansible.builtin.include_tasks: gate.yml
+
+- name: goat-zenoh-portal-store | the shared database needs the installer
+  ansible.builtin.assert:
+    that:
+      - portal_store_install_sql | bool
+    fail_msg: >-
+      admin_stores_shared_database is true and portal_store_install_sql is false. In the shared
+      database the installer installs the registry's schema (ADR 1296 D1, ADR 1288); pin a portal
+      image with install-sql and set portal_store_install_sql: true.
+    quiet: true
+  when:
+    - portal_store == 'postgres'
+    - admin_stores_shared_database | default(false) | bool
+
+- name: goat-zenoh-portal-store | the admin stores' shared database (ADR 1296)
+  ansible.builtin.include_tasks: ../../../tasks/admin-stores-shared-database.yml
+  vars:
+    asd_container: "{{ portal_db_container }}"
+    asd_stores: [{database: "{{ portal_db_name }}", schema: "{{ portal_db_schema }}"}]
+  when:
+    - portal_store == 'postgres'
+    - admin_stores_shared_database | default(false) | bool
 
 - name: goat-zenoh-portal-store | provision the Postgres database
   ansible.builtin.include_tasks: postgres-db.yml

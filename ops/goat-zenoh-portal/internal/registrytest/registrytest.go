@@ -11,6 +11,12 @@
 // Tests inside package registry cannot import this package (it imports
 // registry); they call pgtest.TemplateDSN with registry.Fingerprint and
 // registry.Open themselves.
+//
+// With REGISTRYTEST_SCHEMA set (portal_registry), every database DSN gives
+// holds the registry in that schema of a database its bootstrap role owns, as
+// a site whose admin stores share goat_admin has it (ADR 1296,
+// registry.InstallScriptIn), and the DSN reaches it through search_path. The
+// tests that use DSN then run against that layout.
 package registrytest
 
 import (
@@ -20,6 +26,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"os"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the pgx driver for database/sql
@@ -34,12 +41,17 @@ func DSN(t testing.TB) string {
 	t.Helper()
 	// The template's key covers the install script as well as the
 	// migrations, so a template made another way is never reused.
-	script, err := registry.InstallScript(Owner, Login)
+	script, err := installScript()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(script))
 	dsn := pgtest.TemplateDSN(t, registry.Fingerprint()+"-installed-"+hex.EncodeToString(sum[:8]), Prepare)
+	if schema := SharedSchema(); schema != "" {
+		// The bootstrap role keeps the shared database; the DSN names the
+		// registry's schema, as the store role renders it.
+		return withSearchPath(t, dsn, schema)
+	}
 	// A clone belongs to the role that made it; the schema's owner owns the
 	// database, as the installer leaves it.
 	db, err := sql.Open("pgx", dsn)
@@ -51,6 +63,32 @@ func DSN(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return dsn
+}
+
+// EnvSharedSchema names the schema of a shared database the test registries
+// are installed in; unset, each is in its own database's public schema.
+const EnvSharedSchema = "REGISTRYTEST_SCHEMA"
+
+// SharedSchema is the schema EnvSharedSchema names, or "".
+func SharedSchema() string { return os.Getenv(EnvSharedSchema) }
+
+func installScript() (string, error) {
+	if schema := SharedSchema(); schema != "" {
+		return registry.InstallScriptIn(Owner, Login, schema)
+	}
+	return registry.InstallScript(Owner, Login)
+}
+
+func withSearchPath(t testing.TB, dsn, schema string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // The roles every test database is installed with, as goat-zenoh-portal-store
@@ -71,7 +109,7 @@ func Prepare(dsn string) error {
 }
 
 func install(dsn string) error {
-	script, err := registry.InstallScript(Owner, Login)
+	script, err := installScript()
 	if err != nil {
 		return err
 	}
@@ -89,6 +127,16 @@ END $r$`); err != nil {
 	}
 	if _, err := db.Exec(script); err != nil {
 		return fmt.Errorf("install script: %w", err)
+	}
+	if SharedSchema() != "" {
+		// In a shared database the installer, not the script, lets the
+		// login connect (goat-zenoh-portal-store, files/registry-schema.sh).
+		if _, err := db.Exec(`DO $r$ BEGIN
+  EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
+  EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO ` + Login + `', current_database());
+END $r$`); err != nil {
+			return fmt.Errorf("shared database grants: %w", err)
+		}
 	}
 	return nil
 }

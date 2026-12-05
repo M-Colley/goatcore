@@ -1,0 +1,26 @@
+---
+# Runs the goat-zenoh-portal-store role (tasks/main.yml) on localhost against
+# the test's Postgres container, through the stand-in docker in
+# ../schema/bin (run.sh). The host is marked postgres and no superuser
+# password is given, so the role runs as on a routine portal deploy: the gate,
+# the shared database step when admin_stores_shared_database is true, and the
+# schema install.
+- name: goat-zenoh-portal-store | shared database
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    site_id: zagros
+    portal_store: postgres
+    portal_store_marker: "{{ lookup('ansible.builtin.env', 'SHARED_TEST_MARKER') }}"
+    portal_db_path: /nonexistent/registry.db
+    portal_db_password: shared-test
+    portal_image: goat-zenoh-portal:schema-test
+    portal_container_name: goat-zenoh-portal
+    goatnet_hub_site: site_a
+    goatnet_site: site_a
+    portal_hub_installer_sql: "{{ playbook_dir }}/../../../../../goat-zenoh-portal/installer/hub.sql"
+  tasks:
+    - name: The portal store role
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store

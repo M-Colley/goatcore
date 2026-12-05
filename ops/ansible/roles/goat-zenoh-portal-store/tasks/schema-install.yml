@@ -29,6 +29,13 @@
 # version is then brought forward to the build's by the install step. A failure after the portal stopped gives the
 # old database back to the owner and connection limit it had before the move,
 # and starts the portal again; the failure message says where the registry is.
+#
+# With admin_stores_shared_database (ADR 1296 D1) the registry is the schema
+# portal_db_schema of admin_stores_database, which the bootstrap role owns:
+# install-sql --schema installs it there (a registry merge.sh copied from its
+# own database's public schema is brought to read its tables where they now
+# are), portal_db_owner owns the schema and everything in it, and the login
+# may connect and use its schema only. Nothing moves between databases.
 
 - name: goat-zenoh-portal-store | schema — names
   ansible.builtin.assert:
@@ -42,6 +49,16 @@
       portal_db_user ({{ portal_db_user }}) are lower-case names of letters, digits and _,
       and the owner role is not the login.
     quiet: true
+
+- name: goat-zenoh-portal-store | schema — the registry's schema in the shared database
+  ansible.builtin.assert:
+    that:
+      - portal_db_schema is match('^[a-z_][a-z0-9_]{0,40}$')
+      - portal_db_schema != 'public'
+    fail_msg: >-
+      portal_db_schema ({{ portal_db_schema }}) is a lower-case name of letters, digits and _, not public.
+    quiet: true
+  when: admin_stores_shared_database | default(false) | bool
 
 - name: goat-zenoh-portal-store | schema — where the script lives inside the Postgres container
   ansible.builtin.set_fact:
@@ -94,6 +111,27 @@
       - "{{ portal_registry_install_upto | default(0) | int }}"
   register: gzps_install_sql
   changed_when: false
+  when: not (admin_stores_shared_database | default(false) | bool)
+
+- name: goat-zenoh-portal-store | schema — the install SQL for the registry's schema in the shared database
+  ansible.builtin.command:
+    argv: [docker, run, --rm, --network, none, "{{ portal_image }}", install-sql,
+           --owner, "{{ portal_db_owner }}", --login, "{{ portal_db_user }}", --schema, "{{ portal_db_schema }}"]
+  register: gzps_install_sql_shared
+  changed_when: false
+  failed_when: false
+  when: admin_stores_shared_database | default(false) | bool
+
+- name: goat-zenoh-portal-store | schema — refuse a portal image that cannot install into a schema
+  ansible.builtin.fail:
+    msg: >-
+      The portal image {{ portal_image }} did not print the registry's install SQL for schema
+      {{ portal_db_schema }} ({{ (gzps_install_sql_shared.stderr | default('')) | trim | truncate(200) }}):
+      it was built before install-sql --schema. admin_stores_shared_database needs a portal image
+      that has it; pin one, or set admin_stores_shared_database: false.
+  when:
+    - admin_stores_shared_database | default(false) | bool
+    - gzps_install_sql_shared.rc != 0 or not (gzps_install_sql_shared.stdout is search('SET ROLE'))
 
 - name: goat-zenoh-portal-store | schema — the owner role, which cannot log in
   ansible.builtin.command:
@@ -124,7 +162,17 @@
   register: gzps_owner_role
   changed_when: "'created' in gzps_owner_role.stdout_lines"
 
+- name: goat-zenoh-portal-store | schema — install the registry's schema in the shared database
+  ansible.builtin.command:
+    argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'shared-install',
+           "{{ admin_stores_database }}", "{{ portal_db_owner }}", "{{ portal_db_user }}", "{{ portal_db_schema }}"]
+    stdin: "{{ gzps_install_sql_shared.stdout }}"
+  register: gzps_schema_shared
+  changed_when: (gzps_schema_shared.stdout | trim | length) > 0
+  when: admin_stores_shared_database | default(false) | bool
+
 - name: goat-zenoh-portal-store | schema — the registry database's state
+  when: not (admin_stores_shared_database | default(false) | bool)
   ansible.builtin.command:
     argv:
       - docker
@@ -141,6 +189,7 @@
   changed_when: false
 
 - name: goat-zenoh-portal-store | schema — read the state
+  when: not (admin_stores_shared_database | default(false) | bool)
   ansible.builtin.set_fact:
     gzps_schema: >-
       {{ dict(gzps_schema_state.stdout_lines | last | split(' ') | map('split', '=', 1)) }}
@@ -152,6 +201,7 @@
 # version as the owner role. The copy step reads the versions again once the
 # old database is closed and refuses any set that is not the one installed.
 - name: goat-zenoh-portal-store | schema — the version the move installs at
+  when: not (admin_stores_shared_database | default(false) | bool)
   ansible.builtin.set_fact:
     gzps_move_upto: >-
       {{ (gzps_schema.version | default('0') | int)
@@ -178,10 +228,14 @@
       - "{{ gzps_move_upto }}"
   register: gzps_move_sql
   changed_when: false
-  when: gzps_move_upto | int > 0
+  when:
+    - not (admin_stores_shared_database | default(false) | bool)
+    - gzps_move_upto | int > 0
 
 - name: goat-zenoh-portal-store | schema — move the registry from the login's database
-  when: gzps_schema.state == 'cutover'
+  when:
+    - not (admin_stores_shared_database | default(false) | bool)
+    - gzps_schema.state == 'cutover'
   block:
     - name: goat-zenoh-portal-store | schema — install into a new database and compare (nothing stops yet)
       ansible.builtin.command:
@@ -237,6 +291,7 @@
               The step that failed: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('')) }}
 
 - name: goat-zenoh-portal-store | schema — install the build's schema
+  when: not (admin_stores_shared_database | default(false) | bool)
   ansible.builtin.command:
     argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'install',
            "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]

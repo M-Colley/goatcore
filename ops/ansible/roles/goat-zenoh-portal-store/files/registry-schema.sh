@@ -47,6 +47,17 @@
 #                <database>_next and gives the old database back to the owner
 #                and connection limit it had before the move; when the move had
 #                already committed, finishes it and says so
+#   shared-install  (install SQL on stdin, <arg> = the registry's schema) the
+#                registry in schema <arg> of <database>, the database goat's
+#                admin stores share (ADR 1296 D1), which the bootstrap role
+#                owns: the schema is created for <owner>, or given to it when
+#                the bootstrap role or pg_database_owner holds it (as
+#                ops/postgres/admin-stores-merge/merge.sh leaves it); refused
+#                when another role holds it, holds an object in it, or may
+#                create in it; then the schema is installed, <login> may
+#                connect and make temporary tables, and the same checks as
+#                install's hold in the schema, with every function's
+#                search_path naming it and none naming public
 #   kept         lists the kept databases
 #   remove-kept  (<arg> = a kept database's exact name) removes it; a name
 #                already removed is a note
@@ -510,6 +521,82 @@ case $mode in
                   ALTER DATABASE $db CONNECTION LIMIT $prev_limit"
     fi
     echo "the registry did not move: $db is as it was, $(db_owner "$db")'s, with connection limit $(q postgres "SELECT datconnlimit FROM pg_catalog.pg_database WHERE datname = '$db'")"
+    ;;
+
+  shared-install)
+    cat > "$work/install.sql"
+    s=$arg
+    case $s in '' | public | *[!a-z0-9_]* | [0-9]*) refuse "shared-install takes the registry's schema, a lower-case name other than public: '$s'" ;; esac
+    o=$(db_owner "$db")
+    [ -n "$o" ] || refuse "$db is missing; ops/ansible/tasks/admin-stores-shared-database.yml makes it before the schema is installed"
+    [ "$o" = "$boot" ] || refuse "GB-538: $db belongs to $o, not $boot; the admin stores' shared database is the bootstrap role's (ADR 1296 D1)"
+    as_boot "$db"
+    not_replicated
+    so=$(q "$db" "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = '$s'")
+    case $so in
+      '' | "$owner") ;;
+      "$boot" | pg_database_owner) q "$db" "ALTER SCHEMA $s OWNER TO $owner"; echo "$db.$s now belongs to $owner" ;;
+      *) refuse "GB-538: $db.$s belongs to $so, not $owner; the registry's schema is not installed into it" ;;
+    esac
+    if [ -n "$so" ]; then
+      held=$(q "$db" "SELECT pg_catalog.string_agg(x, ', ' ORDER BY x) FROM (
+          SELECT 'relation $s.' || relname AS x, relowner AS o FROM pg_catalog.pg_class WHERE relnamespace = '$s'::regnamespace
+          UNION ALL SELECT 'function $s.' || proname, proowner FROM pg_catalog.pg_proc WHERE pronamespace = '$s'::regnamespace
+          UNION ALL SELECT 'type $s.' || typname, typowner FROM pg_catalog.pg_type WHERE typnamespace = '$s'::regnamespace AND typrelid = 0
+          UNION ALL SELECT 'operator $s.' || oprname, oprowner FROM pg_catalog.pg_operator WHERE oprnamespace = '$s'::regnamespace
+          UNION ALL SELECT 'collation $s.' || collname, collowner FROM pg_catalog.pg_collation WHERE collnamespace = '$s'::regnamespace
+          UNION ALL SELECT 'conversion $s.' || conname, conowner FROM pg_catalog.pg_conversion WHERE connamespace = '$s'::regnamespace
+          UNION ALL SELECT 'statistics $s.' || stxname, stxowner FROM pg_catalog.pg_statistic_ext WHERE stxnamespace = '$s'::regnamespace) f
+         WHERE o <> (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '$owner')")
+      [ -z "$held" ] || refuse "GB-538: $db.$s holds $held, which $owner does not own; the schema is not installed over it. A registry the portal's login owned is moved to $owner by the role with admin_stores_shared_database false (portal_store_install_sql) before it is merged"
+      creators=$(q "$db" "SELECT pg_catalog.string_agg(DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END, ', ')
+              FROM pg_catalog.pg_namespace n,
+                   pg_catalog.aclexplode(coalesce(n.nspacl, pg_catalog.acldefault('n', n.nspowner))) a
+             WHERE n.nspname = '$s' AND a.privilege_type = 'CREATE'
+               AND a.grantee NOT IN (10, (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '$owner'))")
+      [ -z "$creators" ] || refuse "GB-538: $db.$s lets $creators create in it; revoke that before the schema is installed"
+    fi
+    before=$(q "$db" "SELECT CASE WHEN pg_catalog.to_regclass('$s.schema_migrations') IS NULL THEN 0 ELSE 1 END")
+    [ "$before" = 0 ] || before=$(q "$db" "SELECT count(*) FROM $s.schema_migrations")
+    install_into "$db"
+    after=$(q "$db" "SELECT count(*) FROM $s.schema_migrations")
+    [ "$after" = "$before" ] || echo "installed $((after - before)) schema versions in $db.$s"
+    granted=$(q postgres "SELECT (NOT pg_catalog.has_database_privilege('$login', '$db', 'CONNECT')
+                                  OR NOT pg_catalog.has_database_privilege('$login', '$db', 'TEMPORARY'))::text")
+    q postgres "GRANT CONNECT, TEMPORARY ON DATABASE $db TO $login"
+    [ "$granted" = false ] || echo "$login may connect to $db"
+    bad=$(q "$db" "SELECT x FROM (
+        SELECT 'relation $s.' || relname AS x FROM pg_catalog.pg_class
+         WHERE relnamespace = '$s'::regnamespace AND pg_catalog.pg_get_userbyid(relowner) <> '$owner'
+        UNION ALL SELECT 'function $s.' || proname FROM pg_catalog.pg_proc
+         WHERE pronamespace = '$s'::regnamespace AND pg_catalog.pg_get_userbyid(proowner) <> '$owner'
+        UNION ALL SELECT 'type $s.' || typname FROM pg_catalog.pg_type
+         WHERE typnamespace = '$s'::regnamespace AND pg_catalog.pg_get_userbyid(typowner) <> '$owner'
+        UNION ALL SELECT 'schema owner' FROM pg_catalog.pg_namespace
+         WHERE nspname = '$s' AND pg_catalog.pg_get_userbyid(nspowner) <> '$owner'
+        UNION ALL SELECT 'database owner' FROM pg_catalog.pg_database
+         WHERE datname = '$db' AND datdba <> 10
+        UNION ALL SELECT 'the owner role can log in' FROM pg_catalog.pg_roles WHERE rolname = '$owner' AND rolcanlogin
+        UNION ALL SELECT 'the owner role has a member or a membership' FROM pg_catalog.pg_auth_members m
+         WHERE m.roleid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '$owner')
+            OR m.member = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '$owner')
+        UNION ALL SELECT 'the login may create in the database'
+         WHERE pg_catalog.has_database_privilege('$login', '$db', 'CREATE')
+        UNION ALL SELECT 'the login may create in schema $s'
+         WHERE pg_catalog.has_schema_privilege('$login', '$s', 'CREATE')
+        UNION ALL SELECT 'the login may create in the public schema'
+         WHERE pg_catalog.has_schema_privilege('$login', 'public', 'CREATE')
+        UNION ALL SELECT 'function $s.' || proname || ' runs with its owner''s rights' FROM pg_catalog.pg_proc
+         WHERE pronamespace = '$s'::regnamespace AND prosecdef
+        UNION ALL SELECT 'function $s.' || proname || ' does not end its search_path in pg_temp' FROM pg_catalog.pg_proc p
+         WHERE pronamespace = '$s'::regnamespace AND prokind IN ('f', 'p')
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.unnest(coalesce(p.proconfig, '{}'::text[])) c
+                            WHERE c ~ '^search_path=.*pg_temp\$')
+        UNION ALL SELECT 'function $s.' || proname || ' reads public, not $s' FROM pg_catalog.pg_proc p
+         WHERE pronamespace = '$s'::regnamespace
+           AND EXISTS (SELECT 1 FROM pg_catalog.unnest(coalesce(p.proconfig, '{}'::text[])) c
+                        WHERE c ~ '^search_path=(.*, )?public(,|\$)')) f ORDER BY 1")
+    [ -z "$bad" ] || refuse "GB-538: after the install, in $db: $(echo "$bad" | tr '\n' ';')"
     ;;
 
   kept)

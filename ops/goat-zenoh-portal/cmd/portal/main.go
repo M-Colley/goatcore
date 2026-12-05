@@ -125,7 +125,7 @@ usage:
   goat-zenoh-portal slot-range-remove --db-dsn ... <site>:<lo>-<hi>  (at the hub)
   goat-zenoh-portal healthcheck [--url http://127.0.0.1:8090/api/health] [--timeout 3s]
   goat-zenoh-portal problem-pages [--listen 0.0.0.0:8091]
-  goat-zenoh-portal install-sql --owner <role> --login <role> [--upto <version>]  (the registry schema, as SQL)
+  goat-zenoh-portal install-sql --owner <role> --login <role> [--upto <version> | --schema <name>]  (the registry schema, as SQL)
   goat-zenoh-portal install-sql --schema-version                (the version it installs)
   goat-zenoh-portal version
 

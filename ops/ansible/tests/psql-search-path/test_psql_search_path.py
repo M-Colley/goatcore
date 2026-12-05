@@ -256,7 +256,7 @@ def main() -> int:
          'spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer', base),
         ("ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml",
          "goat-zenoh-portal-store | postgres — the database does not carry the spock extension",
-         {"portal_pg_env": {"path": env_file}, "portal_db_container": CONTAINER, "portal_db_name": DB}),
+         {"portal_pg_env": {"path": env_file}, "portal_db_container": CONTAINER, "portal_db_database": DB}),
         ("ops/ansible/roles/id-admin-console-store/tasks/postgres-db.yml",
          "id-admin-console-store | postgres — neither database carries the spock extension",
          {"idac_pg_env": {"path": env_file}, "id_admin_console_db_container": CONTAINER, "item": DB}),
@@ -332,7 +332,7 @@ def main() -> int:
     for path, name, ctx, sql_override in [
         ("ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml",
          "goat-zenoh-portal-store | postgres — the database does not carry the spock extension",
-         {"portal_pg_env": {"path": env_file}, "portal_db_container": CONTAINER, "portal_db_name": DB}, None),
+         {"portal_pg_env": {"path": env_file}, "portal_db_container": CONTAINER, "portal_db_database": DB}, None),
         ("ops/ansible/roles/spock-mesh-peering/tasks/schema-floor.yml",
          'spock-mesh | [{{ spock_db.name }}] read the schema version at this site and every peer', base, None),
     ]:

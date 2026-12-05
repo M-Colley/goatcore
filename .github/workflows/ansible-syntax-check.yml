@@ -297,6 +297,12 @@ jobs:
       - name: The registry database belongs to a role that cannot log in, and a login-owned one is copied into it (throwaway Postgres container)
         run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/schema/run.sh
 
+      - name: With admin_stores_shared_database the registry is a schema of goat_admin, and a site whose data has not moved is refused (throwaway Postgres container)
+        run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/shared-database/run.sh
+
+      - name: With admin_stores_shared_database the console's stores are schemas of goat_admin, and a site whose data has not moved is refused (throwaway Postgres container)
+        run: bash ops/ansible/roles/id-admin-console-store/tests/shared-database/run.sh
+
   # Its own job: ancestry needs the full history (fetch-depth: 0), which no
   # other job here fetches.
   pin-source-commits:

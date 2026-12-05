@@ -31,3 +31,15 @@ CREATE DATABASE id_console_orgs;
 -- cannot log in, and installs the schema. Per-site: no spock extension, no
 -- replication set (island-mode program step 6 is where it would join one).
 CREATE DATABASE portal_registry;
+-- ADR 1296 D1 — goat's admin stores (the three above) in one database, one
+-- schema each, where admin_stores_shared_database is true. Made here so a new
+-- host has it, the bootstrap role's, closed to PUBLIC; the store roles
+-- (goat-zenoh-portal-store, id-admin-console-store) make each schema in it
+-- and let each login connect, and make it on an existing host. Unused while
+-- the flag is false. Per-site: no spock extension, no replication set (ADR
+-- 1296 rollout step 5 is where it would join one).
+CREATE DATABASE goat_admin TEMPLATE template0;
+REVOKE ALL ON DATABASE goat_admin FROM PUBLIC;
+\connect goat_admin
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+\connect postgres

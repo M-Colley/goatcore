@@ -1,8 +1,9 @@
 ---
 # goat-zenoh-portal-store / hub-record.yml: this site's own record of the
 # goatnet's hub in the registry database (design island-mode-multi-writer.md
-# §5.2). Included from schema.yml; psql reaches the server over the
-# container's local socket.
+# §5.2): portal_db_database, the shared admin database when
+# admin_stores_shared_database is true (ADR 1296). Included from schema.yml;
+# psql reaches the server over the container's local socket.
 #
 # Installs installer/hub.sql as the postgres role, then writes the hub's row
 # from goatnet_hub_site and goatnet_hub_epoch, emptied when goatnet_hub_site is
@@ -50,7 +51,7 @@
       - -U
       - postgres
       - -d
-      - "{{ portal_db_name }}"
+      - "{{ portal_db_database | default(portal_db_name) }}"
       - -v
       - ON_ERROR_STOP=1
       - -v
