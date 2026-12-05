@@ -1770,7 +1770,7 @@ export GOAT_OVERLAY_REMOTE=""
 # ops/scripts/lib/source_of_record.py
 export GOAT_OVERLAY_TRUNK_REMOTE=""
 
-# ops/federation/standup/directory.py, ops/federation/standup/preflight.py …
+# ops/e2e/vm/joiner-goat-contexts.sh, ops/federation/standup/directory.py …
 export GOAT_PROFILE_DIR=""
 
 # ops/scripts/repo-slug.sh

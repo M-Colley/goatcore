@@ -1250,6 +1250,8 @@ EOF
   fi
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
     [ "$CLASS:$n" != phone:2 ] || continue
+    # Before a joining site's acceptance: a goat context for each site, its own pointed at its router (tutorial 2, checkpoint 2).
+    if [ "$n" = 15 ] && [ -n "$JSITE" ] && [ "$NODE_SITE" = "$JSITE" ]; then step goat-contexts "bash ops/e2e/vm/joiner-goat-contexts.sh $NET $JSITE $NODE_ADDR" || { STOPPED="the goat contexts for $NET and $JSITE"; break; }; fi
     step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS $REACH --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
