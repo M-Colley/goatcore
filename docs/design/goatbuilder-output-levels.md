@@ -148,6 +148,11 @@ arbitrary line of output:
 - a line a goatcore script prints on purpose to name its step,
   `goatbuilder-task: <text>`.
 
+A line a step prints as `goatbuilder-owed: <text>` names work it left undone
+without failing. It does not reach the running line either: the run record keeps
+it (`owed[]` in [goatbuilder-legibility.md](goatbuilder-legibility.md)) and the
+run's end prints it.
+
 Any other output never reaches the running line. A tool's last line may hold a
 value that must not be on the screen (a phase prints a setup key, for one), and
 at normal the person did not ask to see tool output. With no marker yet, the

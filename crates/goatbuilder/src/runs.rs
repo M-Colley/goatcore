@@ -44,6 +44,9 @@ struct Record<'a> {
     /// Files in the checkout the run wrote; absent when it wrote none.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     wrote: &'a [String],
+    /// What the run's steps said they left owed; absent when nothing.
+    #[serde(skip_serializing_if = "<[crate::runner::OwedEntry]>::is_empty")]
+    owed: &'a [crate::runner::OwedEntry],
 }
 
 /// The rows that stopped a run: every row of its report that did not pass,
@@ -82,6 +85,7 @@ pub fn write(run: &Finished, exit: i32, error: Option<&str>, stop: &[Check]) -> 
         commands: &run.commands,
         inputs: &inputs,
         wrote: &run.wrote,
+        owed: &run.owed,
     };
     std::fs::create_dir_all(&run.dir).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", run.dir.display())))?;
     let path = run.dir.join("run.json");
@@ -344,6 +348,9 @@ pub fn show(state: &Path, which: &str, json: bool) -> Result<Report> {
             detail: s(c, "detail").to_string(),
             fix: c["fix"].as_str().map(String::from),
         });
+    }
+    for o in v["owed"].as_array().into_iter().flatten() {
+        rows.push(row("owed", format!("phase {}: {}", s(o, "phase"), s(o, "line"))));
     }
     let commands = v["commands"].as_array().cloned().unwrap_or_default();
     let mut printed_phase: Option<String> = None;
@@ -614,6 +621,7 @@ mod tests {
                 { "name": "ZAGROS_PG_PASS", "value": null, "secret": true, "source": "environment" }
             ]),
             wrote: Vec::new(),
+            owed: Vec::new(),
         }
     }
 
@@ -629,6 +637,28 @@ mod tests {
         a.wrote = vec!["ops/ansible/group_vars/gamma_hosts/vars.yml".into(), "ops/ansible/inventory/mgmt-hosts-mesh.ini".into()];
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(write(&a, 0, None, &[]).unwrap()).unwrap()).unwrap();
         assert_eq!(v["wrote"], serde_json::json!(["ops/ansible/group_vars/gamma_hosts/vars.yml", "ops/ansible/inventory/mgmt-hosts-mesh.ini"]));
+    }
+
+    /// What a run's steps left owed is written to its record, and `runs show`
+    /// lists it with its phase; a run that owes nothing writes no `owed` key.
+    #[test]
+    fn a_runs_owed_lines_are_recorded_and_shown() {
+        let t = tempfile::tempdir().unwrap();
+        let state = t.path();
+        let mut a = finished(&state.join("runs/20261112T000000Z-standup-1"), &[("one", 0)], "zagros_hosts");
+        let pa = write(&a, 0, None, &[]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
+        assert!(v.get("owed").is_none(), "{v}");
+        a.owed = vec![crate::runner::OwedEntry { phase: "6".into(), line: "spock-forward-origins site-c not read".into() }];
+        let pa = write(&a, 0, None, &[]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
+        assert_eq!(v["owed"][0]["line"], "spock-forward-origins site-c not read");
+        let sh = show(state, "last", false).unwrap();
+        assert!(
+            sh.checks.iter().any(|c| c.name == "owed" && c.detail == "phase 6: spock-forward-origins site-c not read"),
+            "{:?}",
+            sh.checks
+        );
     }
 
     #[test]

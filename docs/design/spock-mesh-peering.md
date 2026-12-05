@@ -40,6 +40,12 @@ roles create subscriptions only `IF NOT EXISTS`, so they would otherwise leave i
 fix is to drop the subscription and run the playbook again; the role then creates it with
 `forward_origins` empty.
 
+A peer that does not answer over SSH is not read, and the run goes on: a site can be added
+while another site is down. The role prints one `goatbuilder-owed:` line for each such peer,
+naming it and the play that reads it once it is back (`spock-mesh-wire.yml --limit <this host>`);
+goatbuilder keeps that line in the run record and prints it when the run ends. When this host
+itself does not answer, the check still stops the run with GB-351.
+
 The catalog is read by `files/spock-forward-origins.sh`, through
 `docker exec -u postgres <container> psql` over the local socket, so no password is passed or
 printed.
@@ -81,6 +87,8 @@ Each peer subscribes to a site at that site's publisher host: `spock_mesh_publis
 | Subscriptions created with `forward_origins` empty by both roles | built |
 | Ory containers are both running and exactly healthy before repset work | built; measured by the production-task fixture in [`test-container-health.py`](../../ops/ansible/roles/ory-narrow-repset/tests/test-container-health.py) against a stand-in Docker CLI and by a focused local Docker Engine 29.1.3 check with disposable synthetic containers; not measured on a deployment |
 | Install refusal of a non-empty setting, and of an existing subscription with forward_origins set (GB-351) | built; measured by [`test_three_sites.py`](../../ops/postgres/spock/tests/forward-origins/test_three_sites.py) (three postgres-spock sites in a full mesh, CI `postgres-spock.yml` job `forward-origins`): with `'{all}'` the role refuses and names all six subscriptions, and with `forward_origins` empty it passes |
+| A peer that does not answer is named as owed and the check goes on; this host not answering still stops it | built; measured by [`tests/unreachable-peer/run.sh`](../../ops/ansible/roles/spock-forward-origins-check/tests/unreachable-peer/run.sh), the role's own tasks with `ansible-playbook` against a peer at a documentation address and a stand-in Docker CLI (CI `ansible-syntax-check.yml`); not measured on a deployment |
+| A warning before phase 6 naming listed peers that are down | not built |
 | `spock_subscription_forward_origins` from the timer's script | built; measured against real Spock by the same test (1 for every subscription with `'{all}'`, 0 with it empty) |
 | `SpockSubscriptionForwardOriginsSet` | built; measured by promtool |
 | The timer running on a deployed mgmt host | built, not measured on a deployment |

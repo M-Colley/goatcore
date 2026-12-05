@@ -202,6 +202,7 @@ The tests never write into the real state directory. Every test that runs a verb
 | `commands[]` | each process: `phase`, `command` (the line as a shell reads it), `argv`, `host`, `log` (its log file) or `log_note` (why there is none), `started`, `ended`, `exit`, `secs` | check (a) |
 | `inputs[]` | each value: `name`, `value`, `secret`, `source`, `origin` (below) | check (b) |
 | `wrote[]` | each file in the checkout the run wrote, relative to the checkout, in the order written; absent when it wrote none. `join-node`'s phase 10 writes the node's mesh address this way | a person, to see the checkout changed and commit it |
+| `owed[]` | each line a step printed as `goatbuilder-owed: <text>` (anywhere in the line, so an Ansible debug task's `"msg"` is read), with its phase (`phase`, `line`), once each, in the order printed; absent when none. A step that left work undone without failing says so this way, such as the forward-origins check naming a peer it could not read. **Built**: `runner.rs` reads it from a streamed step's output; the run's end prints each as `owed (phase <id>): <text>` and `goatbuilder show` lists it; tested by unit tests in `runner.rs`, `progress.rs` and `runs.rs` | a person, to finish what the run left |
 
 One `inputs` entry is the same in `run.json` and in `goatbuilder inputs -o json` (step 5 writes the list; the run record carries it):
 

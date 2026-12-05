@@ -2363,6 +2363,11 @@ fn main() {
                 (code.as_deref().and_then(goat_errors::explain).and_then(|x| x.exit).unwrap_or(EXIT_USAGE), Some(format!("{e:#}")), Vec::new())
             }
         };
+        // What the steps left owed prints where the run ends, so a run that
+        // passed with a peer it could not read does not read as complete.
+        for o in &run.owed {
+            progress::human(&format!("owed (phase {}): {}", o.phase, o.line));
+        }
         match runs::write(&run, exit, error.as_deref(), &stop) {
             Ok(path) => progress::human(&format!("run record: {}", path.display())),
             Err(e) => progress::human(&format!("goatbuilder: the run record was not written: {e:#}")),

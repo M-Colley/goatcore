@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# A stand-in for `docker exec ... <container> psql ... -c <sql>`: answers the
+# four queries spock-forward-origins.sh asks. FAKE_FORWARD_<container> (dashes
+# as underscores) set to 1 gives that container one subscription with
+# forward_origins {all}; otherwise its subscription has none.
+set -u
+[ "${1:-}" = exec ] || { echo "fake docker: only exec" >&2; exit 2; }
+shift
+container="" sql=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -u|-e) shift 2 ;;
+    -c) sql="$2"; shift 2 ;;
+    -*) case "$1" in -U|-d|-F) shift 2 ;; *) shift ;; esac ;;
+    *) [ -z "$container" ] && container="$1"; shift ;;
+  esac
+done
+var="FAKE_FORWARD_$(printf '%s' "$container" | tr '-' '_')"
+case "$sql" in
+  *server_version_num*) echo "160004|16.4" ;;
+  *"FROM pg_database"*) echo "goat" ;;
+  *to_regclass*) echo "t" ;;
+  *"FROM spock.subscription"*)
+    if [ "${!var:-0}" = 1 ]; then printf 'goat\tsub_%s\t1\tall\n' "$container"
+    else printf 'goat\tsub_%s\t0\t\n' "$container"; fi ;;
+  *) echo "fake docker: unexpected sql: $sql" >&2; exit 2 ;;
+esac

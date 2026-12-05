@@ -116,6 +116,15 @@ pub struct PhaseEntry {
     pub verdict: Option<String>,
 }
 
+/// Work a step did not do and a person still owes, from a `goatbuilder-owed:`
+/// line in its output (progress::owed_marker): the run record keeps it and the
+/// run's end prints it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct OwedEntry {
+    pub phase: String,
+    pub line: String,
+}
+
 /// A run as it ends: what the run record writes.
 #[derive(Debug, Clone)]
 pub struct Finished {
@@ -129,6 +138,8 @@ pub struct Finished {
     pub inputs: serde_json::Value,
     /// Files in the checkout the run wrote, relative to it, in the order written.
     pub wrote: Vec<String>,
+    /// What its steps said they left owed, each line once, in the order printed.
+    pub owed: Vec<OwedEntry>,
 }
 
 struct Run {
@@ -152,6 +163,7 @@ struct Run {
     phase_from: usize,
     inputs: serde_json::Value,
     wrote: Vec<String>,
+    owed: Vec<OwedEntry>,
     /// Unit tests share one process: a run belongs to the test thread that
     /// began it (`owner`), so another test's phase, command or end never joins
     /// it. A real run is the whole process, its worker threads included.
@@ -471,6 +483,7 @@ pub fn begin(
         phase_from: 0,
         inputs: serde_json::Value::Array(Vec::new()),
         wrote: Vec::new(),
+        owed: Vec::new(),
         #[cfg(test)]
         owner: owner::token(),
     });
@@ -493,6 +506,7 @@ pub fn end() -> Option<Finished> {
         commands: r.commands,
         inputs: r.inputs,
         wrote: r.wrote,
+        owed: r.owed,
     })
 }
 
@@ -904,12 +918,12 @@ impl Cmd {
                 // caller set (`stdout`, `stderr`) stays on the child for the caller.
                 if !self.stdout_set {
                     if let Some(o) = c.stdout.take() {
-                        copy_in_background(o, log.clone(), step.clone(), Arc::new(Mutex::new(None)));
+                        copy_in_background(o, log.clone(), step.clone(), Arc::new(Mutex::new(None)), None);
                     }
                 }
                 if !self.stderr_set {
                     if let Some(e) = c.stderr.take() {
-                        copy_in_background(e, log, step.clone(), Arc::new(Mutex::new(None)));
+                        copy_in_background(e, log, step.clone(), Arc::new(Mutex::new(None)), None);
                     }
                 }
                 entry.log_note = Some(IN_BACKGROUND.into());
@@ -1100,13 +1114,14 @@ impl Cmd {
         }
         let step = entry.phase.clone().unwrap_or_else(|| "probe".to_string());
         let task: Task = Arc::new(Mutex::new(None));
+        let owed: Owed = Arc::new(Mutex::new(Vec::new()));
         let mut child = self.inner.spawn()?;
         let mut threads = Vec::new();
         if let Some(o) = child.stdout.take() {
-            threads.push(copy_in_background(o, log.clone(), step.clone(), task.clone()));
+            threads.push(copy_in_background(o, log.clone(), step.clone(), task.clone(), Some(owed.clone())));
         }
         if let Some(e) = child.stderr.take() {
-            threads.push(copy_in_background(e, log, step.clone(), task.clone()));
+            threads.push(copy_in_background(e, log, step.clone(), task.clone(), Some(owed.clone())));
         }
         // A step in a phase gets a running line while it runs
         // (goatbuilder-output-levels.md); a probe does not.
@@ -1117,6 +1132,16 @@ impl Cmd {
         }
         for t in threads {
             let _ = t.join();
+        }
+        // A line printed twice (a play that runs the same check twice) is kept once.
+        let lines = std::mem::take(&mut *owed.lock().unwrap_or_else(|e| e.into_inner()));
+        if let (Some(r), Some(phase)) = (lock_run().as_mut(), entry.phase.as_ref()) {
+            for line in lines {
+                let e = OwedEntry { phase: phase.clone(), line };
+                if !r.owed.contains(&e) {
+                    r.owed.push(e);
+                }
+            }
         }
         status
     }
@@ -1186,6 +1211,7 @@ fn copy_in_background<R: Read + Send + 'static>(
     log: Option<Arc<Mutex<std::fs::File>>>,
     step: String,
     task: Task,
+    owed: Option<Owed>,
 ) -> std::thread::JoinHandle<()> {
     let to_terminal = crate::progress::shows(Level::Verbose);
     std::thread::spawn(move || {
@@ -1198,6 +1224,11 @@ fn copy_in_background<R: Read + Send + 'static>(
             if let Some(t) = crate::progress::task_marker(&text) {
                 if let Ok(mut g) = task.lock() {
                     *g = Some(t);
+                }
+            }
+            if let (Some(o), Some(line)) = (&owed, crate::progress::owed_marker(&text)) {
+                if let Ok(mut g) = o.lock() {
+                    g.push(line);
                 }
             }
             let nl = if newline { "\n" } else { "" };
@@ -1237,6 +1268,9 @@ fn copy_in_background<R: Read + Send + 'static>(
 
 /// The current task a step's output last named (progress::task_marker).
 type Task = Arc<Mutex<Option<String>>>;
+
+/// The `goatbuilder-owed:` lines a step's output printed (progress::owed_marker).
+type Owed = Arc<Mutex<Vec<String>>>;
 
 /// The open phase's usual time, for its running line.
 fn usual_now() -> Option<u64> {
@@ -1458,6 +1492,28 @@ mod tests {
             "{log}"
         );
         assert!(Path::new(c.log.as_ref().unwrap()).starts_with(dir.join("logs")));
+    }
+
+    /// A step that prints a goatbuilder-owed line (the forward-origins check
+    /// naming a peer it could not read, through an Ansible debug task) leaves
+    /// it in the run record under its phase, once however often it printed.
+    #[test]
+    fn a_steps_owed_line_is_kept_in_the_run_record_once() {
+        let (_g, _sink) = capture();
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        phase("6", "spock", "pass 3");
+        let line = r#"    "msg": "goatbuilder-owed: spock-forward-origins site-c not read, it did not answer over SSH.""#;
+        let script = format!("echo 'ok: [site-a] => (item=site-c) => {{'; printf '%s\\n' '{line}' '{line}'; echo '}}'");
+        assert!(Cmd::new("sh").args(["-c", &script]).status().unwrap().success());
+        let run = end().unwrap();
+        assert_eq!(
+            run.owed,
+            vec![OwedEntry {
+                phase: "6".into(),
+                line: "spock-forward-origins site-c not read, it did not answer over SSH.".into()
+            }]
+        );
     }
 
     #[test]

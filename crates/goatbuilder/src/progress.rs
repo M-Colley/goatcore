@@ -448,6 +448,18 @@ pub fn task_marker(line: &str) -> Option<String> {
     None
 }
 
+/// The text of a `goatbuilder-owed: <text>` line a step printed: work the step
+/// did not do and a person still owes, such as a peer a check could not read.
+/// The marker may stand anywhere in the line, so Ansible's `"msg": "..."` form
+/// of a debug task is read as well; its closing quote and comma are dropped.
+pub fn owed_marker(line: &str) -> Option<String> {
+    let (_, rest) = line.split_once("goatbuilder-owed: ")?;
+    let t = rest.trim_end();
+    let t = t.strip_suffix(',').unwrap_or(t);
+    let t = t.strip_suffix('"').unwrap_or(t).trim();
+    (!t.is_empty()).then(|| t.chars().take(400).collect())
+}
+
 /// The running line: elapsed time, the usual time when known, `longer than
 /// usual` past one and a half times it, and the current task, cut to 80
 /// columns from the task's end, never the time.
@@ -682,6 +694,15 @@ pub fn catalogued_lines(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_owed_marker_is_read_bare_or_inside_an_ansible_msg() {
+        assert_eq!(owed_marker("goatbuilder-owed: peer b not read").as_deref(), Some("peer b not read"));
+        assert_eq!(owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read","#).as_deref(), Some("peer b not read"));
+        assert_eq!(owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read""#).as_deref(), Some("peer b not read"));
+        assert_eq!(owed_marker("TASK [goatbuilder-owed]"), None);
+        assert_eq!(owed_marker("goatbuilder-owed: "), None);
+    }
     use super::*;
 
     /// `--progress json` is read before clap parses the line, in both spellings,

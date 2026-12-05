@@ -77,7 +77,38 @@
   delegate_to: "{{ item }}"
   register: spock_forward_origins_read
   changed_when: false
+  # A peer that does not answer over SSH is not read, and the run goes on: a
+  # site can be added while another site is down. It is named below as owed.
+  ignore_unreachable: true
   loop: "{{ spock_forward_origins_hosts }}"
+
+- name: "spock-forward-origins | find the hosts that did not answer"
+  ansible.builtin.set_fact:
+    spock_forward_origins_unread: >-
+      {{ spock_forward_origins_read.results
+         | selectattr('unreachable', 'defined') | selectattr('unreachable')
+         | list }}
+
+- name: "spock-forward-origins | refuse when this host itself cannot be read"
+  ansible.builtin.fail:
+    msg: >-
+      GB-351 refusing to wire Spock: this host ({{ inventory_hostname }}) did
+      not answer, so its subscriptions' forward_origins cannot be read:
+      {{ (spock_forward_origins_unread | selectattr('item', 'equalto', inventory_hostname) | first).msg | default('') }}
+  when: inventory_hostname in (spock_forward_origins_unread | map(attribute='item'))
+
+# One line per peer that was not read. goatbuilder carries each
+# goatbuilder-owed line into the run record and prints it when the run ends.
+- name: "spock-forward-origins | name each peer that was not read"
+  ansible.builtin.debug:
+    msg: >-
+      goatbuilder-owed: spock-forward-origins {{ item.item }} not read, it did
+      not answer over SSH ({{ item.msg | default('unreachable') | regex_replace('["\\\\]', '') | truncate(160) }}).
+      Its subscriptions' forward_origins are unchecked; when it is back, run
+      spock-mesh-wire.yml --limit {{ inventory_hostname }} to read them.
+  loop: "{{ spock_forward_origins_unread }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 - name: "spock-forward-origins | collect subscriptions with forward_origins set"
   ansible.builtin.set_fact:
@@ -88,7 +119,9 @@
   vars:
     # <database> TAB <subscription> TAB <0|1> TAB <forward_origins>
     spock_forward_origins_row: "{{ item.1.split('\t') }}"
-  loop: "{{ spock_forward_origins_read.results | subelements('stdout_lines') }}"
+  loop: >-
+    {{ spock_forward_origins_read.results | rejectattr('unreachable', 'defined')
+       | list | subelements('stdout_lines') }}
   loop_control:
     label: "{{ item.0.item }}: {{ item.1 }}"
   when:
