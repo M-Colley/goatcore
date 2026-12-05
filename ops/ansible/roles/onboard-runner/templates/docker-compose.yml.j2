@@ -29,6 +29,17 @@ services:
     # the same error line above is what a wrong pin produces.
     extra_hosts:
       - "{{ onboard_runner_netbird_mgmt_url | urlsplit('hostname') }}:{{ onboard_runner_mgmt_fqdn_addr }}"
+{% if onboard_runner_goatnet_root | length > 0 %}
+    # The goatnet's root becomes the goat context's ca-roots.pem at every start,
+    # before the image's own entrypoint (ops/onboard-runner/Dockerfile ENTRYPOINT)
+    # writes the rest of the context and starts the runner with the command below.
+    # goat's NetBird client reads extra roots only from that file.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'd="$$HOME/.goat/contexts/default"; mkdir -p "$$d" && cp {{ onboard_runner_goatnet_root_container }} "$$d/ca-roots.pem" && exec /usr/local/bin/docker-entrypoint.sh "$$@"'
+      - onboard-runner
+{% endif %}
     env_file: [.env]
     environment:
       HOME: /home/runner
@@ -105,7 +116,12 @@ services:
       # The site `goat` binary, bind-mounted from the host (role-managed, one
       # version source). glibc parity: wolfi-base runs the host's gnu binary.
       - "{{ onboard_runner_goat_bin_host }}:/usr/local/bin/goat:ro"
-      # The manifest schema (read) + writable ops/operators/<env>/ + out/ tree.
+{% if onboard_runner_goatnet_root | length > 0 %}
+      # The goatnet's own root: its management API serves that CA's certificate
+      # (onboard_runner_goatnet_root). The role copies it into the goat context
+      # as ca-roots.pem, and every curl to the API names it.
+      - "{{ onboard_runner_dir }}/goatnet-root.pem:{{ onboard_runner_goatnet_root_container }}:ro"
+{% endif %}      # The manifest schema (read) + writable ops/operators/<env>/ + out/ tree.
       - "{{ onboard_runner_repo_root_host }}:{{ onboard_runner_repo_root_container }}:rw"
 {% if peerview_enabled | default(false) %}
       # lifecycle-sweep owns the lock and atomic hold-record rewrite.
@@ -154,7 +170,7 @@ services:
           curl -fsS --max-time 5
           --cert /svid/onboard-runner-cert.pem --key /svid/onboard-runner-key.pem
           --cacert /svid/spire-bundle.pem {{ onboard_runner_mtls_onboard_url }}/healthz >/dev/null
-          && case "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://{{ public_mgmt_fqdn }}/api/groups)" in
+          && case "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5{% if onboard_runner_goatnet_root | length > 0 %} --cacert {{ onboard_runner_goatnet_root_container }}{% endif %} https://{{ public_mgmt_fqdn }}/api/groups)" in
           200|401|403) exit 0 ;; *) echo "mgmt API unreachable at https://{{ public_mgmt_fqdn }}{% if onboard_runner_mgmt_probe_record | default('') %} ({{ onboard_runner_mgmt_probe_record }}){% endif %}" >&2; exit 1 ;; esac
 {% else %}
     #   docker exec {{ onboard_runner_container_name }} curl -fsS --max-time 5 {{ onboard_runner_onboard_internal_url }}/healthz
@@ -167,7 +183,7 @@ services:
         - CMD-SHELL
         - >-
           curl -fsS --max-time 5 {{ onboard_runner_onboard_internal_url }}/healthz >/dev/null
-          && case "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://{{ public_mgmt_fqdn }}/api/groups)" in
+          && case "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5{% if onboard_runner_goatnet_root | length > 0 %} --cacert {{ onboard_runner_goatnet_root_container }}{% endif %} https://{{ public_mgmt_fqdn }}/api/groups)" in
           200|401|403) exit 0 ;; *) echo "mgmt API unreachable at https://{{ public_mgmt_fqdn }}{% if onboard_runner_mgmt_probe_record | default('') %} ({{ onboard_runner_mgmt_probe_record }}){% endif %}" >&2; exit 1 ;; esac
 {% endif %}
       interval: 60s

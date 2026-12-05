@@ -891,7 +891,7 @@ tests:
     aspect: onboarding/runner-reachability
     probe: cmd-assert
     applies_when: onboard_runner_enabled
-    params: {host: "{{ orin_a }}", cmd: "docker exec onboard-runner sh -c 'curl -s -o /dev/null -w %{http_code} --max-time 8 https://{{ public_mgmt_fqdn }}/api/groups'", expect: "401"}
+    params: {host: "{{ orin_a }}", cmd: "docker exec onboard-runner sh -c 'c=; [ -f /etc/goat/goatnet-root.pem ] && c=\"--cacert /etc/goat/goatnet-root.pem\"; curl -s -o /dev/null -w %{http_code} --max-time 8 $c https://{{ public_mgmt_fqdn }}/api/groups'", expect: "401"}
     requires: [onboard-runner, traefik, netbird-mgmt]
     severity: gate
     caught_would_have: >-

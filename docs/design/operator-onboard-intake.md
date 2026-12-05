@@ -254,6 +254,20 @@ Status: built; deploy gate and healthcheck measured on zagros-dev 2026-09-09
 (red on a wrong address, green on the right one); runtime preflight covered
 by Go tests, deployed with the next runner image.
 
+**A management API that serves the goatnet's own certificate.** On a LAN
+goatnet (`dashboard_cert_delivery_mode: file`, `netbird_api_ca` not `public`)
+the management API serves a certificate from the goatnet's own CA, which the
+runner's curl and its `goat` do not trust by default. The role copies the
+goatnet's root (`ops/enrollment/ca/<founder>/root-cert.pem`; a joining site
+uses `join_founder_site`'s) to the host, mounts it read-only, and at each start
+the container's entrypoint wrapper copies it into the `goat` context as
+`ca-roots.pem`, where `goat`'s NetBird client reads extra roots. The deploy
+probe, the healthcheck and the acceptance row name it with `--cacert`. A
+missing root stops the play before the container starts; a changed root
+restarts the runner. Where the API serves a publicly trusted certificate, the
+runner gets no root. Status: built; tests render the role for a LAN founder, a
+joining site and a public certificate (`tests/test_onboard_runner_trusts_the_goatnet_root.py`).
+
 ## Built-vs-designed
 
 **All six phases (A–F) are built in code** (see the phase table for the per-phase detail + test coverage). Backend logic — the linter (`internal/onboardlint`), the proposal store + CRUD (`internal/registry`), and the intake/approve/batch endpoints — is covered by unit, parity, and httptest suites that pass in CI. The three admin pages (`onboard-intake.html`, `onboard-queue.html`, `onboard-batch.html`) were **driven end-to-end in a real browser** (Playwright against a locally-run portal): the intake form renders from schema⊕hints with live-lint and a valid submit storing a proposal; the queue renders it and approve emits the manifest YAML + `goat admin onboard` command; batch lints each record (valid/rejected/dry-run). That pass found + fixed one real bug (the form left `ory_site.sites` unset). The fast-follow **fully-automated onboarding** — the pull-model `onboard-runner` executing `goat admin onboard` off the approved queue rather than the operator running the emitted command — is now **built + deployed + live on the ZAGROS Thor** (2026-07-01; see §"Status" above): the standing daemon auto-mints operator-approved proposals end to end in ~3 s.

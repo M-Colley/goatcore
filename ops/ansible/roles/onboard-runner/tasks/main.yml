@@ -288,6 +288,31 @@
     state: directory
     mode: "0750"
 
+# The goatnet's own root, where its management API serves that CA's certificate
+# (onboard_runner_goatnet_root in defaults/main.yml): the container mounts it,
+# its goat context takes it as ca-roots.pem, and every curl to the API names it.
+- name: Require the goatnet's root in the checkout
+  ansible.builtin.assert:
+    that: onboard_runner_goatnet_root is file
+    fail_msg: >-
+      This site's NetBird management API serves a certificate from the goatnet's
+      own CA (dashboard_cert_delivery_mode file), and its root is not at
+      {{ onboard_runner_goatnet_root }}. The runner could not verify the API and
+      every mint would fail. Put the goatnet's root there (ops/enrollment/ca/<founder>/),
+      or set netbird_api_ca: public where the API serves a publicly trusted certificate.
+    quiet: true
+  when: (onboard_runner_goatnet_root | length) > 0
+
+- name: Place the goatnet's root for the runner
+  ansible.builtin.copy:
+    src: "{{ onboard_runner_goatnet_root }}"
+    dest: "{{ onboard_runner_dir }}/goatnet-root.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  register: onboard_runner_goatnet_root_placed
+  when: (onboard_runner_goatnet_root | length) > 0
+
 # --- SPIFFE mTLS sidecar (default OFF) ---
 - name: SVID bind dir owned by the runner UID (spiffe-helper writes here)
   # The spiffe-helper (run as this UID) writes the 0600 SVID key here; the runner
@@ -444,7 +469,7 @@
       ansible.builtin.command: >-
         docker exec {{ onboard_runner_container_name }}
         curl -s -o /dev/null -w '%{http_code}' --max-time 10
-        https://{{ public_mgmt_fqdn }}/api/groups
+        {% if onboard_runner_goatnet_root | length > 0 %}--cacert {{ onboard_runner_goatnet_root_container }} {% endif %}https://{{ public_mgmt_fqdn }}/api/groups
       register: onboard_runner_mgmt_probe
       changed_when: false
       failed_when: false
@@ -461,7 +486,11 @@
           and the runner will refuse to claim proposals. The container resolves that name
           through extra_hosts to '{{ onboard_runner_mgmt_fqdn_addr }}' — check that traefik
           publishes 443 on the host (`docker port traefik`) and that nothing overrides
-          onboard_runner_traefik_ip for this goatnet.
+          onboard_runner_traefik_ip for this goatnet.{% if onboard_runner_mgmt_probe.rc == 60 %}
+          curl rc 60: the API's certificate is not verified{% if onboard_runner_goatnet_root | length > 0 %} against the goatnet's root
+          ({{ onboard_runner_goatnet_root }}){% else %} against public roots: where the API serves
+          the goatnet's own CA's certificate, set dashboard_cert_delivery_mode: file and
+          leave netbird_api_ca unset{% endif %}.{% endif %}
         quiet: true
 
     # A single-file bind-mount pins the inode present at container-start; replacing
@@ -482,10 +511,12 @@
       changed_when: false
       failed_when: false
 
-    - name: Restart the runner when its mounted goat differs from the host's
+    # A new goatnet root (a CA rotation) reaches the goat context at the next start.
+    - name: Restart the runner when its mounted goat differs from the host's, or its goatnet root changed
       ansible.builtin.command: "docker restart {{ onboard_runner_container_name }}"
       when: >-
         (onboard_runner_goat_installed is defined and onboard_runner_goat_installed is changed)
+        or (onboard_runner_goatnet_root_placed is changed)
         or (
           onboard_runner_container_goat_ver.rc == 0
           and onboard_runner_goat_ver.rc == 0

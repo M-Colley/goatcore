@@ -228,6 +228,22 @@ onboard_runner_defer_credential: false
 # override for a host where :443 is not published on the host.
 onboard_runner_mgmt_fqdn_addr: "{{ onboard_runner_traefik_ip | default('host-gateway', true) }}"
 
+# The goatnet's own CA root, given to the runner when this site's management API
+# serves a certificate from that CA: a LAN goatnet (dashboard_cert_delivery_mode
+# file) whose netbird_api_ca is not `public`, the rule goat-coredns.yml verifies
+# with. The goatnet's CA is its founder's, so a joining site uses the root of
+# join_founder_site. The runner's curl and its goat trust only public roots
+# otherwise, and every mint fails at GET /api/groups (curl rc 60). Empty where
+# the management API serves a publicly trusted certificate. When set, the file
+# must exist in the checkout: the role refuses the host otherwise.
+onboard_runner_goatnet_root: >-
+  {{ '' if ((netbird_api_ca | default('auto')) == 'public'
+            or (dashboard_cert_delivery_mode | default('file')) != 'file')
+     else (playbook_dir ~ '/../enrollment/ca/' ~ (join_founder_site | default(site_id, true)) ~ '/root-cert.pem') }}
+# Where the container reads it, and where the runner's goat context takes it as
+# ca-roots.pem (goat's NetBird client reads extra roots only from there).
+onboard_runner_goatnet_root_container: /etc/goat/goatnet-root.pem
+
 # Record id cited in the healthcheck's "mgmt API unreachable" message; empty
 # cites none.
 onboard_runner_mgmt_probe_record: ""
