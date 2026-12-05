@@ -4,11 +4,14 @@ ops/e2e/vm/tap-farend.py) and the count of a feed in the machine's recording
 (ops/e2e/vm/tap-count.py). Where qemu-system-x86_64 is installed, a QEMU hub with the
 two far ends and no machine passes a whole feed from one end to the other."""
 import importlib.util
+import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -128,6 +131,99 @@ class Farend(unittest.TestCase):
         self.assertLess(cases.index("step listen-tap-stopped"), cases.index("step feed-listen-tap-stopped"))
         self.assertGreater(cases.index("step listen-tap-stopped"), cases.index("step doctor-live-listen"), "the tap stops last")
         self.assertNotIn("not_run", cases)
+
+
+class Steady(unittest.TestCase):
+    """`tap-farend.py BASE steady`: a feed at a steady rate for a set time, counted at
+    the far end with every gap, written as ops/e2e/bench/tap-feed.py's sent and received
+    files, so its `judge` reads a VM run as it reads a bench run."""
+
+    def hub(self, base, cut):
+        """A stand-in for QEMU's hub 1 between ends 1a and 1b that drops every frame
+        while the file `cut` exists, as the link does while an inline tap is off."""
+        qa, _ = farend.end_ports(base, "1a")
+        qb, mb = farend.end_ports(base, "1b")
+        a = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        a.bind(("127.0.0.1", qa))
+        a.settimeout(0.2)
+        b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        b.bind(("127.0.0.1", qb))
+        stop = threading.Event()
+
+        def run():
+            while not stop.is_set():
+                try:
+                    data, _ = a.recvfrom(65535)
+                except socket.timeout:
+                    continue
+                if not cut.exists():
+                    b.sendto(data, ("127.0.0.1", mb))
+
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+
+        def done():
+            stop.set()
+            th.join(timeout=5)
+            a.close()
+            b.close()
+        self.addCleanup(done)
+
+    def free_base(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", 0))
+        base = s.getsockname()[1] // 100 * 100 - 1000
+        s.close()
+        return base
+
+    def test_a_steady_feed_across_an_outage_is_judged_as_a_bench_run_is(self):
+        base = self.free_base()
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            cut = d / "cut"
+            self.hub(base, cut)
+            p = subprocess.Popen(["python3", str(VM / "tap-farend.py"), str(base), "steady", "--from", "1a", "--to", "1b",
+                                  "--rate", "100", "--seconds", "3", "--wait", "0.5",
+                                  "--sent", str(d / "sent.json"), "--received", str(d / "received.json")],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1.0)
+            cut.touch()
+            time.sleep(0.8)
+            cut.unlink()
+            out, _ = p.communicate(timeout=30)
+            self.assertEqual(p.returncode, 0, out)
+            self.assertRegex(out, r"run [0-9a-f]{16}: 300 frames from end 1a at 100/s, counted at end 1b")
+            sent = json.loads((d / "sent.json").read_text())
+            recv = json.loads((d / "received.json").read_text())
+            self.assertEqual((sent["sent"], sent["rate"], sent["run"]), (300, 100.0, recv["run"]))
+            self.assertEqual(len(recv["ranges"]), 2, recv)
+            self.assertEqual(len(recv["gaps"]), 1, recv)
+            self.assertGreater(recv["gaps"][0]["missing"], 50, recv)
+            self.assertEqual(recv["ranges"][-1][1], 299, "the feed's last frame arrived")
+            got = ",".join(f"{x}-{y}" for x, y in recv["ranges"])
+            judge = ["python3", str(ROOT / "ops/e2e/bench/tap-feed.py"), "judge", "--sent", str(d / "sent.json"),
+                     "--received", str(d / "received.json"), "--min-outage", "0.5", "--tail", "0.5"]
+            j = subprocess.run(judge + ["--mode", "inline", "--recorded", got], capture_output=True, text=True, timeout=30)
+            self.assertEqual(j.returncode, 0, j.stdout + j.stderr)
+            self.assertIn("PASS", j.stdout)
+            j = subprocess.run(judge + ["--mode", "listen", "--recorded", got], capture_output=True, text=True, timeout=30)
+            self.assertEqual(j.returncode, 1, "the far end lost frames: a listening tap would have failed open")
+            self.assertIn("FAIL far end lost no datagram", j.stdout)
+
+    def test_the_type_cuts_the_power_mid_feed_inline_and_listening(self):
+        src = (VM / "types/network-tap.sh").read_text()
+        cases = src[src.index("type_cases() {"):]
+        self.assertIn('step power-cycle-inline 0 "PASS" -- tap_power_cycle inline 1a 2a tap0', cases)
+        self.assertIn('step power-cycle-listen 0 "PASS" -- tap_power_cycle listen 1a 1b tap0', cases)
+        self.assertGreater(cases.index("step power-cycle-inline"), cases.index("step recorded-inline-2-to-1"))
+        self.assertLess(cases.index("step power-cycle-inline"), cases.index("step declared-listen"))
+        self.assertGreater(cases.index("step power-cycle-listen"), cases.index("step recorded-listen-2"))
+        self.assertLess(cases.index("step power-cycle-listen"), cases.index("step listen-tap-stopped"))
+        fn = src[src.index("tap_power_cycle() {"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("/proc/sysrq-trigger", fn, "the cut is a reset with no sync, as a pulled plug")
+        self.assertIn("tap-feed.py", fn)
+        self.assertIn("judge --mode", fn)
 
 
 if __name__ == "__main__":

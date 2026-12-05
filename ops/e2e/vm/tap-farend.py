@@ -14,12 +14,20 @@ sends a numbered feed of N frames from one end and counts the feed's frames that
 arrive at another, printing the run's id, so the machine's recording of the same feed
 can be counted (tap-count.py). Exit 0 when the count is --expect (default: N).
 
+    tap-farend.py BASE steady --from 1a --to 2a --rate R --seconds S --sent SENT.json --received RECEIVED.json
+
+sends the feed at R frames a second for S seconds and counts it at the other end, every
+gap with it, into the two files ops/e2e/bench/tap-feed.py writes (send --out, sink --out),
+so that `tap-feed.py judge` reads a VM run as it reads a bench run (gate row J22: the
+machine's power is cut while the feed runs).
+
     tap-farend.py BASE udp --from 1a --port P --payload HEX [--count N]
 
 sends N copies of one UDP datagram, as two hosts on the link would exchange it
 (documentation addresses 198.51.100.1 to 198.51.100.2, port P), from one end: what
 software on the machine that reads the link, such as a decoder, then sees."""
 import argparse
+import json
 import os
 import socket
 import struct
@@ -111,6 +119,73 @@ def feed(a):
     return 0 if ok else 1
 
 
+def ranges(seqs):
+    """Sorted [first, last] pairs of consecutive sequence numbers."""
+    out = []
+    for s in sorted(seqs):
+        if out and s == out[-1][1] + 1:
+            out[-1][1] = s
+        else:
+            out.append([s, s])
+    return out
+
+
+def write_json(path, data):
+    tmp = f"{path}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def steady(a):
+    qsrc, msrc = end_ports(a.base, a.src)
+    qdst, mdst = end_ports(a.base, a.dst)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx.bind(("127.0.0.1", msrc))
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
+    rx.bind(("127.0.0.1", mdst))
+    rx.setblocking(False)
+    run = os.urandom(8)
+    total = int(a.rate * a.seconds)
+    print(f"run {run.hex()}: {total} frames from end {a.src} at {a.rate:g}/s, counted at end {a.dst}", flush=True)
+    seen = {}  # seq -> arrival ns
+
+    def take(until):
+        while True:
+            try:
+                data, _ = rx.recvfrom(65535)
+            except BlockingIOError:
+                if time.time() >= until:
+                    return
+                time.sleep(0.001)
+                continue
+            seq = ours(data, run)
+            if seq is not None:
+                seen.setdefault(seq, time.time_ns())
+
+    start = time.time()
+    first = last = None
+    for seq in range(total):
+        take(start + seq / a.rate)
+        now = time.time_ns()
+        tx.sendto(frame(run, seq), ("127.0.0.1", qsrc))
+        first = first if first is not None else now
+        last = now
+    take(time.time() + a.wait)
+    write_json(a.sent, {"run": run.hex(), "sent": total, "rate": float(a.rate), "send_errors": 0,
+                        "first_ns": first, "last_ns": last})
+    rs = ranges(seen)
+    gaps = [{"after": b, "before": c, "missing": c - b - 1, "seconds": round((seen[c] - seen[b]) / 1e9, 3)}
+            for (_, b), (c, _) in zip(rs, rs[1:])]
+    write_json(a.received, {"run": run.hex(), "received": len(seen), "ranges": rs, "gaps": gaps})
+    longest = max(gaps, key=lambda g: g["missing"], default=None)
+    print(f"sent {total} from end {a.src}; received {len(seen)} of them at end {a.dst} in {len(rs)} ranges, "
+          f"{len(gaps)} gaps" + (f", the longest {longest['missing']} frames ({longest['seconds']} s)" if longest else ""))
+    return 0
+
+
 def drain(rx, run, wait):
     """The feed's frames waiting at rx now, and any that arrive within `wait` seconds."""
     got, until = set(), time.time() + wait
@@ -142,6 +217,14 @@ def main():
     f.add_argument("--expect", type=int)
     f.add_argument("--wait", type=float, default=3.0)
     f.add_argument("--gap", type=float, default=0.002)
+    s = sub.add_parser("steady")
+    s.add_argument("--from", dest="src", required=True)
+    s.add_argument("--to", dest="dst", required=True)
+    s.add_argument("--rate", type=float, default=50.0)
+    s.add_argument("--seconds", type=float, required=True)
+    s.add_argument("--wait", type=float, default=3.0, help="seconds to keep counting after the last frame is sent")
+    s.add_argument("--sent", required=True)
+    s.add_argument("--received", required=True)
     u = sub.add_parser("udp")
     u.add_argument("--from", dest="src", required=True)
     u.add_argument("--port", type=int, required=True)
@@ -149,7 +232,7 @@ def main():
     u.add_argument("--count", type=int, default=3)
     u.add_argument("--gap", type=float, default=0.2)
     a = ap.parse_args()
-    sys.exit(feed(a) if a.cmd == "feed" else send_udp(a))
+    sys.exit({"feed": feed, "steady": steady, "udp": send_udp}[a.cmd](a))
 
 
 if __name__ == "__main__":

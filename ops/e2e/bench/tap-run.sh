@@ -103,7 +103,7 @@ echo "feed ended $(now)" >> "$record/outage.txt"
 "$SSH" "$far" "cat $remote_out && rm -f $remote_out" > "$record/received.json" \
   || { echo "tap-run: the far end's count could not be read" >&2; exit 2; }
 # shellcheck disable=SC2086 # the port names are checked words, one argument each
-"$SSH" "$tap" "sudo systemctl kill -s USR2 'goatrope-record@*' 2>/dev/null; sleep 2; sudo python3 - $run $ports" \
+"$SSH" "$tap" "sudo pkill -USR2 -x tcpdump 2>/dev/null; sleep 2; sudo python3 - $run $ports" \
   < "$COUNT" > "$record/recorded.txt" 2>&1 \
   || { echo "tap-run: the tap machine's recording could not be counted (record/recorded.txt)" >&2; exit 2; }
 recorded="$(sed -n 's/^port [^ ]* seqs: //p' "$record/recorded.txt" | grep -v '^none$' | paste -sd, - || true)"

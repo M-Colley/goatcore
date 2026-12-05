@@ -701,12 +701,12 @@ TAP
 }
 # tp_recorded <feed step> <line>...: how many frames of that step's feed the tap recorded
 # on each port, once each recorder has written out what it holds (tcpdump writes its
-# buffer on SIGUSR2).
+# buffer on SIGUSR2; to tcpdump alone, since `goatrope record` would end on it).
 tp_recorded() {
   local run feed="$1"; shift
   run="$(sed -n 's/^run \([0-9a-f]\{16\}\):.*/\1/p' "$RECORD/$feed.log")"
   [ -n "$run" ] || { echo "no run id in $feed's log"; return 1; }
-  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR 'sudo systemctl kill -s USR2 goatrope-record@tap0 goatrope-record@tap1 && sleep 2 && sudo python3 - $run tap0 tap1'" < "$HERE/tap-count.py" > "$R/$feed-count.txt" || return 1
+  on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR 'sudo pkill -USR2 -x tcpdump && sleep 2 && sudo python3 - $run tap0 tap1'" < "$HERE/tap-count.py" > "$R/$feed-count.txt" || return 1
   tp_expect "$R/$feed-count.txt" "$@"
 }
 # The tap stops: every recorder stopped and both ports down; the link is the far ends'.
