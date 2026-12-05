@@ -42,10 +42,14 @@ type Server struct {
 	// humans resolves an Ory identity by UUID or (as an alias) login email for
 	// the data-roles resolver; nil when kratos is unset (the human paths then
 	// fail closed). Kratos-backed in production; overridable in tests.
-	humans   humanResolver
-	nb       *netbirdpoll.Client // shared, cache-backed mgmt client; the background poller warms its cache
-	nbKeys   *netbirdkeys.Client // ADR 1116 §9 machine setup-key mint; disabled unless mesh-key-mint-enabled + prefix + creds
-	notifier *notify.Notifier    // candidate stage-notification channel (increment 3); disabled → every call no-ops
+	humans humanResolver
+	nb     *netbirdpoll.Client // shared, cache-backed mgmt client; the background poller warms its cache
+	nbKeys *netbirdkeys.Client // ADR 1116 §9 machine setup-key mint; disabled unless mesh-key-mint-enabled + prefix + creds
+	// nbLedger is NetBird's revocation ledger (rule X5): a machine revoke
+	// records the machine there, and a machine mint refuses a machine that
+	// stands revoked there. Disabled when PORTAL_NETBIRD_LEDGER_DSN is unset.
+	nbLedger machineLedger
+	notifier *notify.Notifier // candidate stage-notification channel (increment 3); disabled → every call no-ops
 	// activity answers "how many declared topics has this org published
 	// under" for the swimlane. Never nil — an unconfigured goatnet gets
 	// activity.Disabled, which answers "unavailable" rather than zero, so the
@@ -139,6 +143,7 @@ func New(cfg *config.Config, reg *registry.Registry, zenoh *zenohproxy.Proxy, mi
 		humans:          humans,
 		nb:              netbirdpoll.New(cfg.NetbirdMgmtURL, cfg.NetbirdAPIToken),
 		nbKeys:          netbirdkeys.New(cfg.NetbirdMgmtURL, cfg.NetbirdAPIToken, cfg.MeshSitePrefix),
+		nbLedger:        openMachineLedger(cfg.NetbirdLedgerDSN),
 		notifier:        notify.New(cfg.NotifyConsoleURL, cfg.NotifyToken),
 		staticFS:        staticFS,
 		startedAt:       time.Now(),

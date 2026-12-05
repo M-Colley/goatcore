@@ -209,6 +209,39 @@
       changed_when: false
       failed_when: gzps_pg_spock.rc != 0 or (gzps_pg_spock.stdout | trim) != '0'
 
+    # Rule X5: the portal's role may run the two NetBird ledger functions and
+    # nothing else in NetBird's database. Refused where the guard lacks them.
+    - name: goat-zenoh-portal-store | postgres — the portal role may record machines in NetBird's ledger
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - --env-file
+          - "{{ portal_pg_env.path }}"
+          - "{{ portal_db_container }}"
+          - psql
+          - -X
+          - -U
+          - postgres
+          - -d
+          - "{{ portal_netbird_db_name }}"
+          - -v
+          - ON_ERROR_STOP=1
+          - -tAc
+          - >-
+            DO $$ BEGIN
+            IF to_regprocedure('public.goat_revoke_netbird_machine(text,text)') IS NULL
+               OR to_regprocedure('public.goat_netbird_machine_revoked(text)') IS NULL THEN
+              RAISE EXCEPTION 'database % has no goat_revoke_netbird_machine / goat_netbird_machine_revoked: install ops/postgres/spock/revocation-guard/netbird.sql (spock-mesh-peering) before portal_netbird_ledger_enabled', current_database();
+            END IF;
+            EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), '{{ portal_db_user }}');
+            EXECUTE format('GRANT EXECUTE ON FUNCTION public.goat_revoke_netbird_machine(text, text), public.goat_netbird_machine_revoked(text) TO %I', '{{ portal_db_user }}');
+            END $$;
+      changed_when: false
+      when: portal_netbird_ledger_enabled | default(false) | bool
+
     # This site's own record of the goatnet's hub (tasks/hub-record.yml).
     - name: goat-zenoh-portal-store | postgres — record the hub in the registry database
       ansible.builtin.include_tasks: hub-record.yml
@@ -229,14 +262,15 @@
     cmd: |
       set -eu
       HBA=$(docker exec {{ portal_db_container }} psql -U postgres -tAc 'SHOW hba_file')
-      DB='{{ portal_db_name }}'
       ROLE='{{ portal_db_user }}'
-      RULE="host $DB $ROLE 0.0.0.0/0 scram-sha-256"
-      if ! docker exec {{ portal_db_container }} grep -qE "^host[[:space:]]+$DB[[:space:]]+$ROLE[[:space:]]" "$HBA"; then
-        docker exec -u 0 {{ portal_db_container }} sh -c "echo '$RULE' >> '$HBA'"
-        docker exec {{ portal_db_container }} psql -U postgres -tAc 'SELECT pg_reload_conf();' >/dev/null
-        echo gzps_hba_changed
-      fi
+      for DB in {{ ([portal_db_name] + ([portal_netbird_db_name] if portal_netbird_ledger_enabled | default(false) | bool else [])) | map('quote') | join(' ') }}; do
+        RULE="host $DB $ROLE 0.0.0.0/0 scram-sha-256"
+        if ! docker exec {{ portal_db_container }} grep -qE "^host[[:space:]]+$DB[[:space:]]+$ROLE[[:space:]]" "$HBA"; then
+          docker exec -u 0 {{ portal_db_container }} sh -c "echo '$RULE' >> '$HBA'"
+          docker exec {{ portal_db_container }} psql -U postgres -tAc 'SELECT pg_reload_conf();' >/dev/null
+          echo gzps_hba_changed
+        fi
+      done
   register: gzps_pg_hba
   changed_when: "'gzps_hba_changed' in gzps_pg_hba.stdout"
 

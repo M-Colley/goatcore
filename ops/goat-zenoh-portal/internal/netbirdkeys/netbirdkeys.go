@@ -356,6 +356,12 @@ func (c *Client) CutMachine(ctx context.Context, keyName, peerName string) (*Mes
 	if err := c.getJSON(ctx, "/api/setup-keys", &keys); err != nil {
 		return nil, err
 	}
+	var longer []string
+	for _, k := range keys {
+		if strings.HasPrefix(k.Name, keyName+"-") {
+			longer = append(longer, k.Name)
+		}
+	}
 	for _, k := range keys {
 		if k.Name != keyName {
 			continue
@@ -375,7 +381,7 @@ func (c *Client) CutMachine(ctx context.Context, keyName, peerName string) (*Mes
 		return nil, err
 	}
 	for _, p := range peers {
-		if !ownedPeerName(p.Name, keyName, peerName) {
+		if !ownedPeerName(p.Name, keyName, peerName, longer) {
 			continue
 		}
 		if err := c.delete(ctx, "/api/peers/"+p.ID); err != nil {
@@ -397,8 +403,24 @@ func (c *Client) CutMachine(ctx context.Context, keyName, peerName string) (*Mes
 //
 // The trailing hyphen is load-bearing: without it keyName "machine-gw-1"
 // would also claim "machine-gw-11-host", cutting a different machine.
-func ownedPeerName(name, keyName, handle string) bool {
-	return name == handle || name == keyName || strings.HasPrefix(name, keyName+"-")
+//
+// A handle may itself contain '-', so "machine-gw-" also begins machine
+// gw-1's names. longer lists the other machine keys whose names begin with
+// keyName + "-"; a peer one of them covers belongs to that machine, the
+// longest handle winning as in MatchMachineHandle (internal/access/graph.go).
+func ownedPeerName(name, keyName, handle string, longer []string) bool {
+	if name == handle || name == keyName {
+		return true
+	}
+	if !strings.HasPrefix(name, keyName+"-") {
+		return false
+	}
+	for _, k := range longer {
+		if name == k || strings.HasPrefix(name, k+"-") {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {

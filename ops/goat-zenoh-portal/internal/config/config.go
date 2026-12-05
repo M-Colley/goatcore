@@ -381,6 +381,13 @@ type Config struct {
 	MeshSitePrefix     string
 	MeshKeyMintEnabled bool
 	MeshKeyTTL         string // e.g. "24h" — the window to join, not the peer's life
+	// NetbirdLedgerDSN is a Postgres DSN for NetBird's database, as a role whose
+	// only rights there are EXECUTE on goat_revoke_netbird_machine and
+	// goat_netbird_machine_revoked (revocation-guard/netbird.sql). Set, a machine
+	// revoke records the machine in NetBird's revocation ledger (rule X5) and a
+	// machine mint refuses a machine revoked there. Empty: neither happens, and
+	// the revoke response says netbird_subject: not_configured.
+	NetbirdLedgerDSN string
 	// MeshExercisePrefixes maps exercise names to their EX-* group prefixes
 	// ("drill1=EX-DRILL1,drill2=EX-DRILL2"). Rendered by ansible from the
 	// taxonomy's netbird_exercises — one fact, one home; the portal never
@@ -550,6 +557,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 
 	// ADR 1116 §9 — the machine mint derives auto_groups from the node-class.
 	fs.StringVar(&cfg.MeshSitePrefix, "mesh-site-prefix", envOr("PORTAL_MESH_SITE_PREFIX", ""), "This goatnet's NetBird group-name prefix (e.g. GALAXY-PROD), matching netbird_acl_taxonomy.yml. Required to mint machine setup keys")
+	fs.StringVar(&cfg.NetbirdLedgerDSN, "netbird-ledger-dsn", envOr("PORTAL_NETBIRD_LEDGER_DSN", ""), "Postgres DSN of NetBird's database for its revocation ledger (rule X5): machine revoke records the machine there, machine mint refuses a machine revoked there (empty = off)")
 	fs.BoolVar(&cfg.MeshKeyMintEnabled, "mesh-key-mint-enabled", envBool("PORTAL_MESH_KEY_MINT_ENABLED", false), "ADR 1116 §9: let the machine mint create the NetBird setup key with auto_groups DERIVED from the node-class, instead of a human choosing them. Off = the derived groups are reported and a human still assigns them")
 	fs.StringVar(&cfg.MeshKeyTTL, "mesh-key-ttl", envOr("PORTAL_MESH_KEY_TTL", "24h"), "How long a minted machine setup key stays usable — the window to join, not the peer's lifetime")
 	fs.StringVar(&cfg.MeshExercisePrefixes, "mesh-exercise-prefixes", envOr("PORTAL_MESH_EXERCISE_PREFIXES", ""), "Exercise name → EX-* group-prefix map (name=EX-PREFIX, comma-separated), rendered from netbird_acl_taxonomy.yml's netbird_exercises. Lets the machine mint scope a key to an exercise's synthetic-site groups")

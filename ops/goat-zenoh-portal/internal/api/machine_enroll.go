@@ -250,6 +250,9 @@ func (s *Server) mintMeshKey(ctx context.Context, keyName, nodeClass, exercisePr
 		if terr != nil || ttl <= 0 {
 			ttl = 24 * time.Hour
 		}
+		if mf := s.refuseRevokedMachine(ctx, keyName); mf != nil {
+			return nil, "", "", mf
+		}
 		sk, kerr := s.nbKeys.MintScoped(ctx, keyName, exercisePrefix, meshGroups, ttl)
 		if kerr != nil {
 			return nil, "", "", &mintFailure{http.StatusBadGateway, "mesh_key_mint",

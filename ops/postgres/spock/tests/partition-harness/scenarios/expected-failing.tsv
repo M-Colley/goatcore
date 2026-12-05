@@ -11,7 +11,6 @@ portal-c2-restamp-after-reallocation	design island-mode-multi-writer.md §5.2 ve
 portal-c3-offboard-at-a-edit-at-b	design §3.1 class 3 not built for org offboarding: the portal ledger has no kind portal.vendor at schema version 5 (design §5.1), so the offboard has no ledger row
 portal-x8-first-multipub-both-sides	inventory rule X8 not built: the org's pool handle is random, not derived from the org
 portal-x8-govern-reconcile-both-sides	inventory rule X8 not built: the nomination id is random, not derived from the org and member
-portal-x5-revoke-at-a-mint-at-b	inventory rule X5 not built: no ledger kind netbird.subject
 console-x9-installer-report-vs-revoke	inventory rule X9 not built for the console: no console_local.ssh_key_installs table for installer reports
 console-c3-offboard-runs-at-both-sites	inventory C11 not built: no console_local.offboard_claims table for the offboard claim, and the native revoke sets the Kratos identity inactive through PATCH /state, not the kratos.identity ledger
 console-x12-merge-refused-while-cut-off	inventory rule X12 not built: no refusal of an org merge while an orgs subscription is not replicating

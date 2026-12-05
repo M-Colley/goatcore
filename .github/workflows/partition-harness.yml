@@ -232,6 +232,7 @@ jobs:
           portal-c5-carriage-expiry-both-sides
           portal-x1-rotate-at-a-edit-at-b
           portal-x3-remove-last-admins-both-sides
+          portal-x5-revoke-at-a-mint-at-b
           portal-x7-subject-edit-either-side
           portal-x9-runtime-write-vs-rekey
 

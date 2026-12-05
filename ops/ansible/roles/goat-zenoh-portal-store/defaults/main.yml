@@ -78,6 +78,22 @@ portal_db_password_url: "{{ portal_db_password | urlencode | replace('/', '%2F')
 portal_db_dsn: >-
   postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_name }}?sslmode=disable
 
+# Rule X5 (docs/design/island-mode-write-inventory.md): the portal records a
+# retired machine in NetBird's revocation ledger, so a key minted for it at a
+# site cut off from this one is cut at heal, and refuses to mint for a machine
+# revoked there. The portal connects to NetBird's database on the same server
+# as its own role, whose only rights there are CONNECT and EXECUTE on
+# goat_revoke_netbird_machine and goat_netbird_machine_revoked
+# (ops/postgres/spock/revocation-guard/netbird.sql, installed by
+# spock-mesh-peering). Off until the goatnet's guard carries those functions:
+# tasks/postgres-db.yml refuses to grant them where they are missing.
+portal_netbird_ledger_enabled: false
+portal_netbird_db_name: netbird
+portal_netbird_ledger_dsn: >-
+  {{ ('postgres://' ~ portal_db_user ~ ':' ~ portal_db_password_url ~ '@' ~ portal_db_host ~ ':'
+      ~ portal_db_port ~ '/' ~ portal_netbird_db_name ~ '?sslmode=disable')
+     if (portal_store == 'postgres' and portal_netbird_ledger_enabled | bool) else '' }}
+
 # --- Cutover archive (docs/design/island-mode-multi-writer.md §5) -------------
 # Where the cutover keeps the read-only SQLite copy, one dated directory per
 # cutover, and how long the rollback playbook will use it. Both playbooks read
