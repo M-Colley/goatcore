@@ -6,12 +6,16 @@ are cut apart, so it can pass only on a goatnet where every write class is open
 at every site (docs/design/island-mode-multi-writer.md §9.4). Preflight answers
 that in seconds, from the goatnet's own group_vars and the gate G3 record, before
 any host is touched, and the drill's record names the step that stopped it."""
+import http.server
 import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DRILL = ROOT / "ops/e2e/partition-drill.py"
@@ -126,7 +130,8 @@ class Teardown(unittest.TestCase):
         p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
                             "--seed-tool", str(stub), "--checkout", "/home/lab/goatcore", "--goatnet", "zagros",
                             "--email", "drill-admin@example.org", "--out", "/tmp/platform-admin.json",
-                            "--kratos-admin", "http://127.0.0.1:14434", "--kratos-public", "http://127.0.0.1:14433"],
+                            "--kratos-admin", "http://127.0.0.1:14434", "--kratos-public", "http://127.0.0.1:14433",
+                            "--drill", str(d / "unread.yml")],
                            capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(p.returncode, 3, p.stderr)
         rec = json.loads((d / "rec/drill.json").read_text())
@@ -141,7 +146,8 @@ class Teardown(unittest.TestCase):
         (d / "vars.yml").write_text("island_write_classes: []\n")
         p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
                             "--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros", "--email", "e@example.org",
-                            "--out", "f", "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"],
+                            "--out", "f", "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2",
+                            "--drill", str(d / "unread.yml")],
                            capture_output=True, text=True, cwd=ROOT)
         self.assertNotIn(p.returncode, (0, 3))
         self.assertIn("teardown failed", p.stderr)
@@ -151,6 +157,342 @@ class Teardown(unittest.TestCase):
     def test_the_default_seed_tool_is_the_one_beside_the_drill(self):
         p = subprocess.run([sys.executable, str(DRILL), "teardown", "--help"], capture_output=True, text=True, cwd=ROOT)
         self.assertIn("ops/e2e/vm/seed-platform-admin.py", p.stdout)
+
+
+SECRET_MARKS = ("api-key-", "bundle-token-", "console-token-", "portal-token-")
+
+
+class World:
+    """Two stand-in sites, each serving the console's machine API and the portal's machine
+    API the drill calls, over one link. A write lands at its own site, and at the other only
+    while the link is up; writes made while it is down cross when it returns. The link is
+    down while any host holds the drill's DROP rules, which the fake ssh adds and removes as
+    the drill's iptables commands ask. An approved proposal reads back onboarded, as the
+    site's onboard-runner leaves it once it has minted the person."""
+
+    def __init__(self, d, refuse=None, drop=None, cut_holds=True, lost_after_cut=False, hang_heal=False):
+        self.d, self.refuse, self.drop = d, refuse or {}, drop or set()
+        self.stores = {"a": {"proposals": {}, "machines": {}}, "b": {"proposals": {}, "machines": {}}}
+        self.pending = []
+        self.lock = threading.Lock()
+        self.rules = d / "rules"
+        self.rules.mkdir()
+        self.ssh = d / "ssh.py"
+        self.ssh_log = d / "ssh.log"
+        # The fake ssh: argv is [host, command]. It applies the drill's iptables commands to
+        # rules/<host>, and answers a /dev/tcp probe as the link stands.
+        self.ssh.write_text(f"""import os, re, sys
+host, cmd = sys.argv[1], sys.argv[2]
+rules, log, holds = {str(self.rules)!r}, {str(self.ssh_log)!r}, {cut_holds!r}
+lost, hang = {lost_after_cut!r}, {hang_heal!r}
+open(log, "a").write(host + "\\t" + cmd + "\\n")
+f = os.path.join(rules, host)
+cur = open(f).read().splitlines() if os.path.exists(f) else []
+down_now = any(open(os.path.join(rules, h)).read().strip() for h in os.listdir(rules))
+if lost and down_now and "/dev/tcp/" in cmd:
+    sys.exit(255)  # ssh's own code: the host is lost, its command never ran
+if hang and "iptables -D" in cmd:
+    import time
+    time.sleep(5)
+for m in re.finditer(r"iptables -([ID]) (\\S+) (.*?)(?=;|&&|$)", cmd):
+    rule = m.group(2) + " " + m.group(3).strip()
+    if m.group(1) == "I" and rule not in cur:
+        cur.append(rule)
+    elif m.group(1) == "D" and rule in cur:
+        cur.remove(rule)
+open(f, "w").write("\\n".join(cur))
+if "/dev/tcp/" in cmd:
+    # As the drill's probe line prints it: its own verdict, exit 0 either way.
+    down = holds and any(open(os.path.join(rules, h)).read().strip() for h in os.listdir(rules))
+    print("BLOCKED" if down else "REACHED")
+""")
+        self.servers = {s: self.serve(s) for s in ("a", "b")}
+
+    def link_up(self):
+        return not any(p.read_text().strip() for p in self.rules.iterdir())
+
+    def write(self, site, kind, key, value):
+        with self.lock:
+            self.stores[site][kind][key] = value
+            other = "b" if site == "a" else "a"
+            if (kind, key) in self.drop:
+                return
+            if self.link_up():
+                self.stores[other][kind][key] = value
+            else:
+                self.pending.append((other, kind, key, value))
+
+    def flush(self):
+        with self.lock:
+            if self.link_up():
+                for other, kind, key, value in self.pending:
+                    self.stores[other][kind][key] = value
+                self.pending = []
+
+    def serve(self, site):
+        world = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, code, doc):
+                b = json.dumps(doc).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def authed(self, want):
+                if self.headers.get("Authorization") != "Bearer " + want + site:
+                    self.reply(401, {"error": {"code": "auth"}})
+                    return False
+                return True
+
+            def do_GET(self):
+                world.flush()
+                st = world.stores[site]
+                if self.path.startswith("/api/onboard/proposals/"):
+                    if not self.authed("console-token-"):
+                        return
+                    p = st["proposals"].get(self.path.rsplit("/", 1)[1])
+                    return self.reply(200, p) if p else self.reply(404, {"error": {"code": "not_found"}})
+                if self.path.startswith("/api/machines/"):
+                    if not self.authed("portal-token-"):
+                        return
+                    m = st["machines"].get(self.path.rsplit("/", 1)[1])
+                    return self.reply(200, m) if m else self.reply(404, {"error": "not found"})
+                self.reply(404, {})
+
+            def do_POST(self):
+                world.flush()
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.path in world.refuse.get(site, ()):
+                    return self.reply(403, {"error": {"code": "class_closed", "message": "refused at " + site}})
+                if self.path == "/api/onboard/intake":
+                    if not self.authed("console-token-"):
+                        return
+                    ident = body["manifest"]["identity"]
+                    pid = "prop-" + site + "-" + ident["handle"]
+                    world.write(site, "proposals", pid, {"id": pid, "status": "proposed", "handle": ident["handle"],
+                                                        "email": ident["email"], "env": body.get("env")})
+                    return self.reply(201, {"id": pid, "status": "proposed", "handle": ident["handle"]})
+                if self.path.startswith("/api/onboard/proposals/") and self.path.endswith("/approve"):
+                    if not self.authed("console-token-"):
+                        return
+                    pid = self.path.split("/")[4]
+                    p = dict(world.stores[site]["proposals"][pid], status="onboarded")
+                    world.write(site, "proposals", pid, p)
+                    return self.reply(200, {"id": pid, "status": "approved"})
+                if self.path == "/api/machines/enroll":
+                    if not self.authed("portal-token-"):
+                        return
+                    slot = "slot-" + site + "-" + body["machine_handle"]
+                    world.write(site, "machines", slot, {"slot_id": slot, "system_handle": body["machine_handle"],
+                                                        "custodian": body["custodian"]})
+                    return self.reply(201, {"slot_id": slot, "system_handle": body["machine_handle"],
+                                            "api_key": "api-key-" + site, "bundle_token": "bundle-token-" + site})
+                self.reply(404, {})
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+    def close(self):
+        for srv in self.servers.values():
+            srv.shutdown()
+            srv.server_close()
+
+    def drill_file(self, **over):
+        sites = []
+        for s, name, host, addr in (("a", "zagros", "ubuntu@10.88.0.2", "10.88.0.2"),
+                                    ("b", "beta", "ubuntu@10.88.0.3", "10.88.0.3")):
+            url = "http://127.0.0.1:%d" % self.servers[s].server_port
+            for k in ("console", "portal"):
+                (self.d / f"{k}-{s}.token").write_text(f"{k}-token-{s}\n")
+            sites.append({"name": name, "host": host, "addresses": [addr], "console": url, "portal": url,
+                          "console_token_file": str(self.d / f"console-{s}.token"),
+                          "portal_token_file": str(self.d / f"portal-{s}.token")})
+        (self.d / "person.json").write_text(json.dumps({"identity": {"handle": "<handle>", "email": "<email>",
+                                                                     "name": "Drill Person"}}))
+        doc = {"goatnet": "zagros", "manifest": str(self.d / "person.json"), "custodian": "drill-custodian",
+               "node_class": "SENSOR-FEED", "autonomy": "manual", "probe_port": 5432, "timeout_s": 3,
+               "ssh": [sys.executable, str(self.ssh)], "ssh_timeout_s": 2, "sites": sites}
+        doc.update(over)
+        f = self.d / "drill.yml"
+        f.write_text(yaml.safe_dump(doc))
+        return f
+
+
+class Steps(unittest.TestCase):
+    """The drill after preflight: cut the sites apart, admit a person and enrol a machine at
+    each through that site's own console and portal, heal, and check every site holds what
+    every site wrote. Against stand-in sites whose replication follows the link."""
+
+    def drill(self, world, drill_file=None):
+        d = world.d
+        (d / "vars.yml").write_text("island_write_classes: [1, 2, 3, 4, 5]\n")
+        (d / "g3.json").write_text(json.dumps(passed(*EVERY_CLASS)))
+        stub = d / "seed-stub.py"
+        stub.write_text("import sys\n")
+        p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--g3", str(d / "g3.json"),
+                            "--record", str(d / "rec"), "--drill", str(drill_file or world.drill_file()),
+                            "--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros",
+                            "--email", "drill-admin@example.org", "--out", "f",
+                            "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"],
+                           capture_output=True, text=True, cwd=ROOT, timeout=120)
+        rec = json.loads((d / "rec/drill.json").read_text())
+        return p, rec, {s["step"]: s for s in rec["steps"]}
+
+    def world(self, **kw):
+        w = World(Path(self.enterContext(tempfile.TemporaryDirectory())), **kw)
+        self.addCleanup(w.close)
+        return w
+
+    def test_the_drill_passes_when_each_side_admits_and_enrols_while_cut_and_the_sites_agree(self):
+        w = self.world()
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIsNone(rec["stopped_at"])
+        self.assertEqual([s["result"] for s in rec["steps"]], ["ok"] * 9, rec["steps"])
+        # Each side's admission and enrolment stayed at that side while cut: the drill read it
+        # absent at the other site before the heal.
+        for s, other in (("a", "beta"), ("b", "zagros")):
+            self.assertEqual(st["admit-" + s]["absent_at"], other)
+            self.assertEqual(st["enrol-" + s]["absent_at"], other)
+        # After the heal every site holds both people (onboarded) and both machines.
+        for s in ("a", "b"):
+            self.assertEqual({p["status"] for p in w.stores[s]["proposals"].values()}, {"onboarded"})
+            self.assertEqual(len(w.stores[s]["proposals"]), 2)
+            self.assertEqual(len(w.stores[s]["machines"]), 2)
+        self.assertEqual(len(st["agree"]["checked"]), 8, st["agree"])
+        # The link is back: no drill rule left on either host.
+        self.assertTrue(w.link_up())
+
+    def test_the_cut_names_every_peer_address_and_is_tagged_for_the_heal(self):
+        w = self.world()
+        self.drill(w)
+        log = w.ssh_log.read_text()
+        for host, peer in (("ubuntu@10.88.0.2", "10.88.0.3"), ("ubuntu@10.88.0.3", "10.88.0.2")):
+            lines = [l for l in log.splitlines() if l.startswith(host + "\t") and "iptables -I" in l]
+            self.assertTrue(lines, log)
+            self.assertIn(peer, lines[0])
+            self.assertIn("goat-partition-drill", lines[0])
+
+    def test_no_credential_reaches_the_record_or_the_output(self):
+        w = self.world()
+        p, rec, _ = self.drill(w)
+        text = json.dumps(rec) + p.stdout + p.stderr
+        for mark in SECRET_MARKS:
+            self.assertNotIn(mark, text)
+
+    def test_a_cut_that_does_not_hold_stops_the_drill_and_the_link_is_still_restored(self):
+        w = self.world(cut_holds=False)
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "cut")
+        self.assertIn("10.88.0.3", st["cut"]["why"])
+        self.assertEqual(st["heal"]["result"], "ok")
+        self.assertEqual(st["admit-a"]["result"], "not run")
+        self.assertEqual(st["teardown"]["result"], "ok")
+        self.assertEqual(w.stores["a"]["proposals"], {}, "nothing is admitted on a goatnet the drill could not cut")
+
+    def test_a_site_that_refuses_the_admission_stops_the_drill_the_link_is_restored(self):
+        w = self.world(refuse={"b": ["/api/onboard/intake"]})
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "admit-b")
+        self.assertIn("403", st["admit-b"]["why"])
+        self.assertIn("class_closed", st["admit-b"]["why"])
+        self.assertEqual(st["admit-a"]["result"], "ok")
+        self.assertEqual(st["heal"]["result"], "ok")
+        self.assertEqual(st["agree"]["result"], "not run")
+        self.assertTrue(w.link_up())
+
+    def test_sites_that_do_not_agree_after_the_heal_fail_the_drill_naming_what_is_missing_where(self):
+        w = self.world(drop=_DropB())
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "agree")
+        self.assertIn("zagros", st["agree"]["why"])
+        self.assertIn("slot-b-", st["agree"]["why"])
+
+    def test_a_drill_file_missing_a_site_field_is_refused_before_any_host_is_touched(self):
+        w = self.world()
+        f = w.drill_file()
+        doc = yaml.safe_load(f.read_text())
+        del doc["sites"][1]["addresses"]
+        f.write_text(yaml.safe_dump(doc))
+        p, rec, st = self.drill(w, f)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("addresses", p.stderr)
+        self.assertFalse(w.ssh_log.exists(), "no host was touched")
+        self.assertEqual(st["cut"]["result"], "not run")
+        self.assertEqual(st["teardown"]["result"], "ok")
+
+    def test_a_host_lost_after_the_cut_is_not_a_cut_that_holds(self):
+        # ssh exits 255 when it loses the host: no verdict line, so the drill cannot say the
+        # cut holds; it stops at cut and still tries the heal.
+        w = self.world(lost_after_cut=True)
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "cut")
+        self.assertIn("255", st["cut"]["why"])
+        self.assertNotEqual(st["heal"]["result"], "not run")
+        self.assertIn("iptables -D", w.ssh_log.read_text())
+        self.assertEqual(st["admit-a"]["result"], "not run")
+
+    def test_a_heal_that_times_out_is_recorded_failed(self):
+        w = self.world(hang_heal=True)
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(st["heal"]["result"], "failed")
+        self.assertIn("timed out", st["heal"]["why"])
+        self.assertEqual(st["teardown"]["result"], "ok")
+
+    def refused_file(self, edit):
+        w = self.world()
+        f = w.drill_file()
+        doc = yaml.safe_load(f.read_text())
+        edit(doc)
+        f.write_text(yaml.safe_dump(doc))
+        p, _, _ = self.drill(w, f)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertFalse(w.ssh_log.exists(), "no host was touched")
+        return p.stderr
+
+    def test_a_network_is_not_an_address(self):
+        self.assertIn("10.88.0.0/24", self.refused_file(lambda d: d["sites"][1].update(addresses=["10.88.0.0/24"])))
+
+    def test_an_address_that_is_not_one_is_refused(self):
+        self.assertIn("beta-core", self.refused_file(lambda d: d["sites"][1].update(addresses=["beta-core"])))
+
+    def test_the_drill_machines_own_address_is_refused(self):
+        self.assertIn("127.0.0.1", self.refused_file(lambda d: d["sites"][0].update(addresses=["127.0.0.1"])))
+
+    def test_a_probe_port_must_be_a_port(self):
+        self.assertIn("probe_port", self.refused_file(lambda d: d.update(probe_port="spock")))
+
+    def test_a_host_must_name_its_user(self):
+        self.assertIn("user@host", self.refused_file(lambda d: d["sites"][0].update(host="10.88.0.2")))
+
+    def test_the_record_and_the_docs_name_what_a_run_leaves_on_the_goatnet(self):
+        w = self.world()
+        _, rec, st = self.drill(w)
+        left = rec["left_on_goatnet"]
+        self.assertEqual(sorted(left["people"]), sorted(st[k]["handle"] + "@example.org" for k in ("admit-a", "admit-b")))
+        self.assertEqual(sorted(left["machines"]), sorted(st[k]["slot"] for k in ("enrol-a", "enrol-b")))
+        row = next(l for l in (ROOT / "docs/design/goatbuilder-v1-gate.md").read_text().splitlines() if l.startswith("| I5 "))
+        self.assertIn("each run leaves", row)
+
+
+class _DropB:
+    """Drops every machine enrolled at site b from replication."""
+
+    def __contains__(self, item):
+        kind, key = item
+        return kind == "machines" and key.startswith("slot-b-")
 
 
 if __name__ == "__main__":
