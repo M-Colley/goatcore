@@ -258,6 +258,92 @@ jobs:
           portal-x8-govern-reconcile-both-sides
           portal-x9-runtime-write-vs-rekey
 
+  partition-harness-delay-owner-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: the Kratos owner and hub scenarios, the hub directive
+      # scenarios and the Ory tools' hub refusals, inside the delay. Their own
+      # job, since with the job above they run past one job's timeout.
+      - name: Partition harness inside a replication delay, owner and hub paths (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          kratos-c2-admin-recovery-owner-only
+          kratos-c2-hub-edit-carried-out-by-owner
+          kratos-c2-owner-edit-at-a-save-at-b
+          kratos-c2-platform-admin-grant-hub-only
+          kratos-c2-reissue-crosses-save-at-b
+          kratos-c2-reset-2fa-at-a-save-at-b
+          kratos-c2-transfer-at-a-group-remove-at-b
+          kratos-c2-transfer-owner-by-hub
+          kratos-c5-tools-off-hub-refused
+          hydra-c5-clients-off-hub-refused
+          hub-directive-from-non-hub-refused
+          hub-sever-site-stops-its-writes
+          kratos-roundtrip-probe-cleans-up
+
+  partition-harness-delay-portal-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: the rest of the portal registry's scenarios that pass
+      # across a cut, inside the delay. Their own job, since with the portal
+      # job above they run past one job's timeout.
+      - name: Partition harness inside a replication delay, the portal registry, second part (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          portal-c1-leaf-quarantine-after-range-move
+          portal-c1-ledger-line-both-sides
+          portal-c2-local-rule-decide-owner-only
+          portal-c2-local-rule-ratify-at-a-arrival-lapse-at-b
+          portal-c2-slot-claim-off-range-refused
+          portal-c4-alias-both-sides
+          portal-c5-affiliation-repair-off-hub-refused
+          portal-x3-quota-both-sides
+          portal-x6-network-admin-remove-at-a-edit-at-b
+
   partition-harness-delay-console:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
