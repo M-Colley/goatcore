@@ -7,7 +7,7 @@
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #              [--arch amd64|arm64] [--ubuntu 24.04]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --write-classes N[,N...]
-#   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump --node-address USER@ADDRESS
+#   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump|breakglass --node-address USER@ADDRESS
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
@@ -154,8 +154,8 @@
 # stored token, printing only how many files hold it, which must be none. The rest is
 # as --phase-11-stand-in.
 #
-# --node-address USER@ADDRESS (with --then network-tap or network-jump, gate rows J22 and
-# J16 on hardware): the --then machine is the real machine at ADDRESS, reached from this
+# --node-address USER@ADDRESS (with --then network-tap, network-jump or breakglass, gate rows J22,
+# J16 and J14 on hardware): the --then machine is the real machine at ADDRESS, reached from this
 # machine over SSH as USER, which is the lab's first-reach account, ubuntu (join-node
 # reaches every new machine as the project's deploy.ssh_user), with key login and
 # NOPASSWD sudo there; no VM is made for it. There is no
@@ -369,9 +369,12 @@ case "$THEN" in
     HOSTS="2 3 $BT_N" ;;
   *) die "--then takes obs, breakglass, network-jump, simple-boundary, vendor-gateway, goat-processors, federation-boundary, overlay, network-tap or first-bite" ;;
 esac
-# --node-address: the --then machine is the real machine named, not a VM (gate rows J22
-# and J16 on hardware). Its user is the one the laptop reaches it as.
-TP_USER=ubuntu; NJ_USER=ubuntu; REAL_USER=""; REAL_ADDR=""; REAL_N=""
+# --node-address: the --then machine is the real machine named, not a VM (gate rows J22,
+# J16 and J14 on hardware). Its user is the one the laptop reaches it as.
+TP_USER=ubuntu; NJ_USER=ubuntu; BG_USER=ubuntu; REAL_USER=""; REAL_ADDR=""; REAL_N=""
+# The break-glass machine's out-of-band interface: the VM's oob0, or the real machine's
+# second interface, which the person names (FOUNDER_OOB_INTERFACE).
+BG_OOB=oob0
 TAP_MODE="${FOUNDER_TAP_MODE:-listen}"; TAP_PORTS="${FOUNDER_TAP_PORTS:-}"; TAP_WATCHDOG="${FOUNDER_TAP_WATCHDOG_MODULE:-}"
 LINK_PORT="${FOUNDER_NODE_LINK_PORT:-$((SEG + 200))}"
 if [ -n "$REAL" ]; then
@@ -385,7 +388,11 @@ if [ -n "$REAL" ]; then
   case "$THEN" in
     network-tap) REAL_N=$TP_N; TP_USER=$REAL_USER ;;
     network-jump) REAL_N=$NJ_N; NJ_USER=$REAL_USER ;;
-    *) die "--node-address takes the machine of --then network-tap or network-jump: the real machine joins in place of its VM" ;;
+    breakglass)
+      REAL_N=$BG_N; BG_USER=$REAL_USER; BG_OOB="${FOUNDER_OOB_INTERFACE:-}"
+      printf '%s' "$BG_OOB" | grep -Eqx '[a-z][a-z0-9]{0,14}' \
+        || die "--node-address with --then breakglass needs FOUNDER_OOB_INTERFACE: the real machine's out-of-band interface, its second one, such as ens6" ;;
+    *) die "--node-address takes the machine of --then network-tap, network-jump or breakglass: the real machine joins in place of its VM" ;;
   esac
   printf '%s' "$LINK_PORT" | grep -Eqx '[0-9]{4,5}' || die "FOUNDER_NODE_LINK_PORT is a UDP port: $LINK_PORT"
   if [ "$THEN" = network-tap ]; then
@@ -539,7 +546,7 @@ LIST
 LISTEN_RC=0; LISTENERS=$([ "$THEN" != network-jump ] || [ -z "$REAL" ] || real_node_listeners) || LISTEN_RC=$?
 [ "$LISTEN_RC" != 1 ] || die "the jump box $REAL already listens on TCP besides SSH, which phase 15's network-jump-accepts-only-ssh refuses at the run's end: $(printf '%s' "$LISTENERS" | paste -sd ';' -). Stop those services, or use a freshly installed machine, and run again; no VM was made"
 [ "$LISTEN_RC" = 0 ] || [ "$LISTEN_RC" = 1 ] || die "the jump box $REAL: its TCP listeners could not be read (sudo -n ss -Hltnp over SSH), so phase 15's network-jump-accepts-only-ssh cannot be checked before the run; no VM was made"
-REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class
+REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class; BG_FAMILY=small-computer
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2" ${BOX_DISK:+"$BOX_DISK"}
 qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
@@ -576,7 +583,7 @@ if [ "$THEN" = first-bite ]; then
   while IFS= read -r a; do BT_NET+=("$a"); done < <(VM_TAP_FAREND="" vm_tap_net 1)
   xorriso -as mkisofs -quiet -output "$R/$BT-seed.iso" -volid cidata -joliet -rock "$R/seed-$BT/user-data" "$R/seed-$BT/meta-data" "$R/seed-$BT/network-config" 2>/dev/null
 fi
-if [ "$THEN" = breakglass ]; then
+if [ "$THEN" = breakglass ] && [ -z "$REAL" ]; then
   # Its second interface is the out-of-band link, a bearer with its own way out: QEMU's
   # user network on 198.51.100.0/24, its default route above the LAN's (ADR 1114 §5).
   qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/bg.qcow2" 30G; seed bg ubuntu "$BG_N"
@@ -594,7 +601,7 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != obs ] || boot obs "$R/obs.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != goat-processors ] || boot gp "$R/gp.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
 [ "$THEN" != overlay ] || boot ov "$R/ov.qcow2" "$OBS_N" "$OBS_MEM" 2 ""
-[ "$THEN" != breakglass ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
+[ "$THEN" != breakglass ] || [ -n "$REAL" ] || boot bg "$R/bg.qcow2" "$BG_N" "$BG_MEM" 2 "net=198.51.100.0/24"
 [ "$THEN" != network-jump ] || [ -n "$REAL" ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 [ "$THEN" != simple-boundary ] || boot sb "$R/sb.qcow2" "$SB_N" "$SB_MEM" 2 ""
 [ "$THEN" != vendor-gateway ] || boot vg "$R/vg.qcow2" "$VG_N" "$VG_MEM" 2 ""
@@ -604,7 +611,7 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
 if [ -n "$REAL" ]; then
   real_node_link || die "the real machine $REAL on the lab's segment (node-link.py; its log: $RECORD/node-link-segment.log)"
-  TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY
+  TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY; BG_FAMILY=$REAL_FAMILY
 fi
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
@@ -1397,11 +1404,13 @@ EOF
   # BREAKGLASS tier the goatlite's ACL carries; join-node refuses it otherwise (GB-431).
   if [ -z "$STOPPED" ] && [ "$THEN" = breakglass ]; then
     BGG="$(printf '%s' "$NET" | tr '-' '_')_breakglass_hosts"
+    BG_OOB_SAYS="QEMU's user network on 198.51.100.0/24 standing in for a bearer with its own way out"
+    [ -z "$REAL" ] || BG_OOB_SAYS="the real machine's second interface, as the person named it in FOUNDER_OOB_INTERFACE"
     on_laptop "cd ~/goatcore && sed -i 's/^\(      - {name: $NET, role: founder, classes: {core: {}\)}}\$/\1, breakglass: {}}}/' ops/goatbuilder/goatbuilder.yaml && grep -q '^      - {name: $NET, role: founder, classes: {core: {}, breakglass: {}}}\$' ops/goatbuilder/goatbuilder.yaml" || STOPPED="declaring the breakglass class at $NET"
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$BGG]\n$BG ansible_host=$BG_ADDR ansible_user=ubuntu\n' > inventory/$NET-breakglass-nodes.ini && sed -i 's/^has_breakglass_node: false\$/has_breakglass_node: true/' group_vars/${NET}_hosts/vars.yml && grep -qx 'has_breakglass_node: true' group_vars/${NET}_hosts/vars.yml && mkdir -p group_vars/$BGG && printf 'site_id: $NET\nplatform_family: small-computer\nbreakglass_oob_interface: oob0\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$BGG/vars.yml" || STOPPED="declaring the break-glass machine"
-    DECLS+=("the break-glass machine $BG: the breakglass class at $NET in goatbuilder.yaml, has_breakglass_node: true for $NET in its vars.yml, where $ORIGIN declares false and where the acceptance values are read, its line in inventory/$NET-breakglass-nodes.ini under [$BGG], and group_vars/$BGG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION, which the host baseline installs only where the machine's group declares it), its out-of-band interface oob0 (QEMU's user network on 198.51.100.0/24 standing in for a bearer with its own way out) and the small-computer family")
-    STAND_INS+=("the break-glass machine's out-of-band bearer: QEMU's user network on its second interface, DHCP at route metric 2000; no separate overlay VPN rides it (ADR 1114 section 4's interim bad-day path is not installed in the lab)")
-    [ -n "$STOPPED" ] || lab_disk_unencrypted "$BGG" || STOPPED="declaring $BGG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$BGG]\n$BG ansible_host=$BG_ADDR ansible_user=$BG_USER\n' > inventory/$NET-breakglass-nodes.ini && sed -i 's/^has_breakglass_node: false\$/has_breakglass_node: true/' group_vars/${NET}_hosts/vars.yml && grep -qx 'has_breakglass_node: true' group_vars/${NET}_hosts/vars.yml && mkdir -p group_vars/$BGG && printf 'site_id: $NET\nplatform_family: $BG_FAMILY\nbreakglass_oob_interface: $BG_OOB\nnetbird_version: \"$NB_VERSION\"\n' > group_vars/$BGG/vars.yml" || STOPPED="declaring the break-glass machine"
+    DECLS+=("the break-glass machine $BG: the breakglass class at $NET in goatbuilder.yaml, has_breakglass_node: true for $NET in its vars.yml, where $ORIGIN declares false and where the acceptance values are read, its line in inventory/$NET-breakglass-nodes.ini under [$BGG], and group_vars/$BGG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), the NetBird client the run pins ($NB_VERSION, which the host baseline installs only where the machine's group declares it), its out-of-band interface $BG_OOB ($BG_OOB_SAYS) and the $BG_FAMILY family")
+    [ -n "$REAL" ] || STAND_INS+=("the break-glass machine's out-of-band bearer: QEMU's user network on its second interface, DHCP at route metric 2000; no separate overlay VPN rides it (ADR 1114 section 4's interim bad-day path is not installed in the lab)")
+    [ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$BGG"; else lab_disk_unencrypted "$BGG"; fi || STOPPED="declaring $BGG's disk"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       step "bg-join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NET --node $BG --class breakglass --address $BG_ADDR --from $n --to $n" || { STOPPED="join-node --class breakglass phase $n"; break; }
     done
@@ -1409,7 +1418,9 @@ EOF
     # the lab's unencrypted VM it refuses on that one check (as types/breakglass.sh
     # expects); the step passes when that is the only check it refuses.
     [ -n "$STOPPED" ] || step bg-doctor-target "goatbuilder -v --offline doctor --target breakglass --site $NET --node $BG --all > /tmp/bg-doctor.txt 2>&1; cat /tmp/bg-doctor.txt; [ \"\$(grep -c ^FAIL /tmp/bg-doctor.txt)\" = 1 ] && grep -q \"^FAIL  *encryption  *UNKNOWN\" /tmp/bg-doctor.txt" || STOPPED="doctor --target breakglass"
-    [ -n "$STOPPED" ] || NOT_RUN+=("doctor --target breakglass's encryption check: the lab VM has no encrypted root, so it reads UNKNOWN and is the one check doctor refuses; a builder-made board is the check")
+    BG_ROOT_SAYS="the lab VM has no encrypted root"
+    [ -z "$REAL" ] || BG_ROOT_SAYS="the real machine's disk is left as it is and not measured (GB-481)"
+    [ -n "$STOPPED" ] || NOT_RUN+=("doctor --target breakglass's encryption check: $BG_ROOT_SAYS, so it reads UNKNOWN and is the one check doctor refuses; a builder-made board is the check")
   fi
   # --then network-jump: a network-gear jump box joins the founder's site, declared as a
   # person adds one (ADR 1183): the site says it has one, the class at the site, the

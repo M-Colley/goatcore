@@ -1507,6 +1507,9 @@ export FOUNDER_NODE_MB=""
 export FOUNDER_OBS_MB=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_OOB_INTERFACE=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_PRESET=""
 
 # ops/e2e/vm/founder.sh

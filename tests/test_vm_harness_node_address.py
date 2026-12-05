@@ -38,8 +38,9 @@ class NodeAddress(unittest.TestCase):
         return self.src[start:self.src.index("\nfi\n", start) + 4]
 
     def run_checks(self, then, real, env=None):
-        p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6\n%s\n'
+        p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6; BG_N=5\n%s\n'
                'echo "n=$REAL_N tp=$TP_USER nj=$NJ_USER mode=$TAP_MODE ports=$TAP_PORTS port=$LINK_PORT"\n'
+               'echo "bg=$BG_USER oob=$BG_OOB"\n'
                % (then, real, self.checks()), env=env)
         return p.returncode, p.stdout + p.stderr
 
@@ -56,6 +57,32 @@ class NodeAddress(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("n=6 tp=ubuntu nj=ubuntu", out)
 
+    def test_a_real_break_glass_machine_takes_its_address_and_out_of_band_interface(self):
+        # Gate row J14 on hardware: the real machine joins in place of the bg VM, and
+        # its second interface, named by the person, is the out-of-band one.
+        rc, out = self.run_checks("breakglass", '""')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("bg=ubuntu oob=oob0", out)
+        rc, out = self.run_checks("breakglass", "ubuntu@192.0.2.10", {"FOUNDER_OOB_INTERFACE": "ens6"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("n=5 ", out)
+        self.assertIn("bg=ubuntu oob=ens6", out)
+        for oob in ("", "ens 6", "e" * 16):
+            rc, out = self.run_checks("breakglass", "ubuntu@192.0.2.10", {"FOUNDER_OOB_INTERFACE": oob})
+            self.assertEqual(rc, 2, (oob, out))
+            self.assertIn("needs FOUNDER_OOB_INTERFACE", out)
+
+    def test_the_real_break_glass_machine_is_declared_as_reached(self):
+        self.assertIn('if [ "$THEN" = breakglass ] && [ -z "$REAL" ]; then', self.src)
+        self.assertIn('[ "$THEN" != breakglass ] || [ -n "$REAL" ] || boot bg', self.src)
+        self.assertIn("TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY; BG_FAMILY=$REAL_FAMILY", self.src)
+        for s in ("ansible_host=$BG_ADDR ansible_user=$BG_USER", "platform_family: $BG_FAMILY", "breakglass_oob_interface: $BG_OOB"):
+            self.assertIn(s, self.src)
+        self.assertIn('[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$BGG"; else lab_disk_unencrypted "$BGG"; fi', self.src)
+        # The record says why the encryption check reads UNKNOWN for the machine it ran on.
+        self.assertIn('[ -z "$REAL" ] || BG_ROOT_SAYS="the real machine\'s disk is left as it is and not measured (GB-481)"', self.src)
+        self.assertIn("encryption check: $BG_ROOT_SAYS, so it reads UNKNOWN", self.src)
+
     def test_the_user_is_the_lab_projects_first_reach_account(self):
         # join-node reaches every new machine as the project's deploy.ssh_user, the
         # lab's ubuntu: a real machine reached as another account fails its phase 2.
@@ -69,7 +96,7 @@ class NodeAddress(unittest.TestCase):
     def test_what_the_option_refuses(self):
         tap = {"FOUNDER_TAP_PORTS": "eth1 eth2"}
         for then, real, env, says in (
-                ("obs", "ubuntu@192.0.2.10", {}, "takes the machine of --then network-tap or network-jump"),
+                ("obs", "ubuntu@192.0.2.10", {}, "takes the machine of --then network-tap, network-jump or breakglass"),
                 ("network-tap", "192.0.2.10", tap, "is <user>@<IPv4 address>"),
                 ("network-tap", "ubuntu@pi.example.org", tap, "is <user>@<IPv4 address>"),
                 ("network-tap", "ubuntu@192.0.2.10", {}, "needs FOUNDER_TAP_PORTS"),
