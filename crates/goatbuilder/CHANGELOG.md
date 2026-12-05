@@ -10,6 +10,167 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.16.0 — 2026-12-05
+
+### For someone deploying
+
+#### Added: bundle --ubuntu carries Docker's packages from Docker's apt source, and a run installs them offline
+
+`goatbuilder bundle --ubuntu` now mirrors the packages a site's roles install from apt
+sources other than Ubuntu's archive, such as docker-ce and containerd.io from Docker's.
+Each source is declared in `ops/goatbuilder/apt-sources.yaml`. Its signing key is checked
+against the sha256 its role pins, and the bundle's manifest names it under `apt_sources`.
+A run with `--bundle` lists such a source only with that key, and refuses any other
+(GB-583) before the host is changed. Offline, `docker-engine` installs Docker from the
+bundle.
+
+The package set is now the site's: a role's packages that the site switches off are
+not in it. Tailscale is carried only for a site that sets `breakglass_tailscale_installed`.
+
+#### Fixed: a goatlite's bundle built before its first run carries only the downloads that run declares
+
+`goatbuilder bundle` lists a goatlite's downloads from the values the goatlite render
+writes in standup's phase 1, even when the render has not run yet. A bundle built first,
+as the zero-SaaS lab and an offline install do, no longer carries the goat-docs and
+goat-get downloads a goatlite turns off. A run with `--bundle` refused those with GB-570.
+Each dest is rendered with the site's values, such as `site_id`.
+
+#### Fixed: a joining site's leaves are signed by its founder's CA, and no CA is minted for it
+
+A joining site's certificate manifest must name its founder's CA, whose root the plays
+read at `ops/enrollment/ca/<founder>/root-cert.pem`. `mint-site-certs.sh` refuses one that
+names another (GB-588), and never mints a CA for a joiner, even with `--mint-ca-if-missing`:
+a CA of the joiner's own would sign leaves the founder does not trust. A goatlite joiner's
+phase 4 does not pass that flag. Tutorial 2 has a step that writes the joiner's manifest.
+
+#### Fixed: a joining site's standup takes the founder's NetBird token
+
+A joining site's standup no longer asks for a first login on its own dashboard and a
+new NetBird token at phase 11. NetBird's users and tokens replicate from the founder,
+so a joining site takes the founder's bootstrap token, `<FOUNDER>_NB_API_TOKEN`. When
+that token is available, phase 11 has nothing to do. When it is not, the run stops at
+phase 11 and names it. Each phase of the joining site's run reads the founder's value
+under the site's own name, `<SITE>_NB_API_TOKEN`, in that phase's environment only;
+nothing is stored under the joining site's name. `goatbuilder standup` and
+`goat-standup.sh` plan it the same way, on either profile.
+
+#### Added: standup --bundle puts the bundle's downloads where the roles look for them
+
+A run with `--bundle` copies each download the bundle holds (`bin/<hex>`, an item of
+kind `binary` in its manifest) to the path the role that needs it downloads to, before the first
+package. It copies only the downloads this checkout declares, with the same path,
+checksum and file name; a bundle naming any other file is refused before anything is copied (GB-570,
+GB-571). The roles check the same checksum and fetch nothing that is already in place.
+The goat-get and goat-docs downloads no longer force a fresh download when the file
+in place has the declared checksum.
+
+#### Fixed: a bundle entry whose destination is a directory takes only the declared download's file name
+
+A bundle entry whose destination ends in `/` now places the file under the last segment of the declared download's URL. A different name, or a name holding `/` or `..`, is refused with GB-571 before anything is placed. First shipped in 0.15.0.
+
+#### Fixed: `rotate <partner> ca announce` and `gap` read term_days from the declaration phase 3 reads
+
+On a peering whose `federation.toml` goatbuilder renders (`federation_toml: rendered`),
+`goatbuilder federate rotate <partner> ca announce` and `gap` measure `--next-ca` against the
+`term_days` of `ops/federation/<environment>/peerings/<partner>/federation.toml`, the
+declaration phase 3 offers the package from. They no longer look for a `federation.toml` in
+the goat context, which such a peering does not have. `FED_DECLARATION`, when set for the
+run, names the declaration for both. When the declaration cannot be read, the refusal names
+the path it read.
+
+#### Fixed: doctor skips the secrets of components the pins declare absent, and names phase 11's NetBird token
+
+`goatbuilder doctor --env <env> --credentials` skips the secrets of a component whose row in `ops/pins/fleet-pins.yaml` is `absent: true` for the site, or an opt-in not taken. A missing `<SITE>_NB_API_TOKEN` is named as created at standup phase 11, the first login, not as a failure before the first standup. A switch that aliases another variable is decided through it.
+
+#### Fixed: join-node compares the joiner's goatnet with its founder's, and refuses a pin table that does not parse
+
+A joining site listed in a different goatnet from its founder's is refused (GB-582), and so is a pin table that is in the checkout but is not valid YAML; before, both passed the membership check.
+
+#### Changed: a network-jump machine needs its SPIRE trust domain before any phase, and its group carries only its own pins
+
+A network-jump machine's phase 13 mints its SPIRE join token for `spire_trust_domain`, which the spire role derives from `site_id` and `site_dns_zone` read for the machine itself. Its group is not the site's group, so it takes neither from there. `join-node --class network-jump` now refuses a run that reaches phase 13 before any phase (GB-589), naming each one the machine does not resolve, unless it resolves `spire_trust_domain`. Before, phase 13 stopped at a task whose output is hidden. Declare them in `group_vars/<site>_network_jump_hosts/vars.yml`.
+
+A target type may list `carries:`, components whose pins its own phases read. network-jump carries `spire`, `spire-agent` and `herd-connector`, so `goatbuilder pins` writes only those three into its group's `pins.yml`, where before it wrote every image of the goatnet. Run `goatbuilder pins` and sign the goatnet's intent again.
+
+#### Fixed: join-node's portal and id console steps take the site's Postgres password
+
+At a joining site, `goatbuilder join-node` phase 13 runs the portal and id console plays with the site's `postgres_superuser_password`, so their stores provision their databases instead of stopping in the store's input check.
+
+#### Fixed: join-node refuses a joining site that is not a member of the goatnet, and each site publishes its own mesh health
+
+`goatbuilder join-node` refuses, before any phase, a joining site whose group is in no goatnet's `members` while its founder's is (GB-582); the message names the row to add to the pin table. Each site now publishes its mesh health under its own name, not one shared default.
+
+#### Changed: join-node refuses a network-jump machine whose group lacks the goatnet's SPIRE images
+
+A network-jump machine's SPIRE agent, installed in phase 13, reads the goatnet's `spire_server_image` and `spire_agent_image`. They reach the machine only through its group's `pins.yml`, which `goatbuilder pins` writes for a member group of the goatnet. `join-node --class network-jump` now refuses a machine without them before any phase (GB-414), naming the membership and the pins step. Before, phase 13 stopped with "'spire_server_image' is undefined".
+
+#### Added: `join-node` refuses a joining site's LAN zone that lacks the site's own sign-in name
+
+A joining site serves its own sign-in under `oauth2.<site_id>.<zone>`, and its
+dashboard and every fenced surface send logins there. When the site runs its LAN
+DNS, `join-node` now checks before any phase that
+`ops/dns/<site_id>/<zone>.hosts` resolves that name to the node's address, and
+otherwise stops with GB-584, naming the line to add. Tutorial 2 lists the site's
+own names as a step before the real run.
+
+The acceptance row `fenced-surface-oidc-client-exists` now reads the site's end
+state. A site where no running container names a client reads N/A only when the
+end state expects no client there; a client it expects and that is missing fails,
+naming it. MinIO's console client is expected only where the site turns MinIO's
+operator sign-in on (`minio_operator_idp_enabled`).
+
+#### Fixed: join-node refuses a pin table it cannot read
+
+Only a pin table that is not in the checkout is skipped. Any other read error, such as a file that is not UTF-8, is refused before any phase with GB-582, naming the table and the error.
+
+#### New: `rotate <partner> ca distrust` stops trusting a CA of the partner's at once
+
+When a CA of the partner's may be compromised, `goatbuilder federate rotate <partner> ca distrust
+--fingerprint <sha256>` stops trusting it now and never again, without waiting for the partner.
+The fingerprint must be one the agreement names for the partner; one of ours is refused. The run
+records the CA in the peering's CA rotation record, writes `theirs-ca.pem` without it, and the
+partner CA file an edge mounts when its group names `goat_zenoh_edge_partner_ca_path` (each old
+file kept beside it), and runs phases 11 to 14: the edge's partner CA file leaves it out, and
+the edge role refuses it there whether it installs its certificates or mounts them, so the edge
+accepts no certificate it issued. Phase 5 then refuses a package of
+theirs that still names it. A distrust that leaves no CA of the partner's trusted stops the data
+from the partner, and is refused unless the run passes `--data-from-partner-stops`.
+`rotate <partner> ca` lists the distrusted CAs and what the partner does next.
+
+#### Fixed: on macOS, `image rpi5 --step flash` leaves the card attached for `--step verify-image`
+
+On macOS the flash now ends by unmounting the card instead of ejecting it.
+`/dev/diskN` stays, so `goatbuilder image rpi5 --step verify-image --device
+/dev/diskN` reads the card straight after the flash, without it being taken out
+and put back. The card can still be removed safely. The read writes nothing to
+the card.
+
+#### Fixed: standup at a joining site takes the shared secrets from the founder
+
+`goatbuilder standup` at a site that declares `goatnet_founder: false` ran
+`newsite-secrets.sh` in phase 3, which mints new values for the names every site
+of a goatnet must share: NetBird's datastore key, the replicator's password, the
+Kratos cipher and Ory's network id among them. Phase 3 at a joining site now runs
+the step `join-node` runs there, `join-site-secrets.py <site> --founder <founder>`:
+the shared values are taken from the founder's and compared with them by digest,
+only the site's own are minted, and a value the joiner already holds is never
+overwritten (GB-353). A joining site that names no `join_founder_site` is refused
+before anything is planned (GB-250).
+
+#### Changed: network taps run goatrope 0.4.1, whose recorder takes each frame as it is captured
+
+The goatrope pin in `ops/pins/fleet-pins.yaml` moves to 0.4.1, verified against its signed `SHA256SUMS`. Its recorder takes each frame as it is captured, so a power cut on an inline tap no longer loses the frames of the last half second.
+
+### For someone contributing
+
+#### Added: standup has one place that names a joining site's founder
+
+`Site::joiner_founder()` returns the founder's site id on a joiner that names one, and `Site::founder_var(suffix)` the founder's name for a per-site variable (`ZAGROS_A_NB_API_TOKEN` on a joiner of `zagros-a`). Phase 3 and phase 11 of a joining site use them.
+
+### To be removed
+
+Nothing.
+
 ## 0.15.0 — 2026-12-05
 
 ### For someone deploying

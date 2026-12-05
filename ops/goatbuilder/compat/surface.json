@@ -758,6 +758,7 @@
   "flags": {
    "--declaration": true,
    "--json": false,
+   "--next-ca-fingerprint": true,
    "--out": true,
    "--package-version": true,
    "--signing-key": true,
@@ -874,6 +875,7 @@
   ],
   "flags": {
    "--as": true,
+   "--back": false,
    "--compromised": false,
    "--dry-run": false,
    "--edge-group": true,
