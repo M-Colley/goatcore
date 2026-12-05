@@ -2020,6 +2020,9 @@ export HUB_DIRECTIVES_NETBIRD=""
 export HUB_DIRECTIVES_OWNER_REASSERT=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+export HUB_DIRECTIVES_PORTAL_DB=""
+
+# ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
 export HUB_DIRECTIVES_POSTGRES=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
