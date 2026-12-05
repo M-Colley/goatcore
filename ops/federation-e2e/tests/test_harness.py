@@ -2486,6 +2486,22 @@ def rotation_cores_admitted_before_flows_checks():
           "catalog.yaml: key-rotation has no row for each side's core admitted through the role before the flows")
 
 
+def distrust_recovery_moves_site_ca_checks():
+    """The distrust recovery's gap (`ca gap --compromised --next-ca ca-after-distrust.pem`) waits
+    until the profile derives that CA (GB-318), as the ca-gap key's does. Before that stage the
+    recovery moves the site's CA as goatbuilder reads it to ca-after-distrust, and the core trusts
+    it beside the CA it replaces, the same setup rot_before_ca-gap gives the ca-gap key."""
+    ca = read_text(os.path.join(ROOT, "units", "rotation-keys.d", "ca.sh"))
+    fn = ca.split("rot_ca_mint_after_distrust() {", 1)[-1].split("\n}\n", 1)[0] if "rot_ca_mint_after_distrust() {" in ca else ""
+    check('rot_ca_core_roots "$s" ca-after-distrust' in fn and 'rot_ca_as_goatbuilder_reads "$s" ca-after-distrust "rot-ca-distrust-recovery-profile-$s"' in fn,
+          "ca.sh: the distrust recovery does not move the core's roots and the site's CA as goatbuilder reads it to ca-after-distrust before its gap")
+    i_setup = ca.find('rot_ca_mint_after_distrust "$s"'); i_gap = ca.find('rot-ca-distrust-recovery-gap-$s')
+    check(0 <= i_setup < i_gap, "ca.sh: the distrust recovery's setup does not run before its gap stage")
+    cat = read_text(os.path.join(ROOT, "scenarios", "catalog.yaml"))
+    check('step: "rot-ca-distrust-recovery-profile-{A}"' in cat and 'step: "rot-ca-distrust-recovery-profile-{B}"' in cat,
+          "catalog.yaml: no row for the distrust recovery's profile move on each side")
+
+
 def driver_pull_meets_staged_copy_checks():
     """goatbuilder's phase 10 stages peerings.yml in the driver's checkout, uncommitted, for
     review. core_declare then commits the reviewed copy to the trunk and pulls it on the driver:
@@ -3011,6 +3027,7 @@ role_core_commits_ca_root_checks()
 rotation_ca_checks()
 rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
+distrust_recovery_moves_site_ca_checks()
 probe_leaves_from_agreed_issuer_checks()
 rotation_cores_admitted_before_flows_checks()
 readmit_core_may_be_unchanged_checks()

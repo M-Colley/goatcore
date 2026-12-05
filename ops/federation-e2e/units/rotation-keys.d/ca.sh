@@ -384,7 +384,7 @@ rot_partner_step_ca-distrust() { # $1 side, $2 partner, $3 first|second
   # (GB-318), and the gap replaces the next CA and retires our current one at once, so the data
   # stops until both sides move. The partner takes the package naming the new CA alone; our
   # side resumes from phase 7 and re-issues its leaves under it, as the ca-gap key does.
-  rot_ca_mint_after_distrust "$s"
+  rot_ca_mint_after_distrust "$s" "$cur"
   rot_ca_stage "$s" "$them" "ca gap --compromised --next-ca $ROT_CA_DIR/ca-after-distrust.pem" "rot-ca-distrust-recovery-gap-$s"
   rot_ca_record_is "$s" "rot-ca-distrust-recovery-recorded-$s" gap "next=$(rot_ca_fp "$WORK/$s/keys/ca-after-distrust.pem")" compromised "retired=$(rot_ca_fp "$WORK/$s/keys/$cur.pem")"
   rot_ca_partner_takes "$s" "$them" after-distrust ca-after-distrust
@@ -393,9 +393,15 @@ rot_partner_step_ca-distrust() { # $1 side, $2 partner, $3 first|second
   rot_ca_leaves_under "$s" "rot-ca-distrust-recovery-leaves-$s" ca-after-distrust
   rot_ca_file_is "$s" "rot-ca-distrust-recovered-$s" ca-after-distrust
 }
-rot_ca_mint_after_distrust() { # $1 side
-  rot_ca_mint "$1" ca-after-distrust
-  rot_ca_key_to "$1" ca-after-distrust
+# The recovery's new CA, set up as rot_before_ca-gap sets up the ca-gap key's: its key where
+# FED_CA_KEY names it, the core trusting it beside the CA it replaces ($2), and the site's CA as
+# goatbuilder reads it moved to it, so the profile derives it (the gap waits for that: GB-318).
+rot_ca_mint_after_distrust() { # $1 side, $2 our current CA
+  local s="$1"
+  rot_ca_mint "$s" ca-after-distrust
+  rot_ca_key_to "$s" ca-after-distrust
+  rot_ca_core_roots "$s" ca-after-distrust "$2"
+  rot_ca_as_goatbuilder_reads "$s" ca-after-distrust "rot-ca-distrust-recovery-profile-$s"
 }
 
 # After announce (rot_one's rotate): the partner, our side, then switch and retire.
