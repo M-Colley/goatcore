@@ -130,9 +130,9 @@ pub(crate) fn binaries(repo: &Path, site: &str, arch: &str) -> Result<Vec<serde_
     let preset: &[&str] = if crate::bundle::is_lite(repo) { &["--preset", "lite"] } else { &[] };
     let o = Cmd::new("python3").arg(&script).args(["--arch", arch, "--group", &group]).args(preset).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
     if !o.status.success() {
-        return Err(goat_errors::coded("GB-244", format!("{} --arch {arch} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
+        return Err(goat_errors::coded("GB-587", format!("GB-587: {} --arch {arch} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
     }
-    Ok(serde_json::from_slice::<Vec<serde_json::Value>>(&o.stdout).map_err(|e| goat_errors::coded("GB-244", format!("{} --arch {arch} printed no list: {e}", script.display())))?)
+    Ok(serde_json::from_slice::<Vec<serde_json::Value>>(&o.stdout).map_err(|e| goat_errors::coded("GB-587", format!("GB-587: {} --arch {arch} printed no list: {e}", script.display())))?)
 }
 
 fn layout_digests(dir: &Path) -> Vec<String> {

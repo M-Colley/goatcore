@@ -208,6 +208,39 @@ fn a_download_that_fails_refuses_the_bundle() {
     assert!(!t.path().join("out/manifest.json").exists());
 }
 
+/// A helper script of the checkout that fails is its own refusal (GB-587), naming the
+/// script and what it printed, so a missing Python package reads as one.
+#[test]
+fn a_helper_script_that_fails_is_gb_587_with_what_it_printed() {
+    let t = checkout(&serde_json::json!([]));
+    std::fs::write(t.path().join("ops/scripts/bundle-binaries.py"), "import sys\nsys.stderr.write(\"ModuleNotFoundError: No module named 'jinja2'\\n\")\nsys.exit(1)\n").unwrap();
+    let (rc, out) = bundle(&t, &[]);
+    assert_ne!(rc, 0, "{out}");
+    assert!(out.contains("GB-587: "), "{out}");
+    assert!(!out.contains("GB-244"), "a helper script's failure is not a config file that cannot be read: {out}");
+    assert!(out.contains("bundle-binaries.py") && out.contains("No module named 'jinja2'"), "{out}");
+}
+
+#[test]
+fn a_helper_script_that_prints_no_list_is_gb_587() {
+    let t = checkout(&serde_json::json!([]));
+    std::fs::write(t.path().join("ops/scripts/bundle-binaries.py"), "print('not a list')\n").unwrap();
+    let (rc, out) = bundle(&t, &[]);
+    assert_ne!(rc, 0, "{out}");
+    assert!(out.contains("GB-587: ") && out.contains("printed no list"), "{out}");
+    assert!(!out.contains("GB-244"), "{out}");
+}
+
+#[test]
+fn gb_587_names_the_python_packages_the_helpers_need() {
+    let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder")).args(["explain", "GB-587"]).output().unwrap();
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{text}");
+    for p in ["pyyaml", "jinja2", "ansible-core"] {
+        assert!(text.contains(p), "goatbuilder explain GB-587 names {p}: {text}");
+    }
+}
+
 #[test]
 fn a_dry_run_names_each_binary_and_fetches_nothing() {
     let base = serve(vec![]);

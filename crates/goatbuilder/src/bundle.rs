@@ -62,7 +62,7 @@ fn bundle_packages(repo: &Path, site: &str, extra: &[&str]) -> Result<String> {
     let group = format!("{}_hosts", site.replace('-', "_"));
     let o = Cmd::new("python3").arg(&script).arg("--repo").arg(repo).args(["--group", &group]).args(extra).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
     if !o.status.success() {
-        return Err(goat_errors::coded("GB-244", format!("{} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
+        return Err(goat_errors::coded("GB-587", format!("GB-587: {} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -76,7 +76,7 @@ fn package_set(repo: &Path, site: &str) -> Result<String> {
 /// with the sha256 its role pins for the source's key.
 fn apt_sources(repo: &Path, site: &str) -> Result<Vec<serde_json::Value>> {
     let t = bundle_packages(repo, site, &["--sources"])?;
-    Ok(serde_json::from_str(&t).map_err(|e| goat_errors::coded("GB-244", format!("bundle-packages.py --sources printed no list: {e}")))?)
+    Ok(serde_json::from_str(&t).map_err(|e| goat_errors::coded("GB-587", format!("GB-587: bundle-packages.py --sources printed no list: {e}")))?)
 }
 
 /// apt-sources.tsv as bundle-apt.sh reads it: name, uri, suite, components, key URL, key sha256.
@@ -136,7 +136,7 @@ pub(crate) fn images(repo: &Path, site: &str) -> Result<Vec<String>> {
     for args in runs {
         let o = Cmd::new("python3").arg(&script).args(&args).current_dir(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
         if !o.status.success() {
-            return Err(goat_errors::coded("GB-244", format!("{} {} failed: {}", script.display(), args.join(" "), String::from_utf8_lossy(&o.stderr).trim())).into());
+            return Err(goat_errors::coded("GB-587", format!("GB-587: {} {} failed: {}", script.display(), args.join(" "), String::from_utf8_lossy(&o.stderr).trim())).into());
         }
         for l in String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()) {
             if !out.iter().any(|x| x == l) {

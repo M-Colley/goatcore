@@ -236,7 +236,11 @@ host it adds.
 - **`standup --offline --bundle <path>`** compares the bundle with the run
   before phase 1: every image digest the site's pins name, every declared
   package and every declared binary. If anything is missing, it refuses before
-  touching a host and lists each missing item (GB-548). **Built**: images by
+  touching a host and lists each missing item (GB-548). The writer and this
+  check learn what the site needs from the checkout's own scripts
+  (`bundle-binaries.py`, `bundle-packages.py`, `standup-images.py`); one that
+  fails or prints no list stops the verb with what it printed (GB-587), such as a
+  Python package it imports that is not installed. **Built**: images by
   digest in the bundle's layout; each download `ops/scripts/bundle-binaries.py`
   lists with a declared digest as `bin/<sha256>` with those bytes, and as a
   manifest item of kind `binary` with that digest and the role's `dest`, which
