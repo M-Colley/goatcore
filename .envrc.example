@@ -3273,7 +3273,10 @@ export T2_BASE_URL=""
 # ops/bootstrap/pull-image.sh
 export T3_BASE_URL=""
 
-# ops/rpi-base-image/04-bind-tang.sh, ops/rpi-base-image/dracut/04-bind-tang.sh
+# ops/e2e/vm/types/small-computer.sh
+export TANG_PID=""
+
+# ops/e2e/vm/types/small-computer.sh, ops/rpi-base-image/04-bind-tang.sh …
 export TANG_THP=""
 
 # ops/rpi-base-image/04-bind-tang.sh, ops/rpi-base-image/dracut/04-bind-tang.sh
@@ -3290,6 +3293,9 @@ export TAP_RUN_MARGIN=""
 
 # ops/e2e/bench/tap-run.sh
 export TAP_RUN_SSH=""
+
+# ops/e2e/vm/run.sh
+export TARGET=""
 
 # ops/mgmt-host-bootstrap/Dockerfile, ops/postgres/spock/Dockerfile
 export TARGETARCH=""
@@ -3438,6 +3444,9 @@ export VM_CONTAINER=""
 # ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_CPUS=""
 
+# ops/e2e/vm/vm.sh
+export VM_DISK_SIZE=""
+
 # ops/e2e/feeds-release.sh, ops/e2e/pipe-release.sh …
 export VM_IMAGES=""
 
@@ -3458,6 +3467,9 @@ export VM_PORT=""
 
 # ops/e2e/vm/vm.sh
 export VM_PREPARED=""
+
+# ops/e2e/vm/vm.sh
+export VM_ROOT_BUS=""
 
 # ops/e2e/vm/vm.sh
 export VM_TAP_FAREND=""

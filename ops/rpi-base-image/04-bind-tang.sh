@@ -191,10 +191,10 @@ ok "/etc/crypttab: rootfs $ROOT_PART none luks,initramfs"
 step "Step 5/5: The initramfs brings the network up, with clevis in it"
 CMDLINE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
-[ -f "$CMDLINE" ] || { error "cmdline.txt not found"; exit 1; }
-if tr ' ' '\n' < "$CMDLINE" | grep -q '^ip=' || grep -q '^IP=' /etc/initramfs-tools/initramfs.conf 2>/dev/null; then
+if grep -q '^IP=' /etc/initramfs-tools/initramfs.conf 2>/dev/null || { [ -f "$CMDLINE" ] && tr ' ' '\n' < "$CMDLINE" | grep -q '^ip='; }; then
     ok "the network in the initramfs is configured already (an ip= on the command line, or IP= in initramfs.conf)"
 else
+    [ -f "$CMDLINE" ] || { error "cmdline.txt not found, and initramfs.conf sets no IP="; exit 1; }
     sed -i '1 s/$/ ip=:::::eth0:dhcp/' "$CMDLINE"
     ok "ip=:::::eth0:dhcp added to $CMDLINE"
 fi

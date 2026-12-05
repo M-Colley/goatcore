@@ -60,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie, small-computer]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client tang jose socat curl
           python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema jmespath 'ansible-core>=2.16,<2.21'
           ops/ci/ansible-collections.sh install
           if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi

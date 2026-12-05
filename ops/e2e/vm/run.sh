@@ -91,13 +91,16 @@ COMPONENTS=""; GROUP_PINS=""; PUBLIC=""; OPT_IN=""
 DOCTOR_CHECKOUT_EXIT=0; DOCTOR_CHECKOUT_SAYS=()
 # shellcheck disable=SC1090 # the type's own file
 . "$HERE/types/$TYPE.sh"
+# A type may hold its machine as another target type (TARGET), in that type's group.
+TARGET="${TARGET:-$TYPE}"; GROUP="zagros_${TARGET//-/_}_hosts"
 
 export HOME_REAL="$HOME"; export HOME="$WORK/home"; mkdir -p "$HOME/.ssh" "$WORK/bin" "$WORK/tmp"; chmod 700 "$HOME/.ssh"
 export TMPDIR="$WORK/tmp" GOAT_MESH_PROBE=0 GOAT_DOOR_OPEN=0 GOAT_AWS_MODE=none GOAT_SECRET_STORE=env GOAT_NO_FUN=1 GOAT_EXPLAIN=0 GOAT_ANSIBLE_TRUNK_REMOTE=origin GIT_LFS_SKIP_SMUDGE=1
 export ANSIBLE_HOST_KEY_CHECKING=False ANSIBLE_CACHE_PLUGIN_CONNECTION="$WORK/facts" ANSIBLE_SSH_CONTROL_PATH_DIR="$WORK/cp" GOATBUILDER_BIN="$GB"
 # The operator's machine already installs collections under its own home; an isolated home still reads them.
 export ANSIBLE_COLLECTIONS_PATH="${ANSIBLE_COLLECTIONS_PATH:-$HOME_REAL/.ansible/collections:/usr/share/ansible/collections}"
-trap 'rc=$?; if [ "$KEEP" = 0 ]; then vm_down; else echo "kept: ssh -i $VM_WORK/key -p $VM_PORT goatvm@127.0.0.1"; fi; cp "$VM_WORK/console.log" "$RECORD/" 2>/dev/null || true; exit $rc' EXIT
+# A type may stop what it started on this machine (type_cleanup), however the run ends.
+trap 'rc=$?; ! declare -F type_cleanup >/dev/null || type_cleanup; if [ "$KEEP" = 0 ]; then vm_down; else echo "kept: ssh -i $VM_WORK/key -p $VM_PORT goatvm@127.0.0.1"; fi; cp "$VM_WORK/console.log" "$RECORD/" 2>/dev/null || true; exit $rc' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -152,8 +155,8 @@ git -C "$CLONE" add -A
 git -C "$CLONE" -c user.name="vm harness" -c user.email=vm@localhost -c commit.gpgsign=false commit -q -m "vm harness: a synthetic goatnet"
 git -C "$CLONE" push -q origin HEAD:main
 cd "$CLONE"
-JOIN=("$GB" --yes join-node "$ENV" --site "$SITE" --node "$NODE" --class "$TYPE" --address "$NODE")
-DOCTOR=("$GB" doctor --target "$TYPE" --site "$SITE" --node "$NODE" --all)
+JOIN=("$GB" --yes join-node "$ENV" --site "$SITE" --node "$NODE" --class "$TARGET" --address "$NODE")
+DOCTOR=("$GB" doctor --target "$TARGET" --site "$SITE" --node "$NODE" --all)
 # acceptance <row,row> [key=value]...: those rows of ops/validation/acceptance-tests.yaml,
 # run against this machine by the runner phase 15 uses; the values are what
 # generate-values would read from a site that declares the machine.
@@ -167,7 +170,7 @@ acceptance() {
 say "cases"
 # A type that requires an encrypted scope reads UNKNOWN for it from the checkout
 # (never a pass), so its checkout doctor exits 1; its file says so.
-step doctor-checkout "$DOCTOR_CHECKOUT_EXIT" "$TYPE at $SITE" ${DOCTOR_CHECKOUT_SAYS[@]+"${DOCTOR_CHECKOUT_SAYS[@]}"} -- "${DOCTOR[@]}"
+step doctor-checkout "$DOCTOR_CHECKOUT_EXIT" "$TARGET at $SITE" ${DOCTOR_CHECKOUT_SAYS[@]+"${DOCTOR_CHECKOUT_SAYS[@]}"} -- "${DOCTOR[@]}"
 step plan 0 "Phase 1 " "Phase 15 " "PLAN complete" -- "${JOIN[@]}" --dry-run
 step phases-1-2 0 "Phase 1 " "Phase 2 " -- "${JOIN[@]}" --from 1 --to 2
 not_run "phase 3: the config preflight reads a whole goatnet's group_vars, and this one is one machine"

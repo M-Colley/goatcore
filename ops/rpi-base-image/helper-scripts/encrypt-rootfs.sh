@@ -40,8 +40,11 @@ if [ -z "$KEY_FILE" ]; then
     echo ""
 fi
 
-# Detect root partition (NVMe or SD card)
-if [ -b /dev/nvme0n1p2 ]; then
+# The root partition: ROOT_PART when given (a machine whose root is another
+# partition), else the Pi's on the NVMe or the SD card.
+if [ -n "${ROOT_PART:-}" ]; then
+    [ -b "$ROOT_PART" ] || { echo "ERROR: ROOT_PART $ROOT_PART is not a block device"; exit 1; }
+elif [ -b /dev/nvme0n1p2 ]; then
     ROOT_PART="/dev/nvme0n1p2"
 elif [ -b /dev/mmcblk0p2 ]; then
     ROOT_PART="/dev/mmcblk0p2"

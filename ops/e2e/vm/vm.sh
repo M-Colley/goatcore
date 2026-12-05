@@ -107,7 +107,12 @@ vm_mac() { printf '%s:%02x' "$(printf '%s:' 52 54 00 00 00 | sed 's/:$//')" "$1"
 # vm_up: boot, and wait for SSH.
 vm_up() {
   vm_image && vm_seed || return 1
-  qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$VM_WORK/disk.qcow2" 20G
+  qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$VM_WORK/disk.qcow2" "${VM_DISK_SIZE:-20G}"
+  # The root disk on a virtio controller, or on an NVMe one (VM_ROOT_BUS=nvme: /dev/nvme0n1,
+  # as a small computer's root is). It boots first: the firmware tries a virtio disk before an
+  # NVMe one, and stops at the seed, which holds no boot loader.
+  local -a root=(-drive "file=$VM_WORK/disk.qcow2,if=virtio,format=qcow2")
+  [ "${VM_ROOT_BUS:-virtio}" != nvme ] || root=(-drive "file=$VM_WORK/disk.qcow2,if=none,id=root,format=qcow2" -device "nvme,drive=root,serial=goatroot,bootindex=0")
   VM_ACCEL=tcg
   local -a m net
   if [ "$VM_ARCH" = "$(dpkg --print-architecture 2>/dev/null || echo amd64)" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then VM_ACCEL=kvm; fi
@@ -137,7 +142,7 @@ vm_up() {
   fi
   # shellcheck disable=SC2086 # no word of these holds a space
   ${wrap[@]+"${wrap[@]}"} "${m[@]}" -m "$VM_MEM" -smp "$VM_CPUS" -display none -serial "file:$VM_WORK/console.log" \
-    -drive "file=$VM_WORK/disk.qcow2,if=virtio,format=qcow2" -drive "file=$VM_WORK/seed.iso,if=virtio,format=raw,readonly=on" \
+    "${root[@]}" -drive "file=$VM_WORK/seed.iso,if=virtio,format=raw,readonly=on" \
     "${net[@]}" > "$VM_WORK/qemu.log" 2>&1 &
   VM_PID=$!
   local tries=$((VM_BOOT_WAIT / 5))

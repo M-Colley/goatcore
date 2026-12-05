@@ -53,7 +53,9 @@ if ! cryptsetup status rootfs >/dev/null 2>&1; then
     exit 1
 fi
 
-ARCH_TRIPLET="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo aarch64-linux-gnu)"
+# Read before step 2 installs dpkg-dev: without dpkg-architecture, the machine's own
+# architecture (aarch64 on a Pi) names the directory OpenSSL loads its modules from.
+ARCH_TRIPLET="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu")"
 OSSL_MOD_DIR="/usr/lib/${ARCH_TRIPLET}/ossl-modules"
 FIPS_CNF="/usr/lib/ssl/fipsmodule.cnf"
 OSSL_CNF="/usr/lib/ssl/openssl.cnf"
@@ -66,16 +68,28 @@ step "Step 1/6: Setting kernel fips=1"
 CMDLINE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
 
-if [ ! -f "$CMDLINE" ]; then
-    error "cmdline.txt not found"
-    exit 1
-fi
-
-if grep -q 'fips=1' "$CMDLINE"; then
-    ok "fips=1 already present in $CMDLINE"
+# A machine that boots by GRUB has no cmdline.txt: fips=1 goes on its command line
+# through a file of its own in /etc/default/grub.d.
+GRUB_FIPS="/etc/default/grub.d/90-goat-fips.cfg"
+if [ -f "$CMDLINE" ]; then
+    if grep -q 'fips=1' "$CMDLINE"; then
+        ok "fips=1 already present in $CMDLINE"
+    else
+        sed -i 's|$| fips=1|' "$CMDLINE"
+        ok "Added fips=1 to $CMDLINE"
+    fi
+elif [ -f /etc/default/grub ]; then
+    if grep -q 'fips=1' "$GRUB_FIPS" 2>/dev/null; then
+        ok "fips=1 already present in $GRUB_FIPS"
+    else
+        mkdir -p /etc/default/grub.d
+        printf 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX fips=1"\n' > "$GRUB_FIPS"
+        update-grub
+        ok "Added fips=1 to the GRUB command line ($GRUB_FIPS)"
+    fi
 else
-    sed -i 's|$| fips=1|' "$CMDLINE"
-    ok "Added fips=1 to $CMDLINE"
+    error "cmdline.txt not found, and no /etc/default/grub"
+    exit 1
 fi
 
 # Kernel needs /boot/<kernel>.img.hmac for fips integrity check on some distros;
