@@ -260,6 +260,10 @@ type Config struct {
 	// (stranded rows stay stuck). Only off / never / disabled produce 0; a
 	// blank or unparseable ONBOARD_CLAIM_REQUEUE_AFTER uses the 10-minute default.
 	ClaimRequeueAfter time.Duration
+	// ClaimSweepEvery is how often the stale-claim sweep runs
+	// (ONBOARD_CLAIM_SWEEP_EVERY). A minute unless set: the requeue window is
+	// minutes, not seconds. A blank or unusable value keeps the minute.
+	ClaimSweepEvery time.Duration
 	NotifyGetURL      string // mesh download surface, e.g. https://get.site.netbird.example.net
 	NotifyPortalURL   string // mesh portal, e.g. https://portal.site.netbird.example.net
 	// GuideRepoBaseURL is the org base the onboarding guide composes worked-example
@@ -545,6 +549,7 @@ func Load() (*Config, error) {
 	default:
 		c.ClaimRequeueAfter = envDurationOr("ONBOARD_CLAIM_REQUEUE_AFTER", 10*time.Minute) // = onboardstore.DefaultClaimRequeueAfter
 	}
+	c.ClaimSweepEvery = envDurationOr("ONBOARD_CLAIM_SWEEP_EVERY", time.Minute)
 	c.NotifyGetURL = envOr("NOTIFY_GET_URL", "")
 	c.NotifyPortalURL = envOr("NOTIFY_PORTAL_URL", "")
 	c.GuideRepoBaseURL = envOr("GUIDE_REPO_BASE_URL", "")

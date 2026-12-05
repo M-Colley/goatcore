@@ -37,6 +37,9 @@ CONSOLE_HUB="site_a"
 # replication does with them. Without this, the console at site B refuses
 # every write.
 CONSOLE_WRITE_CLASSES="1,2,3,4,5"
+# Each console's stale-claim sweep runs this often (ONBOARD_CLAIM_SWEEP_EVERY),
+# so a scenario that waits for it fits inside the delay run's window.
+CONSOLE_CLAIM_SWEEP_SECONDS=2
 # The group a dormancy hold puts a peer in, and the one it took the peer out of
 # (hold_record); the stand-in's group list holds both.
 NB_HOLD_GROUP="ZAGROS-PROBATION-member"
@@ -122,7 +125,7 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       -e OPERATOR_KEY_DIR=/operator-keys -v "$WORK/operator-keys-$s:/operator-keys" \
       -e GOAT_SITE="site_$s" -e GOAT_HUB_SITE="$CONSOLE_HUB" -e GOAT_ISLAND_WRITE_CLASSES="$CONSOLE_WRITE_CLASSES" \
       -e IDP_TENANT_KRATOS_ADMIN_URL="http://$PFX-kratos-$s:4434" \
-      -e STEP_UP_ENFORCED=false \
+      -e STEP_UP_ENFORCED=false -e ONBOARD_CLAIM_SWEEP_EVERY="${CONSOLE_CLAIM_SWEEP_SECONDS}s" \
       -e NOTIFY_GOATNET="$CONSOLE_ENV" -e NOTIFY_MGMT_URL="http://$PFX-netbird-api:8080" \
       -e ENROLL_WATCH_NB_TOKEN=partition-harness-netbird-token-not-secret -e ENROLL_WATCH_INTERVAL=24h \
       -e MEMBERSHIP_AUTHORITY=ungoverned \

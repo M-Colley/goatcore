@@ -292,4 +292,5 @@ jobs:
           console-x3-two-reissues-both-sides
           console-x3-parent-cycle-both-sides
           console-x10-expiry-is-derived
+          console-x10-lease-reaper-owner-only
           console-x10-reactivation-close-is-derived

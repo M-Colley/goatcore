@@ -9,24 +9,22 @@
 #
 # Driven by: the real console at each site (../admin-stores.sh): intake,
 # sponsor approval and approval at A, then POST /api/onboard/proposals/{id}/claim
-# at A, before the cut. SQL then moves the claim's claimed_at back so that it
-# goes stale STALE_IN seconds later, after the cut: a claim stale before the
-# cut could be put back by A's sweep and replicated to B before the cut, and B
-# would then show approved whatever its own sweep does. The sweep is the
-# console's own minute timer (RequeueStaleClaims,
-# ops/goat-id-console/internal/onboardstore/proposals.go), which moves a claim
-# older than ONBOARD_CLAIM_REQUEUE_AFTER (10 minutes by default; the harness
-# does not set it) back to approved and logs "stale claim re-queued" with the
-# proposal's id. That log line says which site's sweep acted.
-# Each sweep also logs "stale-claim requeue sweep pass", so B is read only
-# after a sweep of its own on the stale copy.
+# at A, before the cut. The claim is made stale with SQL that moves its
+# claimed_at an hour back. The sweep is the console's own timer
+# (RequeueStaleClaims, ops/goat-id-console/internal/onboardstore/proposals.go),
+# which moves a claim older than ONBOARD_CLAIM_REQUEUE_AFTER (10 minutes by
+# default) back to approved. It runs every ONBOARD_CLAIM_SWEEP_EVERY, a minute
+# by default; the harness sets CONSOLE_CLAIM_SWEEP_SECONDS (../admin-stores.sh)
+# so that both sites' sweeps run inside the delay run's window. A's claim is
+# made and goes stale twice, and each time A's sweep re-queues it: two sweeps
+# a few seconds apart, which a sweep that runs each minute cannot give. The
+# first stale claim reaches B before the window opens, with A's console paused
+# (docker pause) so that A's sweep cannot act on it before then; the second is
+# made and goes stale at A inside the window. Each console logs "stale claim
+# re-queued" with the proposal's id, which says which site's sweep acted.
 
-CUT_ONLY='the sweep under test is a minute timer acting on a claim 10 minutes old, longer than any replication delay; with no cut, the requeue made at the owner reaches the other site within the delay'
 WHO="x10-reaper-$RUN"
 EXPECT=""
-
-REQUEUE_AFTER=600 # ONBOARD_CLAIM_REQUEUE_AFTER's default
-STALE_IN=90       # longer than seed's sync and the cut take
 
 status_at() { cdb "$1" "SELECT status FROM onboard_proposals WHERE id = '$(cat "$SCRATCH/id")';"; }
 # requeues_at <site>: the stale-claim requeues that site's console logged for the proposal.
@@ -35,57 +33,48 @@ requeues_at() {
       | grep -cF "\"proposal_id\":\"$(cat "$SCRATCH/id")\""; } || true
 }
 
-# sweeps_at <site>: the stale-claim sweep passes that site's console has logged.
-sweeps_at() {
-  { docker logs "$PFX-console-$1" 2>&1 | grep -cF '"stale-claim requeue sweep pass"'; } || true
-}
-
-seed() {
-  local now
-  con_admit a "$WHO" "$WHO@example.org" > "$SCRATCH/id"
+claim() { # A's runner claims the proposal
   con a POST "/api/onboard/proposals/$(cat "$SCRATCH/id")/claim" '{}' > /dev/null
-  now=$(now_s)
-  echo $(( now + STALE_IN )) > "$SCRATCH/stale_at"
-  cdb a "UPDATE onboard_proposals SET claimed_at = $(( now + STALE_IN - REQUEUE_AFTER )) WHERE id = '$(cat "$SCRATCH/id")';" > /dev/null
 }
-write_a() { # wait for A's sweep (it runs each minute) once the claim is stale
-  local i stale_at
-  stale_at=$(cat "$SCRATCH/stale_at")
-  echo $(( stale_at - $(now_s) )) > "$SCRATCH/cut_margin"
-  for i in $(seq 1 $(( stale_at + 90 - $(now_s) ))); do
+go_stale() { # A's runner died an hour ago
+  cdb a "UPDATE onboard_proposals SET claimed_at = claimed_at - 3600 WHERE id = '$(cat "$SCRATCH/id")';" > /dev/null
+}
+requeued_at_a() { # wait for A's sweep to put the proposal back on the queue
+  local i
+  for i in $(seq 1 $(( 3 * CONSOLE_CLAIM_SWEEP_SECONDS + 2 ))); do
     [[ "$(status_at a)" == approved ]] && break
     sleep 1
   done
-  status_at a > "$SCRATCH/a"
+  status_at a
 }
-write_b() { # B's sweep has run at least once since the claim went stale
-  local i n0 left=$(( $(cat "$SCRATCH/stale_at") + 1 - $(now_s) ))
+
+seed() { # stale at both sites (run.sh syncs after seed); A's console is paused until the window
+  con_admit a "$WHO" "$WHO@example.org" > "$SCRATCH/id"
+  claim
+  docker pause "$PFX-console-a" > /dev/null
+  go_stale
+}
+write_a() { # A's sweep re-queues the stale claim, then a second one
+  now_s > "$SCRATCH/cut"
+  docker unpause "$PFX-console-a" > /dev/null
+  requeued_at_a > "$SCRATCH/a1"
+  if [[ "$(cat "$SCRATCH/a1")" != approved ]]; then cp "$SCRATCH/a1" "$SCRATCH/a"; return 0; fi
+  claim
+  go_stale
+  requeued_at_a > "$SCRATCH/a"
+}
+write_b() { # B's sweep has run at least twice since the cut
+  local left=$(( $(cat "$SCRATCH/cut") + 2 * CONSOLE_CLAIM_SWEEP_SECONDS + 1 - $(now_s) ))
   if (( left > 0 )); then sleep "$left"; fi
-  n0=$(sweeps_at b)
-  for i in $(seq 1 75); do
-    (( $(sweeps_at b) > n0 )) && break
-    sleep 1
-  done
-  echo $(( $(sweeps_at b) - n0 )) > "$SCRATCH/b_sweeps"
   status_at b > "$SCRATCH/b"
 }
 
 check() {
-  local s margin
-  margin=$(cat "$SCRATCH/cut_margin")
-  if (( margin > 0 )); then
-    ok "the cut came ${margin}s before the claim went stale"
-  else
-    fail "harness: the cut came $(( -margin ))s after the claim went stale; raise STALE_IN"
-  fi
-  expect_eq "a: the proposal while cut off" "$(cat "$SCRATCH/a")" approved
+  local s
+  expect_eq "a: the proposal after A's first sweep" "$(cat "$SCRATCH/a1")" approved
+  expect_eq "a: the proposal after A's second sweep" "$(cat "$SCRATCH/a")" approved
   expect_eq "b: the proposal while cut off" "$(cat "$SCRATCH/b")" onboarding
-  expect_eq "a: stale-claim requeues A's console logged" "$(requeues_at a)" 1
-  if (( $(cat "$SCRATCH/b_sweeps") > 0 )); then
-    ok "b: B's console swept after the claim went stale"
-  else
-    fail "b: B's console logged no stale-claim sweep within 75 s after the claim went stale"
-  fi
+  expect_eq "a: stale-claim requeues A's console logged" "$(requeues_at a)" 2
   expect_eq "b: stale-claim requeues B's console logged" "$(requeues_at b)" 0
   for s in a b; do
     expect_eq "$s: the proposal after heal" "$(status_at "$s")" approved

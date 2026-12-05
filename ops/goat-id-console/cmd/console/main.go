@@ -250,10 +250,10 @@ func run() error {
 		// from the sweep never starting (same as the invite sweep).
 		slog.Info("stale-claim requeue sweep armed",
 			slog.Duration("requeue_after", cfg.ClaimRequeueAfter),
+			slog.Duration("every", cfg.ClaimSweepEvery),
 			slog.String("moves", "onboarding -> approved, offboarding -> offboard-requested"))
 		go func() {
-			// Minute granularity: the window is minutes, not days.
-			const sweepEvery = time.Minute
+			sweepEvery := cfg.ClaimSweepEvery
 			sweep := func() {
 				moved, err := onboard.RequeueStaleClaims(ctx, cfg.ClaimRequeueAfter)
 				if err != nil {
