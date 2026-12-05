@@ -68,21 +68,27 @@ class ThenNetworkJump(unittest.TestCase):
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
         line = next(l for l in self.leg().splitlines() if "lite-pins.yaml" in l and "      - $NJG" in l and "sed -i" in l)
-        cmd = re.search(r'on_laptop "(cd ~/goatcore && .*?lite-pins\.yaml)"', line).group(1)
+        cmd = re.search(r'on_laptop "(cd ~/goatcore && .*?)" \|\| STOPPED', line).group(1)
         cmd = (cmd.replace("$NJG", "zagros_network_jump_hosts").replace("${NET}", "zagros").replace("$NET", "zagros")
                .replace("\\$", "$").replace("cd ~/goatcore && ", ""))
         f_ = {"name": "zagros", "name_us": "zagros", "group": "zagros_hosts"}
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "ops/pins/lite-pins.yaml"
-            f.parent.mkdir(parents=True)
-            block = m.pins_block(f_).replace("      - zagros_hosts", "      - zagros_hosts\n      - beta_hosts")
-            f.write_text(f"goatnets:\n# BEGIN goatlite zagros\n{block}\n# END goatlite zagros\ncomponents: {{}}\n")
-            for _ in range(2):
-                p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
-                self.assertEqual(p.returncode, 0, p.stderr)
-            members = yaml.safe_load(f.read_text())["goatnets"]["zagros"]["members"]
-            self.assertEqual(sorted(members), ["beta_hosts", "zagros_hosts", "zagros_network_jump_hosts"])
-            self.assertEqual(f.read_text().count("zagros_network_jump_hosts"), 1)
+        block = m.pins_block(f_).replace("      - zagros_hosts", "      - zagros_hosts\n      - beta_hosts")
+        zagros = f"# BEGIN goatlite zagros\n{block}\n# END goatlite zagros\n"
+        # Another goatnet that already lists the group: only zagros's own members count.
+        other = m.pins_block({"name": "kandil", "name_us": "kandil", "group": "kandil_hosts"}).replace(
+            "      - kandil_hosts", "      - kandil_hosts\n      - zagros_network_jump_hosts")
+        other = f"# BEGIN goatlite kandil\n{other}\n# END goatlite kandil\n"
+        for before in ("", other):
+            with self.subTest(other_goatnet_lists_it=bool(before)), tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "ops/pins/lite-pins.yaml"
+                f.parent.mkdir(parents=True)
+                f.write_text(f"goatnets:\n{before}{zagros}components: {{}}\n")
+                for _ in range(2):
+                    p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                members = yaml.safe_load(f.read_text())["goatnets"]["zagros"]["members"]
+                self.assertEqual(sorted(members), ["beta_hosts", "zagros_hosts", "zagros_network_jump_hosts"])
+                self.assertEqual(f.read_text().count("zagros_network_jump_hosts"), 1 + bool(before))
 
     def test_the_groups_spire_pins_are_rendered_and_signed_before_the_first_join(self):
         leg = self.leg()

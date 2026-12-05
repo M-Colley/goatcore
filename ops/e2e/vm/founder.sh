@@ -1355,7 +1355,7 @@ EOF
     # pins.yml. So the jump group joins the goatnet's members in the goatlite's pin
     # sidecar, as the other legs' groups do; pins renders its pins.yml and the
     # goatnet's intent, and the goatnet's CA signs that intent again (GB-383).
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { grep -qx '      - $NJG' ops/pins/lite-pins.yaml || sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $NJG/}}' ops/pins/lite-pins.yaml; } && grep -qx '      - $NJG' ops/pins/lite-pins.yaml" || STOPPED="making $NJG a member of $NET"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && { sed -n '/^  $NET:\$/,/^# END goatlite $NET\$/p' ops/pins/lite-pins.yaml | grep -qx '      - $NJG' || sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $NJG/}}' ops/pins/lite-pins.yaml; } && sed -n '/^  $NET:\$/,/^# END goatlite $NET\$/p' ops/pins/lite-pins.yaml | grep -qx '      - $NJG'" || STOPPED="making $NJG a member of $NET"
     [ -n "$STOPPED" ] || sign_intent_script nj-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step nj-pins "goatbuilder -v --offline pins --yes && python3 ~/nj-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^spire_server_image: ops/ansible/group_vars/$NJG/pins.yml && grep -q ^spire_agent_image: ops/ansible/group_vars/$NJG/pins.yml" || STOPPED="the pins and the signed intent with $NJG"
     DECLS+=("the network-jump machine's group $NJG a member of the goatnet $NET in lite-pins.yaml, its pins.yml (spire_server_image, spire_agent_image) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA")
