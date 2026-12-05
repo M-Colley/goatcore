@@ -20,6 +20,7 @@ mod awake;
 mod billie_machine;
 mod bundle;
 mod bundle_coverage;
+mod image_cache;
 mod complete;
 mod config;
 mod controller;

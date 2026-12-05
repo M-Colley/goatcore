@@ -190,15 +190,26 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     if refs.is_empty() {
         checks.push(row("note", format!("the pin table names no image for {}: the bundle holds none", o.site)));
     }
+    // The host's image cache (GOATBUILDER_IMAGE_CACHE): an image whose digest it holds
+    // whole is copied from it, with no registry request; crane pulls only the rest.
+    let cache = crate::image_cache::dir();
+    let digest_of = |r: &String| r.rsplit_once('@').map(|(_, d)| d.to_string()).unwrap_or_default();
+    let (cached, to_pull): (Vec<String>, Vec<String>) = refs.iter().cloned().partition(|r| cache.as_deref().is_some_and(|c| crate::image_cache::holds(c, &digest_of(r))));
     let pull = |dst: &Path| -> Vec<String> {
         let mut a = vec!["pull".to_string(), "--format".into(), "oci".into()];
-        a.extend(refs.iter().cloned());
+        a.extend(to_pull.iter().cloned());
         a.push(dst.display().to_string());
         a
     };
-    checks.push(row("cmd", format!("crane {}", pull(&out.join("images")).join(" "))));
+    if !to_pull.is_empty() {
+        checks.push(row("cmd", format!("crane {}", pull(&out.join("images")).join(" "))));
+    }
     for r in &refs {
-        checks.push(row("image", r.clone()));
+        let from = match &cache {
+            Some(c) if cached.contains(r) => format!("  (from the image cache {})", c.display()),
+            _ => String::new(),
+        };
+        checks.push(row("image", format!("{r}{from}")));
     }
     let ubuntu = match o.ubuntu.map(|r| ubuntu_container(repo, r).map(|c| (r, c))).transpose() {
         Ok(u) => u,
@@ -244,11 +255,25 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
         return Ok(Report::new("bundle", checks, EXIT_REFUSED));
     }
     std::fs::create_dir_all(out.join("images")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", out.join("images").display())))?;
-    if !refs.is_empty() {
+    if let Some(c) = &cache {
+        for r in &cached {
+            crate::image_cache::copy(c, &out.join("images"), &digest_of(r), false).map_err(|e| goat_errors::coded("GB-254", format!("{}: copying {r} from the image cache {}: {e}", out.join("images").display(), c.display())))?;
+        }
+    }
+    if !to_pull.is_empty() {
         let status = Cmd::new("crane").args(pull(&out.join("images"))).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start crane: {e}")))?;
         if !status.success() {
             checks.push(Check { name: "failed".into(), ok: false, detail: format!("crane pull exited {}: the images were not all copied", status.code().unwrap_or(1)), fix: Some("read crane's message above (a registry that refused, a digest it no longer holds), then run again".into()) });
             return Ok(Report::new("bundle", checks, EXIT_REFUSED));
+        }
+        // What was pulled goes into the cache for the next bundle on this host. A cache
+        // that cannot be written leaves this bundle whole, and is named.
+        if let Some(c) = &cache {
+            for r in &to_pull {
+                if let Err(e) = crate::image_cache::copy(&out.join("images"), c, &digest_of(r), true) {
+                    checks.push(row("note", format!("not added to the image cache {}: {r}: {e}", c.display())));
+                }
+            }
         }
     }
     // Each image named in the layout by its pin (io.containerd.image.name), so

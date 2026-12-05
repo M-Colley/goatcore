@@ -51,7 +51,13 @@ site-bundle-zagros-alpha-amd64/
 
 - **Images** are copied by digest from the pin table, the same list the image
   pre-pull reads today (`ops/scripts/standup-images.py --member <group>`).
-  One OCI layout stores each shared layer once. On a goatlite the list is
+  One OCI layout stores each shared layer once. With `GOATBUILDER_IMAGE_CACHE`
+  naming a host-wide OCI layout (built; `crates/goatbuilder/src/image_cache.rs`),
+  an image whose digest the cache holds whole is copied from it and no registry
+  is asked, since a request by digest still counts against a registry's pull
+  limit; crane pulls only the rest, which are then added to the cache. A blob is
+  used only when its bytes have the digest that names it. Unset, every image is
+  pulled. On a goatlite the list is
   `standup-images.py --preset lite` (built): the pinned images, then every
   digest-pinned image the roles of the goatlite's plays run that no pin governs
   (a role default, `group_vars/all.yml`, a template's `default('...')`). The plays
