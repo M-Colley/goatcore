@@ -150,6 +150,17 @@ def test_what_cannot_be_read_is_an_error_never_a_guess(tmp_path):
     assert "error" in f["initramfs"]
 
 
+
+@needs_cryptsetup
+def test_a_first_boot_done_with_recoverable_errors_is_done(tmp_path):
+    # cloud-init status exits 2 when the boot finished with recoverable errors (a
+    # warning such as an interface it could not rename); the status line still says
+    # done. Exit 1 (a critical error) stays an error, as above.
+    d = machine(tmp_path)
+    (d / "bin" / "cloud-init").write_text("#!/bin/sh\nprintf 'status: done\\nextended_status: degraded done\\n'\nexit 2\n")
+    assert facts(d)["first_boot"] == {"finished": True, "status": "done", "recoverable_errors": True}
+
+
 @pytest.mark.skipif(subprocess.run(["unshare", "-r", "true"], capture_output=True).returncode != 0, reason="needs an unprivileged user namespace (unshare -r)")
 @needs_cryptsetup
 def test_as_root_the_test_variables_are_ignored(tmp_path):

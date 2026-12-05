@@ -42,14 +42,14 @@ def at(path):
     return os.path.join(ROOT, path.lstrip("/"))
 
 
-def run(*argv, timeout=60):
-    """A command's stdout, or {"error": ...}."""
+def run(*argv, timeout=60, codes=(0,)):
+    """A command's stdout, or {"error": ...}. codes: the exit codes whose output is read."""
     try:
         r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"error": "%s: %s" % (argv[0], e)}
-    if r.returncode != 0:
+    if r.returncode not in codes:
         said = (r.stderr.strip() or r.stdout.strip()).splitlines()
         return {"error": "%s: %s" % (argv[0], said[0] if said else "exit %d" % r.returncode)}
     return r.stdout
@@ -316,14 +316,17 @@ def kernel_fips():
 
 
 def first_boot():
-    """Whether cloud-init's first boot finished."""
-    status = run("cloud-init", "status", "--long")
+    """Whether cloud-init's first boot finished. cloud-init status exits 2 when the boot
+    finished with recoverable errors; its status line is still read, and that is recorded."""
+    status = run("cloud-init", "status", "--long", codes=(0, 2))
     out = {"finished": os.path.exists(at("/var/lib/cloud/instance/boot-finished"))}
     if failed(status):
         out["status"] = status
     else:
         m = re.search(r"^status:\s*(\S+)", status, re.M)
         out["status"] = m.group(1) if m else {"error": "cloud-init status: no status line"}
+        if re.search(r"^extended_status:\s*degraded", status, re.M):
+            out["recoverable_errors"] = True
     return out
 
 
