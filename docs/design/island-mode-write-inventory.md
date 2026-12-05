@@ -702,6 +702,7 @@ and, for a one-site-only path, when its refusal scenario passes.
 | C39 | 4 | every site, a collision to the resolution queue | `console-c4-invite-token-both-sides`: built | `console-c4-invite-token-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C40 | 3 | every site | `console-c3-invite-revoke-vs-consume`: designed (the in-memory invite store has no Postgres table until C38's is built) | not measured in the partition harness job: designed | n/a |
 | C41 | 4 | every site, a collision to the resolution queue | `kratos-c4-same-email-both-sides`: built | `kratos-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
+| C46 | 2 | one site only: the record's owner | `kratos-c2-reset-2fa-owner-only`: built (the owner's reset holds at both sites after a later save at B: `kratos-c2-reset-2fa-at-a-save-at-b`) | `kratos-c2-reset-2fa-owner-only` with `HARNESS_MODE=delay`: built, run in the partition harness job | built: `kratos-c2-reset-2fa-owner-only` (B's Kratos refuses the reset for an identity A owns, before and after heal, by the store, naming the owner: `hub-authority/kratos.sql` `goat_owner_creds`, ADR 1205 D6; A's reset then removes the second factor at both sites) |
 
 The portal and console paths (§3, §4) get the same three columns once their stores are at the
 multi-writer schema (gate rows I1, I2).
