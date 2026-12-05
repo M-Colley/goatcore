@@ -310,6 +310,12 @@ ca-init --mode dev \
   --gen-root-cert ops/enrollment/ca/dev/root-cert.pem
 ```
 
+The recipients are age public keys, all classic X25519 (`age1...`) or all
+post-quantum hybrid ML-KEM-768 + X25519 (`age1pq1...`, what `age-keygen` 1.4
+makes by default). age refuses to encrypt to a mix, and so does `ca-init`
+(`parseRecipients`, `ops/enrollment/cmd/ca-init/main.go`). This is built:
+`ca-init` and `cert-sign` read either kind of key with `filippo.io/age` v1.3.1.
+
 `--gen-root-cert` is the new flag (§4.3). The root cert PEM goes
 into the bundle generator's input set so future bundles carry
 the trust anchor.

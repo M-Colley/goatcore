@@ -54,7 +54,7 @@ import (
 func main() {
 	mode := flag.String("mode", "dev", "CA mode: dev (age-encrypted file) or prod (YubiKey PIV slot 9c per ADR 0406)")
 	out := flag.String("out", "", "Path to write the age-encrypted CA private key (dev mode only)")
-	recipientsFlag := flag.String("recipients", "", "Comma-separated age X25519 recipient public keys (format: age1...)")
+	recipientsFlag := flag.String("recipients", "", "Comma-separated age recipient public keys, all classic X25519 (age1...) or all post-quantum (age1pq1...)")
 	idFlag := flag.String("id", "", "CA identifier; dev mode prefixes 'dev-', prod mode prefixes 'prod-' if absent. Defaults to <prefix>"+ca.DefaultCAIDStem+"-<date>")
 	genRootCert := flag.String("gen-root-cert", "", "Optional. Path to write a self-signed X.509 v3 root cert generated from the CA key (Block 22J / ADR 0407). Distributes as bundle tls_trust_anchor.")
 	ageIdentity := flag.String("age-identity", "", "Path to age identity file (dev mode only; required if --gen-root-cert is set, to decrypt the just-written key)")
@@ -374,24 +374,52 @@ func loadAgeIdentities(path string) ([]age.Identity, error) {
 	return age.ParseIdentities(f)
 }
 
+// parseRecipients reads a comma-separated list of age public keys. Each is either a
+// classic X25519 key (age1...) or a post-quantum hybrid key (age1pq1..., what age-keygen
+// 1.4.0 makes by default). One CA key's recipients are all one kind: age refuses to
+// encrypt to a mix, because a classic recipient would undo the post-quantum protection.
 func parseRecipients(s string) ([]age.Recipient, error) {
 	parts := strings.Split(s, ",")
 	out := make([]age.Recipient, 0, len(parts))
 	seen := make(map[string]bool)
+	var classicN, pqN int
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
 		}
-		r, err := age.ParseX25519Recipient(p)
+		var (
+			r   age.Recipient
+			key string
+			err error
+		)
+		switch {
+		case strings.HasPrefix(p, "age1pq1"):
+			var h *age.HybridRecipient
+			if h, err = age.ParseHybridRecipient(p); err == nil {
+				r, key = h, h.String()
+				pqN++
+			}
+		case strings.HasPrefix(p, "age1"):
+			var x *age.X25519Recipient
+			if x, err = age.ParseX25519Recipient(p); err == nil {
+				r, key = x, x.String()
+				classicN++
+			}
+		default:
+			return nil, fmt.Errorf("%q is not an age recipient: want an age public key, age1... or age1pq1... (age-keygen -y <identity file> prints it)", p)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%q: %w", p, err)
 		}
-		if seen[r.String()] {
+		if seen[key] {
 			return nil, fmt.Errorf("duplicate age recipient: each recovery key must be distinct")
 		}
-		seen[r.String()] = true
+		seen[key] = true
 		out = append(out, r)
+	}
+	if classicN > 0 && pqN > 0 {
+		return nil, fmt.Errorf("the recipients mix %d classic and %d post-quantum age keys: age encrypts to all classic (age1...) or all post-quantum (age1pq1...) keys, never a mix; make the others the same kind (age-keygen 1.4 makes post-quantum keys by default and classic ones with -pq=false; age-keygen 1.3 makes post-quantum ones with -pq)", classicN, pqN)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no valid age recipients parsed")

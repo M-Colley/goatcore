@@ -333,6 +333,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      # tests/test_mint_ca_postquantum.py builds ca-init and cert-sign (ops/enrollment),
+      # which import piv-go: cgo, with libpcsclite-dev from deps below.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: false
       - name: deps
         # The collections come from the image this repository publishes
         # (ops/ci/ansible-collections.sh); Galaxy only when their inputs changed, bounded
@@ -346,8 +352,13 @@ jobs:
           dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
           dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist ansible-core yamllint
           dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-          dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server
+          dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
           dep "ansible collections" ops/ci/ansible-collections.sh install
+      # The CA mint end to end, a classic and a post-quantum age key through
+      # mint-site-certs.sh, on its own so each result is named in the log (the run
+      # below prints only its last lines). A tool that does not build fails it.
+      - name: CA mint with a classic and a post-quantum age key
+        run: python3 -m pytest -rA -q tests/test_mint_ca_postquantum.py
       - name: Python tests
         # openssh-server (deps) lets tests reach a host over a real loopback sshd,
         # as the edge role's core-on-another-host tests do; with
@@ -362,7 +373,7 @@ jobs:
           export PYTHONPATH="$PWD/ops/consistency/python"
           # -n auto: one worker per runner core. A test that fails only here shares a
           # port, a path or a file with another test.
-          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
+          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
 
   # The federation standup tests, apart from python-and-ansible: they were 78%
   # of its pytest time (measured 2026-11-19 on main: 1085 of 1399 test-seconds,

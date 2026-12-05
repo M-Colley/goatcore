@@ -39,7 +39,7 @@ A goatlite's certificate authority is minted on the first run with one holder: t
 
 Phase 4, or the render step before it, runs `ca-init --mode dev --allow-single-recipient` with the learner's age key as the single recipient (`ops/scripts/mint-site-certs.sh:207`). The private key is an ECDSA P-256 key in SEC 1 DER form, age-encrypted to the recipient list (`ops/enrollment/ca/age_ca.go:23`, `ops/enrollment/ca/age_ca.go:105`), stored at `~/.goat/state/<name>-ca/ca.key.age`. The root certificate is committed at `ops/enrollment/ca/<name>/root-cert.pem` and the public key at `ops/enrollment/public-keys/<ca_id>.pem`. A lite run mints no intermediate. SPIRE runs its own self-signed authority and does not chain to this root, so nothing below touches SPIRE.
 
-Outside goatlite, `ca-init` refuses fewer than two recipients (`ops/enrollment/cmd/ca-init/main.go:160`, `ops/enrollment/cmd/ca-init/main.go:407`), and `ca-init --verify` reports a key with fewer than two as a problem (`ops/enrollment/cmd/ca-init/verify.go:55`).
+Outside goatlite, `ca-init` refuses fewer than two recipients (`ops/enrollment/cmd/ca-init/main.go:160`, `ops/enrollment/cmd/ca-init/main.go:435`), and `ca-init --verify` reports a key with fewer than two as a problem (`ops/enrollment/cmd/ca-init/verify.go:55`).
 
 ### 3.2 The three options
 
