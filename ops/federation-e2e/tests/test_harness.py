@@ -470,7 +470,7 @@ def accept_runs_a_given_command_checks():
     stub = r"""set -u; T="$1"; WORK="$1/work"; HERE="$1/here"; HP=hp; NP=np; PL_PORT=1; ZENOH_IMAGE=z; GB=gb
 gb() { echo "usage: federate test <partner>"; }
 drv_host() { echo "drv-$1"; }; core_ip() { echo 192.0.2.1; }; edge_ip() { echo 192.0.2.2; }; drill_reach_ip() { echo 192.0.2.3; }
-host_exec() { :; }; far_ca_from() { echo CA > "$3"; }
+host_exec() { :; }; far_ca_from() { echo CA > "$3"; }; probe_leaves_mint() { for f in forged impersonate; do echo x > "$4/$f-cert.pem"; echo x > "$4/$f-key.pem"; done; }
 oc_env() { OC_ENV=(-e BASE=1); }; oc_env_more() { OC_ENV+=(-e MORE=1); }; oc_as() { echo "--as $1"; }
 docker() {
   case "$1" in
@@ -2414,6 +2414,59 @@ def readmit_core_may_be_unchanged_checks():
     check("ADMIT_READMIT=1 review_and_admit" in ra, "rotation.sh: rot_admit does not mark its admissions as re-admissions (ADMIT_READMIT=1)")
 
 
+def probe_leaves_from_agreed_issuer_checks():
+    """Phase 14's forged-name and impersonation probes hold leaves the partner's CA minted. The
+    partner's edge must let them through TLS, so they come from the CA that issued the partner's
+    agreed leaf at the time acceptance runs, not the CA the lab minted at setup: after a CA
+    rotation retires that one, a leaf it issued never reaches the edge's log and both checks
+    read BLOCKED. probe_leaves_mint finds that CA among the side's keys and mints from it."""
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    m = re.search(r"^probe_leaves_mint\(\) \{.*?^\}$", eng, re.S | re.M)
+    with tempfile.TemporaryDirectory() as d:
+        k = os.path.join(d, "xab", "keys"); os.makedirs(k)
+        sh = ('set -e; k="$1"; for n in ca ca-next; do openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes '
+              '-keyout "$k/$n-key.pem" -out "$k/$n.pem" -days 30 -subj "/CN=xab $n" 2>/dev/null; done; '
+              'openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$k/agreed-key.pem" -out "$k/agreed.csr" -subj "/CN=fed.xab.xaa" 2>/dev/null; '
+              'printf "basicConstraints=CA:FALSE\\n" > "$k/a.ext"; '
+              'openssl x509 -req -in "$k/agreed.csr" -CA "$k/ca-next.pem" -CAkey "$k/ca-next-key.pem" -CAcreateserial -out "$1/agreed-cert.pem" -days 30 -extfile "$k/a.ext" 2>/dev/null')
+        subprocess.run(["bash", "-c", sh, "x", k], check=True, capture_output=True)
+        out = os.path.join(d, "out"); os.makedirs(out)
+        p = subprocess.run(["bash", "-c", (m.group(0) if m else "") + '\nWORK="$1" probe_leaves_mint xab xaa "$2/agreed-cert.pem" "$3"', "x", d, k, out],
+                           capture_output=True, text=True)
+        def verify(ca, leaf):
+            return subprocess.run(["openssl", "verify", "-CAfile", os.path.join(k, ca), os.path.join(out, leaf)], capture_output=True).returncode == 0
+        ok = m is not None and p.returncode == 0 and all(os.path.exists(os.path.join(out, f)) for f in ("forged-cert.pem", "forged-key.pem", "impersonate-cert.pem", "impersonate-key.pem"))
+        check(ok and verify("ca-next.pem", "forged-cert.pem") and verify("ca-next.pem", "impersonate-cert.pem")
+              and not verify("ca.pem", "forged-cert.pem"),
+              f"engine.sh: probe_leaves_mint does not mint the probe leaves from the CA that issued the agreed leaf: rc {p.returncode} {p.stdout.strip()[-200:]} {p.stderr.strip()[-300:]}")
+        if ok:
+            subj = lambda f: subprocess.run(["openssl", "x509", "-in", os.path.join(out, f), "-noout", "-subject"], capture_output=True, text=True).stdout
+            check("fed.xab.forged.01" in subj("forged-cert.pem") and "core-xaa" in subj("impersonate-cert.pem"),
+                  f"engine.sh: probe_leaves_mint's probe names are not the setup's (fed.<side>.forged.01, core-<partner>): {subj('forged-cert.pem')} {subj('impersonate-cert.pem')}")
+        # Mid-announce the drive's CA pair is split (units/rotation-keys.d/ca.sh): ca-current.pem is
+        # still the old CA, which issued the agreed leaf, while ca-current-key.pem is already the
+        # next CA's key. That pair cannot mint; the CA whose own key matches it (ca.pem) does.
+        sh2 = ('set -e; k="$1"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$k/old-key.pem" -out "$k/ca-old.pem" -days 30 -subj "/CN=xab old" 2>/dev/null; '
+               'cp "$k/ca-old.pem" "$k/aa-split.pem"; cp "$k/ca-next-key.pem" "$k/aa-split-key.pem"; cp "$k/old-key.pem" "$k/ca-old-key.pem"; '
+               'openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$k/a2-key.pem" -out "$k/a2.csr" -subj "/CN=fed.xab.xaa" 2>/dev/null; '
+               'openssl x509 -req -in "$k/a2.csr" -CA "$k/ca-old.pem" -CAkey "$k/old-key.pem" -CAcreateserial -out "$1/agreed-old.pem" -days 30 -extfile "$k/a.ext" 2>/dev/null')
+        subprocess.run(["bash", "-c", sh2, "x", k], check=True, capture_output=True)
+        out2 = os.path.join(d, "out2"); os.makedirs(out2)
+        p = subprocess.run(["bash", "-c", (m.group(0) if m else "") + '\nWORK="$1" probe_leaves_mint xab xaa "$2/agreed-old.pem" "$3"', "x", d, k, out2],
+                           capture_output=True, text=True)
+        v = subprocess.run(["openssl", "verify", "-CAfile", os.path.join(k, "ca-old.pem"), os.path.join(out2, "forged-cert.pem")], capture_output=True).returncode == 0
+        check(m is not None and p.returncode == 0 and v,
+              f"engine.sh: probe_leaves_mint fails on a CA file whose key file is another CA's (mid-announce): rc {p.returncode} {p.stdout.strip()[-200:]} {p.stderr.strip()[-200:]}")
+        os.remove(os.path.join(k, "ca-next-key.pem"))
+        p = subprocess.run(["bash", "-c", (m.group(0) if m else "") + '\nWORK="$1" probe_leaves_mint xab xaa "$2/agreed-cert.pem" "$3"', "x", d, k, out],
+                           capture_output=True, text=True)
+        check(m is not None and p.returncode != 0 and "agreed" in (p.stdout + p.stderr),
+              "engine.sh: probe_leaves_mint does not refuse, naming the agreed leaf, when no CA it holds a key for issued it")
+    oc = read_text(os.path.join(ROOT, "units", "onecmd.sh"))
+    check('probe_leaves_mint "$them" "$s" "$pl/agreed-cert.pem" "$pl"' in oc and 'keys/forged.pem" "$pl/forged-cert.pem"' not in oc,
+          "onecmd.sh: oc_accept still copies the setup's probe leaves instead of minting them from the agreed leaf's issuer")
+
+
 def driver_pull_meets_staged_copy_checks():
     """goatbuilder's phase 10 stages peerings.yml in the driver's checkout, uncommitted, for
     review. core_declare then commits the reviewed copy to the trunk and pulls it on the driver:
@@ -2939,6 +2992,7 @@ role_core_commits_ca_root_checks()
 rotation_ca_checks()
 rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
+probe_leaves_from_agreed_issuer_checks()
 readmit_core_may_be_unchanged_checks()
 rotation_ca_placement_checks()
 rotation_partner_fps_checks()

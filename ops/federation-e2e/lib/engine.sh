@@ -304,6 +304,34 @@ gen_sovereign() { # $1 sovereign: its CA, its signing key, its operator's identi
   git -C "$d/clone" fetch -q origin
 }
 
+# Phase 14's forged-name and impersonation probes hold leaves side $1's CA minted (a name
+# nobody agreed, fed.$1.forged.01, and the far core's name, core-$2). The partner's edge must
+# let them through TLS, so they are minted when acceptance runs, from the CA among $1's keys
+# that issued $1's agreed leaf ($3): across a CA rotation that is the next CA, and the setup's
+# CA may already be retired. Written to $4 as forged-cert/key.pem and impersonate-cert/key.pem.
+probe_leaves_mint() { # $1 side whose CA mints, $2 partner, $3 $1's agreed leaf, $4 out dir
+  local k="$WORK/$1/keys" c ca="" t
+  for c in "$k"/*-key.pem; do
+    c="${c%-key.pem}.pem"
+    if ! { [ -f "$c" ] && openssl x509 -in "$c" -noout -text 2>/dev/null | grep -q 'CA:TRUE'; }; then continue; fi
+    # The key file must be this CA's own: mid-announce the drive's pair is split (its key moves
+    # to the next CA before its certificate does).
+    [ "$(openssl x509 -in "$c" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "${c%.pem}-key.pem" -pubout 2>/dev/null)" ] || continue
+    openssl verify -CAfile "$c" "$3" >/dev/null 2>&1 && { ca="$c"; break; }
+  done
+  [ -n "$ca" ] || { echo "probe_leaves_mint: no CA among $k with its key issued $1's agreed leaf $3"; return 1; }
+  t="$(mktemp -d)"
+  printf 'subjectAltName=DNS:fed.%s.forged.01\nbasicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' "$1" > "$t/forged.ext"
+  printf 'subjectAltName=DNS:core-%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' "$2" > "$t/impersonate.ext"
+  if ! { openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$4/forged-key.pem" -out "$t/forged.csr" -subj "/CN=fed.$1.forged.01" 2>/dev/null \
+    && openssl x509 -req -in "$t/forged.csr" -CA "$ca" -CAkey "${ca%.pem}-key.pem" -CAcreateserial -CAserial "$t/serial" -out "$4/forged-cert.pem" -days 30 -extfile "$t/forged.ext" 2>/dev/null \
+    && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$4/impersonate-key.pem" -out "$t/impersonate.csr" -subj "/CN=core-$2" 2>/dev/null \
+    && openssl x509 -req -in "$t/impersonate.csr" -CA "$ca" -CAkey "${ca%.pem}-key.pem" -CAserial "$t/serial" -out "$4/impersonate-cert.pem" -days 30 -extfile "$t/impersonate.ext" 2>/dev/null; }; then
+    rm -r "${t:?}"; echo "probe_leaves_mint: could not mint the probe leaves from $ca"; return 1
+  fi
+  rm -r "${t:?}"
+}
+
 start_host() { # $1 name, $2 sovereign, $3 internal ip, [more docker run arguments]
   local n="$1" s="$2" ip="$3"; shift 3
   docker run -d --name "$n" --hostname "$n" "${LABEL[@]}" "${NOPROXY[@]}" --privileged --cgroupns=private \

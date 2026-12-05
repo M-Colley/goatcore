@@ -302,8 +302,7 @@ oc_accept() { # $1 us, $2 them
   # by, as its own edge does (across our CA's rotation, the next CA from announce on).
   docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/pki/peering-outward.pem" "$pl/agreed-cert.pem"
   docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/pki/peering-outward-key.pem" "$pl/agreed-key.pem"
-  cp "$WORK/$them/keys/forged.pem" "$pl/forged-cert.pem"; cp "$WORK/$them/keys/forged-key.pem" "$pl/forged-key.pem"
-  cp "$WORK/$them/keys/impersonate-$s.pem" "$pl/impersonate-cert.pem"; cp "$WORK/$them/keys/impersonate-$s-key.pem" "$pl/impersonate-key.pem"
+  probe_leaves_mint "$them" "$s" "$pl/agreed-cert.pem" "$pl" || return 1
   far_ca_from "$(drv_host "$them")" "/var/lib/goat-federation/$s" "$pl/far-ca.pem" || return 1
   chmod 0644 "$pl"/*-cert.pem "$pl/far-ca.pem"; chmod 0600 "$pl"/*-key.pem
   docker cp -q "$(drv_host "$s"):/var/lib/goat-federation/$them/agreement.json" "$pl/agreement.json"
