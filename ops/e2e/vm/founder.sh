@@ -584,6 +584,22 @@ on_laptop 'out=$(ip -o -4 addr | awk "/10.0.2.15/{print \$2}"); lan=$(ip -o -4 a
 for h in $HOSTS; do wait_for on_laptop "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o BatchMode=yes $(host_user "$h")@10.88.0.$h 'cloud-init status --wait >/dev/null 2>&1; true'"; done
 
 STEPS="$RECORD/steps.jsonl"; : > "$STEPS"; FAILS=0; STOPPED=""; NOT_RUN=(); STAND_INS=(); DECLS=()
+# lab_clock <n>: set lab VM 10.88.0.<n>'s clock from this machine's, once, before the
+# standup. A QEMU guest boots from an emulated RTC that counts whole seconds, so a box can
+# start up to a second out. Chrony first starts in phase 5 (site-bootstrap.yml, role
+# ntp-hygiene), which steps the clock only while no container runs, so a lab box could
+# meet phase 5's smoke-test ceiling (0.1 s, unchanged) still slewing. The time goes on
+# standard input after both ssh hops are open, so connection time is not in it. The
+# box answers with its own time on receipt, which the record keeps as the offset after
+# the set (it includes one pipe crossing). LAB ONLY: the real machine keeps its clock.
+lab_clock() {
+  [ -n "$REAL" ] && [ "$1" = "$REAL_N" ] && return 0
+  local out
+  out=$({ sleep 3; date -u +%s.%N; sleep 1; date -u +%s.%N; } | on_laptop "ssh -o BatchMode=yes -o ConnectTimeout=10 $(host_user "$1")@10.88.0.$1 'read t && sudo -n date -u -s @\$t >/dev/null && read t2 && echo \"\$t2 \$(date -u +%s.%N)\"'") || die "could not set lab VM 10.88.0.$1's clock from this machine's"
+  echo "10.88.0.$1 $out" | awk '{ printf "%s clock set from this machine; offset after the set %+.3f s\n", $1, $3 - $2 }' >> "$RECORD/lab-clock.log"
+}
+for h in $HOSTS; do lab_clock "$h"; done
+DECLS+=("each lab VM's clock was set from this machine's clock after boot, before the standup ($RECORD/lab-clock.log; this machine: $(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown) NTP-synchronized): a QEMU guest boots from a whole-second RTC, and phase 5's 0.1 s NTP smoke-test ceiling is unchanged")
 [ -z "$REAL" ] || STAND_INS+=("the real machine's link to the lab's LAN segment: ops/e2e/vm/node-link.py carries the segment's frames between this machine (the segment end, port $LINK_PORT) and $REAL_ADDR, where the unit goat-lab-link makes lan0 at 10.88.0.$REAL_N; the machine is otherwise as it was, $(tr '\n' ';' < "$RECORD/real-node.txt")")
 # step <name> <command on the laptop>
 step() {
