@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 NAME = "standup-written.json"
@@ -87,3 +88,17 @@ def is_recorded(repo, rel):
         return bool(want) and digest(Path(repo) / rel) == want
     except OSError:
         return False
+
+
+def main(argv):
+    """`standup_written.py record <tree> <file>...`: for a step that is not
+    Python (a play's merge into a tracked inventory)."""
+    if len(argv) < 3 or argv[0] != "record":
+        print("usage: standup_written.py record <tree> <file>...", file=sys.stderr)
+        return 2
+    record(argv[1], argv[2:])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

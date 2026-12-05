@@ -9,7 +9,7 @@
 # scratch overlay with a bare origin, assembles them, and checks each verdict:
 #   current -> 0, prints the goatcore commit; ledger describe names both commits
 #   overlay main moved in a deploy path -> GB-064; in docs/ only -> 0
-#   an overlay file edited in the tree -> GB-064; a goatcore file edited -> GB-064
+#   an overlay file edited in the tree -> GB-607; a goatcore file edited -> GB-064
 #   HEAD not at goatcore.ref -> GB-064; -dirty overlay -> GB-064
 #   no overlay checkout -> GB-065 (offline: 0); overlay origin gone -> GB-065
 #   pinned GOAT_FRESH_SOURCE_TRUNK -> 0 with no fetch
@@ -105,7 +105,7 @@ assemble
 expect "re-assembled tree runs" 0 "$CORE" fs
 
 echo "x: hand" > "$S/t/ops/ansible/group_vars/x_hosts/vars.yml"
-expect "overlay file edited in the tree" 1 "edited after assembly" fs
+expect "overlay file edited in the tree" 1 "GB-607 REFUSE.*edited after assembly" fs
 assemble
 echo "- debug: msg=hand" > "$S/t/ops/ansible/roles/x/tasks/main.yml"
 expect "goatcore file edited in the tree" 1 "neither goatcore" fs

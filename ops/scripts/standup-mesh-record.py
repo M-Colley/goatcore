@@ -17,6 +17,11 @@ This reads it and, for the site's hosts in inventory order:
      site's choice, not this step's). With --add-missing it adds the line
      (and the group's section, and the file): join-node passes it, since it
      reaches the node at its mesh address from phase 12 on.
+  2b. inventory/doors.yaml, the door registry: each host's mesh_ip under its
+     goatnet's door (a joiner's under its founder's, join_founder_site). With
+     --add-missing a host the door does not list gains its entry there, with
+     gv_group <group>. No registry, or no door for the site or its founder,
+     is left as it is.
   3. the cert manifest's router leaf: a literal SAN equal to the previous
      mesh_ip_a / mesh_ip_b is replaced with the new one.
   4. when anything above changed, or the router pair is missing: the router
@@ -174,6 +179,100 @@ def leaves_dir(manifest_text, site, repo=DEFAULT_REPO):
     return Path(os.path.expanduser(d.strip('"\'')))
 
 
+FLOW_ENTRY = re.compile(r"^(?P<indent>[ \t]+)- \{(?P<body>.*)\}[ \t]*(#.*)?$")
+
+
+def _door_block(lines, door):
+    """(first, end) line indexes of `door`'s mgmt list entries in doors.yaml's
+    lines: `first` is the `mgmt:` line, `end` one past the last entry. None when
+    the door or its list is not there in the one-entry-per-line shape."""
+    start = next((i for i, l in enumerate(lines) if re.fullmatch(rf"  {re.escape(door)}:[ \t]*(#.*)?", l)), None)
+    if start is None:
+        return None
+    stop = next((i for i in range(start + 1, len(lines)) if lines[i].strip() and not lines[i].lstrip().startswith("#")
+                 and len(lines[i]) - len(lines[i].lstrip()) <= 2), len(lines))
+    mgmt = next((i for i in range(start + 1, stop) if re.fullmatch(r"    mgmt:[ \t]*(#.*)?", lines[i])), None)
+    if mgmt is None:
+        return None
+    end = mgmt + 1
+    while end < stop and (FLOW_ENTRY.match(lines[end]) or not lines[end].strip() or lines[end].lstrip().startswith("#")):
+        end += 1
+    while end > mgmt + 1 and not FLOW_ENTRY.match(lines[end - 1]):
+        end -= 1
+    return mgmt, end
+
+
+def set_door_mesh_ip(text, door, host, ip, door_group, gv_group, add):
+    """Set `host`'s mesh_ip under `door` in doors.yaml's text, editing only that
+    entry's line; with `add`, a host the door does not list gains its entry
+    after the door's last. Returns (text, "set" | "same" | "added" | "absent" | "unreadable")."""
+    lines = text.split("\n")
+    block = _door_block(lines, door)
+    if block is None:
+        return text, "unreadable"
+    mgmt, end = block
+    name = re.compile(rf"(^|,)\s*name:\s*['\"]?{re.escape(host)}['\"]?\s*(,|$)")
+    for i in range(mgmt + 1, end):
+        m = FLOW_ENTRY.match(lines[i])
+        if not m or not name.search(m.group("body")):
+            continue
+        cur = re.search(r"\bmesh_ip:\s*['\"]?([^,'\"}\s]*)['\"]?", lines[i])
+        if cur and cur.group(1) == ip:
+            return text, "same"
+        if cur:
+            lines[i] = lines[i][:cur.start()] + f"mesh_ip: {ip}" + lines[i][cur.end():]
+        else:
+            lines[i] = re.sub(rf"(name:\s*['\"]?{re.escape(host)}['\"]?)", rf"\1, mesh_ip: {ip}", lines[i], count=1)
+        return "\n".join(lines), "set"
+    if not add:
+        return text, "absent"
+    last = next((lines[i] for i in range(end - 1, mgmt, -1) if FLOW_ENTRY.match(lines[i])), None)
+    indent = FLOW_ENTRY.match(last).group("indent") if last else "      "
+    lines.insert(end, f"{indent}- {{name: {host}, mesh_ip: {ip}, group: {door_group}, gv_group: {gv_group}}}")
+    return "\n".join(lines), "added"
+
+
+def record_door(repo, site, group, hosts, ips, add):
+    """Record each host's mesh address in the door registry
+    (inventory/doors.yaml), the third file that carries it: under the site's own
+    door, else under its founder's (`join_founder_site`), where a joiner's nodes
+    are listed with gv_group <site>_hosts. A registry or door that is not there
+    is left as it is: declaring a door is the goatnet's (docs/design/env-doors.md)."""
+    reg = repo / "ops/ansible/inventory/doors.yaml"
+    if not reg.is_file():
+        return
+    try:
+        import yaml
+        doors = (yaml.safe_load(reg.read_text()) or {}).get("doors") or {}
+    except Exception as e:  # noqa: BLE001 -- an unreadable registry is named, not fatal to the record
+        print(f"  doors.yaml: not read ({e}); the door registry is not updated")
+        return
+    core = repo / "ops/ansible/group_vars" / (site.replace("-", "_") + "_hosts") / "vars.yml"
+    founder = ""
+    if core.is_file():
+        m = re.search(r"^join_founder_site:[ \t]*['\"]?([A-Za-z0-9_.-]+)", core.read_text(), re.M)
+        founder = m.group(1) if m else ""
+    door = site if site in doors else founder if founder in doors else None
+    if door is None:
+        print(f"  doors.yaml: no door for {site}{f' or its founder {founder}' if founder else ''}; the door registry is not updated")
+        return
+    entries = (doors.get(door) or {}).get("mgmt") or []
+    door_group = next((e.get("group") for e in entries if isinstance(e, dict) and e.get("group")), f"{door.replace('-', '_')}_door_hosts")
+    text = reg.read_text()
+    for host in hosts:
+        text, st = set_door_mesh_ip(text, door, host, ips[host], door_group, group, add)
+        if st == "unreadable":
+            print(f"  doors.yaml: the door {door} has no mgmt list of one-line entries; add `- {{name: {host}, mesh_ip: {ips[host]}, group: {door_group}, gv_group: {group}}}` under it")
+            return
+        if st == "absent":
+            print(f"  {host}: not listed under the door {door} in doors.yaml; its entry is unchanged")
+        else:
+            print(f"  {host}: doors.yaml [{door}] mesh_ip={ips[host]}{' — unchanged' if st == 'same' else ' (added)' if st == 'added' else ''}")
+    if text != reg.read_text():
+        reg.write_text(text)
+        record_written(repo, [reg])
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("site")
@@ -251,6 +350,8 @@ def main(argv):
         inv.parent.mkdir(parents=True, exist_ok=True)
         inv.write_text(itext)
         record_written(repo, [inv])
+
+    record_door(repo, a.site, group, hosts, ips, a.add_missing)
 
     if group != core:
         print(f"  [{group}] is not the site's core group: its router leaf is not this node's")

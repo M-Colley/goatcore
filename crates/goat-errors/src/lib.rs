@@ -702,6 +702,21 @@ mod tests {
         assert_eq!(stale.hits[0].code, "X-ANSIBLE-005");
     }
 
+    /// A file of an assembled tree that differs from the overlay commit (a
+    /// stand-up rendered it, or a hand edited it) is its own refusal (GB-607),
+    /// whose fix is to commit it to the overlay: not the stale checkout
+    /// (X-ANSIBLE-005) the preflight's following line used to make it read as.
+    #[test]
+    fn a_tree_edited_after_assembly_is_gb_607_not_a_stale_checkout() {
+        let text = "fresh-source: GB-607 REFUSE — 1 file(s) this tree deploys from differ from overlay commit 0123456789ab (edited after assembly); refusing before any host is touched (contract C3).\n  changed or missing:\n    ops/ansible/inventory/doors-groupvars.ini\nansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>\n";
+        let i = interpret(text);
+        let codes = i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes[0], "GB-607", "{codes:?}");
+        assert!(!codes.contains(&"X-ANSIBLE-005"), "{codes:?}");
+        assert!(i.hits[0].entry.fixes.iter().any(|f| f.contains("overlay")), "{:?}", i.hits[0].entry.fixes);
+        assert!(!i.hits[0].entry.fixes.iter().any(|f| f.contains("pull")), "{:?}", i.hits[0].entry.fixes);
+    }
+
     /// bash -u's own words when a command reads a variable that is not set:
     /// the one line a phase leaves when it stops before its program starts.
     #[test]

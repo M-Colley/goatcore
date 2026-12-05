@@ -44,7 +44,21 @@ else `deploy.aws_profile` in `ops/goatbuilder/goatbuilder.yaml`). The generator 
 reformats**: a goatnet already present (the legacy hand-written zagros / zagros-prod
 blocks, with their own comments) is left untouched; only a goatnet missing from a
 file gets its block appended. The golden-path linter runs `--all --check` as a
-drift-gate.
+drift-gate. The rendered inventories are tracked by the overlay, so the
+generator records what it writes as the stand-up's own (`ops/scripts/lib/standup_written.py`):
+the source-of-record check of the run's next play names them to commit to the
+overlay instead of refusing them. **Built.**
+
+The registry carries each management host's mesh address (`mesh_ip`), as the
+group_vars and the mesh inventory do. `standup-mesh-record.py` (standup phase 8,
+join-node phase 10) writes all three: it updates a listed host's `mesh_ip` under
+its goatnet's door, a joiner's under its founder's (`join_founder_site`), and,
+for join-node (`--add-missing`), adds a joiner's node to its founder's door with
+`gv_group: <site>_hosts`, so the joiner's first standup finds its door. A site
+with no door, and no founder's door, is left as it is: declaring a door is the
+goatnet's. **Built.** Not built: the generator adds, never reformats, so a mesh
+address that changes on re-enrolment reaches `doors.yaml` but not a host line
+the door inventories already carry.
 
 **How the driver decides, per goatnet** (`deploy-component.sh`, in this order):
 the mesh when the laptop's NetBird profile *is* that goatnet with `Management:

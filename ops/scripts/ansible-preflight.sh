@@ -552,7 +552,9 @@ FS_ARGS=(--repo "$REPO_ROOT")
 [ "$ASSEMBLED" = 1 ] || FS_ARGS+=(--remote "$TRUNK_REMOTE")
 [ -n "${GOAT_FRESH_SOURCE_TRUNK:-}" ] && FS_ARGS+=(--quiet)
 if ! trunk_sha="$("$SCRIPT_DIR/fresh-source.sh" "${FS_ARGS[@]}")"; then
-  echo "ansible-preflight: REFUSE — see fresh-source above. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+  # Not "ansible-preflight: REFUSE": that prefix reads as X-ANSIBLE-005 (pull
+  # main), and fresh-source's own refusal above carries the code that names the fix.
+  echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
   exit 1
 fi
 TRUNK_CMP="${trunk_sha:-$TRUNK_REMOTE/main}"

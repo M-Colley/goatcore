@@ -386,8 +386,8 @@ fn an_edited_digest_in_an_assembled_tree_fails_the_dry_run() {
     std::fs::copy(overlay.join("goatcore.ref"), w.repo.join("goatcore.ref")).unwrap();
     both(&w, Some("x"), &[], &["DRY: nothing was read"]);
     w.write(PINS, &pin.replace("3c3c3c", "4d4d4d"));
-    both(&w, Some("x"), &["fresh-source", "intent"], &["GB-064", "GB-383"]);
-    both_refuse_for_real(&w, Some("x"), &["GB-064"]);
+    both(&w, Some("x"), &["fresh-source", "intent"], &["GB-607", "GB-383"]);
+    both_refuse_for_real(&w, Some("x"), &["GB-607"]);
 }
 
 /// The parity gate (ops/goatbuilder/parity-deploy.sh) reads `-o json deploy

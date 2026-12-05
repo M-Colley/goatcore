@@ -71,7 +71,7 @@ class Pure(unittest.TestCase):
         self.assertIn("  - name: portal\n    sans:\n      - 100.127.0.41", t)
 
 
-class Run(unittest.TestCase):
+class Site(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         r = Path(self.tmp.name)
@@ -97,6 +97,9 @@ class Run(unittest.TestCase):
 
     def run_it(self, *extra):
         return smr.main(["demo", "--ips", str(self.ips), "--repo", str(self.repo), *extra])
+
+
+class Run(Site):
 
     def test_records_everything_and_remints_once(self):
         self.assertEqual(self.run_it(), 0)
@@ -184,6 +187,81 @@ class Run(unittest.TestCase):
         (self.repo / "ops/enrollment/manifests/demo-certs.yaml").unlink()
         self.assertEqual(self.run_it("--no-mint"), 0)
         self.assertEqual(self.run_it(), 1)
+
+
+DOORS = """# How a laptop reaches each goatnet.
+doors:
+  alpha:
+    type: ssm
+    instance: i-0abc
+    region: eu-central-1
+    port: 12250
+    user: ops
+    mgmt:
+      - {name: mgmt-alpha-01, mesh_ip: 100.127.0.1, group: alpha_door_hosts, gv_group: alpha_hosts, landed: true}
+      - {name: mgmt-alpha-02, mesh_ip: 100.127.0.2, group: alpha_door_hosts, gv_group: alpha_hosts}
+  other:
+    type: direct
+    host: 192.0.2.7
+    user: ops
+    mgmt:
+      - {name: mgmt-other-01, router_role: A, group: other_door_hosts, gv_group: other_hosts, landed: true}
+"""
+
+
+class DoorRegistry(Site):
+    """The door registry (inventory/doors.yaml) carries each management host's
+    mesh address too; the standup's first phase renders the door inventories
+    from it, so the step records the address there as well."""
+
+    def setUp(self):
+        super().setUp()
+        self.doors = self.repo / "ops/ansible/inventory/doors.yaml"
+
+    def test_a_listed_host_gets_its_new_address_and_nothing_else_changes(self):
+        self.doors.write_text(DOORS.replace("alpha", "demo"))
+        smr.site_hosts = lambda repo, group: ["mgmt-demo-01", "mgmt-demo-02"]
+        self.ips.write_text(json.dumps({"mgmt-demo-02": "100.127.0.51"}))
+        self.assertEqual(self.run_it("--no-mint"), 0)
+        want = DOORS.replace("alpha", "demo").replace("mgmt-demo-02, mesh_ip: 100.127.0.2,", "mgmt-demo-02, mesh_ip: 100.127.0.51,")
+        self.assertEqual(self.doors.read_text(), want)
+        self.assertEqual(self.run_it("--no-mint"), 0)
+        self.assertEqual(self.doors.read_text(), want, "a second run changes nothing")
+
+    def test_a_joiners_node_is_listed_under_its_founders_door(self):
+        self.doors.write_text(DOORS)
+        gv = self.repo / "ops/ansible/group_vars/demo_hosts/vars.yml"
+        gv.write_text(GV + "goatnet_founder: false\njoin_founder_site: alpha\n")
+        self.ips.write_text(json.dumps({"mgmt-demo-01": "100.127.0.50"}))
+        self.assertEqual(self.run_it("--add-missing", "--no-mint"), 0)
+        text = self.doors.read_text()
+        line = "      - {name: mgmt-demo-01, mesh_ip: 100.127.0.50, group: alpha_door_hosts, gv_group: demo_hosts}\n"
+        self.assertEqual(text, DOORS.replace("  other:\n", line + "  other:\n"))
+        # The door generator now finds the joiner's door (it had none before).
+        spec = importlib.util.spec_from_file_location("gdi", HERE / "generate-door-inventory.py")
+        gdi = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gdi)
+        door = gdi._resolve_door("demo", gdi._load_registry(text))
+        self.assertIsNotNone(door)
+        self.assertIn("mgmt-demo-01", [h["name"] for h in door["mgmt"]])
+        # Re-enrolment moves the address; the line stays one line.
+        self.ips.write_text(json.dumps({"mgmt-demo-01": "100.127.0.52"}))
+        self.assertEqual(self.run_it("--add-missing", "--no-mint"), 0)
+        self.assertEqual(self.doors.read_text(), text.replace("100.127.0.50", "100.127.0.52"))
+
+    def test_a_host_is_added_to_a_door_only_when_asked(self):
+        self.doors.write_text(DOORS)
+        gv = self.repo / "ops/ansible/group_vars/demo_hosts/vars.yml"
+        gv.write_text(GV + "join_founder_site: alpha\n")
+        self.assertEqual(self.run_it("--no-mint"), 0)
+        self.assertEqual(self.doors.read_text(), DOORS)
+
+    def test_no_registry_or_no_door_changes_nothing_and_is_not_a_refusal(self):
+        self.assertEqual(self.run_it("--add-missing", "--no-mint"), 0)
+        self.assertFalse(self.doors.exists(), "no registry is made")
+        self.doors.write_text(DOORS)
+        self.assertEqual(self.run_it("--add-missing", "--no-mint"), 0)
+        self.assertEqual(self.doors.read_text(), DOORS, "a site with no door and no founder's door is left alone")
 
 
 if __name__ == "__main__":

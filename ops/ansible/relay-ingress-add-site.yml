@@ -190,6 +190,17 @@
       register: _merge
       changed_when: "'CHANGED' in _merge.stdout_lines"
 
+    - name: Record the alias file as this stand-up's own write (the next play's source-of-record check names it to commit, not refuses it)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/lib/standup_written.py"
+          - record
+          - "{{ playbook_dir }}/../.."
+          - "{{ _alias_file }}"
+      changed_when: false
+      when: _merge is changed
+
     - name: Note — commit the alias file if it changed
       ansible.builtin.debug:
         msg: >-

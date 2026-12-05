@@ -117,6 +117,9 @@ on:
       - 'ops/ci/test-source-of-record.sh'
       - 'ops/scripts/env-door.sh'
       - 'ops/scripts/generate-door-inventory.py'
+      - 'tests/test_door_inventory_records_its_write.py'
+      - 'ops/scripts/lib/standup_written.py'
+      - 'ops/ansible/relay-ingress-add-site.yml'
       - 'ops/scripts/standup-phase-run'
       - 'ops/secrets/posture.py'
       - 'tests/test_standup_phase_run.py'
@@ -442,6 +445,10 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: python3 ops/scripts/test_standup_mesh_record.py
+      - name: Phase 1's door inventories and phase 7's relay alias are recorded as the stand-up's own writes, so the next play's source check names them instead of refusing them
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        run: python3 -W error::ResourceWarning -m unittest tests/test_door_inventory_records_its_write.py -v
       - name: The autoinstall seed per node class carries the asserted LUKS layout, the role package lists and key-only access
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

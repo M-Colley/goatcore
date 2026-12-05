@@ -541,7 +541,7 @@ def check(repo, offline, quiet):
     name_standup_outputs(own)
     if diff:
         shown = "\n    ".join(diff[:10]) + (f"\n    … and {len(diff) - 10} more" if len(diff) > 10 else "")
-        refuse("GB-064", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
+        refuse("GB-607", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
                ["changed or missing:\n    " + shown,
                 "Edit the overlay, commit, re-assemble; a deploy renders only what a commit records.", reassemble])
     supplied = overlay_tree(od, ocsha)
