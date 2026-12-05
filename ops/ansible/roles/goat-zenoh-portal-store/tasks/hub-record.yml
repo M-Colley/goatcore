@@ -8,8 +8,8 @@
 # Installs installer/hub.sql as the postgres role, then writes the hub's row
 # from goatnet_hub_site and goatnet_hub_epoch, emptied when goatnet_hub_site is
 # unset, and this site's name (portal_site, as the portal is given it, which
-# defaults to goatnet_site), emptied when it is unset. A hub with no site name
-# fails the task. The portal reads the hub only from this
+# defaults to goatnet_site), emptied when it is unset. A hub is recorded only
+# beside a site name; with none the record holds no hub. The portal reads the hub only from this
 # record (schema version 11), and its site from it where it names one (schema
 # version 13), never from a setting. Only portal_db_user may call the
 # readers and the enrolment writers' mark (enrolment_mark(), enrolment_unmark(),
@@ -27,15 +27,27 @@
   ansible.builtin.set_fact:
     gzps_site: "{{ portal_site | default(goatnet_site | default('')) | trim }}"
 
-- name: goat-zenoh-portal-store | a recorded hub needs this site's name
-  ansible.builtin.assert:
-    that:
-      - (goatnet_hub_site | default('') | trim | length) == 0 or (gzps_site | length) > 0
-    fail_msg: >-
-      goatnet_hub_site is {{ goatnet_hub_site | default('') }} for {{ inventory_hostname }} but goatnet_site is
-      unset: the portal takes its site only from the record this task writes, so set goatnet_site to this
-      site's name.
-    quiet: true
+# The hub is recorded only beside this site's name. A recorded hub with no
+# site name is refused by the portal itself (portal_site(), schema version 13),
+# and naming the site turns on class 2 (island-mode-multi-writer.md §5): a
+# recorded site name is never cleared and needs the goatnet's slot ranges. A
+# goatnet not in island mode sets goatnet_hub_site for its other planes (the
+# Spock guards) and no goatnet_site; its portal keeps reading its own row
+# (GOAT_HUB_SITE), as before the installer recorded a hub, and this record
+# stays empty until the site is named.
+- name: goat-zenoh-portal-store | the hub this record holds (none until this site is named)
+  ansible.builtin.set_fact:
+    gzps_hub: "{{ (goatnet_hub_site | default('') | trim) if (gzps_site | length) > 0 else '' }}"
+
+- name: goat-zenoh-portal-store | a hub with no site name is not recorded
+  ansible.builtin.debug:
+    msg: >-
+      goatnet_hub_site is {{ goatnet_hub_site }} and this site has no name (goatnet_site): the installer records
+      no hub, so the portal reads its own row as a one-site portal does. Naming the site (with goatnet_slot_ranges)
+      records the hub here.
+  when:
+    - (goatnet_hub_site | default('') | trim | length) > 0
+    - (gzps_site | length) == 0
 
 - name: goat-zenoh-portal-store | postgres — record the hub in the registry database
   ansible.builtin.command:
@@ -55,7 +67,7 @@
       - -v
       - ON_ERROR_STOP=1
       - -v
-      - "hub={{ goatnet_hub_site | default('') }}"
+      - "hub={{ gzps_hub }}"
       - -v
       - "epoch={{ goatnet_hub_epoch | default('') }}"
       - -v

@@ -53,6 +53,9 @@
 #     login no CREATE on public;
 #   - the kept database is removed only by its exact name, and naming it once
 #     it is gone is a note, not a failure.
+#   - a goatnet that sets goatnet_hub_site and no goatnet_site (not in island
+#     mode) deploys: the build's schema is installed and no hub is recorded;
+#     naming the site later records it;
 # Each case's own result is checked.
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -183,6 +186,16 @@ check "the portal was not stopped" "" "$(calls)"
 ok_play
 check "a second run changes nothing" "changed=0" "$(changed)"
 check "install-sql ran from portal_image" "goat-zenoh-portal:schema-test install-sql" "$(sort -u "$SCHEMA_TEST_RUNS")"
+
+echo "a hub site and no site name: a goatnet not in island mode"
+running
+ok_play -e portal_db_name=hub_no_site -e goatnet_site=
+check "the deploy passes and installs the build's schema" "$WANT" "$(sql hub_no_site 'SELECT max(version) FROM public.schema_migrations')"
+check "no hub is recorded" "" "$(sql hub_no_site 'SELECT goat_installer.hub_site()' portal)"
+check "no site name is recorded" "" "$(sql hub_no_site 'SELECT goat_installer.site_name()' portal)"
+grep -qF "the installer records no hub" "$LOG" && echo "  ok   the run says why no hub is recorded" || { echo "  FAIL the run does not say why no hub is recorded"; fail=1; }
+ok_play -e portal_db_name=hub_no_site
+check "naming the site later records the hub" "site_a" "$(sql hub_no_site 'SELECT goat_installer.hub_site()' portal)"
 
 echo "portal_store_install_sql off"
 running
