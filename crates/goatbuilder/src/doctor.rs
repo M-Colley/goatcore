@@ -327,6 +327,7 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
         // for the names some component needs and no others (a run keeps the
         // probe's answer in its record).
         let mut wanted = Vec::new();
+        let table = crate::pins::load_table(&crate::pins::Paths::new(repo).table()).ok();
         for env in cfg
             .environments
             .iter()
@@ -338,6 +339,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
                     checks.push(declared_off_row(&env.name, &env.groups, name, &var));
                     continue;
                 }
+                if let Some(goatnets) = declared_absent(repo, table.as_ref(), &env.groups, comp.ledger.as_deref().unwrap_or(name)) {
+                    checks.push(declared_absent_row(&env.name, name, &goatnets));
+                    continue;
+                }
                 if let Some(needed) = component_secrets(repo, env, name, comp) {
                     wanted.push((env, name, needed));
                 }
@@ -345,9 +350,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
         }
         let names: Vec<String> = wanted.iter().flat_map(|(_, _, n)| n.values().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         let mut have = crate::secrets::available(repo, &names);
+        let state = PathBuf::from(crate::settings::state_dir_abs(repo));
         have.extend(names_on_this_machine(repo));
         for (env, name, needed) in &wanted {
-            checks.push(secrets_row(repo, env, name, needed, &have));
+            checks.push(secrets_row(repo, &state, env, name, needed, &have));
         }
     }
 
@@ -600,13 +606,7 @@ fn component_secrets(repo: &Path, env: &config::Environment, name: &str, comp: &
 /// on (unset or true), or the component has no such flag or is not in the
 /// catalog. Found by service name or ledger.
 fn declared_off(repo: &Path, groups: &[String], component: &str) -> Option<String> {
-    let text = std::fs::read_to_string(repo.join("ops/goatbuilder/endstate/catalog.yaml")).ok()?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
-    let var = doc.get("services")?.as_mapping()?.iter().find_map(|(name, svc)| {
-        (name.as_str() == Some(component) || svc.get("ledger").and_then(|l| l.as_str()) == Some(component))
-            .then(|| svc.get("present")?.get("var")?.as_str().map(String::from))
-            .flatten()
-    })?;
+    let var = catalog_present(repo, component, "var")?;
     let off = |g: &String| {
         group_scalars(repo, std::slice::from_ref(g))
             .get(&var)
@@ -615,13 +615,50 @@ fn declared_off(repo: &Path, groups: &[String], component: &str) -> Option<Strin
     (!groups.is_empty() && groups.iter().all(off)).then_some(var)
 }
 
+/// One key of a service's `present:` in the endstate catalog
+/// (ops/goatbuilder/endstate/catalog.yaml), found by service name or ledger.
+fn catalog_present(repo: &Path, component: &str, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(repo.join("ops/goatbuilder/endstate/catalog.yaml")).ok()?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    doc.get("services")?.as_mapping()?.iter().find_map(|(name, svc)| {
+        (name.as_str() == Some(component) || svc.get("ledger").and_then(|l| l.as_str()) == Some(component))
+            .then(|| svc.get("present")?.get(key)?.as_str().map(String::from))
+            .flatten()
+    })
+}
+
+/// The goatnet(s) whose pin table leaves `component` off every one of the
+/// groups: the catalog's `present: {pin: ...}` names its row in
+/// ops/pins/fleet-pins.yaml, and that row is `absent: true` (or an opt-in not
+/// taken) for each group's goatnet. None when any group runs it, or the
+/// component has no pin row in the catalog.
+fn declared_absent(repo: &Path, table: Option<&crate::pins::Table>, groups: &[String], component: &str) -> Option<String> {
+    let (table, pin) = (table?, catalog_present(repo, component, "pin")?);
+    let mut goatnets = Vec::new();
+    for g in groups {
+        let gn = crate::pins::declared_absent(table, &pin, g)?;
+        // A lite goatnet is declared, deviations and all, in the sidecar.
+        let file = if table.lite.contains(&gn) { crate::pins::LITE_BASENAME } else { "fleet-pins.yaml" };
+        let at = format!("{gn} in ops/pins/{file}");
+        if !goatnets.contains(&at) {
+            goatnets.push(at);
+        }
+    }
+    (!goatnets.is_empty()).then(|| goatnets.join(", "))
+}
+
+/// The skipped secrets row of a component the pin table declares absent.
+fn declared_absent_row(env: &str, name: &str, goatnets: &str) -> Check {
+    ok(&format!("secrets:{env}:{name}"), format!("{DECLARED_SKIP}{name} is absent for {goatnets}, so {name} deploys nothing and needs none of its secrets"))
+}
+
 /// The skipped secrets row of a component the environment turns off.
 fn declared_off_row(env: &str, groups: &[String], name: &str, var: &str) -> Check {
     ok(&format!("secrets:{env}:{name}"), format!("{DECLARED_SKIP}{var} is false for every group of {env} ({}), so {name} deploys nothing and needs none of its secrets", groups.join(", ")))
 }
 
 /// The row for one component's secrets in one environment.
-fn secrets_row(repo: &Path, env: &config::Environment, name: &str, needed: &std::collections::BTreeMap<String, String>, have: &std::collections::HashSet<String>) -> Check {
+fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str, needed: &std::collections::BTreeMap<String, String>, have: &std::collections::HashSet<String>) -> Check {
     // Secrets load for one command at a time, so "not in this environment" is the
     // normal state. The question here is whether this machine can supply them,
     // which the caller read once for the whole run.
@@ -630,16 +667,76 @@ fn secrets_row(repo: &Path, env: &config::Environment, name: &str, needed: &std:
     // named once, and the count is a count of variables.
     let all = distinct(needed.values().map(|s| s.as_str()).collect());
     let missing = distinct(needed.values().filter(|e| !satisfied(have, e)).map(|e| e.as_str()).collect());
+    // A value the standup itself makes cannot be on this machine before that
+    // phase has run, so its absence is named with the phase, not refused. Once
+    // this machine's standup record shows the phase done, it is missing like
+    // any other variable.
+    let (later, missing): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|e| made_by_standup(e).is_some_and(|(phase, _)| standup_phase_done(state, e, phase) != Some(true)));
+    let later_text = later
+        .iter()
+        .map(|e| {
+            let (phase, what) = made_by_standup(e).unwrap_or_default();
+            match standup_phase_done(state, e, phase) {
+                // A second operator machine has no record of a standup run elsewhere.
+                None => format!("no standup record on this machine ({}): before the first standup, {e} is made by phase {phase} ({what}); if this goatnet's standup ran on another machine, export {e} here", state.display()),
+                Some(_) => format!("{e} is made by phase {phase} of the standup ({what}), and this machine's standup record in {} shows phase {phase} not yet done for its site; once it does, this row checks it", state.display()),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     let check_name = format!("secrets:{}:{name}", env.name);
-    if missing.is_empty() {
+    if missing.is_empty() && later.is_empty() {
         ok(&check_name, format!("{} variable(s) on this machine under the secrets posture: {}", all.len(), all.join(", ")))
+    } else if missing.is_empty() {
+        ok(&check_name, format!("{DECLARED_SKIP}{later_text}"))
     } else {
+        let also = if later.is_empty() { String::new() } else { format!(". Not yet: {later_text}") };
         refused(
             &check_name,
-            format!("{} of {} not on this machine: {}", missing.len(), all.len(), missing.join(", ")),
+            format!("{} of {} not on this machine: {}{also}", missing.len(), all.len(), missing.join(", ")),
             &crate::secrets::hint(repo, &missing.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
         )
     }
+}
+
+/// The standup phase that makes a secret variable, and what it is: the site's
+/// NetBird API token (`<SITE>_NB_API_TOKEN`) is created at phase 11, the first
+/// login (`goatbuilder standup`'s phase 11 says how). None for every variable
+/// a person or `goatbuilder secrets init` supplies before the standup.
+pub fn made_by_standup(var: &str) -> Option<(u32, &'static str)> {
+    var.ends_with(NB_TOKEN_SUFFIX).then_some((11, "the NetBird API token, created at the first login"))
+}
+
+/// The site's NetBird API token is `<SITE>_NB_API_TOKEN` (standup.rs names it so).
+const NB_TOKEN_SUFFIX: &str = "_NB_API_TOKEN";
+
+/// What this machine's standup record (`<state>/standup-<site>-timings.tsv`,
+/// one row per step: ts, phase, label, seconds, rc, cause) says of `phase` for
+/// the site `var` belongs to (`var` less its suffix is the site upper-cased,
+/// `-` as `_`): None when there is no record for the site on this machine,
+/// Some(true) when `phase` or a later one finished with exit 0, else Some(false).
+fn standup_phase_done(state: &Path, var: &str, phase: u32) -> Option<bool> {
+    let site_upper = var.strip_suffix(NB_TOKEN_SUFFIX)?;
+    let records: Vec<std::path::PathBuf> = std::fs::read_dir(state)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let file = e.file_name().to_string_lossy().to_string();
+            file.strip_prefix("standup-").and_then(|f| f.strip_suffix("-timings.tsv")).is_some_and(|site| site.to_uppercase().replace('-', "_") == site_upper)
+        })
+        .map(|e| e.path())
+        .collect();
+    if records.is_empty() {
+        return None;
+    }
+    Some(records.iter().any(|p| {
+        std::fs::read_to_string(p).is_ok_and(|t| {
+            t.lines().any(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                f.len() >= 6 && f[1].parse::<u32>().is_ok_and(|n| n >= phase) && f[4] == "0"
+            })
+        })
+    }))
 }
 
 /// The variable names this machine's local secret files declare. Only the name
@@ -916,8 +1013,28 @@ fn scalar_text(v: &serde_yaml::Value) -> Option<String> {
 
 /// A variable's scalar value (group first, then the roles'), or None when unknown or templated.
 fn var_value(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>) -> Option<String> {
+    var_value_at(var, vars, rvals, 0)
+}
+
+/// A variable's scalar value, following an alias of one other variable
+/// (`"{{ other }}"` or `"{{ other | default(x) }}"`, the shape the portal's
+/// replay switch takes from audit-subscriber's) a few hops; the default when
+/// the other is not declared. None when unknown or otherwise templated.
+fn var_value_at(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>, depth: u8) -> Option<String> {
+    static ALIAS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let unquote = |s: &str| s.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
     let v = vars.get(var).or_else(|| rvals.get(var))?;
-    (!v.contains('{')).then(|| v.trim().trim_matches(|c| c == '\'' || c == '"').to_string())
+    let alias = ALIAS.get_or_init(|| regex::Regex::new(r"^\{\{\s*([a-z_][a-z0-9_]*)\s*(?:\|\s*default\(\s*([^(){}]*?)\s*\)\s*)?\}\}$").unwrap());
+    if let Some(m) = alias.captures(unquote(v).as_str()) {
+        if depth >= 4 {
+            return None;
+        }
+        if vars.contains_key(&m[1]) || rvals.contains_key(&m[1]) {
+            return var_value_at(&m[1], vars, rvals, depth + 1);
+        }
+        return m.get(2).map(|d| unquote(d.as_str()));
+    }
+    (!v.contains('{')).then(|| unquote(v))
 }
 
 /// True / false for the condition shapes the roles use on a variable; None when it
@@ -2857,6 +2974,115 @@ mod tests {
         assert_eq!(declared_off(r, &groups, "goat-get"), None, "a later explicit true is kept");
         both("goat_get_enabled: false\n", "goat_get_enabled: no\n");
         assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"), "off in every group");
+    }
+
+    /// A component the pin table declares absent for the site's goatnet (the
+    /// block a one-core-host site copies from the example's absent list)
+    /// deploys nothing, so the doctor before a first standup does not ask for
+    /// its secrets; one the goatnet runs, or one absent for another member
+    /// only, still needs them.
+    #[test]
+    fn a_component_declared_absent_in_the_pins_needs_none_of_its_secrets() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  audit-subscriber:\n    present: {pin: audit-subscriber}\n    ledger: audit-subscriber\n  mesh-health:\n    present: {pin: mesh-health}\n    ledger: mesh-health\n  onboard-runner:\n    present: {every_site: true, pin: onboard-runner, var: onboard_runner_enabled}\n  minio:\n    present: {var: minio_enabled}\n");
+        write(
+            r,
+            "ops/pins/fleet-pins.yaml",
+            "goatnets:\n  meadow:\n    members: [meadow_hosts, meadow_b_hosts]\ncomponents:\n  audit-subscriber:\n    var: audit_subscriber_image\n    fleet: \"a@sha256:1\"\n    deviations:\n      meadow:\n        absent: true\n        reason: one core host\n  mesh-health:\n    var: mesh_health_image\n    fleet: \"m@sha256:1\"\n    deviations:\n      meadow_b_hosts:\n        absent: true\n        reason: one host\n  onboard-runner:\n    var: onboard_runner_image\n    fleet: \"o@sha256:1\"\n",
+        );
+        let table = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
+        let one = ["meadow_hosts".to_string()];
+        let both = ["meadow_hosts".to_string(), "meadow_b_hosts".to_string()];
+        assert_eq!(declared_absent(r, Some(&table), &one, "mesh-health"), None, "absent for the other member only");
+        assert_eq!(declared_absent(r, Some(&table), &["meadow_b_hosts".to_string()], "mesh-health").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"));
+        assert_eq!(declared_absent(r, Some(&table), &both, "mesh-health"), None, "one group of the environment runs it");
+        assert_eq!(declared_absent(r, Some(&table), &one, "onboard-runner"), None, "the goatnet runs it");
+        assert_eq!(declared_absent(r, Some(&table), &one, "minio"), None, "no pin row: its flag decides");
+        assert_eq!(declared_absent(r, None, &one, "audit-subscriber"), None, "no table read");
+        assert_eq!(declared_absent(r, Some(&table), &one, "audit-subscriber").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"));
+        let mut lite = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
+        lite.lite.insert("meadow".to_string());
+        assert_eq!(declared_absent(r, Some(&lite), &one, "audit-subscriber").as_deref(), Some("meadow in ops/pins/lite-pins.yaml"), "a lite goatnet's deviations are in the sidecar");
+        let row = declared_absent_row("meadow", "audit-subscriber", "meadow in ops/pins/fleet-pins.yaml");
+        assert!(row.ok && row.skipped(), "a declared skip did not run: {row:?}");
+        assert_eq!(row.name, "secrets:meadow:audit-subscriber");
+        assert!(row.detail.starts_with("not checked: declared: audit-subscriber is absent for meadow in ops/pins/fleet-pins.yaml"), "{row:?}");
+    }
+
+    /// The site's NetBird API token is made at phase 11, the first login, so a
+    /// doctor before the first standup names that phase instead of failing the
+    /// row; a variable someone must supply before the standup still fails it.
+    /// Once this machine's standup record shows phase 11 (or a later phase)
+    /// done for the site, a missing token fails the row like any other.
+    #[test]
+    fn a_secret_the_standup_makes_later_is_named_with_its_phase_not_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let state = t.path();
+        let e = env("meadow");
+        let have: std::collections::HashSet<String> = ["MEADOW_PORTAL_DB".to_string()].into_iter().collect();
+        let none: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let needed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
+        let token = needed(&[("netbird_api_token", "MEADOW_NB_API_TOKEN")]);
+        let repo = Path::new("/no/such/repo");
+
+        // No standup record on this machine: before the first standup, or the
+        // standup ran on another machine; the row says both.
+        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &have);
+        assert!(row.ok && row.skipped(), "{row:?}");
+        let want = format!("no standup record on this machine ({}): before the first standup, MEADOW_NB_API_TOKEN is made by phase 11", state.display());
+        assert!(row.detail.contains(&want), "{row:?}");
+        assert!(row.detail.contains("if this goatnet's standup ran on another machine, export MEADOW_NB_API_TOKEN here"), "{row:?}");
+        let row = secrets_row(repo, state, &e, "portal", &needed(&[("a", "MEADOW_PORTAL_DB"), ("b", "MEADOW_NB_API_TOKEN"), ("c", "MEADOW_OTHER")]), &have);
+        assert!(!row.ok, "{row:?}");
+        assert!(row.detail.starts_with("1 of 3 not on this machine: MEADOW_OTHER. Not yet: no standup record on this machine"), "{row:?}");
+
+        // A record that stops short of phase 11, one of another site, and a
+        // failed phase 11: still not done.
+        let rec = |file: &str, rows: &[&str]| std::fs::write(state.join(file), rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+        rec("standup-meadow-timings.tsv", &["2026-12-05T08:00:00Z\t1\tcontroller: 16 cores\t0\t0\tcontroller", "2026-12-05T08:01:00Z\t10\tservices\t300\t0\tok", "2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t1\tGB-281"]);
+        rec("standup-other-timings.tsv", &["2026-12-05T08:00:00Z\t12\tacl\t9\t0\tok"]);
+        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &none);
+        assert!(row.ok && row.skipped(), "phase 11 not done here: {row:?}");
+        assert!(row.detail.contains("MEADOW_NB_API_TOKEN is made by phase 11 of the standup") && row.detail.contains("shows phase 11 not yet done"), "a record without phase 11 has its own text: {row:?}");
+
+        // Phase 11 recorded done, token absent: the row fails.
+        rec("standup-meadow-timings.tsv", &["2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t0\tok"]);
+        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &none);
+        assert!(!row.ok, "phase 11 done and the token missing must fail: {row:?}");
+        assert!(row.detail.starts_with("1 of 1 not on this machine: MEADOW_NB_API_TOKEN"), "{row:?}");
+        assert!(!row.detail.contains("Not yet"), "{row:?}");
+        // A later phase done says the same.
+        rec("standup-meadow-timings.tsv", &["2026-12-05T08:20:00Z\t12\tacl\t9\t0\tok"]);
+        assert!(!secrets_row(repo, state, &e, "onboard-runner", &token, &none).ok);
+        // A site with a hyphen: its variable uses `_`.
+        rec("standup-north-gate-timings.tsv", &["2026-12-05T08:20:00Z\t11\tbootstrap token\t4\t0\tok"]);
+        assert_eq!(standup_phase_done(state, "NORTH_GATE_NB_API_TOKEN", 11), Some(true));
+        assert_eq!(standup_phase_done(state, "NORTH_NB_API_TOKEN", 11), None, "no record for site north");
+
+        // Present: checked like any other variable, before or after.
+        let have: std::collections::HashSet<String> = ["MEADOW_NB_API_TOKEN".to_string()].into_iter().collect();
+        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &have);
+        assert!(row.ok && !row.skipped(), "{row:?}");
+        assert_eq!(made_by_standup("MEADOW_KRATOS_COOKIE"), None);
+    }
+
+    /// The portal's replay switch is an alias of audit-subscriber's
+    /// (`"{{ audit_subscriber_replay_enabled | default(false) }}"`). The walk
+    /// follows it, so a site that leaves replay off is not asked for the
+    /// replay read secret; set on, or declared elsewhere, it is.
+    #[test]
+    fn a_switch_that_aliases_another_variable_is_decided_through_it() {
+        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
+        let rvals = m(&[("portal_replay_enabled", "{{ audit_subscriber_replay_enabled | default(false) }}")]);
+        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[]), &rvals), Some(false), "undeclared: its default");
+        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "true")]), &rvals), Some(true));
+        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "false")]), &rvals), Some(false));
+        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "{{ x }}y")]), &rvals), None, "templated: undecided");
+        let bare = m(&[("portal_replay_enabled", "{{ other }}")]);
+        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[]), &bare), None, "no default and not declared: undecided");
+        let cycle = m(&[("a", "{{ b }}"), ("b", "{{ a }}")]);
+        assert_eq!(eval_when("a | bool", &m(&[]), &cycle), None, "a cycle ends");
     }
 
     /// A row skipped as declared did not run: the summary counts it apart from

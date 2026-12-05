@@ -348,10 +348,25 @@ def _load_yaml(path):
         return None
 
 
-def _value(var, svars, rvals):
-    """A variable's scalar value (group first, then the roles'), or None when unknown or templated."""
+ALIAS = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*(?:\|\s*default\(\s*([^(){}]*?)\s*\)\s*)?\}\}")
+
+
+def _value(var, svars, rvals, depth=0):
+    """A variable's scalar value (group first, then the roles'), or None when unknown or
+    templated. An alias of one other variable ("{{ other }}" or "{{ other | default(x) }}",
+    the shape the portal's replay switch takes from audit-subscriber's) is followed a few
+    hops, and gives the default when the other is not declared."""
     v = svars.get(var, rvals.get(var))
-    if v is None or "{" in str(v):
+    if v is None:
+        return None
+    m = ALIAS.fullmatch(str(v).strip().strip("'\""))
+    if m:
+        if depth >= 4:
+            return None
+        if m.group(1) in svars or m.group(1) in rvals:
+            return _value(m.group(1), svars, rvals, depth + 1)
+        return None if m.group(2) is None else m.group(2).strip().strip("'\"")
+    if "{" in str(v):
         return None
     return str(v).strip().strip("'\"")
 

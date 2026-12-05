@@ -942,6 +942,19 @@ pub fn resolve(spec: &Value, member: &str, goatnet: &str) -> (Option<Value>, Opt
     (if fleet.is_null() { None } else { Some(fleet) }, None)
 }
 
+/// The goatnet whose table leaves `cname` off member group `member`: the
+/// component is declared `absent: true` for the member or its goatnet, or it is
+/// opt-in and the goatnet did not opt in. None when the member is in no goatnet,
+/// the component is not in the table, or it resolves to a value (a `fleet: null`
+/// with no deviation is unresolvable, which is a different refusal).
+pub fn declared_absent(t: &Table, cname: &str, member: &str) -> Option<String> {
+    let spec = t.components.get(cname)?;
+    let (gn, _) = t.goatnets.iter().find(|(_, g)| members_of(g).iter().any(|m| m == member))?;
+    let (value, dev) = resolve(spec, member, gn);
+    let absent = value.is_none() && (opted_out(spec, gn) || dev.is_some_and(|d| truthy(get(&d, "absent"))));
+    absent.then(|| gn.clone())
+}
+
 pub fn deviation_scope(spec: &Value, member: &str, goatnet: &str) -> Option<String> {
     let devs = deviations(spec);
     for scope in [member, goatnet] {
@@ -2027,6 +2040,29 @@ mod tests {
     fn over_refusal(devs: Value, fleet: Value) -> Option<String> {
         let (t, m) = over_table(devs, fleet);
         check_member_over(&t, &m).err().map(|e| format!("{e:#}"))
+    }
+
+    #[test]
+    fn a_component_is_declared_absent_only_by_absent_or_an_opt_in_not_taken() {
+        let comps = json!({
+            "gone": {"var": "gone_image", "fleet": "g@sha256:1", "deviations": {"meadow": {"absent": true, "reason": "r"}}},
+            "gone-here": {"var": "gone_here_image", "fleet": "h@sha256:1", "deviations": {"meadow_b_hosts": {"absent": true, "reason": "r"}}},
+            "moved": {"var": "moved_image", "fleet": "m@sha256:1", "deviations": {"meadow": {"value": "m@sha256:2", "reason": "r"}}},
+            "extra": {"var": "extra_image", "fleet": "e@sha256:1", "opt_in": true},
+            "unpinned": {"var": "unpinned_image", "fleet": null},
+            "kept": {"var": "kept_image", "fleet": "k@sha256:1"},
+        });
+        let goatnets = json!({"meadow": {"members": ["meadow_hosts", "meadow_b_hosts"]}});
+        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
+        assert_eq!(declared_absent(&t, "gone", "meadow_hosts").as_deref(), Some("meadow"), "absent for the goatnet");
+        assert_eq!(declared_absent(&t, "gone-here", "meadow_b_hosts").as_deref(), Some("meadow"), "absent for the member");
+        assert_eq!(declared_absent(&t, "gone-here", "meadow_hosts"), None, "the other member runs it");
+        assert_eq!(declared_absent(&t, "moved", "meadow_hosts"), None, "a value deviation runs it");
+        assert_eq!(declared_absent(&t, "extra", "meadow_hosts").as_deref(), Some("meadow"), "opt-in the goatnet did not take");
+        assert_eq!(declared_absent(&t, "unpinned", "meadow_hosts"), None, "unresolvable is not absent");
+        assert_eq!(declared_absent(&t, "kept", "meadow_hosts"), None);
+        assert_eq!(declared_absent(&t, "gone", "elsewhere_hosts"), None, "in no goatnet");
+        assert_eq!(declared_absent(&t, "nothing", "meadow_hosts"), None, "not in the table");
     }
 
     #[test]
