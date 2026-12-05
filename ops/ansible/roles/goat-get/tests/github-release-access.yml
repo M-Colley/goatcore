@@ -10,14 +10,14 @@
 #   GH_TOKEN=$(gh auth token)        ansible-playbook -i localhost, -c local github-release-access.yml -e expect=token
 #   ansible-playbook -i localhost, -c local github-release-access.yml -e tag=no-such-tag -e expect=fail
 #
-# Defaults: repo USAREUR-AF/goatcore, tag goat-cli-v0.5.15, private false.
+# Defaults: repo USAREUR-AF/goatcore, tag goat-cli-v0.5.20, private false.
 - name: github-release-access | probe one release
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
     repo: "USAREUR-AF/goatcore"
-    tag: "goat-cli-v0.5.15"
+    tag: "goat-cli-v0.5.20"
     private: false
     expect: anonymous
   tasks:

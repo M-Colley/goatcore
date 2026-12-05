@@ -90,6 +90,9 @@ onboard_runner_goat_release_base: "https://github.com/{{ goat_get_release_repo |
 # anything is downloaded. A goatnet that sets its own goat_get_release_tag adds
 # that tag's two digests here as well, from the release's SHA256SUMS.
 onboard_runner_goat_release_sha256:
+  "goat-cli-v0.5.20":
+    goat-linux-amd64: "e6f306ff4d63b1fac57a7c81ba7815f470048184a56e99bfd69386f85e4587b8"
+    goat-linux-arm64: "2519c121f558edd8744b5db3e7adf15a807980547f561bb2d73698da04353392"
   "goat-cli-v0.5.15":
     goat-linux-amd64: "307427a092c2b8065f615daa785ad765cf128dd42050c5900a47cd58c3642969"
     goat-linux-arm64: "e3088e78837a2c3c0e90e9f6874ff1bf7742b7671e98a016aa476e0ca9f5b9bb"

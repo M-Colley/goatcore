@@ -83,7 +83,9 @@ goat_get_hostname: "get.{{ site_id | mandatory }}.{{ site_dns_zone | mandatory }
 #   (#1976); native onboarding derives the affiliation kind (#1870).
 # goat-cli-v0.5.15: no built-in goatnet table; the CLI reads each
 #   goatnet's facts from get.<site>/goatnet.toml (`goat context refresh`).
-goat_get_release_tag: "goat-cli-v0.5.15"
+# goat-cli-v0.5.20: `goat status` reads the portal's liveness from a context
+#   with no portal key (#232, first in v0.5.18), as tutorial 0 section 8 says.
+goat_get_release_tag: "goat-cli-v0.5.20"
 # Resolves through group_vars/all.yml `source_repo` to the release repository;
 # ops/ci/check-release-asset-parity.sh confirms the release carries its assets.
 goat_get_release_repo: "{{ source_repo }}"
@@ -331,6 +333,19 @@ goat_get_mirror_prefix: "cli/{{ goat_get_release_tag }}"
 # default releases are not published where this role reads them, so enabling
 # either is refused until a goatnet declares its tag's digests.
 goat_get_release_sha256:
+  "goat-cli-v0.5.20":
+    SHA256SUMS: "1f0843dbb6d6b40409198460e9732b97fbc26245b571c75119ea292e559304b2"
+    SHA256SUMS.cosign-bundle: "feedeaeb17ef42013d3ed3e0073cf8adede08188583f062278ecdad06534e816"
+    goat-darwin-amd64: "5f76639de5d6f2fd3eb32969a27f115105ee6a30304c13ba60928c9c1a30214c"
+    goat-darwin-amd64.sha256: "b3f5819fcadbfeba08dbae3e93879a37a455f032ec40f0f354cbd9e9981d3432"
+    goat-darwin-arm64: "168b1738d0560e5cc8be05cfe7b269545b039c955a9b8131277d07d3e993f61f"
+    goat-darwin-arm64.sha256: "6321213868d368d85025b7c60d7dece004727175757c1c18d6ff090eda8f24a9"
+    goat-linux-amd64: "e6f306ff4d63b1fac57a7c81ba7815f470048184a56e99bfd69386f85e4587b8"
+    goat-linux-amd64.sha256: "461157166c81c003da8440e3afe680eb91523e83d8a4a9404cf1bb36f9bece8e"
+    goat-linux-arm64: "2519c121f558edd8744b5db3e7adf15a807980547f561bb2d73698da04353392"
+    goat-linux-arm64.sha256: "d10e0594c9372fcca9f09bd97832ad4b00ba2ec0021c30d809aa4c695d626e9f"
+    goat-windows-amd64.exe: "9e1332b39fb275d7a905d99f9f606333de80d0a77dc7af0c4df14a244d47e495"
+    goat-windows-amd64.exe.sha256: "8762c649b63f028ad4318c983b839008fc7cb4a5006308cabdac672cb610bef5"
   "goat-cli-v0.5.15":
     SHA256SUMS: "5f21ef182510afe54917988e9d9cf2e7b2e86607e694ac618a39e9383e546b3e"
     SHA256SUMS.cosign-bundle: "b888f71bade3dee70b22717cacbc3042d5ee87615f571a01355ec7ed540c4d02"
