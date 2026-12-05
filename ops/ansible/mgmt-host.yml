@@ -731,6 +731,52 @@
         # files here does not depend on .env at all.
         #
         # The stat this reads is registered before the .env render, above.
+        # management-a fetches its OIDCConfigEndpoint's discovery document at
+        # start and exits when it cannot. A site whose management.json names its
+        # own Hydra (http://hydra:4444/...) brings this stack up before Ory
+        # (standup phase 5, join-node pass 1, then ory-deploy.yml), so a
+        # management-a started here would restart in a loop and not migrate its
+        # schema until Hydra answered. While that Hydra does not answer and
+        # management-a is not running, the stack comes up with management-a
+        # created and not started; ory-deploy.yml starts it once the discovery
+        # document answers. A management-a that already runs is brought up as
+        # before: a converge never stops it.
+        - name: Read whether management-a's own issuer answers
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}/.well-known/openid-configuration"
+            status_code: 200
+            timeout: 5
+          register: _mgmt_issuer_probe
+          failed_when: false
+          when:
+            - (auth_oidc_config_endpoint | default('')) is search('^http://hydra:')
+            - not ansible_check_mode
+
+        - name: Read whether management-a is running
+          ansible.builtin.command:
+            cmd: docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' management-a
+          register: _mgmt_management_running
+          changed_when: false
+          failed_when: false
+          when: not ansible_check_mode
+
+        - name: Decide whether management-a waits for its issuer
+          ansible.builtin.set_fact:
+            _mgmt_wait_for_issuer: >-
+              {{ (auth_oidc_config_endpoint | default('')) is search('^http://hydra:')
+                 and (router_role | default('A') | upper) == 'A'
+                 and not ansible_check_mode
+                 and (_mgmt_issuer_probe.status | default(-1)) != 200
+                 and (_mgmt_management_running.stdout | default('') | trim) != 'true' }}
+
+        - name: Say that management-a waits for its issuer
+          ansible.builtin.debug:
+            msg: >-
+              management-a is created and not started: its issuer
+              ({{ auth_oidc_config_endpoint }}) does not answer yet.
+              ory-deploy.yml starts it once Hydra's discovery document answers.
+          when: _mgmt_wait_for_issuer | bool
+
         - name: Bring up stack
           ansible.builtin.command:
             cmd: >-
@@ -739,15 +785,34 @@
               {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
               {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
               up -d
+              {% if _mgmt_wait_for_issuer | bool %}--scale management-a=0{% endif %}
             chdir: "{{ compose_dir }}"
+          changed_when: true
+
+        # Created from the same files, so ory-deploy.yml starts it with `docker
+        # start` and needs no compose file list. mgmt-host-compose-watch revives
+        # exited services only, never a created one.
+        - name: Create management-a, not started, while its issuer does not answer
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              -f docker-compose.yml
+              {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
+              {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+              create management-a
+            chdir: "{{ compose_dir }}"
+          when: _mgmt_wait_for_issuer | bool
           changed_when: true
 
         # compose recreates management-a when its definition changes, not when a
         # mounted file does; a new or changed CA file needs the process restarted.
+        # A management-a left created starts later with these files in place.
         - name: Restart management-a after its trusted CA files changed
           ansible.builtin.command:
             cmd: docker restart management-a
-          when: _mgmt_trust_certs is changed
+          when:
+            - _mgmt_trust_certs is changed
+            - not (_mgmt_wait_for_issuer | bool)
           changed_when: true
 
         # =====================================================================

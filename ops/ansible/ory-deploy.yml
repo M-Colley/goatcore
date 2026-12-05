@@ -123,3 +123,48 @@
     # one-shots, which only run on A. B's base watcher comes from site-bootstrap.
     - role: mgmt-host-compose-watch
       when: _ory_is_primary | bool
+
+  # mgmt-host.yml leaves management-a created and not started while the Hydra
+  # it names as its issuer does not answer (standup phase 5, join-node pass 1).
+  # The ory role's last check waits for that discovery document, so it answers
+  # now: start management-a, and wait until it stays running.
+  post_tasks:
+    - name: Read management-a's state
+      ansible.builtin.command:
+        cmd: docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }}' management-a
+      register: _ory_management_state
+      changed_when: false
+      failed_when: false
+      when:
+        - _ory_is_primary | bool
+        - not ansible_check_mode
+
+    - name: Start management-a now that its issuer answers
+      ansible.builtin.command:
+        cmd: docker start management-a
+      when:
+        - _ory_is_primary | bool
+        - not ansible_check_mode
+        - (_ory_management_state.stdout | default('') | trim) == 'created'
+      register: _ory_management_started
+      changed_when: true
+
+    # management-a exits within seconds of its start when it cannot read its
+    # issuer's discovery document or its database; still running with no
+    # restart after 20 s, it has started.
+    - name: Give management-a 20 seconds to start
+      ansible.builtin.pause:
+        seconds: 20
+      when: _ory_management_started is changed
+
+    - name: Wait until management-a stays running
+      ansible.builtin.shell:
+        cmd: >-
+          s=$(docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}' management-a 2>&1);
+          [ "$s" = "running 0" ] && exit 0;
+          echo "management-a is '$s' (status, restarts) 20 s after its start, not 'running 0'. Its last 20 log lines:";
+          docker logs --tail 20 management-a 2>&1;
+          exit 1
+      register: _ory_management_after
+      changed_when: false
+      when: _ory_management_started is changed
