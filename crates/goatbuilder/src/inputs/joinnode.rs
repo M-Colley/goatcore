@@ -159,7 +159,8 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         Some(u) => {
             // settings::ssh_user's order: deploy.ssh_user when it names a user,
             // else lite.ssh_user.
-            let src = if project_user.as_deref() != Some(u.as_str()) {
+            let node_declared = target.and_then(|t| crate::joinnode::node_declared_login(repo, t, site, o.node)).is_some();
+            let src = if node_declared {
                 Source::derived(format!("{}'s ansible_user", o.node), "host_vars, its inventory line, its group_vars, then [<group>:vars], before deploy.ssh_user")
             } else {
                 super::setting_line(repo, &["deploy", "ssh_user"])

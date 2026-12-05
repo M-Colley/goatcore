@@ -295,7 +295,10 @@ fn unset_variable_refusal(phases: &[Phase], from: u32, to: u32, get: &dyn Fn(&st
 /// The probe a real run starts before any phase: can the python3 on PATH import yaml (GB-610).
 fn yaml_probe() -> Cmd {
     let mut c = Cmd::new("python3");
-    c.args(["-c", "import yaml"]);
+    // The caller's directory leaves sys.path first (`-c` puts it there), so a
+    // stray yaml.py there neither passes the probe nor runs. PYTHONPATH and user
+    // site-packages stay, as the phases' python3 has them.
+    c.args(["-c", "import sys; sys.path.pop(0); import yaml"]);
     c
 }
 
@@ -2606,9 +2609,8 @@ fn standby_refusal(site: &str, site_group: &str, node: &str) -> String {
 /// directly (phases 1, 2, 3 and 14), as Ansible reaches it in the plays: its
 /// `ansible_user` in host_vars, else on its line in the inventories the run
 /// reads it from (a later file wins), else in its group's group_vars, else
-/// under `[<group>:vars]`; else the checkout's `deploy.ssh_user`. None when
-/// nothing declares one.
-pub(crate) fn node_login(repo: &Path, target: &targets::TargetType, site: &str, node: &str) -> Option<String> {
+/// under `[<group>:vars]`. None when none of them declares one.
+pub(crate) fn node_declared_login(repo: &Path, target: &targets::TargetType, site: &str, node: &str) -> Option<String> {
     let var = |m: std::result::Result<serde_yaml::Mapping, String>| m.ok().and_then(|m| m.get("ansible_user").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(String::from));
     let group = target.group(site);
     let ansible = repo.join("ops/ansible");
@@ -2617,7 +2619,11 @@ pub(crate) fn node_login(repo: &Path, target: &targets::TargetType, site: &str, 
         .or_else(|| inventories.iter().rev().find_map(|f| targets::ini_host_var(f, &group, node, "ansible_user")))
         .or_else(|| var(crate::ansible_yaml::group_vars(repo, &group)))
         .or_else(|| inventories.iter().rev().find_map(|f| targets::ini_group_var(f, &group, "ansible_user")))
-        .or_else(|| crate::settings::ssh_user(repo))
+}
+
+/// [`node_declared_login`], else the checkout's `deploy.ssh_user`.
+pub(crate) fn node_login(repo: &Path, target: &targets::TargetType, site: &str, node: &str) -> Option<String> {
+    node_declared_login(repo, target, site, node).or_else(|| crate::settings::ssh_user(repo))
 }
 
 fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
@@ -3834,7 +3840,13 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if !o.dry_run && o.address.is_none() && o.via != "usb" && declared_at().is_none() {
         return Err(goat_errors::coded("GB-242", "--address <the node's LAN address> is required to run (phase 1 says how to find it); --dry-run plans without it").into());
     }
-    if !o.dry_run && targets::load(repo).ok().and_then(|t| t.require(o.class).ok().and_then(|t| node_login(repo, t, o.site, o.node))).is_none() {
+    // A target table that does not load, or an unknown --class, is plan()'s
+    // error to report, not this one.
+    let login_known = match targets::load(repo).ok().and_then(|t| t.require(o.class).ok().map(|t| node_login(repo, t, o.site, o.node))) {
+        Some(login) => login.is_some(),
+        None => true,
+    };
+    if !o.dry_run && !login_known {
         return Err(goat_errors::coded("GB-251", format!("this checkout declares no SSH user for a new machine ({}): set its ansible_user in the inventory, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml; --dry-run plans without it", o.node)).into());
     }
     let phases = plan(repo, o)?;
