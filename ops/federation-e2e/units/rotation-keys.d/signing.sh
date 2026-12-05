@@ -22,9 +22,10 @@
 # verifying key (--partner-key) and our new package's digest (--accept-partner-package). The
 # pair exchanges through the peering directory, so the partner's directory step fetches our new
 # package itself (it verifies only under the new key) and its phase 5 re-binds our keyring line.
-# Then its phases 11 to 13, and our own phases 5 to 13. partner-keyring passes when the
-# partner's keyring line for us holds the new key; from then on keys/signing.pub is the new key, so every later step that reads our
-# verifying key (rot_ca_partner_takes, the transport step) gives the one the partner holds.
+# Then its phases 11 to 13, and our own phases 5 to 13 with its values. partner-keyring
+# passes when the partner's keyring line for us holds the new key; from then on
+# keys/signing.pub is the new key, so every later step that reads our verifying key
+# (rot_ca_partner_takes, the transport step) gives the one the partner holds.
 
 # The edge group file that declares the side's writable seed, in the side's own repository.
 rot_signing_group_var() { # $1 partner
@@ -84,10 +85,15 @@ rot_partner_step_signing() { # $1 side, $2 partner, $3 first|second
   if [ "$FAILS" = "$f0" ]; then
     cp "$WORK/$s/keys/signing-next.pub" "$WORK/$s/keys/signing.pub"
   fi
-  # Our side carries on, as ca.sh's rot_ca_ours_on does: our rotate stopped at phase 5's stop,
-  # so our phases 5 to 13 run again now that the partner holds our new key; without this, the
-  # last record of our phase 5 is the stop, and a later run from phase 1 stops there again.
-  local oo="$RECORD/rot-ours-on-signing-$s.out" orc=0
-  rot_here "$oo" drive "$s" "$them" "$AVENUE" 5 13 || orc=$?
+  # Our side carries on, as ca.sh's rot_ca_ours_on does: our rotate stopped at phase 5's stop.
+  # Our phase 5 runs again with the values read aloud on the call, the partner's verifying key
+  # and CA fingerprint (both unchanged): that confirmation is what rewrites our keyring, our
+  # own line with our new key included (crates/goatbuilder/src/federate/confirm.rs,
+  # write_keyring), so compose binds the key our new package is signed with. A plain run from
+  # 5 stops there again, and one from 6 keeps our old key in our keyring.
+  local oo="$RECORD/rot-ours-on-signing-$s.out" orc=0 tpub tfp
+  tpub="$(cat "$WORK/$them/keys/signing.pub")"
+  tfp="$(rot_ca_partner_fps "$them" "$(rot_ca_now "$them")")"
+  DRIVE_EXTRA="--partner-key $tpub $tfp" rot_here "$oo" drive_x "$s" "$them" "$AVENUE" 5 13 || orc=$?
   rec "rot-ours-on-signing-$s" -- bash -c "cat '$oo'; exit $orc"
 }

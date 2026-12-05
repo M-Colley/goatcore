@@ -2779,6 +2779,8 @@ def rotation_signing_checks():
             os.makedirs(keys)
             write_text(os.path.join(keys, "signing.pub"), "OLDPUB")
             write_text(os.path.join(keys, "signing-next.pub"), "NEWPUB")
+            os.makedirs(os.path.join(d, "work", "xab", "keys"))
+            write_text(os.path.join(d, "work", "xab", "keys", "signing.pub"), "THEIRPUB")
             script = (load + 'T="$1"; RECORD="$1/rec"; WORK="$1/work"; AVENUE=goatbuilder; FAILS=0; KR="$2"; '
                       'drv_host() { echo "drv-$1"; }; other() { [ "$1" = xaa ] && echo xab || echo xaa; }; '
                       'docker() { case "$*" in *sha256sum*ours.canonical.json*) echo "PKG-on-$2  f" ;; *sha256sum*agreement.json*) echo "AG-on-$2  f" ;; '
@@ -2794,7 +2796,7 @@ def rotation_signing_checks():
             log = read_text(os.path.join(d, "log")) if os.path.exists(os.path.join(d, "log")) else ""
             lines = log.splitlines()
             what = f"signing partner step (keyring {keyring}):"
-            dx = [l for l in lines if l.startswith("DRIVE_X ")]
+            dx = [l for l in lines if l.startswith("DRIVE_X xab ")]
             check(len(dx) == 1 and dx[0].startswith("DRIVE_X xab xaa goatbuilder 5 14 :: ")
                   and "--accept-partner-package PKG-on-drv-xaa" in dx[0] and "--partner-key NEWPUB" in dx[0]
                   and "--partner-ca-fingerprint fp-ca" in dx[0] and "--agreement-digest AG-on-drv-xab" in dx[0],
@@ -2808,10 +2810,16 @@ def rotation_signing_checks():
             check(f"PUB {'NEWPUB' if ok else 'OLDPUB'}" in p.stdout,
                   f"{what} keys/signing.pub is not {'the new key after the keyring took it' if ok else 'kept while the keyring holds the old key'}: {p.stdout[-200:]}")
             # Our side carries on after the partner's step, as ca.sh's rot_ca_ours_on does: our
-            # rotate stopped at phase 5's stop, so our phases 5 to 13 run again and are recorded,
-            # or a later run from phase 1 stops at phase 5 again.
-            io = next((i for i, l in enumerate(lines) if l == "DRIVE xaa xab goatbuilder 5 13"), -1)
-            check(ik < io, f"{what} our side does not run phases 5 to 13 after the partner's step: {lines}")
+            # rotate stopped at phase 5's stop. Our phase 5 runs again with the values read aloud
+            # on the call, the partner's (unchanged) verifying key and CA fingerprint: that is
+            # what rewrites our keyring, our own line with our new key included
+            # (federate/confirm.rs write_keyring), so compose binds the key our package is
+            # signed with. A plain run from 5 stops there again; one from 6 keeps our old key.
+            ours = [l for l in lines if l.startswith("DRIVE_X xaa xab ") or l.startswith("DRIVE xaa xab ")]
+            io = next((i for i, l in enumerate(lines) if l.startswith("DRIVE_X xaa xab goatbuilder 5 13 :: ")), -1)
+            check(ik < io and len(ours) == 1 and "--partner-key THEIRPUB" in ours[0]
+                  and "--partner-ca-fingerprint fp-ca" in ours[0] and "--accept-partner-package" not in ours[0],
+                  f"{what} our side does not run phases 5 to 13 with the partner's key and CA fingerprint after the partner's step: {ours}")
             check("STEP rot-ours-on-signing-xaa ok" in lines,
                   f"{what} our side's phases 5 to 13 are not recorded as rot-ours-on-signing-xaa: {lines}")
 
