@@ -157,10 +157,9 @@ func cmdServe(args []string) error {
 		return err
 	}
 	site.Log(slog.Default())
-	// The write classes open at every site (design §9.2). None of the
-	// portal's write classes is built for two writers, so away from the hub
-	// the portal refuses every write, whatever the list holds
-	// (siteid.RefuseWritesAwayFromHub below).
+	// The write classes open at every site (design §9.2). Away from the hub
+	// a write is accepted only when its route's classes are open
+	// (internal/api/write_classes.go).
 	classes, err := siteid.WriteClassesFromEnv()
 	if err != nil {
 		return err
@@ -325,10 +324,11 @@ func cmdServe(args []string) error {
 	}
 
 	srv := api.New(cfg, reg, zp, minter, aclR, schemas, kratos, staticFS)
+	srv.SetWriteClasses(site, classes)
 
 	httpSrv := &http.Server{
 		Addr:    cfg.Listen,
-		Handler: siteid.RefuseWritesAwayFromHub(site, srv.Routes()),
+		Handler: srv.Routes(),
 		// Block 50A.1 timeout discipline.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

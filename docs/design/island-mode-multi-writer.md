@@ -1104,10 +1104,24 @@ Status: built in code; no goatnet sets the list.
     enrollment watcher, the stale-invite and stale-claim sweeps) run away from the hub
     only while class 2 is open.
   - The onboard-runner reads and states the list; it writes through the console.
-  - The portal refuses every request that is not a read (GET, HEAD, OPTIONS) away from
-    the hub, whatever the list holds: none of its write classes is built for two writers
-    (§9.3), and it has no route table yet. Three reads still write the registry at any
-    site: a bundle download stamps its count and time on `vendors`
+  - The portal classes every route that writes in one table
+    (`internal/api/write_classes.go`), read from the P rows of the inventory, and a test
+    fails when a mutating route has no entry, or an entry names a route the portal does
+    not register. Away from the hub a write is accepted only when every class its entry
+    names is open; otherwise, and for a class 5 write (P13), the trashgoat specs (P33)
+    and any route with no entry, it is answered 409 `write_class_closed`, naming the
+    site and the class, before its handler runs. A route under both `/api/vendors` and
+    `/api/orgs` has one entry. A route that writes no replicated store (the browser
+    session, the peering workbench) is not gated. Built; no class passes G3 today, so
+    away from the hub every portal write is still refused. Reads are not gated, by
+    design, including the three reads that write: gating them would refuse the read
+    itself at a site that is not the hub, and a class 5 read (P55) for good. What guards
+    each: P48, the pod's generation, is numbered only at the pod's owner site, and
+    refused by the registry elsewhere (built, schema version 23); P55, the rule archive,
+    is written only at the rule's owner (built, schema version 16); P34, the bundle
+    download counter, moves to `portal_local` (not built; inventory row P34), and until
+    then the registry is in no replication set, so the counter lands only at this site.
+    The three reads that write the registry at any site: a bundle download stamps its count and time on `vendors`
     (`RecordBundleDownload`); a carriage pull numbers the pod's generation and stamps
     its time on `carriage_pods` (`IssueCarriageGeneration`, `RecordCarriagePull`); and a
     list of carriage rules archives the rules past their end date

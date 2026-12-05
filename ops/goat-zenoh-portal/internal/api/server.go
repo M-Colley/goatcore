@@ -25,6 +25,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/notify"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/zenohproxy"
 )
 
@@ -84,6 +85,10 @@ type Server struct {
 	// carriageSign holds the pod rule-generation signer, loaded on first use
 	// from cfg.CarriageSignerKey / CarriageSignerCert (ADR 1251, carriage.go).
 	carriageSign carriageSignerCache
+
+	// site and openClasses drive the write-class gate (write_classes.go).
+	site        siteid.Identity
+	openClasses siteid.WriteClasses
 }
 
 // New builds a Server with the supplied dependencies. staticFS holds the
@@ -166,7 +171,7 @@ func (s *Server) Routes() http.Handler {
 	// handler carries its own precomputed encoding and is skipped by the
 	// already-has-Content-Encoding check. conditionalMiddleware sits inside
 	// gzip so its ETag covers the identity body (cache.go).
-	return s.middleware(gzipMiddleware(conditionalMiddleware(s.mux())))
+	return s.middleware(gzipMiddleware(conditionalMiddleware(s.writeClassGate(s.mux()))))
 }
 
 // mux is the bare route table. Split from Routes so the OpenAPI contract test
