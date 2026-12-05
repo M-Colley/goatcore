@@ -243,9 +243,9 @@ EOF
 
   # The laptop's own housekeeping would reach outside for reasons of the laptop, not of
   # the goatnet: unattended upgrades, the apt timers, the MOTD news, the firmware-update
-  # check, the snap store and the clock sync are stopped before the clock. The box is
-  # left as the image built it.
-  on_laptop "sudo systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer motd-news.timer fwupd-refresh.timer >/dev/null 2>&1; sudo systemctl mask --now snapd.service snapd.socket snapd.seeded.service systemd-timesyncd.service >/dev/null 2>&1; true"
+  # check, the snap store and the clock sync (systemd-timesyncd, or chrony on 26.04) are
+  # stopped before the clock. The box is left as the image built it.
+  on_laptop "sudo systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer motd-news.timer fwupd-refresh.timer >/dev/null 2>&1; sudo systemctl mask --now snapd.service snapd.socket snapd.seeded.service systemd-timesyncd.service chrony.service >/dev/null 2>&1; true"
 
   # The box has no route out, so no public NTS server answers it: its goatlite.yaml
   # declares a time server on its LAN (lite.time_sources), as a site with no route out

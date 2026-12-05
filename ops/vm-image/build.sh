@@ -153,17 +153,22 @@ python3 -c 'import json,sys; print(json.dumps({"admin_authorized_keys": [open(sy
       -e require_docker_data_separate_mount=false -e "@$WORK/baseline-vars.json" )
 
 # ---- 3b. nothing on the image asks a vendor service on its own -----------------------
-# Ubuntu's cloud image starts systemd-timesyncd, which asks the vendor's NTP pool (its
-# compiled-in fallback; an empty FallbackNTP= alone does not clear it), and snapd, which
-# asks the snap store. The standup sets the site's time sources itself (ntp-hygiene
-# installs chrony, whose package replaces systemd-timesyncd), and nothing a goatlite
-# runs is a snap. So timesyncd is off until then, and snapd is gone, pinned out so that
+# Ubuntu's cloud image starts a time daemon that asks the vendor's time servers: 24.04's
+# systemd-timesyncd asks the vendor's NTP pool (its compiled-in fallback; an empty
+# FallbackNTP= alone does not clear it), and 26.04's chrony is configured with the
+# vendor's NTS servers. It also starts snapd, which asks the snap store. The standup sets
+# the site's time sources itself (ntp-hygiene configures chrony with them and enables it;
+# chrony's package replaces systemd-timesyncd), and nothing a goatlite runs is a snap. So
+# the release's time daemon is off until then, and snapd is gone, pinned out so that
 # phase 2's apt upgrade on every standup cannot bring it back.
-step "timesyncd off, snapd out"
+step "the time daemon off, snapd out"
 scp -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -i "$WORK/build_key" \
   "$HERE/files/apt-preferences-no-snapd" goatbuild@127.0.0.1:/tmp/
 ssh "${SSH_OPTS[@]}" -i "$WORK/build_key" goatbuild@127.0.0.1 'sudo sh -euc "
-  systemctl disable --now systemd-timesyncd.service
+  for u in systemd-timesyncd.service chrony.service; do
+    systemctl cat \"\$u\" >/dev/null 2>&1 || continue
+    systemctl disable --now \"\$u\"
+  done
   DEBIAN_FRONTEND=noninteractive apt-get purge -y -q snapd
   install -m 0644 /tmp/apt-preferences-no-snapd /etc/apt/preferences.d/goatlite-no-snapd
   rm -f /tmp/apt-preferences-no-snapd
@@ -256,7 +261,8 @@ check="$(ssh "${SSH_OPTS[@]}" -i "$WORK/learner_key" learner@127.0.0.1 '
   echo "root=$(sudo docker info --format "{{.DockerRootDir}}")"
   echo "goatbuild=$(id goatbuild >/dev/null 2>&1 && echo present || echo gone)"
   echo "machine_id=$(cat /etc/machine-id)"
-  echo "timesyncd=$(systemctl is-enabled systemd-timesyncd 2>/dev/null || true)"
+  echo "systemd-timesyncd=$(systemctl is-enabled systemd-timesyncd 2>/dev/null || true)"
+  echo "chrony=$(systemctl is-enabled chrony 2>/dev/null || true)"
   for u in motd-news.timer fwupd-refresh.timer update-notifier-motd.timer update-notifier-download.timer esm-cache.service; do
     echo "$u=$(systemctl is-enabled "$u" 2>/dev/null || true)"
   done
@@ -271,7 +277,8 @@ n="$(wc -l < "$WORK/images.txt" | tr -d ' ')"
 echo "$check" | grep -q "^root=/var/lib/docker$" || die "first boot: Docker is not on /var/lib/docker"
 echo "$check" | grep -q "^goatbuild=gone$" || die "first boot: the build user is still on the image"
 echo "$check" | grep -q "^manifest=present$" || die "first boot: /etc/goat/prepared-image.json is missing"
-echo "$check" | grep -q "^timesyncd=disabled$" || die "first boot: systemd-timesyncd is not disabled (it asks the vendor's NTP pool)"
+echo "$check" | grep -Eq "^systemd-timesyncd=(disabled|not-found)?$" || die "first boot: systemd-timesyncd is enabled (it asks the vendor's NTP pool)"
+echo "$check" | grep -Eq "^chrony=(disabled|not-found)?$" || die "first boot: chrony is enabled with the vendor's time servers (the standup configures it with the site's)"
 echo "$check" | grep -q "^snapd=absent$" || die "first boot: snapd is on the image (it asks the snap store)"
 for want in motd-news.timer=disabled fwupd-refresh.timer=disabled update-notifier-motd.timer=disabled \
             update-notifier-download.timer=disabled esm-cache.service=masked motd_news=0 apt_news=False; do
@@ -288,7 +295,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 m["first_boot_check"] = {"result": "pass", "images_present_by_digest": int(sys.argv[3]),
                          "pulled": 0, "docker_root": "/var/lib/docker", "build_user_removed": True,
-                         "timesyncd": "disabled", "snapd": "absent"}
+                         "time_daemon": "disabled", "snapd": "absent"}
 m["build_seconds"] = int(sys.argv[4]); m["accel"] = sys.argv[5]
 json.dump(m, open(sys.argv[2], "w"), indent=2)
 PY

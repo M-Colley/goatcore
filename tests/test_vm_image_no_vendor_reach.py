@@ -1,16 +1,18 @@
 """The goatlite prepared image asks no vendor service on its own.
 
-Ubuntu's cloud image starts two daemons that reach the vendor from the first boot:
-systemd-timesyncd asks the vendor's NTP pool (its compiled-in fallback server), and
-snapd asks the snap store. Neither is part of a goatnet. A standup from the image sets
-the site's time sources itself (the ntp-hygiene role installs chrony with them, and
-chrony's package replaces systemd-timesyncd), and nothing a goatlite runs is a snap.
+Ubuntu's cloud image starts two daemons that reach the vendor from the first boot: its
+time daemon asks the vendor's time servers (24.04 ships systemd-timesyncd, whose
+compiled-in fallback is the vendor's NTP pool; 26.04 ships chrony, configured with the
+vendor's NTS servers), and snapd asks the snap store. Neither is part of a goatnet. A
+standup from the image sets the site's time sources itself (the ntp-hygiene role
+configures chrony with them and enables it, and chrony's package replaces
+systemd-timesyncd), and nothing a goatlite runs is a snap.
 
 So ops/vm-image/build.sh, after phase 2 and before the image is written:
-  - stops and disables systemd-timesyncd,
+  - stops and disables the release's time daemon, systemd-timesyncd or chrony,
   - purges snapd, and installs an apt pin so that a later apt run (phase 2 upgrades
     every standup) cannot bring it back,
-and its first-boot check fails the build when either is back.
+and its first-boot check fails the build when a time daemon is enabled or snapd is back.
 
 This is a static check over the builder; the first-boot check in build.sh is the
 measured one. Run: python3 -m pytest -q tests/test_vm_image_no_vendor_reach.py
@@ -41,18 +43,27 @@ def first_index(lines, pattern, start=0):
     return -1
 
 
-class TimesyncdOff(unittest.TestCase):
-    def test_build_disables_timesyncd(self):
-        lines = build_lines()
-        i = first_index(lines, r"systemctl disable --now systemd-timesyncd(\.service)?\b")
-        self.assertGreaterEqual(i, 0, "build.sh must stop and disable systemd-timesyncd on the image")
+TIME_DAEMONS = ("systemd-timesyncd", "chrony")
 
-    def test_first_boot_check_fails_when_timesyncd_is_on(self):
+
+class TimeDaemonOff(unittest.TestCase):
+    def test_build_disables_each_time_daemon_the_release_ships(self):
+        # 24.04's image has systemd-timesyncd and no chrony; 26.04's the reverse. A unit
+        # the image lacks is skipped, not an error.
         text = BUILD.read_text()
-        self.assertRegex(text, r'echo "timesyncd=\$\(systemctl is-enabled systemd-timesyncd',
-                         "the first-boot check must read whether systemd-timesyncd is enabled")
-        self.assertRegex(text, r'grep -q "\^timesyncd=disabled\$" \|\| die ',
-                         "the first-boot check must fail the build when systemd-timesyncd is enabled")
+        self.assertIn("for u in systemd-timesyncd.service chrony.service; do", text)
+        # Inside the double-quoted script build.sh hands the build VM over SSH.
+        self.assertIn('systemctl cat \\"\\$u\\" >/dev/null 2>&1 || continue', text)
+        self.assertIn('systemctl disable --now \\"\\$u\\"', text)
+
+    def test_first_boot_check_fails_when_a_time_daemon_is_on(self):
+        text = BUILD.read_text()
+        for d in TIME_DAEMONS:
+            with self.subTest(daemon=d):
+                self.assertIn(f'echo "{d}=$(systemctl is-enabled {d} 2>/dev/null || true)"', text,
+                              f"the first-boot check must read whether {d} is enabled")
+                self.assertIn(f'grep -Eq "^{d}=(disabled|not-found)?$" || die ', text,
+                              f"the first-boot check must fail the build when {d} is enabled")
 
 
 class SnapdGone(unittest.TestCase):
@@ -93,7 +104,7 @@ class Ordering(unittest.TestCase):
         written = first_index(lines, r"qemu-img convert -O qcow2 -c ")
         self.assertGreaterEqual(phase2, 0)
         self.assertGreaterEqual(written, 0)
-        for what, pat in (("timesyncd off", r"systemctl disable --now systemd-timesyncd"),
+        for what, pat in (("time daemon off", r"systemctl disable --now"),
                           ("snapd purged", r"apt-get .*purge .*\bsnapd\b"),
                           ("pin installed", r"/etc/apt/preferences\.d/")):
             i = first_index(lines, pat)
