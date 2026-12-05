@@ -5,7 +5,9 @@
 # carried out by B, then identity_resave of A's by A, which re-issues A's
 # credential rows so they reach B, which discarded them at heal.
 # Pass beyond the common conditions: one identity with the email at both
-# sites, and it is A's.
+# sites, and it is A's; and A's credential rows (identity_credentials,
+# identity_credential_identifiers), which the resave re-issues, are the same
+# rows at both sites, with the email among A's identifiers.
 
 EMAIL="c4-$RUN@harness.test"
 # The collision itself, at each site (the resolution queue, ADR 1165 D4), and
@@ -39,6 +41,15 @@ after_heal() {
   apply_directives a
 }
 
+# A's rows of one credential table at site $1, each as the md5 of the whole
+# row, in id order: equal at a and b only when B holds every row A does.
+a_credentials() {
+  kr "$1" "SELECT coalesce(string_agg(md5(c::text), ',' ORDER BY c.id), '') FROM identity_credentials c WHERE c.identity_id = '$(cat "$SCRATCH/id-a")';"
+}
+a_identifiers() {
+  kr "$1" "SELECT coalesce(string_agg(md5(ci::text), ',' ORDER BY ci.id), '') FROM identity_credential_identifiers ci JOIN identity_credentials c ON c.id = ci.identity_credential_id WHERE c.identity_id = '$(cat "$SCRATCH/id-a")';"
+}
+
 check() {
   local emails s
   emails=$(grep -h -o '[a-z0-9.-]*@harness.test' "$SCRATCH/collision.logs" | sort -u | paste -sd, -)
@@ -47,4 +58,8 @@ check() {
     expect_eq "$s: identities with the email" \
       "$(kr "$s" "SELECT string_agg(id::text, ',') FROM identities WHERE traits->>'email' = '$EMAIL';")" "$(cat "$SCRATCH/id-a")"
   done
+  expect_eq "a: A's identifier rows name the email" \
+    "$(kr a "SELECT count(*) FROM identity_credential_identifiers ci JOIN identity_credentials c ON c.id = ci.identity_credential_id WHERE c.identity_id = '$(cat "$SCRATCH/id-a")' AND ci.identifier = '$EMAIL';")" 1
+  expect_eq "b: A's identity_credentials rows are A's rows at a" "$(a_credentials b)" "$(a_credentials a)"
+  expect_eq "b: A's identity_credential_identifiers rows are A's rows at a" "$(a_identifiers b)" "$(a_identifiers a)"
 }
