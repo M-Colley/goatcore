@@ -9,6 +9,8 @@
 #     (it follows the pinned portal image), the database step
 #     creates the database for the owner role and install-sql runs from
 #     portal_image;
+#   - an install that leaves a public function whose search_path does not end
+#     in pg_temp is refused after the install, naming the function (GB-538);
 #   - a new registry database belongs to the schema's owner role, which cannot
 #     log in, and the portal's login holds DML and no CREATE; a second run
 #     changes nothing;
@@ -448,6 +450,23 @@ same_catalog "once it is rolled back the registry gets the schema" prepared_x
 sql postgres "CREATE DATABASE other_pub" >/dev/null
 sql other_pub "ALTER SCHEMA public OWNER TO postgres" >/dev/null
 refused "a public schema that belongs to another role" "ALTER SCHEMA public OWNER TO pg_database_owner" -e portal_db_name=other_pub
+
+echo "an install that leaves a function without a pinned search_path"
+# A build whose schema left one function resolving names through the caller's
+# search_path (schema version 18 pins every one), owned as the rest are: the
+# installer's check after the install refuses it, naming the function.
+cat > "$WORK/unpinned-portal" <<'SH'
+#!/usr/bin/env bash
+"$UNPINNED_REAL" "$@" || exit
+case " $* " in *" --schema-version "*) exit 0 ;; esac
+echo "CREATE FUNCTION public.goat_t_unpinned() RETURNS integer LANGUAGE sql AS 'SELECT 1';"
+echo "ALTER FUNCTION public.goat_t_unpinned() OWNER TO portal_registry_owner;"
+SH
+chmod +x "$WORK/unpinned-portal"
+export UNPINNED_REAL="$SCHEMA_TEST_PORTAL_BIN"
+SCHEMA_TEST_PORTAL_BIN="$WORK/unpinned-portal" \
+  refused "the install is refused, naming the function" "function public.goat_t_unpinned does not end its search_path in pg_temp" -e portal_db_name=unpinned_x
+check "that refusal carries its code" "yes" "$(grep -qF 'GB-538: after the install, in unpinned_x' "$LOG" && echo yes)"
 
 echo "removing the kept database"
 refused "the live database is not removed" "is not a kept registry database" -e portal_db_name=legacy -e portal_registry_remove_kept=legacy
