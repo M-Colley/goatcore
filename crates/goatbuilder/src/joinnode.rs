@@ -612,12 +612,17 @@ const PIN_TABLES: [&str; 2] = ["ops/pins/lite-pins.yaml", "ops/pins/fleet-pins.y
 
 /// Every goatnet the pin tables list, as (goatnet, members, table), in the
 /// order the end-state model reads them. A table that is not in the checkout
-/// lists none; one that is there and does not parse is refused (GB-582): read
-/// as listing no one, it would let the membership check pass unread.
+/// lists none; one that is there and cannot be read, or does not parse, is
+/// refused (GB-582): read as listing no one, it would let the membership check
+/// pass unread.
 fn goatnet_rows(repo: &Path, site: &str) -> Result<Vec<(String, Vec<String>, &'static str)>> {
     let mut rows = Vec::new();
     for rel in PIN_TABLES {
-        let Ok(text) = std::fs::read_to_string(repo.join(rel)) else { continue };
+        let text = match std::fs::read_to_string(repo.join(rel)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(goat_errors::coded("GB-582", format!("{rel} cannot be read ({e}), and join-node reads the goatnet {site} joins, and its members, there. Make {rel} readable YAML, then run join-node again. Nothing was changed")).into()),
+        };
         let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-582", format!("{rel} does not parse ({e}), and join-node reads the goatnet {site} joins, and its members, there. Correct {rel}, then run join-node again. Nothing was changed")))?;
         for (k, v) in doc.get("goatnets").and_then(|g| g.as_mapping()).into_iter().flatten() {
             let members = v.get("members").and_then(|m| m.as_sequence()).into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect();
@@ -6118,6 +6123,15 @@ mod tests {
         let (c, m) = code(core()).expect("refused");
         assert_eq!(c, "GB-582", "{m}");
         assert!(m.contains("ops/pins/lite-pins.yaml") && m.contains("does not parse"), "{m}");
+        // The lite sidecar is there and cannot be read as text: refused, naming
+        // it and the read error. Only a table that is not in the checkout is
+        // read as listing no one.
+        std::fs::write(pins.join("lite-pins.yaml"), [0x67u8, 0x6f, 0xff, 0xfe, 0x0a]).unwrap();
+        let (c, m) = code(core()).expect("refused");
+        assert_eq!(c, "GB-582", "{m}");
+        assert!(m.contains("ops/pins/lite-pins.yaml") && m.contains("cannot be read"), "{m}");
+        std::fs::remove_file(pins.join("lite-pins.yaml")).unwrap();
+        assert!(code(core()).is_none_or(|(c, m)| c != "GB-582" || panic!("{m}")), "a table not in the checkout lists none");
     }
 
     /// ADR 1164 D1: a joining site runs SPIRE under its own trust domain. A
