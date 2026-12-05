@@ -649,6 +649,12 @@ def _json(text):
 # `clients_from_containers: true` takes the clients from the running fences
 # themselves (each container's *CLIENT_ID env whose issuer is this one), so the
 # row follows what is deployed instead of a list that drifts from it.
+# Under the site's end-state model (run-acceptance --endstate) the probe is
+# also given `expected_clients`, the clients of the services present and built
+# at the site, and `gap_clients`, those declared and not yet built. When no
+# container names a client: some expected is FAIL, naming them; none expected
+# and some in a gap is SKIPPED with the gap; none at all is N/A. Without a
+# model, none found is FAIL.
 # Writes nothing durable: steps 2-3 create login requests Hydra and Kratos
 # expire unused; the evidence says so.
 # --------------------------------------------------------------------------
@@ -743,7 +749,16 @@ def oidc_flow(params) -> Verdict:
             if found is None:
                 unknowns.append(why)
             elif not found:
-                fails.append(f"no running container on {host} names a client of {issuer}")
+                none = f"no running container on {host} names a client of {issuer}"
+                expected = params.get("expected_clients")
+                if "expected_clients" not in params:
+                    fails.append(none)
+                elif expected:
+                    fails.append(f"{none}; the site's end-state model expects {', '.join(expected)}")
+                elif not clients and params.get("gap_clients"):
+                    return Verdict(SKIPPED, f"{none}; the site's fenced surfaces are " + "; ".join(sorted(set(params["gap_clients"].values()))), "oidc-flow")
+                elif not clients:
+                    return Verdict(NA, f"{none}, and the site's end-state model marks no fenced surface (no service with an OIDC client) present here", "oidc-flow")
             else:
                 for c, users in found.items():
                     clients.setdefault(c, []).extend(users)

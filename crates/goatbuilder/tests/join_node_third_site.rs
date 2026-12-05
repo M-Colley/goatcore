@@ -1081,9 +1081,10 @@ fn declare_site_services_at_gamma(checkout: &Path, more: &str) {
         copy_tree(&r.join("ops/ansible/roles").join(role), &checkout.join("ops/ansible/roles").join(role));
     }
     // The LAN zone the play serves, under the site's own directory, with the
-    // name its smoke test asks (lan-coredns-deploy.yml).
+    // name its smoke test asks (lan-coredns-deploy.yml) and the site's own
+    // identity name at the same address.
     std::fs::create_dir_all(checkout.join("ops/dns/gamma")).unwrap();
-    std::fs::write(checkout.join(GAMMA_LAN_ZONE), "192.0.2.3    mgmt-gamma-01.gamma.lan\n").unwrap();
+    std::fs::write(checkout.join(GAMMA_LAN_ZONE), "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.3    oauth2.gamma.gamma.lan\n").unwrap();
 }
 
 /// gamma's LAN zone file: ops/dns/<site_id>/<lan_dns_zone, else site_id.lan>.hosts.
@@ -1108,6 +1109,31 @@ fn a_joiners_lan_dns_without_its_zone_file_is_refused_before_any_phase() {
         assert!(text.contains("GB-520"), "{what}: {text}");
         assert!(text.contains(GAMMA_LAN_ZONE), "{what}: {text}");
         assert!(text.contains("mgmt-gamma-01.gamma.lan"), "{what}: {text}");
+        let log = std::fs::read_to_string(&s.log).unwrap_or_default();
+        assert!(!log.lines().any(|l| l.starts_with("play ")), "{what}: a play ran before the refusal:\n{log}");
+    }
+}
+
+/// A joining site serves its identity pages under its own name, and its
+/// dashboard signs in at `oauth2.<site_id>.<zone>`. A LAN zone without that
+/// name at the node's own address (the address of its mgmt name) is refused
+/// before any phase, naming the file and the line to add (GB-584), not left to
+/// fail sign-in at the end of the run.
+#[test]
+fn a_joiners_lan_zone_without_its_own_identity_name_is_refused_before_any_phase() {
+    for (what, zone) in [
+        ("no identity name", "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.zagros.gamma.lan\n"),
+        ("the identity name at another address", "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.gamma.gamma.lan\n"),
+    ] {
+        let s = site();
+        declare_site_services_at_gamma(&s.checkout, "");
+        std::fs::write(s.checkout.join(GAMMA_LAN_ZONE), zone).unwrap();
+        let (out, _) = join_node(&s, Some("2"));
+        assert!(!out.status.success(), "{what}: {}", says(&out));
+        let text = says(&out);
+        assert!(text.contains("GB-584"), "{what}: {text}");
+        assert!(text.contains(GAMMA_LAN_ZONE), "{what}: {text}");
+        assert!(text.contains("192.0.2.3    oauth2.gamma.gamma.lan"), "{what}: the line to add: {text}");
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
         assert!(!log.lines().any(|l| l.starts_with("play ")), "{what}: a play ran before the refusal:\n{log}");
     }

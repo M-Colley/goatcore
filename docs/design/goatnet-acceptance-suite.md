@@ -126,7 +126,13 @@ config (`assert_nonempty` + `config_file`: NetBird's `HttpConfig.AuthIssuer` and
 (`token_client` + `token_secret_env`, a wrong secret refused).
 `clients_from_containers: true` takes the clients from the running fences, every
 container whose `*CLIENT_ID` env names a client of this issuer, so the row
-follows what is deployed. Writes only login requests that expire unused.
+follows what is deployed. Under the site's end-state model (`--endstate`) the
+runner also hands the probe the clients the model expects of the services
+present and built at the site, and those declared but not yet built. When no
+container names a client: a client the model expects is FAIL, naming it; none
+expected and some in a gap is SKIPPED with the gap's gate row; none at all is
+N/A. Without a model, none found is FAIL (built). Writes only login requests
+that expire unused.
 
 **`bus-roundtrip`** proves the fabric carries a sample to a reader under the key
 it should. `subscribe: <key>` waits for one sample and checks `expect_field` on

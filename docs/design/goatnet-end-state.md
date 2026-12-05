@@ -84,7 +84,7 @@ A service the site turns off carries a `reason`: the declarations that say so, w
 | Edge | Wired means |
 |---|---|
 | route `<name>` | the served name resolves on the site's host, the certificate it presents verifies for that name, and the front door does not answer 404/502/503/no answer. A row declaring `probe_front_door: false` (or `probe_gate: false`) is not a front door and is skipped |
-| oidc-client `<id>` | the client exists in Hydra's admin API and one of its redirect URIs is on the service's own name |
+| oidc-client `<id>` | the client exists in Hydra's admin API and one of its redirect URIs is on the service's own name. A service whose sign-in a site switch turns on (catalog `oidc_clients_when`, MinIO's `minio_operator_idp_enabled`) declares its clients only where the switch, or its role default, is true; a switch the model cannot decide keeps them, and so does one set for the site's hosts where the model does not read (host_vars, a parent inventory group, `group_vars/all/`) (built) |
 | spiffe `<path>` | SPIRE has a registration entry for `spiffe://<trust domain><path>` |
 | zenoh-cert | the fabric client's certificate (read from its container's environment or its mounted cert) chains to the router's root CA, is unexpired, and its CN is named by an ACL subject |
 | zenoh-grant `put\|sub <key>` | the router's live `access_control` (its rendered `config.json5`, parsed on the host) allows the client's CN each key its catalog `zenoh:` row declares, decided as zenohd 1.9.0 decides: a deny inside a subject wins over that subject's allows, the first allow across subjects wins, otherwise `default_permission` |

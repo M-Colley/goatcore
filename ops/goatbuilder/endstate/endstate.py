@@ -100,6 +100,80 @@ def role_default(root, key):
     return _ROLE_DEFAULTS[root].get(key, None)
 
 
+def _sets(path, key):
+    """Whether a vars file, or any file of a vars directory, sets `key`."""
+    files = [path] if path.is_file() else sorted(path.glob("*.y*ml")) if path.is_dir() else []
+    return any(key in (_load_yaml(f) or {}) for f in files)
+
+
+def parent_groups(root, group):
+    """The inventory groups whose children chain reaches `group` (`[parent:children]`)."""
+    d = root / "ops/ansible/inventory"
+    up = {}
+    for p in sorted(d.glob("*.ini")) if d.is_dir() else []:
+        parent = None
+        for line in p.read_text().splitlines():
+            s = line.split("#")[0].strip()
+            if s.startswith("["):
+                parent = s[1:-1][:-len(":children")] if s.endswith(":children]") else None
+            elif parent and s:
+                up.setdefault(s.split()[0], set()).add(parent)
+    seen, todo = set(), [group]
+    while todo:
+        for q in up.get(todo.pop(), ()):
+            if q not in seen and q != "all":
+                seen.add(q)
+                todo.append(q)
+    return seen
+
+
+def set_where_unread(root, group, key):
+    """Whether `key` is set for the site's hosts somewhere site_vars does not read:
+    a host's host_vars (they outrank the group), group_vars/all/, or a parent
+    group's group_vars (they outrank all.yml, not the site's own group). An
+    inventory file the model cannot read may name either, so it counts as set
+    there: join-node refuses that file itself, naming it (GB-513)."""
+    try:
+        return _set_where_unread(root, group, key)
+    except OSError:
+        return True
+
+
+def _set_where_unread(root, group, key):
+    gv, hv = root / "ops/ansible/group_vars", root / "ops/ansible/host_vars"
+    if any(_sets(hv / h, key) or _sets(hv / f"{h}.yml", key) for h in inventory_hosts(root, group)):
+        return True
+    if _sets(gv / "all", key):
+        return True
+    own = any(_sets(gv / f"{group}{ext}", key) for ext in ("", ".yml", ".yaml"))
+    return not own and any(_sets(gv / f"{p}{ext}", key) for p in parent_groups(root, group) for ext in ("", ".yml", ".yaml"))
+
+
+def switch_says(root, v, key, group=None):
+    """A site switch as the play reads it: the site's group_vars, else the role
+    default; a role default of the form `{{ other | default(x) }}` is followed
+    once. True, False, or None when the model cannot decide, which includes a
+    key set for the site's hosts where the model does not read (host_vars, a
+    parent group, group_vars/all/)."""
+    if group and set_where_unread(root, group, key):
+        return None
+    if key in v:
+        return truthy(v[key])
+    rd = role_default(root, key)
+    if rd is None:
+        return None
+    m = re.fullmatch(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\|\s*default\(\s*([^)]*?)\s*\)\s*\}\}", str(rd).strip())
+    if not m:
+        return truthy(rd)
+    other, fallback = m.groups()
+    if group and set_where_unread(root, group, other):
+        return None
+    if other in v:
+        return truthy(v[other])
+    od = role_default(root, other)
+    return truthy(od if od is not None else fallback)
+
+
 def truthy(v):
     if isinstance(v, bool):
         return v
@@ -451,6 +525,10 @@ def model(site, root=REPO):
         # for it at the hub (site-oidc-client-at-hub.yml), under its own id.
         if joiner and "joiner_oidc_clients" in spec and not is_hub(v):
             spec = dict(spec, oidc_clients=spec["joiner_oidc_clients"])
+        # A service whose sign-in its site switches on names its clients only
+        # where that switch is on.
+        if spec.get("oidc_clients_when") and switch_says(root, v, spec["oidc_clients_when"], group) is False:
+            spec = dict(spec, oidc_clients=[])
         cls = spec.get("class", "mgmt")
         row = {
             "present": present,

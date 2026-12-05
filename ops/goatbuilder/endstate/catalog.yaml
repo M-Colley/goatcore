@@ -51,6 +51,9 @@
 #       surfaces: [<isitup_services id>] # the served names it owns: each must resolve
 #                                        # in the mesh zone and present a valid cert
 #       oidc_clients: [<hydra client id>]# registered in Hydra, redirect on its surface
+#       oidc_clients_when: <switch>      # the clients only where this group_vars switch
+#                                        # (else its role default) is true; a value the
+#                                        # model cannot decide keeps them
 #       joiner_oidc_clients: [<id>]      # at a joining site that is not the hub, in place
 #                                        # of oidc_clients: the client join-node writes at
 #                                        # the hub for the site (site-oidc-client-at-hub.yml),
@@ -445,6 +448,7 @@ services:
     mesh: {internal: [tcp/9000]}
     surfaces: [minio-console]
     oidc_clients: [minio]
+    oidc_clients_when: minio_operator_idp_enabled
   compliance-proxy:
     class: mgmt
     present: {var: compliance_proxy_enabled}

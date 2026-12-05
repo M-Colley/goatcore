@@ -3218,8 +3218,10 @@ const SITE_STORAGE: [(&str, &str); 2] = [("minio", "minio-bootstrap.yml"), ("aud
 /// reads it: `ops/dns/<site_id>/<lan_dns_zone, else <site_id>.lan>.hosts`,
 /// carrying the name its smoke test asks, `mgmt-<site_id>-01.<zone>`. Absent,
 /// or without that name, the play stops partway through phase 13, so the run
-/// is refused before any phase (GB-520). A site_id or zone given as a template
-/// is not resolved here; the play stays the judge of those.
+/// is refused before any phase (GB-520). The file must also resolve the site's
+/// own sign-in name, `oauth2.<site_id>.<zone>`, to the node's address there
+/// (GB-584). A site_id or zone given as a template is not resolved here; the
+/// play stays the judge of those.
 fn lan_zone_file(repo: &Path, site: &str, site_group: &str, says: &dyn Fn(&str) -> Option<String>) -> Result<()> {
     let id = match says("site_id") {
         Some(id) => id,
@@ -3237,9 +3239,17 @@ fn lan_zone_file(repo: &Path, site: &str, site_group: &str, says: &dyn Fn(&str) 
     let Ok(text) = std::fs::read_to_string(repo.join(&rel)) else {
         return Err(goat_errors::coded("GB-520", format!("{site} declares its LAN DNS (lan-coredns), and {rel}, the zone lan-coredns-deploy.yml serves, is not in this checkout. {fix}")).into());
     };
-    let carries = text.lines().map(|l| l.split('#').next().unwrap_or("")).any(|l| l.split_whitespace().skip(1).any(|n| n == name));
-    if !carries {
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('#').next().unwrap_or("").split_whitespace().collect()).filter(|f: &Vec<&str>| f.len() > 1).collect();
+    let at = |n: &str| lines.iter().find(|f| f[1..].contains(&n)).map(|f| f[0]);
+    let Some(addr) = at(&name) else {
         return Err(goat_errors::coded("GB-520", format!("{site} declares its LAN DNS (lan-coredns), and {rel} carries no {name}, the name the play's smoke test asks. {fix}")).into());
+    };
+    // The site serves its identity pages under its own name, where its dashboard
+    // and every fence sign in (AUTH_AUTHORITY https://oauth2.<site_id>.<zone>/).
+    let issuer = format!("oauth2.{id}.{zone}");
+    if at(&issuer) != Some(addr) {
+        let now = at(&issuer).map(|a| format!(" (it has it at {a})")).unwrap_or_default();
+        return Err(goat_errors::coded("GB-584", format!("{site} declares its LAN DNS (lan-coredns), and {rel} does not resolve {issuer}, the site's own sign-in name, to the node's address {addr}{now}: its dashboard and fences would send every sign-in to a name nothing answers. Add the line `{addr}    {issuer}` to {rel}, then run join-node again. Nothing was changed")).into());
     }
     Ok(())
 }

@@ -210,6 +210,14 @@ checkpoint 2 on hardware proves.
 7. **Reach.** The joiner's machines reachable for the first key seeding, and
    your laptop able to reach both sites: on the goatnet's mesh, or through its
    door (`join-node --via door`, below).
+6. **The site's own names.** A joiner that runs its LAN DNS serves
+   `ops/dns/<joiner-site_id>/<zone>.hosts`. Start from
+   `group_vars/_examples/zagros_hosts/site-files/lan.hosts.example` and keep the
+   founder's lines, then add every name the joiner serves at its own node's LAN
+   address: `mgmt-<site_id>-01.<zone>` (GB-520) and `<service>.<site_id>.<zone>`
+   for each service, `oauth2.<site_id>.<zone>` among them. The joiner serves its
+   own sign-in under that name, and its dashboard sends every login there;
+   `join-node` refuses a zone without it, naming the line to add (GB-584).
 
 ## Run it on your hardware
 
