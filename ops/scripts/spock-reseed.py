@@ -20,13 +20,15 @@ Steps, in order; each refuses with its catalog code and exit 1:
 
   lost       in every database with a Spock node: a slot at a provider for
              one of the node's subscriptions, or the node's slot for the
-             founder's subscription from it, reads wal_status = lost; refused
-             when none does (GB-345), and when the node subscribes to a site
+             founder's subscription from it, reads wal_status = lost, or is
+             gone: absent while its subscription is past initializing, as
+             after a lost slot was dropped by hand; refused when none is
+             (GB-345), and when the node subscribes to a site
              that is not one of the sides given, or has no subscription from
              the founder (GB-390)
   caught-up  the founder has taken the node's own writes (GB-346), so nothing
              written here is only here; passed with a note when the founder's
-             slot on the node is lost, since then it never will and the export
+             slot on the node is lost or gone, since then it never will and the export
              carries them
   export     with no client but this run connected (GB-389), each table of
              the founder's replication sets is compared with the founder by
@@ -99,7 +101,9 @@ every database with a Spock node, it lists each subscription the node holds
 is one of the sides given) and each slot the node keeps for a subscriber (its
 wal_status and whether it is active, and the subscription it feeds, when the
 subscriber is one of the sides given). A slot that reads wal_status = lost (or
-conflicting) can never be read again: the line names it and what rebuilds it.
+conflicting), or a subscription's slot at its provider that is gone while the
+subscription is past initializing, can never be read again: the line names it
+and what rebuilds it.
 It exits 0 when every slot can still recover, and 1 with GB-387 when one
 cannot. --site-psql and --peer-psql are optional for it; without them the
 node's own slots are still read, and a subscription's slot at its provider
@@ -476,6 +480,21 @@ def subs_all(side, db):
              "enabled": r[5] == "true"} for r in rows]
 
 
+def sub_status(side, db, sub):
+    """The status Spock reports for subscription `sub` on `side`."""
+    return side.one(db, f"SELECT status FROM spock.sub_show_status() WHERE subscription_name = {lit(sub)};") or "unknown"
+
+
+def gone(st, status_of):
+    """Whether a subscription's slot can never be read again: it reads lost
+    (or conflicting), or it is absent while the subscription is past
+    initializing, because it was invalidated and then dropped by hand. A
+    subscription still initializing may not have made its slot yet.
+    `status_of` gives the subscription's status; it is read only for an
+    absent slot."""
+    return st == "lost" or (st == "absent" and status_of() != "initializing")
+
+
 def lost_dbs(j):
     return j.get("lost").get("dbs", [])
 
@@ -498,11 +517,12 @@ def step_lost(node, site, peers, j, a):
             if prov not in sides:
                 raise Refused("GB-390", f"{db}: the node subscribes to {prov} ({s['sub']}), which is not one of the sides given: name the site whose Spock node is {prov} with --peer, so its slot for the node is read")
             st, _ = slot_state(sides[prov][1], s["slot"])
-            print(f"lost: {db} {s['sub']} from {prov}: its slot {s['slot']} there reads '{st}'")
+            print(f"lost: {db} {s['sub']} from {prov}: its slot {s['slot']} there reads '{st}'"
+                  + (" (gone: dropped after it was lost, or never made)" if st == "absent" else ""))
             s = {**s, "wal_status": st}
             if prov == s_name:
                 founder_sub = s
-            if st == "lost":
+            if gone(st, lambda sub=s["sub"]: sub_status(node, db, sub)):
                 lost_in.append(s)
             elif prov != s_name:
                 other_in.append(s)
@@ -510,8 +530,9 @@ def step_lost(node, site, peers, j, a):
         for n, (name, side) in sides.items():
             for s in subs_from(side, db, me):
                 st, _ = slot_state(node, s["slot"])
-                print(f"lost: {db} {name}'s subscription {s['sub']} from the node: its slot {s['slot']} on the node reads '{st}'")
-                if st == "lost":
+                print(f"lost: {db} {name}'s subscription {s['sub']} from the node: its slot {s['slot']} on the node reads '{st}'"
+                      + (" (gone: dropped after it was lost, or never made)" if st == "absent" else ""))
+                if gone(st, lambda side=side, sub=s["sub"]: sub_status(side, db, sub)):
                     if side is site:
                         out_founder = {**s, "subscriber": n}
                     else:
@@ -538,7 +559,7 @@ def step_lost(node, site, peers, j, a):
             for line in clear_left_markers(node, db, "lost", rebuilt.get(db)):
                 print(line)
     if not dbs:
-        raise Refused("GB-345", "no slot the site keeps for the node's subscriptions reads wal_status = lost, and neither does the node's slot for the site's subscription from it: there is nothing to seed again, and copying a healthy node again only costs the copy")
+        raise Refused("GB-345", "no slot the site keeps for the node's subscriptions reads wal_status = lost or is gone, and neither does the node's slot for the site's subscription from it: there is nothing to seed again, and copying a healthy node again only costs the copy")
     for d in dbs:
         for o in d["out_peers"]:
             print(f"lost: {d['db']}: {o['site']}'s subscription {o['sub']} from the node is lost too; this rebuild leaves it, and {o['site']} is rebuilt after this one, from the founder")
@@ -549,7 +570,7 @@ def step_caught_up(node, site, peers, j, a):
     for d in lost_dbs(j):
         db = d["db"]
         if d["out_founder"]:
-            print(f"caught-up: {db}: the founder's slot on the node ({d['out_founder']['slot']}) is lost, so the founder cannot take the node's writes; the export step finds every row only the node holds")
+            print(f"caught-up: {db}: the founder's slot on the node ({d['out_founder']['slot']}) is lost or gone, so the founder cannot take the node's writes; the export step finds every row only the node holds")
             continue
         row = site.q(db, f"SELECT status, slot_name FROM spock.sub_show_status() WHERE provider_node = {lit(d['node_node'])};")
         if not row:
@@ -861,14 +882,16 @@ def recreate(sub_side, prov_side, db, s, label, before=None):
     exists = sub_side.one(db, f"SELECT count(*) FROM spock.subscription WHERE sub_name = {lit(sub)};") == "1"
     slot_now, _ = slot_state(prov_side, s["slot"])
     dsn = None
-    if before and (not exists or slot_now == "lost"):
+    dead = exists and gone(slot_now, lambda: sub_status(sub_side, db, sub))
+    if before and (not exists or dead):
         before()
-    if exists and slot_now == "lost":
+    if dead:
         dsn = sub_side.one(db, f"""SELECT i.if_dsn FROM spock.subscription s
                                    JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
                                    WHERE s.sub_name = {lit(sub)};""")
         sub_side.q(db, f"SELECT spock.sub_drop({lit(sub)});")
-        print(f"reseed: {db} {label} {sub}: dropped (the lost slot with it)")
+        print(f"reseed: {db} {label} {sub}: dropped (the lost slot with it)" if slot_now == "lost"
+              else f"reseed: {db} {label} {sub}: dropped (its slot at the provider was already gone)")
         exists = False
     if not exists:
         if not dsn:
@@ -1764,7 +1787,7 @@ def verdict(f):
     is held until the next checkpoint removes it."""
     if f["wal_status"] in ("reserved", "extended", "unreserved"):
         return "can recover"
-    if f["wal_status"] != "lost":
+    if not gone(f["wal_status"], lambda: f.get("status", "unknown")):
         return "not read"
     if f["direction"] == "in":
         return f"cannot recover: {f['provider']} no longer holds this node's changes; rebuild this node (join-node --reseed)"
@@ -1798,7 +1821,7 @@ def step_writers(node, a):
 
 def step_slots(node, others, a):
     found = detect(node, others)
-    lost = [f for f in found if f["wal_status"] == "lost"]
+    lost = [f for f in found if f["verdict"].startswith("cannot recover")]
     where = {"site": "the founder"}
     left = [{"at": where.get(name, name), **c} for name, side in [("the node", node)] + sorted(others.items())
             for c in left_copy_roles(side)]
@@ -1816,7 +1839,7 @@ def step_slots(node, others, a):
             print("slots: " + copy_role_line(c["at"], c))
     if lost:
         names = ", ".join(f"{f['db']} {f['slot']} ({'at ' + f['slot_at']})" for f in lost)
-        raise Refused("GB-387", f"{len(lost)} Spock slot(s) read wal_status = lost and can never be read again: {names}")
+        raise Refused("GB-387", f"{len(lost)} Spock slot(s) read wal_status = lost, or are gone, and can never be read again: {names}")
     return 0
 
 
@@ -2249,6 +2272,72 @@ def self_test():
         assert "sub_enabled" not in swept["other"], swept
     finally:
         globals().update(saved)
+    # A slot that went lost and was then dropped by hand is gone, not healthy:
+    # its subscription can never be read again either, in both directions. A
+    # subscription still initializing may have no slot yet, and is left.
+    class StatusSide(MarkSide):
+        def __init__(self, status):
+            super().__init__()
+            self.status = status
+
+        def one(self, db, sql):
+            sql = shown(sql)
+            self.sql.append((db, sql))
+            return self.status if "sub_show_status" in sql else ""
+    for status, found in (("down", True), ("initializing", False)):
+        lost_stubs = {"spock_dbs": lambda side: ["kratos"], "has_marker": lambda side, db: False,
+                      "left_copy_roles": lambda side: [],
+                      "local_node": lambda side, db: "zagros_a" if side is fs else "zagros_b",
+                      "subs_all": lambda side, db: [{"sub": "sub_a_to_b", "provider": "zagros_a", "slot": "spk_a_b"}],
+                      "subs_from": lambda side, db, origin: [], "slot_state": lambda side, slot: ("absent", "")}
+        saved = {k: globals()[k] for k in lost_stubs}
+        ns, fs = StatusSide(status), StatusSide(status)
+        globals().update(lost_stubs)
+        try:
+            try:
+                out = step_lost(ns, fs, {}, Journal(None), argparse.Namespace())
+                assert found and [s["sub"] for s in out["dbs"][0]["lost_in"]] == ["sub_a_to_b"], (status, out)
+            except Refused as err:
+                assert not found and err.code == "GB-345", (status, err)
+        finally:
+            globals().update(saved)
+    # The site's subscription from the node whose slot on the node is gone is
+    # the founder's to create again.
+    lost_stubs = {"spock_dbs": lambda side: ["kratos"], "has_marker": lambda side, db: False,
+                  "left_copy_roles": lambda side: [],
+                  "local_node": lambda side, db: "zagros_a" if side is fs else "zagros_b",
+                  "subs_all": lambda side, db: [{"sub": "sub_a_to_b", "provider": "zagros_a", "slot": "spk_a_b"}],
+                  "subs_from": lambda side, db, origin: [{"db": db, "sub": "sub_b_to_a", "slot": "spk_b_a", "sets": ["default"],
+                                                          "forward_origins": []}],
+                  "slot_state": lambda side, slot: ("absent", "") if slot == "spk_b_a" else ("reserved", "t")}
+    saved = {k: globals()[k] for k in lost_stubs}
+    ns, fs = StatusSide("down"), StatusSide("down")
+    globals().update(lost_stubs)
+    try:
+        out = step_lost(ns, fs, {}, Journal(None), argparse.Namespace())
+        assert out["dbs"][0]["out_founder"]["sub"] == "sub_b_to_a" and out["dbs"][0]["lost_in"] == [], out
+    finally:
+        globals().update(saved)
+    # recreate drops and creates again a subscription whose slot is gone.
+    class GoneSide(SubSide):
+        def q(self, db, sql):
+            sql = shown(sql)
+            self.sql.append(sql)
+            return [] if "pg_replication_slots" in sql else []
+
+        def one(self, db, sql):
+            sql = shown(sql)
+            self.sql.append(sql)
+            if "count(*)" in sql:
+                return "1"
+            return "down" if "sub_show_status" in sql else "host=founder dbname=kratos"
+    gside = GoneSide()
+    assert recreate(gside, gside, "kratos", {"sub": "sub_a_to_b", "slot": "spk_a_b", "sets": ["default"], "forward_origins": []},
+                    "the node's") is True
+    assert any("sub_drop" in x for x in gside.sql) and any("sub_create" in x for x in gside.sql), gside.sql
+    # The detector says a subscription whose slot at its provider is gone cannot recover.
+    assert verdict({"direction": "in", "provider": "site_a", "wal_status": "absent", "status": "down"}).startswith("cannot recover: site_a")
+    assert verdict({"direction": "in", "provider": "site_a", "wal_status": "absent", "status": "initializing"}) == "not read"
     start = owner_copy_script_start("sub_a_to_b", "spk_origin", True)
     assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
     assert "\\set reseed_v0 'sub_a_to_b_copy'" in start and "SET application_name = :'reseed_v0';" in start, start
