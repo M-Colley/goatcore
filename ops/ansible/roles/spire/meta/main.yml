@@ -17,3 +17,7 @@ dependencies:
       rollback_component: spire
       rollback_artifact_type: image
       rollback_ref: "{{ spire_server_image }}"
+      # Promoted by the role itself at the end of each deploy path (tasks/main.yml,
+      # tasks/agent-only.yml): an agent-only node ends its host before the play's
+      # handlers run.
+      rollback_promote_mode: explicit

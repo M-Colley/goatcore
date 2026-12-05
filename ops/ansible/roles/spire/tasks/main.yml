@@ -640,6 +640,17 @@
   changed_when: "'restarted' in spire_trust_sync_now.stdout or 'recreated' in spire_trust_sync_now.stdout"
   when: spire_trust_sync_enabled
 
+# Explicit promotion (meta/main.yml): the last step of the co-located path, so a run
+# that fails before it leaves the row `pending`. The agent-only path promotes at the
+# end of tasks/agent-only.yml.
+- name: spire | record the deploy in the ledger, after the last step of the co-located path
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire
+    rollback_ref: "{{ spire_server_image }}"
+
 - name: spire | summary
   ansible.builtin.debug:
     msg: >-

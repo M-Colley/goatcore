@@ -171,3 +171,15 @@
       bundle PINNED at {{ spire_agent_trust_bundle_path }}. Workload API socket
       at {{ spire_socket_dir }}/agent.sock — a workload on THIS host can now get
       an SVID. No server, no CA, no registration entries here.
+
+# The ledger row the meta dependency wrote as `pending` is promoted here, in explicit
+# mode (meta/main.yml): tasks/main.yml ends this host next with `meta: end_host`, and
+# Ansible runs no handler a host notified before end_host. Placed after the SVID
+# wait, so an agent that never attested leaves its row `pending`.
+- name: spire agent-only | record the deploy in the ledger, after the agent holds its SVID
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire
+    rollback_ref: "{{ spire_server_image }}"
