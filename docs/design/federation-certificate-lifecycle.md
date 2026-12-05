@@ -180,6 +180,12 @@ the leaves themselves.
 The checks and the writes are two task files, included at two points of
 `roles/goat-zenoh-edge/tasks/main.yml`.
 
+A driver on the edge host, with the switch off. The edge mounts phase 8's files by path, and phase 8 replaces
+them by rename, so a running edge keeps reading the files it started with. Phase 12 compares each mounted
+file's modification time with the container's start time and restarts the edge once when any is newer;
+files no newer than the start restart nothing (`roles/goat-zenoh-edge/tasks/mounted-files-restart.yml`).
+**Built**, tested with a stand-in docker (`roles/goat-zenoh-edge/tests/test-mounted-files.sh`).
+
 A driver that is not the edge host. Phase 8 writes `<work>/pki` on the machine
 `goatbuilder federate` runs on, and the edge mounts each file by path on the edge
 host. Before phase 12, the driver refuses (GB-275,

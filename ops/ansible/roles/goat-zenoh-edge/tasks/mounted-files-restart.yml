@@ -1,0 +1,65 @@
+---
+# With goat_zenoh_edge_install_certs off, the edge container mounts the peering's
+# files by path (templates/docker-compose.yml.j2): the partner's CA, our CA (or the
+# trust bundle), and the outward and inward leaves with their keys. Phase 8 replaces
+# those files by rename, and a running container keeps reading the files it started
+# with, so the edge would go on presenting the old leaves and trusting the old CA set.
+# Here, once the container is up, each mounted file's modification time is compared
+# with the container's start time (docker inspect State.StartedAt), and the restart is
+# notified when any is newer. Files no newer than the start restart nothing; without a
+# container there is nothing to restart. In install mode certificates-install.yml
+# copies the files and notifies the restart itself, and nothing here runs.
+- name: edge | mounted files | restart for a file replaced after the edge started
+  when: not (goat_zenoh_edge_install_certs | bool)
+  block:
+    - name: edge | mounted files | the files the edge container mounts
+      ansible.builtin.set_fact:
+        _zem_paths: >-
+          {{ [goat_zenoh_edge_partner_ca_path,
+              (goat_zenoh_edge_bundle_path if goat_zenoh_edge_trust_mode == 'bundle' else goat_zenoh_edge_our_ca_path),
+              goat_zenoh_edge_outward_cert, goat_zenoh_edge_outward_key,
+              goat_zenoh_edge_inward_cert, goat_zenoh_edge_inward_key]
+             | select('string') | reject('equalto', '') | unique | list }}
+
+    - name: edge | mounted files | the running edge container's start time
+      ansible.builtin.command:
+        argv: [docker, inspect, --type, container, --format, "{{ '{{' }}.State.StartedAt{{ '}}' }}", "{{ goat_zenoh_edge_stack }}"]
+      register: _zem_started
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: edge | mounted files | each file's modification time
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+      loop: "{{ _zem_paths }}"
+      register: _zem_stat
+      when: _zem_started.rc == 0
+
+    - name: edge | mounted files | the files newer than the container's start
+      # StartedAt is UTC, RFC 3339 with nanoseconds: whole seconds since the epoch,
+      # then the fraction.
+      ansible.builtin.set_fact:
+        _zem_newer: >-
+          {%- set s = _zem_started.stdout | trim -%}
+          {%- set whole = ((s[:19] | to_datetime('%Y-%m-%dT%H:%M:%S'))
+                           - ('1970-01-01T00:00:00' | to_datetime('%Y-%m-%dT%H:%M:%S'))).total_seconds() -%}
+          {%- set frac = ('0' ~ (s[19:] | regex_replace('[^0-9.]', ''))) | float if s[19:20] == '.' else 0.0 -%}
+          {%- set started = whole + frac -%}
+          {{ _zem_stat.results
+             | selectattr('stat', 'defined') | selectattr('stat.exists')
+             | selectattr('stat.mtime', 'gt', started)
+             | map(attribute='item') | list }}
+      when: _zem_started.rc == 0 and (_zem_started.stdout | trim | length) >= 19
+
+    - name: edge | mounted files | restart the edge for the files replaced since it started
+      ansible.builtin.debug:
+        msg: >-
+          {{ _zem_newer | join(', ') }} changed after the edge container
+          {{ goat_zenoh_edge_stack }} started ({{ _zem_started.stdout | trim }}). The
+          container reads the files it mounted at its start, so the edge restarts once to
+          read these.
+      changed_when: true
+      notify: Restart goat zenoh edge
+      when: (_zem_newer | default([])) | length > 0
