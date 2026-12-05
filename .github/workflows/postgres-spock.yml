@@ -81,17 +81,19 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Nothing new to prove when the image's inputs are those of the published
-      # image (ops/postgres/spock/ci-image.sh); main builds and publishes it.
-      # A pull request that changes only conf/ or init/ builds, twice, the
-      # published image by digest with those files copied over it (the image
-      # ci-image.sh overlay makes): the layers it changes reproduce without the
-      # package sources. Every other change builds from the sources.
+      # A run that publishes an image built from the sources builds those
+      # sources twice here and compares them. Nothing to build when the
+      # image's inputs are those of the published image (ci-image.sh scope):
+      # the build job then retags the pinned digest and builds nothing. A pull
+      # request that changes only conf/ or init/ publishes nothing, and builds,
+      # twice, the published image by digest with those files copied over it
+      # (the image ci-image.sh overlay makes). Every other change builds from
+      # the sources.
       - name: Have the image's inputs changed, and which?
         id: img
         run: ops/postgres/spock/ci-image.sh scope
       - name: Build twice
-        if: github.event_name != 'pull_request' || steps.img.outputs.scope != 'published'
+        if: steps.img.outputs.scope != 'published'
         env:
           OVERLAY_ONLY: ${{ github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay' }}
         run: |
@@ -111,7 +113,7 @@ jobs:
               "${file[@]}" ops/postgres/spock
           done
       - name: Same layers from both builds
-        if: github.event_name != 'pull_request' || steps.img.outputs.scope != 'published'
+        if: steps.img.outputs.scope != 'published'
         run: python3 ops/postgres/spock/tests/reproducible/compare.py "$RUNNER_TEMP/a.tar" "$RUNNER_TEMP/b.tar"
 
   smoke-test:
@@ -559,9 +561,26 @@ jobs:
         if: github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay'
         run: ops/postgres/spock/ci-image.sh ensure postgres-spock:build
 
+      # A push whose inputs are the published image's publishes that image
+      # again under this run's tags, by its pinned digest: nothing is built,
+      # and no package source is read.
+      - name: Retag the pinned image, when the inputs are the published image's
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'published'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          pinned="$(sed -n 's/^image=//p' ops/postgres/spock/ci-image.txt)"
+          [ -n "$pinned" ] || { echo "ci-image.txt records no image" >&2; exit 1; }
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(-t "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$pinned"
+
       - name: Build and push
         id: build
-        if: github.event_name != 'pull_request' || steps.img.outputs.scope == 'full'
+        if: steps.img.outputs.scope == 'full' || (github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock

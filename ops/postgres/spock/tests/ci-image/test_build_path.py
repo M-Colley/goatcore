@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """The 'build' job of .github/workflows/postgres-spock.yml takes ci-image.sh
 ensure for a pull request that changes only conf/ or init/, and the source build
-for any other change to the image's inputs.
+for any other change to the image's inputs. The 'reproducible' job, on a push
+and on a pull request alike, builds nothing when the inputs are the published
+image's, builds the overlay twice when only conf/ or init/ changed, and builds
+from the sources twice for any other change. A run that publishes an image
+built from the sources builds those sources twice and compares them in that run;
+a push whose inputs are the published image's builds nothing from the sources
+and retags the pinned digest.
 
 ci-image.sh scope runs on a throwaway git repository for each kind of change (a
 stand-in docker answers the one label read pin makes); the job's step conditions
@@ -47,6 +53,25 @@ def paths(event, scope):
     ensure = any(ENSURE.match(str(s.get("run", "")).strip()) for s in ran)
     source = any(str(s.get("uses", "")).startswith(SOURCE_BUILD) for s in ran)
     return ensure, source
+
+
+def retags(event, scope):
+    """Whether the build job retags the pinned digest instead of building."""
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build"]["steps"]
+    ran = [s for s in steps if evaluate(s.get("if"), event, scope)]
+    return any("imagetools create" in str(s.get("run", "")) and "ci-image.txt" in str(s.get("run", "")) for s in ran)
+
+
+def reproducible_path(event, scope):
+    """What the reproducible job builds twice: none, overlay or source."""
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["reproducible"]["steps"]
+    build = next(s for s in steps if s.get("name") == "Build twice")
+    if not evaluate(build.get("if"), event, scope):
+        return "none"
+    flag = str((build.get("env") or {}).get("OVERLAY_ONLY", ""))
+    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", flag)
+    overlay = evaluate(m.group(1), event, scope) if m else flag == "true"
+    return "overlay" if overlay else "source"
 
 
 def scope_after(change):
@@ -113,8 +138,24 @@ def main():
     check("pull request, Dockerfile: the source build, and no ensure", paths("pull_request", dockerfile) == (False, True))
     check("pull request, build/: the source build, and no ensure", paths("pull_request", packages) == (False, True))
     check("pull request, inputs unchanged: neither", paths("pull_request", nothing) == (False, False))
-    for scope in ("published", "overlay", "full"):
+    check("push, scope published: no source build, no ensure", paths("push", "published") == (False, False))
+    check("push, scope published: the pinned digest is retagged", retags("push", "published"))
+    for scope in ("overlay", "full"):
         check(f"push, scope {scope}: the source build, and no ensure", paths("push", scope) == (False, True))
+        check(f"push, scope {scope}: nothing retagged", not retags("push", scope))
+    for scope in ("published", "overlay", "full"):
+        check(f"pull request, scope {scope}: nothing retagged", not retags("pull_request", scope))
+    for event, scope, want in (
+        ("push", "published", "none"), ("push", "overlay", "source"), ("push", "full", "source"),
+        ("pull_request", "published", "none"), ("pull_request", "overlay", "overlay"), ("pull_request", "full", "source"),
+    ):
+        got = reproducible_path(event, scope)
+        check(f"reproducible, {event}, scope {scope}: {want} ({got})", got == want)
+    # A run that publishes a source build compares two source builds in that run.
+    for scope in ("published", "overlay", "full"):
+        if paths("push", scope)[1]:
+            got = reproducible_path("push", scope)
+            check(f"push, scope {scope}: publishes a source build, so reproducible builds the sources twice ({got})", got == "source")
     if FAILS:
         print(f"{len(FAILS)} failed")
         return 1
