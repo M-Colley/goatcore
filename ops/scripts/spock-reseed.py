@@ -128,6 +128,7 @@ hold row contents, so they are written mode 0600 beside the journal.
 import argparse
 import datetime as dt
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -435,8 +436,22 @@ def subs_from(side, db, origin):
              "forward_origins": [x for x in r[3].split(",") if x]} for r in rows]
 
 
+# A table's name as the rebuild reads it from the catalog: always with its
+# schema. regclass::text leaves the schema out when it is on the session's
+# search_path, which in a database postgres owns is the default path; the name
+# then names nothing under the pg_catalog, pg_temp path READ_CHECK, LOCK and
+# COPY run with (GB-499 on every table).
+QUALIFIED = ("(SELECT pg_catalog.format('%I.%I', qn.nspname, qc.relname) FROM pg_catalog.pg_class qc "
+             "JOIN pg_catalog.pg_namespace qn ON qn.oid = qc.relnamespace WHERE qc.oid = {})")
+
+
+def name_sql(oid_expr):
+    """SQL for the schema-qualified, quoted name of the relation `oid_expr`."""
+    return QUALIFIED.format(oid_expr)
+
+
 def tables_of(side, db, sets):
-    return [r[0] for r in side.q(db, f"""SELECT DISTINCT t.set_reloid::regclass::text
+    return [r[0] for r in side.q(db, f"""SELECT DISTINCT {name_sql('t.set_reloid')}
                                          FROM spock.replication_set_table t
                                          JOIN spock.replication_set r ON r.set_id = t.set_id
                                          JOIN spock.local_node l ON l.node_id = r.set_nodeid
@@ -621,7 +636,7 @@ EXCEPTION WHEN OTHERS THEN ts := NULL; roident := NULL; END $f$;
 
 def fk_edges(side, db):
     """Every foreign key in the database, as (referencing, referenced) tables."""
-    return [(r[0], r[1]) for r in side.q(db, """SELECT conrelid::regclass::text, confrelid::regclass::text
+    return [(r[0], r[1]) for r in side.q(db, f"""SELECT {name_sql('conrelid')}, {name_sql('confrelid')}
                                                FROM pg_constraint WHERE contype = 'f' AND conrelid <> confrelid;""")]
 
 
@@ -1092,7 +1107,7 @@ def copy_checks(node, site, db, members, tables, state=None):
         for nsp in nsps:
             if not is_true(side.one(db, f"SELECT has_schema_privilege({lit(member)}, {lit(nsp)}, 'USAGE');")):
                 raise RuntimeError(f"{db}: {member}, the copy's role at the {label}, may not use the schema {nsp}: {state}")
-        rls = side.q(db, f"""SELECT c.oid::regclass::text FROM pg_class c JOIN pg_roles r ON r.rolname = {lit(member)}
+        rls = side.q(db, f"""SELECT {name_sql('c.oid')} FROM pg_class c JOIN pg_roles r ON r.rolname = {lit(member)}
                              WHERE c.oid = ANY(ARRAY[{','.join(lit(x) for x in tables)}]::regclass[]) AND c.relrowsecurity
                                AND NOT r.rolbypassrls AND (c.relforcerowsecurity OR NOT pg_has_role(r.oid, c.relowner, 'USAGE'))
                              ORDER BY 1;""")
@@ -1102,7 +1117,7 @@ def copy_checks(node, site, db, members, tables, state=None):
                           f"is neither their owner nor a role that bypasses it: the copy would {what}; {state}")
         if label != "node":
             continue
-        fire = side.q(db, f"""SELECT t.tgrelid::regclass::text, t.tgname,
+        fire = side.q(db, f"""SELECT {name_sql('t.tgrelid')}, t.tgname,
                                      CASE t.tgenabled WHEN 'A' THEN 'ENABLE ALWAYS' ELSE 'ENABLE REPLICA' END
                               FROM pg_trigger t
                               WHERE (t.tgrelid = ANY(ARRAY[{','.join(lit(x) for x in tables)}]::regclass[])
@@ -1600,9 +1615,9 @@ def step_synced(node, site, peers, j, a):
 
 def fk_order(side, db, tables):
     """The tables, each after the tables its foreign keys reference."""
-    edges = side.q(db, f"""SELECT conrelid::regclass::text, confrelid::regclass::text FROM pg_constraint
+    edges = side.q(db, f"""SELECT {name_sql('conrelid')}, {name_sql('confrelid')} FROM pg_constraint
                            WHERE contype = 'f' AND conrelid <> confrelid
-                             AND conrelid::regclass::text = ANY({arr(tables)}) AND confrelid::regclass::text = ANY({arr(tables)});""")
+                             AND {name_sql('conrelid')} = ANY({arr(tables)}) AND {name_sql('confrelid')} = ANY({arr(tables)});""")
     needs = {t: {p for c, p in edges if c == t} for t in tables}
     out = []
     while needs:
@@ -2338,6 +2353,25 @@ def self_test():
     # The detector says a subscription whose slot at its provider is gone cannot recover.
     assert verdict({"direction": "in", "provider": "site_a", "wal_status": "absent", "status": "down"}).startswith("cannot recover: site_a")
     assert verdict({"direction": "in", "provider": "site_a", "wal_status": "absent", "status": "initializing"}) == "not read"
+    # A table's name reaches READ_CHECK, LOCK and COPY, which run with
+    # search_path = pg_catalog, pg_temp; in a database postgres owns the
+    # session keeps the default path, where regclass::text leaves out a
+    # visible schema ('hydra_client'), which then names nothing. Every name the
+    # rebuild reads from the catalog carries its schema.
+    class NameSide:
+        def __init__(self):
+            self.sql = []
+
+        def q(self, db, sql):
+            self.sql.append(shown(sql))
+            return []
+    names = NameSide()
+    tables_of(names, "hydra", ["default"])
+    fk_edges(names, "hydra")
+    fk_order(names, "hydra", ["public.a", "public.b"])
+    assert names.sql and all("regclass::text" not in x for x in names.sql), names.sql
+    assert all(QUALIFIED.split("{")[0] in x for x in names.sql), names.sql
+    assert "regclass::text" not in inspect.getsource(copy_checks), "copy_checks names a table without its schema"
     start = owner_copy_script_start("sub_a_to_b", "spk_origin", True)
     assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
     assert "\\set reseed_v0 'sub_a_to_b_copy'" in start and "SET application_name = :'reseed_v0';" in start, start
