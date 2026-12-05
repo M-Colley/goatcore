@@ -162,6 +162,8 @@ components:
     image_workflow: .github/workflows/audit-subscriber-image.yml
     ledger_component: audit-subscriber
     single_homed_role: A
+    # io.goat.audit-subscriber.cutover label of the pinned image: v2 or none
+    cutover: none
     fleet: ghcr.io/{{ ghcr_org }}/goat-audit-subscriber@sha256:6aacd50c4f6a8937e1750374a4e0b9a1150ddffe66a81d37fdb77c9e1ff49ae5
   microscope:
     owns_state: true

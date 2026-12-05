@@ -680,6 +680,7 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
         };
         check_one_host(cname, spec)?;
         check_storage_tls(cname, spec)?;
+        check_cutover(cname, spec)?;
         if let Some(o) = get(spec, "opt_in") {
             if !o.is_boolean() {
                 return die(format!("component '{cname}': `opt_in:` must be true or false"));
@@ -913,6 +914,42 @@ pub fn check_storage_tls(cname: &str, spec: &Value) -> Result<()> {
     }
     for (_scope, dev) in deviations(spec) {
         if let Some(v) = get(&dev, "storage_tls") {
+            if !ok(Some(v)) {
+                return bad();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The variable whose pinned image must say whether it is the metadata-only
+/// (V2) audit writer (`cutover:`).
+pub const CUTOVER_VAR: &str = "audit_subscriber_image";
+
+/// `cutover:` says whether the pinned audit-subscriber image is the
+/// metadata-only writer: `v2` or `none`, from the image's
+/// io.goat.audit-subscriber.cutover label. The row must declare it, so a person
+/// moving that pin has to look; the config preflight compares it with the
+/// site's audit_subscriber_v2_enabled before the node changes (GB-612).
+/// resolve.py check_cutover, same words. A deviation may declare its own
+/// `cutover:` beside its value (it pins a different image); one that does not
+/// inherits the row's.
+pub fn check_cutover(cname: &str, spec: &Value) -> Result<()> {
+    let ok = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s == "v2" || s == "none");
+    let bad = || die(format!("component '{cname}': `cutover:` is v2 or none, from the pinned image's io.goat.audit-subscriber.cutover label"));
+    let needed = get(spec, "var").and_then(|v| v.as_str()) == Some(CUTOVER_VAR);
+    match get(spec, "cutover") {
+        Some(_) if !ok(get(spec, "cutover")) => return bad(),
+        None if needed => {
+            return die(format!(
+                "component '{cname}' pins {CUTOVER_VAR} and declares no `cutover:`; set it to v2 or none, from the pinned image's io.goat.audit-subscriber.cutover label, in ops/pins/fleet-pins.yaml"
+            ))
+        }
+        None => return Ok(()),
+        Some(_) => {}
+    }
+    for (_scope, dev) in deviations(spec) {
+        if let Some(v) = get(&dev, "cutover") {
             if !ok(Some(v)) {
                 return bad();
             }
@@ -2134,6 +2171,22 @@ mod tests {
     fn coded_text(e: anyhow::Error) -> String {
         let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone()).unwrap_or_default();
         format!("{code} {e:#}")
+    }
+
+    #[test]
+    fn the_audit_subscriber_row_says_whether_its_image_is_the_v2_writer() {
+        let c = |v: Value| check_cutover("audit-subscriber", &v).err().map(coded_text).unwrap_or_default();
+        assert_eq!(c(json!({"var": "audit_subscriber_image", "cutover": "v2"})), "");
+        assert_eq!(c(json!({"var": "audit_subscriber_image", "cutover": "none"})), "");
+        assert_eq!(c(json!({"var": "other_image"})), "", "only the audit subscriber's row must say");
+        assert!(c(json!({"var": "audit_subscriber_image"})).contains("component 'audit-subscriber' pins audit_subscriber_image and declares no `cutover:`; set it to v2 or none"));
+        for bad in [json!("V2"), json!(true), json!("yes")] {
+            assert!(c(json!({"var": "audit_subscriber_image", "cutover": bad})).contains("`cutover:` is v2 or none"));
+        }
+        let row = |dev: Value| json!({"var": "audit_subscriber_image", "cutover": "none", "deviations": {"net1": dev}});
+        assert_eq!(c(row(json!({"value": "x@sha256:2", "reason": "r", "cutover": "v2"}))), "");
+        assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r"}))), "", "a deviation without one inherits the row's");
+        assert!(c(row(json!({"value": "x@sha256:2", "reason": "r", "cutover": "on"}))).contains("`cutover:` is v2 or none"));
     }
 
     #[test]

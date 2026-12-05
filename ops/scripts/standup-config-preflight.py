@@ -577,6 +577,54 @@ def check_compose_required_present(group, pins, compose):
                  f"{spec.get('var')} pin). Remove the deviation; phase 5 stops without it")
 
 
+def check_audit_subscriber_cutover(group, v, pins):
+    """[audit cutover] The audit-subscriber pin row says in `cutover:` whether its
+    image is the metadata-only (V2) writer (v2 or none, from the image's
+    io.goat.audit-subscriber.cutover label); a deviation that declares no
+    `cutover:` inherits the row's. Phase 13's role gate
+    (roles/audit-subscriber/tasks/cutover-gate.yml) refuses the image unless
+    audit_subscriber_v2_enabled agrees with the label. Say so before the node
+    changes (GB-612)."""
+    row = next((s for s in (pins.get("components") or {}).values()
+                if (s or {}).get("var") == "audit_subscriber_image"), None)
+    if row is None or row.get("cutover") not in ("v2", "none"):
+        return
+    goatnet = next((gn for gn, spec in (pins.get("goatnets") or {}).items()
+                    if group in ((spec or {}).get("members") or [])), None)
+    devs = row.get("deviations") or {}
+    picked, where = row, "the fleet value"
+    for scope in (group, goatnet):
+        if scope and scope in devs:
+            picked, where = devs[scope] or {}, f"deviation '{scope}'"
+            break
+    if picked.get("absent") is True or (picked is row and row.get("fleet") is None):
+        return
+    flag = v.get("audit_subscriber_v2_enabled", False)
+    if isinstance(flag, str):
+        if "{{" in flag:
+            return
+        flag = flag.strip().lower() in ("true", "yes", "1")
+    v2 = picked.get("cutover", row["cutover"]) == "v2"
+    if v2 == bool(flag):
+        return
+    pin = f"{where} of the audit-subscriber row in ops/pins/fleet-pins.yaml"
+    if v2:
+        fail(f"GB-612: the pinned audit subscriber ({pin}, cutover: v2) is the metadata-only writer, "
+             f"and {group} has not cut over to it: phase 13's audit-subscriber role refuses the image "
+             f"unless audit_subscriber_v2_enabled: true. Cut the site over in "
+             f"ops/ansible/group_vars/{group}/ (audit_subscriber_v2_enabled: true, "
+             "audit_subscriber_receiving_site, a seeded state directory and, with storage, "
+             "minio_tls_enabled: true and an https:// endpoint; docs/operations/audit-replay-cutover.md), "
+             f"or declare audit-subscriber absent for {group} in ops/pins/fleet-pins.yaml "
+             "(deviations, absent: true, with its reason).")
+    else:
+        fail(f"GB-612: {group} sets audit_subscriber_v2_enabled: true, and the pinned audit subscriber "
+             f"({pin}, cutover: none) predates the metadata-only writer: phase 13's audit-subscriber role "
+             "refuses it, because it would ignore the V2 settings and keep storing message bodies. Pin the "
+             "released metadata-only image with cutover: v2 (docs/operations/audit-replay-cutover.md), or "
+             f"set audit_subscriber_v2_enabled: false in ops/ansible/group_vars/{group}/ until it is pinned.")
+
+
 def _pin_tables():
     """fleet-pins.yaml merged with its lite sidecar, as the resolver reads them;
     None when they cannot be read here."""
@@ -1194,6 +1242,8 @@ def main():
     pins = _pin_tables() if compose.is_file() else None
     if pins is not None:
         check_compose_required_present(args.group, pins, compose.read_text())
+        # [audit cutover] the audit subscriber's pin and the site's cutover agree.
+        check_audit_subscriber_cutover(args.group, v, pins)
 
     # [54-class] six Class-A cert-identity strings (CI also gates these once
     # portal_image renders; assert here so it fails BEFORE generate-pins).

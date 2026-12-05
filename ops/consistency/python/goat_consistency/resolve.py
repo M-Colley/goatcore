@@ -192,6 +192,33 @@ def check_storage_tls(cname, spec):
             die(bad)
 
 
+CUTOVER_VAR = "audit_subscriber_image"
+
+
+def check_cutover(cname, spec):
+    """`cutover:` says whether the pinned audit-subscriber image is the
+    metadata-only (V2) writer (v2 or none, from its io.goat.audit-subscriber.cutover
+    label); the audit-subscriber row must declare it, and the config preflight
+    compares it with the site's audit_subscriber_v2_enabled (GB-612).
+    goatbuilder's pins.rs check_cutover refuses in the same words."""
+    bad = ("component '%s': `cutover:` is v2 or none, from the pinned "
+           "image's io.goat.audit-subscriber.cutover label" % cname)
+    if "cutover" not in spec:
+        if spec.get("var") == CUTOVER_VAR:
+            die("component '%s' pins %s and declares no `cutover:`; set it to v2 or "
+                "none, from the pinned image's io.goat.audit-subscriber.cutover label, in "
+                "ops/pins/fleet-pins.yaml" % (cname, CUTOVER_VAR))
+        return
+    if spec["cutover"] not in ("v2", "none"):
+        die(bad)
+    # A deviation may declare its own `cutover:` beside its value (it pins a
+    # different image); one that does not inherits the row's.
+    for dev in (spec.get("deviations") or {}).values():
+        dev = dev or {}
+        if "cutover" in dev and dev["cutover"] not in ("v2", "none"):
+            die(bad)
+
+
 def check_placement(components):
     """The two P13 placement rules, raised as SchemaError."""
     for cname, spec in components.items():
@@ -498,6 +525,7 @@ def validate(goatnets, components):
             die("component '%s': `deviations:` must be a mapping" % cname)
         check_one_host(cname, spec)
         check_storage_tls(cname, spec)
+        check_cutover(cname, spec)
         if "opt_in" in spec and not isinstance(spec["opt_in"], bool):
             die("component '%s': `opt_in:` must be true or false" % cname)
         for scope, dev in devs.items():
