@@ -164,6 +164,26 @@ pub(crate) struct Site {
     pub(crate) obs_legs: [Vec<Play>; 3],
 }
 
+impl Site {
+    /// The founder a joining site takes its shared values from: `Some(founder)`
+    /// when the site declares `goatnet_founder: false` and names
+    /// `join_founder_site`, else `None` (a founder, or a joiner that names no
+    /// founder). Every value a joiner shares with its founder (the secrets every
+    /// site holds alike, the bootstrap NetBird token) is read from here.
+    #[cfg_attr(not(test), expect(dead_code, reason = "its callers, standup's phase 3 and phase 11 on a joiner, come in the changes that stack on this one"))]
+    pub(crate) fn joiner_founder(&self) -> Option<&str> {
+        (self.joiner && !self.join_founder_site.is_empty()).then_some(self.join_founder_site.as_str())
+    }
+
+    /// The founder's name for a per-site variable: `<FOUNDER, - as _, upper>_<suffix>`
+    /// (`NB_API_TOKEN` gives `ALPHA_NB_API_TOKEN` for founder `alpha`), on a joiner
+    /// that names its founder; `None` elsewhere.
+    #[cfg_attr(not(test), expect(dead_code, reason = "its callers, standup's phase 3 and phase 11 on a joiner, come in the changes that stack on this one"))]
+    pub(crate) fn founder_var(&self, suffix: &str) -> Option<String> {
+        self.joiner_founder().map(|f| format!("{}_{suffix}", f.replace('-', "_").to_uppercase()))
+    }
+}
+
 pub(crate) const INV: &str = "-i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini";
 
 /// The site a standup runs for: `--site` when given; otherwise, on a goatlite
@@ -3663,6 +3683,24 @@ mod tests {
             acl_site: "zagros".into(), mgmt_fqdn: String::new(), intra_pair: false, fenced: false, obs: false, obs_why: String::new(),
             group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, owner_email: "$OWNER_EMAIL".to_string(),
         }
+    }
+
+    /// A joiner's shared values come from its founder; a founder, and a joiner
+    /// that names none, have no founder to read them from.
+    #[test]
+    fn a_joiner_names_the_founder_its_shared_values_come_from() {
+        let j = test_site(true);
+        assert_eq!(j.joiner_founder(), Some("alpha"));
+        assert_eq!(j.founder_var("NB_API_TOKEN").as_deref(), Some("ALPHA_NB_API_TOKEN"));
+        let f = test_site(false);
+        assert_eq!(f.joiner_founder(), None);
+        assert_eq!(f.founder_var("NB_API_TOKEN"), None);
+        let mut unnamed = test_site(true);
+        unnamed.join_founder_site.clear();
+        assert_eq!(unnamed.joiner_founder(), None);
+        let mut dashed = test_site(true);
+        dashed.join_founder_site = "zagros-a".into();
+        assert_eq!(dashed.founder_var("NB_ENCKEY").as_deref(), Some("ZAGROS_A_NB_ENCKEY"));
     }
 
     fn phase_lines(s: &Site, o: &Options) -> Vec<(u32, String, String)> {
