@@ -190,6 +190,14 @@ single-site store stays at version 1 and keeps the index. The four scenarios
 `console-c4-ssh-key-both-sides`, `console-c4-operator-key-both-sides`) pass in the
 partition harness across a cut and inside the replication delay.
 
+Built, for rule X3 in the console's org registry (inventory C33; org store schema version 4,
+applied with a site, `orgstore/parentcycles.go`): a parent edge's id defaults to a random 63-bit
+integer, so edges two cut-off sites add never share an id, and the org registry's
+`value_collisions` lists each loop of open parent edges once, as an invariant named by the
+loop's lowest org id. The id stays an integer rather than the text id of §2 so store-migrate
+export copies it to SQLite unchanged. Both edges of a loop are kept; an operator breaks it.
+`console-x3-parent-cycle-both-sides` passes across a cut and inside the replication delay.
+
 Not built: `owner_site` on the other class 2 records; a check that `GOAT_SITE` names this
 database's Spock node (with the replication sets, P3); slot ranges; and
 `ownership_takeovers`.
