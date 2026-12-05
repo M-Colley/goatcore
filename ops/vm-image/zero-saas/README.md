@@ -19,7 +19,9 @@ account", since an account is always reached over the network.
 - **Outside the clock, as for every timed run:** building the box image
   (`ops/vm-image/build.sh`, which pulls every image) and preparing the laptop
   (`laptop-provision.sh`, tutorial 00 section 1: the packages, the checkout, the two
-  programs, Ansible, the browser, and the Go modules phase 1 builds from).
+  programs, Ansible, the browser, and the Go modules phase 1 builds from). It first stops
+  the VM's apt timers and waits for an apt run its first boot started, so its own apt calls
+  do not meet a held lock.
 
 ## How
 
