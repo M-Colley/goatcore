@@ -468,14 +468,14 @@ requirements shape it:
 | Rule | What version 5 does | Rows (inventory §3) |
 |---|---|---|
 | Class 1, derived ids | `topics`, `topic_schemas` and `topic_code_examples` take a 53-bit id derived from the values that make them unique, set by a trigger when the insert names no id. One topic registered at two sites is one row. `topic_schemas.uploaded_order` keeps the order of uploads, which the id no longer gives | P19, P22, P23 |
-| Class 4, per-site keys | `vendors.id` is a uuid made at the creating site and the primary key; `vendors.prefix` is a unique index. Tables that reference an org by prefix keep doing so; an org's API keys reference its id | P2 |
+| Class 4, per-site keys | `vendors.id` is a uuid made at the creating site and the primary key. From version 26 `vendors.prefix` is not an index (version 26 below); what references an org references its id: its API keys, and from version 26 its topics and envelopes | P2 |
 | Credentials as rows | An org's API key is a `vendor_api_keys` row, insert-only; the org row holds none (a CHECK keeps the old columns empty). Rotation inserts the new key and retires every older key with a `goat_revocations` row (`portal_rotate_api_key`); a slot hand-over retires every live key of the org the same way. A key of a slot's org records the slot's assignment and collect round when it is made, and authenticates only while the slot is at that assignment and no later round, so a hand-over or a re-collect reissue ends every key of the previous holder at every site once its row arrives, including a key another site made while cut off. Rotation, rekey, relink and reissue of a slot's org run only at the slot's owner site. A collection holds a per-slot advisory lock from its first check to its stamp, so two requests at one site rotate the key once. The locks are held on a small connection pool of their own, the wait for one is bounded (503 `collection_busy`), and a lock whose release fails ends its session. A digest learnt on the bcrypt leg goes to the local `vendor_api_key_digests`; that leg keeps the process-wide bcrypt gate | P6, P35 (X1, X9) |
 | Revocation ledger | A grant's revocation is a `goat_revocations` row (`portal.grant`); grant rows are insert-only and `grants_effective` reads status, `revoked_at` and `revoked_by` from the ledger. The grants a hand-over, a slot revoke, a reassignment or a reissue ends are revoked there too | P27 |
 | One-time actions | A decision on an access request is a `data_access_decisions` row, unique per request; an approval mints its grant under an id derived from the request, in the same transaction. A credential collection is a `slot_collections` row, unique per slot assignment and collect round; a hand-over and a re-collect reissue start a new round. A collection is recorded only while the slot is at the generation and identity its leaf was minted for (SQLSTATE `GP003`) | P7, P25 |
 | Class 2, owner site | `portal_site` (local) holds the site's name and the hub, from `GOAT_SITE` and `GOAT_HUB_SITE`; a recorded site name is never cleared, and a portal with a site name and no slot ranges does not start. A request records the site that took it (`owner_site`) and is decided only there; `slot_ranges` cuts the pool per site (`PORTAL_SLOT_RANGES`, from `goatnet_slot_ranges`), a site claims only inside its own ranges, and a slot's credential is collected only at the site whose range holds it. A record with no owner site (a request made before version 5, a slot outside every range) belongs to the hub. The ranges are one list at every site: a start whose list differs from the stored rows is refused, and an overlapping range row written at a site is refused. Spock's apply does not run that check, so ranges written at two cut-off sites can overlap once both arrive: a slot that more than one site's range holds has no owner site, belongs to the hub, and no site claims it. A slot in the overlap that both sites claimed during the cut stays claimed at both until the hub settles it. While an overlap is stored no declared list matches, so every portal start is refused: the hub removes the stray range (`goat-zenoh-portal slot-range-remove <site>:<lo>-<hi>`, refused away from the hub or while the sites record different hubs) and the declared list starts again. The list is changed the same way: the hub removes the ranges, then the hub starts with the new list and the other sites start with the same one. From schema version 6 a site with a name claims nothing while no range is stored, so no running site takes a slot between the removal and the new list. Each site records the hub it was given in its own row of `portal_hub_views` (replicated); a portal does not start when the site it names as hub records a different hub, and while any two rows differ, a record with no owner belongs to no site. Two sites first started during a cut with different hubs, before either row has replicated, each own the records with no owner until the link returns; from then no site owns them until one site's hub is corrected. A retired or severed site keeps its last row, so after the hub moves away from it the hub removes that row (`goat-zenoh-portal hub-view-forget <site>`, refused at a site whose configured hub is another site; a site configured as its own hub, rightly or wrongly, may remove any other site's row). A refused write raises SQLSTATE `GP001` naming the owner site; the portal answers 409 `not_owner_site` | P1, P7, P25 |
 | X8, derived ids | The first multipub pool of an org has a handle derived from the org; a nomination the portal makes on its own has an id derived from the org and member | P28, P38 |
 | §3.2, local tables | `portal_site`, `vendor_api_key_digests`, `audit_events`, `audit_replay_cursor`, `vendor_progress` (its foreign key dropped), `trashgoat_specs` and `vendor_topic_activity` (no writer) are listed in `registry.LocalTables` and in no repset; `registry.ReplicatedTables` is what a repset carries | — |
-| Resolution queue | `value_collisions`: every unique violation Spock logged for a registry table, with the value, and the orgs with more than one live API key. The hub resolves an org collision by deleting the losing org by id at its site and re-issuing the kept row (`portal_resave_vendor`) | P2 |
+| Resolution queue | `value_collisions`: every unique violation Spock logged for a registry table, with the value, and the orgs with more than one live API key; from version 26, a prefix that more than one org holds. The hub resolves an org collision by deleting the losing org by id; the delete replicates and takes that org's topics and envelopes with it. `portal_resave_vendor` re-issues a kept row that a site refused before version 26 | P2 |
 
 Every existing row gets ids derived from its own values, so every site that applies the
 migration to the same rows writes the same ids. Every site reaches version 5 before the
@@ -506,7 +506,7 @@ console's resolution queue page (§4); schema files and bundles in `bytea` (step
 Built, not measured on a goatnet. Each version below is a file in
 `ops/goat-zenoh-portal/internal/registry/migrations/`; every site reaches it before the
 registry joins a replication set, and `spock-mesh-peering` refuses to wire the registry
-while any site is below version 24 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row, version 22 the check at Spock's apply, version 23 a carriage pod's owner, version 24 an org's offboarding at every site).
+while any site is below version 26 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row, version 22 the check at Spock's apply, version 23 a carriage pod's owner, version 24 an org's offboarding at every site, version 26 an org's id on its topics and envelopes).
 
 - **Version 6, slot ranges at the hub.** The hub is the site each site's installer
   records from `goatnet_hub_site` (version 11); a portal whose
@@ -813,6 +813,26 @@ while any site is below version 24 (`spock_mesh_schema_floor`; version 19 is §5
     the two hosts. The re-assert is later only by the time between the heal and the
     owner's next directives run; a clock skew between the sites larger than that
     can lose it, and the hub then keeps the old assignment.
+- **Version 26, an org's prefix is not an index.** At version 5 the prefix stayed a unique
+  index beside the per-site key, so two sites that each registered an org under one prefix
+  while cut off each refused the other's org on apply (`23505` on `vendors_prefix_key`) and
+  kept different orgs. Version 26 makes the index not unique (§3.1, class 4); it keeps its
+  name, so a conflict Spock logged on it before version 26 still shows its prefix in the queue. A site still refuses a
+  second org under a prefix it holds: the trigger `vendors_prefix_once` takes a lock on the
+  prefix and raises the same unique violation, so `CreateVendor` answers `ErrVendorExists`
+  as before. Spock's apply fires no ordinary trigger, so the other site's org arrives, and
+  the prefix is one entry of `value_collisions` (`portal_org_prefix_collisions`) at every
+  site until the hub deletes all but one of its orgs by id. Topics and envelopes reference
+  the org's id (`vendor_id`, filled from the prefix where the row is written; a write under
+  a prefix that more than one org holds is refused until the entry is resolved), so that
+  delete takes the losing org's rows and no other's, at the hub and where Spock applies it
+  (version 24's removal of an org's rows goes by its id from version 26). Every portal statement that names an
+  org by its prefix (approve, delete, the bundle and its download, the owner's edits, the
+  legacy key lookup) acts on the org `portal_org_id_held` returns, so while the prefix is
+  queued it is refused (`ErrOrgPrefixQueued`) and touches neither org; `GetVendor` answers
+  the same error rather than either org. `vendor_topic_activity` is local and
+  loses its foreign key. The DDL changes replicated tables, so every site reaches version
+  26 in one coordinated upgrade, as for version 2, and the `spock-mesh-peering` floor is 26.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 

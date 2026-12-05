@@ -127,6 +127,7 @@ type Vendor struct {
 type Topic struct {
 	ID               int64  `db:"id"                  json:"id"`
 	VendorPrefix     string `db:"vendor_prefix"       json:"vendor_prefix"`
+	VendorID         string `db:"vendor_id"           json:"-"` // the org's id (schema version 26), set from VendorPrefix where the topic is written
 	KeyPattern       string `db:"key_pattern"         json:"key_pattern"`
 	Format           string `db:"format"              json:"format"`
 	SchemaRef        string `db:"schema_ref"          json:"schema_ref"`
@@ -475,6 +476,11 @@ var aliasHexRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // assigned to a live (non-revoked) slot. Aliases are unique per goatnet (ADR 1039).
 var ErrAliasTaken = errors.New("alias already in use")
 
+// ErrOrgPrefixQueued: more than one org holds the prefix a statement names
+// (one entry of the resolution queue, value_collisions), so the statement acts
+// on neither until the hub resolves the entry by deleting all but one org by id.
+var ErrOrgPrefixQueued = errors.New("more than one org holds this prefix: resolve its entry in the resolution queue first")
+
 // ValidAlias validates a slot alias — the human handle a slot is onboarded with
 // (ADR 1039). Stricter than ValidVendorPrefix: same charset, but additionally
 // rejects the 32-hex anchor shape (so an alias is always shape-disjoint from a
@@ -577,17 +583,20 @@ func (r *Registry) CreateVendor(ctx context.Context, v *Vendor) error {
 	return nil
 }
 
-// GetVendor returns a vendor by prefix, or ErrNotFound.
+// GetVendor returns a vendor by prefix, ErrNotFound, or ErrOrgPrefixQueued
+// while more than one org holds the prefix (schema version 26).
 func (r *Registry) GetVendor(ctx context.Context, prefix string) (*Vendor, error) {
-	var v Vendor
-	err := r.reader().GetContext(ctx, &v, `SELECT * FROM vendors WHERE prefix = $1`, prefix)
-	if errors.Is(err, sqlErrNoRows()) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	var vs []Vendor
+	if err := r.reader().SelectContext(ctx, &vs, `SELECT * FROM vendors WHERE prefix = $1 LIMIT 2`, prefix); err != nil {
 		return nil, err
 	}
-	return &v, nil
+	switch len(vs) {
+	case 0:
+		return nil, ErrNotFound
+	case 1:
+		return &vs[0], nil
+	}
+	return nil, ErrOrgPrefixQueued
 }
 
 // VendorBySponsorEmail resolves a sponsorship-authorized identity by its
@@ -657,7 +666,7 @@ func (r *Registry) LegacyAPIKeyFor(ctx context.Context, prefix string) (*LegacyA
 	var k LegacyAPIKey
 	err := r.reader().GetContext(ctx, &k,
 		`SELECT k.id, k.api_key_hash FROM vendor_api_keys k JOIN vendors v ON v.id = k.vendor_id
-		  WHERE v.prefix = $1 AND k.api_key_hash <> '' AND k.api_key_sha256 = ''
+		  WHERE v.id = portal_org_id_held($1) AND k.api_key_hash <> '' AND k.api_key_sha256 = ''
 		    AND NOT EXISTS (SELECT 1 FROM vendor_api_key_digests d WHERE d.key_id = k.id)
 		    AND portal_api_key_live(k.id)
 		  ORDER BY k.created_at DESC, k.id DESC LIMIT 1`, prefix)
@@ -730,7 +739,7 @@ func (r *Registry) CountVendors(ctx context.Context) (int, error) {
 // the org.
 func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayName string) error {
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET display_name = $1 WHERE prefix = $2`,
+		`UPDATE vendors SET display_name = $1 WHERE id = portal_org_id_held($2)`,
 		displayName, prefix)
 	if err != nil {
 		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
@@ -752,7 +761,7 @@ func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayN
 // ErrNotOwnerSite at a site that does not own the org.
 func (r *Registry) UpdateVendorSponsorship(ctx context.Context, prefix string, authorized bool, maxTier, email string) error {
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET sponsor_authorized = $1, sponsor_max_tier = $2, sponsor_email = $3 WHERE prefix = $4`,
+		`UPDATE vendors SET sponsor_authorized = $1, sponsor_max_tier = $2, sponsor_email = $3 WHERE id = portal_org_id_held($4)`,
 		boolInt(authorized), maxTier, email, prefix)
 	if err != nil {
 		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
@@ -788,9 +797,9 @@ func (r *Registry) UpdateVendorAPIKey(ctx context.Context, prefix, apiKeyHash, a
 func (r *Registry) ApproveVendor(ctx context.Context, prefix, approver string) error {
 	now := time.Now().Unix()
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET approved_at = COALESCE(approved_at, $1), approver = COALESCE(approver, $2) WHERE prefix = $3`,
+		`UPDATE vendors SET approved_at = COALESCE(approved_at, $1), approver = COALESCE(approver, $2) WHERE id = portal_org_id_held($3)`,
 		now, approver, prefix)
-	return err
+	return mapSiteError(err)
 }
 
 // MarkBundle stores the bundle token + path and stamps the mint time, which
@@ -803,11 +812,11 @@ func (r *Registry) MarkBundle(ctx context.Context, prefix, token, path string) e
 	var old []sql.NullString
 	err := r.db.SelectContext(ctx, &old,
 		`UPDATE vendors AS v SET bundle_token = $1, bundle_path = $2, bundle_minted_at = $3
-		   FROM vendors AS o WHERE v.prefix = $4 AND o.prefix = v.prefix
+		   FROM vendors AS o WHERE v.id = portal_org_id_held($4) AND o.id = v.id
 		 RETURNING o.bundle_path`,
 		token, path, now, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err)
 	}
 	for _, o := range old {
 		r.dropBundleIfUnnamed(ctx, o.String, path)
@@ -830,9 +839,9 @@ func (r *Registry) RecordBundleDownload(ctx context.Context, prefix string) erro
 		`UPDATE vendors
 		    SET bundle_downloaded_at = COALESCE(bundle_downloaded_at, $1),
 		        bundle_download_count = bundle_download_count + 1
-		  WHERE prefix = $2`, now, prefix)
+		  WHERE id = portal_org_id_held($2)`, now, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -863,12 +872,12 @@ func (r *Registry) LookupBundle(ctx context.Context, prefix, token string) (stri
 		MintedAt sql.NullInt64  `db:"bundle_minted_at"`
 	}
 	err := r.reader().GetContext(ctx, &row,
-		`SELECT bundle_path, bundle_minted_at FROM vendors WHERE prefix = $1 AND bundle_token = $2`, prefix, token)
+		`SELECT bundle_path, bundle_minted_at FROM vendors WHERE id = portal_org_id_held($1) AND bundle_token = $2`, prefix, token)
 	if errors.Is(err, sqlErrNoRows()) {
 		return "", 0, ErrNotFound
 	}
 	if err != nil {
-		return "", 0, err
+		return "", 0, mapSiteError(err)
 	}
 	if !row.Path.Valid || row.Path.String == "" {
 		return "", 0, ErrNotFound
@@ -1016,8 +1025,8 @@ func (r *Registry) DeleteVendor(ctx context.Context, prefix string) error {
 	}
 	var old []sql.NullString
 	if err := r.db.SelectContext(ctx, &old,
-		`DELETE FROM vendors WHERE prefix = $1 RETURNING bundle_path`, prefix); err != nil {
-		return err
+		`DELETE FROM vendors WHERE id = portal_org_id_held($1) RETURNING bundle_path`, prefix); err != nil {
+		return mapSiteError(err)
 	}
 	for _, o := range old {
 		r.dropBundleIfUnnamed(ctx, o.String, "")

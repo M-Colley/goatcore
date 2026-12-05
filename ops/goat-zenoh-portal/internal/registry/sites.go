@@ -25,6 +25,7 @@ const (
 	sqlstateStale        = "GP003"
 	sqlstateRestamped    = "GP004"
 	sqlstateNoData       = "P0002"
+	sqlstateCardinality  = "21000" // portal_org_id_held: more than one org holds the prefix
 )
 
 // ErrNotOwnerSite is a write refused because another site owns the record.
@@ -69,6 +70,8 @@ func mapSiteError(err error) error {
 		return siteError{sentinel: ErrSlotRestamped, msg: msg}
 	case sqlstateNoData:
 		return siteError{sentinel: ErrNotFound, msg: msg}
+	case sqlstateCardinality:
+		return siteError{sentinel: ErrOrgPrefixQueued, msg: msg}
 	}
 	return err
 }

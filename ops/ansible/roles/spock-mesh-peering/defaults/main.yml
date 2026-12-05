@@ -100,7 +100,7 @@ spock_mesh_databases:
 # no floor. A store gets its floor in the change that adds the first
 # migration an older copy could not apply alongside it.
 #
-# portal_registry, version 24 (design island-mode-multi-writer.md sections
+# portal_registry, version 26 (design island-mode-multi-writer.md sections
 # 5.1 to 5.3): version 5 empties the key columns of every org row, a write
 # that would erase a version 4 site's keys if it reached one; versions 6 to 10
 # and 12 make the hub and a slot's owner site the only writers of their rows,
@@ -122,12 +122,15 @@ spock_mesh_databases:
 # re-stamps from being applied when they arrive from a site that may not
 # write them, which a site below it would apply; version 23 drops the
 # three visit columns of carriage pods, which a site below it still carries;
-# and version 24 writes ledger rows of kind portal.vendor, which a site below
-# it refuses to apply. The floor names a migration in
+# version 24 writes ledger rows of kind portal.vendor, which a site below
+# it refuses to apply; and version 26 gives topics and envelopes the org's id
+# (vendor_id), a column a site below it could not apply a replicated row with,
+# and drops the prefix's unique index, on which a site below it would refuse
+# another site's org. The floor names a migration in
 # ops/goat-zenoh-portal/internal/registry/migrations/
 # (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
-  portal_registry: 24
+  portal_registry: 26
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and

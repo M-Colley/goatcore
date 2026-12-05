@@ -10,7 +10,9 @@ import (
 
 // A unique-key conflict that Spock's apply logged for a registry table is in
 // the resolution queue, with the value that collided, whatever search_path the
-// queue's function runs with (schema version 18 pins it).
+// queue's function runs with (schema version 18 pins it). The vendors prefix
+// index is unique until version 26 and keeps its name after, so a conflict
+// logged on it before then still reads its value.
 func TestValueCollisionsListsASpockUniqueConflict(t *testing.T) {
 	dsn := registrytest.DSN(t)
 	admin, err := sql.Open("pgx", dsn)
@@ -22,7 +24,7 @@ func TestValueCollisionsListsASpockUniqueConflict(t *testing.T) {
 	var idx string
 	if err := admin.QueryRowContext(ctx, `
 		SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		 WHERE i.indrelid = 'public.vendors'::regclass AND i.indisunique AND NOT i.indisprimary
+		 WHERE i.indrelid = 'public.vendors'::regclass AND NOT i.indisprimary
 		   AND i.indnatts = 1
 		   AND (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = i.indrelid AND a.attnum = i.indkey[0]) = 'prefix'`).Scan(&idx); err != nil {
 		t.Fatalf("the vendors prefix index: %v", err)
