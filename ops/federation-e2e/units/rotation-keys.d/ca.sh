@@ -344,11 +344,7 @@ rot_partner_step_ca() { # $1 side, $2 partner, $3 first|second
   # FE2E_ROT_CA_STOP_AFTER=switch: a probe of the switch stage. The unit ends here, after
   # switch and its checks, and says why; the steps after it read BLOCKED. A measuring run
   # leaves it unset.
-  if [ "${FE2E_ROT_CA_STOP_AFTER:-}" = switch ]; then
-    local l; for l in a2b b2a; do [ -e "$RECORD/flow-$l.pid" ] && touch "$RECORD/flow-$l.stop"; done
-    printf '%s\n' "a probe of the switch stage: the CA leg stops after switch on $s (FE2E_ROT_CA_STOP_AFTER=switch); the steps after it are not run" >> "$RECORD/stopped.reason"
-    exit 0
-  fi
+  if [ "${FE2E_ROT_CA_STOP_AFTER:-}" = switch ]; then rot_ca_stop_here "$s" switch; fi
   # retire: the site's CA as goatbuilder reads it moves to the next CA, then our package names it alone.
   rot_ca_as_goatbuilder_reads "$s" ca-next "rot-ca-profile-next-$s" "$cur"
   rot_all_material "$s" "$RECORD/rot-ca-retire-$s-before.txt"
@@ -358,6 +354,15 @@ rot_partner_step_ca() { # $1 side, $2 partner, $3 first|second
   rot_ca_ours_on "$s" "$them" retire plain
   rot_ca_kept "$s" retire "$RECORD/rot-ca-retire-$s-before.txt"
   rot_ca_file_is "$s" "rot-ca-file-next-$s" ca-next
+  if [ "${FE2E_ROT_CA_STOP_AFTER:-}" = retire ]; then rot_ca_stop_here "$s" retire; fi
+}
+
+# FE2E_ROT_CA_STOP_AFTER=<stage>: a probe of one stage. The unit ends after that stage on side
+# $1 and its checks, and says why; the steps after it read BLOCKED. A measuring run leaves it unset.
+rot_ca_stop_here() { # $1 side, $2 stage
+  local l; for l in a2b b2a; do [ -e "$RECORD/flow-$l.pid" ] && touch "$RECORD/flow-$l.stop"; done
+  printf '%s\n' "a probe of the $2 stage: the CA leg stops after $2 on $1 (FE2E_ROT_CA_STOP_AFTER=$2); the steps after it are not run" >> "$RECORD/stopped.reason"
+  exit 0
 }
 
 # After the gap stopped at phase 5: the partner takes our package naming the new CA alone and

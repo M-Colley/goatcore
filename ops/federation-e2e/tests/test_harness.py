@@ -2292,6 +2292,54 @@ def rotation_ca_leg_follows_the_phase_5_stop_checks():
         check(p.returncode == 0 and "AFTER" not in p.stdout and "STEP rot-ca-switch-xaa-ran ok" in log
               and "retire" not in log and "FE2E_ROT_CA_STOP_AFTER" in why,
               f"ca leg probe: FE2E_ROT_CA_STOP_AFTER=switch does not end the unit after switch, before retire, saying why: rc {p.returncode} {why!r} {[l for l in log.splitlines() if 'retire' in l or 'switch' in l][:6]} {p.stderr.strip()[-200:]}")
+    # A probe of the retire stage (FE2E_ROT_CA_STOP_AFTER=retire): the leg runs on to retire,
+    # the partner's admission of our package naming the next CA alone and our side's steps
+    # after it, then ends the unit cleanly, saying why, before the second side's round.
+    with tempfile.TemporaryDirectory() as d:
+        p = subprocess.run(["bash", "-c", "FE2E_ROT_CA_STOP_AFTER=retire\n" + stubs + legs["ca"] + '\necho "AFTER"', "x", d],
+                           cwd=ROOT, capture_output=True, text=True)
+        log = read_text(os.path.join(d, "log")) if os.path.exists(os.path.join(d, "log")) else ""
+        why = read_text(os.path.join(d, "rec", "stopped.reason")) if os.path.exists(os.path.join(d, "rec", "stopped.reason")) else ""
+        check(p.returncode == 0 and "AFTER" not in p.stdout and "STEP rot-ca-retire-xaa-ran ok" in log
+              and "STEP rot-ca-partner-admit-retire-xaa ok" in log and "rot-ca-partner-from-11-retire-xaa ok" in log
+              and "FE2E_ROT_CA_STOP_AFTER=retire" in why,
+              f"ca leg probe: FE2E_ROT_CA_STOP_AFTER=retire does not end the unit after retire and the partner's admission, saying why: rc {p.returncode} {why!r} {[l for l in log.splitlines() if 'retire' in l][:8]} {p.stderr.strip()[-300:]}")
+
+
+def readmit_core_may_be_unchanged_checks():
+    """A peering's first admission changes the core's live config, so the core deploy must
+    restart the router. A rotation's admission of the same peering again (rot_admit, which
+    sets ADMIT_READMIT=1) may change nothing the router reads: after our CA's retire, the
+    partner's core holds the same peering, fragment and leaf. Then no restart is owed. When
+    such a re-admission does change the live config (the F-258 publish task reports changed),
+    the restart is still required. core_readmit_judge reads the deploy's output."""
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    m = re.search(r"^core_readmit_judge\(\) \{.*?^\}$", eng, re.S | re.M)
+    unchanged = ("TASK [goat-zenoh : F-258 | publish assembled live config (idempotent; notifies restart on change)] ***\nok: [xab-core]\n"
+                 "TASK [goat-zenoh : Orphaned stores | record the list on the host for later disposal] ***\nchanged: [xab-core]\n"
+                 "xab-core : ok=54 changed=1 unreachable=0 failed=0 skipped=56\n")
+    changed = ("TASK [goat-zenoh : F-258 | publish assembled live config (idempotent; notifies restart on change)] ***\n\x1b[0;33mchanged: [xab-core]\x1b[0m\n"
+               "RUNNING HANDLER [goat-zenoh : Restart zenoh router] ***\nchanged: [xab-core]\nxab-core : ok=55 changed=2 unreachable=0 failed=0\n")
+    changed_no_restart = changed.replace("RUNNING HANDLER [goat-zenoh : Restart zenoh router] ***\nchanged: [xab-core]\n", "")
+    def judge(out, rc="0"):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "out"); write_text(f, out)
+            return subprocess.run(["bash", "-c", (m.group(0) if m else "") + '\ncore_readmit_judge "$1" "$2"', "x", f, rc], capture_output=True, text=True)
+    ok = judge(unchanged)
+    check(m is not None and ok.returncode == 0, f"engine.sh: core_readmit_judge refuses a re-admission that changes nothing the router reads: {ok.stdout.strip()} {ok.stderr.strip()[-200:]}")
+    ok = judge(changed)
+    check(m is not None and ok.returncode == 0, f"engine.sh: core_readmit_judge refuses a re-admission that changed the live config and restarted: {ok.stdout.strip()} {ok.stderr.strip()[-200:]}")
+    bad = judge(changed_no_restart)
+    check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a changed live config with no restart")
+    bad = judge(unchanged, "2")
+    check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a core deploy that failed")
+    body = re.search(r"^admit_by_role\(\) \{.*?^\}$", eng, re.S | re.M)
+    body = body.group(0) if body else ""
+    check('--expect-in "Restart zenoh router"' in body and "ADMIT_READMIT" in body and "core_readmit_judge" in body,
+          "engine.sh: admit_by_role does not keep the restart required on a first admission and judge a re-admission with core_readmit_judge")
+    rot = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    ra = rot.split("rot_admit() {", 1)[1].split("\n}\n", 1)[0] if "rot_admit() {" in rot else ""
+    check("ADMIT_READMIT=1 review_and_admit" in ra, "rotation.sh: rot_admit does not mark its admissions as re-admissions (ADMIT_READMIT=1)")
 
 
 def driver_pull_meets_staged_copy_checks():
@@ -2783,6 +2831,7 @@ role_core_commits_ca_root_checks()
 rotation_ca_checks()
 rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
+readmit_core_may_be_unchanged_checks()
 rotation_ca_placement_checks()
 rotation_partner_fps_checks()
 rotation_kept_reads_every_key_checks()

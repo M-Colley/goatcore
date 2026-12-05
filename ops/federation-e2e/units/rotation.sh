@@ -63,7 +63,7 @@ rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }
 # so they read BLOCKED with this reason instead.
 rot_admit() { # $1 step, $2 side, $3 partner
   local f="$FAILS"
-  rec "$1" -- bash -c "FAILS=0; review_and_admit '$2' '$3' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+  rec "$1" -- bash -c "FAILS=0; ADMIT_READMIT=1 review_and_admit '$2' '$3' '$N-rot'; [ \"\$FAILS\" = 0 ]"
   [ "$FAILS" = "$f" ] || die "$1 failed: $2's admission of its peering with $3 did not complete, so the steps after it are not run"
 }
 # shellcheck source=/dev/null

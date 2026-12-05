@@ -525,6 +525,9 @@ export ADMIT_AUDIT_MEMORY=""
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
 export ADMIT_AUDIT_MEMORY_RESERVATION=""
 
+# ops/federation-e2e/lib/engine.sh
+export ADMIT_READMIT=""
+
 # ops/ci/check-adr-status-vs-code.sh
 export ADR_STATUS_BASELINE=""
 
