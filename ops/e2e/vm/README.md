@@ -12,6 +12,11 @@ cache (`VM_IMAGES`, default `~/.cache/goat-vm-images`).
 - KVM when the VM's architecture is this machine's and `/dev/kvm` is usable, else
   emulation. A machine with no emulator for the architecture runs it from the
   container in `Dockerfile`. The record's `accel` says which.
+- Each interface has the name the seed gives it (`mgmt0`, `tap<N>`, `link0`) before
+  any phase runs. Where cloud-init could not rename one on the first boot (on
+  Ubuntu 26.04 the interface is already up), `vm_named` in `vm.sh` restarts the
+  machine once, so it boots with the names, and stops the run if one is still
+  missing (`tests/test_vm_harness_interface_names.py`).
 - `types/<type>.sh` says what the machine needs and what its checks must read. It
   may give the synthetic goatnet release components (`COMPONENTS`, rows of
   `fleet-pins.yaml`) and the pins rendered for the machine's group

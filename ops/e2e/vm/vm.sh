@@ -160,10 +160,40 @@ vm_up() {
   local tries=$((VM_BOOT_WAIT / 5))
   for i in $(seq 1 "$tries"); do
     kill -0 "$VM_PID" 2>/dev/null || { vm_die "the VM exited before SSH came up: $(tail -2 "$VM_WORK/qemu.log" | tr '\n' ' ')"; return 1; }
-    if vm_ssh true 2>/dev/null; then vm_ssh 'sudo cloud-init status --wait >/dev/null 2>&1 || true'; return 0; fi
+    if vm_ssh true 2>/dev/null; then vm_ssh 'sudo cloud-init status --wait >/dev/null 2>&1 || true'; vm_named; return; fi
     sleep 5
   done
   vm_die "no SSH after ${VM_BOOT_WAIT} s ($VM_WORK/console.log)"
+}
+
+# vm_named: every interface vm_seed names (mgmt0, tap<N>, link0) has its name. On the
+# first boot cloud-init renames them; where an interface is already up it cannot (Ubuntu
+# 26.04: "[busy] Error renaming"), and the netplan link files it wrote name it at the
+# next boot, so the machine is restarted once. A name still missing is refused.
+vm_named() {
+  local names=(mgmt0) i missing boot
+  for i in $(seq 1 "$VM_TAPS"); do names+=("tap$((i - 1))"); done
+  [ -z "${VM_LINK:-}" ] || names+=(link0)
+  vm_missing() {
+    local have n out=""
+    have=" $(vm_ssh 'ip -o link' | sed -n 's/^[0-9]*: \([^:@ ]*\).*/\1/p' | tr '\n' ' ') "
+    for n in "${names[@]}"; do case "$have" in *" $n "*) ;; *) out="$out $n" ;; esac; done
+    echo "${out# }"
+  }
+  missing="$(vm_missing)"
+  [ -n "$missing" ] || return 0
+  echo "vm: no interface named $missing after the first boot; restarting once so udev names it"
+  boot="$(vm_ssh cat /proc/sys/kernel/random/boot_id)"
+  vm_ssh 'sudo systemctl reboot' >/dev/null 2>&1 || true
+  local now=""
+  for i in $(seq 1 $((VM_BOOT_WAIT / 5))); do
+    sleep 5
+    now="$(vm_ssh cat /proc/sys/kernel/random/boot_id 2>/dev/null)" || now=""
+    [ -z "$now" ] || [ "$now" = "$boot" ] || break
+  done
+  [ -n "$now" ] && [ "$now" != "$boot" ] || { vm_die "the restart did not come back over SSH within ${VM_BOOT_WAIT} s ($VM_WORK/console.log)"; return 1; }
+  missing="$(vm_missing)"
+  [ -z "$missing" ] || { vm_die "no interface named $missing, after a restart either ($VM_WORK/console.log)"; return 1; }
 }
 
 vm_ssh() {
