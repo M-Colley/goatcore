@@ -103,6 +103,8 @@ def read_refs(directory):
         # must still be a regular file.
         if not path.is_file():
             raise Failure(f"{path.name}: a reference file must be a regular file")
+        if Path(os.path.realpath(path)).suffix != ".refs":
+            raise Failure(f"{path.name}: a link must name a .refs file; nothing printed")
         for line in path.read_text().splitlines():
             if not line.strip() or line.lstrip().startswith("#"):
                 continue

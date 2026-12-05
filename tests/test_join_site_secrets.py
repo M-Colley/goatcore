@@ -159,6 +159,30 @@ os.execvpe(sys.argv[1], sys.argv[1:], env)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("40-gone.refs: a reference file must be a regular file", r.stdout + r.stderr)
 
+    def test_a_reference_link_to_a_file_that_is_not_a_refs_file_is_refused(self):
+        # A values file holds NAME=value lines that read like references: a .refs
+        # link to it must not make those values read as references.
+        team = self.team_folder()
+        values = team / "values.env"
+        values.write_text("ZAGROS_A_NB_ENCKEY=plain-value-0000\n")
+        (self.c.refs / "40-values.refs").symlink_to(values)
+        r = self.c.run("zagros-b", "--founder", "zagros-a")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("40-values.refs: a link must name a .refs file", r.stdout + r.stderr)
+        self.assertNotIn("plain-value", r.stdout + r.stderr)
+
+    def test_the_generator_refuses_a_reference_link_to_a_file_that_is_not_a_refs_file(self):
+        team = self.team_folder()
+        values = team / "values.env"
+        values.write_text("ZAGROS_B_OTHER=plain-value-0000\n")
+        (self.c.refs / "40-values.refs").symlink_to(values)
+        r = subprocess.run(["python3", str(self.c.root / "ops/scripts/newsite-secret-store.py"), "zagros-b"],
+                           input="ZAGROS_B_PG_PASS|hex32|db\n", env=self.c.env, capture_output=True, text=True,
+                           cwd=self.c.root)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("40-values.refs: a link must name a .refs file", r.stderr)
+        self.assertNotIn("plain-value", r.stdout + r.stderr)
+
     def test_a_written_link_that_names_nothing_is_refused(self):
         # The file phase 3 appends to is a link whose file is gone: nothing is written there.
         team = self.team_folder()

@@ -146,6 +146,8 @@ def assignments(path, prefix=None):
     # must still be a regular file.
     if not path.is_file():
         raise Failure("credential path must be a regular file")
+    if prefix is not None and Path(os.path.realpath(path)).suffix != ".refs":
+        raise Failure(f"{path.name}: a link must name a .refs file; no values printed")
     with path.open() as stream:
         for line in stream:
             if not line.strip() or line.lstrip().startswith("#"):
