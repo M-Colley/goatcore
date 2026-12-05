@@ -45,7 +45,12 @@ GAMMA_VARS = textwrap.dedent("""\
     luks_passphrase_envvar: "{{ site_id_upper }}_{{ router_role | upper }}_LUKS_PASS"
     mesh_ip_a: "198.51.100.5"
     mesh_ip_b: ""
+    goat_zenoh_connect_endpoints:
+      - "tls/{{ hostvars['alpha-core'].mesh_ip_a }}:7447"
     """)
+GAMMA_VARS_NO_DIAL = GAMMA_VARS.replace("goat_zenoh_connect_endpoints:\n  - \"tls/{{ hostvars['alpha-core'].mesh_ip_a }}:7447\"\n", "")
+# The founder lists the joiner's router back by its mesh address (GB-508).
+ALPHA_ZENOH = "site_id: alpha\ngoat_zenoh_connect_endpoints:\n  - \"tls/{{ hostvars['gamma-core-a'].mesh_ip_a }}:7447\"\n"
 
 MANIFEST = textwrap.dedent("""\
     leaves:
@@ -75,6 +80,9 @@ class Repo:
         gv = self.dir / "ops/ansible/group_vars/gamma_hosts"
         gv.mkdir(parents=True)
         (gv / "vars.yml").write_text(gvars)
+        fv = self.dir / "ops/ansible/group_vars/alpha_hosts"
+        fv.mkdir(parents=True)
+        (fv / "zenoh.yml").write_text(ALPHA_ZENOH)
         if manifest is not None:
             m = self.dir / "ops/enrollment/manifests"
             m.mkdir(parents=True)
@@ -243,6 +251,30 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("group_vars/alpha_hosts/zenoh.yml", res.findings[0].text)
         self._peer_vars("alpha_hosts", 'site_id: alpha\ngoat_zenoh_connect_endpoints:\n  - "tls/192.0.2.30:7447"\n')
         self.assertEqual(codes(self.repo.run()), [])
+
+    def test_a_joiner_whose_router_dials_no_site_is_refused(self):
+        self.repo.close()
+        self.repo = Repo(gvars=GAMMA_VARS_NO_DIAL)
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-602"])
+        text = res.findings[0].text
+        self.assertIn("group_vars/gamma_hosts/zenoh.yml", text)
+        self.assertIn("goat_zenoh_connect_endpoints", text)
+        self.assertIn("tls/{{ hostvars['alpha-core'].mesh_ip_a }}:7447", text, "names the founder router's mesh address to dial")
+        self.assertIn("group_vars/alpha_hosts/zenoh.yml", text, "names where the founder lists the joiner back")
+        self.assertIn("tls/{{ hostvars['gamma-core-a'].mesh_ip_a }}:7447", text, "by the joiner's mesh address")
+
+    def test_a_router_named_by_its_mesh_address_is_a_dialled_site(self):
+        # GB-508 reads a dial written as a reference to the other host's mesh_ip_a.
+        self._peer_vars("alpha_hosts", "site_id: alpha\n")
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-508"])
+        self.assertIn("group_vars/alpha_hosts/zenoh.yml", res.findings[0].text)
+
+    def test_a_founder_running_join_readiness_owes_no_dial(self):
+        self.repo.close()
+        self.repo = Repo(gvars=GAMMA_VARS_NO_DIAL.replace("goatnet_founder: false\n", "goatnet_founder: true\n"))
+        self.assertNotIn("GB-602", codes(self.repo.run()))
 
     def test_a_joiner_does_not_take_identity_from_spire(self):
         self._peer_vars("gamma_hosts", 'fabric_health_identity_source: "spire"\n')

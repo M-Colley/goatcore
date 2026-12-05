@@ -30,6 +30,9 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
           goat_zenoh_connect_endpoints of its own: goat-zenoh renders the
           router-peer ACL subject only when that list is non-empty, so a site
           with none denies every peer router and no peer data reaches it.
+  GB-602  a joining site's Zenoh router dials at least one router: a joiner
+          that declares no goat_zenoh_connect_endpoints runs a router that only
+          listens, and no sample crosses to or from the founder.
   GB-585  each existing Spock site has free space under its PGDATA of at least
           8 GiB or twice its max_slot_wal_keep_size, whichever is larger: the
           slots the new site takes may hold that much WAL there.
@@ -253,6 +256,12 @@ def check_zenoh_both_ways(res: Result, repo: Path, site: str, target_vars: dict,
     if isinstance(eps, str):
         eps = [eps]
     if not eps:
+        if not truthy(target_vars.get("goatnet_founder", False)):
+            founder = str(target_vars.get("join_founder_site") or "").strip()
+            fg = f"{site_us(founder)}_hosts" if founder else "<founder>_hosts"
+            fhost = next((h for h, _ in groups.get(fg, [])), "<founder host>")
+            jhost = next((h for h, _ in groups.get(f"{site_us(site)}_hosts", [])), "<joiner node>")
+            res.fail("GB-602", f"{site} is a joining site and declares no goat_zenoh_connect_endpoints, so its router only listens and no sample crosses between it and {founder or 'its founder'}. Each router dials the other's mesh address: in group_vars/{site_us(site)}_hosts/zenoh.yml declare goat_zenoh_connect_endpoints: [\"tls/{{{{ hostvars['{fhost}'].mesh_ip_a }}}}:7447\"], and in group_vars/{fg}/zenoh.yml [\"tls/{{{{ hostvars['{jhost}'].mesh_ip_a }}}}:7447\"]; once join-node has recorded {site}'s mesh address (phase 8), redeploy the founder's router: zenoh-deploy.yml -e target={fg} -l {fhost}")
         return
     dialled: dict[str, list[str]] = {}
     for g, hosts in groups.items():
@@ -264,7 +273,9 @@ def check_zenoh_both_ways(res: Result, repo: Path, site: str, target_vars: dict,
         names.discard("")
         for ep in eps:
             h = endpoint_host(str(ep))
-            if h in names or h.startswith(f"zenoh.{sid}."):
+            # The other router named by reference: tls/{{ hostvars['<host>'].mesh_ip_a }}:7447
+            ref = re.search(r"hostvars\[\s*['\"]([^'\"]+)['\"]\s*\]", str(ep))
+            if h in names or h.startswith(f"zenoh.{sid}.") or (ref and ref.group(1) in {hn for hn, _ in hosts}):
                 dialled.setdefault(g, []).append(str(ep))
     bad = []
     for g in sorted(dialled):

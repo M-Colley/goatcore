@@ -1020,6 +1020,11 @@ spock_mesh_databases:
     repset:
       name: netbird_mgmt
       tables: "{{ spock_mesh_netbird_mgmt_tables }}"
+# Its data router dials the founder router's mesh address, and the founder's dials it
+# back (below), as tutorial 2 has an operator declare both (join-node refuses a joiner
+# with none, GB-602).
+goat_zenoh_connect_endpoints:
+  - "tls/{{ hostvars['mgmt-$NET-01'].mesh_ip_a }}:7447"
 EOF
     on_laptop "cd ~/goatcore/ops/ansible/group_vars && python3 - ${NET}_hosts/vars.yml /tmp/joiner.yml $JG/vars.yml" <<'PY'
 import re, sys
@@ -1071,6 +1076,15 @@ PY
     # Written after the copy above: a copied file sorts after the site's vars.yml and
     # would name the joining site as its own peer.
     on_laptop "cd ~/goatcore && printf 'participates_in_spock: true\ninter_site_spock_topology: explicit\ninter_site_spock_peers: [$JSITE]\nory_spock_enabled: true\n' >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml"
+    # The founder's router dials the joining site's mesh address, so its router-peer
+    # subject admits the joining site's dial (GB-508). Written after the copy above, as
+    # the replication lines are; the founder's router takes it once join-node has
+    # recorded the site's mesh address (the founder-router-peers step after phase 12).
+    on_laptop "cat > ~/goatcore/ops/ansible/group_vars/${NET}_hosts/zz-vm-router-peers.yml" <<EOF
+goat_zenoh_connect_endpoints:
+  - "tls/{{ hostvars['$NODE'].mesh_ip_a }}:7447"
+EOF
+    DECLS+=("the two data routers dial each other's mesh address: goat_zenoh_connect_endpoints at $JSITE names hostvars['mgmt-$NET-01'].mesh_ip_a, and at the founder (group_vars/${NET}_hosts/zz-vm-router-peers.yml) hostvars['$NODE'].mesh_ip_a; the founder's router is redeployed after $JSITE's phase 12")
     # The goatnet's hub (ADR 1205 D8, D10): the founder site, named the same in both sites'
     # group_vars, as every site of a goatnet names its hub. Without it ory-narrow-repset
     # leaves goat_hub_site empty and the Kratos store refuses every PLATFORM-ADMIN grant at
@@ -1253,6 +1267,10 @@ EOF
     # Before a joining site's acceptance: a goat context for each site, its own pointed at its router (tutorial 2, checkpoint 2).
     if [ "$n" = 15 ] && [ -n "$JSITE" ] && [ "$NODE_SITE" = "$JSITE" ]; then step goat-contexts "bash ops/e2e/vm/joiner-goat-contexts.sh $NET $JSITE $NODE_ADDR" || { STOPPED="the goat contexts for $NET and $JSITE"; break; }; fi
     step "join-$n" "env OWNER_EMAIL=admin@example.org goatbuilder -v --offline --yes join-node $NET$MODEARG --site $NODE_SITE --node $NODE --class $CLASS $REACH --from $n --to $n" || { [ "$n" -lt 13 ] || node_diag "join-$n"; STOPPED="join-node phase $n"; break; }
+    # The site's mesh address is recorded now: the founder's router takes its entry for it.
+    if [ "$n" = 12 ] && [ -n "$JSITE" ]; then
+      step founder-router-peers "env -C ops/ansible GOAT_AWS_MODE=none ../scripts/with-aws default -- ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=${NET}_hosts -l mgmt-$NET-01" || { STOPPED="the founder's router dialling $JSITE's"; break; }
+    fi
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
   # --then obs: an observability machine joins the site once its core has, declared as a

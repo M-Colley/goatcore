@@ -513,6 +513,7 @@ Before this design, phases 8 and 10 were manual. A person minted a setup key, an
 | GB-506 | each existing Spock site's Postgres can be read over the run's own transport | phase 13 wires the new site to it and stops |
 | GB-507 | 2 GiB free on this machine where the run writes | Ansible stops with `No space left on device` |
 | GB-508 | every site the new router dials declares `goat_zenoh_connect_endpoints` of its own | goat-zenoh renders the router-peer ACL subject only when that list is non-empty; the dialled router denies the new one |
+| GB-602 | a joining site declares `goat_zenoh_connect_endpoints`: its router dials at least one router, the founder's | a router with no connect block only listens; no sample crosses between the sites (built: `ops/scripts/join-readiness.py`, `test_a_joiner_whose_router_dials_no_site_is_refused`) |
 | GB-509 | a joining site does not set `fabric_health_identity_source: spire` | a second site has no SPIRE agent; fabric-health crash-loops on the agent socket |
 | GB-585 | each existing Spock site has the free space under its PGDATA that its slot WAL cap needs ([`ops/postgres/spock/README.md`](../../ops/postgres/spock/README.md), "The slot WAL cap") | the slots the new site takes may hold that much WAL there; a full volume stops that site's Postgres |
 
