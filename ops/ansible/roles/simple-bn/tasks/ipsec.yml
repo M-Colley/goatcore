@@ -8,12 +8,14 @@
   ansible.builtin.setup:
     gather_subset: [min]
 
-- name: simple-bn | ipsec - Ubuntu 24.04 only
+# Both releases ship strongswan.service in charon-systemd and the openssl plugin the
+# pinned proposals use (strongSwan 5.9.13 on 24.04, 6.0.4 on 26.04).
+- name: simple-bn | ipsec - Ubuntu 24.04 or 26.04
   ansible.builtin.assert:
     that:
       - ansible_facts.distribution == 'Ubuntu'
-      - ansible_facts.distribution_version == '24.04'
-    fail_msg: "encryption stage 2 (IPsec) is built for Ubuntu 24.04 boundary hosts; this host is {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+      - ansible_facts.distribution_version in ['24.04', '26.04']
+    fail_msg: "encryption stage 2 (IPsec) is built for Ubuntu 24.04 and 26.04 boundary hosts; this host is {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
 
 - name: simple-bn | ipsec - strongSwan (charon-systemd and swanctl)
   ansible.builtin.apt:

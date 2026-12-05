@@ -173,7 +173,9 @@ Approved list, and the system's WireGuard waiver excludes traffic across an orga
 receiver outside our organization therefore uses stage 2, with strongSwan's `openssl` plugin against a FIPS-validated
 OpenSSL on the boundary host, and the partner authenticated by certificate, or by a pre-shared key that an authorizing
 official has accepted for that interconnection. The boundary-host image is stock Ubuntu 24.04 today, so this needs
-Ubuntu Pro FIPS on the host first. Each interconnection is recorded in the private overlay before real data crosses it
+Ubuntu Pro FIPS on the host first. Ubuntu 26.04 has no FIPS packages
+([os-release-cadence.md](os-release-cadence.md)): a 26.04 host runs stage 2, and real data crosses it only on a 24.04
+host with Ubuntu Pro FIPS. Each interconnection is recorded in the private overlay before real data crosses it
 (ADR 1263, decision 9).
 
 **Detail, stage 1.**
@@ -194,7 +196,7 @@ receiver's transport presents. For an IPsec gateway the role builds it from `enc
 
 **Detail, stage 2 with IPsec (built).**
 
-- **What the role does.** On Ubuntu 24.04 only, it installs `charon-systemd` and `strongswan-swanctl`, renders
+- **What the role does.** On Ubuntu 24.04 or 26.04, it installs `charon-systemd` and `strongswan-swanctl`, renders
   `/etc/swanctl/conf.d/simple-bn.conf` (mode 600, root) and loads it with `swanctl --load-all`. The connection is
   IKEv2, in policy or route mode and as initiator or responder (next items). It then reports whether the tunnel is up
   (`swanctl --list-sas`: IKE and child state, bytes in and out, no addresses) and never fails the run on it, because before the receiver configures their side the far end is not
