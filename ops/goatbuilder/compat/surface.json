@@ -125,7 +125,8 @@
    "--arch": true,
    "--dry-run": false,
    "--out": true,
-   "--site": true
+   "--site": true,
+   "--ubuntu": true
   },
   "values": {
    "--color": [
@@ -878,6 +879,7 @@
    "--edge-group": true,
    "--env": true,
    "--from": true,
+   "--new-seed": true,
    "--next-ca": true,
    "--partner-holds-ipsec-ca": true,
    "--retire": true,

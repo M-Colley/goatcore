@@ -10,6 +10,105 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.14.0 — 2026-12-05
+
+### For someone deploying
+
+#### Fixed: a failing severity: warn acceptance row is recorded as WARN and no longer stops the run
+
+The acceptance manifest marks a row `severity: gate` or `severity: warn`, but the
+runner read every failing row as FAIL, so a `warn` row stopped standup's phase 13
+and failed `goatbuilder assay`. A failing `warn` row is now recorded as WARN: it is
+listed with its evidence, counted in its own column and on the GATE line, and does
+not fail phase 13 or `goatbuilder assay`. A failing `gate` row still fails both.
+
+#### Fixed: a goatnet that declares the assay probe names a missing goat before phase 12
+
+Standup's phase 12 installs on the management machine the goat-cli release of
+the goat on your machine. With no goat on either, its probe script ended with no
+message, and phase 12 reported no known error. The script now says `goat is not
+on PATH` and how to build it, and `goatbuilder doctor` checks for goat on your
+machine for every site whose group declares `assay_probe_enabled`.
+
+#### Added: goatbuilder bundle carries the binaries the roles download
+
+`goatbuilder bundle <env> --site <site>` now adds to the site bundle each file
+the roles download for the bundle's architecture, as
+`ops/scripts/bundle-binaries.py --group <site>_hosts` lists them with the
+site's variables. Every download with a declared sha256 is fetched once per
+digest, checked against it and stored as `bin/<sha256>`. A release asset whose
+URL the role learns only at run time (goat-get, goat-docs) is fetched from the
+goatnet's release mirror (`goat_release_mirror_base`) when it is set, else from
+the release on GitHub. `manifest.json` names each file with its digest, URL and
+destination, and lists as not in the bundle each download with no declared
+address or no declared digest. A download that cannot be fetched stops the
+build with GB-541, and bytes with another digest with GB-542; no
+`manifest.json` is left in the output directory. (#2155)
+
+#### New: one holder changes a goatnet at a time, and every tool that changes one checks
+
+`goatbuilder lock take <environment> --purpose TEXT --for 4h` takes a goatnet's mutation lock; `lock release`, `lock status` and `lock break <environment> --reason TEXT` release it, show it and break it with a recorded reason (ADR 1294). The lock is a record per environment on the `goatnet-locks` branch of the overlay's origin, written so that of two people taking it at once exactly one succeeds, and it expires on its own after at most seven days. `join-node` phase 0, the first gate of `standup`, `deploy`'s preflight and `ansible-preflight.sh` refuse to change a goatnet another holder has locked (GB-510), and refuse when the lock cannot be read (GB-517). Taking, releasing and breaking post on the session bus when it is there.
+
+#### Fixed: a new goatnet can supply what standup's phase 1 asks for
+
+Phase 1 refuses a run without `OWNER_EMAIL` and `PLATFORM_ADMIN_SSH_PUBKEYS`, and a
+site's leaf certificates need the goatnet's CA. A new goatnet had no way to learn
+either variable from `goatbuilder secrets init`, and GB-071's printed fix failed
+when no CA existed yet.
+
+- `goatbuilder secrets init` writes both variables into the env file and lists them
+  as `OPERATOR` values. `PLATFORM_ADMIN_SSH_PUBKEYS` is filled from your own
+  `~/.ssh/*.pub` when there is one.
+- `.envrc.example` lists `OWNER_EMAIL` and says where each value comes from.
+- GB-071's printed fix ends `--mint-ca-if-missing` when the site's CA root
+  certificate does not exist, so the command creates the CA and then the leaf.
+- Tutorial 1 section 3 creates the goatnet's CA (`mint-site-certs.sh <site> --mint-ca-only`)
+  and names the two values.
+
+#### Added: a new goatnet starts its first site from an example at the release
+
+`ops/ansible/group_vars/_examples/zagros_hosts/` is one core host on a LAN for the synthetic
+goatnet zagros, written from this release. `standup-config-preflight.py <site>_hosts
+--scaffold <site> --scaffold-from _examples/zagros_hosts` starts a site from it: the name is
+re-threaded, every decision is marked `TBD_`, and the absent block for
+`ops/pins/fleet-pins.yaml` is printed. Phase 1 now refuses a site whose assay probe has no
+`zenoh_universal_read_cns` entry or no `netbird_acl_tests`, and a component the management
+compose file requires that is declared absent. `goatbuilder pins` names every `fleet: null`
+component a goatnet lacks a deviation for in one refusal.
+
+#### Fixed: goatbuilder rollback postgres-spock goes back through its deploy play
+
+A component whose fleet-pins row says `rollback_via: play` (postgres-spock) is rolled
+back by its own deploy play, never by a container flip. Each host's previous image is
+deployed through the play, so the standbys and the primary go back in the play's order
+and each host's replication and limits are checked as a deploy checks them.
+`goatbuilder rollback postgres-spock --site <goatnet>` does this. A saved rollback plan
+is refused for such a component, as is more than one step back (GB-554).
+
+#### Fixed: `image rpi5`'s clone check names the boot order the way the Pi reads it
+
+Step 02's check said the boot order 0xf416 tries the SD card first. The Pi reads
+it right to left and tries NVMe first, then the SD card, then USB; the check now
+says so. The Pi README gives the encryption time as a measured rate and shows how
+to resume an interrupted encryption so a dropped session cannot stop it.
+
+#### Fixed: `image rpi5 --step flash --yes` erases the named card without a terminal, and a read of an ejected card says why
+
+`--yes` now confirms erasing the card `--device` names, so a flash from a script
+or an agent with no terminal no longer stops at `01-flash.sh`'s Enter prompt
+(GB-413) before writing. With no terminal and no `--yes`, the script refuses
+before it writes. On macOS the flash ejects the card after its own read-back;
+`--step verify-image` on a card that is not in the reader now says that, and
+asks for the card in the reader again.
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
 ## 0.13.0 — 2026-12-04
 
 ### For someone deploying
