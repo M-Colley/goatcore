@@ -93,10 +93,19 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
     // in the run reaches AWS (goatlite.md §5 row 1): GOAT_AWS_MODE=none, or every
     // declared environment is reached directly and no door is ssm.
     let aws_skip = aws_rows_skipped(lite_cfg.as_ref().or(cfg.as_ref()), std::env::var("GOAT_AWS_MODE").ok().as_deref());
-    // A goatlite cuts no release (ADR 1213): the rows that only a release reads
-    // (gh, a candidate's digest, the live rows' goat contexts) are skipped, as
-    // declared, so the lite doctor grades only what the standup needs (#148).
+    // A goatlite cuts no release (ADR 1213), and neither does the stand-up of
+    // one environment that `--env` checks: the rows that only a release reads
+    // (gh, a candidate's digest, crane, the live rows' goat contexts) are
+    // skipped, as declared, so the doctor grades only what the standup needs
+    // (#148). With no --env, before a release, they are required.
     let lite = lite_cfg.is_some();
+    let no_release: Option<&str> = if lite {
+        Some("a goatlite cuts no release")
+    } else if only_env.is_some() {
+        Some("--env checks one environment's stand-up, which cuts no release (before a release, run goatbuilder doctor with no --env)")
+    } else {
+        None
+    };
     for (tool, why, fix) in [
         ("git", "the source of record", "install git"),
         (
@@ -125,8 +134,8 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             "ships with the OS",
         ),
     ] {
-        if tool == "gh" && lite {
-            checks.push(release_row_skipped("tool:gh", "release tags, pull requests and checks"));
+        if let (true, Some(why)) = (tool == "gh", no_release) {
+            checks.push(release_row_skipped("tool:gh", why, "release tags, pull requests and checks"));
             continue;
         }
         if tool == "aws-vault" {
@@ -151,10 +160,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
     }
     // A candidate's digest: ops/scripts/image-digest uses whichever of crane,
     // skopeo or docker is on PATH (ADR 1204).
-    match ["crane", "skopeo", "docker"].iter().find(|t| which(t)) {
-        _ if lite => checks.push(release_row_skipped("tool:image-digest", "a candidate's digest")),
-        Some(t) => checks.push(ok("tool:image-digest", format!("{t} reads a candidate's digest from the registry (release)"))),
-        None => checks.push(refused("tool:image-digest", "none of crane, skopeo or docker is on PATH (release reads a candidate's digest with one)".to_string(), "brew install crane (or skopeo, or Docker)")),
+    match (no_release, ["crane", "skopeo", "docker"].iter().find(|t| which(t))) {
+        (Some(why), _) => checks.push(release_row_skipped("tool:image-digest", why, "a candidate's digest")),
+        (None, Some(t)) => checks.push(ok("tool:image-digest", format!("{t} reads a candidate's digest from the registry (release)"))),
+        (None, None) => checks.push(refused("tool:image-digest", "none of crane, skopeo or docker is on PATH (release reads a candidate's digest with one)".to_string(), "brew install crane (or skopeo, or Docker)")),
     }
     if which("cosign") {
         checks.push(ok(
@@ -215,9 +224,9 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
     // contexts the live rows mint invites from.
     checks.push(op_session_check(repo, credentials));
     checks.extend(aws_vault_check(repo, aws_skip.as_deref(), credentials));
-    if lite {
-        checks.push(release_row_skipped("tool:crane", "a candidate's digest"));
-        checks.push(release_row_skipped("tool:goat-contexts", "the goat contexts the live rows mint invites from"));
+    if let Some(why) = no_release {
+        checks.push(release_row_skipped("tool:crane", why, "a candidate's digest"));
+        checks.push(release_row_skipped("tool:goat-contexts", why, "the goat contexts the live rows mint invites from"));
     } else {
         checks.push(crane_check());
         checks.extend(goat_contexts_check(repo));
@@ -325,6 +334,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, frozen: bool, credentials: bool,
             .filter(|e| e.converger != "pull-agent" && !e.groups.is_empty())
         {
             for (name, comp) in &cfg.components {
+                if let Some(var) = declared_off(repo, &env.groups, comp.ledger.as_deref().unwrap_or(name)) {
+                    checks.push(declared_off_row(&env.name, &env.groups, name, &var));
+                    continue;
+                }
                 if let Some(needed) = component_secrets(repo, env, name, comp) {
                     wanted.push((env, name, needed));
                 }
@@ -579,6 +592,32 @@ fn component_secrets(repo: &Path, env: &config::Environment, name: &str, comp: &
         .find(|p| p.is_file())?;
     let needed = secrets_needed(repo, &env.groups, name, ledger, &start);
     (!needed.is_empty()).then_some(needed)
+}
+
+/// The variable that turns `component` off (the endstate catalog's
+/// `present: {var: ...}`, ops/goatbuilder/endstate/catalog.yaml), when every
+/// one of the groups' group_vars sets it false; None when any group leaves it
+/// on (unset or true), or the component has no such flag or is not in the
+/// catalog. Found by service name or ledger.
+fn declared_off(repo: &Path, groups: &[String], component: &str) -> Option<String> {
+    let text = std::fs::read_to_string(repo.join("ops/goatbuilder/endstate/catalog.yaml")).ok()?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    let var = doc.get("services")?.as_mapping()?.iter().find_map(|(name, svc)| {
+        (name.as_str() == Some(component) || svc.get("ledger").and_then(|l| l.as_str()) == Some(component))
+            .then(|| svc.get("present")?.get("var")?.as_str().map(String::from))
+            .flatten()
+    })?;
+    let off = |g: &String| {
+        group_scalars(repo, std::slice::from_ref(g))
+            .get(&var)
+            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "false" | "no" | "off"))
+    };
+    (!groups.is_empty() && groups.iter().all(off)).then_some(var)
+}
+
+/// The skipped secrets row of a component the environment turns off.
+fn declared_off_row(env: &str, groups: &[String], name: &str, var: &str) -> Check {
+    ok(&format!("secrets:{env}:{name}"), format!("{DECLARED_SKIP}{var} is false for every group of {env} ({}), so {name} deploys nothing and needs none of its secrets", groups.join(", ")))
 }
 
 /// The row for one component's secrets in one environment.
@@ -1517,9 +1556,13 @@ fn live_rows_skipped() -> Check {
     ok("tool:live-rows", "skipped: declared: a goatlite cuts no release, so the browser rows do not run from this machine".to_string())
 }
 
-/// A row only a release reads, skipped under the lite preset with its reason.
-fn release_row_skipped(name: &str, what: &str) -> Check {
-    ok(name, format!("skipped: declared: a goatlite cuts no release, so this machine does not need {what}"))
+/// How a row skipped as declared begins: "not checked", so it is counted as a
+/// check that did not run (Check::skipped), not as a pass.
+const DECLARED_SKIP: &str = "not checked: declared: ";
+
+/// A row only a release reads, skipped with the reason no release is cut here.
+fn release_row_skipped(name: &str, why: &str, what: &str) -> Check {
+    ok(name, format!("{DECLARED_SKIP}{why}, so this machine does not need {what}"))
 }
 
 /// Under the lite preset phase 1 of the standup creates the secrets file (its
@@ -2173,10 +2216,18 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
         let note = fill(&format!("Note: {}. Fix: {}", plain(&c.detail), plain(c.fix.as_deref().unwrap_or_default())), "", "    ");
         out.push_str(&format!("\n{}\n", note.replacen("Note:", &bold("Note:"), 1)));
     }
-    if !skipped.is_empty() {
+    // Rows skipped as declared (the run needs none of them) are named apart
+    // from the rows --credentials would check.
+    let (declared, unprobed): (Vec<&Check>, Vec<&Check>) = skipped.iter().partition(|c| c.detail.starts_with(DECLARED_SKIP));
+    if !declared.is_empty() {
+        let names: Vec<&str> = declared.iter().map(|c| c.name.as_str()).collect();
+        let line = fill(&format!("Not checked, as declared: {}. This run does not need them; each row says why.", names.join(", ")), "", "      ");
+        out.push_str(&format!("\n{}\n", line.replacen("Not checked, as declared:", &bold("Not checked, as declared:"), 1)));
+    }
+    if !unprobed.is_empty() {
         // Named, so nobody has to pass --all to find out what was left out, and
         // nobody reads a green page as a statement about their credentials.
-        let names: Vec<&str> = skipped.iter().map(|c| c.name.as_str()).collect();
+        let names: Vec<&str> = unprobed.iter().map(|c| c.name.as_str()).collect();
         let line = fill(&format!("Not checked: {}. Nothing unlocked your credential store or asked for a password. To check these too, add --credentials.", names.join(", ")), "", "      ");
         out.push_str(&format!("\n{}\n", line.replacen("Not checked:", &bold("Not checked:"), 1)));
     }
@@ -2759,6 +2810,71 @@ mod tests {
         assert!(!got.contains_key("goat_get_github_token"));
     }
 
+    /// A component the environment's groups turn off by its catalog flag
+    /// (ops/goatbuilder/endstate/catalog.yaml `present: {var: ...}`) deploys
+    /// nothing, so none of its secrets is needed: its row is skipped, as declared.
+    /// A component on by default, one the group sets true, one the catalog has
+    /// no flag for, and one not in the catalog are still checked.
+    #[test]
+    fn a_component_declared_off_needs_none_of_its_secrets() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  goat-get:\n    present: {var: goat_get_enabled}\n    ledger: goat-get\n  docs:\n    present: {var: goat_docs_enabled}\n    ledger: goat-docs\n  portal:\n    present: {every_site: true, pin: portal}\n");
+        let groups = ["dev_hosts".to_string()];
+        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_enabled: false\ngoat_docs_enabled: true\n");
+        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"));
+        assert_eq!(declared_off(r, &groups, "goat-docs").as_deref(), None, "set true");
+        assert_eq!(declared_off(r, &groups, "portal").as_deref(), None, "no flag to turn it off");
+        assert_eq!(declared_off(r, &groups, "elsewhere").as_deref(), None, "not in the catalog");
+        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_enabled: False\n");
+        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"), "YAML False");
+        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\n");
+        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), None, "on by default");
+        let row = declared_off_row("dev", &groups, "goat-get", "goat_get_enabled");
+        assert!(row.ok && row.skipped(), "a declared skip did not run: {row:?}");
+        assert_eq!(row.name, "secrets:dev:goat-get");
+        assert!(row.detail.starts_with("not checked: declared: goat_get_enabled is false for every group of dev (dev_hosts)"), "{row:?}");
+    }
+
+    /// An environment of several groups skips a component's secrets only when
+    /// every group turns it off: one group that leaves it on (by default or
+    /// set true) still deploys it, whatever the order of the groups.
+    #[test]
+    fn a_component_off_in_one_group_only_still_needs_its_secrets() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  goat-get:\n    present: {var: goat_get_enabled}\n    ledger: goat-get\n");
+        let both = |a: &str, b: &str| {
+            write(r, "ops/ansible/group_vars/joiner_hosts/vars.yml", a);
+            write(r, "ops/ansible/group_vars/founder_hosts/vars.yml", b);
+        };
+        let groups = ["joiner_hosts".to_string(), "founder_hosts".to_string()];
+        let reversed = ["founder_hosts".to_string(), "joiner_hosts".to_string()];
+        both("goat_get_enabled: false\n", "site_id: founder\n");
+        assert_eq!(declared_off(r, &groups, "goat-get"), None, "the founder deploys it by default");
+        assert_eq!(declared_off(r, &reversed, "goat-get"), None, "in either order");
+        both("goat_get_enabled: false\n", "goat_get_enabled: true\n");
+        assert_eq!(declared_off(r, &groups, "goat-get"), None, "a later explicit true is kept");
+        both("goat_get_enabled: false\n", "goat_get_enabled: no\n");
+        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"), "off in every group");
+    }
+
+    /// A row skipped as declared did not run: the summary counts it apart from
+    /// the passes, names it, and does not send the reader to --credentials.
+    #[test]
+    fn a_declared_skip_is_counted_as_not_run_and_named() {
+        let rows = vec![
+            ok("tool:git", "the source of record".to_string()),
+            release_row_skipped("tool:gh", "--env checks one environment's stand-up, which cuts no release", "release tags"),
+        ];
+        assert!(rows[1].skipped(), "{:?}", rows[1]);
+        let r = crate::Report::new("doctor", rows, crate::EXIT_REFUSED);
+        let p = summary(&r, Path::new("/no/such/repo"), None, None, false);
+        assert!(p.contains("1 check passed, and 1 did not run."), "{p}");
+        assert!(p.contains("Not checked, as declared: tool:gh"), "{p}");
+        assert!(!p.contains("--credentials"), "a declared skip is not a credentials question: {p}");
+    }
+
     /// A store role the component includes holds its database password, named
     /// through a variable and read only on Postgres (as goat-zenoh-portal-store's).
     #[test]
@@ -2952,8 +3068,8 @@ mod tests {
     #[test]
     fn under_lite_the_release_rows_are_skipped_as_declared() {
         for (name, what) in [("tool:gh", "release tags"), ("tool:crane", "a candidate's digest")] {
-            let c = release_row_skipped(name, what);
-            assert!(c.ok && c.fix.is_none() && c.detail.starts_with("skipped: declared"), "{c:?}");
+            let c = release_row_skipped(name, "a goatlite cuts no release", what);
+            assert!(c.ok && c.fix.is_none() && c.skipped() && c.detail.starts_with("not checked: declared"), "{c:?}");
         }
     }
 
