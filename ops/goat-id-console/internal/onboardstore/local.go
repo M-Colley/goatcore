@@ -124,6 +124,10 @@ func (s *Store) localReportLanded(ctx context.Context, id string, affected func(
 // claim is a row of offboard_claims, which never replicates; the proposal
 // reads as offboarding at the site holding the claim, and the result moves
 // the replicated row from offboard-requested to its outcome.
+//
+// A claim holds only the request it was taken on: one older than the row's
+// offboard_requested_at belongs to an earlier offboard of the person, and
+// this site reads and claims the new request as if it were not there.
 const offboardClaimsSQL = `
 CREATE TABLE IF NOT EXISTS offboard_claims (
     proposal_id TEXT COLLATE "C" PRIMARY KEY,
@@ -133,19 +137,22 @@ CREATE TABLE IF NOT EXISTS offboard_claims (
 `
 
 // effectiveStatus is the SQL for a proposal's status as this site reads it;
-// with a site it appends the site to args and names it.
+// with a site it appends the site to args and names it. A claim taken before
+// the current request does not count.
 func (s *Store) effectiveStatus(args []any) (string, []any) {
 	if s.site.SingleSite() {
 		return "status", args
 	}
 	args = append(args, s.site.Site)
 	return fmt.Sprintf(`(CASE WHEN status = 'offboard-requested' AND EXISTS
-	          (SELECT 1 FROM offboard_claims c WHERE c.proposal_id = onboard_proposals.id AND c.site = $%d)
+	          (SELECT 1 FROM offboard_claims c WHERE c.proposal_id = onboard_proposals.id AND c.site = $%d
+	                AND c.claimed_at >= onboard_proposals.offboard_requested_at)
 	         THEN 'offboarding' ELSE status END)`, len(args)), args
 }
 
-// applyLocalClaims gives each proposal this site holds an offboard claim on
-// the claimed state: status offboarding, the claim's time, this site.
+// applyLocalClaims gives each proposal this site holds a claim on its current
+// offboard request the claimed state: status offboarding, the claim's time,
+// this site.
 func (s *Store) applyLocalClaims(ctx context.Context, ps []Proposal) error {
 	if s.site.SingleSite() {
 		return nil
@@ -172,20 +179,22 @@ func (s *Store) applyLocalClaims(ctx context.Context, ps []Proposal) error {
 		at[c.ID] = c.At
 	}
 	for i := range ps {
-		if t, ok := at[ps[i].ID]; ok && ps[i].Status == ProposalOffboardRequested {
+		if t, ok := at[ps[i].ID]; ok && ps[i].Status == ProposalOffboardRequested && t >= ps[i].OffboardRequestedAt {
 			ps[i].Status, ps[i].ClaimedAt, ps[i].ClaimSite = ProposalOffboarding, t, s.site.Site
 		}
 	}
 	return nil
 }
 
-// claimOffboardHere takes this site's claim on a queued offboard.
+// claimOffboardHere takes this site's claim on a queued offboard, replacing a
+// claim left from an earlier request.
 func (s *Store) claimOffboardHere(ctx context.Context, id string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO offboard_claims (proposal_id, site, claimed_at)
 		SELECT id, $4, $2 FROM onboard_proposals WHERE id = $1 AND status = $3
 		   AND NOT EXISTS (SELECT 1 FROM onboard_actions WHERE proposal_id = onboard_proposals.id AND status IN ('claimed', 'delivering'))
-		ON CONFLICT (proposal_id) DO NOTHING`,
+		ON CONFLICT (proposal_id) DO UPDATE SET site = EXCLUDED.site, claimed_at = EXCLUDED.claimed_at
+		 WHERE offboard_claims.claimed_at < (SELECT offboard_requested_at FROM onboard_proposals WHERE id = EXCLUDED.proposal_id)`,
 		id, time.Now().Unix(), ProposalOffboardRequested, s.site.Site)
 	if err != nil {
 		return 0, fmt.Errorf("claim offboard: %w", err)
@@ -195,13 +204,15 @@ func (s *Store) claimOffboardHere(ctx context.Context, id string) (int64, error)
 
 // requeueLocalOffboardClaims drops this site's offboard claims older than
 // cutoff, so the offboard is queued here again. The replicated row is not
-// written: it still says offboard-requested.
+// written. It returns only the proposals still offboard-requested: a claim on
+// an offboard another site's runner finished is dropped without re-queuing it.
 func (s *Store) requeueLocalOffboardClaims(ctx context.Context, cutoff int64, note string) ([]Proposal, error) {
 	var ps []Proposal
 	if err := s.db.SelectContext(ctx, &ps,
-		`DELETE FROM offboard_claims c USING onboard_proposals p
-		  WHERE c.proposal_id = p.id AND c.claimed_at <= $1 AND c.site = $2
-		 RETURNING p.*`, cutoff, s.site.Site); err != nil {
+		`WITH dropped AS (
+		   DELETE FROM offboard_claims WHERE claimed_at <= $1 AND site = $2 RETURNING proposal_id)
+		 SELECT p.* FROM onboard_proposals p JOIN dropped d ON d.proposal_id = p.id WHERE p.status = $3`,
+		cutoff, s.site.Site, ProposalOffboardRequested); err != nil {
 		return nil, fmt.Errorf("requeue stale offboard claims: %w", err)
 	}
 	for i := range ps {
@@ -213,7 +224,8 @@ func (s *Store) requeueLocalOffboardClaims(ctx context.Context, cutoff int64, no
 
 // setOffboardResultHere records the result of an offboard this site claimed,
 // moving the replicated row from offboard-requested to the outcome, and drops
-// the claim. Any site's result is accepted: both sites' runners may cut the
+// the claim. A result the row no longer takes, because another site's result
+// landed first, is refused and still drops the claim. Any site's result is accepted: both sites' runners may cut the
 // same person, and the result is the same. A row the replicated record already
 // says is offboarding (claimed before schema version 8, or by a site not yet
 // on it) takes its result as before.
@@ -236,6 +248,15 @@ func (s *Store) setOffboardResultHere(ctx context.Context, id, status, note, ope
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("set offboard result: count affected rows: %w", err)
 	} else if n == 0 {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM offboard_claims WHERE proposal_id = $1 AND site = $2
+			   AND NOT EXISTS (SELECT 1 FROM onboard_proposals WHERE id = $1 AND status = $3)`,
+			id, s.site.Site, ProposalOffboardRequested); err != nil {
+			return fmt.Errorf("set offboard result: drop the claim: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("set offboard result: drop the claim: %w", err)
+		}
 		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM offboard_claims WHERE proposal_id = $1 AND site = $2`, id, s.site.Site); err != nil {

@@ -154,3 +154,103 @@ func TestOffboardClaimStaysAtItsSite(t *testing.T) {
 		t.Fatalf("claims left = %d, %v; want 0", claims, err)
 	}
 }
+
+// claimedOffboard is a proposal queued for offboarding and claimed at a, with
+// helpers that write the replicated row as another site's result would arrive
+// by replication, and count a's claims on it.
+func claimedOffboard(t *testing.T, a *Store, id string) (replicate func(status string), claims func() int) {
+	t.Helper()
+	ctx := context.Background()
+	p := &Proposal{ID: id, Sponsor: "s", Env: "zagros", Handle: "h", Email: id + "@example.org",
+		Status: ProposalOffboardRequested, ManifestJSON: "{}"}
+	if err := a.CreateProposal(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ClaimOffboard(ctx, id); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	replicate = func(status string) {
+		t.Helper()
+		if _, err := a.DB().ExecContext(ctx, `UPDATE onboard_proposals SET status = $1 WHERE id = $2`, status, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claims = func() int {
+		t.Helper()
+		var n int
+		if err := a.DB().GetContext(ctx, &n, `SELECT count(*) FROM offboard_claims WHERE proposal_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	return replicate, claims
+}
+
+// A result this site's runner reports after another site's result landed is
+// refused, and drops this site's claim: the offboard is no longer queued.
+func TestRefusedOffboardResultDropsTheClaim(t *testing.T) {
+	ctx := context.Background()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	replicate, claims := claimedOffboard(t, a, "prop-off-refused")
+	replicate(ProposalOffboarded)
+	if err := a.SetOffboardResult(ctx, "prop-off-refused", ProposalOffboarded, "", "recorded"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("result after the other site's: err = %v, want ErrNotFound", err)
+	}
+	if n := claims(); n != 0 {
+		t.Fatalf("claims left after a refused result = %d, want 0", n)
+	}
+}
+
+// The stale-claim sweep drops a claim whose runner never reported on an
+// offboard another site's runner finished, and does not re-queue a person
+// already offboarded.
+func TestStaleClaimSweepSkipsAFinishedOffboard(t *testing.T) {
+	ctx := context.Background()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	replicate, claims := claimedOffboard(t, a, "prop-off-swept")
+	replicate(ProposalOffboarded)
+	if _, err := a.DB().ExecContext(ctx, `UPDATE offboard_claims SET claimed_at = 1 WHERE proposal_id = $1`, "prop-off-swept"); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := a.RequeueStaleClaims(ctx, time.Minute)
+	if err != nil {
+		t.Fatalf("requeue: %v", err)
+	}
+	if slices.ContainsFunc(moved, func(x Proposal) bool { return x.ID == "prop-off-swept" }) {
+		t.Fatalf("requeue = %v; want the offboarded proposal not re-queued", moved)
+	}
+	if n := claims(); n != 0 {
+		t.Fatalf("claims left after the sweep = %d, want 0", n)
+	}
+}
+
+// A claim left from an earlier offboard of the person does not hold a new
+// request for it at this site: the proposal reads as queued and the runner
+// claims it again.
+func TestStaleOffboardClaimDoesNotBlockARerequest(t *testing.T) {
+	ctx := context.Background()
+	a := openAt(t, pgtest.DSN(t), siteHub)
+	const id = "prop-off-rerequest"
+	replicate, _ := claimedOffboard(t, a, id)
+	// The claim predates the new request; the other site's runner reported
+	// the earlier offboard as failed and this site's never reported.
+	if _, err := a.DB().ExecContext(ctx, `UPDATE offboard_claims SET claimed_at = claimed_at - 5 WHERE proposal_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	replicate(ProposalOffboardFailed)
+	if ok, err := a.RequestOffboard(ctx, id, "admin"); err != nil || !ok {
+		t.Fatalf("re-request: %v, %v", ok, err)
+	}
+	if got, err := a.GetProposal(ctx, id); err != nil || got.Status != ProposalOffboardRequested {
+		t.Fatalf("after the re-request = %+v, %v; want offboard-requested", got, err)
+	}
+	if queued, err := a.ListProposals(ctx, ProposalOffboardRequested); err != nil || !slices.ContainsFunc(queued, func(x Proposal) bool { return x.ID == id }) {
+		t.Fatalf("offboard queue = %v, %v; want the re-requested proposal on it", queued, err)
+	}
+	if err := a.ClaimOffboard(ctx, id); err != nil {
+		t.Fatalf("claim the re-request: %v", err)
+	}
+	if got, err := a.GetProposal(ctx, id); err != nil || got.Status != ProposalOffboarding {
+		t.Fatalf("after the new claim = %+v, %v; want offboarding", got, err)
+	}
+}
