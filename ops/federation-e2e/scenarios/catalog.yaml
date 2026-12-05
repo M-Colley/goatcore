@@ -1315,9 +1315,10 @@ scenarios:
       Our CA is two more keys (units/rotation-keys.d/ca.sh), on a peering both sides declare
       as package v2, with the drive naming its own CA pair (keys/ca-current*.pem, made from the
       setup's CA; ca.pem and ca-key.pem are never written). ca, for each side: the harness
-      mints a next CA and the drive's key becomes the next CA's; `rotate <partner> ca announce --next-ca <pem>` runs, the record says
+      mints a next CA and the drive's key becomes the next CA's; `rotate <partner> ca announce --next-ca <pem>` runs to phase 5's stop, the record says
       announced with the next CA, the partner confirms our package with both CAs' fingerprints
-      and admits it, our side confirms the agreement, admits and runs phases 11 to 13, our CA
+      and composes, each side confirms the agreement with the digest of the other's, the
+      partner admits it, our side carries on from phase 7, admits and runs phases 11 to 13, our CA
       file holds exactly the current and next CA (ca-file-both), and acceptance passes on both
       sides; the site's core trusts the next CA, `rotate <partner> ca switch` runs, the record
       says switched, and after admission and phases 11 to 13 every leaf is issued by the next

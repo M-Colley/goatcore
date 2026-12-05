@@ -2094,6 +2094,124 @@ def old_retired_leaves_checks():
 
 catalog_checks()
 
+# A stand-in for goatbuilder's phases 3 to 14 on one side, enough for the CA leg's order:
+# a stage run (announce, retire, gap) writes a new package at phase 3 and stops at phase 5's
+# operator step, exit 0, naming the command that carries on; a plain run stops at 5 too unless
+# --accept-partner-package takes the partner's package. Phase 6 composes the agreement from
+# our package and the partner's package taken; with any confirmation value it compares
+# --agreement-digest with the agreement just composed (GB-191 on a mismatch, exit 1), and
+# without the digest stops waiting for it, exit 0. Phase 8 is logged; phase 10 stops.
+CA_LEG_GOATBUILDER = r"""
+gb() { # $1 side, $2 partner, $3 from, $4 to, $5 stage word or empty, $6... confirmation values
+  local s="$1" them="$2" from="$3" to="$4" stage="$5" n d own; shift 5
+  local extra="$*"; d="$T/drv-$s/var/lib/goat-federation/$them"; mkdir -p "$d"
+  echo "GB $s $from-$to ${stage:-plain} :: $extra" >> "$T/log"
+  for n in $(seq "$from" "$to"); do
+    case "$n" in
+      3) if [ -n "$stage" ]; then echo $(( $(cat "$T/pkg-$s") + 1 )) > "$T/pkg-$s"; echo "package $s $(cat "$T/pkg-$s")" > "$d/ours.canonical.json"; fi ;;
+      5) case "$extra" in
+           *--accept-partner-package*) cp "$T/pkg-$them" "$T/took-$s" ;;
+           *) echo "stopped: an operator step: do it as the run's table shows, then re-run with --from 6"
+              [ -z "$stage" ] || echo "the command that carries on: goatbuilder federate rotate $them ca $stage --next-ca <pem> --from 6"
+              echo "STOP5 $s ${stage:-plain}" >> "$T/log"; return 0 ;;
+         esac ;;
+      6) if [ "$s" = xaa ]; then echo "xaa=$(cat "$T/pkg-xaa") xab=$(cat "$T/took-xaa")"; else echo "xaa=$(cat "$T/took-xab") xab=$(cat "$T/pkg-xab")"; fi > "$d/agreement.json"
+         own="$(sha256sum "$d/agreement.json" | cut -d' ' -f1)"
+         if [ -n "$extra" ]; then
+           case "$extra" in
+             *--agreement-digest*)
+               local given="${extra##*--agreement-digest }"; given="${given%% *}"
+               if [ "$given" != "$own" ]; then echo "GB-191: --agreement-digest $given is not this agreement's digest $own"; echo "GB191 $s" >> "$T/log"; return 1; fi
+               echo "CONFIRMED $s $(cat "$d/agreement.json")" >> "$T/log" ;;
+             *) echo "waiting for the agreement digest to be compared: read $own to the partner"; return 0 ;;
+           esac
+         fi ;;
+      8) echo "PHASE8 $s ${stage:-plain}" >> "$T/log" ;;
+      10) [ "$from" -lt 10 ] && { echo "stopped: an operator step: re-run with --from 11"; return 0; } ;;
+    esac
+  done
+}
+drive() { gb "$1" "$2" "$4" "$5" ""; }
+drive_x() { local e="${DRIVE_EXTRA-}"; set -f; set -- "$@" $e; set +f; gb "$1" "$2" "$4" "$5" "" "${@:6}"; }
+drive_rotate() { # ROT_KEY ca, ROT_ARGS the stage and its flags
+  local st from=3 a; st="${ROT_ARGS%% *}"; a=" $ROT_ARGS "
+  case "$a" in *" --from "*) from="${a##* --from }"; from="${from%% *}" ;; esac
+  [ "$st" = switch ] && [ "$from" -lt 8 ] && from=8
+  gb "$1" "$2" "$from" 14 "$st"
+}
+"""
+
+
+def rotation_ca_leg_follows_the_phase_5_stop_checks():
+    """`rotate <partner> ca announce`, `retire` and `gap` re-run phase 3, so each stops at
+    phase 5's operator step (exit 0) and our side has not composed the new agreement. The CA
+    leg goes on as operators do: the partner's phase 5 takes our package and its phase 6
+    composes and stops for the digest; our phase 6 composes and compares with the digest of
+    the partner's agreement; the partner's phase 6 compares with the digest of ours and runs
+    on. Each digest comes from the other side's agreement. Then our side carries on from 7
+    (phase 8 runs before our admission), and the gap's resume re-issues our leaves."""
+    ca = os.path.join(ROOT, "units", "rotation-keys.d", "ca.sh")
+    stubs = ('set -u; A=xaa; B=xab; AVENUE=goatbuilder; N=fwd; FAILS=0; T="$1"; RECORD="$1/rec"; WORK="$1/work"; mkdir -p "$RECORD"\n'
+             'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; drv_host() { echo "drv-$1"; }\n'
+             'docker() { [ "$1" = exec ] && [ "$3" = sha256sum ] && { echo "READ $2 $4" >> "$T/log"; sha256sum "$T/$2$4"; return; }; echo "docker $*"; }\n'
+             + CA_LEG_GOATBUILDER +
+             'rec() { local n="$1"; shift; while [ "$1" != -- ]; do shift; done; shift\n'
+             '  if "$@" > "$RECORD/$n.rec" 2>&1; then echo "STEP $n ok" >> "$T/log"; else echo "STEP $n FAIL" >> "$T/log"; FAILS=$((FAILS + 1)); fi; }\n'
+             'review_and_admit() { echo "ADMIT $1 $2" >> "$T/log"; }\n'
+             'rot_die() { echo "DIE $*" >> "$T/log"; exit 3; }\n'
+             'export T; export -f gb drive drive_x drive_rotate other drv_host docker review_and_admit\n'
+             'rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }\n'
+             'rot_ca_fp() { echo "fp-$(basename "$1" .pem)"; }; rot_ca_now() { echo ca; }\n'
+             'rot_ca_partner_fps() { local s="$1" n out=""; shift; for n in "$@"; do out="$out --partner-ca-fingerprint fp-$n"; done; echo "${out# }"; }\n'
+             '. units/rotation-keys.d/ca.sh\n'
+             'for f in rot_ca_record_is rot_ca_file_is rot_ca_accept rot_ca_core_roots rot_all_material rot_ca_leaves_under rot_ca_kept rot_ca_as_goatbuilder_reads; do eval "$f() { :; }"; done\n'
+             'for x in xaa xab; do echo 0 > "$T/pkg-$x"; echo 0 > "$T/took-$x"; mkdir -p "$WORK/$x/keys"; echo "PUB-$x" > "$WORK/$x/keys/signing.pub"; done\n'
+             'echo ca > "$WORK/xaa/keys/ca-gap-replaces"\n'
+             # The peering as the setup left it: both sides hold the same agreement.
+             'for x in xaa xab; do y="$(other "$x")"; mkdir -p "$T/drv-$x/var/lib/goat-federation/$y"; echo "xaa=0 xab=0" > "$T/drv-$x/var/lib/goat-federation/$y/agreement.json"; done\n')
+    legs = {
+        "ca": 'ROT_KEY=ca ROT_ARGS="$(rot_rotate_args_ca xaa | cut -d" " -f2-)" drive_rotate xaa xab goatbuilder 0 0 > "$T/rotate.out"; rot_partner_step_ca xaa xab first',
+        "ca-gap": 'ROT_KEY=ca ROT_ARGS="$(rot_rotate_args_ca-gap xaa | cut -d" " -f2-)" drive_rotate xaa xab goatbuilder 0 0 > "$T/rotate.out"; "rot_partner_step_ca-gap" xaa xab first',
+    }
+    for leg, run in legs.items():
+        with tempfile.TemporaryDirectory() as d:
+            p = subprocess.run(["bash", "-c", stubs + run + '\necho "FAILS=$FAILS"', "x", d], cwd=ROOT, capture_output=True, text=True)
+            log = read_text(os.path.join(d, "log")) if os.path.exists(os.path.join(d, "log")) else ""
+            lines = log.splitlines()
+            what = f"ca leg after the phase 5 stop ({leg}):"
+            check(p.returncode == 0 and "FAILS=0" in p.stdout and "GB191" not in log and "DIE" not in log,
+                  f"{what} a step failed or the run stopped: rc {p.returncode} {p.stdout.strip()[-200:]} {p.stderr.strip()[-300:]} log: {[l for l in lines if 'FAIL' in l or 'GB191' in l or 'DIE' in l]}")
+            # Every stage that stopped at 5 ends with the same new agreement confirmed on both
+            # sides, and our phase 8 runs after the stop and before our admission.
+            stops = [i for i, l in enumerate(lines) if l.startswith("STOP5 xaa ") and not l.endswith(" plain")]
+            check(stops, f"{what} no stage stopped at phase 5: {lines[:6]}")
+            for k, i in enumerate(stops):
+                end = stops[k + 1] if k + 1 < len(stops) else len(lines)
+                seg = lines[i:end]
+                conf = {l.split(" ", 2)[1]: l.split(" ", 2)[2] for l in seg if l.startswith("CONFIRMED ")}
+                gen = sum(1 for l in lines[:i + 1] if l.startswith("STOP5 xaa ") and not l.endswith(" plain"))
+                want = f"xaa={gen} xab=0"
+                check(conf.get("xaa") == want and conf.get("xab") == want,
+                      f"{what} after the stop {lines[i]!r} both sides do not confirm the agreement {want}: {conf}")
+                adm = next((j for j, l in enumerate(seg) if l == "ADMIT xaa xab"), None)
+                p8 = next((j for j, l in enumerate(seg) if l.startswith("PHASE8 xaa")), None)
+                check(adm is not None and p8 is not None and p8 < adm,
+                      f"{what} after the stop {lines[i]!r} our phase 8 does not run before our admission: {seg}")
+            if leg == "ca-gap":
+                check(any(l == "PHASE8 xaa gap" for l in lines),
+                      f"{what} the gap's resume does not re-issue our leaves at phase 8: {lines}")
+            # Each digest is read from the other side's agreement, never from the agreement it confirms.
+            other = {"xaa": "xab", "xab": "xaa"}
+            last = None
+            for l in lines:
+                if l.startswith("READ ") and l.endswith("/agreement.json"):
+                    last = l.split(" ")[1]
+                elif l.startswith("GB ") and "--agreement-digest" in l:
+                    side = l.split(" ")[1]
+                    check(last == f"drv-{other[side]}",
+                          f"{what} {side}'s --agreement-digest was not read from {other[side]}'s agreement (last read on {last}): {l}")
+
+
 def rotation_ca_checks():
     """Our CA's rotation in stages (ADR 1242) is a key of the scenario: units/rotation-keys.d/ca.sh
     gives each stage's command line after `rotate <partner>` (announce with --next-ca, switch,
@@ -2325,6 +2443,7 @@ rotation_windows_checks()
 rotation_route_in_child_shells_checks()
 role_core_commits_ca_root_checks()
 rotation_ca_checks()
+rotation_ca_leg_follows_the_phase_5_stop_checks()
 rotation_ca_placement_checks()
 rotation_partner_fps_checks()
 for f in FAIL:
