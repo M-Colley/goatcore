@@ -5,9 +5,11 @@
 #
 # Driven by: Kratos's own admin API, as `goat admin` (K2, a JSON PATCH of
 # traits) and operator-tier-onboard.yml (K12, a JSON PATCH adding to
-# metadata_public/groups) send it, and Kratos's self-service settings flow.
-# A owns the identity. While cut off (or inside the replication delay) A
-# edits the name and B tries both edits.
+# metadata_public/groups, in both of its forms: the whole metadata_public
+# object, and an append to groups for an identity that has them) send it, and
+# Kratos's self-service settings flow. A owns the identity and gives it a
+# group before the cut, so the append has its parent at B. While cut off (or
+# inside the replication delay) A edits the name and B tries the edits.
 #
 # Pass beyond the common conditions: B's Kratos refuses both edits before and
 # after heal, and the refusal B's store gives names the owner; B's
@@ -41,15 +43,26 @@ login_token() { # login_token <site>  -> a session token for the identity's pass
   kpub "$1" -d "{\"method\":\"password\",\"identifier\":\"$EMAIL\",\"password\":\"harness-Passw0rd-not-secret\"}" \
     "http://127.0.0.1:4433/self-service/login?flow=$f" | jq -r '.session_token // empty'
 }
-b_tries() { # b_tries <when>  -> both of B's edits, each refused or not
+groups() { kr "$1" "SELECT coalesce(metadata_public->'groups', '[]'::jsonb) FROM identities WHERE id = '$(cat "$SCRATCH/id")';"; }
+b_tries() { # b_tries <when>  -> each of B's edits, refused or not
   local id c; id=$(cat "$SCRATCH/id")
   c=$(kcode b PATCH "/admin/identities/$id" '[{"op":"replace","path":"/traits/name","value":"K2 set at B"}]')
   echo "trait $c" >> "$SCRATCH/b-$1"
   c=$(kcode b PATCH "/admin/identities/$id" '[{"op":"add","path":"/metadata_public","value":{"groups":["harness-operators"]}}]')
   echo "group $c" >> "$SCRATCH/b-$1"
+  groups b > "$SCRATCH/b-$1.parent"  # the append's parent, which B must hold
+  c=$(kcode b PATCH "/admin/identities/$id" '[{"op":"add","path":"/metadata_public/groups/-","value":"harness-operators"}]')
+  echo "group-append $c" >> "$SCRATCH/b-$1"
 }
 
-seed() { kratos_create a "$EMAIL" "K2 person" > "$SCRATCH/id"; }
+seed() {
+  local _
+  kratos_create a "$EMAIL" "K2 person" > "$SCRATCH/id"
+  kapi a PATCH "/admin/identities/$(cat "$SCRATCH/id")" \
+    '[{"op":"add","path":"/metadata_public","value":{"groups":["harness-base"]}}]' >/dev/null
+  for _ in $(seq 1 40); do [[ "$(groups b)" == '["harness-base"]' ]] && return 0; sleep 1; done
+  fail "b: the owner's group did not arrive within 40 s"
+}
 write_a() { kapi a PATCH "/admin/identities/$(cat "$SCRATCH/id")" '[{"op":"replace","path":"/traits/name","value":"K2 set by the owner"}]' >/dev/null; }
 write_b() { b_tries before; }
 after_heal() { b_tries after; }
@@ -58,6 +71,7 @@ check() {
   local id when what code err tok sf out
   id=$(cat "$SCRATCH/id")
   for when in before after; do
+    expect_eq "b $when heal: the group the append adds to" "$(cat "$SCRATCH/b-$when.parent")" '["harness-base"]'
     while read -r what code; do
       if [[ "$code" == 2* ]]; then fail "b $when heal: the $what edit was accepted ($code)"
       else ok "b $when heal: the $what edit is refused ($code)"; fi
@@ -87,6 +101,6 @@ check() {
   expect_eq "b: state" "$(kr b "SELECT state FROM identities WHERE id = '$id';")" inactive
   for s in a b; do
     expect_eq "$s: name" "$(kname "$s" "$id")" "K2 set by the owner"
-    expect_eq "$s: groups" "$(kr "$s" "SELECT coalesce(metadata_public->'groups', '[]'::jsonb) FROM identities WHERE id = '$id';")" "[]"
+    expect_eq "$s: groups" "$(groups "$s")" '["harness-base"]'
   done
 }
