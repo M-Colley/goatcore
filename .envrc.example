@@ -416,6 +416,9 @@ export RELAY_SSH_KEY_DIR=""  # SECRET
 # ops/preflight-enrollment.sh
 export ROSENPASS_ENABLED=""  # SECRET
 
+# ops/e2e/vm/run.sh
+export RUN_HOST_KEY=""  # SECRET
+
 # ops/validation/probes.py
 export SAFE_BROWSING_API_KEY=""  # SECRET
 
@@ -3119,6 +3122,12 @@ export RP_LEDGER=""
 
 # ops/e2e/system.sh
 export RUNNER_ENVIRONMENT=""
+
+# ops/e2e/vm/run.sh
+export RUN_HOST=""
+
+# ops/e2e/vm/run.sh
+export RUN_HOST_KNOWN_HOSTS=""
 
 # ops/grant-crypto/transport-proof/run.sh
 export RUST_LOG=""

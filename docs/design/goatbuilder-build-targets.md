@@ -279,6 +279,8 @@ The contract starts at **a reachable Ubuntu host with an SSH key**, however it w
 
 **Built in part: the harness** (`ops/e2e/vm/`). It boots the published cloud image, runs `join-node`'s phases that need no goatnet and the type's phase 13, and `doctor --target`; every phase it does not run is in its record with the reason. Built: `run.sh --family` runs a type's machine on any family its type declares, on either chip, and the record names the family; what `doctor --target --live` must read follows the family, not the chip.
 
+**Built: the harness on a real host** (`ops/e2e/vm/run.sh` with `RUN_HOST=<user>@<IPv4 address>`, `tests/test_vm_harness_run_host.py`). The same phases and the same type file run against a machine that already exists, with no VM: the harness reaches it with the key `RUN_HOST_KEY`, whose public half is the roster the baseline seeds, and checks its host key against `RUN_HOST_KNOWN_HOSTS`, never accepting it unseen. The host must report the architecture and Ubuntu release the run names, or the run stops before it starts; the record names the host and reads `accel: host`. A type file that needs a VM's extra wired interfaces does not run unchanged on such a host.
+
 Every type passes the CI tier. The hardware tier is required where equipment exists (gate group J).
 
 ### 3.7 Network gear
