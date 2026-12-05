@@ -8,7 +8,12 @@
 #   - a second call records nothing more; an unknown identity is false;
 #   - the role cannot read or write a Kratos table, cannot call goat_revoke
 #     with another kind, and cannot reinstate;
-#   - goat_identity_revoke_owner, which runs the function, cannot log in.
+#   - goat_identity_revoke_owner, which runs the function, cannot log in;
+#   - given its login by ory-narrow-repset's own tasks (read from per_db.yml),
+#     on the image's own postgresql.conf and pg_hba.conf as production runs
+#     them, goat_identity_revoker connects by password over the network to
+#     kratos only, still only revokes, and the server log never holds the
+#     password.
 #
 #   IMAGE=postgres-spock:smoke ./run.sh
 
@@ -18,13 +23,17 @@ cd "$(dirname "$0")"
 IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
 NAME="revoke-identity-role-$$"
 GUARD="../../revocation-guard/kratos.sql"
+PER_DB="../../../../ansible/roles/ory-narrow-repset/tasks/per_db.yml"
+WORK="$(mktemp -d)"
 
 # shellcheck disable=SC2329  # run by the EXIT trap
-cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1 || true; rm -r "$WORK"; }
 trap cleanup EXIT
 
+# The configuration production loads (ops/compose/mgmt-host/docker-compose.yml):
+# its pg_hba.conf admits only named users from the network, and it logs DDL.
 docker run -d --name "$NAME" -e POSTGRES_PASSWORD=unused "$IMAGE" \
-  -c wal_level=logical -c shared_preload_libraries=spock -c track_commit_timestamp=on >/dev/null
+  postgres -c config_file=/etc/postgresql/postgresql.conf >/dev/null
 for _ in $(seq 1 60); do
   if docker exec "$NAME" psql -U postgres -tAXc 'SELECT 1' >/dev/null 2>&1; then break; fi
   sleep 1
@@ -49,8 +58,8 @@ fail=0
 expect() { # expect <label> <got> <want>
   if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', want '$3'"; fail=1; fi
 }
-expect_refused() { # expect_refused <label> <got>
-  if [[ "$2" == refused:* ]]; then echo "ok    $1 ($2)"; else echo "FAIL  $1: not refused: '$2'"; fail=1; fi
+expect_refused() { # expect_refused <label> <got> [<reason the refusal must name>]
+  if [[ "$2" == refused:* && "$2" == *"${3:-}"* ]]; then echo "ok    $1 ($2)"; else echo "FAIL  $1: not refused${3:+ for \"$3\"}: '$2'"; fail=1; fi
 }
 
 if [[ "$(docker exec "$NAME" psql -U postgres -tAXc "SELECT 1 FROM pg_database WHERE datname = 'kratos';")" != 1 ]]; then
@@ -105,8 +114,56 @@ expect "function is SECURITY DEFINER with a pinned search_path" \
   "$(q "SELECT prosecdef::text || ' ' || array_to_string(proconfig, ',') FROM pg_proc WHERE proname = 'goat_revoke_identity';")" \
   "true search_path=public, pg_temp"
 
+echo "== the deployment's login, given by ory-narrow-repset's own tasks"
+# role_task <name>: that per_db.yml task's shell, for this container and a
+# password file here in place of /etc/goat/kratos-revoker.env.
+role_task() {
+  python3 - "$PER_DB" "$1" "$NAME" "$WORK/kratos-revoker.env" <<'PY'
+import sys, yaml
+path, name, container, env = sys.argv[1:]
+t = next(t for t in yaml.safe_load(open(path)) if t.get("name") == name)
+print(t["ansible.builtin.shell"]["cmd"]
+      .replace("{{ ory_spock_postgres_container }}", container)
+      .replace("/etc/goat/kratos-revoker.env", env))
+PY
+}
+PW="$(openssl rand -hex 32)"
+printf 'GOAT_KRATOS_REVOKER_PASSWORD=%s\n' "$PW" > "$WORK/kratos-revoker.env"
+# Each task's text is read into a variable first, so a task that is not found stops the run.
+LOGIN_TASK="$(role_task "ory-narrow-repset | give the revoker its login from this site's password")"
+HBA_TASK="$(role_task "ory-narrow-repset | pg_hba.conf admits the revoker to kratos only")"
+sh -c "$LOGIN_TASK"
+expect "the login task gives the revoker a login" \
+  "$(q "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'goat_identity_revoker';")" t
+# The image may predate the revoker's pg_hba.conf line: take it out, so the
+# task is seen to put it back.
+docker exec -u 0 "$NAME" sed -i '/goat_identity_revoker/d' /etc/postgresql/pg_hba.conf
+expect "the hba task adds the revoker's line" "$(sh -c "$HBA_TASK")" added
+expect "the hba task adds it once" "$(sh -c "$HBA_TASK")" ""
+expect "pg_hba.conf holds one revoker line" \
+  "$(docker exec "$NAME" grep -c goat_identity_revoker /etc/postgresql/pg_hba.conf)" 1
+expect "the server log never holds the password" "$(docker logs "$NAME" 2>&1 | grep -c "$PW" || true)" 0
+expect "the server log never holds the statement" \
+  "$(docker logs "$NAME" 2>&1 | grep -c 'ALTER ROLE goat_identity_revoker' || true)" 0
+ADDR="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$NAME" | awk '{print $1}')"
+by_password() { # by_password <password> <sql> [<database>]  -> output, or "refused: <first line>"
+  local out
+  if out="$(docker exec -i -e PGPASSWORD="$1" "$NAME" psql -X -v ON_ERROR_STOP=1 -tAq \
+              "host=$ADDR port=5432 dbname=${3:-kratos} user=goat_identity_revoker" -c "$2" 2>&1)"; then
+    echo "$out"
+  else
+    echo "refused: $(echo "$out" | head -1)"
+  fi
+}
+expect_refused "login with a wrong password" "$(by_password "${PW}x" "SELECT 1;")" "password authentication failed"
+expect_refused "login to another database" "$(by_password "$PW" "SELECT 1;" postgres)" "no pg_hba.conf entry"
+expect "goat_revoke_identity over the network" "$(by_password "$PW" "SELECT goat_revoke_identity('$ID', 'onboard-runner');")" t
+expect_refused "SELECT identities over the network" "$(by_password "$PW" "SELECT count(*) FROM identities;")" "permission denied"
+expect_refused "goat_reinstate_identity over the network" "$(by_password "$PW" "SELECT goat_reinstate_identity('$ID', 'x');")" "permission denied"
+
 echo "== reapplying kratos.sql keeps the grants"
 docker exec -i "$NAME" psql -U postgres -d kratos -v ON_ERROR_STOP=1 -q < "$GUARD"
+expect "the login survives a reapply" "$(q "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'goat_identity_revoker';")" t
 expect "goat_revoke_identity after reapply" "$(as_revoker "SELECT goat_revoke_identity('$ID', 'onboard-runner');")" t
 
 exit "$fail"

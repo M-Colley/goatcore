@@ -286,3 +286,10 @@ onboard_runner_hub_site: "{{ goatnet_hub_site | default('') }}"
 #     the hub it accepts every write; anywhere else it refuses every write
 #     whose class is not in the list. With no site it ignores the setting. ---
 onboard_runner_island_write_classes: "{{ island_write_classes | default([]) }}"
+
+# --- the Kratos revoker login (GOAT_KRATOS_REVOKER_DSN). The password is read
+#     from /etc/goat/kratos-revoker.env, which ory-narrow-repset writes on this
+#     host; empty leaves the DSN out. The host is the Kratos database's
+#     container on onboard_runner_network. ---
+onboard_runner_kratos_revoker_password: ""
+onboard_runner_kratos_postgres_host: "{{ ory_spock_postgres_container | default('postgres-a', true) }}"

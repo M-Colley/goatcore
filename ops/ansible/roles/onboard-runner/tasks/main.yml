@@ -381,6 +381,21 @@
     - onboard_runner_enabled | bool
     - peerview_enabled | default(false) | bool
 
+- name: Read this site's Kratos revoker password (ory-narrow-repset writes it)
+  ansible.builtin.slurp:
+    src: /etc/goat/kratos-revoker.env
+  register: onboard_runner_kratos_revoker_file
+  failed_when: false
+  no_log: true
+
+- name: Hand the runner the Kratos revoker login when this site has one
+  ansible.builtin.set_fact:
+    onboard_runner_kratos_revoker_password: >-
+      {{ (onboard_runner_kratos_revoker_file.content | b64decode
+          | regex_search('(?m)^GOAT_KRATOS_REVOKER_PASSWORD=([0-9a-f]+)$', '\1') | default([''], true) | first)
+         if onboard_runner_kratos_revoker_file.content is defined else '' }}
+  no_log: true
+
 - name: Render the compose env-file (mint credentials — 0600)
   diff: false
   ansible.builtin.template:

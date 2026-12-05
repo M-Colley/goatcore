@@ -282,3 +282,73 @@
     group: root
     mode: '0600'
   when: ory_spock_revocation_guard | bool and ory_spock_db == 'kratos'
+
+# The offboard's revoke records a kratos.identity revocation through
+# goat_revoke_identity (revocation-guard/kratos.sql), as goat_identity_revoker:
+# a role whose only grant is EXECUTE on that function. Its password is this
+# site's own, generated here once and kept in a root-only file with the host's
+# other database secrets; onboard-runner reads the same file and hands the
+# runner GOAT_KRATOS_REVOKER_DSN. The password never leaves the host.
+- name: "ory-narrow-repset | generate this site's Kratos revoker password once"
+  ansible.builtin.shell:
+    cmd: |
+      umask 077
+      [ -s /etc/goat/kratos-revoker.env ] || printf 'GOAT_KRATOS_REVOKER_PASSWORD=%s\n' "$(openssl rand -hex 32)" > /etc/goat/kratos-revoker.env
+    creates: /etc/goat/kratos-revoker.env
+  no_log: true
+  when: ory_spock_revocation_guard | bool and ory_spock_db == 'kratos'
+
+- name: "ory-narrow-repset | the Kratos revoker password file is root's alone"
+  ansible.builtin.file:
+    path: /etc/goat/kratos-revoker.env
+    owner: root
+    group: root
+    mode: '0600'
+  when: ory_spock_revocation_guard | bool and ory_spock_db == 'kratos'
+
+- name: "ory-narrow-repset | give the revoker its login from this site's password"
+  # psql-search-path: only kratos — Kratos's database; postgres owns it (checked in tasks/main.yml)
+  # The server logs DDL (log_statement = 'ddl'), so the statement carries a SCRAM
+  # verifier made here from the password, never the password, and the session
+  # logs no statement, a failing or slow one included. The verifier reaches psql on
+  # stdin through printf, a shell builtin, so it is in no process list either.
+  # Reapplied each run: the file is the source of truth.
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      v="$(python3 - /etc/goat/kratos-revoker.env <<'PY'
+      import base64, hashlib, hmac, os, re, sys
+      m = re.search(r"(?m)^GOAT_KRATOS_REVOKER_PASSWORD=([0-9a-f]{32,})$", open(sys.argv[1]).read())
+      if not m:
+          sys.exit("/etc/goat/kratos-revoker.env holds no revoker password")
+      salt, rounds = os.urandom(16), 4096
+      salted = hashlib.pbkdf2_hmac("sha256", m.group(1).encode(), salt, rounds)
+      client = hmac.new(salted, b"Client Key", "sha256").digest()
+      server = hmac.new(salted, b"Server Key", "sha256").digest()
+      b64 = lambda raw: base64.b64encode(raw).decode()
+      print(f"SCRAM-SHA-256${rounds}:{b64(salt)}${b64(hashlib.sha256(client).digest())}:{b64(server)}")
+      PY
+      )"
+      printf "SET log_statement = 'none';\nSET log_min_error_statement = 'panic';\nSET log_min_duration_statement = -1;\nALTER ROLE goat_identity_revoker LOGIN PASSWORD '%s';\n" "$v" |
+        docker exec -i -u postgres {{ ory_spock_postgres_container }} \
+          psql -X -U postgres -d kratos -v ON_ERROR_STOP=1 -qtA
+  no_log: true
+  changed_when: false
+  when: ory_spock_revocation_guard | bool and ory_spock_db == 'kratos'
+
+- name: "ory-narrow-repset | pg_hba.conf admits the revoker to kratos only"
+  # The image's pg_hba.conf carries the line; a host whose file predates it gets
+  # it here, as the admit_audit and id console roles add theirs. The reload
+  # connects over the container's local socket and needs no password.
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      line='host kratos goat_identity_revoker 0.0.0.0/0 scram-sha-256'
+      if ! docker exec {{ ory_spock_postgres_container }} grep -qxF "$line" /etc/postgresql/pg_hba.conf; then
+        docker exec -u 0 {{ ory_spock_postgres_container }} sh -c "echo '$line' >> /etc/postgresql/pg_hba.conf"
+        docker exec -u postgres {{ ory_spock_postgres_container }} psql -X -U postgres -d postgres -qtAc 'SELECT pg_reload_conf();' >/dev/null
+        echo added
+      fi
+  register: ory_spock_revoker_hba
+  changed_when: "'added' in ory_spock_revoker_hba.stdout"
+  when: ory_spock_revocation_guard | bool and ory_spock_db == 'kratos'
