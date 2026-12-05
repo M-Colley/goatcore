@@ -417,12 +417,22 @@ def island_classes_open(v):
     return [x for x in c if str(x).strip()] if isinstance(c, list) else []
 
 
+def replicated_databases(v):
+    """The databases the goatnet's Spock mesh replicates (the names in
+    `spock_mesh_databases`); empty when the value is not a list."""
+    d = v.get("spock_mesh_databases")
+    return {str(x.get("name")) for x in d if isinstance(x, dict)} if isinstance(d, list) else set()
+
+
 def gap_at(spec, decls, joiner, v=None):
     """The catalog's gap for this row at this site, or None: a joining site whose
     own flag does not turn the service on. A gap that names `opens:
     island_write_classes` (an admin surface) also closes when the goatnet opens a
     write class: the admin-write guard then installs the surface at every site
-    that declares its name, and join-node builds it. A gap that names
+    that declares its name, and join-node builds it, unless the gap also names
+    `waits_on_replication`: a surface whose store must replicate first stays a
+    gap, under that entry's row and why, until the goatnet's
+    spock_mesh_databases names its database. A gap that names
     `closes_with: <key>` closes at a site whose group_vars set that key true
     (`closed_by`)."""
     g = spec.get("gap")
@@ -431,6 +441,9 @@ def gap_at(spec, decls, joiner, v=None):
     if any(d["kind"] == "var" and d["says"] is True for d in decls):
         return None
     if g.get("opens") == "island_write_classes" and island_classes_open(v or {}):
+        w = g.get("waits_on_replication")
+        if w and w["database"] not in replicated_databases(v or {}):
+            return {"row": str(w["row"]), "why": str(w["why"])}
         return None
     if closed_by(g, v):
         return None
@@ -1287,6 +1300,9 @@ def check(root=REPO):
             errs.append(f"catalog: {name}'s gap needs a row (the gate row that closes it) or a decision (the ADR it waits on), and a why")
         if isinstance(g, dict) and g.get("opens") not in (None, "island_write_classes"):
             errs.append(f"catalog: {name}'s gap opens with `{g.get('opens')}`; the one switch a gap can open with is `island_write_classes`")
+        w = g.get("waits_on_replication") if isinstance(g, dict) else None
+        if w is not None and not (isinstance(w, dict) and set(w) == {"database", "row", "why"} and all(isinstance(w[k], str) and w[k] for k in w) and g.get("opens") == "island_write_classes"):
+            errs.append(f"catalog: {name}'s gap waits_on_replication needs database, row and why, on a gap that opens with island_write_classes")
         if isinstance(g, dict) and "closes_with" in g and not (isinstance(g["closes_with"], str) and re.fullmatch(r"[a-z][a-z0-9_]*", g["closes_with"])):
             errs.append(f"catalog: {name}'s gap closes_with `{g['closes_with']}`, which is not a group_vars key")
         jc = spec.get("joiner_oidc_clients")

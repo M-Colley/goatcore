@@ -21,6 +21,7 @@ ENDSTATE = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ENDSTATE)
 
 ADMIN_GAP = {"row": "I1, I4", "why": "an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there"}
+PORTAL_REPLICATION_GAP = {"row": "I4", "why": "the portal at a joining site starts only once the hub's slot ranges reach its registry, and the registry joins a Spock replication set only at ADR 1165 step 6 (goat-zenoh-portal-store refuses one before then)"}
 ADMIN_GAP_TEXT = "declared, not yet built at this site: " + ADMIN_GAP["why"] + " (gate row I1, I4)"
 
 
@@ -55,9 +56,16 @@ class AbsentReason(unittest.TestCase):
         # declares its name, and join-node builds them, so none is a gap.
         joiner = "goatnet_founder: false\njoin_founder_site: zagros\nisland_write_classes: [1]\n"
         m = model(joiner)["services"]
-        for svc in ("portal", "id-admin-console", "onboard-runner"):
+        for svc in ("id-admin-console", "onboard-runner"):
             self.assertIsNone(m[svc]["gap"], svc)
             self.assertIs(m[svc]["present"], True, svc)
+        # The portal also waits on its registry's replication: a joining
+        # site's portal starts only once the hub's slot ranges reach it
+        # (island-mode-multi-writer.md, version 6), and the registry is in no
+        # replication set until ADR 1165 step 6.
+        self.assertEqual(m["portal"]["gap"], PORTAL_REPLICATION_GAP)
+        replicated = joiner + "spock_mesh_databases:\n  - name: portal_registry\n    replication_sets: [portal_registry]\n"
+        self.assertIsNone(model(replicated)["services"]["portal"]["gap"])
         # The NetBird dashboard gates no write by class, so it stays at the
         # admin writer: still a gap at a joining site.
         self.assertEqual(m["netbird-dashboard"]["gap"], ADMIN_GAP)
@@ -72,6 +80,19 @@ class AbsentReason(unittest.TestCase):
         self.assertIsNone(s["gap"])
         self.assertIs(s["present"], False)
         self.assertEqual(s["reason"], "`id_admin_console_enabled` is false in group_vars")
+
+    def test_a_portal_at_the_founder_waits_on_nothing(self):
+        m = model("island_write_classes: [1]\n")["services"]
+        self.assertIsNone(m["portal"]["gap"])
+
+    def test_a_gap_that_waits_on_replication_names_its_own_row(self):
+        w = {"database": "db", "row": "I4", "why": "r"}
+        spec = {"gap": {"row": "I1, I4", "why": "w", "opens": "island_write_classes", "waits_on_replication": w}}
+        self.assertEqual(ENDSTATE.gap_at(spec, [], True, {"island_write_classes": [1]}), {"row": "I4", "why": "r"})
+        self.assertEqual(ENDSTATE.gap_at(spec, [], True, {}), {"row": "I1, I4", "why": "w"}, "no class open: the write-class gap")
+        on = {"island_write_classes": [1], "spock_mesh_databases": [{"name": "db"}]}
+        self.assertIsNone(ENDSTATE.gap_at(spec, [], True, on))
+        self.assertEqual(ENDSTATE.gap_at(spec, [], True, dict(on, spock_mesh_databases="db")), {"row": "I4", "why": "r"}, "not a list")
 
     def test_a_gap_opens_only_with_the_write_class_switch(self):
         spec = {"gap": {"row": "I1, I4", "why": "w", "opens": "island_write_classes"}}

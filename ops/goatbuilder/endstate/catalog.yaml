@@ -224,8 +224,15 @@ services:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
       # Closes when the goatnet opens a write class (island_write_classes,
-      # design island-mode-multi-writer.md §9.2): join-node then builds it.
+      # design island-mode-multi-writer.md §9.2) and its registry replicates:
+      # a joining site's portal starts only once the hub's slot ranges reach
+      # its registry (design, version 6), and goat-zenoh-portal-store refuses
+      # a replicated registry until ADR 1165 step 6.
       opens: island_write_classes
+      waits_on_replication:
+        database: portal_registry
+        row: I4
+        why: the portal at a joining site starts only once the hub's slot ranges reach its registry, and the registry joins a Spock replication set only at ADR 1165 step 6 (goat-zenoh-portal-store refuses one before then)
     containers: [goat-zenoh-portal]
     ledger: goat-zenoh-portal
     surfaces: [zenoh-portal]

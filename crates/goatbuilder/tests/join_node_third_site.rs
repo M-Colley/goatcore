@@ -2227,7 +2227,9 @@ fn phase_3_takes_gammas_shared_secrets_from_alpha_before_the_node_changes() {
 /// its gate G3 record passes class 1, so join-node opens it (GB-475).
 fn declare_everything_at_gamma(checkout: &Path) {
     let a = checkout.join("ops/ansible");
-    std::fs::write(a.join("group_vars/all.yml"), "goatnet_hub_site: alpha\nisland_write_classes: [1]\n").unwrap();
+    // The portal registry replicates (ADR 1165 step 6), so the portal at a
+    // joining site is built rather than named as waiting on it.
+    std::fs::write(a.join("group_vars/all.yml"), "goatnet_hub_site: alpha\nisland_write_classes: [1]\nspock_mesh_databases:\n  - name: portal_registry\n    replication_sets: [portal_registry]\n").unwrap();
     std::fs::create_dir_all(a.join("files")).unwrap();
     let passed = serde_json::json!({ "passed": { "1": true, "2": false, "3": false, "4": false, "5": false } });
     std::fs::write(a.join("files/island-write-class-g3.json"), passed.to_string()).unwrap();
