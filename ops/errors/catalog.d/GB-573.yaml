@@ -1,0 +1,16 @@
+code: GB-573
+tool: goatbuilder
+title: the goatnet has not made the portal's release-set decision
+what: 'The portal shows a goatnet''s release lanes from a release-set registry. A goatnet declares its own sets (portal_release_sets) or takes the example registry, ops/permissions/release-sets.yaml, on purpose (portal_release_sets_use_example: true); only the example goatnet takes it by default. With neither, phase 12''s portal role refuses to deploy (roles/goat-zenoh-portal/tasks/release-sets-guard.yml) rather than show the example goatnet''s lanes as this goatnet''s, and phase 1''s config preflight (ops/scripts/standup-config-preflight.py) names the decision first.'
+causes:
+- 'the goatnet''s group_vars declare no portal_release_sets and do not set portal_release_sets_use_example: true'
+fixes:
+- 'declare this goatnet''s sets as portal_release_sets in group_vars/<site>_hosts/data-access.yml, in the shape of ops/permissions/release-sets.yaml'
+- 'or set portal_release_sets_use_example: true to take the example registry on purpose'
+- 'or set portal_release_sets_path: "" to turn the release reveal off'
+- 'then resume: goatbuilder standup <goatnet> --site <site> --from 12'
+read: ops/ansible/roles/goat-zenoh-portal/README.md
+exit: 1
+matches:
+- 'GB-573: '
+- '"msg": "portal_release_sets is unset for '

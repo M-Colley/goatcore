@@ -536,6 +536,47 @@ def _pin_tables():
     return {"goatnets": {**(t.goatnets or {}), **(t.lite_goatnets or {})}, "components": t.components}
 
 
+def _portal_renders(v):
+    """Whether the portal renders into this group: the same parsed keys the
+    cert-identity check below reads (F-394)."""
+    return any(k == "portal_image" or k.startswith("portal_cert_sign_")
+               or k == "portal_identity_model" for k in v)
+
+
+def check_portal_release_sets(group, v):
+    """The portal's release-set decision (GB-573). A portal that renders a
+    release-set registry takes this goatnet's own sets (portal_release_sets) or
+    the example registry on purpose (portal_release_sets_use_example: true);
+    with neither, phase 12 stops at roles/goat-zenoh-portal/tasks/
+    release-sets-guard.yml. The role's default takes the example only on the
+    example goatnet (site_id zagros or zagros-*), and portal_release_sets_path ""
+    turns the release reveal off."""
+    if not _portal_renders(v):
+        return
+    if str(v.get("portal_release_sets_path", "x") or "") == "":
+        return
+    sets = v.get("portal_release_sets") or []
+    if isinstance(sets, list) and sets:
+        return
+    if isinstance(sets, str) and "{{" in sets:
+        return
+    use = v.get("portal_release_sets_use_example")
+    if use is None:
+        use = re.match(r"^zagros(-|$)", str(v.get("site_id", "") or "")) is not None
+    elif isinstance(use, str):
+        if "{{" in use:
+            return
+        use = use.strip().lower() in ("true", "yes", "1")
+    if bool(use):
+        return
+    fail(f"GB-573: {group} renders the portal and makes no release-set decision: declare "
+         f"this goatnet's sets as portal_release_sets in group_vars/{group}/data-access.yml, "
+         "or set portal_release_sets_use_example: true to take the example registry "
+         "(ops/permissions/release-sets.yaml) on purpose, or portal_release_sets_path: \"\" "
+         "to turn the release reveal off. Otherwise phase 12's portal role stops at "
+         "tasks/release-sets-guard.yml.")
+
+
 def load_group(group):
     d = GV / group
     if not d.is_dir():
@@ -1021,10 +1062,7 @@ def main():
     # Same signal set as ops/ci/check-portal-cert-identity-override.sh, and the
     # Keeping the two in step is the point — the preflight exists to fail before
     # CI does, never to disagree with it.
-    portal_renders_here = any(
-        k == "portal_image" or k.startswith("portal_cert_sign_")
-        or k == "portal_identity_model" for k in v
-    )
+    portal_renders_here = _portal_renders(v)
     # A named LAN site is a standalone LAN instance that keeps the legacy identity; same
     # allowlist as ops/ci/check-portal-cert-identity-override.sh.
     nova_lan = args.group == "nova_lan_hosts"
@@ -1053,6 +1091,7 @@ def main():
                  "renders with no data-root and Docker writes to unencrypted "
                  "eMMC while the LUKS volume sits empty (row 27, silent)")
 
+    check_portal_release_sets(args.group, v)
     check_capability_toggles(args.group)
 
     print(f"standup-config-preflight: {args.group}"
