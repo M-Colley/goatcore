@@ -728,6 +728,29 @@ def deploy_secrets_needed():
     return _DSN or None
 
 
+REQUIRED_ENV_GATES = ("site-bootstrap.yml", "site-preflight.yml")
+
+
+def required_env_names(site):
+    """The names site-bootstrap.yml's gate asserts: the group's required_env_vars,
+    else profile_required_env_vars[mgmt_stack_profile] in
+    vars/site-required-env-vars.yml (a list, or one {{ var }} naming a list), with
+    {{ site_id_upper }} filled in. A name still templated otherwise is left out."""
+    names = site.get("required_env_vars")
+    if not isinstance(names, list):
+        lists = load_yaml(ANS / "vars" / "site-required-env-vars.yml") or {}
+        ref = (lists.get("profile_required_env_vars") or {}).get(str(site.get("mgmt_stack_profile", "")))
+        var = re.fullmatch(r"\{\{\s*(\w+)\s*\}\}", ref.strip()) if isinstance(ref, str) else None
+        names = lists.get(var.group(1)) if var else ref
+    upper = str(site.get("site_id", "")).upper().replace("-", "_")
+    out = []
+    for n in names or []:
+        n = re.sub(r"\{\{\s*site_id_upper\s*\}\}", upper, str(n))
+        if "{{" not in n and n:
+            out.append(n)
+    return out
+
+
 def env_supplied(name):
     global _AVAILABLE
     if os.environ.get(name):
@@ -1005,6 +1028,15 @@ def main():
             if m and not a.no_secrets and not env_supplied(m.group(1)):
                 unsupplied.setdefault((group, var, m.group(1)), set()).add(where)
         _ = where_phase
+        # site-bootstrap.yml and site-preflight.yml assert every name in the
+        # group's required_env_vars, or its profile's default, before any task;
+        # the variables are not looked up by a task, so the scan above misses them.
+        gates = [play for _ph, play, _e in items if Path(play).name in REQUIRED_ENV_GATES]
+        if gates and not a.no_secrets:
+            for name in required_env_names(site):
+                checked += 1
+                if not env_supplied(name):
+                    unsupplied.setdefault((group, "required_env_vars", name), set()).add(f"{gates[0]} (its required env vars gate)")
         if not a.no_secrets:
             gl = _goat_leaf()
             for leaf, by in leaves_needed(g, known, str(site.get("site_id", a.site))):

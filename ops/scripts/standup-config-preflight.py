@@ -275,6 +275,42 @@ def check_first_host_name(group, v):
              f"management host {want[:-1]}<suffix>.")
 
 
+def _group_host_lines(inv, group):
+    """The host lines under [<group>] in `inv`, comments removed ([] when absent)."""
+    if not inv.is_file():
+        return []
+    out, inside = [], False
+    for line in inv.read_text().splitlines():
+        st = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if st.startswith("["):
+            inside = st == f"[{group}]"
+        elif inside and st:
+            out.append(st)
+    return out
+
+
+def check_intra_site_pair(group, v, before_enrolment=False):
+    """[pair] intra_site_pair: true runs the intra-site Postgres streaming
+    replication play, which reads mesh_ip_b and the router_role=B host. Declared
+    before the second core machine exists, the run stopped in phase 6 on
+    'mesh_ip_b' is undefined. Refused here unless both are declared. Before
+    enrolment (join-node phases 3 and 7 pass --before-enrolment) the standby has
+    no mesh address yet, so a mesh placeholder (TBD_<...>MESH_IP<...>) stands for
+    mesh_ip_b; the router_role=B host line is required either way."""
+    if v.get("intra_site_pair") is not True:
+        return
+    mesh_b = str(v.get("mesh_ip_b") or "").strip()
+    has_mesh_b = bool(mesh_b) and (not mesh_b.startswith("TBD_") or (before_enrolment and bool(MESH_PLACEHOLDER.fullmatch(mesh_b))))
+    lines = _group_host_lines(REPO / "ops" / "ansible" / "inventory" / "mgmt-hosts.ini", group)
+    has_b = any(re.search(r"(^|\s)router_role=['\"]?[Bb]['\"]?(\s|$)", ln) for ln in lines)
+    if has_mesh_b and has_b:
+        return
+    lacking = [w for w, ok in (("mesh_ip_b", has_mesh_b), (f"a router_role=B host under [{group}] in inventory/mgmt-hosts.ini", has_b)) if not ok]
+    fail(f"[pair] intra_site_pair is true but the standby is not declared: no {' and no '.join(lacking)}. "
+         f"The pair play reads both and stops mid-run without them. Set intra_site_pair: false "
+         f"until the standby joins, or join the standby (its router_role=B line and mesh_ip_b) first.")
+
+
 def check_mgmt_hosts_membership(group, v):
     """[Spock discovery] Every inter-site Spock role finds its peers by walking
     groups['mgmt_hosts'] (roles/spock-mesh-peering). A management-stack group
@@ -1149,6 +1185,9 @@ def main():
 
     # [ACL taxonomy] phase 1's ACL gate refuses a site with no stanza.
     check_acl_taxonomy_stanza(v)
+
+    # [pair] intra_site_pair needs its standby declared before the pair play.
+    check_intra_site_pair(args.group, v, args.before_enrolment or founder_before_enrolment(v))
 
     # [compose pins] nothing the management compose file requires is absent.
     compose = REPO / "ops/compose/mgmt-host/docker-compose.yml"

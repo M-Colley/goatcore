@@ -17,6 +17,11 @@
 # `full` profile — A/B mgmt-host pair + obs-host C. Carries the full
 # mgmt-stack credential surface.
 #
+# Only names a play or role reads belong here: the gate refuses a run for any of
+# them unset, and phase 1's input scan (ops/scripts/standup-required-inputs.py)
+# names the same list. A machine's address, user and password come from the
+# inventory and the deploy account, never from these variables.
+#
 # Cluster-shared Ory secrets (KRATOS_COOKIE / KRATOS_CIPHER / HYDRA_SYSTEM /
 # HYDRA_COOKIE) MUST be byte-identical across every site that joins the
 # Spock-replicated kratos.* / hydra.* schemas. First-cluster-deploy
@@ -33,13 +38,7 @@ required_env_vars_full:
   - "{{ site_id_upper }}_KRATOS_CIPHER"
   - "{{ site_id_upper }}_HYDRA_SYSTEM"
   - "{{ site_id_upper }}_HYDRA_COOKIE"
-  - "{{ site_id_upper }}_A_HOST"
-  - "{{ site_id_upper }}_A_USER"
-  - "{{ site_id_upper }}_A_PASS"
   - "{{ site_id_upper }}_A_LUKS_PASS"
-  - "{{ site_id_upper }}_B_HOST"
-  - "{{ site_id_upper }}_B_USER"
-  - "{{ site_id_upper }}_B_PASS"
   - "{{ site_id_upper }}_B_LUKS_PASS"
 
 # `postgres-spock-only` profile — provisional sites
@@ -48,9 +47,6 @@ required_env_vars_full:
 # Per ADR 0827 §"Mgmt-stack scope expansion" decision (a).
 required_env_vars_postgres_only:
   - "{{ site_id_upper }}_PG_PASS"
-  - "{{ site_id_upper }}_HOST"
-  - "{{ site_id_upper }}_USER"
-  - "{{ site_id_upper }}_PASS"
   - "{{ site_id_upper }}_LUKS_PASS"
 
 # Map for selection. Future profiles (see design doc
