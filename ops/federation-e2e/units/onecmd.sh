@@ -33,7 +33,7 @@ oc_env() { # $1 us, $2 them
   OC_ENV=(
     -e "GOAT_CONTEXT=$(ctx_of "$s" "$them")"
     -e "FED_WORK=/var/lib/goat-federation/$them"
-    -e "FED_SIGNING_KEY=/etc/fed-e2e/signing.key"
+    -e "FED_SIGNING_KEY=$(fe2e_signing_key "$s")"
     -e "FED_CA_CERT=/etc/fed-e2e/${FE2E_CA_FILE:-ca}.pem" -e "FED_CA_KEY=/etc/fed-e2e/${FE2E_CA_FILE:-ca}-key.pem"
     -e "FED_CORE_CN=core-$s" -e "FED_CORE_SAN=$(core_ip "$s")"
     -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"

@@ -1292,8 +1292,13 @@ scenarios:
       unchanged; and strict acceptance passes on both sides. For signing the material is the
       seed the side signs this peering with (its edge group's goat_federation_signing_key, else
       FED_SIGNING_KEY), whose digest must change, and, as its own check (partner-keyring), its
-      verifying key in the partner's keyring, which must change too; the partner's step for
-      that waits on §5, and the check reads BLOCKED until it exists. After each rotation the
+      verifying key in the partner's keyring, which must change too. Before a side rotates
+      signing, the lab makes its seed a writable copy on its driver host that its edge group
+      declares and every drive names, and mints the new seed (units/rotation-keys.d/signing.sh);
+      `rotate <partner> signing --new-seed <file>` runs to phase 5's stop, the partner's step is
+      the ordinary command from phase 5 with our new verifying key and our new package's digest,
+      then phases 11 to 13, and partner-keyring passes when the partner's keyring line for us
+      holds the new key. After each rotation the
       ordinary command, phases 1 to 13, skips 3, 6 and 9 and rotates nothing (rerun-after). A
       rotation the goatbuilder under test refuses (GB-189, GB-282, GB-312, GB-317) is shown to change
       nothing: both sides' material is as before it and no carrier key was set aside
@@ -1344,8 +1349,7 @@ scenarios:
       stored (samples-resume), and no .rotation-pending file remains. How much a flow may lose
       during a rotation is the operator's criterion of 4 Dec (rows B3 and B4): each rotating side
       may have one gap in delivery of 5 to 60 s, and nothing is lost outside it; samples-loss
-      passes when every key's samples-<key> row passed. The partner's step
-      after a transport or signing rotation waits on §5's decision.
+      passes when every key's samples-<key> row passed.
     checks:
       - {id: rotate-leaves-first-ran, step: "rot-rotate-leaves-{A}-ran"}
       - {id: rotated-leaves-first, step: "rot-rotated-leaves-{A}"}

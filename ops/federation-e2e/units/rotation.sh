@@ -27,9 +27,9 @@
 # or one of the IPsec rotation's refusals, GB-298, GB-303, GB-309 and GB-328; a
 # build before GB-317 refused that with GB-189) is not a failure of the run: its checks are marked
 # BLOCKED with the refusal's own words, and the unit goes on to the next key. A rotation that
-# is attempted and fails stops the unit. The partner's step for transport and signing waits
-# on §5; the unit names it where it is reached. The forced SPIRE CA rotation that §6 puts
-# last is not driven yet, and its check reads BLOCKED.
+# is attempted and fails stops the unit. The partner's step after a signing rotation is
+# units/rotation-keys.d/signing.sh's (§5, ADR 1289). The forced SPIRE CA rotation that §6
+# puts last is not driven yet, and its check reads BLOCKED.
 # shellcheck source=/dev/null
 . "$HERE/units/pair.sh"
 # shellcheck source=/dev/null
@@ -157,9 +157,10 @@ rot_material() {
     signing)
       # What a signing rotation changes: the seed this side signs for this peering with (this
       # peering's edge group's goat_federation_signing_key, else FED_SIGNING_KEY as the drive
-      # passes it), by digest,
-      # and this party's verifying key as the partner's keyring holds it (spec §5.1).
-      docker exec "$h" sh -c "k=\$(grep -hoE '^goat_federation_signing_key:[[:space:]]*\\S+' /opt/goat/ops/ansible/group_vars/${them}_edge/*.yml 2>/dev/null | head -1 | sed 's/^[^:]*:[[:space:]]*//; s/[\"\x27]//g'); k=\${k:-/etc/fed-e2e/signing.key}; printf 'seed %s %s\n' \"\$k\" \"\$(sha256sum \"\$k\" | cut -d' ' -f1)\""
+      # passes it, fe2e_signing_key), by digest alone, since the writable copy signing.sh makes
+      # before the rotation holds the same seed under another path; and this party's
+      # verifying key as the partner's keyring holds it (spec §5.1).
+      docker exec "$h" sh -c "k=\$(grep -hoE '^goat_federation_signing_key:[[:space:]]*\\S+' /opt/goat/ops/ansible/group_vars/${them}_edge/*.yml 2>/dev/null | head -1 | sed 's/^[^:]*:[[:space:]]*//; s/[\"\x27]//g'); k=\${k:-$(fe2e_signing_key "$s")}; printf 'seed %s\n' \"\$(sha256sum \"\$k\" | cut -d' ' -f1)\""
       docker exec "$(drv_host "$them")" sh -c "grep -E '^$s=' /var/lib/goat-federation/$s/keys.txt | sed 's/^/in the partner keyring: /'" ;;
     ca|ca-gap) rot_ca_material "$s" ;;
   esac
@@ -334,10 +335,6 @@ PY
   if declare -F "rot_partner_step_$k" >/dev/null; then
     "rot_partner_step_$k" "$s" "$them" "$ord"
   else
-    if [ "$k" = signing ]; then
-      # Our new verifying key in the partner's keyring is the partner's step (§5), not built yet.
-      mark "key-rotation.partner-keyring-$ord" BLOCKED "the partner's step that takes our new verifying key into its keyring waits on the operator's decision in docs/design/federation-key-rotation.md §5"
-    fi
     case "$k" in
       # LAB TRIAL (ADR 1229, local only): the partner's step after a transport rotation, as
       # §5 and the K4 row give it: the partner's phase 5 takes our new package once its digest
@@ -374,7 +371,6 @@ PY
            docker exec $HP-$s-edge wg show \$i latest-handshakes; printf 'first handshake after the partner step began: %s (step began %s)\\n' \"\${t:-none}\" '${t0%%.*}'
            [ \"\${t:-0}\" -gt '${t0%%.*}' ] 2>/dev/null"
         ;;
-      signing) rot_die "the partner's step after a $k rotation waits on the operator's decision in docs/design/federation-key-rotation.md §5" ;;
     esac
   fi
   local ao arc
