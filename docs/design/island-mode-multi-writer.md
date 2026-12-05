@@ -436,7 +436,9 @@ is the way back.
    §3.1), applied only by a console that
    has a site.
 2. Migrations for §3.1 and §3.2, each expand-then-contract.
-3. Invite store and peerview hold records into Postgres.
+3. Invite store and peerview hold records into Postgres. The console's admin invites are
+   rows of `admin_invites` in the onboarding store (inventory C38): built. Peerview hold
+   records: not built.
 4. Bundles and schema files into `bytea` rows, so another site has them without file
    replication.
 5. After 28 days on all three goatnets: delete the archives, remove `modernc.org/sqlite`

@@ -28,7 +28,6 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/spiffemtls"
-	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 )
 
 const version = "0.1.0"
@@ -79,7 +78,6 @@ func run() error {
 		hydraClients[key] = hydra.NewClient(idp.HydraAdminURL)
 	}
 
-	invites := store.NewMemory()
 	var auditEmitter audit.Emitter
 	if cfg.AuditBackend == "file" {
 		fe, ferr := audit.NewFileEmitter(200, cfg.AuditFilePath)
@@ -111,6 +109,9 @@ func run() error {
 	}
 	defer func() { _ = onboard.Close() }() //nolint:errcheck // process-exit cleanup cannot change a completed request
 	slog.Info("onboarding store opened")
+	// The console's admin invites (POST /invites) are rows of the onboarding
+	// store's admin_invites table (inventory C38).
+	invites := onboard.AdminInvites()
 
 	// Org registry (ADR 1112) — its own database beside the onboarding store's.
 	if err := requireDSN("ORG_DB_DSN", cfg.OrgDBDSN, "ORG_DB_PATH"); err != nil {

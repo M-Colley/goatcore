@@ -1,10 +1,11 @@
-// Package store holds the invite-token store. v1 is in-memory behind
-// the InviteStore interface; v2 will swap in a Postgres-backed impl.
+// Package store holds the admin invite type and the InviteStore interface.
+// The console keeps its invites in Postgres (onboardstore.AdminInvites).
 package store
 
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"sync"
 	"time"
@@ -18,7 +19,12 @@ var (
 )
 
 type Invite struct {
-	Token        string     `json:"token"`
+	// ID names the invite on the list page and in a revoke ("ainv-<hex>").
+	// Token is the one-time secret of the accept link; a store that keeps
+	// only the token's hash returns it from Create and leaves it empty on
+	// every read.
+	ID           string     `json:"id"`
+	Token        string     `json:"token,omitempty"`
 	IdPKey       string     `json:"idp_key"`
 	PresetGroups []string   `json:"preset_groups"`
 	TTLAt        time.Time  `json:"ttl_at"`
@@ -49,12 +55,21 @@ func (i Invite) Status() string {
 	return "active"
 }
 
+// InviteStore holds the console's admin invites (POST /invites). Memory is
+// the process-local store the handler tests use; the console runs on the
+// onboarding store's admin_invites table (onboardstore.AdminInvites).
 type InviteStore interface {
 	Create(idpKey, createdBy, email string, presetGroups []string, ttl time.Duration) (*Invite, error)
 	Get(token string) (*Invite, error)
+	GetForAccept(token string) (*Invite, error)
 	List() ([]Invite, error)
-	MarkUsed(token, byEmail string) error
-	Revoke(token, byEmail string) error
+	// MarkUsed takes the invite for its one accept and returns it as taken,
+	// or the reason it cannot be accepted. The accept route calls it before
+	// it creates the identity (inventory C39).
+	MarkUsed(token, byEmail string) (*Invite, error)
+	// Revoke takes the invite's ID, not its token: the list page that
+	// revokes never holds the token.
+	Revoke(id, byEmail string) error
 }
 
 type Memory struct {
@@ -71,8 +86,13 @@ func (m *Memory) Create(idpKey, createdBy, email string, presetGroups []string, 
 	if err != nil {
 		return nil, err
 	}
+	id, err := NewInviteID()
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	inv := &Invite{
+		ID:           id,
 		Token:        tok,
 		IdPKey:       idpKey,
 		PresetGroups: presetGroups,
@@ -128,33 +148,39 @@ func (m *Memory) List() ([]Invite, error) {
 	return out, nil
 }
 
-func (m *Memory) MarkUsed(token, byEmail string) error {
+func (m *Memory) MarkUsed(token, byEmail string) (*Invite, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inv, ok := m.invites[token]
 	if !ok {
-		return ErrInviteNotFound
+		return nil, ErrInviteNotFound
 	}
 	if inv.RevokedAt != nil {
-		return ErrInviteRevoked
+		return nil, ErrInviteRevoked
 	}
 	if inv.UsedAt != nil {
-		return ErrInviteUsed
+		return nil, ErrInviteUsed
 	}
 	if time.Now().After(inv.TTLAt) {
-		return ErrInviteExpired
+		return nil, ErrInviteExpired
 	}
 	now := time.Now().UTC()
 	inv.UsedAt = &now
 	inv.UsedByEmail = byEmail
-	return nil
+	cp := *inv
+	return &cp, nil
 }
 
-func (m *Memory) Revoke(token, byEmail string) error {
+func (m *Memory) Revoke(id, byEmail string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	inv, ok := m.invites[token]
-	if !ok {
+	var inv *Invite
+	for _, i := range m.invites {
+		if i.ID == id {
+			inv = i
+		}
+	}
+	if inv == nil {
 		return ErrInviteNotFound
 	}
 	if inv.UsedAt != nil {
@@ -168,6 +194,18 @@ func (m *Memory) Revoke(token, byEmail string) error {
 	inv.RevokedAt = &now
 	return nil
 }
+
+// NewInviteID returns an invite's id, "ainv-" and 12 random hex digits.
+func NewInviteID() (string, error) {
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return "ainv-" + hex.EncodeToString(buf), nil
+}
+
+// NewToken returns a new accept-link token.
+func NewToken() (string, error) { return mintToken() }
 
 // mintToken returns a 32-byte URL-safe random token. base64url with
 // no padding gives 43 chars — short enough to fit in a URL but with

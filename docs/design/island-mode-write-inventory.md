@@ -58,7 +58,7 @@ that owns the store.
 | Writer | Writes to | Single-writer assumption today |
 |---|---|---|
 | Portal (`ops/goat-zenoh-portal`) | `registry.db`; NetBird setup keys and peers (machine enrolment and revoke); router config and admin space | ADR 1084 D3; `portal-deploy.yml:40` "single-homed BY INTENT"; `assert-admin-write-host.yml` |
-| Id console (`ops/goat-id-console`) | `onboard.db`, `orgs.db`, the in-memory invite map; Kratos admin API. **No NetBird write and no Hydra write** | ADR 1084 D3; `SetMaxOpenConns(1)` used as a lock (`onboardstore/store.go:45`, `orgstore/store.go:141`) |
+| Id console (`ops/goat-id-console`) | `onboard.db` (with the admin invites, `admin_invites`), `orgs.db`; Kratos admin API. **No NetBird write and no Hydra write** | ADR 1084 D3; `SetMaxOpenConns(1)` used as a lock (`onboardstore/store.go:45`, `orgstore/store.go:141`) |
 | onboard-runner (`ops/onboard-runner`) | Nothing directly. It claims console work and runs `goat admin onboard … --native` (`ops/onboard-runner/runner.go:758`, `:554`; `offboard.go:71`) and `lifecycle-sweep.py --lane release` (`ops/onboard-runner/runner.go:448`) | `onboard-runner-deploy.yml:33`: "Two runners on one goatnet would each auto-execute the same intake queue" |
 | goat-cli (`crates/goat-cli`) | NetBird through `panoscope-core/src/netbird.rs`; Kratos over SSH (`admin.rs:6463,6509`); the console machine API | No host guard |
 | Playbooks, timers and scripts under `ops/` | NetBird policies, groups, DNS, users; Hydra clients; Kratos identities; two SQLite backfills | `warrant-membership.yml`, `peerview-deploy.yml`, `netbird-admin-reconcile.yml` and the ACL and DNS playbooks do not include `assert-admin-write-host.yml` |
@@ -218,12 +218,14 @@ onboard-runner executes (§5).
 | C36 | `org_registry.go:198`, `org_match_review.go:502` → `RecordNegativePair` `match.go:212` | `org_match_overrides` (PK `(name_norm, org_id)`) | `ON CONFLICT DO NOTHING` | **1** | — | `console-c1-negative-pair-both-sides` |
 | C37 | Boot, `orgstore.Open` `store.go:169` (`backfillNationAlpha3` `:276`, `backfillSectorFromKind` `:325`) | `orgs` | Every start. While `orgs` is in a Spock replication set, `Open` rewrites only the orgs this site owns (`owner_site`), and at the hub those with no owner too; another site's orgs reach it by replication. Where the table does not replicate, every site rewrites every org, as single-site | **5** | None: each org is backfilled at its owner site (`pgstore.Replicated`, the store's owner filter), not by a versioned migration | `console-c5-boot-backfill-once`, `console-c5-boot-backfill-owner-edit` |
 
-### 4.3 In-memory invite store (`internal/store/invites.go`)
+### 4.3 Admin invite store (`internal/onboardstore/admin_invites.go`)
+
+The console's admin invites were a process map (`internal/store/invites.go`, `Memory`, kept for handler tests). They are rows of `admin_invites` in the onboarding store, with each site's accept a row of `admin_invite_uses`, which every `Open` of the store makes, with a site or without one, and which replicates with the store's other tables (`onboardstore.ReplicatedTables`). Only the SHA-256 of an accept token is stored; an invite is named by its id (`ainv-<hex>`).
 
 | # | Route → method | Today | Class | Change | Scenario |
 |---|---|---|---|---|---|
-| C38 | `POST /invites` ag (`handlers.go:2371`) → `Create` `:70` | Process map, lost on restart | **1** | Postgres table (design §5 B3) | `console-c1-invite-mint-both-sides` |
-| C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:81`) → `GetForAccept`, Kratos `CreateIdentity`, recovery mint, then `MarkUsed` `:139` | `MarkUsed` runs after the identity exists; its failure is only logged | **4** | Mark used first, in the same transaction as the read | `console-c4-invite-token-both-sides` |
+| C38 | `POST /invites` ag (`handlers.go:2486`) → `AdminInvites.Create` `admin_invites.go:156` | `admin_invites` row with a random id, stamped with the minting site (built) | **1** | — | `console-c1-invite-mint-both-sides` |
+| C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:57`) → `GetForAccept`, then `AdminInvites.MarkUsed` `admin_invites.go:254`, then Kratos `CreateIdentity` and the recovery mint | `MarkUsed` takes the invite in one `UPDATE … RETURNING` that holds every condition, before the identity is created, and the identity is built from the row it took, so one site creates one identity per token (built). Two sites that each take the token while cut off each create one: each accept also writes an insert-only `admin_invite_uses` row for its site in the same transaction; the rows replicate, so after heal `value_collisions` lists the invite under its id as one queue entry at every site (`valuecollisions.go`, built) | **4** | — | `console-c4-invite-token-both-sides` |
 | C40 | `POST /invites/{token}/revoke` ag (`handlers.go:2404`) → `Revoke` `:160` | in memory | **3** | Ledger row `console.invite` (designed; it needs the Postgres table of C38, not built) | `console-c3-invite-revoke-vs-consume` |
 
 ### 4.4 Kratos admin writes from the console (`internal/kratos/client.go`)

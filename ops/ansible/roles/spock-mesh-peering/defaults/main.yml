@@ -272,6 +272,14 @@ spock_mesh_id_console_onboard_tables:
   # finished at one site reads as finished at every site after heal (inventory
   # C17). Insert-only; never copied by store-migrate.
   - onboard_action_outcomes
+  # onboardstore.ReplicatedTables: the console's admin invites (POST /invites,
+  # inventory C38), made by every Open of the store. A revoke is a
+  # goat_revocations row of kind console.invite. Never copied by store-migrate.
+  - admin_invites
+  # onboardstore.ReplicatedTables: each site's accept of an admin invite
+  # (inventory C39), so every site lists an invite accepted at two sites.
+  # Insert-only; never copied by store-migrate.
+  - admin_invite_uses
 
 spock_mesh_id_console_orgs_tables:
   - orgs

@@ -66,7 +66,7 @@ type Server struct {
 	Cfg         *config.Config
 	Kratos      map[string]*kratos.Client // keyed by IdP.Key
 	Hydra       map[string]*hydra.Client  // keyed by IdP.Key
-	Invites     *store.Memory
+	Invites     store.InviteStore
 	Audit       audit.Emitter
 	Permissions *permissions.Matrix
 	Templates   *template.Template
@@ -147,7 +147,7 @@ func NewServer(
 	cfg *config.Config,
 	kratosClients map[string]*kratos.Client,
 	hydraClients map[string]*hydra.Client,
-	invites *store.Memory,
+	invites store.InviteStore,
 	auditEmitter audit.Emitter,
 	perms *permissions.Matrix,
 	onboard *onboardstore.Store,
@@ -2435,8 +2435,7 @@ func (s *Server) handleUserPatchState(w http.ResponseWriter, r *http.Request) {
 // --- handlers: invites -------------------------------------------------
 
 type inviteRow struct {
-	Token        string
-	TokenPrefix  string
+	ID           string
 	PresetGroups []string
 	Status       string
 	TTLHuman     string
@@ -2470,16 +2469,12 @@ func (s *Server) handleInvitesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func inviteRowFromInvite(inv store.Invite) inviteRow {
-	prefix := inv.Token
-	if len(prefix) > 8 {
-		prefix = prefix[:8]
-	}
 	used := ""
 	if inv.UsedAt != nil {
 		used = inv.UsedByEmail
 	}
 	return inviteRow{
-		Token: inv.Token, TokenPrefix: prefix,
+		ID:           inv.ID,
 		PresetGroups: inv.PresetGroups, Status: inv.Status(),
 		TTLHuman:  kratos.FormatExpiresIn(inv.TTLAt),
 		CreatedBy: inv.CreatedBy, CreatedHuman: inv.CreatedAt.UTC().Format(time.RFC3339),
@@ -2575,6 +2570,7 @@ func (s *Server) handleInviteCreate(w http.ResponseWriter, r *http.Request) {
 	if len(tokPrefix) > 8 {
 		tokPrefix = tokPrefix[:8]
 	}
+	details["invite_id"] = inv.ID
 	s.emitAuditWithInviteToken(r, actor, "mint_invite", tokPrefix, idp.Key, nil, details, stepUpVerified, "ok", "")
 
 	acceptURL := fmt.Sprintf("%s/invites/%s/accept", s.Cfg.StepUpReturnToBase, inv.Token)
@@ -2593,18 +2589,17 @@ func (s *Server) handleInviteRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idp := idpFromCtx(r.Context())
-	token := r.PathValue("token")
+	// The list page posts the invite's id, never its token: the store keeps
+	// only the token's hash. The route keeps its {token} name.
+	id := r.PathValue("token")
 	actor := actorFromCtx(r.Context())
-	tokPrefix := token
-	if len(tokPrefix) > 8 {
-		tokPrefix = tokPrefix[:8]
-	}
-	if err := s.Invites.Revoke(token, actor.Email); err != nil {
-		s.emitAuditWithInviteToken(r, actor, "revoke_invite", tokPrefix, idp.Key, nil, nil, false, "error", err.Error())
+	details := map[string]interface{}{"invite_id": id}
+	if err := s.Invites.Revoke(id, actor.Email); err != nil {
+		s.emitAuditWithInviteToken(r, actor, "revoke_invite", "", idp.Key, nil, details, false, "error", err.Error())
 		s.renderError(w, r, 400, err.Error())
 		return
 	}
-	s.emitAuditWithInviteToken(r, actor, "revoke_invite", tokPrefix, idp.Key, nil, nil, false, "ok", "")
+	s.emitAuditWithInviteToken(r, actor, "revoke_invite", "", idp.Key, nil, details, false, "ok", "")
 	http.Redirect(w, r, "/invites?idp="+idp.Key, http.StatusSeeOther)
 }
 
