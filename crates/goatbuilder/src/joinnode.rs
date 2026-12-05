@@ -1445,6 +1445,8 @@ fn mesh_dns(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
 /// management's token variable, and the site's handset switch.
 #[derive(Debug, Clone)]
 pub(crate) struct MeshDnsHub {
+    /// The joining site the group serves: its description names it, not the hub.
+    pub site: String,
     pub group: String,
     pub api: String,
     pub token: String,
@@ -1473,7 +1475,7 @@ pub(crate) fn mesh_dns_at_hub(repo: &Path, site: &str, site_group: &str, founder
     } else {
         "-e handset_dns_enabled=false".to_string()
     };
-    Ok(MeshDnsHub { group: hub_group.to_string(), api, token, handset })
+    Ok(MeshDnsHub { site: site.to_string(), group: hub_group.to_string(), api, token, handset })
 }
 
 /// The hub's run of goat-coredns.yml's NetBird part for a joining site's
@@ -1485,7 +1487,7 @@ pub(crate) fn mesh_dns_hub_cmd(r: &str, pre: &str, inv: &str, m: &MeshDns, h: &M
     // JSON, so Ansible takes it as the list the play's own default builds;
     // its templates are resolved against the run's inventory.
     let servers = format!(r#"{{"mesh_dns_servers": [{{"host": "{host}", "mesh_ip": "{{{{ hostvars[{index}].mesh_ip_a }}}}"}}, {{"host": "{{{{ groups[\"{peer}\"][0] }}}}", "mesh_ip": "{{{{ hostvars[groups[\"{peer}\"][0]].mesh_ip_a }}}}"}}]}}"#);
-    format!("cd '{r}/ops/ansible' && {pre} {inv} goat-coredns.yml -l {} --tags netbird-nameserver -e netbird_nameserver_group_name={} -e netbird_nameserver_domain={} -e netbird_api={} -e netbird_api_token_envvar={} {} -e {}", h.group, sh_word(&m.group_name), sh_word(&m.zone), sh_word(&h.api), sh_word(&h.token), h.handset, sh_quote(&servers))
+    format!("cd '{r}/ops/ansible' && {pre} {inv} goat-coredns.yml -l {} --tags netbird-nameserver -e netbird_nameserver_group_name={} -e mesh_dns_group_site={} -e netbird_nameserver_domain={} -e netbird_api={} -e netbird_api_token_envvar={} {} -e {}", h.group, sh_word(&m.group_name), sh_word(&h.site), sh_word(&m.zone), sh_word(&h.api), sh_word(&h.token), h.handset, sh_quote(&servers))
 }
 
 /// The goatnet's hub as a joining site's group_vars (or group_vars/all)
@@ -5812,7 +5814,7 @@ mod tests {
         let gate = ph.iter().position(|p| p.kind == "GATE" && p.cmd.contains("GB-281")).expect("the token gate");
         assert!(ph[gate + 1].cmd.contains("mesh_dns_register_group=false"), "the gate comes before the node's run: {}", ph[gate + 1].cmd);
         assert!(!node.contains("netbird-nameserver"), "{node}");
-        for want in [" goat-coredns.yml -l zagros_hosts --tags netbird-nameserver ", "-e netbird_nameserver_group_name=zagros-b-mesh-dns ", "-e netbird_nameserver_domain=zagros.example.org ",
+        for want in [" goat-coredns.yml -l zagros_hosts --tags netbird-nameserver ", "-e netbird_nameserver_group_name=zagros-b-mesh-dns ", "-e mesh_dns_group_site=zagros-b ", "-e netbird_nameserver_domain=zagros.example.org ",
                      "-e netbird_api=https://netbird.zagros.example.org/api ", "-e netbird_api_token_envvar=ZAGROS_NB_API_TOKEN ", "-e handset_dns_enabled=false",
                      r#"'{"mesh_dns_servers": [{"host": "node-x", "mesh_ip": "{{ hostvars[\"node-x\"].mesh_ip_a }}"}, {"host": "{{ groups[\"zagros_hosts\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"zagros_hosts\"][0]].mesh_ip_a }}"}]}'"#] {
             assert!(hub.contains(want), "{want:?} in {hub}");

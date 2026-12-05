@@ -80,6 +80,10 @@
     # API even when service hostnames move mesh-only).
     netbird_api: "https://{{ site_dns_zone }}/api"
     netbird_nameserver_group_name: "{{ site_id }}-mesh-dns"
+    # The site whose CoreDNS replicas the group serves, as its description and
+    # the run's summary name it. The play's own site, except when the hub
+    # writes a joining site's group (goatbuilder's join-node passes the site).
+    mesh_dns_group_site: "{{ site_id }}"
     netbird_nameserver_domain: "{{ site_dns_zone }}"
 
     # Mesh DNS redundancy (ADR 1056 / docs/design/mesh-dns-redundancy.md).
@@ -358,7 +362,7 @@
         body_format: json
         body:
           name: "{{ netbird_nameserver_group_name }}"
-          description: "Mesh DNS — resolves *.{{ netbird_nameserver_domain }} via {{ mesh_dns_servers | length }} {{ site_id }} CoreDNS replica(s) over the netbird mesh (ADR 1056 redundancy). Services live ONLY here; no public Cloudflare A records."
+          description: "Mesh DNS — resolves *.{{ netbird_nameserver_domain }} via {{ mesh_dns_servers | length }} {{ mesh_dns_group_site }} CoreDNS replica(s) over the netbird mesh (ADR 1056 redundancy). Services live ONLY here; no public Cloudflare A records."
           nameservers: "{{ mesh_dns_ns_array }}"
           domains:
             - "{{ netbird_nameserver_domain }}"
@@ -466,7 +470,7 @@
         body_format: json
         body:
           name: "{{ handset_dns_group_name }}"
-          description: "Handset DNS (ADR 1175) — PRIMARY resolver for phones and tablets in {{ handset_dns_group_member }}: the same {{ site_id }} CoreDNS replica(s) as {{ netbird_nameserver_group_name }}, no match domains, because NetBird's mobile clients do not apply match-domain groups. CoreDNS forwards non-mesh names upstream."
+          description: "Handset DNS (ADR 1175) — PRIMARY resolver for phones and tablets in {{ handset_dns_group_member }}: the same {{ mesh_dns_group_site }} CoreDNS replica(s) as {{ netbird_nameserver_group_name }}, no match domains, because NetBird's mobile clients do not apply match-domain groups. CoreDNS forwards non-mesh names upstream."
           nameservers: "{{ mesh_dns_ns_array }}"
           domains: []
           groups:
@@ -511,7 +515,7 @@
     - name: Print handset-DNS summary
       ansible.builtin.debug:
         msg: >-
-          handset DNS on {{ site_id }}: {{ handset_dns_group_name }} → {{ handset_dns_group_member }}
+          handset DNS on {{ mesh_dns_group_site }}: {{ handset_dns_group_name }} → {{ handset_dns_group_member }}
           ({{ 'created' if handset_ns_create is changed else 'updated' if handset_ns_update is changed else 'no-change' }}),
           primary, no match domains, same replicas as {{ netbird_nameserver_group_name }}.
       run_once: true
@@ -526,7 +530,7 @@
     - name: Print mesh-DNS substrate summary
       ansible.builtin.debug:
         msg: |
-          mesh CoreDNS on {{ site_id }} ({{ mesh_dns_servers | length }}-server group, ADR 1056):
+          mesh CoreDNS on {{ mesh_dns_group_site }} ({{ mesh_dns_servers | length }}-server group, ADR 1056):
             replicas:       {{ mesh_dns_servers | map(attribute='mesh_ip') | map('regex_replace', '$', ':' ~ (mesh_coredns_port | string)) | join(', ') }}
             this host bind: {{ mesh_coredns_bind_ip }}:{{ mesh_coredns_port }}
             zone file:      {{ mesh_coredns_zone_dir }}/mesh-hosts (mesh-internal, identical on every replica)

@@ -3827,7 +3827,7 @@ mod tests {
         let mut s = test_site(true);
         s.profile = "internet".into();
         s.mesh_dns = Some(test_mesh_dns());
-        s.mesh_dns_hub = Some(("alpha".into(), crate::joinnode::MeshDnsHub { group: "alpha_hosts".into(), api: "https://zagros.example.org/api".into(), token: "ALPHA_NB_API_TOKEN".into(), handset: "-e handset_dns_enabled=false".into() }));
+        s.mesh_dns_hub = Some(("alpha".into(), crate::joinnode::MeshDnsHub { site: "zagros".into(), group: "alpha_hosts".into(), api: "https://zagros.example.org/api".into(), token: "ALPHA_NB_API_TOKEN".into(), handset: "-e handset_dns_enabled=false".into() }));
         let lines = phase_lines(&s, &o);
         let dns: Vec<&(u32, String, String)> = lines.iter().filter(|l| l.2.contains("goat-coredns.yml")).collect();
         assert_eq!(dns.len(), 2, "{dns:#?}");
@@ -3838,7 +3838,7 @@ mod tests {
         assert!(dns[0].2.ends_with("goat-coredns.yml --limit zagros_hosts -e mesh_dns_zone_dir_name=alpha -e mesh_coredns_smoke_test_name=isitup.alpha.zagros.example.org -e netbird_api_token_envvar=ALPHA_NB_API_TOKEN -e mesh_dns_register_group=false"), "{}", dns[0].2);
         let gate = lines.iter().position(|l| l.2.contains("require-secret.sh' GB-281 ALPHA_NB_API_TOKEN")).expect("the token gate");
         assert!(lines[gate + 1].2 == dns[0].2 && lines[gate + 2].2 == dns[1].2, "the gate, then the site's run, then the hub's");
-        for want in [" goat-coredns.yml -l alpha_hosts --tags netbird-nameserver ", "-e netbird_nameserver_group_name=zagros-mesh-dns ", "-e netbird_nameserver_domain=zagros.example.org ",
+        for want in [" goat-coredns.yml -l alpha_hosts --tags netbird-nameserver ", "-e netbird_nameserver_group_name=zagros-mesh-dns ", "-e mesh_dns_group_site=zagros ", "-e netbird_nameserver_domain=zagros.example.org ",
                      "-e netbird_api=https://zagros.example.org/api ", "-e netbird_api_token_envvar=ALPHA_NB_API_TOKEN ", "-e handset_dns_enabled=false ",
                      r#"'{"mesh_dns_servers": [{"host": "{{ groups[\"zagros_hosts\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"zagros_hosts\"][0]].mesh_ip_a }}"}, {"host": "{{ groups[\"alpha_hosts\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"alpha_hosts\"][0]].mesh_ip_a }}"}]}'"#] {
             assert!(dns[1].2.contains(want), "{want:?} in {}", dns[1].2);

@@ -49,6 +49,7 @@ class NetBird:
     def __init__(self, nameservers):
         self.nameservers = nameservers
         self.writes = []
+        self.bodies = []
         api = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -74,6 +75,7 @@ class NetBird:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 api.writes.append((self.command, self.path))
+                api.bodies.append(body)
                 self._send(200, dict(body, id="ns-new"))
 
             do_PUT = do_POST = do_DELETE = _write
@@ -86,7 +88,7 @@ class NetBird:
         self.server.shutdown()
 
 
-def run(tmp, nb, *, hub, spock="sub_zagros_a_elburz_a=replicating", mesh=False):
+def run(tmp, nb, *, hub, spock="sub_zagros_a_elburz_a=replicating", mesh=False, extra=()):
     host = {"router_role": "A", "site_id": "zagros", "intra_site_pair": True, "site_dns_zone": "zagros.example.org",
             "mesh_ip_a": "100.127.0.10", "ansible_connection": "local", "ansible_python_interpreter": sys.executable}
     if hub:
@@ -101,7 +103,7 @@ def run(tmp, nb, *, hub, spock="sub_zagros_a_elburz_a=replicating", mesh=False):
     env = dict(os.environ, ZAGROS_NB_API_TOKEN="t" * 32, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCAL_TEMP=str(tmp / "ansible"),
                PATH=f"{bindir}:{os.environ['PATH']}", FAKE_SPOCK=spock, FAKE_DOCKER_LOG=str(tmp / "docker.log"))
     argv = ["ansible-playbook", "-i", str(tmp / "inventory.yml"), str(PLAY), "--tags", "netbird-nameserver",
-            "-e", "ansible_become=false", "-e", f"netbird_api={nb.url}", "-e", "netbird_api_ca=public"]
+            "-e", "ansible_become=false", "-e", f"netbird_api={nb.url}", "-e", "netbird_api_ca=public", *extra]
     return subprocess.run(argv, cwd=REPO / "ops" / "ansible", env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -139,6 +141,24 @@ def test_at_the_hub_replicating_it_creates_the_group(tmp_path):
         out = run(tmp_path, nb, hub="zagros_a")
         assert out.returncode == 0, out.stdout + out.stderr
         assert nb.writes == [("POST", "/api/dns/nameservers")], nb.writes
+        assert " zagros CoreDNS replica" in nb.bodies[0]["description"], "a site's own group names the site"
+    finally:
+        nb.close()
+
+
+@needs_ansible
+def test_at_the_hub_a_joining_sites_group_describes_the_joining_site(tmp_path):
+    """Written at the hub for a joining site (goatbuilder's join-node phase 13),
+    the group serves the joining site's replicas: its description names that
+    site, never the hub whose play writes it."""
+    nb = NetBird([])
+    try:
+        out = run(tmp_path, nb, hub="zagros_a", extra=["-e", "netbird_nameserver_group_name=elburz-mesh-dns",
+                                                       "-e", "mesh_dns_group_site=elburz"])
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert nb.writes == [("POST", "/api/dns/nameservers")], nb.writes
+        desc = nb.bodies[0]["description"]
+        assert " elburz CoreDNS replica" in desc and "zagros CoreDNS" not in desc, desc
     finally:
         nb.close()
 
