@@ -33,6 +33,11 @@
 mesh_coredns_dir: "{{ goat_host_opt_dir | default('/opt/goat') }}/dns"
 mesh_coredns_image: "coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
 mesh_coredns_port: 5353
+# Whether mesh-dns also listens on 127.0.0.1. A host that runs lan-coredns on this
+# port (a core node of a site on a LAN goatnet: goatlite-render.py sets
+# mesh_coredns_port to the LAN server's port) leaves 127.0.0.1 to the LAN server,
+# so the two never bind one address and port; anywhere else mesh-dns keeps it.
+mesh_coredns_bind_loopback: "{{ not ((lan_coredns_enabled | default(false) | bool) and ((lan_coredns_port | default(53) | int) == (mesh_coredns_port | int))) }}"
 # Where CoreDNS forwards a name that is not in the mesh zone: a list of
 # CoreDNS `forward` destinations (an address, address:port, or tls://address),
 # rendered in order on one `forward .` line. An empty list renders no forward

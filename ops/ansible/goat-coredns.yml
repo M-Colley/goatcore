@@ -52,9 +52,14 @@
       ca_path: "{{ omit if ((netbird_api_ca | default('auto')) == 'public' or (dashboard_cert_delivery_mode | default('file')) != 'file') else ((playbook_dir ~ '/../enrollment/ca/' ~ (join_founder_site | default(site_id)) ~ '/root-cert.pem') if (playbook_dir ~ '/../enrollment/ca/' ~ (join_founder_site | default(site_id)) ~ '/root-cert.pem') is exists else omit) }}"
 
   vars:
-    # Bind CoreDNS to this site's netbird mesh IP. The role's default port 5353
-    # stays — the netbird daemon owns :53 on the host.
+    # Bind CoreDNS to this site's netbird mesh IP, on 5353: the netbird daemon
+    # answers DNS on the mesh IP at port 53. A play var, so a site's group_vars
+    # cannot move it: a LAN render's mesh_coredns_port (53) is the founder's
+    # nameserver seed for its LAN name server (goat-netbird-account-init.yml), and
+    # here it would put mesh-dns on the netbird daemon's port and on lan-coredns's
+    # 127.0.0.1:53. The nameserver group below names this same port.
     mesh_coredns_bind_ip: "{{ mesh_ip_a }}"
+    mesh_coredns_port: 5353
     # Zone-file source dir: ops/dns/<zone-dir>/mesh-hosts. Defaults to site_id;
     # override for sites whose dir name differs from site_id.
     mesh_dns_zone_dir_name: "{{ site_id }}"

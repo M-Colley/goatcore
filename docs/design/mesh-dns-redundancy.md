@@ -51,6 +51,10 @@ Status: **built** on the fixture for `join-node`, **not measured** on a joined s
 - **The distribution.** A new group goes to the NetBird groups `netbird_nameserver_distribution_groups` names, by default `All`. Every peer then asks every site's group for the zone. The NetBird client merges groups for the same domain and queries them in parallel, so a site cut off from its founder answers from its own replica. A name NetBird does not hold is refused before the group is created.
 - **The writer.** A joining site's group is registered through the founder's management API (`netbird_api`, `netbird_api_token_envvar`), the one writer. `join-node` phase 13 runs it for a joiner's core node.
 
+## A replica beside a LAN name server
+
+Status: **built**, **not measured** on a joined site. A core node of a site on a LAN goatnet runs lan-coredns on port 53 (127.0.0.1 and its LAN address, forwarding nothing) and the netbird daemon answers DNS on the node's mesh IP at port 53. `goat-coredns.yml` runs the replica on 5353 whatever the site's group_vars say (a LAN render's `mesh_coredns_port: 53` is the founder's nameserver seed for its LAN server), and its nameserver group names that port. The role leaves 127.0.0.1 to a LAN server on the same port (`mesh_coredns_bind_loopback`) and refuses, with GB-581, an address another server already answers on. The host's resolved drop-in names the replica's own address, never 127.0.0.1, because a global `DNS=` serves every name (`roles/mesh-coredns/README.md`, "The host's own resolver").
+
 ## Outside forwarders
 
 Status: **built**. A name outside the mesh zone goes to the forwarders in `mesh_coredns_forwarders` (`roles/mesh-coredns/defaults/main.yml`), rendered in order on one `forward .` line. The default is the pair every goatnet ran before the variable existed, `1.1.1.1` and `8.8.8.8`, so a goatnet that sets nothing renders the same Corefile byte for byte.

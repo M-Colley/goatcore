@@ -1,0 +1,16 @@
+code: GB-581
+tool: goatbuilder
+title: mesh CoreDNS would bind an address another DNS server on the host already answers on
+what: "The mesh-coredns role, run by goatbuilder standup or join-node, found that mesh-dns would bind an address another server already answers DNS on: lan-coredns's (127.0.0.1 or the LAN address, on the same port), or the mesh IP at port 53, where the netbird daemon answers DNS. It stops before it writes the Corefile or starts the container, because the second CoreDNS to start would crash-loop on \"address already in use\" and the host would lose its mesh resolver."
+causes:
+  - "mesh_coredns_port is 53 on a host whose netbird daemon answers DNS on the mesh IP (a LAN render's value, meant for the founder's nameserver seed)"
+  - "mesh_coredns_bind_loopback is set true on a host that runs lan-coredns on the same port"
+  - "mesh_coredns_bind_ip or mesh_coredns_wg_cp0_bind_ip is the host's LAN address (lan_bind_ip)"
+fixes:
+  - "run mesh-dns through goat-coredns.yml, which uses port 5353, or set mesh_coredns_port to a port nothing else answers on"
+  - "leave mesh_coredns_bind_loopback unset (the role leaves 127.0.0.1 to lan-coredns) and bind mesh-dns to the mesh IP, then run the phase again"
+  - "or give mesh-dns its own port with mesh_coredns_port in the site's group_vars"
+read: ops/ansible/roles/mesh-coredns/README.md
+exit: 2
+matches:
+  - "mesh-coredns refuses \\(GB-581\\)"
