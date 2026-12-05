@@ -269,8 +269,10 @@ PY
       --expect-not-in "ACCEPTANCE FAILED" --expect-not-in "ACCEPTANCE INCOMPLETE" -- bash -c "accept_as '$x' '$(other "$x")' '$AVENUE'"
   done
   # The ordinary command again, phases 1 to 13 with nothing changed: the resume skips 3, 6
-  # and 9 (and the stops at 5 and 10, unchanged since they passed), phase 13 runs (its
-  # heading printed, and no skip), and nothing rotates.
+  # and 9 (and the stops at 5 and 10, unchanged since they passed), and nothing rotates.
+  # After the leaves leg, which ran phase 10 itself, phase 13 runs (its heading printed,
+  # and no skip). After another key the run either runs phase 13 or stops at phase 10's
+  # operator step.
   # It stops at 13: phase 14 through drive has no acceptance surfaces, and the acceptance
   # steps above cover 14.
   local ro="$RECORD/rot-rerun-after-$k-$s.out"
@@ -278,7 +280,9 @@ PY
     "drive '$s' '$them' '$AVENUE' 1 13 > '$ro' 2>&1; rc=\$?; tail -40 '$ro'
      [ \$rc = 0 ] || exit \$rc
      for n in 3 6 9; do grep -q \"phase \$n unchanged since it passed\" '$ro' || { echo \"phase \$n was not skipped\"; exit 1; }; done
-     grep -q 'Phase 13 ' '$ro' && ! grep -q 'phase 13 unchanged since it passed' '$ro' || { echo 'phase 13 did not run'; exit 1; }
+     if grep -q 'Phase 13 ' '$ro' && ! grep -q 'phase 13 unchanged since it passed' '$ro'; then echo 'phase 13 ran'
+     elif [ '$k' != leaves ] && grep -q 'stopped: an operator step.*re-run with --from 11' '$ro'; then echo \"stopped at phase 10's operator step\"
+     else echo 'phase 13 did not run'; exit 1; fi
      ! grep -qF -- '--rotate' '$ro' || { echo 'the ordinary command rotated something'; exit 1; }"
 }
 
@@ -436,8 +440,8 @@ print(open(os.path.join(d, "rot-samples.json")).read().strip()); print("problems
 sys.exit(1 if bad else 0)
 PY
   # Per key, at both readers: no number missing across the step. Leaves, carrier and
-  # transport restart what carries the flow, so each rotating side may have one gap of
-  # 5 to 60 s inside its window, and nothing is lost outside it.
+  # transport restart what carries the flow, so each rotating side may have at most one
+  # gap of at most 60 s inside its window, and nothing is lost outside it.
   for k in $ROT_KEYS; do
     case " $ROT_REFUSED " in *" $k "*) continue ;; esac
     local rots

@@ -1304,8 +1304,8 @@ scenarios:
       recorded as the exposure the design states (old-retired-leaves). For leaves, each side
       then runs phase 10's admission and phases 11 to 13, as an operator does. Per key, no
       number is missing at either reader across the key's step; for leaves, carrier and
-      transport, whose step restarts what carries the flow, each rotating side may have one
-      gap of 5 to 60 s inside its window, and nothing is lost outside it, each gap named in
+      transport, whose step restarts what carries the flow, each rotating side may have at
+      most one gap of at most 60 s inside its window, and nothing is lost outside it, each gap named in
       seconds (samples-<key>). A key the goatbuilder under test
       refuses (GB-189, GB-282, GB-312 for a carrier whose forwarder is declared by hand, or GB-317 for a carrier on a side with no forwarder) has every check of its own marked BLOCKED with the refusal's
       words, and the next key goes on. The forced SPIRE CA rotation is not driven yet

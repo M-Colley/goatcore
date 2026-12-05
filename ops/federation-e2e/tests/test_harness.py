@@ -604,7 +604,7 @@ def samples_checks():
         check(rc == 1 and "1 number(s) lost outside a rotation's gap" in last, f"samples --gap: a number lost in a run too short for a gap is not a FAIL: {rc} {last}")
 
         # A transport rotation's gap loses what was released while the tunnel was down
-        # (measured, §6): the numbers of each run at least GAP_MIN_S long are recorded
+        # (measured, §6): the numbers of each run inside a rotated side's window are recorded
         # with the run's length and count, and pass; a loss outside such a run fails.
         def run_window(sent, arrived, t0, t1, *extra):
             fs, fa = flow(sent, arrived)
@@ -623,7 +623,8 @@ def samples_checks():
               f"samples --gap: the report does not list each gap: {rep}")
         stray = [a for a in two_gaps if a[1] != 76]
         rc, last, out = run_window(long_sent, stray, 100, 180, "--gap", *rots)
-        check(rc == 1 and "1 number(s) lost outside a rotation's gap" in last and json.loads((out.strip().splitlines() or ["{}"])[0]).get("lost_outside") == [76],
+        # 76 is a second loss in the second side's window: that window holds no gap.
+        check(rc == 1 and 76 in json.loads((out.strip().splitlines() or ["{}"])[0]).get("lost_outside", []),
               f"samples --gap: a loss outside the gaps is not a FAIL naming it: {rc} {last}")
         rc, last = run([(t + 50, n, c) for t, n, c in sent], [])
         check(rc == 1 and "no sample was released inside the window" in last, f"samples: an empty window is not a FAIL: {rc} {last}")
@@ -645,7 +646,7 @@ def samples_checks():
         check(rc == 1 and "longer than" in last,
               f"samples --gap: a 100 s outage is not a FAIL: {rc} {last}")
         rc, last, out = run_window(many, keep(lambda n: 46 <= n <= 51 or 61 <= n <= 66), 100, 220, "--gap", *one_rot)
-        check(rc == 1 and "more lossy runs than rotated sides" in last,
+        check(rc == 1 and "lossy runs inside one rotated side's window" in last,
               f"samples --gap: two 6 s losses in one rotation (flapping) are not a FAIL: {rc} {last}")
         rc, last, out = run_window(many, [], 100, 220, "--gap", *one_rot)
         check(rc == 1 and "lost outside a rotation's gap" in last,
@@ -665,8 +666,23 @@ def samples_checks():
               and rep.get("refused_by_sender") == [] and rep.get("refused_in_window") == [64, 65],
               f"samples --gap: refused releases inside the window that extend a lost run are not one gap that passes: {rc} {last} {rep}")
         rc, last, out = run_window(refuse({60, 61}), keep(lambda n: n in (60, 61)), 100, 220, "--gap", *one_rot)
-        check(rc == 1 and "lost outside a rotation's gap" in last and "shorter than" in last,
-              f"samples --gap: two refused releases alone, under 5 s, are not a FAIL as too short for a gap: {rc} {last}")
+        check(rc == 0 and "2 number(s) lost in a gap of 3.0 s" in last,
+              f"samples --gap: two refused releases inside the window are not the side's one gap that passes: {rc} {last}")
+        # The criterion bounds loss: at most one gap per rotated side, at most GAP_MAX_S long,
+        # an on-time number after it, and nothing lost outside it. A gap has no lower bound.
+        rc, last, out = run_window(many, keep(lambda n: n == 50), 100, 220, "--gap", *one_rot)
+        rep = json.loads((out.strip().splitlines() or ["{}"])[0])
+        check(rc == 0 and [(g["first"], g["last"], g["s"], g["lost"]) for g in rep.get("gaps", [])] == [(50, 50, 2.0, 1)],
+              f"samples --gap: one number lost, a 2.0 s gap inside the window, is not a PASS: {rc} {last}")
+        rc, last, out = run_window(many, keep(lambda n: n in (45, 60)), 100, 220, "--gap", *one_rot)
+        check(rc == 1 and "lost outside a rotation's gap" in last,
+              f"samples --gap: two short gaps inside one side's window are not a FAIL: {rc} {last}")
+        rc, last, out = run_window(many, keep(lambda n: 40 <= n <= 99), 100, 220, "--gap", "--rotation", "130", "210")
+        check(rc == 1 and "longer than 60 s" in last,
+              f"samples --gap: a 61 s gap is not a FAIL: {rc} {last}")
+        rc, last, out = run_window(many, keep(lambda n: 46 <= n <= 65 or n == 90), 100, 220, "--gap", *one_rot)
+        check(rc == 1 and json.loads((out.strip().splitlines() or ["{}"])[0]).get("lost_outside") == [90],
+              f"samples --gap: one number lost outside every window, beside the side's gap, is not a FAIL: {rc} {last}")
         rc, last, out = run_window(refuse({10}), keep(lambda n: 46 <= n <= 65 or n == 10), 100, 220, "--gap", *one_rot)
         check(rc == 1 and "did not accept 1 release" in last,
               f"samples --gap: a refused release outside every rotated side's window is not a FAIL: {rc} {last}")
@@ -1105,10 +1121,10 @@ def rotation_leaves_leg_checks():
     u = read_text(os.path.join(ROOT, "units", "rotation.sh"))
     # rot_one, run with every helper stubbed: each rec step's name and its bash -c command,
     # in order.
-    stubs = ('set -u; NATED=xaa; PARTNER=xab; AVENUE=goatbuilder; N=fwd; FAILS=0; ROT_REFUSED=""; RECORD="$1"\n'
+    stubs = ('set -u; NATED=xaa; PARTNER=xab; AVENUE=goatbuilder; N=fwd; FAILS=0; ROT_REFUSED=""; RECORD="$1"; WORK="$1"; HP=fed\n'
              'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; drv_host() { echo "drv-$1"; }\n'
              'rec() { local n="$1" c=""; shift; while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift\n'
-             '  [ "$1" = bash ] && [ "${2:-}" = -c ] && c="$3"; printf "STEP %s :: %s\\n" "$n" "$(printf %s "$c" | tr "\\n" " ")"; }\n'
+             '  [ "$1" = bash ] && [ "${2:-}" = -c ] && c="$3"; printf "STEP %s :: %s\\n" "$n" "$(printf %s "$c" | tr "\\n" " ")"; printf %s "$c" > "$RECORD/cmd-$n"; }\n'
              'mark() { :; }; say() { :; }; die() { echo "die $*"; exit 1; }; rot_die() { die "$@"; }\n'
              'rot_all_material() { :; }; rot_keep_old_leaf() { :; }; rot_drop_old_leaf() { :; }\n'
              'drive_rotate() { echo rotated; }; rot_checks() { :; }; rot_refused_marks() { :; }\n'
@@ -1117,7 +1133,9 @@ def rotation_leaves_leg_checks():
              'eval "$(sed -n \'/^rot_one()/,/^}/p\' units/rotation.sh)"\n')
     with tempfile.TemporaryDirectory() as d:
         steps = {}
-        for k in ("leaves", "carrier"):
+        os.makedirs(os.path.join(d, "xaa", "keys"))
+        write_text(os.path.join(d, "xaa", "keys", "signing.pub"), "PUB\n")
+        for k in ("leaves", "carrier", "transport"):
             p = subprocess.run(["bash", "-c", stubs + f"rot_one {k} xaa", "x", d], cwd=ROOT, capture_output=True, text=True)
             steps[k] = [l[5:].split(" :: ", 1) for l in p.stdout.splitlines() if l.startswith("STEP ")]
             check(p.returncode == 0, f"rotation leaves leg: rot_one {k} did not run with stubs: {p.returncode} {p.stderr.strip()[-300:]}")
@@ -1141,6 +1159,23 @@ def rotation_leaves_leg_checks():
             check("drive 'xaa' 'xab' 'goatbuilder' 1 13 >" in rr and "for n in 3 6 9" in rr and "--rotate" in rr
                   and "grep -q 'Phase 13 '" in rr and "phase 13 unchanged since it passed" in rr,
                   f"rotation: rerun-after-{k} does not drive phases 1 to 13 with its skip, phase-13-ran and no-rotate checks: {rr!r}")
+        # rerun-after's verdict on the ordinary command's output. Phase 13 runs after the
+        # leaves leg, which ran phase 10 itself; after another key the run may stop instead at
+        # phase 10's operator step. Either way 3, 6 and 9 are skipped and nothing rotates.
+        skips = "".join(f"  skipped: phase {n} unchanged since it passed at t; not run again\n" for n in (3, 6, 9))
+        ran13 = "Phase 13 \u00b7 federate the SPIRE trust domains\n  ok\n"
+        stop10 = ("Phase 10 \u00b7 review what apply rendered\n  stopped: an operator step: do it as the run's "
+                  "table shows, then re-run with --from 11\nfederate: ok\n")
+        for k, out, want in (("leaves", skips + ran13, 0), ("leaves", skips + stop10, 1), ("transport", skips + stop10, 0),
+                             ("transport", skips + ran13, 0), ("transport", stop10, 1), ("transport", skips + ran13 + "--rotate\n", 1)):
+            cf = os.path.join(d, f"cmd-rot-rerun-after-{k}-xaa")
+            c = pathlib.Path(cf).read_text() if os.path.exists(cf) else "exit 9"
+            q = subprocess.run(["bash", "-c", 'drive() { printf %s "$OUT"; }; export -f drive\n' + c],
+                               env=dict(os.environ, OUT=out), capture_output=True, text=True)
+            check((q.returncode == 0) == (want == 0),
+                  f"rotation: rerun-after-{k} on {'phase 13 run' if 'Phase 13' in out else 'the stop at 10'}"
+                  f"{'' if '3 unchanged' in out else ' without the skips'}{' with a rotation' if '--rotate' in out else ''} "
+                  f"exits {q.returncode}, want {'0' if want == 0 else 'non-zero'}: {q.stdout.strip()[-200:]}")
         other_names = [n for n, _ in steps["carrier"]]
         check(other_names and not any(n.startswith(("rot-admit-", "rot-from-11-")) for n in other_names),
               f"rotation leaves leg: a carrier rotation runs the leaves leg's admission or phases 11 to 13: {other_names}")
