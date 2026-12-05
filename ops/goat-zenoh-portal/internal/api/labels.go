@@ -88,6 +88,9 @@ func (s *Server) handleSetLabels(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "no producer registered under this key")
 			return
 		}
+		if writeNotOwnerSite(w, err) {
+			return
+		}
 		// Validation failure (bad enum / missing justification) — a 400 with the
 		// store's explanatory message, so the restriction gate is legible.
 		writeError(w, http.StatusBadRequest, "validate", err.Error())

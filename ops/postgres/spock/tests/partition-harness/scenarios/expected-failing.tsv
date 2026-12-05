@@ -1,9 +1,6 @@
 # Implemented scenarios that fail today: <name>TAB<why, with the finding or PR that tracks it>.
 # Each still runs and is reported FAILING; the job fails if one passes while listed here,
 # or if a scenario fails that is not listed.
-portal-c2-vendor-edit-owner-only	design §3.1 class 2 not built for the portal (gate row I1): vendors has no owner_site, so B's edit is accepted and last-write-wins keeps it at both sites
-portal-c2-budget-edit-owner-only	design §3.1 class 2 not built for the portal (gate row I1): topic_budgets has no owner_site, so B's edit is accepted and last-write-wins keeps it at both sites
-portal-c2-decide-off-owner-refused	design §3.1 class 2 not built for the portal (gate row I1): probation has no owner_site, and the scenario decides the request with SQL rather than through the portal's decide path, where version 5's owner check is, so B's decisions are accepted and last-write-wins keeps them at both sites
 portal-c1-schema-upload-both-sides	design §3.1 class 1 and §5 B4 not built: topic_schemas.id is a per-site identity, so B refuses its upload while cut off with a duplicate key on an id A used, and the schema bytes are a file on the uploading site's disk, not in the row
 portal-c4-prefix-both-sides	design §3.1 class 4 not built for orgs: vendors.prefix is a secondary unique index (the key is a random id), so on heal each site logs 23505 on vendors_prefix_key and keeps its own org row; the sites keep different org rows (drift-watch fails) until the prefix is the key
 portal-c2-custody-restamp-by-hub	design island-mode-multi-writer.md §5.2 version 10 builds the local half only: B's enrolment, made before it saw the hub's re-stamp, ships its whole row and wins last write wins per row; nothing at Spock's apply keeps the captured re-stamp

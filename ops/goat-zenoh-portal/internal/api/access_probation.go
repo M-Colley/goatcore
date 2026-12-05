@@ -113,6 +113,9 @@ func (s *Server) handleProbationDecide(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "already_decided", "entry was decided concurrently")
 			return
 		}
+		if writeNotOwnerSite(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "decide_error", "could not record decision")
 		return
 	}

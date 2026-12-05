@@ -220,6 +220,9 @@ jobs:
           portal-c2-collect-once-both-sides
           portal-c2-machine-enroll-both-sides
           portal-c2-enrolment-owner-only
+          portal-c2-vendor-edit-owner-only
+          portal-c2-budget-edit-owner-only
+          portal-c2-decide-off-owner-refused
           portal-c2-carriage-rule-edit-owner-only
           portal-c3-grant-revoke-both-sides
           portal-c3-carriage-revoke-at-a-extend-at-b

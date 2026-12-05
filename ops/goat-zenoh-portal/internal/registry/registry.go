@@ -89,6 +89,10 @@ type Vendor struct {
 	// for caracal / community / homemade-sensors / pangolin. Real
 	// partner vendors register with synthetic=false.
 	Synthetic bool `db:"synthetic" json:"synthetic"`
+	// OwnerSite is the site that registered the org and the only one that
+	// changes its display name, sponsorship and labels (schema version 17);
+	// "" is the hub's.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 	// Sponsorship authorization (ADR 1071): whether this identity may mint
 	// candidate-onboarding invites and vouch at the stage-2 gate, and the
 	// highest tier it may sponsor (at most its own tier). Decided at
@@ -656,13 +660,14 @@ func (r *Registry) CountVendors(ctx context.Context) (int, error) {
 // the wrong string into display_name — typically when an older manifest
 // shape conflated the PERSON name (Ory traits.name) with the VENDOR
 // display_name (portal display_name). Idempotent; returns ErrNotFound
-// when the prefix doesn't exist.
+// when the prefix doesn't exist, ErrNotOwnerSite at a site that does not own
+// the org.
 func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayName string) error {
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE vendors SET display_name = $1 WHERE prefix = $2`,
 		displayName, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -677,13 +682,14 @@ func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayN
 // UpdateVendorSponsorship sets or revokes the sponsorship annotation on an
 // existing identity (ADR 1071): the case-by-case grant lever for identities
 // that didn't get it by tier default at onboarding, and the revoke lever for
-// ones that should lose it. Idempotent; ErrNotFound on unknown prefix.
+// ones that should lose it. Idempotent; ErrNotFound on unknown prefix,
+// ErrNotOwnerSite at a site that does not own the org.
 func (r *Registry) UpdateVendorSponsorship(ctx context.Context, prefix string, authorized bool, maxTier, email string) error {
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE vendors SET sponsor_authorized = $1, sponsor_max_tier = $2, sponsor_email = $3 WHERE prefix = $4`,
 		boolInt(authorized), maxTier, email, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

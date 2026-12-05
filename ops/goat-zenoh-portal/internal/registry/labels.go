@@ -134,7 +134,7 @@ func (r *Registry) SetVendorLabels(ctx context.Context, prefix string, l Labels)
 		`UPDATE vendors SET label_fidelity = $1, label_context = $2, label_access = $3, label_justification = $4 WHERE prefix = $5`,
 		l.Fidelity, l.Context, l.Access, l.Justification, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

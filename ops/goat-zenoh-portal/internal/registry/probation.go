@@ -41,6 +41,10 @@ type Probation struct {
 	// or at a portal with no site). Two sites may each hold one entity: it is on
 	// probation while any of its holds is open.
 	HeldSite string `db:"held_site" json:"held_site"`
+	// OwnerSite is the site that decides the hold (schema version 17): the site
+	// that made it; "" before version 17, when the hold is held_site's, or the
+	// hub's where that is "" too.
+	OwnerSite string `db:"owner_site" json:"owner_site"`
 	// Expired is computed (not stored): the cure_by deadline has passed while
 	// the entry is still open. Surfaced so the COP can flag it — the deadline
 	// never triggers an action on its own (ADR 1068: flags, never auto-deletes).
@@ -183,7 +187,8 @@ func (r *Registry) GetProbation(ctx context.Context, id string) (*Probation, err
 // disposition so a decided entry can't be re-decided. The actual repair/purge
 // happens through the existing onboard / revoke paths — this only records the
 // outcome (ADR 1068: probation adds hold+verify+deadline, no enforcement).
-// Returns ErrNotFound when id is unknown or already decided.
+// Returns ErrNotFound when id is unknown or already decided, and
+// ErrNotOwnerSite at a site that does not own the hold (schema version 17).
 func (r *Registry) DecideProbation(ctx context.Context, id, disposition, decidedBy, note string) error {
 	if disposition != ProbationRepaired && disposition != ProbationPurged {
 		return fmt.Errorf("invalid probation disposition %q (want repaired|purged)", disposition)
@@ -197,7 +202,7 @@ func (r *Registry) DecideProbation(ctx context.Context, id, disposition, decided
 		 WHERE id = $5 AND disposition = $6`,
 		disposition, now, decidedBy, note, id, ProbationOpen)
 	if err != nil {
-		return fmt.Errorf("decide probation: %w", err)
+		return fmt.Errorf("decide probation: %w", mapSiteError(err))
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {

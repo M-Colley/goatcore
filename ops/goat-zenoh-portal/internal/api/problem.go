@@ -103,6 +103,18 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeProblem(w, status, newProblem(w, status, code, msg))
 }
 
+// writeNotOwnerSite answers 409 not_owner_site for a write the store refused
+// because another site owns the record (registry.ErrNotOwnerSite; error
+// catalog X-PORTAL-002), with the store's message, which names the owner.
+// It reports whether it wrote a response.
+func writeNotOwnerSite(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, registry.ErrNotOwnerSite) {
+		return false
+	}
+	writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+	return true
+}
+
 // writeDecodeError answers a request body readJSON refused: 413 when the body
 // passed the size cap, 400 for anything else.
 func writeDecodeError(w http.ResponseWriter, err error) {

@@ -356,7 +356,8 @@ func (r *Registry) ApplyReissue(ctx context.Context, actor string, c ReissueCand
 		// The custody end of schema version 10, the only write of a slot's
 		// enrolment record allowed away from its owner and the hub.
 		`SELECT portal_end_custody($1, $2)`,
-		`DELETE FROM topic_budgets WHERE ` + reissueBudgetsWhere,
+		// The end of the anchor's budget (schema version 17), at any site.
+		`SELECT portal_end_budget($1, $2)`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, c.SlotID, assignedAt); err != nil {
 			return false, fmt.Errorf("apply reissue: inherited allowances: %w", err)

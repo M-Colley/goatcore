@@ -292,6 +292,18 @@ reg_render() { # reg_render <site> <dir>   the portal's renderACL at that site, 
     render "host=$PFX-$1 user=postgres password=$PW dbname=portal_registry sslmode=disable" /router/config.json5 /router/rocksdb
 }
 
+reg_api() { # reg_api <site> <METHOD> <path> [json]  -> "<http status> <error code>", the code "-" when none
+  # One request to the portal's own routes at that site, as the operator
+  # (harness-schema call): the handler, the registry and the store's triggers
+  # as a deployment runs them. The error's message is left in $SCRATCH/reg_api.message.
+  local out
+  out="$(docker run --rm --network "$NET" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+    --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+    call "host=$PFX-$1 user=postgres password=$PW dbname=portal_registry sslmode=disable" "$2" "$3" ${4:+"$4"})"
+  sed -n 2p <<<"$out" > "$SCRATCH/reg_api.message"
+  head -1 <<<"$out"
+}
+
 reg_portal() { # reg_portal <site> <command> [args ...]   the portal's own code at that site: harness-schema <command> <dsn> [args]
   local s="$1" c="$2"; shift 2
   docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
