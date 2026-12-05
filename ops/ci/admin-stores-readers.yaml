@@ -1,0 +1,103 @@
+# Every file outside the migration tool that names an old admin database
+# (portal_registry, id_console_onboard, id_console_orgs) as a word, and how it
+# behaves when admin_stores_shared_database is true (ADR 1296). Read by
+# ops/ci/check-admin-stores-readers.py, which explains the classes:
+#
+#   pending       still opens the old database whatever the flag says
+#   follows-flag  opens it only while the flag is false; names the flag
+#   old-layout    describes or tests the old layout on purpose; opens nothing
+#   schema        names only the schema in goat_admin
+#
+# While any entry is pending, nothing outside a tests/ directory may set the
+# flag true: a goatnet whose flag is on would still have these readers on the
+# old databases.
+files:
+  # The store roles: database, owner, grants, DSNs, hub record.
+  - path: ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml
+    class: pending
+    why: portal_db_name, the database the portal store role creates and the portal's DSN names
+  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/**
+    class: pending
+    why: the role's tests run against the database portal_db_name names
+  - path: ops/ansible/roles/id-admin-console-store/defaults/main.yml
+    class: pending
+    why: the console's two databases, created by the role and named in its DSNs
+  - path: ops/ansible/roles/id-admin-console-store/tests/render-test.yml
+    class: pending
+    why: the role's render test asserts the DSNs name the old databases
+  - path: ops/goat-zenoh-portal/installer/hub.sql
+    class: pending
+    why: the hub installer runs in the portal's database
+  - path: ops/ansible/roles/goat-zenoh-portal/templates/portal.env.j2
+    class: pending
+    why: the portal's env file comments the database its DSN opens
+  - path: ops/postgres/spock/init/01-databases.sql
+    class: pending
+    why: a new site's first boot creates the three old databases
+  - path: ops/postgres/spock/conf/pg_hba.conf
+    class: pending
+    why: pg_hba admits each login to its old database only
+
+  # Readers outside the store roles.
+  - path: ops/ansible/roles/budget-notify/defaults/main.yml
+    class: pending
+    why: budget-notify reads the registry from portal_db_name, default portal_registry
+  - path: ops/ansible/roles/goat-zenoh/defaults/main.yml
+    class: pending
+    why: the Zenoh lazy registry reads the portal's database
+  - path: ops/ansible/roles/spock-hub-directives/defaults/main.yml
+    class: pending
+    why: the hub directives name the portal's database
+  - path: ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
+    class: pending
+    why: drift-watch reads each admin store's database
+  - path: ops/ansible/roles/spock-drift-watch/README.md
+    class: pending
+    why: describes drift-watch's reads of the admin databases
+  - path: ops/ansible/roles/spock-mesh-peering/defaults/main.yml
+    class: pending
+    why: the replication sets and the schema floor are keyed by database
+  - glob: ops/ansible/roles/spock-mesh-peering/tests/**
+    class: pending
+    why: the schema-floor test reads the floor keyed by database
+  - path: ops/scripts/portal_registry_pg.py
+    class: pending
+    why: the portal registry helper opens the portal's database
+  - path: ops/scripts/test_portal_registry_pg.py
+    class: pending
+    why: tests the helper's database name
+  - path: tests/test_portal_install_sql_refusal.py
+    class: pending
+    why: renders the store role with portal_db_name set to the old database
+  - glob: ops/compose/mgmt-host/monitoring/tests/**
+    class: pending
+    why: the Spock alert tests label series with the old database names
+  - glob: ops/postgres/spock/tests/partition-harness/**
+    class: pending
+    why: the island-mode partition harness creates and replicates the old databases
+  - path: ops/ci/check-admin-repset-tables.py
+    class: pending
+    why: matches each store's tables to replication sets keyed by database
+  - path: ops/ansible/tests/psql-search-path/test_login_owned_database.py
+    class: pending
+    why: builds the portal's old database to test the login-owned database guard
+  - path: docs/design/island-mode-multi-writer.md
+    class: pending
+    why: the island-mode design names the three databases and their replication sets
+  - path: docs/operations/portal-postgres-cutover.md
+    class: pending
+    why: the SQLite-to-Postgres cutover runbook moves a site's portal store into its old database
+  - path: docs/operations/id-console-postgres-cutover.md
+    class: pending
+    why: the SQLite-to-Postgres cutover runbook moves a site's console stores into their old databases
+
+  # The old layout on purpose.
+  - path: ops/ci/check-postgres-psql-search-path.py
+    class: old-layout
+    why: its self-test fixtures name a database in psql command lines; no database is opened
+  - path: ops/goat-zenoh-portal/internal/config/operator_keys_test.go
+    class: old-layout
+    why: a DSN string in a configuration parser test; no database is opened
+  - path: docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md
+    class: old-layout
+    why: a decision record states the layout as it was decided

@@ -2,6 +2,7 @@
 # paths / paths-ignore filter, each with its reason after the `#`.
 # A file named here must exist; remove its line when it gains a filter.
 acl-assertions.yml      # always reports a check; its jobs start the Rust build only when the ACL declaration, evaluator or Cargo inputs change
+admin-stores-readers.yml # the admin-stores readers check reads every tracked file, so a new reader of an old admin database can land in any path; it takes seconds
 agent-references.yml    # an assistant session link can land in any file, most often a doc; scans only the changed files
 codeql.yml              # every pull request carries a code-scanning result; a run that does not start leaves the commit unanalyzed. About three minutes, not a required check
 ci.yml                  # the public build and the always-on guards; its `changes` job decides which jobs need to run
