@@ -67,6 +67,15 @@
 #                   would have deleted. The hub makes those changes after the
 #                   heal (F-591; island-mode write inventory, N15).
 #
+#   Class 5 without the flag. On a goatnet of more than one site the
+#                   play decides the same by itself: a site whose Spock node
+#                   is not goatnet_hub_site never creates or deletes (nor
+#                   does any site while no hub is declared), and
+#                   the hub does so only while its Spock subscriptions for the
+#                   NetBird database all replicate
+#                   (ops/postgres/spock/cut-off/spock-cut-off.sh, run on the
+#                   site's primary); otherwise GB-295, before any write.
+#
 # Usage:
 #
 #   # Survey first — always start here (idempotent, read-only)
@@ -613,6 +622,18 @@
             | list
           }}
 
+    # Class 5 (design island-mode-multi-writer.md §3, ADR 1165): on a goatnet
+    # that declares a hub (goatnet_hub_site), only the hub creates or deletes a
+    # policy, and only while it replicates with every other site. Inside the
+    # replication delay two sites both read their subscriptions as replicating,
+    # so a cut-off read alone would let each create the same rule (F-591): a
+    # site that is not the hub is refused whatever its state. At the hub, the
+    # site's own Spock subscriptions for the NetBird database decide whether it
+    # is cut off (ops/postgres/spock/cut-off/spock-cut-off.sh, run on the
+    # site's primary). cut_off=true is a declared refusal on top of both.
+    - name: "Class 5: may this site create or delete NetBird state now"
+      ansible.builtin.include_tasks: tasks/netbird-class5-may-create.yml
+
     # F-591 / ADR 1165: a cut-off site may only PUT the policies it already
     # has. Everything this run would create or delete is known by now: the
     # missing permits above, the orphans (Phase 2.2) when reap_orphans is set,
@@ -630,7 +651,7 @@
           - _would_create | length == 0
           - _would_delete | length == 0
         fail_msg: |
-          GB-295: '{{ target_site }}' runs cut off (cut_off=true), so this run may only update the policies it already has, by their ids. It would have:
+          GB-295: {% if _c5_refuse | default(false) | bool %}{{ _c5_why }}{% else %}'{{ target_site }}' runs cut off (cut_off=true){% endif %}, so this run may only update the policies it already has, by their ids. It would have:
           {% for n in _would_create %}
             created policy '{{ n }}' (NetBird assigns its id)
           {% endfor %}
@@ -639,9 +660,9 @@
           {% endfor %}
           Nothing was written. A create or a delete runs at the hub after the
           heal: two cut-off sites that each create a rule leave two policies,
-          one per id (F-591). Run it again without cut_off=true once this site
-          reaches the hub, or run it at the hub.
-      when: cut_off | bool
+          one per id (F-591). Run it again at the hub once every site
+          replicates again (and without cut_off=true).
+      when: (cut_off | default(false) | bool) or _c5_refuse | bool
 
     - name: "POST missing policies"
       ansible.builtin.uri:

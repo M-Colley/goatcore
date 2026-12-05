@@ -4334,20 +4334,27 @@ entries:
   - code: GB-295
     tool: goatbuilder
     title: a cut-off site's access-rule run would have created a group, or created or deleted a policy
-    what: "ops/ansible/netbird-acl-cutover.yml or ops/ansible/netbird-acl-bootstrap.yml ran with cut_off=true, for a site cut off from the others. The flag is the operator's statement; nothing detects a cut. While cut off, a site may only update the access-rule policies it already has, by their ids, and may create no group: NetBird assigns a created policy's or group's id, so two cut-off sites that each create the same rule or group leave two of them after the heal, and a delete at one site is undone or doubled by the other. This run would have created a group, or created or deleted a policy (the message names each group and policy it would have created and each id it would have deleted), so it stopped before it wrote anything, updates included."
+    what: "ops/ansible/netbird-acl-cutover.yml or ops/ansible/netbird-acl-bootstrap.yml ran where a create or delete is not allowed: with cut_off=true, the operator's statement that the site is cut off; or, on a goatnet of more than one site, at a site whose Spock node is not the hub's (goatnet_hub_site names the hub's node: site_id with '-' as '_', plus '_a' with intra_site_pair), at the hub while one of its Spock subscriptions for the NetBird database is not replicating, or anywhere while the goatnet declares no hub (ops/postgres/spock/cut-off/spock-cut-off.sh, read on the site's primary; a state it cannot read counts as cut off). Only the hub creates or deletes, and only while it replicates: inside the replication delay two sites both read as replicating, and each would create the same rule. While cut off, a site may only update the access-rule policies it already has, by their ids, and may create no group: NetBird assigns a created policy's or group's id, so two cut-off sites that each create the same rule or group leave two of them after the heal, and a delete at one site is undone or doubled by the other. This run would have created a group, or created or deleted a policy (the message names each group and policy it would have created and each id it would have deleted), so it stopped before it wrote anything, updates included."
     causes:
       - the access-rule matrix names a rule the site has no policy for yet
       - the group taxonomy names a group the site does not have yet (netbird-acl-bootstrap.yml, which standup runs before the cutover)
       - reap_orphans=true, and the site holds a generated policy the matrix no longer names
       - enforce with the Default policy action delete
       - the teardown play, which only deletes
+      - "the run was at a site whose Spock node is not goatnet_hub_site, or at the hub while it is cut off (the message names the subscription and its state)"
+      - "the goatnet has more than one site (the site declares a netbird_mgmt replication set, or its NetBird database subscribes to another site) and declares no goatnet_hub_site"
     fixes:
       - "wait for the heal; the hub then runs ops/ansible/netbird-acl-bootstrap.yml and netbird-acl-cutover.yml without cut_off and makes the creates and deletes"
+      - "declare the hub's Spock node as goatnet_hub_site in the goatnet's group_vars (docs/design/island-mode-multi-writer.md, the hub's authority), then run it at the hub"
       - "when the message names only deletes: drop reap_orphans=true, or set the Default policy action to disable, and run again with cut_off=true"
     read: docs/design/island-mode-write-inventory.md
     exit: 2
     matches:
       - "runs cut off \\(cut_off=true\\)"
+      - "is not the goatnet's hub \\("
+      - "is the hub and is cut off from the other sites"
+      - "is the hub, but this run has no host of "
+      - "the goatnet declares no hub \\(goatnet_hub_site\\)"
 
   - code: GB-302
     tool: goatbuilder

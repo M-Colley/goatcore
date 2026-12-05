@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -123,11 +124,53 @@ class NetBird:
         self.server.shutdown()
 
 
-def run(tmp, nb, *extra, action="disable", plays=(PLAY,), taxonomy=None):
+# A stand-in for `docker exec <container> psql ...` on the site's primary: it
+# answers the two reads spock-cut-off.sh makes from FAKE_SPOCK ("none" = no
+# Spock; "fail" = psql fails; otherwise "<name>=<status>,..."), and records each
+# SQL it was given, so a test can show the read wrote nothing.
+FAKE_DOCKER = """#!/usr/bin/env bash
+sql="${@: -1}"
+printf '%s\n' "$sql" >> "$FAKE_DOCKER_LOG"
+case "$FAKE_SPOCK" in fail) echo "psql: connection refused" >&2; exit 2;; esac
+case "$sql" in
+  *to_regnamespace*) [ "$FAKE_SPOCK" = none ] && echo f || echo t ;;
+  *sub_show_status*) IFS=, ; for kv in $FAKE_SPOCK; do printf '%s|%s\n' "${kv%%=*}" "${kv#*=}"; done ;;
+  *) echo "unexpected SQL: $sql" >&2; exit 9 ;;
+esac
+"""
+
+
+def site(tmp, hub=None, spock="none", site_id="zagros", intra=False, mesh=False):
+    """An inventory where localhost is the primary of the site group zagros_hosts,
+    laid out as a real goatnet's: site_id (its Spock node is site_id with '-' as
+    '_', plus '_a' with intra_site_pair), goatnet_hub_site naming the hub's
+    Spock node (None: undeclared), a netbird_mgmt replication set when `mesh`,
+    and a docker on PATH that reports `spock` for the site's NetBird database."""
+    host = {"router_role": "A", "site_id": site_id, "intra_site_pair": intra}
+    if hub:
+        host["goatnet_hub_site"] = hub
+    if mesh:
+        host["spock_mesh_databases"] = [{"name": "netbird", "replication_sets": ["netbird_mgmt"]}]
+    inv = {"all": {"hosts": {"localhost": {"ansible_connection": "local", "ansible_python_interpreter": sys.executable}},
+                   "children": {"zagros_hosts": {"hosts": {"localhost": host}}}}}
+    (tmp / "inventory.yml").write_text(json.dumps(inv))
+    bindir = tmp / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "docker").write_text(FAKE_DOCKER)
+    (bindir / "docker").chmod(0o755)
+    return {"inventory": tmp / "inventory.yml", "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_SPOCK": spock,
+            "FAKE_DOCKER_LOG": str(tmp / "docker.log")}
+
+
+def run(tmp, nb, *extra, action="disable", plays=(PLAY,), taxonomy=None, at=None):
     (tmp / "taxonomy.yml").write_text(json.dumps(taxonomy or TAXONOMY))
     (tmp / "matrix.yml").write_text(json.dumps(matrix(action)))
     env = dict(os.environ, ZAGROS_NB_API_TOKEN="t", ANSIBLE_NOCOLOR="1", ANSIBLE_LOCAL_TEMP=str(tmp / "ansible"))
-    argv = ["ansible-playbook", "-i", "localhost,", *[str(p) for p in plays], "-e", "target_site=zagros",
+    inventory = "localhost,"
+    if at:
+        inventory = str(at["inventory"])
+        env.update({k: v for k, v in at.items() if k != "inventory"})
+    argv = ["ansible-playbook", "-i", inventory, *[str(p) for p in plays], "-e", "target_site=zagros",
             "-e", f"taxonomy_path={tmp / 'taxonomy.yml'}", "-e", f"matrix_path={tmp / 'matrix.yml'}",
             "-e", f"netbird_mgmt_url={nb.url}", "-e", "netbird_api_ca=public"]
     for e in extra:
@@ -262,3 +305,97 @@ def test_chained_without_cut_off_the_bootstrap_creates_a_missing_group_as_before
         assert ("POST", "/api/groups") in [(m, p) for m, p, _ in nb.writes], nb.writes
     finally:
         nb.close()
+
+
+# Class 5 without the flag (design island-mode-multi-writer.md §3; inventory
+# N15): on a goatnet that declares a hub, only the hub creates or deletes a
+# policy, and only while its Spock subscriptions for the NetBird database all
+# replicate. The play decides both by itself, before any write.
+@needs_ansible
+def test_a_site_that_is_not_the_hub_refuses_a_create_without_the_flag(tmp_path, drifted_and_missing):
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub="elburz_a", spock="sub_zagros_a_elburz_a=replicating", intra=True))
+    text = out.stdout + out.stderr
+    assert out.returncode != 0 and "GB-295" in text, text
+    assert "zagros_a is not the goatnet's hub (elburz_a)" in text, text
+    assert "infra to admin" in text, "names the policy it would have created"
+    assert nb.writes == [], f"a refusal writes nothing: {nb.writes}"
+
+
+@needs_ansible
+def test_a_site_that_is_not_the_hub_still_updates_existing_ids(tmp_path):
+    nb = NetBird([DEFAULT, policy("p-1", "admin to infra", "g-admin", "g-admin"),
+                  policy("p-2", "infra to admin", "g-infra", "g-admin")])
+    try:
+        out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub="elburz_a", spock="sub_zagros_a_elburz_a=replicating", intra=True))
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert [(m, p) for m, p, _ in nb.writes] == [("PUT", "/api/policies/p-1")], nb.writes
+    finally:
+        nb.close()
+
+
+@needs_ansible
+@pytest.mark.parametrize("spock,shown", [("sub_zagros_elburz=disabled", "sub_zagros_elburz disabled"),
+                                         ("sub_zagros_elburz=replicating,sub_zagros_tabriz=down", "sub_zagros_tabriz down"),
+                                         ("fail", "cannot read")])
+def test_the_hub_cut_off_refuses_a_create_without_the_flag(tmp_path, drifted_and_missing, spock, shown):
+    nb = drifted_and_missing
+    at = site(tmp_path, hub="zagros_a", spock=spock, intra=True)
+    out = run(tmp_path, nb, "mode=apply", at=at)
+    text = out.stdout + out.stderr
+    assert out.returncode != 0 and "GB-295" in text, text
+    assert shown in text, text
+    assert nb.writes == [], f"a refusal writes nothing: {nb.writes}"
+    reads = Path(at["FAKE_DOCKER_LOG"]).read_text()
+    assert all(w not in reads.upper() for w in ("INSERT", "UPDATE", "DELETE", "ALTER", "CREATE")), reads
+
+
+@needs_ansible
+def test_the_hub_replicating_creates(tmp_path, drifted_and_missing):
+    # goatnet_hub_site names the hub's Spock node: site_id plus _a with an intra-site pair.
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub="zagros_a", spock="sub_zagros_a_elburz_a=replicating", intra=True))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert sorted((m, p) for m, p, _ in nb.writes) == [("POST", "/api/policies"), ("PUT", "/api/policies/p-1")], nb.writes
+
+
+@needs_ansible
+def test_one_site_with_no_hub_declared_creates_as_before(tmp_path, drifted_and_missing):
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub=None, spock="fail"))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert ("POST", "/api/policies") in [(m, p) for m, p, _ in nb.writes], nb.writes
+
+
+@needs_ansible
+@pytest.mark.parametrize("hub,intra,site_id,creates", [
+    ("zagros", True, "zagros", False),           # the site name is not its node: zagros_a is not the hub zagros
+    ("zagros_a", False, "zagros", False),        # without the pair the node is zagros
+    ("zagros_west", False, "zagros-west", True),  # a hyphenated site_id: its node has '_'
+    ("zagros-west", False, "zagros-west", False),
+])
+def test_the_hub_is_compared_by_its_spock_node_name(tmp_path, drifted_and_missing, hub, intra, site_id, creates):
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub=hub, spock="sub_x=replicating", site_id=site_id, intra=intra))
+    text = out.stdout + out.stderr
+    if creates:
+        assert out.returncode == 0, text
+        assert ("POST", "/api/policies") in [(m, p) for m, p, _ in nb.writes], nb.writes
+    else:
+        assert out.returncode != 0 and "GB-295" in text and "is not the goatnet's hub (" + hub + ")" in text, text
+        assert nb.writes == [], nb.writes
+
+
+@needs_ansible
+@pytest.mark.parametrize("spock,mesh,shown", [
+    ("none", True, "it declares a netbird_mgmt replication set"),
+    ("sub_zagros_elburz=replicating", False, "replicating: 1 subscription(s)"),
+    ("sub_zagros_elburz=disabled", False, "cut off: sub_zagros_elburz disabled"),
+])
+def test_several_sites_with_no_hub_declared_refuse(tmp_path, drifted_and_missing, spock, mesh, shown):
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub=None, spock=spock, mesh=mesh))
+    text = out.stdout + out.stderr
+    assert out.returncode != 0 and "GB-295" in text, text
+    assert "the goatnet declares no hub (goatnet_hub_site)" in text and shown in text, text
+    assert nb.writes == [], nb.writes
