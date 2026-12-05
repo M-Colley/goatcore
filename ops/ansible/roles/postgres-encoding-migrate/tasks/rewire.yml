@@ -44,8 +44,8 @@
       {%- endfor -%}
       {{ out }}
 
-# 8.0, before any node's pass: the revocation guard and the hub directive
-# ledger on every member. A node's spock-mesh-peering pass installs them
+# 8.0, before any node's pass: the revocation guard, the hub directive
+# ledger and the network serial floor (inventory rule X15) on every member. A node's spock-mesh-peering pass installs them
 # locally and then reconciles revocation history by reading the PEER's
 # goat_revocations; a peer wired before the guard existed (its dump has none)
 # fails that read until its own pass runs later. A fresh build installs them
@@ -62,8 +62,10 @@
     {%- for d in spock_mesh_databases | default([{'name': spock_mesh_database | default('netbird')}]) -%}
       {%- set g = playbook_dir ~ '/../postgres/spock/revocation-guard/' ~ d.name ~ '.sql' -%}
       {%- set h = playbook_dir ~ '/../postgres/spock/hub-authority/' ~ d.name ~ '.sql' -%}
+      {%- set c = playbook_dir ~ '/../postgres/spock/network-serial/' ~ d.name ~ '.sql' -%}
       {%- if (spock_mesh_revocation_guard | default(true) | bool) and g is file -%}{%- set _ = out.append([d, g]) -%}{%- endif -%}
       {%- if (spock_mesh_hub_authority | default(true) | bool) and h is file -%}{%- set _ = out.append([d, h]) -%}{%- endif -%}
+      {%- if (spock_mesh_network_serial | default(true) | bool) and c is file -%}{%- set _ = out.append([d, c]) -%}{%- endif -%}
     {%- endfor -%}
     {{ out }}
   loop_control:

@@ -171,6 +171,7 @@
   when: >-
     (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
     or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+    or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
 
 # Postgres owning the database is not enough on its own: nothing in it (a table,
 # index, sequence, view or schema) may be owned by a role that is not a superuser
@@ -183,6 +184,7 @@
   when: >-
     (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
     or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+    or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
   register: spock_mesh_guard_db_objects
   changed_when: false
   failed_when: spock_mesh_guard_db_objects.rc != 0 or (spock_mesh_guard_db_objects.stdout | trim | length > 0)
@@ -246,6 +248,39 @@
   when:
     - spock_mesh_hub_authority | bool
     - spock_db.name in spock_mesh_hub_authority_sql
+
+# Counters on shared rows (inventory rule X15). goat_network_serial_served
+# and goat_setup_key_used are repset members, so they are created before the
+# repset is curated. Idempotent.
+- name: "spock-mesh | [{{ spock_db.name }}] install the network serial floor and the setup-key usage count"
+  # psql-search-path: only netbird — the triggers resolve names through the database's own path; postgres owns the database (checked above)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -q
+    stdin: "{{ lookup('ansible.builtin.file', spock_mesh_network_serial_sql[spock_db.name]) }}"
+  register: spock_mesh_network_serial_install
+  # The install locks accounts and setup_keys, and may lose a lock wait or a
+  # deadlock to a running NetBird or Spock apply transaction: retried.
+  retries: 3
+  delay: 5
+  until: spock_mesh_network_serial_install.rc == 0
+  changed_when: true
+  when:
+    - spock_mesh_network_serial | bool
+    - spock_db.name in spock_mesh_network_serial_sql
 
 - name: "spock-mesh | [{{ spock_db.name }}] curate repset membership per-table"
   ansible.builtin.command:

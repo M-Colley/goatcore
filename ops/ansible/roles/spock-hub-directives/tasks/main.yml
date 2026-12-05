@@ -37,6 +37,18 @@
     mode: "0644"
   become: true
 
+- name: Write this site's NetBird API token for netbird_push
+  no_log: true
+  diff: false
+  ansible.builtin.copy:
+    content: "{{ spock_hub_directives_netbird_token }}\n"
+    dest: "{{ spock_hub_directives_netbird_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  when: spock_hub_directives_netbird_token | length > 0
+
 - name: Install systemd units
   ansible.builtin.template:
     src: "{{ item }}.j2"

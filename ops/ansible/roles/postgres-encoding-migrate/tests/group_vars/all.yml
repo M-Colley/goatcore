@@ -16,6 +16,7 @@ spock_mesh_databases:
 # The fixture has no NetBird tables for the guards to attach to.
 spock_mesh_revocation_guard: false
 spock_mesh_hub_authority: false
+spock_mesh_network_serial: false
 ory_spock_enabled: false
 postgres_encoding_migrate_stop_units: [pemtest-absent.service]
 postgres_encoding_migrate_drain_seconds: 30

@@ -51,11 +51,22 @@
 #   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (55432),
 #   HARNESS_PORT_PG_B (55433), HARNESS_PORT_KRATOS_A (54434),
 #   HARNESS_PORT_KRATOS_B (54534), HARNESS_PORT_HYDRA (54445),
-#   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081).
+#   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081),
+#   HARNESS_PORT_NBM_A (58090), HARNESS_PORT_NBM_B (58091): a site's NetBird
+#   management API, for the hub directives applier (netbird-client.sh).
+#   A scenario argument with a slash is a file run as a scenario but outside
+#   inventory §10's coverage: the harness's own self-tests, selftest/*.sh.
 #   HARNESS_SHARD=i/n, with no scenario named, runs every n-th scenario file
 #   starting at the i-th (0-based, in sorted order), so n runs with i = 0..n-1
 #   run each scenario exactly once between them. HARNESS_LIST=1 prints the
 #   scenarios this run would take, one per line, and exits before any container.
+#   NetBird clients (netbird-client.sh, opt-in per scenario): nbc_up,
+#   nbc_key, nbc_enrol <site> <name> <key>, then nbc_serial / nbc_peers /
+#   nbc_received / nbc_ignored <name> and nbc_wait_serial <name> <min>: the
+#   network map serial and remote peer count a NetBird peer enrolled at a
+#   site's own management last accepted. Built and started only for a
+#   scenario that calls them; containers $PFX-nbm-<site> and $PFX-nbc-<name>,
+#   on HARNESS_NET; management's HTTP API on 127.0.0.1:HARNESS_PORT_NBM_<site>.
 #   A host port held by a client connection (open, or in TIME-WAIT) is waited
 #   for, up to TS_PORT_WAIT seconds (default 120); see ts_run_published in
 #   ../lib/two-site.sh.
@@ -69,7 +80,13 @@ cd "$HERE"
 # run's share of all of them (HARNESS_SHARD).
 select_scenarios() {
   local all=(scenarios/*.sh) i n k
-  if [[ $# -gt 0 ]]; then for k in "$@"; do echo "scenarios/$k.sh"; done; return; fi
+  if [[ $# -gt 0 ]]; then
+    for k in "$@"; do
+      # A name with a slash is a file (a harness self-test, selftest/*.sh), not an inventory scenario.
+      if [[ "$k" == */* ]]; then echo "$k"; else echo "scenarios/$k.sh"; fi
+    done
+    return
+  fi
   if [[ -z "${HARNESS_SHARD:-}" ]]; then printf '%s\n' "${all[@]}"; return; fi
   [[ "$HARNESS_SHARD" =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || { echo "HARNESS_SHARD is i/n with 0 <= i < n, not '$HARNESS_SHARD'" >&2; return 2; }
   i="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
@@ -125,12 +142,19 @@ PRESEED_TS="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]
 EXTRA=("$PFX-nb-a" "$PFX-nb-b" "$PFX-kratos-a" "$PFX-kratos-b" "$PFX-hydra-a")
 # shellcheck source=admin-stores.sh
 source "$HERE/admin-stores.sh"
+# shellcheck source=netbird-client.sh
+source "$HERE/netbird-client.sh"
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(select_scenarios "$@")
+[[ ${#files[@]} -gt 0 ]] || { echo "no scenario selected" >&2; exit 2; }
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { echo "KEEP=1, leaving containers up"; return; }
+  nbc_down
   ts_down "${EXTRA[@]}"
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+nbc_down
 ts_down "${EXTRA[@]}"
 
 eval "$("${PY[@]}" pins)"
@@ -141,6 +165,8 @@ docker pull -q "$NB_IMAGE" >/dev/null &
 docker pull -q "$KRATOS_IMAGE" >/dev/null &
 docker pull -q "$HYDRA_IMAGE" >/dev/null &
 admin_stores_build &
+# The NetBird client (netbird-client.sh) is built only when a scenario run here uses it.
+if grep -l 'nbc_' "${files[@]}" >/dev/null 2>&1; then nbc_build & fi
 
 echo "== bring up two sites"
 ts_up
@@ -177,7 +203,12 @@ goat_table() { [[ "$1" == goat_* ]]; }
 # out, so a later scenario's free pool skips the slots earlier scenarios
 # minted leaves for: a scenario asserts the slot it claimed, never a fixed idx
 # after another scenario has minted.
-insert_only_table() { goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes ]]; }
+# The X15 per-site counters (network-serial/netbird.sql) are goat tables updated
+# in place: they go back to baseline with accounts and setup_keys.
+insert_only_table() {
+  case "$1" in goat_network_serial_served|goat_setup_key_used) return 1 ;; esac
+  goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes ]]
+}
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
 nb_list="'$(IFS=,; echo "${NB_TABLES[*]}" | sed "s/,/','/g")'"
 for s in a b; do
@@ -291,7 +322,8 @@ wire() { # wire <db> <repset> [sql file ...]   (the files the roles install befo
   ts_sub_create "$db" "$repset"
 }
 wire netbird netbird_mgmt "$REPO/ops/postgres/spock/revocation-guard/netbird.sql" \
-                          "$REPO/ops/postgres/spock/hub-authority/netbird.sql"
+                          "$REPO/ops/postgres/spock/hub-authority/netbird.sql" \
+                          "$REPO/ops/postgres/spock/network-serial/netbird.sql"
 wire kratos  ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/kratos.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/kratos.sql"
 wire hydra   ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/hydra.sql"
@@ -432,13 +464,36 @@ pa_admin() { # pa_admin <site> <identity id>  -> yes|no: metadata_public.groups 
 # spock-hub-directives role installs, run here against one site.
 HUB=site_a
 DIRECTIVES_SH="$REPO/ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh"
+# The NetBird API token the applier carries out netbird_push with: a service
+# user's personal access token, written at A in the baseline (its rows
+# replicate), in a file only this user reads, as the role writes the site's
+# token.
+NB_TOKEN_FILE="$WORK/netbird-api-token"
+python3 -I - "$NB_TOKEN_FILE" <<'PY'
+import base64, hashlib, secrets, string, sys, zlib
+alnum = string.digits + string.ascii_uppercase + string.ascii_lowercase  # NetBird's base62 alphabet
+secret = "".join(secrets.choice(alnum) for _ in range(30))
+n, enc = zlib.crc32(secret.encode()), ""
+while n:
+    n, r = divmod(n, 62)
+    enc = alnum[r] + enc
+token = "nbp_" + secret + enc.rjust(6, "0")
+with open(sys.argv[1], "w") as f:
+    f.write(token)
+with open(sys.argv[1] + ".hash", "w") as f:
+    f.write(base64.b64encode(hashlib.sha256(token.encode()).digest()).decode())
+PY
+chmod 600 "$NB_TOKEN_FILE"
 for s in a b; do
   kport="KRATOS_ADMIN_$s"
+  nport="NBC_PORT_$s"
   cat > "$WORK/directives-$s.env" <<ENV
 HUB_DIRECTIVES_SITE=site_$s
 HUB_DIRECTIVES_HUB=$HUB
 HUB_DIRECTIVES_DBS="${DBS[*]}"
 HUB_DIRECTIVES_KRATOS=http://127.0.0.1:${!kport}
+HUB_DIRECTIVES_NETBIRD=http://127.0.0.1:${!nport}
+HUB_DIRECTIVES_NETBIRD_TOKEN_FILE=$NB_TOKEN_FILE
 HUB_DIRECTIVES_TEXTFILE=
 HUB_DIRECTIVES_POSTGRES=$PFX-$s
 HUB_DIRECTIVES_OWNER_REASSERT=true
@@ -536,6 +591,19 @@ nb a "INSERT INTO accounts (id, created_by, created_at, domain, domain_category,
                             network_identifier, network_net, network_serial)
       VALUES ('$ACCT', 'harness', now(), 'harness.test', 'private', true, 'harness-net',
               '{\"IP\":\"100.64.0.0\",\"Mask\":\"//8AAA==\"}', 0);"
+# The service user and token the hub directives applier calls management as.
+# Every column management's account load scans (sql_store.go, the users
+# query) is set: integration_ref_id is read into an int and cannot be NULL.
+# Name and email are empty: management decrypts a non-empty one with its
+# store encryption key, and a plaintext value fails every login.
+nb a "INSERT INTO users (id, account_id, role, is_service_user, non_deletable, service_user_name,
+                         auto_groups, blocked, pending_approval, created_at, issued,
+                         integration_ref_id, integration_ref_integration_type, email, name)
+      VALUES ('harness-directives', '$ACCT', 'admin', true, false, 'harness-directives', '[]', false, false, now(), 'api',
+              0, '', '', '');
+      INSERT INTO personal_access_tokens (id, user_id, name, hashed_token, expiration_date, created_by, created_at)
+      VALUES ('harness-directives', 'harness-directives', 'harness-directives', '$(cat "$NB_TOKEN_FILE.hash")',
+              now() + interval '1 day', 'harness-directives', now());"
 admin_stores_seed
 sync_all
 admin_stores_check_proxy
@@ -627,6 +695,9 @@ run_scenario() { # run_scenario <file>
   )
   rc=$?
   set -e
+  # A scenario's NetBird management and peers stop before the common
+  # conditions are read, so nothing they write lands after the compare.
+  if nbc_active; then nbc_down; sync_all; fi
   if [[ "$rc" != 0 ]]; then
     fail "harness error: the scenario's steps exited $rc"
     if [[ "$MODE" == delay ]]; then rd_clear "${DBS[@]}" 2>/dev/null || true; fi
@@ -651,9 +722,6 @@ run_scenario() { # run_scenario <file>
   fi
 }
 
-files=()
-while IFS= read -r f; do files+=("$f"); done < <(select_scenarios "$@")
-[[ ${#files[@]} -gt 0 ]] || { echo "no scenario selected" >&2; exit 2; }
 for f in "${files[@]}"; do run_scenario "$f"; done
 
 # Soak (SOAK_SECONDS > 0): run the same scenarios again, each pass with fresh
@@ -682,4 +750,15 @@ if [[ "${SOAK_SECONDS:-0}" -gt 0 ]]; then
   echo "== soak: ok"
 fi
 
-"${PY[@]}" coverage "$RESULTS"
+rc=0
+"${PY[@]}" coverage "$RESULTS" || rc=$?
+# A self-test is outside inventory §10, so the coverage gate does not read its
+# result: each one run is reported here, and one that failed fails the run.
+for f in "${files[@]}"; do
+  [[ "$f" == scenarios/* ]] && continue
+  n="$(basename "$f" .sh)"
+  st="$(awk -F'\t' -v n="$n" '$1 == n { print $2 }' "$RESULTS" | sort -u | paste -sd, -)"
+  echo "== self-test $n: ${st:-NOT RUN}"
+  [[ "$st" == PASS ]] || rc=1
+done
+exit "$rc"

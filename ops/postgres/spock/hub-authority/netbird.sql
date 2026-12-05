@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS public.goat_hub_directives (
                  'identity_edit',     -- subject: Kratos identity id; body.patch: JSON Patch
                  'identity_delete',   -- subject: Kratos identity id
                  'identity_resave',   -- subject: Kratos identity id
-                 'transfer_owner')),  -- subject: Kratos identity id; body.site: new owner
+                 'transfer_owner',    -- subject: Kratos identity id; body.site: new owner
+                 'netbird_push')),    -- subject: NetBird account id (inventory rule X15)
     subject  text        NOT NULL,
     body     jsonb       NOT NULL DEFAULT '{}'::jsonb,
     at       timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -52,11 +53,22 @@ ALTER TABLE public.goat_hub_directives ENABLE ALWAYS TRIGGER goat_hub_directives
 
 CREATE TABLE IF NOT EXISTS public.goat_hub_directive_applied (
     id       uuid        PRIMARY KEY,
-    verdict  text        NOT NULL CHECK (verdict IN ('applied', 'not_owner', 'refused_origin', 'failed')),
+    verdict  text        NOT NULL CHECK (verdict IN ('applied', 'not_owner', 'refused_origin', 'refused', 'failed')),
     origin   text,
     detail   text,
     at       timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+-- A ledger created before a kind or verdict was added takes the current
+-- lists. Every site installs this file before the hub issues a new kind: a
+-- row of a kind a site's check does not list fails at that site's apply.
+ALTER TABLE public.goat_hub_directives DROP CONSTRAINT IF EXISTS goat_hub_directives_kind_check;
+ALTER TABLE public.goat_hub_directives ADD CONSTRAINT goat_hub_directives_kind_check CHECK (kind IN (
+    'sever_site', 'restore_site', 'identity_edit', 'identity_delete', 'identity_resave', 'transfer_owner',
+    'netbird_push'));
+ALTER TABLE public.goat_hub_directive_applied DROP CONSTRAINT IF EXISTS goat_hub_directive_applied_verdict_check;
+ALTER TABLE public.goat_hub_directive_applied ADD CONSTRAINT goat_hub_directive_applied_verdict_check
+    CHECK (verdict IN ('applied', 'not_owner', 'refused_origin', 'refused', 'failed'));
 
 -- The Spock node whose commit wrote directive p_id, or NULL when it cannot
 -- be told (no commit timestamp kept, or an origin that is no Spock node).

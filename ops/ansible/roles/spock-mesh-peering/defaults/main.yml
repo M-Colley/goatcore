@@ -172,6 +172,10 @@ spock_mesh_netbird_mgmt_tables:
   - goat_revocations
   # Not a NetBird table: the hub's directives (ADR 1205), installed below.
   - goat_hub_directives
+  # Not NetBird tables: per-site counters (inventory rule X15), installed
+  # below. Each site writes only its own rows, so they never conflict.
+  - goat_network_serial_served
+  - goat_setup_key_used
 
 # Island mode, design 9.1 P3 (ADR 1165): the portal registry and the id
 # console's two stores, each in its own replication set. With these in a
@@ -304,6 +308,16 @@ spock_mesh_revocation_guard_sql:
 spock_mesh_hub_authority: true
 spock_mesh_hub_authority_sql:
   netbird: "{{ role_path }}/../../../postgres/spock/hub-authority/netbird.sql"
+
+# Counters on shared rows (inventory rule X15). accounts.network_serial never
+# goes down at a site and every site ends on the highest any site served;
+# value_collisions lists a setup key enrolled above its usage_limit across
+# sites. Its two tables are netbird_mgmt members, so the file is installed
+# before the repset is curated. Shared with the partition harness. Keyed by
+# database name.
+spock_mesh_network_serial: true
+spock_mesh_network_serial_sql:
+  netbird: "{{ role_path }}/../../../postgres/spock/network-serial/netbird.sql"
 
 # Where the expected-subscriptions metric goes (tasks/expected-metrics.yml):
 # node-exporter's textfile directory, root's on a host. The write takes its own

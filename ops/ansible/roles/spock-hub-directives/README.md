@@ -16,6 +16,17 @@ name) in the goatnet's group_vars. It acts on other sites only by inserting rows
 | `identity_delete <id>` | Kratos `DELETE`, only if this site owns the identity |
 | `identity_resave <id>` | Re-issues the identity's Kratos rows with the same ids (`goat_identity_resave`), only if this site owns it |
 | `transfer_owner <id>` (`body.site`) | Sets `metadata_admin.owner_site` through `goat_transfer_owner` in the Kratos database (the store refuses any other move of it), only if this site owns it now |
+| `netbird_push <account id>` | Makes this site's NetBird management push the account's network map to its peers after a partition heals (inventory rule X15): creates a disabled policy over the All group through the management API and deletes it. Carried out at every site, the hub included, once this site's netbird subscription from every peer is replicating and the peer's slot for it has confirmed the peer's current WAL; until then it stays pending. A disabled subscription (a severed site) is not waited on |
+
+`netbird_push` calls this site's management (`spock_hub_directives_netbird_url`, by default
+`https://<public_mgmt_fqdn>`) with the site's existing NetBird API token, `<SITE>_NB_API_TOKEN`
+from the operator's environment when the role runs, which the role writes to
+`/etc/spock-hub-directives.netbird-token` (root, 0600); the env file names only the file.
+With no URL or token the directive is recorded `refused` with GB-575, counted in
+`goat_hub_directives_unconfigured_total`, and the run exits 2: supply the token, re-run the
+role, and issue a new `netbird_push` at the hub. Every site installs the ledger SQL that
+lists the kind before the hub issues one: a row of a kind a site does not list fails at
+that site's apply.
 
 A directive whose commit came from a node other than the hub is recorded `refused_origin`
 and counted in `goat_hub_directives_refused_total`. One whose origin cannot be read yet is

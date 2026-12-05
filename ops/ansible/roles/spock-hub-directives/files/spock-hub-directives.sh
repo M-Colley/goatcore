@@ -16,13 +16,26 @@
 #      transfer_owner through goat_transfer_owner in its Kratos database,
 #      only when this site owns the identity
 #      (metadata_admin.owner_site; none recorded = the hub). Otherwise the row
-#      is recorded as not_owner and left to the owner.
+#      is recorded as not_owner and left to the owner;
+#   4. netbird_push (inventory rule X15) makes this site's NetBird management
+#      push the account's network map to the peers connected here, so they
+#      get what arrived by replication while the sites were cut off. Carried
+#      out once at every site, the hub included, and only when this site's
+#      netbird subscription from every peer is replicating and caught up with
+#      the peer's WAL; until then it is left pending for the next run. It
+#      creates a disabled policy over the All group through management's API
+#      and deletes it: each call bumps the serial and pushes, and a disabled
+#      policy changes no peer's map. With no management URL or token here it
+#      is recorded refused (GB-575).
 #
 # Inputs (from /etc/spock-hub-directives.env, or $HUB_DIRECTIVES_ENV_FILE):
 #   HUB_DIRECTIVES_SITE       this site's Spock node name
 #   HUB_DIRECTIVES_HUB        the hub's Spock node name (goatnet_hub_site)
 #   HUB_DIRECTIVES_DBS        Spock databases, space-separated
 #   HUB_DIRECTIVES_KRATOS     Kratos admin base URL; empty when no Kratos here
+#   HUB_DIRECTIVES_NETBIRD    this site's NetBird management base URL
+#   HUB_DIRECTIVES_NETBIRD_TOKEN_FILE  a file holding this site's NetBird API
+#                             token (<SITE>_NB_API_TOKEN), readable by root only
 #   HUB_DIRECTIVES_TEXTFILE   Prometheus textfile output; empty to skip
 #   HUB_DIRECTIVES_POSTGRES   the local Postgres container (postgres-a); psql runs
 #                             inside it as postgres, as spock-mesh-peering does,
@@ -35,7 +48,8 @@
 # result, the attempt number and the count of rows re-issued: never a row.
 #
 # Exit: 0 when every pending directive was recorded, 1 on config error,
-# 2 when a directive failed (recorded as failed; retried by hand, see README).
+# 2 when a directive failed or was refused for missing configuration (recorded
+# failed or refused; retried by hand, see README).
 
 set -euo pipefail
 
@@ -81,6 +95,63 @@ record() { # record <id> <verdict> <origin> <detail>
 }
 kratos() { # kratos <METHOD> <path> [json]
   curl -fsS -X "$1" "${HUB_DIRECTIVES_KRATOS%/}$2" -H 'Content-Type: application/json' ${3:+-d "$3"}
+}
+
+# netbird_push waits until this site has every peer's changes: each enabled
+# netbird subscription is replicating and its provider's slot for this site
+# has confirmed the provider's WAL position read at the start of the check.
+# The provider is read over the subscription's own connection, from inside
+# the local Postgres container. Prints what is not caught up; empty when all is.
+caught_up() {
+  local name status slot dsn target ok _
+  while IFS=$'\t' read -r name status slot dsn; do
+    [[ -n "$name" ]] || continue
+    if [[ "$status" != replicating ]]; then echo "$name is $status"; continue; fi
+    target=$(peer_sql "$dsn" "SELECT pg_current_wal_lsn();") || { echo "$name: provider not readable"; continue; }
+    ok=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      ok=$(peer_sql "$dsn" "SELECT confirmed_flush_lsn >= $(lit "$target")::pg_lsn FROM pg_catalog.pg_replication_slots WHERE slot_name = $(lit "$slot");") || ok=""
+      [[ "$ok" == t ]] && break
+      sleep 1
+    done
+    [[ "$ok" == t ]] || echo "$name: slot $slot has not confirmed $target"
+  done < <(spock_sql netbird "SELECT s.sub_name, st.status, s.sub_slot_name, i.if_dsn
+                                FROM spock.subscription s
+                                JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
+                                JOIN spock.sub_show_status() st ON st.subscription_name = s.sub_name
+                               WHERE s.sub_enabled;" | tr '|' '\t')
+}
+peer_sql() { # peer_sql <dsn> <statement>  -> one value from the provider
+  # The DSN holds the replicator's password: it goes in on stdin, never in an
+  # argument list, and psql's errors are dropped so it is never printed.
+  printf '%s\n' "$1" | docker exec -i -u postgres \
+    -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' \
+    "$HUB_DIRECTIVES_POSTGRES" \
+    sh -c 'IFS= read -r d; exec psql "$d connect_timeout=5" -X -q -v ON_ERROR_STOP=1 -At -c "$1" </dev/null' sh "$2" 2>/dev/null
+}
+
+netbird_api() { # netbird_api <METHOD> <path> [json]  -> body; the token goes in a header file, never in argv
+  local hdr rc=0
+  hdr=$(mktemp); chmod 600 "$hdr"
+  printf 'Authorization: Token %s\n' "$(tr -d '[:space:]' < "$HUB_DIRECTIVES_NETBIRD_TOKEN_FILE")" > "$hdr"
+  curl -fsS --max-time 30 -X "$1" "${HUB_DIRECTIVES_NETBIRD%/}$2" -H @"$hdr" -H 'Content-Type: application/json' ${3:+-d "$3"} || rc=$?
+  rm -f "$hdr"
+  return "$rc"
+}
+
+netbird_push() { # netbird_push <directive id> <account id>  -> detail on stdout; non-zero when it failed
+  local all pid body
+  all=$(sql netbird "SELECT id FROM groups WHERE account_id = $(lit "$2") AND name = 'All' ORDER BY id LIMIT 1;") || return 1
+  [[ -n "$all" ]] || { echo "account $2 has no All group here"; return 1; }
+  body=$(jq -cn --arg id "$1" --arg all "$all" '{name: ("goat-netbird-push-" + ($id | .[0:8])),
+          description: ("hub directive " + $id + ": netbird_push (inventory rule X15); deleted at once"),
+          enabled: false,
+          rules: [{name: "push", enabled: false, action: "accept", bidirectional: true, protocol: "all",
+                   sources: [$all], destinations: [$all]}]}')
+  pid=$(netbird_api POST /api/policies "$body" | jq -r '.id // empty') || return 1
+  [[ -n "$pid" ]] || { echo "management returned no policy id"; return 1; }
+  netbird_api DELETE "/api/policies/$pid" >/dev/null || { echo "pushed; the disabled policy $pid is left to delete"; return 1; }
+  echo "pushed twice (policy $pid created disabled and deleted)"
 }
 
 set_subs() { # set_subs <provider node> <enable|disable>
@@ -129,7 +200,7 @@ identity_act() { # identity_act <kind> <id> <body json>  -> detail on stdout; no
   esac
 }
 
-failed=0 refused=0 applied=0 unknown=0
+failed=0 refused=0 applied=0 unknown=0 unconfigured=0
 while IFS=$'\t' read -r id kind subject body origin; do
   [[ -n "$id" ]] || continue
   # No origin: the commit's timestamp and origin are not (yet) readable, so
@@ -163,6 +234,21 @@ while IFS=$'\t' read -r id kind subject body origin; do
       else
         record "$id" failed "$origin" "$detail"; failed=$((failed+1))
       fi ;;
+    netbird_push)
+      if [[ -z "${HUB_DIRECTIVES_NETBIRD:-}" || ! -s "${HUB_DIRECTIVES_NETBIRD_TOKEN_FILE:-}" ]]; then
+        detail="GB-575: no NetBird management URL (HUB_DIRECTIVES_NETBIRD) or API token file (HUB_DIRECTIVES_NETBIRD_TOKEN_FILE) at this site; supply <SITE>_NB_API_TOKEN to the spock-hub-directives role and re-issue the directive at the hub"
+        echo "spock-hub-directives: $detail" >&2
+        record "$id" refused "$origin" "$detail"; unconfigured=$((unconfigured+1)); continue
+      fi
+      behind=$(caught_up)
+      if [[ -n "$behind" ]]; then
+        echo "spock-hub-directives: $id netbird_push waits: $(tr '\n' ';' <<<"$behind")"; unknown=$((unknown+1)); continue
+      fi
+      if detail=$(netbird_push "$id" "$subject" 2>&1); then
+        record "$id" applied "$origin" "$detail"; applied=$((applied+1))
+      else
+        record "$id" failed "$origin" "$detail"; failed=$((failed+1))
+      fi ;;
   esac
 done < <(psqlc -At -F $'\t' -d netbird \
            -c "SELECT id, kind, subject, body::text, coalesce(origin, '') FROM goat_hub_directives_pending;")
@@ -190,8 +276,9 @@ if [[ -n "${HUB_DIRECTIVES_TEXTFILE:-}" ]]; then
   # a value would be refused whole by node_exporter, every series with it.
   n_refused=$(sql netbird "SELECT count(*) FROM goat_hub_directive_applied WHERE verdict = 'refused_origin';") || n_refused=
   n_failed=$(sql netbird "SELECT count(*) FROM goat_hub_directive_applied WHERE verdict = 'failed';") || n_failed=
+  n_unconf=$(sql netbird "SELECT count(*) FROM goat_hub_directive_applied WHERE verdict = 'refused';") || n_unconf=
   n_pending=$(sql netbird "SELECT count(*) FROM goat_hub_directives_pending;") || n_pending=
-  if [[ -z "$n_refused" || -z "$n_failed" || -z "$n_pending" ]]; then
+  if [[ -z "$n_refused" || -z "$n_failed" || -z "$n_pending" || -z "$n_unconf" ]]; then
     echo "spock-hub-directives: could not read the directive counts; metrics file left as it was" >&2
     exit 1
   fi
@@ -203,6 +290,9 @@ if [[ -n "${HUB_DIRECTIVES_TEXTFILE:-}" ]]; then
     echo "# HELP goat_hub_directives_failed_total Directives that failed at this site."
     echo "# TYPE goat_hub_directives_failed_total gauge"
     echo "goat_hub_directives_failed_total{site=\"$HUB_DIRECTIVES_SITE\"} $n_failed"
+    echo "# HELP goat_hub_directives_unconfigured_total Directives this site refused because what they need is not configured here (GB-575)."
+    echo "# TYPE goat_hub_directives_unconfigured_total gauge"
+    echo "goat_hub_directives_unconfigured_total{site=\"$HUB_DIRECTIVES_SITE\"} $n_unconf"
     echo "# HELP goat_hub_directives_pending Directives this site has not yet decided on."
     echo "# TYPE goat_hub_directives_pending gauge"
     echo "goat_hub_directives_pending{site=\"$HUB_DIRECTIVES_SITE\"} $n_pending"
@@ -240,5 +330,5 @@ if [[ -n "${HUB_DIRECTIVES_TEXTFILE:-}" ]]; then
   install -m 0644 "$tmp" "$HUB_DIRECTIVES_TEXTFILE"; rm -f "$tmp"
 fi
 
-echo "spock-hub-directives: $applied applied, $refused refused, $failed failed, $unknown left pending; $reasserted re-issued, $reassert_failed re-issue(s) failed"
-[[ "$failed" == 0 ]] || exit 2
+echo "spock-hub-directives: $applied applied, $refused refused, $unconfigured unconfigured, $failed failed, $unknown left pending; $reasserted re-issued, $reassert_failed re-issue(s) failed"
+[[ "$failed" == 0 && "$unconfigured" == 0 ]] || exit 2

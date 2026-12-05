@@ -16,3 +16,6 @@ spock_mesh_databases:
 # The fixture has no NetBird tables for the revocation guard to attach to;
 # the guard is covered by ops/postgres/spock/tests/partition-revoke.
 spock_mesh_revocation_guard: false
+# Nor accounts and setup_keys for the network serial floor; covered by the
+# partition harness (netbird-x15-enrol-both-sides-serial).
+spock_mesh_network_serial: false

@@ -9,8 +9,12 @@
 # (store/sql_store.go), the ordinary later write to the same rows.
 
 K_LATE=$(xid); K_DEL=$(xid)
+# B's use of the key A deleted finds no row at A; B's enrolment count for it
+# (goat_setup_key_used, inventory X15), in the same transaction, is logged
+# with it as discarded.
 EXPECT="
 a netbird exception setup_keys UPDATE:other 1
+a netbird exception goat_setup_key_used INSERT:other 1
 b netbird resolution setup_keys update_update:keep_local 1
 "
 

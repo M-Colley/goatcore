@@ -321,6 +321,18 @@
       loop: "{{ [peer_host, inventory_hostname] }}"
       changed_when: true
 
+    # Network serial floor and setup-key usage count (inventory rule X15) on
+    # BOTH ends, the same file spock-mesh-peering installs: its two tables are
+    # in the netbird seed set, so the data-only load needs them at the joiner.
+    - name: "seed | install the network serial floor on the peer and locally"
+      ansible.builtin.command:
+        argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
+               psql, -U, postgres, -d, netbird, -v, ON_ERROR_STOP=1, -q]
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/network-serial/netbird.sql') }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ [peer_host, inventory_hostname] }}"
+      changed_when: true
+
     # The dumps hold identity credentials. Everything from the dump to the
     # restore runs in one block whose `always` removes every copy (peer, this
     # node, the controller's staging dir), on success and on failure alike.

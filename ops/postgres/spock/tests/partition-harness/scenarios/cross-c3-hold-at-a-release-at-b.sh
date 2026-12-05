@@ -19,9 +19,12 @@
 
 R=$(xid); PROB=$(xid); P1=$(xid); P2=$(xid)
 # Both sites bump the network serial (B's, a second later, is kept); both
-# releases delete P1's probation row and put P1 back in the role group.
+# releases delete P1's probation row and put P1 back in the role group. A's
+# three bumps reach B after B's one: the first two are kept local at B; A's
+# served serial then raises B's (inventory X15) inside Spock's apply, so B's
+# row was last written by A and A's third bump applies without a conflict.
 EXPECT="
-b netbird resolution accounts update_update:keep_local 3
+b netbird resolution accounts update_update:keep_local 2
 b netbird resolution group_peers delete_delete:skip 1
 b netbird resolution group_peers insert_exists:keep_local 1
 "

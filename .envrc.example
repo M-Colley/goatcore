@@ -242,6 +242,9 @@ export GRAFANA_OIDC_CLIENT_SECRET=""  # SECRET
 # ops/ansible/roles/grant-keyd/defaults/main.yml
 export GRANT_KEYD_PORTAL_TOKEN=""  # SECRET
 
+# ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+export HUB_DIRECTIVES_NETBIRD_TOKEN_FILE=""  # SECRET
+
 # ops/compose/mgmt-host/docker-compose.ory.yml
 export HYDRA_SECRETS_COOKIE=""  # SECRET
 
@@ -2000,6 +2003,9 @@ export HUB_DIRECTIVES_HUB=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
 export HUB_DIRECTIVES_KRATOS=""
+
+# ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+export HUB_DIRECTIVES_NETBIRD=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
 export HUB_DIRECTIVES_OWNER_REASSERT=""
