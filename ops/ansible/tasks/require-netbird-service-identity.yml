@@ -29,7 +29,9 @@
 - name: "netbird-service-identity | load the registry entry for {{ nsi_identity }}"
   ansible.builtin.set_fact:
     _nsi: "{{ (lookup('file', role_path ~ '/../../../netbird/service-identities.yaml') | from_yaml).identities[nsi_identity] }}"
-    _nsi_goatnet: "{{ site_id | mandatory }}"
+    # A joining site (join_founder_site) replicates its founder's NetBird, so its
+    # goatnet's identities, service users and token variables are the founder's.
+    _nsi_goatnet: "{{ join_founder_site | default(site_id, true) | mandatory }}"
   when: nsi_enabled | default(true) | bool
 
 - name: "netbird-service-identity | derive this goatnet's token variable"

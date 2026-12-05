@@ -935,6 +935,9 @@ pub fn binding_alternatives(expr: &str, vars: &BTreeMap<String, String>, rvals: 
     // A literal name closes the lookup: `'ICAM_OIDC_' ~ (p.id …)` is computed, not a name.
     let literal = regex::Regex::new(r#"^['"]([A-Z][A-Z0-9_]*)['"]\s*\)"#).unwrap();
     let computed = regex::Regex::new(r#"^\(\s*(site_id_upper|site_id)\b(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
+    // The founder-first site a joining site's shared values are named by:
+    // ((join_founder_site | default(site_id, true)) | upper ...) + '_SUFFIX'.
+    let founder_first = regex::Regex::new(r#"^\(\s*\(\s*join_founder_site\s*\|\s*default\(\s*site_id\s*,\s*true\s*\)\s*\)(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
     let variable = regex::Regex::new(r#"^([a-z][a-z0-9_]*)\s*\)"#).unwrap();
     let mut names = Vec::new();
     for m in lookup.find_iter(expr) {
@@ -943,6 +946,8 @@ pub fn binding_alternatives(expr: &str, vars: &BTreeMap<String, String>, rvals: 
             c[1].to_string()
         } else if let Some(c) = variable.captures(rest) {
             name_in(&c[1], vars, rvals, 0)?
+        } else if let Some(c) = founder_first.captures(rest) {
+            site_name("join_founder_site", &c[1], &c[2], vars)?
         } else {
             let c = computed.captures(rest)?;
             site_name(&c[1], &c[2], &c[3], vars)?
@@ -955,13 +960,16 @@ pub fn binding_alternatives(expr: &str, vars: &BTreeMap<String, String>, rvals: 
     Some(names)
 }
 
-/// A computed name: site_id (or site_id_upper) through the filters, then the suffix.
+/// A computed name: site_id (or site_id_upper, or join_founder_site falling back
+/// to site_id) through the filters, then the suffix.
 fn site_name(base: &str, filters: &str, suffix: &str, vars: &BTreeMap<String, String>) -> Option<String> {
     let fallback = regex::Regex::new(r#"default\(\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
     let val = if base == "site_id_upper" {
         vars.get("site_id_upper").cloned().filter(|v| !v.is_empty()).or_else(|| fallback.captures(filters).map(|d| d[1].to_string()))?
     } else {
-        let sid = vars.get("site_id")?.to_uppercase();
+        let own = vars.get("site_id");
+        let founder = vars.get("join_founder_site").filter(|v| !v.is_empty() && base == "join_founder_site");
+        let sid = founder.or(own)?.to_uppercase();
         if filters.contains("replace") { sid.replace('-', "_") } else { sid }
     };
     (!val.contains('{')).then(|| format!("{val}{suffix}"))
@@ -981,6 +989,10 @@ fn name_in(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, 
     }
     if let Some(t) = templated.captures(&val) {
         return site_name(&t[1], &t[2], &t[3], vars);
+    }
+    let founder_first = regex::Regex::new(r#"^\{\{\s*\(\s*join_founder_site\s*\|\s*default\(\s*site_id\s*,\s*true\s*\)\s*\)([^}]*)\}\}([A-Z0-9_]+)$"#).unwrap();
+    if let Some(t) = founder_first.captures(&val) {
+        return site_name("join_founder_site", &t[1], &t[2], vars);
     }
     let t = hop.captures(&val).filter(|_| depth < 3)?;
     name_in(&t[1], vars, rvals, depth + 1).or_else(|| t.get(2).map(|m| m.as_str().to_string()).filter(|s| !s.is_empty()))
@@ -2888,6 +2900,27 @@ mod tests {
 
     /// goat-get's release token lives in its role defaults, not group_vars: the
     /// deploy gate must require it, as any one of its three names.
+    #[test]
+    fn a_joining_site_needs_its_founders_name_where_a_role_names_the_founder_first() {
+        // ((join_founder_site | default(site_id, true)) | upper ...) + '_SUFFIX': the
+        // founder's at a joining site, the site's own at a founder (onboard-runner's
+        // NetBird token). Mirrors tests/test_onboard_runner_joiner_token.py.
+        let expr = "{{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) + '_NB_API_TOKEN') }}";
+        let vars = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+        let none = BTreeMap::new();
+        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &none), Some(vec!["ZAGROS_NB_API_TOKEN".to_string()]));
+        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "zagros-b")]), &none), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
+        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "zagros-b"), ("join_founder_site", "")]), &none), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
+        // A variable holding the name, as the portal reads it.
+        let rvals: BTreeMap<String, String> = [("nb_env".to_string(), "{{ (join_founder_site | default(site_id, true)) | upper | replace('-', '_') }}_NB_API_TOKEN".to_string())].into();
+        let by_name = "{{ lookup('env', nb_env) }}";
+        assert_eq!(binding_alternatives(by_name, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &rvals), Some(vec!["ZAGROS_NB_API_TOKEN".to_string()]));
+        assert_eq!(binding_alternatives(by_name, &vars(&[("site_id", "zagros-b")]), &rvals), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
+        // A site_id-only name is unchanged at a joining site.
+        let own = "{{ lookup('env', (site_id | upper | replace('-', '_')) + '_PG_PASS') }}";
+        assert_eq!(binding_alternatives(own, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &none), Some(vec!["BETA_PG_PASS".to_string()]));
+    }
+
     #[test]
     fn a_role_default_secret_is_required() {
         let t = tempfile::tempdir().unwrap();

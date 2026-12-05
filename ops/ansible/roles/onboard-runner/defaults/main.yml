@@ -163,12 +163,14 @@ onboard_runner_portal_key_seed: "{{ lookup('env', (site_id | upper) + '_ONBOARD_
 onboard_runner_portal_key: ""   # set in tasks from onboard_runner_key_file
 # The site NetBird admin token — the native mesh-enrollment leg mints the setup
 # key with it (goat reads <SITE>_NB_API_TOKEN, e.g. ACME_NB_API_TOKEN). Inherent,
-# unchanged from the host-process shape.
+# unchanged from the host-process shape. A joining site (join_founder_site)
+# replicates its founder's NetBird and has no token of its own, so it reads the
+# founder's; onboard_runner_netbird_token_env names the same variable.
 # `| replace('-', '_')` is load-bearing: a hyphenated site_id (acme-prod) otherwise
 # derives "ACME-PROD_NB_API_TOKEN", which cannot be an env var name, so the
 # lookup silently returns "" and the role fails its own precondition with a
 # message that points at the portal key instead.
-onboard_runner_nb_api_token: "{{ lookup('env', (site_id | upper | replace('-', '_')) + '_NB_API_TOKEN') }}"
+onboard_runner_nb_api_token: "{{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) + '_NB_API_TOKEN') }}"
 # --- operator-action audit encrypt roster. When the runner mints on an
 #     operator's behalf, goat emits one OperatorActionV1 age-encrypted to these
 #     recipients; unset ⇒ goat falls back to a local plaintext log (no roster
@@ -243,7 +245,7 @@ onboard_runner_router_endpoint: "{{ portal_router_endpoint | default('', true) }
 # truth, so a correctly-configured goatnet needs no new declaration. An empty
 # value is written nowhere and leaves the table's entry standing.
 onboard_runner_netbird_mgmt_url: "https://{{ public_mgmt_fqdn }}"
-onboard_runner_netbird_token_env: "{{ (site_id | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
+onboard_runner_netbird_token_env: "{{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
 onboard_runner_netbird_site_prefix: "{{ site_id | upper }}"
 # Absent/unparseable is NOT false — goat leaves the table's value alone rather
 # than turning an intra-mesh transport on or off by omission.

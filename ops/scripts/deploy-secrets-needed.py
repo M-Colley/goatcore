@@ -102,10 +102,16 @@ def site_vars(repo, group):
     return out
 
 
+# The founder-first site a joining site's shared values are named by:
+# ((join_founder_site | default(site_id, true)) | upper ...) + '_SUFFIX'.
+FOUNDER_FIRST = r"""\(\s*\(\s*join_founder_site\s*\|\s*default\(\s*site_id\s*,\s*true\s*\)\s*\)"""
+
+
 def _env_arg(expr, i, svars, rvals=None):
     """The environment name a lookup('env', …) argument starting at expr[i] names, or None
     when it is computed from something this scan cannot resolve. Literal names, the one
-    computed shape the roles use: (site_id … | upper [| replace('-','_')]) +/~ '_SUFFIX',
+    computed shape the roles use: (site_id … | upper [| replace('-','_')]) +/~ '_SUFFIX'
+    (or ((join_founder_site | default(site_id, true)) …), the founder's at a joining site),
     and a variable (group value first, then the role's own) holding a literal name or
     "{{ site_id … }}_SUFFIX"."""
     rest = expr[i:]
@@ -115,6 +121,9 @@ def _env_arg(expr, i, svars, rvals=None):
     m = re.match(r"""([a-z][a-z0-9_]*)\s*\)""", rest)
     if m:
         return _name_in(m.group(1), svars, rvals or {})
+    m = re.match(FOUNDER_FIRST + r"""(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]""", rest)
+    if m:
+        return _site_name("join_founder_site", m.group(1), m.group(2), svars)
     m = re.match(r"""\(\s*(site_id_upper|site_id)\b(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]""", rest)
     if not m:
         return None
@@ -129,6 +138,9 @@ def _name_in(var, svars, rvals, depth=0):
     val = svars.get(var) or rvals.get(var) or ""
     if re.fullmatch(r"[A-Z][A-Z0-9_]*", val):
         return val
+    t = re.fullmatch(r"""\{\{\s*""" + FOUNDER_FIRST[2:] + r"""([^}]*)\}\}([A-Z0-9_]+)""", val)
+    if t:
+        return _site_name("join_founder_site", t.group(1), t.group(2), svars)
     t = re.fullmatch(r"""\{\{\s*(site_id_upper|site_id)\b([^}]*)\}\}([A-Z0-9_]+)""", val)
     if t:
         return _site_name(t.group(1), t.group(2), t.group(3), svars)
@@ -142,7 +154,8 @@ def _name_in(var, svars, rvals, depth=0):
 
 
 def _site_name(base, filters, suffix, svars):
-    """site_id (or site_id_upper) through the filters, then the suffix; None when unknown."""
+    """site_id (or site_id_upper, or join_founder_site falling back to site_id) through the
+    filters, then the suffix; None when unknown."""
     if base == "site_id_upper":
         val = svars.get("site_id_upper")
         if not val:
@@ -150,6 +163,8 @@ def _site_name(base, filters, suffix, svars):
             val = d.group(1) if d else None
         return (val + suffix) if val and "{" not in val else None
     sid = svars.get("site_id")
+    if base == "join_founder_site":
+        sid = svars.get("join_founder_site") or sid
     if not sid or "{" in sid:
         return None
     sid = sid.upper()
