@@ -1312,6 +1312,33 @@ scenarios:
       words, and the next key goes on. {A} has no forwarder, so no carrier: its GB-317 marks its
       own carrier checks NOT APPLICABLE, and the key's checks read {B}'s carrier rotation. The forced SPIRE CA rotation is not driven yet
       (spire-ca-rotation, BLOCKED).
+      Our CA is two more keys (units/rotation-keys.d/ca.sh), on a peering both sides declare
+      as package v2, with the drive naming its own CA pair (keys/ca-current*.pem, made from the
+      setup's CA; ca.pem and ca-key.pem are never written). ca, for each side: the harness
+      mints a next CA and the drive's key becomes the next CA's; `rotate <partner> ca announce --next-ca <pem>` runs, the record says
+      announced with the next CA, the partner confirms our package with both CAs' fingerprints
+      and admits it, our side confirms the agreement, admits and runs phases 11 to 13, our CA
+      file holds exactly the current and next CA (ca-file-both), and acceptance passes on both
+      sides; the site's core trusts the next CA, `rotate <partner> ca switch` runs, the record
+      says switched, and after admission and phases 11 to 13 every leaf is issued by the next
+      CA (ca-leaves-next), and every other key's material but the leaves is unchanged across
+      the switch (ca-kept-switch), with acceptance on both sides; the site's CA as goatbuilder
+      reads it moves to the next CA (FED_CA_CERT, the operator's profile certificate re-issued
+      under it and the context's roots; ca-profile-next is a setup check of that placement, not
+      a goatbuilder stage), `rotate <partner> ca retire` runs, the record says retired with the old CA retired, the partner takes our
+      package naming the next CA alone, our CA file holds the next CA alone (ca-file-next), and
+      every other key's material is unchanged across the retire (ca-kept-retire). kept-ca
+      compares across the announce. The partner's fingerprints are read from the CA files
+      the harness minted, as an operator reads their own CA aloud, never from our package.
+      ca-gap, for each side: the site's CA as goatbuilder reads it moves to a new CA first
+      (ca-gap-profile-next, a setup check), `rotate <partner> ca gap
+      --compromised --next-ca <pem>` runs to the partner's confirmation, the record says gap,
+      compromised, the old CA retired; the partner takes our package, the same gap again
+      re-issues our leaves under the new CA, and our CA file holds it alone. Once both sides
+      rotated, the partner's CA file for each side holds that side's new CA alone, and after
+      the gap each record is retired and still compromised (old-retired-ca,
+      old-retired-ca-gap). Both take --gap in samples-ca and samples-ca-gap. `rotate <partner>
+      ca distrust` is refused with GB-189 and not driven (ca-distrust, BLOCKED).
       Values are stored during and after every rotation and the last five of each flow are
       stored (samples-resume), and no .rotation-pending file remains. How much a flow may lose
       during a rotation is the operator's criterion of 4 Dec (rows B3 and B4): each rotating side
@@ -1385,6 +1412,81 @@ scenarios:
       - {id: samples-transport, step: "rot-samples-transport"}
       - {id: samples-signing, step: "rot-samples-signing"}
       - {id: spire-ca-rotation, step: "rot-spire-ca-rotation"}
+      - {id: rotate-ca-first-ran, step: "rot-rotate-ca-{A}-ran"}
+      - {id: rotated-ca-first, step: "rot-rotated-ca-{A}"}
+      - {id: kept-ca-first, step: "rot-kept-ca-{A}"}
+      - {id: partner-kept-ca-first, step: "rot-partner-kept-ca-{A}"}
+      - {id: acceptance-ca-first, step: "rot-acceptance-ca-{A}"}
+      - {id: rerun-after-ca-first, step: "rot-rerun-after-ca-{A}"}
+      - {id: refused-changed-nothing-ca-first, step: "rot-refused-ca-{A}-changed-nothing"}
+      - {id: rotate-ca-gap-first-ran, step: "rot-rotate-ca-gap-{A}-ran"}
+      - {id: rotated-ca-gap-first, step: "rot-rotated-ca-gap-{A}"}
+      - {id: kept-ca-gap-first, step: "rot-kept-ca-gap-{A}"}
+      - {id: partner-kept-ca-gap-first, step: "rot-partner-kept-ca-gap-{A}"}
+      - {id: acceptance-ca-gap-first, step: "rot-acceptance-ca-gap-{A}"}
+      - {id: rerun-after-ca-gap-first, step: "rot-rerun-after-ca-gap-{A}"}
+      - {id: refused-changed-nothing-ca-gap-first, step: "rot-refused-ca-gap-{A}-changed-nothing"}
+      - {id: ca-announced-first, step: "rot-ca-announced-{A}"}
+      - {id: ca-partner-step-announce-first, step: "rot-ca-partner-step-announce-{A}"}
+      - {id: ca-file-both-first, step: "rot-ca-file-both-{A}"}
+      - {id: acceptance-ca-announce-first, step: "rot-acceptance-ca-announce-{A}"}
+      - {id: ca-switch-ran-first, step: "rot-ca-switch-{A}-ran"}
+      - {id: ca-switched-first, step: "rot-ca-switched-{A}"}
+      - {id: ca-leaves-next-first, step: "rot-ca-leaves-next-{A}"}
+      - {id: acceptance-ca-switch-first, step: "rot-acceptance-ca-switch-{A}"}
+      - {id: ca-profile-next-first, step: "rot-ca-profile-next-{A}"}
+      - {id: ca-retire-ran-first, step: "rot-ca-retire-{A}-ran"}
+      - {id: ca-retired-first, step: "rot-ca-retired-{A}"}
+      - {id: ca-partner-step-retire-first, step: "rot-ca-partner-step-retire-{A}"}
+      - {id: ca-file-next-first, step: "rot-ca-file-next-{A}"}
+      - {id: ca-kept-switch-first, step: "rot-ca-kept-switch-{A}"}
+      - {id: ca-kept-retire-first, step: "rot-ca-kept-retire-{A}"}
+      - {id: ca-gap-profile-next-first, step: "rot-ca-gap-profile-next-{A}"}
+      - {id: ca-gap-recorded-first, step: "rot-ca-gap-recorded-{A}"}
+      - {id: ca-gap-partner-step-first, step: "rot-ca-partner-step-gap-{A}"}
+      - {id: ca-gap-resumed-ran-first, step: "rot-ca-gap-resumed-{A}-ran"}
+      - {id: ca-gap-leaves-next-first, step: "rot-ca-gap-leaves-next-{A}"}
+      - {id: ca-gap-file-next-first, step: "rot-ca-gap-file-next-{A}"}
+      - {id: rotate-ca-second-ran, step: "rot-rotate-ca-{B}-ran"}
+      - {id: rotated-ca-second, step: "rot-rotated-ca-{B}"}
+      - {id: kept-ca-second, step: "rot-kept-ca-{B}"}
+      - {id: partner-kept-ca-second, step: "rot-partner-kept-ca-{B}"}
+      - {id: acceptance-ca-second, step: "rot-acceptance-ca-{B}"}
+      - {id: rerun-after-ca-second, step: "rot-rerun-after-ca-{B}"}
+      - {id: refused-changed-nothing-ca-second, step: "rot-refused-ca-{B}-changed-nothing"}
+      - {id: rotate-ca-gap-second-ran, step: "rot-rotate-ca-gap-{B}-ran"}
+      - {id: rotated-ca-gap-second, step: "rot-rotated-ca-gap-{B}"}
+      - {id: kept-ca-gap-second, step: "rot-kept-ca-gap-{B}"}
+      - {id: partner-kept-ca-gap-second, step: "rot-partner-kept-ca-gap-{B}"}
+      - {id: acceptance-ca-gap-second, step: "rot-acceptance-ca-gap-{B}"}
+      - {id: rerun-after-ca-gap-second, step: "rot-rerun-after-ca-gap-{B}"}
+      - {id: refused-changed-nothing-ca-gap-second, step: "rot-refused-ca-gap-{B}-changed-nothing"}
+      - {id: ca-announced-second, step: "rot-ca-announced-{B}"}
+      - {id: ca-partner-step-announce-second, step: "rot-ca-partner-step-announce-{B}"}
+      - {id: ca-file-both-second, step: "rot-ca-file-both-{B}"}
+      - {id: acceptance-ca-announce-second, step: "rot-acceptance-ca-announce-{B}"}
+      - {id: ca-switch-ran-second, step: "rot-ca-switch-{B}-ran"}
+      - {id: ca-switched-second, step: "rot-ca-switched-{B}"}
+      - {id: ca-leaves-next-second, step: "rot-ca-leaves-next-{B}"}
+      - {id: acceptance-ca-switch-second, step: "rot-acceptance-ca-switch-{B}"}
+      - {id: ca-profile-next-second, step: "rot-ca-profile-next-{B}"}
+      - {id: ca-retire-ran-second, step: "rot-ca-retire-{B}-ran"}
+      - {id: ca-retired-second, step: "rot-ca-retired-{B}"}
+      - {id: ca-partner-step-retire-second, step: "rot-ca-partner-step-retire-{B}"}
+      - {id: ca-file-next-second, step: "rot-ca-file-next-{B}"}
+      - {id: ca-kept-switch-second, step: "rot-ca-kept-switch-{B}"}
+      - {id: ca-kept-retire-second, step: "rot-ca-kept-retire-{B}"}
+      - {id: ca-gap-profile-next-second, step: "rot-ca-gap-profile-next-{B}"}
+      - {id: ca-gap-recorded-second, step: "rot-ca-gap-recorded-{B}"}
+      - {id: ca-gap-partner-step-second, step: "rot-ca-partner-step-gap-{B}"}
+      - {id: ca-gap-resumed-ran-second, step: "rot-ca-gap-resumed-{B}-ran"}
+      - {id: ca-gap-leaves-next-second, step: "rot-ca-gap-leaves-next-{B}"}
+      - {id: ca-gap-file-next-second, step: "rot-ca-gap-file-next-{B}"}
+      - {id: old-retired-ca, step: "rot-old-retired-ca"}
+      - {id: old-retired-ca-gap, step: "rot-old-retired-ca-gap"}
+      - {id: samples-ca, step: "rot-samples-ca"}
+      - {id: samples-ca-gap, step: "rot-samples-ca-gap"}
+      - {id: ca-distrust, step: "rot-ca-distrust"}
       - {id: samples-resume, step: "rot-samples-resume"}
       - {id: samples-loss, step: "rot-samples-loss"}
       - {id: no-pending, step: "rot-no-pending"}

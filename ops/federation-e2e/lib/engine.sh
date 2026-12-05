@@ -283,6 +283,12 @@ gen_sovereign() { # $1 sovereign: its CA, its signing key, its operator's identi
   done
   ssh-keygen -q -t ed25519 -N '' -f "$d/keys/id_ed25519" -C "fed-e2e-$s"
   chmod 0644 "$d/keys/"*.pem "$d/keys/signing.key" "$d/keys/id_ed25519"
+  # FE2E_CA_FILE (a name other than ca): the CA pair the drive names as FED_CA_CERT and
+  # FED_CA_KEY, made here from this CA, so a unit can move the drive's CA while ca.pem and
+  # ca-key.pem stay the setup's (units/rotation-keys.d/ca.sh).
+  if [ "${FE2E_CA_FILE:-ca}" != ca ]; then
+    cp "$d/keys/ca.pem" "$d/keys/$FE2E_CA_FILE.pem"; cp "$d/keys/ca-key.pem" "$d/keys/$FE2E_CA_FILE-key.pem"
+  fi
   # Its own repository, as two organisations would hold.
   git clone -q --depth 1 --single-branch "file://$SRC" "$d/clone"
   git -C "$d/clone" checkout -q -B main

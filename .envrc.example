@@ -954,6 +954,9 @@ export FE2E_BURST_GAP_MS=""
 # ops/federation-e2e/units/burst.sh
 export FE2E_BURST_OVERFLOW=""
 
+# ops/federation-e2e/lib/engine.sh, ops/federation-e2e/units/nohand.sh …
+export FE2E_CA_FILE=""
+
 # ops/federation-e2e/lib/engine.sh, ops/federation-e2e/units/twodrivers.sh
 export FE2E_CORE=""
 

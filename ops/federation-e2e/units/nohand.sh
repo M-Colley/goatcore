@@ -351,9 +351,13 @@ nh_side_from_nothing() { # $1 us, $2 them, $3 "true" when this side listens
   # the peering entry's `forwarder: {endpoint, ansible_host}` (units/forwarder-gb.sh), and
   # NH_MTU_<side> its offer's measured MTU (default 1380; 1300 inside a forwarder's carrier).
   local fwd="" mtu=""; eval "fwd=\${NH_FORWARDER_$A:-}"; eval "mtu=\${NH_MTU_$A:-1380}"
-  python3 - "$c/ops/goatbuilder/goatbuilder.yaml" "$B" "$A" "$declares" "https://$DIRECTORY_IP:8443" "$offer" "$fwd" "$add" <<'PY'
+  # NH_PACKAGE_<side> (v1 or v2): the peering entry's `package:`, the package version this
+  # side emits; unset leaves goatbuilder's default (units/rotation-keys.d/ca.sh asks for v2).
+  local pkg=""; eval "pkg=\${NH_PACKAGE_$A:-}"
+  # FE2E_CA_FILE: the CA pair the operator declares (lib/engine.sh gen_sovereign), default ca.
+  python3 - "$c/ops/goatbuilder/goatbuilder.yaml" "$B" "$A" "$declares" "https://$DIRECTORY_IP:8443" "$offer" "$fwd" "$add" "$pkg" "${FE2E_CA_FILE:-ca}" <<'PY'
 import sys, yaml
-p, them, env, declares, url, offer, fwd, add = sys.argv[1:9]
+p, them, env, declares, url, offer, fwd, add, pkg, ca = sys.argv[1:11]
 text = open(p).read()
 cfg = yaml.safe_load(text)
 entry = {"with": them, "environment": env, "site": "home", "edge_class": "edge"}
@@ -365,9 +369,11 @@ if offer:
     entry["offer"] = [o for o in offer.split(",") if o]
 if fwd:
     entry["forwarder"] = {"endpoint": fwd, "ansible_host": fwd}
+if pkg:
+    entry["package"] = pkg
 if declares == "1":
     cfg.setdefault("secrets", {})["federation"] = {
-        "signing_key": "/etc/fed-e2e/signing.key", "ca_cert": "/etc/fed-e2e/ca.pem", "ca_key": "/etc/fed-e2e/ca-key.pem"}
+        "signing_key": "/etc/fed-e2e/signing.key", "ca_cert": f"/etc/fed-e2e/{ca}.pem", "ca_key": f"/etc/fed-e2e/{ca}-key.pem"}
     for e in cfg["environments"]:
         if e["name"] == env:
             e["peering_directory"] = {"url": url, "ca_cert": "/etc/fed-e2e/directory-ca.pem"}
