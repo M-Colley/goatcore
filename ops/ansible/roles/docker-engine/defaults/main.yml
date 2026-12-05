@@ -25,6 +25,10 @@ docker_engine_packages:
 docker_engine_apt_keyring: /etc/apt/keyrings/docker.asc
 docker_engine_apt_key_sha256: "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
 docker_engine_apt_sources_list: /etc/apt/sources.list.d/docker.list
+# The site bundle's apt source on the node, as standup-bundle-sources.yml writes it
+# (standup_bundle_apt_source). Docker's packages come from the bundle only when it
+# lists the bundle's mirror of Docker's source (tasks/source.yml).
+docker_engine_bundle_apt_source: /etc/apt/sources.list.d/00-goat-site-bundle.sources
 # Docker publishes one apt repository per distribution (download.docker.com/linux/<distro>).
 # The fact is "Ubuntu" or "Debian"; the repository path is the same word in lower case.
 docker_engine_apt_distro: "{{ ansible_distribution | lower }}"

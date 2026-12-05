@@ -181,11 +181,16 @@ stand-up or a join runs:
   <target> --sources` declares it and the bundle's key has the sha256 the
   role pins: apt installs that source's packages as root once they check
   against the key. A source not declared, without a key, or with another key
-  stops the run before the host is changed (GB-583). Offline, the roles that
-  install from those sources (`docker-engine`, `breakglass-node`) download no
-  key, list no internet source and refresh no apt cache
-  (`tests/test_standup_bundle_apt_sources.py` checks every task of both that
-  names an internet address), so their packages come from the bundle.
+  stops the run before the host is changed (GB-583). `docker-engine` takes
+  Docker's packages from the bundle when the bundle's apt source on the node
+  lists its mirror of Docker's source: it then downloads no key, lists no
+  internet source and refreshes no apt cache. Otherwise, offline or not, it
+  adds Docker's internet source, and where neither supplies docker-ce it
+  refuses with GB-591 before the install, naming both (built:
+  `ops/ansible/roles/docker-engine/tasks/source.yml`, tested in
+  `tests/test_docker_engine_source.py`). `breakglass-node` skips tailscale's
+  internet source offline. `tests/test_standup_bundle_apt_sources.py` checks
+  every task of both roles that names an internet address.
 - **Binaries** are copied from `bin/` to the path the role expects (built:
   `ops/ansible/standup-bundle-sources.yml` reads the manifest's items of kind
   `binary` and puts each `bin/<hex>` at its `dest`, under it by name when `dest`

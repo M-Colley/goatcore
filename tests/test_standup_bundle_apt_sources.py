@@ -130,6 +130,17 @@ class OtherAptSources(unittest.TestCase):
 
 
 OFFLINE = "lookup('env', 'GOAT_DEPLOY_OFFLINE')"
+# docker-engine skips Docker's internet source when the site bundle on the node
+# lists its mirror of Docker's source (roles/docker-engine/tasks/source.yml), not
+# on the offline flag: offline with no bundle, the role adds Docker's internet
+# source as it does online (GB-591 where neither supplies docker-ce).
+FROM_BUNDLE = "not docker_engine_from_bundle"
+
+
+def gated(label, when):
+    if label.startswith("docker-engine/"):
+        return FROM_BUNDLE in when
+    return any(OFFLINE in c and "!= '1'" in c for c in when)
 
 
 def tasks_with_conditions(node, when, out):
@@ -149,13 +160,13 @@ def tasks_with_conditions(node, when, out):
 
 
 class TheRolesOfOtherSourcesReachNothingOffline(unittest.TestCase):
-    """Offline (GOAT_DEPLOY_OFFLINE=1, as goatbuilder --offline sets it) the bundle's
-    mirror of each other apt source, listed by the play with the key the checkout
-    pins, is where its packages come from. The roles that install from those sources
-    (ops/goatbuilder/apt-sources.yaml) reach no internet address: every task naming
-    one is gated off offline (the key download, the internet source line), and no
-    apt task refreshes its cache offline. The packages still install from the indexes
-    the play's apt-get update read."""
+    """The bundle's mirror of each other apt source, listed by the play with the key
+    the checkout pins, is where its packages come from. The roles that install from
+    those sources (ops/goatbuilder/apt-sources.yaml) then reach no internet address:
+    every task naming one, and every apt refresh, is gated off: for docker-engine
+    when the bundle lists Docker's mirror on the node, for breakglass-node offline
+    (GOAT_DEPLOY_OFFLINE=1, as goatbuilder --offline sets it). The packages still
+    install from the indexes the play's apt-get update read."""
 
     def roles(self):
         decl = yaml.safe_load((ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())["sources"]
@@ -174,9 +185,12 @@ class TheRolesOfOtherSourcesReachNothingOffline(unittest.TestCase):
         seen = 0
         for label, task, when in self.each_task():
             body = json.dumps({k: v for k, v in task.items() if k not in ("name", "when")}, default=str)
+            # A message that names an address reaches nothing.
+            if {"ansible.builtin.assert", "assert", "ansible.builtin.fail", "fail", "ansible.builtin.debug", "debug"} & set(task):
+                continue
             if "http://" in body or "https://" in body:
                 seen += 1
-                self.assertTrue(any(OFFLINE in c and "!= '1'" in c for c in when), f"{label} reaches the internet offline: {when}")
+                self.assertTrue(gated(label, when), f"{label} reaches the internet with the bundle's source listed: {when}")
         self.assertGreaterEqual(seen, 4, "the key downloads and the source lines of both roles")
 
     def test_no_apt_task_refreshes_offline(self):
@@ -184,8 +198,7 @@ class TheRolesOfOtherSourcesReachNothingOffline(unittest.TestCase):
             apt = task.get("ansible.builtin.apt") or task.get("apt")
             if not isinstance(apt, dict) or not apt.get("update_cache"):
                 continue
-            gated = any(OFFLINE in c and "!= '1'" in c for c in when)
-            self.assertTrue(gated or (isinstance(apt["update_cache"], str) and OFFLINE in apt["update_cache"]),
+            self.assertTrue(gated(label, when) or (isinstance(apt["update_cache"], str) and OFFLINE in apt["update_cache"]),
                             f"{label} refreshes apt offline: update_cache {apt['update_cache']!r}")
 
     def test_the_install_from_docker_s_source_runs_offline(self):
