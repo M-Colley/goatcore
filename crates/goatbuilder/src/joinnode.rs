@@ -1403,20 +1403,98 @@ pub(crate) fn mesh_dns_token_gate(r: &str, token: &str) -> String {
 /// it runs a resolver of its own. goat-coredns.yml puts a CoreDNS replica of
 /// the goatnet's zone on the node, and registers the site's own nameserver
 /// group, `<site>-mesh-dns`, which lists this replica first and the founder's
-/// second. The group is written through the founder's management API, the
-/// one writer, as standup writes the founder's. A gate before it refuses an
-/// unset or unresolved founder API token (GB-281); a site with no zone file to
-/// serve is refused when the plan is made (GB-280).
-#[allow(clippy::too_many_arguments)]
-fn mesh_dns(ev: &mut Vec<Phase>, repo: &Path, gv: &Path, site: &str, founder: &str, node: &str, pre: &str, inv: &str) -> Result<()> {
+/// second. A gate before it refuses an unset or unresolved API token
+/// (GB-281); a site with no zone file to serve is refused when the plan is
+/// made (GB-280).
+///
+/// NetBird assigns a created nameserver group's id, so on a goatnet with a hub
+/// (`goatnet_hub_site`) only the hub creates one (class 5, GB-560). There the
+/// node's run writes no NetBird object (`mesh_dns_register_group=false`), and
+/// the group is written by the play's NetBird part (`--tags
+/// netbird-nameserver`) run on the hub's group, through the hub's management,
+/// with the joiner's servers and names given to it: the play's class-5 check
+/// then judges the hub, as the `*-at-hub` steps are judged. With no hub named,
+/// or one that no `<site_id>_hosts` group is, the node's run writes the group
+/// through the founder's management.
+fn mesh_dns(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
+    let Converge { repo, gv, site_group, founder_site: founder, founder_group, pre, inv, .. } = *cx;
+    let (site, node) = (cx.o.site, cx.o.node);
     let r = repo.display().to_string();
-    let MeshDns { zone, dir, first_name, group_name, api, token, peer_group } = mesh_dns_values(repo, gv, site, founder)?;
+    let m = mesh_dns_values(repo, gv, site, founder)?;
+    let MeshDns { zone, dir, first_name, group_name, api, token, peer_group } = &m;
     let p = |kind: &'static str, label: String, cmd: String| Phase { n: 13, kind, label, cmd, writes: Vec::new() };
-    // The token is resolved through the injector, as the play reads it; its
-    // value is never printed or put on a command line.
-    ev.push(p("GATE", format!("[mesh DNS] the founder's management API token ({token}) resolves, before anything registers the site's nameserver group"), mesh_dns_token_gate(&r, &token)));
-    ev.push(p("A", format!("[mesh DNS] a replica of the goatnet's zone ({zone}, ops/dns/{dir}/mesh-hosts) on the node, and the site's own nameserver group {group_name}, this replica first and {founder}'s second, written through {founder}'s management: a site cut off from {founder} still resolves the goatnet's names"), format!("cd '{r}/ops/ansible' && {pre} {inv} goat-coredns.yml -l {node} -e mesh_dns_zone_dir_name={} -e mesh_coredns_smoke_test_name={} -e netbird_nameserver_group_name={} -e netbird_api={} -e netbird_api_token_envvar={} -e mesh_dns_peer_replica_group={}", sh_word(&dir), sh_word(&first_name), sh_word(&group_name), sh_word(&api), sh_word(&token), sh_word(&peer_group))));
+    let replica = format!("cd '{r}/ops/ansible' && {pre} {inv} goat-coredns.yml -l {node} -e mesh_dns_zone_dir_name={} -e mesh_coredns_smoke_test_name={}", sh_word(dir), sh_word(first_name));
+    // The hub as the play's class-5 check reads it: the site's own
+    // goatnet_hub_site, else group_vars/all's.
+    let Some((hub, hub_group)) = declared_hub(repo, site_group) else {
+        // The token is resolved through the injector, as the play reads it; its
+        // value is never printed or put on a command line.
+        ev.push(p("GATE", format!("[mesh DNS] the founder's management API token ({token}) resolves, before anything registers the site's nameserver group"), mesh_dns_token_gate(&r, token)));
+        ev.push(p("A", format!("[mesh DNS] a replica of the goatnet's zone ({zone}, ops/dns/{dir}/mesh-hosts) on the node, and the site's own nameserver group {group_name}, this replica first and {founder}'s second, written through {founder}'s management: a site cut off from {founder} still resolves the goatnet's names"), format!("{replica} -e netbird_nameserver_group_name={} -e netbird_api={} -e netbird_api_token_envvar={} -e mesh_dns_peer_replica_group={}", sh_word(group_name), sh_word(api), sh_word(token), sh_word(peer_group))));
+        return Ok(());
+    };
+    let h = mesh_dns_at_hub(repo, site, site_group, founder_group, &m, &hub, &hub_group)?;
+    ev.push(p("GATE", format!("[mesh DNS] the hub's management API token ({}) resolves, before the node changes; the play asserts it on every run", h.token), mesh_dns_token_gate(&r, &h.token)));
+    ev.push(p("A", format!("[mesh DNS] a replica of the goatnet's zone ({zone}, ops/dns/{dir}/mesh-hosts) on the node; it writes no NetBird object: the site's nameserver group is written at the goatnet's hub, next"), format!("{replica} -e netbird_api_token_envvar={} -e mesh_dns_register_group=false", sh_word(&h.token))));
+    ev.push(p("A", format!("[mesh DNS] the site's own nameserver group {group_name}, {node}'s replica first and {founder}'s second, written at the goatnet's hub ({hub}, {hub_group}; goat-coredns.yml's NetBird part, whose class-5 check judges the hub): a site cut off from {founder} still resolves the goatnet's names"), mesh_dns_hub_cmd(&r, pre, inv, &m, &h, node, &format!("\\\"{node}\\\""))));
     Ok(())
+}
+
+/// Where a joining site's nameserver group is written when the goatnet names
+/// a hub (class 5, GB-560): the hub's group, its management and that
+/// management's token variable, and the site's handset switch.
+#[derive(Debug, Clone)]
+pub(crate) struct MeshDnsHub {
+    pub group: String,
+    pub api: String,
+    pub token: String,
+    pub handset: String,
+}
+
+/// The hub's management, named as the founder's is (mesh_dns_values): the
+/// founder's own when the hub is the founder's group. The site's handset
+/// group (ADR 1175), under the site's own names, when the site turns it on;
+/// never the hub's.
+pub(crate) fn mesh_dns_at_hub(repo: &Path, site: &str, site_group: &str, founder_group: &str, m: &MeshDns, hub: &str, hub_group: &str) -> Result<MeshDnsHub> {
+    let (api, token) = if hub_group == founder_group {
+        (m.api.clone(), m.token.clone())
+    } else {
+        let plain = |k: &str| group_value(repo, hub_group, k).and_then(|v| v.as_str().map(|t| t.trim().to_string())).filter(|v| !v.is_empty() && !v.contains("{{"));
+        let Some(api_zone) = plain("public_mgmt_fqdn").or_else(|| plain("site_dns_zone")) else {
+            return Err(goat_errors::coded("GB-497", format!("{site}'s nameserver group is written through the goatnet's hub's management ({hub}), and group_vars/{hub_group} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there, then run again")).into());
+        };
+        (format!("https://{api_zone}/api"), format!("{}_NB_API_TOKEN", hub_group.trim_end_matches("_hosts").to_uppercase()))
+    };
+    let own = crate::ansible_yaml::group_vars(repo, site_group).ok().unwrap_or_default();
+    let all = crate::ansible_yaml::group_vars(repo, "all").ok().unwrap_or_default();
+    let handset = if own.get("handset_dns_enabled").or_else(|| all.get("handset_dns_enabled")).is_some_and(ansible_bool) {
+        let prefix = own.get("netbird_site_prefix").and_then(|v| v.as_str()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !v.contains("{{")).unwrap_or_else(|| site.to_uppercase());
+        format!("-e handset_dns_enabled=true -e handset_dns_group_name={} -e handset_dns_group_member={}", sh_word(&format!("{site}-handset-dns")), sh_word(&format!("{prefix}-HANDSET")))
+    } else {
+        "-e handset_dns_enabled=false".to_string()
+    };
+    Ok(MeshDnsHub { group: hub_group.to_string(), api, token, handset })
+}
+
+/// The hub's run of goat-coredns.yml's NetBird part for a joining site's
+/// nameserver group: limited to the hub's group, so the play's class-5 check
+/// judges the hub, with the site's servers (`host`, and `index`, the Jinja
+/// key of its first replica in hostvars) first and the founder's second.
+pub(crate) fn mesh_dns_hub_cmd(r: &str, pre: &str, inv: &str, m: &MeshDns, h: &MeshDnsHub, host: &str, index: &str) -> String {
+    let peer = &m.peer_group;
+    // JSON, so Ansible takes it as the list the play's own default builds;
+    // its templates are resolved against the run's inventory.
+    let servers = format!(r#"{{"mesh_dns_servers": [{{"host": "{host}", "mesh_ip": "{{{{ hostvars[{index}].mesh_ip_a }}}}"}}, {{"host": "{{{{ groups[\"{peer}\"][0] }}}}", "mesh_ip": "{{{{ hostvars[groups[\"{peer}\"][0]].mesh_ip_a }}}}"}}]}}"#);
+    format!("cd '{r}/ops/ansible' && {pre} {inv} goat-coredns.yml -l {} --tags netbird-nameserver -e netbird_nameserver_group_name={} -e netbird_nameserver_domain={} -e netbird_api={} -e netbird_api_token_envvar={} {} -e {}", h.group, sh_word(&m.group_name), sh_word(&m.zone), sh_word(&h.api), sh_word(&h.token), h.handset, sh_quote(&servers))
+}
+
+/// The goatnet's hub as a joining site's group_vars (or group_vars/all)
+/// name it, a plain value, and the inventory group that is that Spock node.
+pub(crate) fn declared_hub(repo: &Path, site_group: &str) -> Option<(String, String)> {
+    let plain = |g: &str| group_value(repo, g, "goatnet_hub_site").and_then(|v| v.as_str().map(|t| t.trim().to_string())).filter(|v| !v.is_empty() && !v.contains("{{"));
+    let hub = plain(site_group).or_else(|| plain("all"))?;
+    let group = hub_group(repo, &hub)?;
+    (group != site_group).then_some((hub, group))
 }
 
 /// A single-host joining site's observability stack (gate row I3). A site
@@ -1790,7 +1868,7 @@ impl Converge<'_> {
             "front-door" => self.front_door(ev),
             "health-publishers" => self.health_publishers(ev)?,
             // The site's own mesh DNS replica (ADR 1235).
-            "mesh-dns" => mesh_dns(ev, repo, gv, site, founder_site, node, pre, inv)?,
+            "mesh-dns" => mesh_dns(self, ev)?,
             // A single-host site's observability stack (gate row I3).
             "single-host-obs" => single_host_obs(self, ev)?,
             // A joining site's read-only NetBird dashboard (gate rows I3, I1).
@@ -5696,6 +5774,60 @@ mod tests {
         let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-280"), "{e}");
         assert!(e.to_string().contains("zagros.example.org"), "{e}");
+    }
+
+    /// Class 5 (GB-560): NetBird assigns a nameserver group's id, so only the
+    /// goatnet's hub creates one. With a hub named, the joiner's node gets the
+    /// zone's replica and writes no NetBird object (mesh_dns_register_group
+    /// false); the site's group is then written by goat-coredns.yml's NetBird
+    /// part run on the hub's group, through the hub's management, listing the
+    /// joiner's replica first and the founder's second, so the play's class-5
+    /// check judges the hub. The hub's own handset group is never touched.
+    #[test]
+    fn a_joiners_mesh_dns_group_is_written_at_the_hub() {
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        std::fs::write(gvd.join("all.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        // Phase 13's goat-coredns.yml steps, as (label, command).
+        let steps = || -> Vec<(String, String)> {
+            plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().into_iter().filter(|p| p.cmd.contains("goat-coredns.yml")).map(|p| (p.label, p.cmd)).collect()
+        };
+        let dns = steps();
+        assert_eq!(dns.len(), 2, "{dns:#?}");
+        let (node, hub) = (&dns[0].1, &dns[1].1);
+        // No step runs the play at the joiner with the group write on.
+        for (_, c) in dns.iter().filter(|(_, c)| c.contains(" -l node-x ")) {
+            assert!(c.contains("-e mesh_dns_register_group=false"), "{c}");
+        }
+        assert!(node.contains(" goat-coredns.yml -l node-x ") && node.contains("-e mesh_dns_register_group=false"), "{node}");
+        // The play asserts its API token before any task (whatever the switch),
+        // so the node's run names the hub's token too, and its gate comes first.
+        assert!(node.contains("-e netbird_api_token_envvar=ZAGROS_NB_API_TOKEN"), "{node}");
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let gate = ph.iter().position(|p| p.kind == "GATE" && p.cmd.contains("GB-281")).expect("the token gate");
+        assert!(ph[gate + 1].cmd.contains("mesh_dns_register_group=false"), "the gate comes before the node's run: {}", ph[gate + 1].cmd);
+        assert!(!node.contains("netbird-nameserver"), "{node}");
+        for want in [" goat-coredns.yml -l zagros_hosts --tags netbird-nameserver ", "-e netbird_nameserver_group_name=zagros-b-mesh-dns ", "-e netbird_nameserver_domain=zagros.example.org ",
+                     "-e netbird_api=https://netbird.zagros.example.org/api ", "-e netbird_api_token_envvar=ZAGROS_NB_API_TOKEN ", "-e handset_dns_enabled=false",
+                     r#"'{"mesh_dns_servers": [{"host": "node-x", "mesh_ip": "{{ hostvars[\"node-x\"].mesh_ip_a }}"}, {"host": "{{ groups[\"zagros_hosts\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"zagros_hosts\"][0]].mesh_ip_a }}"}]}'"#] {
+            assert!(hub.contains(want), "{want:?} in {hub}");
+        }
+        assert!(!hub.contains("mesh_dns_register_group=false"), "{hub}");
+        assert!(dns[1].0.contains("hub (zagros"), "{}", dns[1].0);
+        // The joiner's own handset group, when it turns handset DNS on, is
+        // written at the hub under the joiner's names.
+        std::fs::write(gvd.join("zagros_b_hosts/handset.yml"), "handset_dns_enabled: true\n").unwrap();
+        let hub = steps()[1].1.clone();
+        for want in ["-e handset_dns_enabled=true ", "-e handset_dns_group_name=zagros-b-handset-dns ", "-e handset_dns_group_member=ZAGROS-B-HANDSET"] {
+            assert!(hub.contains(want), "{want:?} in {hub}");
+        }
+        // No hub named: one step at the node, as before (one site: class 5
+        // has nothing to decide).
+        std::fs::remove_file(gvd.join("all.yml")).unwrap();
+        let dns = steps();
+        assert_eq!(dns.len(), 1);
+        assert!(dns[0].1.contains(" -l node-x ") && !dns[0].1.contains("mesh_dns_register_group"), "{}", dns[0].1);
     }
 
     /// Gate row I3, ADR 1164: a joining site's core node runs the site's own

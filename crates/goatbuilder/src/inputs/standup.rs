@@ -258,6 +258,14 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
                 "<founder, - as _>_hosts: its first host is the second replica",
             ),
         ));
+        // On a goatnet that names a hub, the group is written there (class 5, GB-560).
+        if let Some((hub, h)) = &s.mesh_dns_hub {
+            let hub_rule = |how: &str| Source::derived(format!("goatnet_hub_site {hub} (this site's, else group_vars/all's)"), how.to_string());
+            v.push(Input::new("mesh_dns_hub_group", h.group.clone(), hub_rule("the <site_id>_hosts group that is the hub's Spock node: the group's NetBird part runs there")));
+            v.push(Input::new("netbird_nameserver_domain", m.zone.clone(), zone_rule()));
+            v.push(Input::new("mesh_dns_hub_api", h.api.clone(), hub_rule("the hub's management: the founder's when the hub is the founder, else https://<public_mgmt_fqdn or site_dns_zone of the hub's group>/api")));
+            v.push(Input::new("handset_dns_enabled", h.handset.clone(), site_rule("handset_dns_enabled of this site (else group_vars/all), with its own <site>-handset-dns and <prefix>-HANDSET names when on")));
+        }
     }
     v.push(Input::new(
         "acl_site",
@@ -629,6 +637,7 @@ mod tests {
                 token: "ZAGROS_A_NB_API_TOKEN".into(),
                 peer_group: "zagros_a_hosts".into(),
             }),
+            mesh_dns_hub: None,
         }
     }
 
