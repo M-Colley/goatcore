@@ -2994,6 +2994,10 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         let missing = sh_quote(&format!("inventory/mgmt-hosts-mesh.ini gives {node} no mesh address under [{group}]; phase 10 records it"));
         ev.push(p(14, "T", "unmask and start the apt timers now that the node is finished (over the mesh: the node's address is the one phase 10 recorded)", format!("cd '{r}/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py {group} --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user {user_w} --host {node}) && [ -n \"$t\" ] || {{ echo {missing}; exit 1; }}; ssh \"$t\" {unmask}")));
     }
+    // Phase 15's goat rows run on the site's first management machine when the
+    // site declares assay_probe_enabled: the probe identity and the goat CLI go
+    // there first, as standup's phase 12 installs them for a site it stands up.
+    ev.push(p(14, "T", "the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled)", crate::standup::assay_probe_identity_cmd(&r, site, &site_group)));
     // Standup's acceptance line: the site's end-state model first, so a row
     // whose services the site declares absent reads N/A, not FAIL (ADR 1206).
     ev.push(p(15, "GATE", "done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence)", crate::assay::phase13(repo, site, &crate::settings::state_dir_abs(repo)).phase_line()));
@@ -7632,6 +7636,27 @@ mod tests {
                 p14.cmd
             );
             assert!(p14.label.starts_with("unmask and start the apt timers"), "{via}: {}", p14.label);
+        }
+    }
+
+    /// Phase 15's goat rows run `goat` on the site's first management machine
+    /// when the site declares assay_probe_enabled (probe_via,
+    /// ops/validation/generate-values.py), so phase 14 installs the probe
+    /// identity there, and with it the goat CLI, as standup's phase 12 does
+    /// for a site it stands up: the same step, for this site and its group.
+    #[test]
+    fn phase_14_installs_the_acceptance_probe_identity_before_phase_15() {
+        let t = joiner_checkout();
+        for via in ["mesh", "door"] {
+            let o = Options { via, ..opts("zagros-b", "core", "zagros") };
+            let ph = plan(t.path(), &o).unwrap();
+            let at = ph.iter().position(|p| p.label.starts_with("the acceptance probe identity")).unwrap_or_else(|| panic!("{via}: no probe step"));
+            let probe = &ph[at];
+            assert_eq!(probe.n, 14, "{via}: {}", probe.label);
+            assert_eq!(ph[at + 1].n, 15, "{via}: the acceptance line follows it");
+            assert_eq!(probe.cmd, crate::standup::assay_probe_identity_cmd(&t.path().display().to_string(), "zagros-b", "zagros_b_hosts"), "{via}");
+            assert!(probe.cmd.contains("/ops/ansible/group_vars/zagros_b_hosts/vars.yml'"), "{via}: {}", probe.cmd);
+            assert!(probe.cmd.contains("/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config"), "{via}: {}", probe.cmd);
         }
     }
 

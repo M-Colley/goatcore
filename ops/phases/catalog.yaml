@@ -1964,14 +1964,24 @@ phases:
     which does not reach the mesh,
     it is reached at --address.
     A type whose `reach` is `declared` (network-jump) is reached at the address its site declares for it.
-  why: Phase 4 masked them only for the run; a finished node takes its updates again.
-  changes: The node's apt-daily timers, unmasked, enabled and running.
+    Then, where the site's group declares assay_probe_enabled,
+    it installs the acceptance probe identity on the site's first management machine
+    (ops/scripts/create-assay-probe-identity.sh, as standup's phase 12 does),
+    and the goat CLI there when that machine has none,
+    since phase 15's goat rows run goat on it.
+  why: >-
+    Phase 4 masked them only for the run; a finished node takes its updates again.
+    Phase 15's goat rows need goat and the probe's context where they run.
+  changes: >-
+    The node's apt-daily timers, unmasked, enabled and running;
+    where the site declares the probe, the goat context assay-probe (and goat) on its first management machine.
   verify: the ssh command exits 0
   runs: >-
     an ssh command on the node (systemctl unmask,
     then enable --now),
     ops/scripts/inventory-hosts.py (the node's mesh address;
-    not --via door)
+    not --via door),
+    ops/scripts/create-assay-probe-identity.sh (only where the site declares assay_probe_enabled)
   by_hand: >-
     goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 14 --to 14
     --dry-run prints this phase's commands exactly as the run starts them;

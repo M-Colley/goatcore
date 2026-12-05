@@ -133,6 +133,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -329,6 +334,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -725,6 +740,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -951,6 +971,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_obs_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_obs_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -1332,6 +1362,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -1538,6 +1573,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_breakglass_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_breakglass_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -1959,6 +2004,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -2195,6 +2245,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_network_jump_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_network_jump_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -2781,6 +2841,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -3291,6 +3356,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 15 [GATE] done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence) ==="
     },
     {
@@ -3755,6 +3830,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -3981,6 +4061,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_b_obs_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_b_obs_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -4387,6 +4477,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -4593,6 +4688,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_b_breakglass_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_b_breakglass_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -5039,6 +5144,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -5275,6 +5385,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_b_network_jump_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_b_network_jump_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -5861,6 +5981,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -6317,6 +6442,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_c_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_c_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_c_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-c --from-config; else echo 'assay_probe_enabled not true for zagros_c_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -6785,6 +6920,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -7011,6 +7151,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_c_obs_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_c_obs_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_c_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-c --from-config; else echo 'assay_probe_enabled not true for zagros_c_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -7417,6 +7567,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -7623,6 +7778,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_c_breakglass_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_c_breakglass_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_c_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-c --from-config; else echo 'assay_probe_enabled not true for zagros_c_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -8069,6 +8234,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -8305,6 +8475,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_c_network_jump_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_c_network_jump_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_c_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-c --from-config; else echo 'assay_probe_enabled not true for zagros_c_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -8751,6 +8931,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -8957,6 +9142,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -9353,6 +9548,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -9589,6 +9789,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -9970,6 +10180,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -10186,6 +10401,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -10607,6 +10832,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -10853,6 +11083,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "ssh operator@192.0.2.9 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -11439,6 +11679,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -11969,6 +12214,16 @@
     {
       "name": "phase",
       "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
       "detail": "=== Phase 15 [GATE] done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence) ==="
     },
     {
@@ -12427,6 +12682,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -12633,6 +12893,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_simple_boundary_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_simple_boundary_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -13019,6 +13289,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -13225,6 +13500,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_b_simple_boundary_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_b_simple_boundary_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -13791,6 +14076,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -14297,6 +14587,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py gamma_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [gamma_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/gamma_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' gamma --from-config; else echo 'assay_probe_enabled not true for gamma_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -14920,6 +15220,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 15  done means proven: every applicable acceptance row PAS..."
     },
     {
@@ -15416,6 +15721,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py delta_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [delta_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/delta_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' delta --from-config; else echo 'assay_probe_enabled not true for delta_hosts — no probe identity requested, skipping'; fi"
     },
     {
       "name": "phase",
