@@ -7,18 +7,20 @@
 #
 # Driven by: SQL in the shape of the registry's CreateMultipubTopic and
 # EnsureOrgMultipubPool (ops/goat-zenoh-portal/internal/registry/multipub_topics.go):
-# the pool handle is random hex, as newOpaqueID mints it. The portal's own code
-# is not exercised; the design's derived handle, hash(salt, org), is I1's, and
-# this scenario moves to the portal's code with it.
+# the pool handle is PoolHandleForOrg's: the first 16 hex characters of
+# sha256("goat-multipub-pool:" + org), so both sites mint the same row.
 
 ORG="h$(xid | cut -c1-8)"
-EXPECT=""
+# Both sites insert the same pool row, so the second insert of that id is an
+# insert_exists resolution at each site, and both keep the same row.
+EXPECT="a portal_registry resolution org_multipub_pools insert_exists:apply_remote 1
+b portal_registry resolution org_multipub_pools insert_exists:keep_local 1"
 
 first_topic() { # first_topic <site>   EnsureOrgMultipubPool, then the topic under the site's handle
   local h
   h="$(reg "$1" "SELECT pool_handle FROM org_multipub_pools WHERE org = '$ORG';")"
   if [[ -z "$h" ]]; then
-    h="$(xid)$(xid)"
+    h="$(printf '%s' "goat-multipub-pool:$ORG" | sha256sum | cut -c1-16)"
     reg "$1" "INSERT INTO org_multipub_pools (pool_handle, org, created_by, created_at)
               VALUES ('$h', '$ORG', 'site_$1', $(now_s));"
   fi

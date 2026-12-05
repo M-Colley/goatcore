@@ -253,6 +253,8 @@ jobs:
           portal-x3-remove-last-admins-both-sides
           portal-x5-revoke-at-a-mint-at-b
           portal-x7-subject-edit-either-side
+          portal-x8-first-multipub-both-sides
+          portal-x8-govern-reconcile-both-sides
           portal-x9-runtime-write-vs-rekey
 
   partition-harness-delay-console:
