@@ -86,12 +86,28 @@ func SlotAnchor(salt string, k int) string {
 // (0 if already initialized). Call at portal boot when the goatnet's identity
 // model is per-uuid-slot-pool; the salt must be non-empty and distinct per
 // goatnet (so anchor spaces are disjoint across a federation).
+//
+// Only the hub (or a portal at one site) bakes the pool; every other site
+// writes nothing and receives the hub's pool by replication (design
+// island-mode-multi-writer.md §5.2, inventory row P36). A second site baking
+// its own copy while cut off would collide with the hub's on heal, one
+// conflict per slot. The hub is the one the installer records (the same at
+// every site), not portal_at_hub(), which also needs this site's hub view:
+// the pool is baked on the goatnet's first start, before another site's view
+// can be read.
 func (r *Registry) InitializeSlotPool(ctx context.Context, salt string, size int) (int, error) {
 	if salt == "" {
 		return 0, errors.New("slot pool salt required (per-goatnet, must be distinct)")
 	}
 	if size <= 0 {
 		return 0, fmt.Errorf("slot pool size must be positive, got %d", size)
+	}
+	var atHub bool
+	if err := r.db.GetContext(ctx, &atHub, `SELECT portal_site() = '' OR portal_site() IS NOT DISTINCT FROM portal_hub_site()`); err != nil {
+		return 0, fmt.Errorf("slot pool: read whether this site is the hub: %w", err)
+	}
+	if !atHub {
+		return 0, nil
 	}
 	var existing int
 	if err := r.db.GetContext(ctx, &existing, `SELECT COUNT(*) FROM slots`); err != nil {

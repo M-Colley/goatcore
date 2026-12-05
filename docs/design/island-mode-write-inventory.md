@@ -72,8 +72,8 @@ registered through `dualRoute` (`internal/api/server.go:585`) answer on both `/a
 `/api/orgs…`; the `/api/orgs` form is shown. `pubsub-apply` (`cmd/pubsub-apply`) calls these same
 routes over HTTP (`internal/pubsubstate/client.go`) and is not a separate path.
 
-The slot pool is not a set of new rows. `InitializeSlotPool` (`internal/registry/slots.go:76`)
-inserts every slot once, with id `sha256(salt:k)[:32]`, and a claim is an `UPDATE` of the lowest
+The slot pool is not a set of new rows. `InitializeSlotPool` (`internal/registry/slots.go:98`)
+inserts every slot once, at the hub only, with id `sha256(salt:k)[:32]`, and a claim is an `UPDATE` of the lowest
 free row (`slots.go:229`). The per-site slot range (design §3.1) therefore makes a claim a class 2
 write on a row its range owner holds, not a class 1 insert.
 
@@ -121,13 +121,13 @@ write on a row its range owner holds, not a class 1 insert.
 
 | # | Trigger | Call | Tables | Class | Change | Scenario |
 |---|---|---|---|---|---|---|
-| P36 | Boot, `cmd/portal/main.go:132` | `InitializeSlotPool` `slots.go:76` | `slots` (identical rows at every site) | **5** | Pool baked once at the hub; other sites receive it | `portal-c5-slot-pool-init-once` |
-| P37 | Boot, `registry.Open` `registry.go:158` | `normalizeMachineCustodians` `machines.go:36`, `backfillPublishCounts` `registry.go:436`, `addColumnIfMissing` `:461` | `slots`, `machine_grants`, `vendor_progress`; DDL | **5** | Data backfills move into the versioned migration table, run once at the hub through `coordinated-upgrade.yml` | `portal-c5-boot-migration-once` |
+| P36 | Boot, `cmd/portal/main.go:222` | `InitializeSlotPool` `slots.go:98` | `slots` (identical rows at every site) | **5** | built: the pool is baked once, at the hub the installer records (or a portal with no site); every other site writes nothing and receives the hub's pool by replication | `portal-c5-slot-pool-init-once` |
+| P37 | Boot, `cmd/portal/main.go:207`, after the portal records its site and checks its hub | `RunStartFills` `start_fills.go:24` (the custodian normalization, `portal_start_normalize_custodians`, schema version 7) | `slots`, `machine_grants`, `slot_leaves` | **5** | built (schema version 7): the start fills run only at the hub (`portal_at_hub()`) and write only a value that is empty or wrong; `registry.Open` runs no data fix | `portal-c5-boot-migration-once` |
 | P38 | Timer, `RunGovernReconcile` `govern_seed.go:198` (5 min, `cmd/portal/main.go:293`) → `seedExistingOrgsAllMembers` `:151`, `reconcileFirstMember` `:178` | `NominateGovernAdmin` `:126`, `GovernMetaSet` `:172` | `govern_admins`, `govern_meta` | **X8** | `gadm-` id = hash(org, identity); `govern_meta` replicates (§9 D5) | `portal-x8-govern-reconcile-both-sides` |
 | P39 | Timer, `netbirdpoll.Poll` `internal/netbirdpoll/netbirdpoll.go:185` | `MarkL2` `progress.go:26` | `vendor_progress` | **L** | `portal_local`; FK to `vendors` dropped (§9 D6) | — |
 | P40 | Timer, `audittail.Tailer.Run` `internal/audittail/audittail.go:91` | `ApplyAuditObject` `progress.go:245` | `vendor_progress`, `audit_replay_cursor` | **L** | as P39 | — |
 | P41 | Every handler | `LogAuditEvent` `registry.go:1037` | `audit_events` | **L** | `portal_local` | — |
-| P42 | Org create and delete (`handlers.go:1462`, `:1278`, `:677`) | ACL `Render` `internal/acl/acl.go:113`, `RemoveVendor` `:218`, `AdminREST.AddStorage` `internal/acl/adminrest.go:142` | Router config file + `SIGHUP`; router admin space (not a store) | **5** | — (each site renders from its own registry) | `portal-c5-acl-render-after-heal` |
+| P42 | Org create and delete (`handlers.go:1462`, `:1278`, `:677`); a timer, `api.KeepACLRendered` `internal/api/acl_rerender.go:28` (1 min, `cmd/portal/main.go:348`) | ACL `Render` `internal/acl/acl.go:123`, `RemoveVendor` `:228`, `AdminREST.AddStorage` `internal/acl/adminrest.go:142` | Router config file + `SIGHUP`; router admin space (not a store) | **5** | Each site renders from its own registry. Built: the timer re-renders every minute, so an org approved at another site gains its stanzas after heal. Designed, not built: an org deleted at another site loses its stanzas here (the timer adds; only a delete at this site removes) | `portal-c5-acl-render-after-heal` |
 
 ### 3.3 Tables that registry versions 2 to 4 added
 
@@ -640,6 +640,10 @@ and, for a one-site-only path, when its refusal scenario passes.
 | P31 | 4 | every site, a collision to the resolution queue | `portal-c4-probation-hold-both-sides`: built | `portal-c4-probation-hold-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | P34 | L | every site, a counter of each site (on the replicated `vendors` row until it moves to `portal_local`, with the X9 shape) | `portal-x9-runtime-write-vs-rekey`: built | `portal-x9-runtime-write-vs-rekey` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | P35 | X9 | every site, by the X9 rule | `portal-x9-runtime-write-vs-rekey`: built | `portal-x9-runtime-write-vs-rekey` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
+| P36 | 5 | one site only: the hub | `portal-c5-slot-pool-init-once`: built | `portal-c5-slot-pool-init-once` with `HARNESS_MODE=delay`: built, run in the partition harness job | built: `portal-c5-slot-pool-init-once` (the bake at the site that is not the hub writes nothing, `InitializeSlotPool`) |
+| P37 | 5 | one site only: the hub | `portal-c5-boot-migration-once`: built | `portal-c5-boot-migration-once` with `HARNESS_MODE=delay`: built, run in the partition harness job | built: `portal-c5-boot-migration-once` (the start fills at the site that is not the hub write nothing, `portal_at_hub()`) |
+| P45 | 5 | one site only: the hub | `portal-c5-boot-migration-once`: built for the fill, which it runs at both sites; it seeds no `slot_leaves` row, so the rewrite of `issued_for_custodian` is not measured | `portal-c5-boot-migration-once` with `HARNESS_MODE=delay`: built for the fill, run in the partition harness job; the leaf rewrite is not measured | built: `portal_start_normalize_custodians` writes nothing at a site that is not the hub (its `portal_at_hub()` check, `0010_slot_enrolment_owner_site.sql:188`, comes before the leaf rewrite at `:210`) |
+| P42 | 5 | every site: each renders its own router config | `portal-c5-acl-render-after-heal`: built (an org approved at each site; a delete is not driven) | `portal-c5-acl-render-after-heal` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C1 | 4 | every site, a collision to the resolution queue | `console-c4-same-email-both-sides`: built | `console-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C2 | 4 | every site, a collision to the resolution queue | `console-c4-invite-token-both-sides`: built | `console-c4-invite-token-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |
 | C3 | 4 | every site, a collision to the resolution queue | `console-c4-same-email-both-sides`: built | `console-c4-same-email-both-sides` with `HARNESS_MODE=delay`: built, run in the partition harness job | n/a |

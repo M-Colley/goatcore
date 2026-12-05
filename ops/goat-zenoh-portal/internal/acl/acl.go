@@ -166,7 +166,7 @@ func (r *Renderer) Render(ctx context.Context, approvedVendors []string) error {
 
 	if added == 0 {
 		// Nothing to do; skip the rewrite + reload.
-		slog.Info("acl render: no-op", "vendors", len(approvedVendors))
+		slog.Debug("acl render: no-op", "vendors", len(approvedVendors))
 		return nil
 	}
 

@@ -5,18 +5,18 @@
 # and its custody stamp carry the custodian's anchor at both sites, and
 # replication logged no exception or resolution for the rewrite.
 #
-# Driven by: the registry's own start fill, portal_start_normalize_custodians
-# (registry schema version 7; RunStartFills, ops/goat-zenoh-portal/internal/
-# registry/start_fills.go), which a portal runs at start: a machine_grants row
-# keyed by a person's handle is rewritten to the person's slot anchor, and so
-# is each slots.enrolled_by stamp that names the handle. Before the cut each
-# site records its name and hub, as a start does, and A records such a legacy
-# grant and enrols one machine under it through portal_enrol_slot. Here each site's portal restarts while the sites are cut
-# off, so each rewrites the same rows. The design moves these backfills into a
-# versioned migration run once at the hub (coordinated-upgrade.yml); until then
-# both rewrites meet on heal. The portal's boot is not exercised, and the
-# console's boot backfills (C30, C37) are not driven here; gate row I1 moves
-# this scenario to the portal.
+# Driven by: the portal's own start fills (RunStartFills,
+# ops/goat-zenoh-portal/internal/registry/start_fills.go, schema version 7),
+# which cmd/portal/main.go runs at every start after recording its site, run
+# at each site through the harness's portal helper (reg_portal in
+# ../admin-stores.sh). A machine_grants row keyed by a person's handle is
+# rewritten to the person's slot anchor, and so is each slots.enrolled_by stamp
+# that names the handle. The hub is A, as the installer records it at both
+# sites (../run.sh). Before the cut A records such a legacy grant and one
+# machine under it, enrolled through portal_enrol_slot. Here each site's
+# portal restarts while the sites are cut off: the hub rewrites the rows, B
+# writes nothing, and the hub's rewrite reaches B on heal. The console's boot
+# backfills (C30, C37) are not driven here.
 
 HANDLE="hm$(xid | cut -c1-8)"
 EXPECT=""
@@ -27,16 +27,16 @@ seed() {
   reg_claim a "$HANDLE" > "$SCRATCH/anchor"
   reg a "INSERT INTO machine_grants (custodian, quota, affiliation, granted_by, granted_at, updated_at)
          VALUES ('$HANDLE', 2, 'harness-unit', 'partition-harness', $(now_s), $(now_s));"
-  reg a "SELECT portal_enrol_slot('$(reg_claim a "$HANDLE-m1")', '$HANDLE', 'PROCESSOR', 'supervised', 'harness-unit', '');" > /dev/null
+  reg_enrol a "$(reg_claim a "$HANDLE-m1")" "$HANDLE" > /dev/null
 }
-boot() { # boot <site>   the start fill a portal runs at start
-  reg "$1" "SELECT grants, stamps, skipped FROM portal_start_normalize_custodians();" > /dev/null
-}
+boot() { reg_portal "$1" start-fills > "$SCRATCH/fills-$1"; }
 write_a() { boot a; }
 write_b() { sleep 1; boot b; }
 
 check() {
   local s anchor; anchor="$(cat "$SCRATCH/anchor")"
+  expect_eq "a: rows the hub rewrote" "$(cat "$SCRATCH/fills-a")" "labels=0 grants=1 stamps=1"
+  expect_eq "b: rows B rewrote" "$(cat "$SCRATCH/fills-b")" "labels=0 grants=0 stamps=0"
   for s in a b; do
     expect_eq "$s: grants keyed by the anchor" "$(reg "$s" "SELECT count(*) FROM machine_grants WHERE custodian = '$anchor';")" 1
     expect_eq "$s: grants keyed by the handle" "$(reg "$s" "SELECT count(*) FROM machine_grants WHERE custodian = '$HANDLE';")" 0

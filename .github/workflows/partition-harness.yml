@@ -222,6 +222,9 @@ jobs:
           portal-c3-grant-revoke-both-sides
           portal-c4-probation-hold-both-sides
           portal-c5-affiliation-repair-hub-only
+          portal-c5-slot-pool-init-once
+          portal-c5-boot-migration-once
+          portal-c5-acl-render-after-heal
           portal-x1-rotate-at-a-edit-at-b
           portal-x3-remove-last-admins-both-sides
           portal-x7-subject-edit-either-side

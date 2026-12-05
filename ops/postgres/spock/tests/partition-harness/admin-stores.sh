@@ -252,6 +252,18 @@ reg_render() { # reg_render <site> <dir>   the portal's renderACL at that site, 
     render "host=$PFX-$1 user=postgres password=$PW dbname=portal_registry sslmode=disable" /router/config.json5 /router/rocksdb
 }
 
+reg_portal() { # reg_portal <site> <command> [args ...]   the portal's own code at that site: harness-schema <command> <dsn> [args]
+  local s="$1" c="$2"; shift 2
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+    --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+    "$c" "host=$PFX-$s user=postgres password=$PW dbname=portal_registry sslmode=disable" "$@"
+}
+
+reg_rerender() { # reg_rerender <site> <dir>   the portal's periodic render (KeepACLRendered) at that site, into <dir>/config.json5
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/harness-schema:/usr/local/bin/harness-schema:ro" \
+    -v "$2:/router" --entrypoint /usr/local/bin/harness-schema "$IMAGE" \
+    rerender "host=$PFX-$1 user=postgres password=$PW dbname=portal_registry sslmode=disable" /router/config.json5 /router/rocksdb
+}
 con() { # con <site> <METHOD> <path> [json]   the console's machine API, with the runner's token
   local port="CONSOLE_PORT_$1"
   curl -fsS -X "$2" "http://127.0.0.1:${!port}$3" -H "Authorization: Bearer $CONSOLE_TOKEN" \

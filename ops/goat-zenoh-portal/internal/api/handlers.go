@@ -1607,11 +1607,7 @@ func bundleURL(vendor, token string) string {
 // renderACL pulls the approved-vendor list out of the registry and asks
 // the renderer to write + reload zenohd's config.
 func (s *Server) renderACL(ctx context.Context) error {
-	prefixes, err := s.reg.ApprovedVendorPrefixes(ctx)
-	if err != nil {
-		return err
-	}
-	return s.aclRender.Render(ctx, prefixes)
+	return RenderApprovedOrgs(ctx, s.reg, s.aclRender)
 }
 
 // handleAuditEvents serves the durable audit rows (operator-gated). The
