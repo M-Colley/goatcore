@@ -215,16 +215,21 @@ jobs:
           portal-c1-access-request-both-sides
           portal-c1-grant-both-sides
           portal-c1-govern-nominate-both-sides
+          portal-c1-carriage-rule-both-sides
           portal-c2-slot-claim-both-sides
           portal-c2-collect-once-both-sides
           portal-c2-machine-enroll-both-sides
           portal-c2-enrolment-owner-only
+          portal-c2-carriage-rule-edit-owner-only
           portal-c3-grant-revoke-both-sides
+          portal-c3-carriage-revoke-at-a-extend-at-b
           portal-c4-probation-hold-both-sides
+          portal-c4-org-rule-both-sides
           portal-c5-affiliation-repair-hub-only
           portal-c5-slot-pool-init-once
           portal-c5-boot-migration-once
           portal-c5-acl-render-after-heal
+          portal-c5-carriage-expiry-both-sides
           portal-x1-rotate-at-a-edit-at-b
           portal-x3-remove-last-admins-both-sides
           portal-x7-subject-edit-either-side

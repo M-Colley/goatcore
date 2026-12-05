@@ -101,17 +101,19 @@ spock_mesh_databases:
 # migration an older copy could not apply alongside it.
 #
 # portal_registry, version 15 (design island-mode-multi-writer.md sections
-# 5.1 and 5.2): version 5 empties the key columns of every org row, a write
+# 5.1 to 5.3): version 5 empties the key columns of every org row, a write
 # that would erase a version 4 site's keys if it reached one; versions 6 to 10
 # and 12 make the hub and a slot's owner site the only writers of their rows,
-# which a site below them would still write; and versions 11 and 13 read the
+# which a site below them would still write; versions 11 and 13 read the
 # hub and the site from the record the installer keeps at each site; version
-# 14 only adds a view; version 15 adds a ledger kind (portal.network_admin) a site below it would refuse
-# to apply. The floor names a migration in
+# 14 only adds a view; version 15 adds a ledger kind (portal.network_admin) a
+# site below it would refuse to apply; and version 16 makes a carriage rule's
+# accept and extend its owner's and its revoke a ledger row, where a site
+# below it would still write the row. The floor names a migration in
 # ops/goat-zenoh-portal/internal/registry/migrations/
 # (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
-  portal_registry: 15
+  portal_registry: 16
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
@@ -212,13 +214,15 @@ spock_mesh_portal_registry_tables:
   # Added at schema version 10: the hub's captured re-stamps of a slot's
   # enrolment record.
   - portal_slot_restamps
+  # Added at schema version 16 (design 5.3): carriage rules and the
+  # opt-outs from an org rule.
+  - carriage_rules
+  - carriage_opt_outs
   # Added after version 1 (TablesSince1): leaves issued per slot, and
   # carriage (ADR 1251). carriage_pods also carries a pod's last pull, a
   # counter that moves to the per-site store with the others (design 3.2).
   - slot_leaves
   - carriage_pods
-  - carriage_rules
-  - carriage_opt_outs
   - carriage_keyless
   - carriage_local_rules
 

@@ -129,6 +129,8 @@ func writeCarriageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "carriage_already_reactivated", err.Error())
 	case errors.Is(err, registry.ErrCarriageNotActive):
 		writeError(w, http.StatusConflict, "carriage_rule_archived", err.Error())
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 	case errors.Is(err, registry.ErrCarriageNotProposed):
 		writeError(w, http.StatusConflict, "carriage_not_proposed", err.Error())
 	case errors.Is(err, registry.ErrCarriagePodExists):

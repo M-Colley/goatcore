@@ -68,14 +68,15 @@ SELECT slot_id, 0, '', 0,
  WHERE GREATEST(cert_minted_at, bundle_minted_at, collected_at, assigned_at, revoked_at) IS NOT NULL;
 `
 
-// TablesSince1 are the registry tables versions 2 to 4 added. store-migrate
-// copies the version 1 set only (TablesV1). They have no multi-writer class
-// yet, so they are in neither ReplicatedTables nor LocalTables, and no
-// replication set carries them.
+// TablesSince1 are the registry tables versions 2 to 4 added that have no
+// multi-writer class yet. store-migrate copies the version 1 set only
+// (TablesV1). They are in neither ReplicatedTables nor LocalTables, and no
+// replication set carries them; carriage_rules and carriage_opt_outs, classed
+// at version 16, are in ReplicatedTables.
 var TablesSince1 = []string{
 	"slot_leaves",
 	// migration 3, carriage.go (ADR 1251)
-	"carriage_pods", "carriage_rules", "carriage_opt_outs", "carriage_keyless", "carriage_local_rules",
+	"carriage_pods", "carriage_keyless", "carriage_local_rules",
 }
 
 // SlotLeafClock is the time the reuse quarantine compares leaf expiry against.

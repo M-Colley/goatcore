@@ -612,23 +612,38 @@ while any site is below version 15 (`spock_mesh_schema_floor`).
   ledger row arriving from another site clears `network_admin` on the row there without
   changing any other column. Both triggers run in Spock's apply too (`ENABLE ALWAYS`). A
   site below version 15 would refuse that ledger kind, so the floor is 15.
+- **Version 16, carriage rules and opt-outs classed (§5.3).** `carriage_rules` and
+  `carriage_opt_outs` move into `ReplicatedTables` and the `spock-mesh-peering` list, and
+  the schema floor moves to 16. A rule records the site that made it (`owner_site`), and
+  a trigger refuses its accept or extend elsewhere (`GP001`, 409 `not_owner_site`), and
+  any delete. A revoke is a `goat_revocations` row of kind `portal.carriage_rule`, made at
+  any site; every read goes through `carriage_rules_effective`, which takes a revoked
+  rule, and a rule past its end date, as archived. `portal_archive_carriage_rules`, run by
+  every rule read and change, archives a revoked rule at any site with its first
+  revocation's time and actor, so two sites write the same row, and an expired rule only at
+  its owner, at its end date, so another site's archive of an older copy cannot undo an
+  extend the owner made before that date. One live org rule per
+  org per site (`carriage_rules_one_org_rule_per_site`); `value_collisions` lists an org
+  with more than one. An opt-out is changed only at the site that owns the source slot,
+  and opting back in sets `opted_in_at`.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 
-Designed, not built. Versions 2 to 4 added a record of every leaf issued for a slot and the
-five carriage tables (ADR 1251). They were made for one site: `registry.TablesSince1`
+Built for `carriage_rules` and `carriage_opt_outs` (version 16), not measured on a
+goatnet; designed, not built, for the other four. Versions 2 to 4 added a record of every
+leaf issued for a slot and the five carriage tables (ADR 1251). They were made for one site: `registry.TablesSince1`
 (`leaves.go:75`) holds them outside both Go lists, and the `spock-mesh-peering` list names
 them as written at version 4. The inventory classes each of their 18 write paths
 ([island-mode-write-inventory.md](island-mode-write-inventory.md) §3.3, P43 to P60).
-They take one registry version, which moves them into `ReplicatedTables` or `LocalTables`
-and empties `TablesSince1`.
+Each table's version moves it into `ReplicatedTables` or `LocalTables` and out of
+`TablesSince1`; the partition harness's scenarios named in the inventory cover each.
 
 | Table | Class | Schema and code, designed |
 |---|---|---|
 | `slot_leaves` | 1; `superseded_at` 2 | Text id made at the writing site; an existing row keeps its number as text. A trigger enabled `ALWAYS` refuses `DELETE` and every `UPDATE` except `superseded_at` from `NULL` and the hub's start fill of `issued_for_custodian` (version 7). The table replicates, so a site that later holds a slot's range sees every leaf still valid for it, and `slotReusableSQL` keeps that slot out of the free pool there too. |
 | `carriage_pods` | 2; three columns L | The owner is the site that owns the pod's slot (`portal_slot_owner`). Registration and the generation number are written only there (`GP001` elsewhere). A pod refuses a generation lower than one it holds ([pod-carriage-and-provenance.md](pod-carriage-and-provenance.md) §7.1), so numbers issued at two sites would let the site with the lower count fail to deliver a removal. At another site, `GET …/generation` serves the stored number when the content it renders has the stored hash, and otherwise answers 409 `not_owner_site`; the pod keeps its last generation and its local authority (§4 of that design). `last_pulled_at`, `last_pulled_generation` and `last_ledger_at` move to a per-site table in `portal_local`, so pod health is what this site saw. |
-| `carriage_rules` | 1, 2, 3, 4, 5 | A new rule keeps its random `cr_` id (class 1). `owner_site` is the site that made the rule; an accept or an extend is written only there (class 2; an empty value is the hub's). A revoke is a `goat_revocations` row of kind `portal.carriage_rule`, and the effective state is read from a view, as `grants_effective` (class 3). One live org rule per org stays a partial unique index, which `value_collisions` covers (class 4). The archive of an expired rule writes `updated_at` = the rule's end date, so two sites archiving one rule write the same row (class 5). |
-| `carriage_opt_outs` | 2 | The owner is the site that owns the source slot. Opting back in sets a column instead of deleting the row, so an opt-out and an opt-in made at two sites resolve on one row. |
+| `carriage_rules` | 1, 2, 3, 4, 5 | Built (version 16). A new rule keeps its random `cr_` id (class 1). `owner_site` is the site that made the rule; an accept or an extend is written only there (class 2; an empty value is the hub's). A revoke is a `goat_revocations` row of kind `portal.carriage_rule`, and the effective state is read from a view, as `grants_effective` (class 3). One live org rule per org per site stays a partial unique index, and `value_collisions` lists an org with more than one (class 4). A rule past its end date reads as archived at every site, and its row is archived only at the owner, with `updated_at` = the end date, so another site's archive of an older copy cannot undo the owner's earlier extend; the archive of a revoked rule writes its first revocation's time at any site, so two sites write the same row (class 5). A rule is never deleted. |
+| `carriage_opt_outs` | 2 | Built (version 16). The owner is the site that owns the source slot. Opting back in sets a column instead of deleting the row, so an opt-out and an opt-in made at two sites resolve on one row. |
 | `carriage_keyless` | 1 | No change: the key is a slot claimed from this site's range, and the row is never updated. |
 | `carriage_local_rules` | 1; decisions 2 | The id is derived from `(pod_slot, seq)`, so a ledger line sent to two sites is one row; a different line at one `seq` is a collision that `value_collisions` shows. An existing row keeps its random id. The decision (ratify or lapse) moves to an insert-only row unique on the line, as `data_access_decisions`, written at the pod's owner site; a lapse the portal records on receipt is written where the line arrived, and a second decision for one line is a collision. |
 
