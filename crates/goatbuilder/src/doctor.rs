@@ -222,12 +222,14 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
             checks.push(collections_row(&required, &galaxy, listed));
         }
     }
-    if let Some(reason) = aws_ssm_reason(repo, cfg.as_ref()) {
+    let ssm = aws_ssm_need(repo, cfg.as_ref(), lite_cfg.as_ref(), only_env, only_site);
+    if ssm.connection.is_some() || ssm.door.is_some() {
         if let Some(skip) = aws_skip.as_deref() {
             checks.push(ok("python:aws-ssm", format!("skipped: declared: {skip}")));
         } else {
             let py = ansible_version.as_deref().and_then(ansible_python).unwrap_or_else(|| "python3".to_string());
-            checks.extend(aws_ssm_rows(&reason, &py, python_at_has(&py, &["boto3", "botocore"]), which("session-manager-plugin")));
+            let has = ssm.connection.is_some().then(|| python_at_has(&py, &["boto3", "botocore"]));
+            checks.extend(aws_ssm_rows(&ssm, &py, has, which("session-manager-plugin")));
         }
     }
 
@@ -1855,41 +1857,90 @@ fn collections_row(required: &[String], galaxy: &Path, listed: std::result::Resu
     }
 }
 
-/// Why this checkout connects through AWS Systems Manager, or None: an inventory
-/// under ops/ansible/inventory/ sets an `aws_ssm` connection (the relays'), or an
-/// environment's transport is `ssm`.
-fn aws_ssm_reason(repo: &Path, cfg: Option<&config::Config>) -> Option<String> {
+/// Why this run needs AWS Systems Manager on this machine. Two uses differ in
+/// what they need: an ansible connection `community.aws.aws_ssm` imports boto3
+/// and botocore in ansible's Python and runs the Session Manager plugin; an ssm
+/// door (`aws ssm start-session`, env-door.sh) runs the plugin only, and ansible
+/// then connects through it over ssh.
+#[derive(Debug, Default, PartialEq)]
+struct SsmNeed {
+    /// Why ansible connects over aws_ssm, or None.
+    connection: Option<String>,
+    /// Why an ssm door is opened, or None.
+    door: Option<String>,
+}
+
+/// The SSM needs of the environments and sites this run checks (`only_env`,
+/// `only_site`; all declared ones without them). Ansible connects over aws_ssm
+/// when an inventory under ops/ansible/inventory/ already says so, or when a
+/// site's standup writes one: generate-relays.sh writes the relay inventory of
+/// every internet site (a joiner's is its founder's) with an aws_ssm connection,
+/// in the run itself, so a fresh checkout holds no such file yet. A site is an
+/// internet site as standup decides it: `dashboard_cert_delivery_mode: acme` in
+/// its group's vars.yml, or a goatlite with a `lite.internet` block.
+fn aws_ssm_need(repo: &Path, cfg: Option<&config::Config>, lite: Option<&config::Config>, only_env: Option<&str>, only_site: Option<&str>) -> SsmNeed {
+    let mut need = SsmNeed::default();
     let dir = repo.join("ops/ansible/inventory");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ini")).collect())
         .unwrap_or_default();
     files.sort();
-    for f in files {
-        let Ok(t) = std::fs::read_to_string(&f) else { continue };
-        if t.lines().any(|l| !l.trim_start().starts_with(['#', ';']) && l.contains("ansible_connection") && l.contains("aws_ssm")) {
-            return Some(format!("{} connects over aws_ssm", rel(repo, &f)));
-        }
+    need.connection = files.iter().find_map(|f| {
+        let t = std::fs::read_to_string(f).ok()?;
+        t.lines()
+            .any(|l| !l.trim_start().starts_with(['#', ';']) && l.contains("ansible_connection") && l.contains("aws_ssm"))
+            .then(|| format!("{} connects over aws_ssm", rel(repo, f)))
+    });
+    let envs: Vec<&config::Environment> = cfg.map(|c| c.environments.iter().filter(|e| only_env.is_none_or(|o| o == e.name)).collect()).unwrap_or_default();
+    let in_scope = |site: &str| only_site.is_none_or(|o| o == site);
+    let sites: Vec<String> = match only_site {
+        Some(s) => vec![s.to_string()],
+        None => envs.iter().flat_map(|e| e.sites.iter().map(|s| s.name.clone())).collect(),
+    };
+    if need.connection.is_none() {
+        need.connection = sites.iter().find_map(|site| {
+            let gv = repo.join("ops/ansible/group_vars").join(format!("{}_hosts", site.replace('-', "_"))).join("vars.yml");
+            crate::standup::gv_matches(&gv, "dashboard_cert_delivery_mode", "acme").then(|| {
+                format!("site {site} is an internet site (dashboard_cert_delivery_mode: acme), so its standup writes a relay inventory with generate-relays.sh that connects over aws_ssm")
+            })
+        });
     }
-    cfg.and_then(|c| c.environments.iter().find(|e| e.transport.as_deref() == Some("ssm")))
-        .map(|e| format!("environment {} uses the ssm transport", e.name))
+    if need.connection.is_none() {
+        need.connection = lite.and_then(|c| c.lite.as_ref()).filter(|l| l.internet.is_some()).map(|l| {
+            format!("goatlite {} declares lite.internet, so its standup writes a relay inventory with generate-relays.sh that connects over aws_ssm", l.name)
+        });
+    }
+    need.door = envs.iter().find_map(|e| {
+        if e.transport.as_deref() == Some("ssm") {
+            return Some(format!("environment {} opens an ssm door", e.name));
+        }
+        e.sites.iter().find(|s| in_scope(&s.name) && s.transport.as_deref() == Some("ssm")).map(|s| format!("site {} of environment {} opens an ssm door", s.name, e.name))
+    });
+    need
 }
 
-/// The aws_ssm connection's needs on this machine: boto3 and botocore in the
-/// Python ansible runs on (`py`, that interpreter; `has`, whether both import),
-/// and the Session Manager plugin on PATH.
-fn aws_ssm_rows(reason: &str, py: &str, has: Result<bool>, plugin: bool) -> Vec<Check> {
-    let pip = format!("{py} -m pip install -r ops/ansible/requirements.txt");
-    let modules = match has {
-        Ok(true) => ok("python:aws-ssm", format!("boto3 + botocore present in {py} ({reason})")),
-        Ok(false) => refused("python:aws-ssm", format!("boto3 or botocore missing from {py}, the Python ansible runs on: {reason}, and that connection imports both"), &pip),
-        Err(e) => refused("python:aws-ssm", format!("{py} not runnable: {e:#}"), &pip),
-    };
-    let plugin = if plugin {
-        ok("tool:session-manager-plugin", format!("on PATH ({reason})"))
-    } else {
-        refused("tool:session-manager-plugin", format!("session-manager-plugin is not on PATH: {reason}, and that connection runs it"), "install the AWS Session Manager plugin (macOS: brew install --cask session-manager-plugin)")
-    };
-    vec![modules, plugin]
+/// The rows for `need` on this machine: boto3 and botocore in the Python
+/// ansible runs on (`py`; `has`, whether both import, asked only for an aws_ssm
+/// connection) and the Session Manager plugin on PATH (`plugin`), which both
+/// uses run.
+fn aws_ssm_rows(need: &SsmNeed, py: &str, has: Option<Result<bool>>, plugin: bool) -> Vec<Check> {
+    let mut rows = Vec::new();
+    if let (Some(reason), Some(has)) = (need.connection.as_deref(), has) {
+        let pip = format!("{py} -m pip install -r ops/ansible/requirements.txt");
+        rows.push(match has {
+            Ok(true) => ok("python:aws-ssm", format!("boto3 + botocore present in {py} ({reason})")),
+            Ok(false) => refused("python:aws-ssm", format!("boto3 or botocore missing from {py}, the Python ansible runs on: {reason}, and that connection imports both"), &pip),
+            Err(e) => refused("python:aws-ssm", format!("{py} not runnable: {e:#}"), &pip),
+        });
+    }
+    if let Some(reason) = need.connection.as_deref().or(need.door.as_deref()) {
+        rows.push(if plugin {
+            ok("tool:session-manager-plugin", format!("on PATH ({reason})"))
+        } else {
+            refused("tool:session-manager-plugin", format!("session-manager-plugin is not on PATH: {reason}, and that runs it"), "install the AWS Session Manager plugin (macOS: brew install --cask session-manager-plugin)")
+        });
+    }
+    rows
 }
 
 fn python_at_has(py: &str, modules: &[&str]) -> Result<bool> {
@@ -3569,17 +3620,57 @@ mod tests {
     #[test]
     fn an_aws_ssm_inventory_needs_boto3_botocore_and_the_session_manager_plugin() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(aws_ssm_reason(d.path(), None), None);
+        assert_eq!(aws_ssm_need(d.path(), None, None, None, None), SsmNeed::default());
         write(d.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[mgmt]\ncore-a ansible_host=192.0.2.10\n# ansible_connection=community.aws.aws_ssm in a comment\n");
-        assert_eq!(aws_ssm_reason(d.path(), None), None);
+        assert_eq!(aws_ssm_need(d.path(), None, None, None, None), SsmNeed::default());
         write(d.path(), "ops/ansible/inventory/hosts-zagros.ini", "[goat_relay_hosts]\nrelay-1 ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=i-0\n");
-        let why = aws_ssm_reason(d.path(), None).expect("an aws_ssm inventory is a reason");
-        assert!(why.contains("hosts-zagros.ini"), "{why}");
-        let rows = aws_ssm_rows(&why, "/venv/bin/python3", Ok(false), false);
+        let need = aws_ssm_need(d.path(), None, None, None, None);
+        assert!(need.connection.as_deref().expect("an aws_ssm inventory is a reason").contains("hosts-zagros.ini"), "{need:?}");
+        let rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), false);
+        assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.ok));
         assert!(rows[0].fix.as_deref().unwrap_or("").starts_with("/venv/bin/python3 -m pip install -r ops/ansible/requirements.txt"));
         assert!(rows[1].name == "tool:session-manager-plugin");
-        assert!(aws_ssm_rows(&why, "/venv/bin/python3", Ok(true), true).iter().all(|r| r.ok));
+        assert!(aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(true)), true).iter().all(|r| r.ok));
+    }
+
+    fn env_with_site(name: &str, transport: Option<&str>, site: &str, site_transport: Option<&str>) -> config::Environment {
+        let mut e = env_t(name, transport);
+        e.sites.push(config::Site { name: site.into(), role: None, joins: None, converger: None, transport: site_transport.map(str::to_string), classes: Default::default() });
+        e
+    }
+
+    /// An internet site's standup writes its relay inventory (aws_ssm) in the
+    /// run: with none on disk yet, doctor still asks for what that connection needs.
+    #[test]
+    fn an_internet_site_needs_the_aws_ssm_rows_before_its_relay_inventory_exists() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "dashboard_cert_delivery_mode: acme\n");
+        write(d.path(), "ops/ansible/group_vars/pasture_hosts/vars.yml", "dashboard_cert_delivery_mode: internal\n");
+        let cfg = cfg_with(vec![env_with_site("zagros", Some("direct"), "zagros", None), env_with_site("pasture", Some("direct"), "pasture", None)]);
+        let need = aws_ssm_need(d.path(), Some(&cfg), None, None, None);
+        assert!(need.connection.as_deref().is_some_and(|r| r.contains("site zagros") && r.contains("generate-relays.sh")), "{need:?}");
+        assert_eq!(need.door, None);
+        assert!(aws_ssm_need(d.path(), None, None, None, Some("zagros")).connection.is_some(), "--site alone names the site");
+        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, None, Some("pasture")), SsmNeed::default(), "a lan site writes no relay inventory");
+        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None), SsmNeed::default(), "--env scopes the sites");
+        let rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), true);
+        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.ok)).collect::<Vec<_>>(), [("python:aws-ssm", false), ("tool:session-manager-plugin", true)]);
+    }
+
+    /// An ssm door is an aws-CLI port forward and ansible connects through it
+    /// over ssh: the door needs the plugin, not boto3 or botocore.
+    #[test]
+    fn an_ssm_door_needs_only_the_session_manager_plugin() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = cfg_with(vec![env_with_site("zagros", Some("ssm"), "zagros", None), env_with_site("pasture", Some("direct"), "pasture", Some("ssm"))]);
+        let need = aws_ssm_need(d.path(), Some(&cfg), None, Some("zagros"), None);
+        assert_eq!(need.connection, None);
+        assert!(need.door.as_deref().is_some_and(|r| r.contains("environment zagros")), "{need:?}");
+        let rows = aws_ssm_rows(&need, "/venv/bin/python3", None, false);
+        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.ok)).collect::<Vec<_>>(), [("tool:session-manager-plugin", false)]);
+        assert!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None).door.as_deref().is_some_and(|r| r.contains("site pasture")));
+        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), Some("other")).door, None, "--site scopes a site's own door");
     }
 
     #[test]
