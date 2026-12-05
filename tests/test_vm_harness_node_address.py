@@ -136,8 +136,12 @@ class NodeAddress(unittest.TestCase):
                     "mac() { printf '52:54:00:00:%02x:%02x' \"$1\" \"$2\"; }\n"
                     f'on_real() {{ n=$(ls {d}/call-* 2>/dev/null | wc -l); printf "%s\\n" "$*" > {d}/call-$n; cat > {d}/stdin-$n; '
                     f'case "$*" in *device-tree*) printf "board: Raspberry Pi 5 Model B Rev 1.1\\narch: aarch64\\nroot: /dev/mapper/rootfs\\n";; esac; }}\n')
-            p = sh(stub + link + unlink + 'real_node_link; rc=$?; echo "rc=$rc family=$REAL_FAMILY"; kill "${PIDS[@]}"; wait 2>/dev/null\n'
-                   'real_node_unlink\n')
+            # The segment process is killed only once it has printed its line: killed
+            # before Python has started, it would leave the log empty.
+            ready = (f'for _ in $(seq 400); do grep -q "^node-link segment:" {d}/node-link-segment.log 2>/dev/null && break; '
+                     'sleep 0.05; done\n')
+            p = sh(stub + link + unlink + 'real_node_link; rc=$?; echo "rc=$rc family=$REAL_FAMILY"\n' + ready
+                   + 'kill "${PIDS[@]}"; wait 2>/dev/null\nreal_node_unlink\n')
             self.assertIn("rc=0 family=small-computer", p.stdout, p.stderr)
             calls = [Path(d, f"call-{i}").read_text() for i in range(6)]
             stdin = [Path(d, f"stdin-{i}").read_text() for i in range(6)]
