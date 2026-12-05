@@ -19,7 +19,8 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 DEFAULTS = REPO / "ops/ansible/roles/spock-mesh-peering/defaults/main.yml"
 # database -> ([(Go file, variable naming its tables)], replication-set list).
 # The portal declares its classes itself: ReplicatedTables and LocalTables
-# (schema version 5), and TablesSince1, the tables versions 2 to 4 added.
+# (schema version 5, slot_leaves from version 19), and TablesSince1, the
+# carriage tables versions 3 and 4 added.
 # LOCAL_SOURCES names a store's own local list, which must equal
 # spock_mesh_admin_local_tables for it.
 STORES = {
@@ -83,7 +84,7 @@ def main():
         broken = dict(defaults)
         broken["spock_mesh_portal_registry_tables"] = [t for t in defaults["spock_mesh_portal_registry_tables"] if t != "slot_leaves"]
         if not any("slot_leaves is in" in p for p in problems(broken)):
-            raise SystemExit("check-admin-repset-tables: self-test did not catch a missing table added after version 1")
+            raise SystemExit("check-admin-repset-tables: self-test did not catch a missing replicated table added after version 1")
         broken = dict(defaults)
         broken["spock_mesh_portal_registry_tables"] = list(defaults["spock_mesh_portal_registry_tables"]) + ["portal_site"]
         broken["spock_mesh_admin_local_tables"] = dict(defaults["spock_mesh_admin_local_tables"])

@@ -22,6 +22,11 @@
 //	                                                   the rows they wrote
 //	harness-schema rerender <dsn> <config> <storage>   the portal's periodic router config render
 //	                                                   (api.KeepACLRendered), every second for 2.5 s
+//	harness-schema claim <dsn> <system>                the portal's slot claim (AllocateSlot); prints
+//	                                                   the claimed slot's idx
+//	harness-schema leaf <dsn> <slot id> <days>         a leaf minted now for the slot's current
+//	                                                   generation, valid for <days> (RecordSlotLeaf)
+//	harness-schema revoke <dsn> <slot id>              the portal's free of a slot (RevokeSlot)
 package main
 
 import (
@@ -153,10 +158,45 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		defer cancel()
 		api.KeepACLRendered(ctx, reg, &acl.Renderer{ConfigPath: os.Args[3], StorageDirPrefix: os.Args[4], ReloadFake: true}, time.Second)
+	case len(os.Args) == 4 && os.Args[1] == "claim":
+		reg := open(os.Args[2])
+		defer func() { _ = reg.Close() }()
+		s, err := reg.AllocateSlot(context.Background(), os.Args[3])
+		if err != nil {
+			fail("claim: %v", err)
+		}
+		fmt.Println(s.Idx)
+	case len(os.Args) == 5 && os.Args[1] == "leaf":
+		days, err := strconv.Atoi(os.Args[4])
+		if err != nil {
+			fail("days: %v", err)
+		}
+		reg := open(os.Args[2])
+		defer func() { _ = reg.Close() }()
+		ctx := context.Background()
+		s, err := reg.SlotByID(ctx, os.Args[3])
+		if err != nil {
+			fail("leaf: %v", err)
+		}
+		now := time.Now().Unix()
+		if err := reg.RecordSlotLeaf(ctx, registry.SlotLeaf{
+			SlotID: s.SlotID, Generation: s.Generation, Serial: fmt.Sprintf("%x", now),
+			NotBefore: now, NotAfter: now + int64(days)*86400, IssuedAt: now,
+		}); err != nil {
+			fail("leaf: %v", err)
+		}
+	case len(os.Args) == 4 && os.Args[1] == "revoke":
+		reg := open(os.Args[2])
+		defer func() { _ = reg.Close() }()
+		if err := reg.RevokeSlot(context.Background(), os.Args[3]); err != nil {
+			fail("revoke: %v", err)
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "usage: harness-schema <postgres dsn>\n       harness-schema render <postgres dsn> <config path> <storage dir>\n"+
 			"       harness-schema slot-pool <postgres dsn> <salt> <size>\n       harness-schema start-fills <postgres dsn>\n"+
 			"       harness-schema rerender <postgres dsn> <config path> <storage dir>\n"+
+			"       harness-schema claim <postgres dsn> <system>\n       harness-schema leaf <postgres dsn> <slot id> <days>\n"+
+			"       harness-schema revoke <postgres dsn> <slot id>\n"+
 			"       harness-schema call <postgres dsn> <method> <path> [json body]")
 		os.Exit(2)
 	}

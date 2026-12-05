@@ -133,15 +133,16 @@ write on a row its range owner holds, not a class 1 insert.
 
 `slot_leaves` (version 2, `internal/registry/leaves.go`) and the five carriage tables
 (versions 3 and 4, `internal/registry/carriage.go`) were made for one site. The classes of
-`carriage_rules` and `carriage_opt_outs` (P50 to P57) are built at version 16; the others
-below are designed, not built; [island-mode-multi-writer.md](island-mode-multi-writer.md)
-§5.3 gives the schema each needs. Registry paths are under `internal/registry/`, handlers
+`slot_leaves` (P43, P44) is built at version 19, and `carriage_rules` and
+`carriage_opt_outs` (P50 to P57) at version 16; the others below are designed, not built;
+[island-mode-multi-writer.md](island-mode-multi-writer.md) §5.3 gives the schema each needs.
+Registry paths are under `internal/registry/`, handlers
 under `internal/api/`.
 
 | # | Trigger → handler | Registry call | Tables | Today | Class | Schema change | Scenario |
 |---|---|---|---|---|---|---|---|
-| P43 | Collect `collect.go:265`, onboard `handlers.go:700`, rotate `handlers.go:864`, machine enrolment `machine_enroll.go:354`, each through `mintSlotLeaf` `slot_leaf.go:30` | `RecordSlotLeaf` `leaves.go:200` | `slot_leaves` (`BIGINT` identity id) | Minted only at the site that owns the slot, which is why the reuse quarantine (`slotReusableSQL` `leaves.go:143`) holds with the table unreplicated | **1** | Text id made at the writing site; rows replicate, so the quarantine also holds at a site that later holds the slot's range | `portal-c1-leaf-quarantine-after-range-move` |
-| P44 | Collect and rotate (`BumpSlotGeneration` `leaves.go:159`), claim (`allocateSlot` `slots.go:281`), relink (`RelinkSlotIdentity` `slots.go:441`), revoke (`RevokeSlot` `slots.go:627`, `RevokeAssignedSlotListing` `slots.go:673`), `rr3p-reissue` (`ApplyReissue` `reissue.go:350`) | `supersedeLeaves` `leaves.go:185` | `slot_leaves.superseded_at` | Set once, from `NULL`, in the same transaction as the slot change | **2** | Rides with the slot write that owns it (P1, P7, P14); a trigger refuses any other change to a leaf row; a revoke off the owner is X2 | `portal-c1-leaf-quarantine-after-range-move` |
+| P43 | Collect `collect.go:265`, onboard `handlers.go:700`, rotate `handlers.go:864`, machine enrolment `machine_enroll.go:354`, each through `mintSlotLeaf` `slot_leaf.go:30` | `RecordSlotLeaf` `leaves.go:200` | `slot_leaves` (`BIGINT` identity id) | Minted only at the site that owns the slot; the rows replicate (version 19), so the reuse quarantine (`slotReusableSQL`) also holds at a site that later holds the slot's range | **1** | Built (version 19): text id made at the writing site | `portal-c1-leaf-quarantine-after-range-move` |
+| P44 | Collect and rotate (`BumpSlotGeneration` `leaves.go:159`), claim (`allocateSlot` `slots.go:281`), relink (`RelinkSlotIdentity` `slots.go:441`), revoke (`RevokeSlot` `slots.go:627`, `RevokeAssignedSlotListing` `slots.go:673`), `rr3p-reissue` (`ApplyReissue` `reissue.go:350`) | `supersedeLeaves` `leaves.go:185` | `slot_leaves.superseded_at` | Set once, from `NULL`, in the same transaction as the slot change | **2** | Built (version 19): rides with the slot write that owns it (P1, P7, P14); `slot_leaves_guard` refuses any other change to a leaf row; a revoke off the owner is X2 | `portal-c1-leaf-quarantine-after-range-move` |
 | P45 | Start fills, versions 7 and 10 (`0007_start_fills_at_hub.sql:70`, `0010_slot_enrolment_owner_site.sql:210`) | `portal_start_normalize_custodians` | `slot_leaves.issued_for_custodian` | Runs only at the hub (`portal_at_hub()`) | **5** | — | `portal-c5-boot-migration-once` |
 | P46 | `portal rr3p-reissue --apply` `cmd/portal/main.go:671` | `RecordBundleLeaves` `leaves_backfill.go:109` | `slot_leaves` | Reads the onboarding tarballs on this site's disk | **5** | Run at the hub only | — |
 | P47 | `POST /api/carriage/pods` → `handleRegisterCarriagePod` `carriage.go:288` | `RegisterCarriagePod` `carriage.go:307` | `carriage_pods` (PK `pod_slot`) | Insert, or update `local_authority` | **2** | Owner = the site that owns the pod's slot (`portal_slot_owner`); `GP001` elsewhere | `portal-c2-carriage-generation-owner-only` |

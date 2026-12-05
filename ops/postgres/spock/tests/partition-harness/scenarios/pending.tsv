@@ -1,7 +1,6 @@
 # Inventory §10 scenarios registered but not run yet: <name>TAB<why>.
 # A name moves out of this file when its scenario file lands in this directory.
 netbird-x15-enrol-both-sides-serial	hub network_serial repair after heal and the usage-limit check in value_collisions not built (inventory X15); needs a NetBird client to observe the network map
-portal-c1-leaf-quarantine-after-range-move	slot_leaves class designed, not built (inventory P43, P44; design §5.3)
 portal-c2-carriage-generation-owner-only	carriage_pods owner-site class designed, not built (inventory P47, P48; design §5.3)
 portal-c1-ledger-line-both-sides	derived local-rule ids not built (inventory P59; design §5.3)
 portal-c2-local-rule-decide-owner-only	insert-only local-rule decisions not built (inventory P60; design §5.3)

@@ -50,7 +50,7 @@ REPSET = {"netbird": "netbird_mgmt", "kratos": "ory_narrow", "hydra": "ory_narro
 # what each store declares as its tables: database -> [(Go file, variable)].
 # The portal's are the tables its multi-writer schema (version 5) classes as
 # replicated; its local tables (the site's name, learnt key digests, the audit
-# log) and the tables versions 2 to 4 added (TablesSince1, not classed yet)
+# log) and the carriage tables versions 3 and 4 added (TablesSince1, not classed yet)
 # are not replicated.
 STORE_TABLES = {
     "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "ReplicatedTables")],
