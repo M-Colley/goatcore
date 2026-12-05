@@ -78,6 +78,9 @@ files:
   - path: ops/ci/check-admin-repset-tables.py
     class: pending
     why: matches each store's tables to replication sets keyed by database
+  - path: ops/goatbuilder/endstate/catalog.yaml
+    class: pending
+    why: a joining site's portal stays a gap until spock_mesh_databases names the portal's old database, so with the flag on it would never close
   - path: ops/ansible/tests/psql-search-path/test_login_owned_database.py
     class: pending
     why: builds the portal's old database to test the login-owned database guard
@@ -101,3 +104,12 @@ files:
   - path: docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md
     class: old-layout
     why: a decision record states the layout as it was decided
+  - path: tests/test_endstate_absent_reason.py
+    class: old-layout
+    why: tests the catalog's gap rule with spock_mesh_databases values in the old layout; no database is opened
+  - path: crates/goatbuilder/tests/join_node_third_site.rs
+    class: old-layout
+    why: a test goatnet's group_vars declare the old database's replication so join-node plans the portal; no database is opened
+  - path: docs/design/goatbuilder.md
+    class: old-layout
+    why: states that a joining site's portal waits on the old database joining replication (ADR 1165 step 6); opens nothing
