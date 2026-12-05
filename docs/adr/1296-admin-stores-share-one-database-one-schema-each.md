@@ -143,6 +143,13 @@ a rollback from each point in the table above, and one point-in-time restore,
 timed from the run's journal. The record lives in the private deployment
 overlay's state, where the rollout reads it.
 
+**Downtime per site.** The portal and the console are stopped at a site from
+the moment its merge begins until both are healthy on `goat_admin`; nothing
+else stops. The drill measures that time for each of the two services at each
+site it runs on, and the record carries it beside the recovery time. This ADR
+states the measured figure once the drill has run; until then a site's
+downtime is unmeasured, and the rollout's first site is the drill's goatnet.
+
 **Who decides.** For a goatnet, its platform admin on duty, then the operator.
 Any detection signal stops the rollout at that site until one of them decides.
 `drive.sh`, `merge.sh` and join-node phase 0 refuse on their own and need no
@@ -168,6 +175,17 @@ decision.
    roles, start the services. The old databases stay until the goatnet has run
    a week on the new one; `drive.sh drop-old --point-of-no-return` then drops them.
 5. Island mode's replication sets name `goat_admin` instead of three databases.
+
+**Why the migration comes before island mode replicates the stores.** Today
+no goatnet replicates the admin stores: Spock replicates only NetBird's
+database between sites. So each site moves alone, with only its own portal and
+console stopped, and a site that has moved and one that has not do not affect
+each other. Once island mode replicates the admin stores, a store would be
+replicated under a different database name at moved and unmoved sites, so
+moving one site would need every site of the goatnet moved together, with
+replication stopped and rebuilt around it. Steps 3 and 4 therefore finish on
+every goatnet before step 5, and step 5 refuses a goatnet that still has a site
+on the old databases.
 
 ## Alternatives considered
 
