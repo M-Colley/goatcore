@@ -13,7 +13,7 @@ GO_VERSION="${GO_VERSION:-1.26.11}"; YQ_VERSION="${YQ_VERSION:-v4.44.3}"
 ARCH="$(dpkg --print-architecture)"
 say() { printf '\n=== %s ===\n' "$*"; }
 
-say "packages (tutorial 00 section 1, Ubuntu 24.04)"
+say "packages (tutorial 00 section 1)"
 sudo cloud-init status --wait >/dev/null || true
 # A fresh Ubuntu VM runs apt-daily and unattended-upgrades on its first boot, and they hold
 # apt's locks. Stop the timers, wait for a run already started (both services are oneshot,
@@ -75,6 +75,16 @@ python3 -m pip install -q pyyaml jsonschema jmespath 'ansible-core==2.20.11'
 ansible-galaxy collection install -r ops/ansible/requirements.yml >/dev/null
 
 say "the browser for the acceptance checks"
+# >>> playwright-platform
+# Playwright builds no Chromium for Ubuntu 26.04; there it takes its 24.04 build for this
+# architecture, which runs on 26.04. /etc/environment carries the setting to every later
+# SSH command on this VM (the phase 11 stand-in, the page checks), as the install needs it.
+if [ "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = 26.04 ]; then
+  PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="ubuntu24.04-$([ "$ARCH" = arm64 ] && echo arm64 || echo x64)"
+  export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE
+  echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=$PLAYWRIGHT_HOST_PLATFORM_OVERRIDE" | sudo tee -a /etc/environment >/dev/null
+fi
+# <<< playwright-platform
 (cd ops/goat-id-console/web/e2e && npm ci --no-audit --no-fund >/dev/null && npx playwright install --with-deps chromium >/dev/null)
 
 say "phase 1's certificate tools: their Go modules, fetched now"
