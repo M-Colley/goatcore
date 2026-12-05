@@ -12,6 +12,7 @@ I3), and a class opens only after it passes gate G3 (gate row I4, GB-475).
     partition-drill.py preflight --vars <goatnet group_vars file> --record DIR [--g3 FILE]
     partition-drill.py teardown  --record DIR --checkout DIR --goatnet NET --email E --out FILE
                                  --kratos-admin URL --kratos-public URL
+    partition-drill.py run       --vars FILE --record DIR [--g3 FILE] and teardown's arguments
 
 preflight reads the goatnet's `island_write_classes` and the gate G3 record
 (default ops/ansible/files/island-write-class-g3.json), touches no host, and
@@ -23,6 +24,10 @@ teardown removes the drill's synthetic platform administrator and its secrets
 file (ops/e2e/vm/seed-platform-admin.py remove --out FILE) and records the
 result as the last step of DIR/drill.json; it exits non-zero when the removal
 fails. It runs whether or not the drill got past preflight.
+
+run is the drill whole: preflight, then the steps it allows, with teardown in a
+finally, so the administrator is removed however the drill ends. It exits with
+preflight's code (0 or 3), or 1 when teardown fails.
 
 The steps between preflight and teardown (cut, admit and enrol at each side,
 heal, agree) are designed, not built: they run once preflight clears on a
@@ -84,22 +89,16 @@ def teardown(a):
     return 0
 
 
-def main(argv):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    pf = sub.add_parser("preflight", help="check the goatnet can carry the drill; touches no host")
-    pf.add_argument("--vars", required=True, help="the goatnet's group_vars file that declares island_write_classes")
-    pf.add_argument("--record", required=True, help="directory for drill.json")
-    pf.add_argument("--g3", default=str(G3_RECORD), help="the gate G3 record")
-    td = sub.add_parser("teardown", help="remove the drill's synthetic administrator and its secrets file")
-    td.add_argument("--record", required=True, help="directory of drill.json")
-    td.add_argument("--seed-tool", default=str(SEED_TOOL), help="default: ops/e2e/vm/seed-platform-admin.py")
-    for flag in ("--checkout", "--goatnet", "--email", "--out", "--kratos-admin", "--kratos-public"):
-        td.add_argument(flag, required=True)
-    a = ap.parse_args(argv)
-    if a.cmd == "teardown":
-        return teardown(a)
+def run_drill(a):
+    rc = None
+    try:
+        rc = preflight_step(a)
+    finally:
+        torn = teardown(a)
+    return 1 if torn else rc
 
+
+def preflight_step(a):
     why = preflight(a.vars, a.g3)
     steps = [{"step": "preflight", "result": "ok" if why is None else "stopped", **({"why": why} if why else {})}]
     steps += [{"step": s, "result": "not run"} for s in STEPS[1:]]
@@ -113,6 +112,35 @@ def main(argv):
         return 3
     print("partition-drill: preflight ok: every write class is open and has passed gate G3", file=sys.stderr)
     return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    pf = sub.add_parser("preflight", help="check the goatnet can carry the drill; touches no host")
+    pf.add_argument("--vars", required=True, help="the goatnet's group_vars file that declares island_write_classes")
+    pf.add_argument("--record", required=True, help="directory for drill.json")
+    pf.add_argument("--g3", default=str(G3_RECORD), help="the gate G3 record")
+
+    def teardown_args(p):
+        p.add_argument("--seed-tool", default=str(SEED_TOOL), help="default: ops/e2e/vm/seed-platform-admin.py")
+        for flag in ("--checkout", "--goatnet", "--email", "--out", "--kratos-admin", "--kratos-public"):
+            p.add_argument(flag, required=True)
+
+    td = sub.add_parser("teardown", help="remove the drill's synthetic administrator and its secrets file")
+    td.add_argument("--record", required=True, help="directory of drill.json")
+    teardown_args(td)
+    rn = sub.add_parser("run", help="preflight and the steps it allows, with teardown in a finally")
+    rn.add_argument("--vars", required=True, help="the goatnet's group_vars file that declares island_write_classes")
+    rn.add_argument("--record", required=True, help="directory for drill.json")
+    rn.add_argument("--g3", default=str(G3_RECORD), help="the gate G3 record")
+    teardown_args(rn)
+    a = ap.parse_args(argv)
+    if a.cmd == "teardown":
+        return teardown(a)
+    if a.cmd == "run":
+        return run_drill(a)
+    return preflight_step(a)
 
 
 if __name__ == "__main__":

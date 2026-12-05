@@ -117,6 +117,37 @@ class Teardown(unittest.TestCase):
         self.assertEqual(rec["steps"][-1]["result"], "failed")
         self.assertIn("seed-platform-admin.py remove", p.stderr)
 
+    def test_run_removes_the_administrator_in_a_finally_when_preflight_stops(self):
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        argv = d / "argv.json"
+        stub = d / "seed-stub.py"
+        stub.write_text(f"import json, sys\njson.dump(sys.argv[1:], open({str(argv)!r}, 'w'))\n")
+        (d / "vars.yml").write_text("island_write_classes: []\n")
+        p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
+                            "--seed-tool", str(stub), "--checkout", "/home/lab/goatcore", "--goatnet", "zagros",
+                            "--email", "drill-admin@example.org", "--out", "/tmp/platform-admin.json",
+                            "--kratos-admin", "http://127.0.0.1:14434", "--kratos-public", "http://127.0.0.1:14433"],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        rec = json.loads((d / "rec/drill.json").read_text())
+        self.assertEqual(rec["stopped_at"], "preflight")
+        self.assertEqual(rec["steps"][-1], {"step": "teardown", "result": "ok"})
+        self.assertEqual(json.loads(argv.read_text())[:1], ["remove"])
+
+    def test_run_reports_a_failed_teardown_even_when_preflight_stopped(self):
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stub = d / "seed-stub.py"
+        stub.write_text("import sys\nsys.exit(1)\n")
+        (d / "vars.yml").write_text("island_write_classes: []\n")
+        p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
+                            "--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros", "--email", "e@example.org",
+                            "--out", "f", "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertNotIn(p.returncode, (0, 3))
+        self.assertIn("teardown failed", p.stderr)
+        rec = json.loads((d / "rec/drill.json").read_text())
+        self.assertEqual(rec["steps"][-1], {"step": "teardown", "result": "failed"})
+
     def test_the_default_seed_tool_is_the_one_beside_the_drill(self):
         p = subprocess.run([sys.executable, str(DRILL), "teardown", "--help"], capture_output=True, text=True, cwd=ROOT)
         self.assertIn("ops/e2e/vm/seed-platform-admin.py", p.stdout)

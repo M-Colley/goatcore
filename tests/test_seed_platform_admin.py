@@ -37,10 +37,11 @@ def totp(secret, at=None):
 class Kratos:
     """Identities, password logins and TOTP enrolment, as Kratos answers them."""
 
-    def __init__(self, accept_totp=True, delete_fails=False, base="https://auth.zagros.zagros.lan"):
+    def __init__(self, accept_totp=True, delete_fails=False, base="https://auth.zagros.zagros.lan", delete_drops=False):
         self.identities, self.sessions, self.accept_totp = {}, {}, accept_totp
         self.delete_fails, self.requests, self.writes, self.base = delete_fails, 0, 0, base
         self.groups_ever = []  # every metadata_public.groups value any identity here was given
+        self.delete_drops = delete_drops  # a DELETE gets no answer: the connection is closed
 
     def by_email(self, email):
         return [i for i in self.identities.values() if i["traits"]["email"] == email]
@@ -128,6 +129,10 @@ class Kratos:
                 ident = urlparse(self.path).path.rsplit("/", 1)[-1]
                 if k.delete_fails:
                     return self.reply(500, {"error": "the database is gone"})
+                if k.delete_drops:
+                    self.close_connection = True
+                    self.connection.shutdown(2)
+                    return
                 if k.identities.pop(ident, None) is None:
                     return self.reply(404, {})
                 return self.reply(204)
@@ -160,11 +165,11 @@ class Seed(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         return f"http://127.0.0.1:{srv.server_port}"
 
-    def run_seed(self, url, *args, checkout=None, admin=None):
+    def run_seed(self, url, *args, checkout=None, admin=None, env=None):
         """url serves both ports unless admin names another Kratos's admin port."""
         return subprocess.run([sys.executable, str(SEED), *args, "--checkout", str(checkout or self.lab),
                                "--goatnet", "zagros", "--kratos-admin", admin or url, "--kratos-public", url],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=30, env=env)
 
     def checkout(self, name, marker):
         gv = self.dir / name / "ops/ansible/group_vars/zagros_hosts"
@@ -330,6 +335,28 @@ class Seed(unittest.TestCase):
         [ident] = k.by_email("j@example.org")
         self.assertIn("could not remove", p.stderr)
         self.assertIn(ident["id"], p.stderr)
+
+    def test_a_proxy_in_the_environment_is_not_used(self):
+        k = Kratos()
+        url = self.serve(k)
+        env = dict(os.environ, http_proxy="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9",
+                   https_proxy="http://127.0.0.1:9", no_proxy="", NO_PROXY="")
+        p = self.run_seed(url, "seed", "--email", "o@example.org", "--out", str(self.dir / "o"), env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.run_seed(url, "remove", "--email", "o@example.org", "--out", str(self.dir / "o"), env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(k.by_email("o@example.org"), [])
+
+    def test_a_cleanup_delete_that_gets_no_answer_is_reported_and_fails(self):
+        k = Kratos(accept_totp=False, delete_drops=True)
+        url = self.serve(k)
+        p = self.run_seed(url, "seed", "--email", "q@example.org", "--out", str(self.dir / "q"))
+        self.assertNotEqual(p.returncode, 0)
+        [ident] = k.by_email("q@example.org")
+        self.assertIn("could not remove", p.stderr)
+        self.assertIn(ident["id"], p.stderr)
+        self.assertIn("TOTP", p.stderr)  # the first failure is still the one named
+        self.assertNotIn("Traceback", p.stderr)
 
     def test_only_the_lab_harness_writes_the_marker(self):
         out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "goat_lab_harness"], capture_output=True, text=True).stdout.split()

@@ -34,6 +34,7 @@ identity this tool seeded, and FILE when given; it is quiet when there is
 none. The address must be @example.org, so the identity is plainly synthetic."""
 import argparse
 import base64
+import http.client
 import hashlib
 import hmac
 import json
@@ -58,6 +59,10 @@ class Refused(Exception):
     pass
 
 
+# Loopback only, so no proxy from the environment is ever used.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def call(method, url, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"Accept": "application/json"})
@@ -66,7 +71,7 @@ def call(method, url, body=None, token=None):
     if token:
         req.add_header("X-Session-Token", token)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with OPENER.open(req, timeout=30) as r:
             raw = r.read()
             return r.status, (json.loads(raw) if raw else None)
     except urllib.error.HTTPError as e:
@@ -193,10 +198,14 @@ def seed(a):
                        "password": password, "totp_secret": secret}, f, indent=2)
             f.write("\n")
     except BaseException:
-        code, _ = call("DELETE", f"{a.kratos_admin}/admin/identities/{ident['id']}")
-        if code not in (204, 404):
-            print(f"seed-platform-admin: could not remove the half-made identity {ident['id']} ({a.email}): Kratos "
-                  f"answered {code}; remove it with `seed-platform-admin.py remove`", file=sys.stderr)
+        try:
+            code, _ = call("DELETE", f"{a.kratos_admin}/admin/identities/{ident['id']}")
+            why = None if code in (204, 404) else f"Kratos answered {code}"
+        except (OSError, http.client.HTTPException) as e:
+            why = f"the delete failed: {e!r}"
+        if why:
+            print(f"seed-platform-admin: could not remove the half-made identity {ident['id']} ({a.email}): {why}; "
+                  "remove it with `seed-platform-admin.py remove`", file=sys.stderr)
         raise
     print(f"seed-platform-admin: {a.email} ({ident['id']}) is a {GROUP} with password and TOTP; "
           f"its secrets are in {a.out} (0600)", file=sys.stderr)
@@ -240,6 +249,9 @@ def main(argv):
         (seed if a.cmd == "seed" else remove)(a)
     except Refused as e:
         print(f"seed-platform-admin: {e}", file=sys.stderr)
+        return 1
+    except (OSError, http.client.HTTPException) as e:
+        print(f"seed-platform-admin: Kratos could not be reached or answered no HTTP: {e!r}", file=sys.stderr)
         return 1
     return 0
 
