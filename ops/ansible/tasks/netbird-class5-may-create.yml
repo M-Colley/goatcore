@@ -18,14 +18,15 @@
 # it refuses, as the *-at-hub plays do. One site: nothing applies.
 #
 # Needs: target_site, or class5_hosts_group (the inventory group of the site's
-# hosts, for a play that runs on them). Sets:
+# hosts), or class5_hosts (the site's hosts as a list, for a play that runs on
+# them). Sets:
 #   _c5_hub, _c5_node       goatnet_hub_site and this site's Spock node name
 #   _c5_refuse              this run may not create or delete (the caller's refusal)
 #   _c5_why                 why, for the caller's message: "<node> is not the
 #                           goatnet's hub (<hub>)", and so on
 - name: "Class 5: this site's Spock node, its primary, and the hub"
   vars:
-    _site_hosts: "{{ groups[class5_hosts_group if class5_hosts_group is defined else ((target_site | replace('-', '_')) ~ '_hosts')] | default([]) }}"
+    _site_hosts: "{{ class5_hosts if class5_hosts is defined else (groups[class5_hosts_group if class5_hosts_group is defined else ((target_site | replace('-', '_')) ~ '_hosts')] | default([])) }}"
     _primaries: "{{ _site_hosts | map('extract', hostvars) | selectattr('router_role', 'defined') | selectattr('router_role', 'equalto', 'A') | map(attribute='inventory_hostname') | list }}"
     _first: "{{ (_primaries + _site_hosts + ['localhost'])[0] }}"
     _h: "{{ hostvars[_first] }}"

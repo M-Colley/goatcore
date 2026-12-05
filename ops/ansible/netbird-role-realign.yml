@@ -156,6 +156,34 @@
           {{ lines }}
       run_once: true
 
+    # Class 5 (design island-mode-multi-writer.md §3; inventory N7): a PUT of
+    # a NetBird user replaces the whole record, auto_groups and is_blocked as
+    # this site last read them, so at a second site, or at the hub while it is
+    # cut off, it can undo a group change or a block made elsewhere when the
+    # sites heal. Only the hub lowers, and only while it replicates
+    # (tasks/netbird-class5-may-create.yml). Refused before any write.
+    - name: "Class 5: may this site write NetBird users now"
+      ansible.builtin.include_tasks: tasks/netbird-class5-may-create.yml
+      vars:
+        class5_hosts_group: "{{ target }}"
+      when: realign_apply and (realign_rows | selectattr('action', 'eq', 'LOWER') | list | length > 0)
+      run_once: true
+
+    - name: "Class 5: only the hub lowers a role, while it replicates (GB-558)"
+      ansible.builtin.assert:
+        that: not (_c5_refuse | default(false) | bool)
+        fail_msg: |
+          GB-558: {{ _c5_why }}, so this run lowers no NetBird role. It would have lowered:
+          {% for r in realign_rows | selectattr('action', 'eq', 'LOWER') %}
+            {{ r.who }} {{ r.current }} -> {{ r.entitled }}
+          {% endfor %}
+          Nothing was written. A PUT of a user carries its groups and block as
+          this site read them, so a second site, or a cut-off hub, could undo
+          a change made elsewhere. Run it at the hub once every site
+          replicates again.
+      when: realign_apply and (realign_rows | selectattr('action', 'eq', 'LOWER') | list | length > 0)
+      run_once: true
+
     - name: Lower each user to their entitled role
       ansible.builtin.uri:
         url: "{{ realign_api_url }}/api/users/{{ item.id }}"

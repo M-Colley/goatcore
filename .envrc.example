@@ -2802,6 +2802,9 @@ export POSTGRES_INITDB_ARGS=""
 # ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml
 export POSTGRES_SPOCK_IMAGE=""
 
+# ops/relay/relay-nameserver-group.sh
+export PREFIX=""
+
 # ops/zenoh/pqc-image/smoke-fips.sh
 export PROBE_IMAGE=""
 
@@ -2984,6 +2987,12 @@ export RELAY_PEER_NAMES_PORTAL_URL=""
 
 # ops/relay/health/relay-peer-names.py
 export RELAY_PEER_NAMES_REMOTE_MAX_BYTES=""
+
+# ops/relay/relay-nameserver-group.sh
+export RELAY_SITE_GROUP=""
+
+# ops/relay/relay-nameserver-group.sh
+export RELAY_SITE_INVENTORY=""
 
 # ops/relay-probe/publish.go
 export RELAY_STATS_URL=""

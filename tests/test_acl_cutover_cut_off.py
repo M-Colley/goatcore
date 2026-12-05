@@ -367,6 +367,38 @@ def test_one_site_with_no_hub_declared_creates_as_before(tmp_path, drifted_and_m
     assert ("POST", "/api/policies") in [(m, p) for m, p, _ in nb.writes], nb.writes
 
 
+# The bootstrap creates groups (inventory N16) under the same class 5 rule: only
+# the hub, and only while it replicates; no flag needed.
+@needs_ansible
+@pytest.mark.parametrize("hub,spock,shown", [("elburz_a", "sub_zagros_a_elburz_a=replicating", "zagros_a is not the goatnet's hub (elburz_a)"),
+                                             ("zagros_a", "sub_zagros_a_elburz_a=disabled", "sub_zagros_a_elburz_a disabled"),
+                                             ("zagros_a", "fail", "cannot read")])
+def test_the_bootstrap_creates_no_group_away_from_the_hub_or_while_the_hub_is_cut_off(tmp_path, hub, spock, shown):
+    nb = NetBird([DEFAULT, policy("p-1", "admin to infra", "g-admin", "g-infra"),
+                  policy("p-2", "infra to admin", "g-infra", "g-admin")])
+    try:
+        at = site(tmp_path, hub=hub, spock=spock, intra=True)
+        out = run(tmp_path, nb, "mode=apply", plays=(BOOTSTRAP,), taxonomy=WITH_OBS, at=at)
+        text = out.stdout + out.stderr
+        assert out.returncode != 0 and "GB-295" in text, text
+        assert shown in text and "ZAGROS-OBS" in text, text
+        assert nb.writes == [], f"a refusal writes nothing: {nb.writes}"
+    finally:
+        nb.close()
+
+
+@needs_ansible
+def test_the_bootstrap_at_the_hub_replicating_creates_the_group(tmp_path):
+    nb = NetBird([DEFAULT])
+    try:
+        out = run(tmp_path, nb, "mode=apply", plays=(BOOTSTRAP,), taxonomy=WITH_OBS,
+                  at=site(tmp_path, hub="zagros_a", spock="sub_zagros_a_elburz_a=replicating", intra=True))
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert ("POST", "/api/groups") in [(m, p) for m, p, _ in nb.writes], nb.writes
+    finally:
+        nb.close()
+
+
 @needs_ansible
 @pytest.mark.parametrize("hub,intra,site_id,creates", [
     ("zagros", True, "zagros", False),           # the site name is not its node: zagros_a is not the hub zagros

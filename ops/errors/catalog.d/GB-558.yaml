@@ -1,0 +1,15 @@
+code: GB-558
+tool: goatbuilder
+title: netbird-role-realign.yml would lower a NetBird role away from the hub, or at the hub while it is cut off
+what: "ops/ansible/netbird-role-realign.yml with apply=true lowers each NetBird user whose role is above what their Ory groups entitle them to, by a PUT of the whole user record: the role, and auto_groups and is_blocked as this site read them. On a goatnet that declares a hub (goatnet_hub_site), that PUT runs only at the hub, and only while every Spock subscription of the hub's NetBird database is replicating (island mode, ADR 1165; design island-mode-multi-writer.md section 3, class 5; write inventory N7): at a second site, or at a cut-off hub, it could undo a group change or a block made at another site when the sites heal. This run was at a site that is not the hub, at the hub while a subscription was not replicating, or at the hub with no host of the target group to read its state on (ops/postgres/spock/cut-off/spock-cut-off.sh; a state it cannot read counts as cut off). It stopped before it wrote anything and names each role it would have lowered."
+causes:
+  - "the play ran with -e target=<site>_hosts for a site that is not goatnet_hub_site"
+  - "the hub is cut off from another site: a NetBird subscription reads disabled or down"
+  - "the hub's Spock state could not be read on its primary (the Postgres container is down, or the host is unreachable)"
+fixes:
+  - "run it at the hub: -e target=<hub site>_hosts -e apply=true"
+  - "at the hub, wait until every site replicates again (spock.sub_show_status() in the NetBird database reads replicating for each subscription), then run it again"
+read: docs/design/island-mode-write-inventory.md
+exit: 2
+matches:
+  - "^GB-558: "

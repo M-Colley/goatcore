@@ -175,6 +175,63 @@
           https://dashboard.{{ site_id }}.{{ site_dns_zone }}/ → User → API Tokens
           and add it to .envrc.local.d/30-site-services.envrc.
 
+    # Class 5 (design island-mode-multi-writer.md §3; inventory N17): NetBird
+    # assigns a created nameserver group's id, so two sites that each create
+    # <site_id>-mesh-dns (or -handset-dns) leave two after the heal. On a
+    # goatnet of more than one site the create runs only at the hub, while it
+    # replicates (tasks/netbird-class5-may-create.yml); an update of an
+    # existing group by its id runs anywhere. Decided here, before the role
+    # deploys anything.
+    - name: "Class 5: read the live nameserver groups"
+      ansible.builtin.uri:
+        url: "{{ netbird_api }}/dns/nameservers"
+        method: GET
+        headers:
+          Authorization: "Token {{ netbird_api_token }}"
+        validate_certs: true
+        return_content: true
+      register: _c5_ns_live
+      run_once: true
+      delegate_to: localhost
+      become: false   # an HTTPS call from the operator's machine: no local sudo
+      when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
+
+    - name: "Class 5: the nameserver groups this run would create"
+      ansible.builtin.set_fact:
+        _c5_ns_missing: >-
+          {{ ([netbird_nameserver_group_name]
+              + ([handset_dns_group_name] if (handset_dns_enabled | default(false) | bool) else []))
+             | reject('in', _c5_ns_live.json | default([]) | map(attribute='name') | list) | list }}
+      run_once: true
+      when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
+
+    - name: "Class 5: may this site create a nameserver group now"
+      ansible.builtin.include_tasks:
+        file: tasks/netbird-class5-may-create.yml
+        apply:
+          run_once: true
+          tags: [netbird-nameserver]
+      vars:
+        class5_hosts: "{{ ansible_play_hosts_all }}"
+      when: mesh_dns_register_group | bool and (_c5_ns_missing | default([]) | length > 0)
+      tags: [netbird-nameserver]
+
+    - name: "Class 5: only the hub creates a nameserver group, while it replicates (GB-560)"
+      ansible.builtin.assert:
+        that: not (_c5_refuse | default(false) | bool)
+        fail_msg: |
+          GB-560: {{ _c5_why }}, so this run creates no NetBird nameserver group. It would have created:
+          {% for n in _c5_ns_missing %}
+            {{ n }} (NetBird assigns its id)
+          {% endfor %}
+          Nothing was deployed or written. Run it at the hub once every site
+          replicates again; an update of an existing group runs at any site.
+      run_once: true
+      when: mesh_dns_register_group | bool and (_c5_ns_missing | default([]) | length > 0)
+      tags: [netbird-nameserver]
+
     # Deploy-time analog of the CI dns-registry-sync gate: refuse to
     # push a zone that has drifted from the registry (isitup_services). The
     # role's separate no-drop guard catches a stale checkout that would remove
@@ -213,6 +270,7 @@
       delegate_to: localhost
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
 
     - name: Build the netbird nameserver array from mesh_dns_servers (1 or 3)
       ansible.builtin.set_fact:
@@ -224,6 +282,7 @@
       delegate_to: localhost
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
 
     - name: Get existing Netbird DNS nameserver groups
       ansible.builtin.uri:
@@ -238,6 +297,7 @@
       delegate_to: localhost
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
 
     - name: Look up this site's mesh-dns group (if it already exists)
       ansible.builtin.set_fact:
@@ -247,6 +307,7 @@
              | first | default(None) }}
       run_once: true
       when: mesh_dns_register_group | bool
+      tags: [netbird-nameserver]
 
     - name: Read the NetBird groups (the distribution groups are resolved from them)
       ansible.builtin.uri:
@@ -261,6 +322,7 @@
       delegate_to: localhost
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and mesh_dns_group is none
+      tags: [netbird-nameserver]
 
     - name: Resolve the distribution groups' IDs (All by default)
       ansible.builtin.set_fact:
@@ -270,6 +332,7 @@
              | map(attribute='id') | list }}
       run_once: true
       when: mesh_dns_register_group | bool and mesh_dns_group is none
+      tags: [netbird-nameserver]
 
     - name: Every distribution group exists in NetBird
       ansible.builtin.assert:
@@ -283,6 +346,7 @@
         quiet: true
       run_once: true
       when: mesh_dns_register_group | bool and mesh_dns_group is none
+      tags: [netbird-nameserver]
 
     - name: Create the <site_id>-mesh-dns nameserver group (first run)
       ansible.builtin.uri:
@@ -308,6 +372,7 @@
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and mesh_dns_group is none
       register: ns_create
+      tags: [netbird-nameserver]
 
     - name: Update the existing nameserver group to current resolver (subsequent runs)
       ansible.builtin.uri:
@@ -350,6 +415,8 @@
     # OBSERVER, so every DNS query from a connected phone reaches CoreDNS, which
     # forwards non-mesh names upstream. Desktops keep the match-domain group.
     # ------------------------------------------------------------------
+      tags: [netbird-nameserver]
+
     - name: Resolve the <SITE_PREFIX>-HANDSET group (handset DNS)
       ansible.builtin.uri:
         url: "{{ netbird_api }}/groups"
@@ -363,6 +430,7 @@
       delegate_to: localhost
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and (handset_dns_enabled | default(false) | bool)
+      tags: [netbird-nameserver]
 
     - name: Refuse when the HANDSET group does not exist on this goatnet
       ansible.builtin.assert:
@@ -374,6 +442,7 @@
           `netbird-acl-bootstrap.yml -e target_site={{ site_id }}` and re-run.
       run_once: true
       when: mesh_dns_register_group | bool and (handset_dns_enabled | default(false) | bool)
+      tags: [netbird-nameserver]
 
     - name: Look up this site's handset-dns group (if it already exists)
       ansible.builtin.set_fact:
@@ -385,6 +454,7 @@
           {{ (handset_nb_groups.json | selectattr('name', 'equalto', handset_dns_group_member) | first).id }}
       run_once: true
       when: mesh_dns_register_group | bool and (handset_dns_enabled | default(false) | bool)
+      tags: [netbird-nameserver]
 
     - name: Create the <site_id>-handset-dns nameserver group (first run)
       ansible.builtin.uri:
@@ -410,6 +480,7 @@
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and (handset_dns_enabled | default(false) | bool) and handset_dns_group is none
       register: handset_ns_create
+      tags: [netbird-nameserver]
 
     - name: Update the existing handset-dns group to current resolver (subsequent runs)
       ansible.builtin.uri:
@@ -435,6 +506,7 @@
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and (handset_dns_enabled | default(false) | bool) and handset_dns_group is not none
       register: handset_ns_update
+      tags: [netbird-nameserver]
 
     - name: Print handset-DNS summary
       ansible.builtin.debug:
