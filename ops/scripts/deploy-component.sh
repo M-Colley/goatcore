@@ -530,6 +530,50 @@ elif "$HERE/env-door.sh" "$NAME" --print >/dev/null 2>&1; then
   INV="-i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini"; TRANSPORT="door ($HERE/door-open.sh $NAME)"; TRANSPORT_KIND="door"
   if [ "$DRY" = 0 ]; then open_door || die "door to $NAME did not open (tried twice)"; fi
 fi
+# A typed group's machines are listed only in the inventory its target type's
+# `inventory:` names (network-jump: inventory/{site}-network-jump.ini), so every
+# transport also loads that file for each member group, when the checkout has it.
+# goatbuilder's transport does the same (crates/goatbuilder/src/push.rs).
+# shellcheck disable=SC2086 # one argument per member group
+TYPED_INV="$(python3 - "$REPO" $MEMBERS <<'PY'
+import glob, os, sys, yaml
+repo, members = sys.argv[1], sys.argv[2:]
+types = []
+for d in ("ops/goatbuilder/targets", "ops/goatbuilder/overlay/targets"):
+    for f in sorted(glob.glob(os.path.join(repo, d, "*.yaml"))):
+        with open(f) as fh:
+            t = yaml.safe_load(fh) or {}
+        if t.get("inventory"):
+            name = str(t.get("type") or os.path.basename(f)[:-5])
+            types.append((t.get("group") or "{site_us}_" + name.replace("-", "_") + "_hosts", t["inventory"]))
+def render(template, site):
+    return template.replace("{site_us}", site.replace("-", "_")).replace("{site}", site)
+def site_of(template, group):
+    for key in ("{site_us}", "{site}"):
+        at = template.find(key)
+        if at < 0:
+            continue
+        pre, post = template[:at], template[at + len(key):]
+        if group.startswith(pre) and group.endswith(post) and len(group) > len(pre) + len(post):
+            mid = group[len(pre):len(group) - len(post)]
+            return mid.replace("_", "-") if key == "{site_us}" else mid
+        return None
+    return None
+out = []
+for g in members:
+    for template, inventory in types:
+        site = site_of(template, g)
+        if site is None or render(template, site) != g:
+            continue
+        i = render(inventory, site)
+        if os.path.isfile(os.path.join(repo, "ops/ansible", i)) and i not in out:
+            out.append(i)
+print(" ".join(out))
+PY
+)" || die "the member groups' typed inventories could not be read from ops/goatbuilder/targets"
+for _ti in $TYPED_INV; do
+  case " $INV " in *" -i $_ti "*) ;; *) INV="$INV -i $_ti" ;; esac
+done
 # direct and mesh reach this goatnet over plain SSH; no AWS account is needed to
 # list its inventory or tail its deploy ledger (GOAT_AWS_MODE=none, ADR 1204).
 # Forcing those two read-only calls through with-aws anyway made a read-only
