@@ -128,6 +128,7 @@ on:
       - 'tests/test_newsite_secrets.py'
       - 'tests/test_join_site_secrets.py'
       - 'tests/test_scaffold_reference_address.py'
+      - 'tests/test_scaffold_joiner_values.py'
       - 'tests/test_traefik_acme_dns_resolvers.py'
       - 'tests/newsite-secrets.bats'
       - '.github/workflows/**'
@@ -210,6 +211,7 @@ jobs:
           python3 tests/test_newsite_secrets.py
           python3 tests/test_join_site_secrets.py
           python3 tests/test_scaffold_reference_address.py
+          python3 tests/test_scaffold_joiner_values.py
           python3 tests/test_traefik_acme_dns_resolvers.py
       - name: "self-test: every guard proves RED on a broken fixture first (P6)"
         run: |

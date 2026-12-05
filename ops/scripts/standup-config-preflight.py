@@ -694,6 +694,37 @@ def scaffold_plan(group, ref_override=None):
 # looks env-specific (see _looks_env_specific).
 _DERIVE_SUFFIX = ("_site", "_site_id")
 
+# Keys ending _site that name ANOTHER site of the goatnet (its founder, its hub),
+# not the site being scaffolded. The derive rule must not rewrite them to the new
+# site: a joiner that names itself as its founder joins nothing. A site scaffolded
+# from a site of its own goatnet has the same founder and hub, so the reference's
+# value is kept, with a comment that says where it came from.
+_GOATNET_SITE_KEYS = ("join_founder_site", "goatnet_hub_site")
+
+# Keys whose value is one of the reference's machines: its mesh addresses and its
+# Zenoh router's identity. A new site's machines have their own.
+_REFERENCE_MACHINE_KEY = re.compile(r"^(mesh_ip(_[a-z0-9]+)?|[a-z0-9_]*_zid)$")
+
+# Keys that describe the reference site's hardware or its size: its disks, its
+# Docker data mount, whether it has a second core machine, its tier ceiling. They
+# are true of the reference's machines, not of the new site's. A scaffold from an
+# example site keeps them: there they are the preset's, and the tutorial says
+# which to check.
+_HARDWARE_KEY = re.compile(
+    r"^(luks_volumes_[a-z0-9_]+|require_docker_data_separate_mount|docker_engine_(data|containerd)_root"
+    r"|intra_site_pair|site_deploy_tier_max)$")
+_HARDWARE_NOTE = "set from this site's own hardware"
+
+# The first lines of a file a generator writes. A scaffold does not copy one: its
+# generator writes it for the new site (GBI-9).
+_GENERATED_HEAD = re.compile(r"GENERATED\b.*?(?:by|via)[\s#]+(\S+\.py)", re.S)
+
+
+def _generator_of(text):
+    """The generator a reference file names in its header, or None for a hand-kept file."""
+    m = _GENERATED_HEAD.search("\n".join(text.split("\n")[:6]))
+    return m.group(1) if m else None
+
 # A literal public IPv4 in the reference names one of ITS hosts (a relay, an
 # ingress) even though it names no environment, so a name check cannot see it.
 # Another goatnet's relay IPs can survive this way in a scaffolded enrolment-name
@@ -868,10 +899,14 @@ def scaffold(group, site, ref_override=None, force=False):
     dest.mkdir(parents=True, exist_ok=True)
     upper = site.replace("-", "_").upper()
 
-    written, skipped, tbds = [], [], 0
+    written, skipped, generated, tbds = [], [], [], 0
     for src in sorted((GV / ref).glob("*.yml")):
         if src.name in file_excl or group_class:
             skipped.append(src.name)
+            continue
+        generator = _generator_of(src.read_text(errors="ignore"))
+        if generator:
+            generated.append((src.name, generator))
             continue
         out = dest / src.name
         if out.exists() and not force:
@@ -879,6 +914,7 @@ def scaffold(group, site, ref_override=None, force=False):
             continue
         lines, n, stale = [], 0, []
         parent = "VALUE"
+        dropping = False
         source = src.read_text(errors="ignore")
         if example:
             if EXAMPLE_HEADER_END in source:
@@ -886,6 +922,13 @@ def scaffold(group, site, ref_override=None, force=False):
             source = _rethread(source, example, site)
         for line in source.split("\n"):
             m = re.match(r"^([a-z0-9_]+):[ \t]*(.*)$", line)
+            if dropping and not m and (line[:1] in (" ", "\t", "-") or not line.strip()):
+                # The body of a hardware key replaced by its sentinel.
+                if not line.strip():
+                    dropping = False
+                    lines.append(line)
+                continue
+            dropping = False
             if not m:
                 if line.lstrip().startswith("#"):
                     if _names_other_goatnet(site, line):
@@ -912,7 +955,16 @@ def scaffold(group, site, ref_override=None, force=False):
                 continue
             parent = m.group(1)
             key, val = m.group(1), m.group(2).strip()
-            if any(key.endswith(x) for x in _DERIVE_SUFFIX):
+            if not example and _HARDWARE_KEY.match(key):
+                lines.append(f"{key}: TBD_{key.upper()}   # {_HARDWARE_NOTE}; was: {val[:40]}")
+                dropping = True
+                n += 1
+            elif not example and _REFERENCE_MACHINE_KEY.match(key) and val and not val.startswith("#"):
+                lines.append(f"{key}: TBD_{key.upper()}   # a machine of {ref}; was: {val[:40]}")
+                n += 1
+            elif key in _GOATNET_SITE_KEYS and not example:
+                lines.append(f"{key}: {val}   # the goatnet's founder, as {ref} names it")
+            elif any(key.endswith(x) for x in _DERIVE_SUFFIX):
                 lines.append(f"{key}: {site}")
             elif example and any(x in key for x in _NEVER_CARRY) and _env_binding(key, val, upper):
                 lines.append(line)
@@ -958,6 +1010,8 @@ def scaffold(group, site, ref_override=None, force=False):
         print(f"  wrote     {f}" + (f"   [{', '.join(bits)}]" if bits else ""))
     for f in skipped:
         print(f"  skipped   {f}   (already present, or excluded/by-class)")
+    for f, gen in generated:
+        print(f"  skipped   {f}   (generated: run {gen} once the site's inputs are filled)")
     print()
     stale_total = sum(st for _, _, st in written)
     print(f"  {len(written)} written · {len(skipped)} skipped · {tbds} TBD_ sentinels"
