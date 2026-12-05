@@ -60,11 +60,14 @@ Steps, in order; each refuses with its catalog code and exit 1:
              truncate, each side makes a copy role that cannot log in and
              holds only what the copy needs, and the role that is not a
              superuser becomes a member of it; a copy role an earlier run of
-             this node left is dropped first. A copied table with a trigger
-             that fires in replica mode (ENABLE ALWAYS or ENABLE REPLICA) when
-             the node's role is not a superuser, or with row-level security
-             that applies to the copy's role on either side, is refused before
-             the truncate (GB-485). Each database is journaled as truncated
+             this node left is dropped first. A database with a copied table
+             that has a trigger firing in replica mode (ENABLE ALWAYS or ENABLE
+             REPLICA) when the node's role is not a superuser, or row-level
+             security that applies to the copy's role on either side, is
+             copied instead as the node's own superuser, in one transaction
+             inside the reseed marker, as --copy-as owner does; it is refused
+             before the truncate (GB-485) only when the node's psql is not a
+             superuser. No role is widened. Each database is journaled as truncated
              before its truncate; run again after it, the step and the export
              step keep the accepted export (the file beside the journal, when
              a refusal dropped its name), and copies exactly the tables the
@@ -1131,6 +1134,32 @@ def copy_checks(node, site, db, members, tables, state=None):
                           f"{member}, which is not a superuser and holds only what the copy needs: {state}")
 
 
+def copy_mode(node, site, db, fsub, tables, state, a):
+    """How `db` is copied: (owner, members). With --copy-as owner, as the
+    node's own superuser. Otherwise as the subscription's roles, unless
+    copy_checks refuses (GB-485: a trigger that fires in replica mode, or
+    row-level security, the copy's role cannot run under); then, when the
+    node's psql runs as a superuser, as the node's owner instead, in one
+    transaction inside the reseed marker, which the guards trust. No role is
+    widened either way. GB-485 stands only when the node's psql is not a
+    superuser, and then says so."""
+    if getattr(a, "copy_as", "subscription") == "owner":
+        return True, []
+    members = copy_members(node, site, db, fsub, state)
+    try:
+        copy_checks(node, site, db, members, tables, state)
+    except Refused as err:
+        if err.code != "GB-485":
+            raise
+        if not is_true(node.one(db, "SELECT rolsuper FROM pg_roles WHERE rolname = session_user;")):
+            raise Refused("GB-485", f"{err.line}; and the node's psql does not run as a superuser, so the copy cannot run as the node's "
+                          "owner in its place: give --node-psql a command that connects as the node's superuser over its local socket") from None
+        print(f"reseed: {db}: the copy runs as the node's owner in one transaction inside the reseed marker, not as the subscription's "
+              f"roles, because {err.line.split(': ', 1)[1].rsplit(': ', 1)[0]}")
+        return True, []
+    return False, members
+
+
 def make_copy_roles(node, site, db, members, node_name, founder, tables):
     """Before the truncate: the copy role on each side that needs one."""
     made = []
@@ -1386,7 +1415,7 @@ def step_reseed(node, site, peers, j, a):
         if planned.get(d["db"]):
             st = f"{d['db']} was truncated by an earlier run of this step, and its copy waits for this one" if d["db"] in truncated else None
             tables = j.get("reseed").get("copied", {}).get(d["db"]) or planned[d["db"]]
-            copy_checks(node, site, d["db"], copy_members(node, site, d["db"], d["founder_sub"]["sub"], st), tables, st)
+            copy_mode(node, site, d["db"], d["founder_sub"]["sub"], tables, st, a)
     # A copy role this node's earlier run left (stopped before synced passed)
     # goes, once the checks above pass (a copy still under way keeps its
     # role): this run makes its own.
@@ -1485,10 +1514,8 @@ def step_reseed(node, site, peers, j, a):
             # the roles, the marker and the truncate, as the last word.
             copy_name_check(node, d, state or f"in {db}, the subscription from the founder {fsub} and those this step pauses are disabled, "
                                               "and no table was truncated")
-            owner = getattr(a, "copy_as", "subscription") == "owner"
+            owner, members = copy_mode(node, site, db, fsub, copy, state, a)
             if not owner:
-                members = copy_members(node, site, db, fsub, state)
-                copy_checks(node, site, db, members, copy, state)
                 roles += make_copy_roles(node, site, db, members, local_node(node, db), d["site_node"], copy)
             # Where the platform-admin guard runs, the copy's rows come from
             # the founder only while a marker names the subscription and its
@@ -1526,7 +1553,7 @@ def step_reseed(node, site, peers, j, a):
                 # The copy as the node's own superuser, inside the marker (above):
                 # one transaction, nothing on disk, nothing kept unless all of it is.
                 n = owner_copy(node, site, db, fsub, order, has_marker(node, db) and founder_is_hub(node, db, d["site_node"]))
-                print(f"reseed: {db}: {n} tables copied as the node's owner in one transaction (--copy-as owner)")
+                print(f"reseed: {db}: {n} tables copied as the node's owner in one transaction")
             else:
                 for t in order:
                     node.q(db, f"SELECT spock.sub_resync_table({lit(fsub)}, {lit(t)}::regclass, false);")
@@ -2371,6 +2398,38 @@ def self_test():
     fk_order(names, "hydra", ["public.a", "public.b"])
     assert names.sql and all("regclass::text" not in x for x in names.sql), names.sql
     assert all(QUALIFIED.split("{")[0] in x for x in names.sql), names.sql
+    # copy_mode: a GB-485 from the copy checks (a replica-mode trigger or
+    # row-level security) takes the owner copy when the node's psql is a
+    # superuser, and stands, naming what is needed, when it is not; checks
+    # that pass keep the subscription's roles; --copy-as owner skips them.
+    class SupSide:
+        def __init__(self, sup):
+            self.sup = sup
+
+        def one(self, db, sql):
+            return self.sup if "rolsuper" in sql else ""
+
+        def q(self, db, sql):
+            return []
+
+    def refuse(*x):
+        raise Refused("GB-485", "kratos: the trigger(s) public.t g (ENABLE ALWAYS) fire in replica mode, the mode the copy runs in, "
+                      "and would run as replicator, which is not a superuser: nothing was truncated in kratos")
+    saved_cm = {k: globals()[k] for k in ("copy_members", "copy_checks")}
+    globals().update(copy_members=lambda *x: ["replicator"], copy_checks=refuse)
+    try:
+        sub = argparse.Namespace(copy_as="subscription")
+        assert copy_mode(SupSide("t"), None, "kratos", "s", ["public.t"], None, sub) == (True, [])
+        try:
+            copy_mode(SupSide("f"), None, "kratos", "s", ["public.t"], None, sub)
+            raise AssertionError("copy_mode: no GB-485 when the node's psql is not a superuser")
+        except Refused as err:
+            assert err.code == "GB-485" and "--node-psql" in err.line and "nothing was truncated in kratos" in err.line, err.line
+        globals()["copy_checks"] = lambda *x: None
+        assert copy_mode(SupSide("t"), None, "kratos", "s", ["public.t"], None, sub) == (False, ["replicator"])
+        assert copy_mode(SupSide("f"), None, "kratos", "s", ["public.t"], None, argparse.Namespace(copy_as="owner")) == (True, [])
+    finally:
+        globals().update(saved_cm)
     assert "regclass::text" not in inspect.getsource(copy_checks), "copy_checks names a table without its schema"
     start = owner_copy_script_start("sub_a_to_b", "spk_origin", True)
     assert "\x01" not in start and start.index("SET ROLE NONE;") < start.index("SET application_name"), start
