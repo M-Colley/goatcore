@@ -954,7 +954,20 @@ command on the same machine, which must finish (`edgekill.sh`, `td_kill_resume`)
 packages are exchanged by hand as for the one-driver scenarios, each side runs phase 5 again over
 what the exchange placed (goatbuilder records the step done by hand at `--from 6` only while phase 5
 reads what it read when it stopped), each side is followed from 6 to
-the phase-10 stop, both cores are reviewed and admitted, and each side is followed from 11; each
+the phase-10 stop, both cores are reviewed and admitted, each side is followed from 11 to 13, and then, with
+the round-trip responder started on each core and the three probes on each edge as the one-driver
+scenarios start them, each side's phase 14 is followed with the environment those scenarios give
+acceptance (`accept_as`), less our edge's log, which is the edge driver's trace, plus the
+partner's agreed probe session id (`FED_PROBE_THEIRS_ZID`), since that trace keeps only the lines
+carrying an id the controller named. The agreed probe holds the edge's outward leaf, which the
+edge made and keeps, so its leaf, key and partner CA are read on the edge. `accept_as` reads both
+sides from the lab's own host; with two drivers the controller reads the partner's surfaces
+itself, so for phase 14 only it joins the partner's network at the partner's drill reach address
+(`drill_reach_ip`, which the partner edge's host firewall admits to its probe ports) and its ssh
+key is let in on the partner's core for the SPIRE checks, both taken back after phase 14. The
+edge driver's run is given a known_hosts holding the edge host's own key, read on the edge host
+(`FED_SSH_KNOWN_HOSTS`). The verdict is the controller's run after the import (built);
+`TD_PHASE_14_ONLY=1` runs these steps alone on a lab `env up` kept at phase 13; each
 stop is read from the same status, with that phase stopped, every phase before it passed (phase
 5 still reads stopped at the phase-10 stop) and no hand-off waiting (`handoff.py stopped`). The
 edge driver runs the edge's plays over SSH from its own address, so the scenario adds that

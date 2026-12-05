@@ -1688,6 +1688,91 @@ def rest_relay_checks():
               f"relay: RELAY_RUNNING judges the pid file wrongly: {got}")
 
 
+def twodriver_phase_14_checks():
+    """units/twodrivers.sh's phase 14 (gate row B10): each side is followed to phase 13 only, the
+    round-trip responders and the probes are started as the one-driver units start them, and then
+    each side's phase 14 runs through its hand-off with the environment accept_as gives acceptance
+    (lib/engine.sh), less what the two-driver contract replaces: the edge log is the edge
+    driver's trace (phase 14's hand-off), and the run's own values are td_ctl_exec's."""
+    u = read_text(os.path.join(ROOT, "units", "twodrivers.sh"))
+    eng = read_text(os.path.join(ROOT, "lib", "engine.sh"))
+    um = re.search(r"^unit_main\(\) \{.*?^\}$", u, re.S | re.M)
+    body = um.group(0) if um else ""
+    # The full run: what follows setup_hosts (TD_PHASE_14_ONLY's steps come before it).
+    full = body[body.find('setup_hosts "$n"'):] if 'setup_hosts "$n"' in body else ""
+    to13 = full.find('td_follow "$s" "$(other "$s")" 11 "" 13')
+    ready = full.find('td_acceptance_ready "$s"')
+    p14 = full.find('td_follow "$s" "$(other "$s")" 14')
+    end = full.find("td_end_state")
+    check(0 <= to13 < ready < p14 < end,
+          "twodrivers.sh: the sides are not followed to 13, then made ready for acceptance, then each run at 14, before the end state")
+    check("TD_ACCEPT=1" in full[ready:end], "twodrivers.sh: phase 14 runs without the acceptance environment (TD_ACCEPT=1)")
+    fm = re.search(r"^td_follow\(\) \{.*?^\}$", u, re.S | re.M)
+    f = fm.group(0) if fm else ""
+    check("${to:+--to $to}" in f, "twodrivers.sh: td_follow's first run does not stop at its --to")
+    check(re.search(r'thn=.*"--to"', f) is not None, "twodrivers.sh: a hand-off's then runs past td_follow's --to")
+    rm = re.search(r"^td_acceptance_ready\(\) \{.*?^\}$", u, re.S | re.M)
+    r = rm.group(0) if rm else ""
+    check("fed-responder.py" in r and all(f"start_probe \"$s\" \"$them\" {n}" in r for n in ("agreed", "forged", "impersonate")),
+          "twodrivers.sh: td_acceptance_ready does not start the responder and the three probes")
+    # The edge made its outward key (goat_zenoh_edge_keys_on_edge) and keeps it: the agreed probe
+    # reads the leaf, its key and the partner CA where the edge's router reads them, on the edge.
+    check('drv_host() { echo "$HP-$1-edge"; }' in r and '"/etc/goat-zenoh-edge-$them/tls/peering-outward-key.pem"' in r
+          and '"/etc/goat-zenoh-edge-$them/tls/partner-ca.pem"' in r,
+          "twodrivers.sh: the agreed probe does not read the edge's own leaf, key and partner CA on the edge")
+    check('core_rest_relay "$s"' in r, "twodrivers.sh: td_acceptance_ready does not make sure the core's REST relay runs")
+    # The partner's surfaces (its core's REST and SPIRE server, its edge's probes) are read from the
+    # controller, as accept_as reads them from the lab's own host: for phase 14 only, the
+    # controller joins the partner's network and its key is let in on the partner's core, and
+    # td_acceptance_done takes both back after phase 14, in the full run and in TD_PHASE_14_ONLY.
+    # At the partner's drill reach address (drill_reach_ip), the one the partner edge's host
+    # firewall admits to its probe ports, as units/onecmd.sh attaches a partner's host.
+    check('docker network connect --ip "$(drill_reach_ip "$them" "$s")" "$NP-$them" "$HP-$s-ops"' in r and '"$HP-$them-core"' in r and "authorized_keys" in r,
+          "twodrivers.sh: the controller does not reach the partner's surfaces for phase 14")
+    dm = re.search(r"^td_acceptance_done\(\) \{.*?^\}$", u, re.S | re.M)
+    d = dm.group(0) if dm else ""
+    check('docker network disconnect "$NP-$them" "$HP-$s-ops"' in d and "authorized_keys" in d,
+          "twodrivers.sh: td_acceptance_done does not take the controller's reach to the partner back")
+    check(body.count('td_acceptance_done "$s"') == 2, "twodrivers.sh: the partner reach is not taken back after phase 14 in both paths")
+    # Phase 14's edge half reads the edge router's log over ssh and checks the edge host's key
+    # (FED_SSH_KNOWN_HOSTS): the file holds the edge host's own host key, read on the edge host,
+    # never a key scanned over the network; the edge driver's phase 14 run is given it.
+    check("ssh_host_ed25519_key.pub" in r and '"$HP-$s-edrv"' in r and "fed-edge-known-hosts" in r and "ssh-keyscan" not in r,
+          "twodrivers.sh: the edge driver gets no known_hosts holding the edge host's own key")
+    # With two drivers the edge's trace is read later, by the edge driver, and keeps only the
+    # lines that carry an id the controller named: the agreed probe's session id is one of them,
+    # or the allowed control's line never reaches the controller.
+    check('"FED_PROBE_THEIRS_ZID=$(probe_zid "$them-$s" agreed)"' in u,
+          "twodrivers.sh: phase 14 does not name the partner's agreed probe session (FED_PROBE_THEIRS_ZID)")
+    # Phase 14's verdict is the run after the import, which decides the edge's lines; its
+    # acceptance-counts line is on that run's stderr, kept beside its JSON, and the end state
+    # reads it there. TD_PHASE_14_ONLY never runs phase 11, so it records no kill either way.
+    check("""2> '$out.err'""" in u and """cat '$out.err' >&2""" in u
+          and "td-$s-ctl-14.json.err" in u,
+          "twodrivers.sh: the acceptance verdict is not read from phase 14's run after the import (its stderr)")
+    check('[ "${TD_PHASE_14_ONLY:-0}" = 1 ] || [ -e "$RECORD/td-kill-tried" ] || rec "td-edge-half-killed-and-resumed"' in u,
+          "twodrivers.sh: TD_PHASE_14_ONLY records the phase 11 kill as failed")
+    ran = [x for x in f.splitlines() if "$HP-$s-edrv $cl -o json" in x]
+    check(len(ran) == 1 and "${TD_ACCEPT:+-e FED_SSH_KNOWN_HOSTS=/root/fed-edge-known-hosts}" in ran[0],
+          "twodrivers.sh: phase 14's edge run is not given FED_SSH_KNOWN_HOSTS")
+    sp = re.search(r"^start_probe\(\) \{.*?^\}$", eng, re.S | re.M)
+    check(sp is not None and 'far_ca="${7:-$w/pki/partner-ca.pem}"' in sp.group(0) and '"far-ca.pem:$far_ca"' in sp.group(0),
+          "engine.sh: start_probe takes no partner CA path (its 7th argument, default <work>/pki/partner-ca.pem)")
+    # TD_PHASE_14_ONLY=1, on a lab env up kept at phase 13: the acceptance steps alone.
+    only = body.find("TD_PHASE_14_ONLY")
+    setup = body.find('setup_hosts "$n"')
+    check(0 <= only < setup and "td_acceptance_ready" in body[only:setup] and "td_end_state" in body[only:setup] and "return" in body[only:setup],
+          "twodrivers.sh: TD_PHASE_14_ONLY does not run phase 14 alone, before the lab would be set up again")
+    am = re.search(r"^accept_as\(\) \{.*?^\}$", eng, re.S | re.M)
+    want = set(re.findall(r'"(FED_[A-Z_]+)=', am.group(0) if am else "")) - {"FED_WORK", "FED_EDGE_LOG_OURS"}
+    tm = re.search(r"^td_accept_args\(\) \{.*?^\}$", u, re.S | re.M)
+    have = set(re.findall(r'"(FED_[A-Z_]+)=', tm.group(0) if tm else ""))
+    check(want and want <= have, f"twodrivers.sh: td_accept_args lacks what accept_as gives acceptance: {sorted(want - have)}")
+    cm = re.search(r"^td_ctl_exec\(\) \{.*?^\}$", u, re.S | re.M)
+    check(cm is not None and "TD_ACCEPT" in cm.group(0) and "td_accept_args" in cm.group(0),
+          "twodrivers.sh: td_ctl_exec does not add td_accept_args when TD_ACCEPT=1")
+
+
 def acceptance_level_checks():
     """Phase 14's checks read goatbuilder's acceptance-counts line, which it prints at verbose.
     lib/engine.sh's accept_as and units/solo.sh's accept_solo run goatbuilder on the host with
@@ -1989,6 +2074,7 @@ drive_rotate_checks()
 rotation_confirmed_checks()
 gbrelease_checks()
 joinsite_checks()
+twodriver_phase_14_checks()
 joinsite_lab_checks()
 refused_marks_checks()
 rotation_key_steps_checks()

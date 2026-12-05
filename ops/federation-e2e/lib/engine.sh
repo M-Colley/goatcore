@@ -933,9 +933,10 @@ probe_zid() { printf 'f%s' "$(printf '%s-%s' "$1" "$2" | sha256sum | cut -c1-31)
 
 # A client session holding this sovereign's identity, on its edge host, dialling the far
 # edge across the tunnel. What the far edge's ACL does with it is the tier-3 evidence.
-start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port
-  local s="$1" them="$2" name="$3" cert="$4" key="$5" port="$6" w far_ip dir
+start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port, [$7 the partner CA, default <work>/pki/partner-ca.pem]
+  local s="$1" them="$2" name="$3" cert="$4" key="$5" port="$6" w far_ip dir far_ca
   w="/var/lib/goat-federation/$them"; dir="/etc/fed-probe-$them-$name"
+  far_ca="${7:-$w/pki/partner-ca.pem}"
   far_ip="$(python3 -c 'import json,sys,ipaddress as i; ag=json.load(open(sys.argv[1])); h=list(i.ip_network(ag["transport"]["link_subnet"])); ps=[p["sovereign_id"] for p in ag["parties"]]; print(h[ps.index(sys.argv[2])])' "$WORK/$s/agreement-$them.json" "$them")"
   sed "s/__FAR_LINK_IP__/$far_ip/; s/__REST_ADDR__/0.0.0.0/; s/__REST_PORT__/$port/; s/__ZID__/$(probe_zid "$s-$them" "$name")/" "$HERE/probe.json5" > "$WORK/$s/probe-$them-$name.json5"
   host_exec "$HP-$s-edge" install -d -m 0755 "$dir"
@@ -943,7 +944,7 @@ start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port
   # The probe's files are read where the driver keeps them (the edge, or the workspace) and
   # placed on the edge, where the probe runs.
   local f src; mkdir -p "$WORK/$s/probe-$them-$name"
-  for f in "far-ca.pem:$w/pki/partner-ca.pem" "cert.pem:$cert" "key.pem:$key"; do
+  for f in "far-ca.pem:$far_ca" "cert.pem:$cert" "key.pem:$key"; do
     src="${f#*:}"; f="${f%%:*}"
     docker cp -q "$(drv_host "$s"):$src" "$WORK/$s/probe-$them-$name/$f"
     chmod 0644 "$WORK/$s/probe-$them-$name/$f"
