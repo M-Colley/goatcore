@@ -610,31 +610,41 @@ fn spire_trust_domain_of(repo: &Path, group: &str, founder_group: &str) -> Optio
 /// sidecar's goatnets first (ADR 1213), then the fleet table's.
 const PIN_TABLES: [&str; 2] = ["ops/pins/lite-pins.yaml", "ops/pins/fleet-pins.yaml"];
 
-/// The goatnet whose `members` list `group`, and the pin table that says so.
-fn goatnet_listing(repo: &Path, group: &str) -> Option<(String, &'static str)> {
-    PIN_TABLES.iter().find_map(|rel| {
-        let doc: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(repo.join(rel)).ok()?).ok()?;
-        doc.get("goatnets")?.as_mapping()?.iter().find_map(|(k, v)| {
-            let listed = v.get("members")?.as_sequence()?.iter().any(|m| m.as_str() == Some(group));
-            listed.then(|| (k.as_str().unwrap_or_default().to_string(), *rel))
-        })
-    })
+/// Every goatnet the pin tables list, as (goatnet, members, table), in the
+/// order the end-state model reads them. A table that is not in the checkout
+/// lists none; one that is there and does not parse is refused (GB-582): read
+/// as listing no one, it would let the membership check pass unread.
+fn goatnet_rows(repo: &Path, site: &str) -> Result<Vec<(String, Vec<String>, &'static str)>> {
+    let mut rows = Vec::new();
+    for rel in PIN_TABLES {
+        let Ok(text) = std::fs::read_to_string(repo.join(rel)) else { continue };
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-582", format!("{rel} does not parse ({e}), and join-node reads the goatnet {site} joins, and its members, there. Correct {rel}, then run join-node again. Nothing was changed")))?;
+        for (k, v) in doc.get("goatnets").and_then(|g| g.as_mapping()).into_iter().flatten() {
+            let members = v.get("members").and_then(|m| m.as_sequence()).into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect();
+            rows.push((k.as_str().unwrap_or_default().to_string(), members, rel));
+        }
+    }
+    Ok(rows)
 }
 
 /// A joining site's group is a member of the goatnet it joins (tutorial 2,
 /// "The pins"). The end-state model decides each pin-governed service from
 /// that membership, the site's health publishers among them; a site off the
 /// goatnet would be joined with none of them. So where the founder's group is
-/// a member of a goatnet and the site's is in no goatnet's members, the join
-/// is refused before any phase (GB-582), naming the row to add.
+/// a member of a goatnet and the site's is not a member of that same goatnet,
+/// the join is refused before any phase (GB-582), naming the row to add.
 fn refuse_off_the_goatnet(repo: &Path, site: &str, site_group: &str, founder_group: &str) -> Result<()> {
-    let Some((goatnet, table)) = goatnet_listing(repo, founder_group) else {
+    let rows = goatnet_rows(repo, site)?;
+    let listing = |group: &str| rows.iter().find(|(_, members, _)| members.iter().any(|m| m == group));
+    let Some((goatnet, _, table)) = listing(founder_group) else {
         return Ok(());
     };
-    if goatnet_listing(repo, site_group).is_some() {
-        return Ok(());
+    let fix = format!("Add {site_group} to goatnets.{goatnet}.members in {table}, then run join-node again. Nothing was changed");
+    match listing(site_group) {
+        Some((theirs, _, _)) if theirs == goatnet => Ok(()),
+        Some((theirs, _, in_table)) => Err(goat_errors::coded("GB-582", format!("{site}'s group {site_group} is a member of goatnet {theirs} ({in_table}), and the goatnet it joins is {goatnet} ({founder_group} is listed in {table}): the end-state model would decide each service the site runs from the wrong goatnet. Move {site_group} out of goatnets.{theirs}.members. {fix}")).into()),
+        None => Err(goat_errors::coded("GB-582", format!("{site}'s group {site_group} is in no goatnet's members, and the goatnet it joins is {goatnet} ({founder_group} is listed in {table}): the end-state model decides each service the site runs, its health publishers among them, from that membership, so {site} would be joined with none of them. {fix}")).into()),
     }
-    Err(goat_errors::coded("GB-582", format!("{site}'s group {site_group} is in no goatnet's members, and the goatnet it joins is {goatnet} ({founder_group} is listed in {table}): the end-state model decides each service the site runs, its health publishers among them, from that membership, so {site} would be joined with none of them. Add {site_group} to goatnets.{goatnet}.members in {table}, then run join-node again. Nothing was changed")).into())
 }
 
 /// ADR 1164 D1: every site runs its own SPIRE trust domain. A joining site
@@ -6083,6 +6093,31 @@ mod tests {
         // Listed: passes this check.
         std::fs::write(pins.join("lite-pins.yaml"), "goatnets:\n  zagros:\n    members:\n      - zagros_hosts\n      - zagros_b_hosts\ncomponents: {}\n").unwrap();
         not_582(core());
+    }
+
+    /// The membership check fails closed: a joining site listed in another
+    /// goatnet's members than its founder's is refused, naming both, and a pin
+    /// table that is there and does not parse is refused, naming it, instead of
+    /// being read as listing no one (GB-582).
+    #[test]
+    fn a_joiner_in_another_goatnet_or_an_unreadable_pin_table_is_refused() {
+        let t = joiner_checkout();
+        let pins = t.path().join("ops/pins");
+        std::fs::create_dir_all(&pins).unwrap();
+        let core = || plan(t.path(), &opts("zagros-b", "core", "zagros"));
+        let code = |r: Result<Vec<Phase>>| r.err().and_then(|e| e.downcast_ref::<goat_errors::Coded>().map(|c| (c.code.clone(), c.to_string())));
+        // Listed, in a different goatnet from the founder's.
+        std::fs::write(pins.join("fleet-pins.yaml"), "goatnets:\n  zagros:\n    members: [zagros_hosts]\n  kavir:\n    members: [zagros_b_hosts]\ncomponents: {}\n").unwrap();
+        let (c, m) = code(core()).expect("refused");
+        assert_eq!(c, "GB-582", "{m}");
+        assert!(m.contains("kavir") && m.contains("goatnets.zagros.members") && m.contains("ops/pins/fleet-pins.yaml"), "{m}");
+        // The lite sidecar is there and does not parse: refused, naming it,
+        // even though the fleet table lists the site with its founder.
+        std::fs::write(pins.join("fleet-pins.yaml"), "goatnets:\n  zagros:\n    members: [zagros_hosts, zagros_b_hosts]\ncomponents: {}\n").unwrap();
+        std::fs::write(pins.join("lite-pins.yaml"), "goatnets:\n  zagros:\n    members: [zagros_hosts\n").unwrap();
+        let (c, m) = code(core()).expect("refused");
+        assert_eq!(c, "GB-582", "{m}");
+        assert!(m.contains("ops/pins/lite-pins.yaml") && m.contains("does not parse"), "{m}");
     }
 
     /// ADR 1164 D1: a joining site runs SPIRE under its own trust domain. A
