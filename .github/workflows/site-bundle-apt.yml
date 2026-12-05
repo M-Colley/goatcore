@@ -16,6 +16,8 @@ on:
       - 'ops/goatbuilder/apt-sources.yaml'
       - 'ops/goatbuilder/bundle-ubuntu.yaml'
       - 'tests/test_bundle_apt.py'
+      - 'tests/test_bundle_ubuntu_releases.py'
+      - 'ops/goatbuilder/families/**'
       - 'ops/ansible/standup-bundle-sources.yml'
       - 'tests/test_standup_bundle_sources.py'
       - '.github/workflows/site-bundle-apt.yml'
@@ -39,6 +41,8 @@ jobs:
           python-version: "3.12"
       - name: the test reads the pinned image with PyYAML, and bundle-packages.py renders conditions with Jinja2
         run: python -m pip install -q pyyaml jinja2
+      - name: every Ubuntu release a family's model runs has a pinned container
+        run: python tests/test_bundle_ubuntu_releases.py -v
       - name: the mirror installs its packages with no network
         env:
           GOAT_BUNDLE_APT_TEST: "1"
