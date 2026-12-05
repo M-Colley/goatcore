@@ -717,12 +717,17 @@ fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str,
     // phase has run, so its absence is named with the phase, not refused. Once
     // this machine's standup record shows the phase done, it is missing like
     // any other variable.
-    let (later, missing): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|e| made_by_standup(e).is_some_and(|(phase, _)| standup_phase_done(state, e, phase) != Some(true)));
+    // A joining site's own secrets are written by its phase 3, so they are such
+    // values too.
+    let joiners = joiner_phase3_names(repo, env);
+    let sites = known_sites(repo, env);
+    let made = |e: &str| made_by_standup(e).map(|(p, w)| (p, w, e.strip_suffix(NB_TOKEN_SUFFIX).unwrap_or_default().to_string())).or_else(|| made_by_joiner_phase3(e, &joiners));
+    let (later, missing): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|e| made(e).is_some_and(|(phase, _, site)| site_phase_done(state, &site, phase, &sites) != Some(true)));
     let later_text = later
         .iter()
         .map(|e| {
-            let (phase, what) = made_by_standup(e).unwrap_or_default();
-            match standup_phase_done(state, e, phase) {
+            let (phase, what, site) = made(e).unwrap_or_default();
+            match site_phase_done(state, &site, phase, &sites) {
                 // A second operator machine has no record of a standup run elsewhere.
                 None => format!("no standup record on this machine ({}): before the first standup, {e} is made by phase {phase} ({what}); if this goatnet's standup ran on another machine, export {e} here", state.display()),
                 Some(_) => format!("{e} is made by phase {phase} of the standup ({what}), and this machine's standup record in {} shows phase {phase} not yet done for its site; once it does, this row checks it", state.display()),
@@ -756,19 +761,86 @@ pub fn made_by_standup(var: &str) -> Option<(u32, &'static str)> {
 /// The site's NetBird API token is `<SITE>_NB_API_TOKEN` (standup.rs names it so).
 const NB_TOKEN_SUFFIX: &str = "_NB_API_TOKEN";
 
+/// What a joining site's phase 3 writes: for each site of `env` whose group_vars
+/// declare `goatnet_founder: false`, its upper-cased name (`-` as `_`) and every
+/// name of ops/scripts/newsite-secrets.sh's SPEC under it, less the optional
+/// pair that needs --bootstrap-operator. join-site-secrets.py writes each of
+/// them, the shared ones resolving to the founder's.
+fn joiner_phase3_names(repo: &Path, env: &config::Environment) -> BTreeMap<String, std::collections::BTreeSet<String>> {
+    let spec = std::fs::read_to_string(repo.join("ops/scripts/newsite-secrets.sh")).unwrap_or_default();
+    let line = regex::Regex::new(r"^\$\{S\}_([A-Z0-9_]+)\|([^|]*)\|").unwrap();
+    let suffixes: Vec<String> = spec
+        .lines()
+        .filter_map(|l| line.captures(l))
+        .filter(|c| !c[2].starts_with("pair:"))
+        .map(|c| c[1].to_string())
+        .collect();
+    let mut out = BTreeMap::new();
+    for g in &env.groups {
+        let vars = group_scalars(repo, std::slice::from_ref(g));
+        if vars.get("goatnet_founder").map(String::as_str) != Some("false") {
+            continue;
+        }
+        let Some(site) = vars.get("site_id") else { continue };
+        let upper = site.to_uppercase().replace('-', "_");
+        let names = suffixes.iter().map(|s| format!("{upper}_{s}")).collect();
+        out.insert(upper, names);
+    }
+    out
+}
+
+/// `var` as a value a joining site's phase 3 writes: the phase, what it is,
+/// and the site whose record says whether that phase ran.
+fn made_by_joiner_phase3(var: &str, joiners: &BTreeMap<String, std::collections::BTreeSet<String>>) -> Option<(u32, &'static str, String)> {
+    joiners
+        .iter()
+        .find(|(_, names)| names.contains(var))
+        .map(|(site, _)| (3, "a joining site's secrets, which join-site-secrets.py writes, the shared ones from its founder", site.clone()))
+}
+
 /// What this machine's standup record (`<state>/standup-<site>-timings.tsv`,
 /// one row per step: ts, phase, label, seconds, rc, cause) says of `phase` for
 /// the site `var` belongs to (`var` less its suffix is the site upper-cased,
 /// `-` as `_`): None when there is no record for the site on this machine,
 /// Some(true) when `phase` or a later one finished with exit 0, else Some(false).
+#[cfg(test)]
 fn standup_phase_done(state: &Path, var: &str, phase: u32) -> Option<bool> {
-    let site_upper = var.strip_suffix(NB_TOKEN_SUFFIX)?;
+    site_phase_done(state, var.strip_suffix(NB_TOKEN_SUFFIX)?, phase, &[])
+}
+
+/// The upper-cased site names (`-` as `_`) the environment's groups declare.
+fn known_sites(repo: &Path, env: &config::Environment) -> Vec<String> {
+    env.groups.iter().filter_map(|g| group_scalars(repo, std::slice::from_ref(g)).get("site_id").map(|s| s.to_uppercase().replace('-', "_"))).collect()
+}
+
+/// Whether `rest`, the `<site>-<node>` of a join-node record's name, is the
+/// site `site_upper`'s. Site and node names both may hold `-`, so the longest
+/// prefix that names `site_upper` or another of the known `sites` decides.
+fn join_record_site_is(rest: &str, site_upper: &str, sites: &[String]) -> bool {
+    rest.match_indices('-')
+        .map(|(i, _)| rest[..i].to_uppercase().replace('-', "_"))
+        .rev()
+        .find(|p| p == site_upper || sites.contains(p))
+        .is_some_and(|p| p == site_upper)
+}
+
+/// [`standup_phase_done`] for the site whose upper-cased name is `site_upper`,
+/// from standup's record of the site and join-node's records of its machines
+/// (`join-node-<site>-<node>-timings.tsv`, the same columns): join-node runs a
+/// joining site's phases. `sites` are the other known sites, which tell a
+/// join-node record's site from its node.
+fn site_phase_done(state: &Path, site_upper: &str, phase: u32, sites: &[String]) -> Option<bool> {
     let records: Vec<std::path::PathBuf> = std::fs::read_dir(state)
         .ok()?
         .flatten()
         .filter(|e| {
             let file = e.file_name().to_string_lossy().to_string();
-            file.strip_prefix("standup-").and_then(|f| f.strip_suffix("-timings.tsv")).is_some_and(|site| site.to_uppercase().replace('-', "_") == site_upper)
+            let Some(stem) = file.strip_suffix("-timings.tsv") else { return false };
+            if let Some(site) = stem.strip_prefix("standup-") {
+                site.to_uppercase().replace('-', "_") == site_upper
+            } else {
+                stem.strip_prefix("join-node-").is_some_and(|rest| join_record_site_is(rest, site_upper, sites))
+            }
         })
         .map(|e| e.path())
         .collect();
@@ -3314,6 +3386,57 @@ mod tests {
         assert_eq!(secrets_groups(&env, None), env.groups, "no --site: the whole environment");
         assert_eq!(secrets_groups(&env, Some("elsewhere")), env.groups, "an environment without the site keeps every group");
         assert_eq!(declared_absent(r, Some(&table), &secrets_groups(&env, None), "portal"), None);
+    }
+
+    /// A joining site's own secrets are written by its phase 3
+    /// (join-site-secrets.py, the shared ones taken from its founder), so a doctor
+    /// before that phase names it instead of failing the row. A founder's are
+    /// made before its standup (goatbuilder secrets init), so its row still fails.
+    #[test]
+    fn a_joining_sites_secrets_are_named_with_phase_3_not_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        std::fs::create_dir_all(repo.join("ops/scripts")).unwrap();
+        std::fs::write(
+            repo.join("ops/scripts/newsite-secrets.sh"),
+            "SPEC=$(cat <<EOF\n${S}_PG_PASS|hex32|postgres superuser\n${S}_KRATOS_COOKIE|hex32|\n${S}_PORTAL_OPERATOR_API_KEYS|pair:|optional\nEOF\n)\n",
+        )
+        .unwrap();
+        for (g, site, founder) in [("alpha_hosts", "alpha", "true"), ("beta_hosts", "beta", "false"), ("beta_x_hosts", "beta-x", "true")] {
+            std::fs::create_dir_all(repo.join("ops/ansible/group_vars").join(g)).unwrap();
+            std::fs::write(repo.join("ops/ansible/group_vars").join(g).join("vars.yml"), format!("site_id: {site}\ngoatnet_founder: {founder}\n")).unwrap();
+        }
+        let state = t.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut e = env("zagros");
+        e.groups = vec!["alpha_hosts".to_string(), "beta_hosts".to_string(), "beta_x_hosts".to_string()];
+        let none: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let needed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
+
+        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE"), ("b", "BETA_PG_PASS")]), &none);
+        assert!(row.ok && row.skipped(), "{}", row.detail);
+        assert!(row.detail.contains("BETA_KRATOS_COOKIE is made by phase 3"), "{}", row.detail);
+        assert!(row.detail.contains("join-site-secrets.py"), "{}", row.detail);
+        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "ALPHA_KRATOS_COOKIE")]), &none);
+        assert!(!row.ok, "a founder's secret is made before its standup: {}", row.detail);
+        let row = secrets_row(repo, &state, &e, "portal", &needed(&[("a", "BETA_PORTAL_OPERATOR_API_KEYS")]), &none);
+        assert!(!row.ok, "the optional pair is not written by phase 3: {}", row.detail);
+
+        // join-node runs a joining site's phase 3 and keeps its own record,
+        // join-node-<site>-<node>-timings.tsv. Once it shows phase 3 done, a value
+        // still missing fails the row. A record of another site, whose name only
+        // starts like this one's, does not count.
+        let rec = |file: &str, row: &str| std::fs::write(state.join(file), format!("{row}\n")).unwrap();
+        rec("join-node-beta-x-node-1-timings.tsv", "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok");
+        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
+        assert!(row.ok && row.skipped(), "beta-x is another site: {}", row.detail);
+        rec("join-node-beta-node-1-timings.tsv", "2026-12-05T08:00:00Z\t2\tseed\t4\t0\tok");
+        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
+        assert!(row.ok && row.skipped() && row.detail.contains("shows phase 3 not yet done"), "{}", row.detail);
+        rec("join-node-beta-node-1-timings.tsv", "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok");
+        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
+        assert!(!row.ok, "join-node's phase 3 done and the secret missing must fail: {}", row.detail);
+        assert!(row.detail.starts_with("1 of 1 not on this machine: BETA_KRATOS_COOKIE"), "{}", row.detail);
     }
 
     /// The site's NetBird API token is made at phase 11, the first login, so a
