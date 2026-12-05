@@ -1076,15 +1076,13 @@ EOF
     # The joining site's group is a member of the goatnet in the goatlite's pin
     # sidecar: the end-state model then reads its services as the goatnet's (a
     # service the goatlite declares absent is absent here too), and goatbuilder
-    # reads its deploy ledgers under the goatnet's environment.
-    # A full-preset goatnet's members are its environment's groups in goatbuilder.yaml,
-    # where gb_yaml put $JG above.
-    if [ "$PRESET" = full ]; then
-      DECLS+=("the joining site's group, $JG, a member of the goatnet $NET: in its environment's groups in goatbuilder.yaml")
-    else
+    # and the acceptance values (ops/validation/generate-values.py) read its deploy
+    # ledgers under the goatnet's environment. The pins' members are the source
+    # (docs/tutorials/01-new-goatnet.md, the goatnet's entries), under both presets:
+    # grow leaves the goatnet's row where the render wrote it, and neither reads the
+    # goatnet's groups in a full preset's goatbuilder.yaml (gb_yaml above).
     on_laptop "cd ~/goatcore && sed -i '/^  $NET:\$/,/^# END goatlite $NET\$/{/^    members:\$/{n;s/^      - ${NET}_hosts\$/      - ${NET}_hosts\n      - $JG/}}' ops/pins/lite-pins.yaml && grep -qx '      - $JG' ops/pins/lite-pins.yaml"
     DECLS+=("the joining site's group, $JG, a member of the goatnet $NET in ops/pins/lite-pins.yaml")
-    fi
     # The joining site's ACL assertions: its group_vars are the founder's, so it declares
     # assay_probe_enabled, and phase 1 refuses a site with the probe on until
     # netbird_acl_tests holds assertions for it (docs/tutorials/01-new-goatnet.md, the

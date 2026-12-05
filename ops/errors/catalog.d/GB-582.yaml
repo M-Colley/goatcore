@@ -1,0 +1,14 @@
+code: GB-582
+tool: goatbuilder
+title: a joining site's group is in no goatnet's members
+what: "join-node found that the joining site's core group is listed in no goatnet's members in the pin tables (ops/pins/lite-pins.yaml, ops/pins/fleet-pins.yaml), while the founder's group is. The end-state model decides each service a site runs from that membership, its health publishers among them, so the site would be joined with none of them. The plan was refused before any phase; nothing was changed."
+causes:
+  - "the joiner's group was not added to the goatnet's row in the pin table (tutorial 2, \"Before the real run\", step 3: the pins)"
+  - "the goatnet's row is in the lite sidecar (a grown goatlite) and the group was added to the fleet table, or the other way round"
+fixes:
+  - "add the site's group to goatnets.<goatnet>.members in the pin table the message names, then run join-node again"
+  - "goatbuilder endstate <env> shows what the model then marks present at the site"
+read: docs/tutorials/02-first-federated-node.md
+exit: 1
+matches:
+  - "GB-582: "

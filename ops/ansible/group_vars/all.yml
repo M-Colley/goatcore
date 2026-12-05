@@ -490,9 +490,6 @@ id_admin_console_image_compose_fallback: "ghcr.io/{{ ghcr_org }}/goat-id-console
 mesh_health_image: "ghcr.io/{{ ghcr_org }}/goat-mesh-health@sha256:c788a98aa3ce8b3aa00afe91e86d935115a41b4894a1f949d90844e31c68f9ea"
 node_net_health_image: "ghcr.io/{{ ghcr_org }}/goat-node-net-health@sha256:fc1741dc7b9035129acf9e0ec54d47adf39b097bdd39286618857f21caa2895a"
 ntp_health_pub_image: "ghcr.io/{{ ghcr_org }}/goat-ntp-health-pub@sha256:327760d397571be90a6ade4181d5c3024374ce065ce28e2882b0f460aa1789db"
-# The `<site>` segment of ops/mesh/health/<site> for a host group that sets no
-# mesh_health_site of its own.
-mesh_health_site: "nova-a"
 # The goatnet whose measurement the MinIO delete-marker alert description cites.
 minio_delete_marker_evidence_site: "ZAGROS"
 # --- end oss-generic roles-g3 -----------------------------------------------
