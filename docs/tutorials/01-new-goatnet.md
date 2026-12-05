@@ -56,8 +56,26 @@ install -m 0755 goatbuilder-<os>-<arch> ~/.local/bin/goatbuilder
 goatbuilder --version
 ```
 
-`goatbuilder --version` prints the version in the tag. From source instead, in
-any checkout: `cd crates && cargo build --release --locked -p goatbuilder`.
+`goatbuilder --version` prints the version in the tag. `cosign` is Sigstore's
+verifier, a single binary from its releases page,
+https://github.com/sigstore/cosign/releases, and it is the check on a first
+install. Once a verified goatbuilder is installed, it checks each newer release
+you download into a directory, without cosign:
+`goatbuilder update verify-release <dir> --signer USAREUR-AF/goatcore --version <version>`.
+From source
+instead, in any checkout: `cd crates && cargo build --release --locked -p goatbuilder`.
+
+Install the `goat` client too: phase 12's acceptance probe and the assay's goat
+CLI rows run it on this machine. Take the release the checkout serves to the
+goatnet's users. Run this from the root of the checkout; the download goes to
+`~/.local/bin`, outside the checkout:
+
+```text
+GOAT_TAG="$(sed -n 's/^goat_get_release_tag: "\(.*\)"$/\1/p' ops/ansible/roles/goat-get/defaults/main.yml)"
+GOAT_REL="https://github.com/usareur-af/goatcore/releases/download/$GOAT_TAG"
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goat "$GOAT_REL/goat-<os>-<arch>" && curl -fsSL "$GOAT_REL/SHA256SUMS" | sed -n "s/ goat-<os>-<arch>\$/ goat/p" | shasum -a 256 -c && chmod 0755 goat)
+goat --version
+```
 
 ## 2. Rehearse it on the fixture
 
@@ -110,7 +128,10 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 
 1. **Hardware.** The host-site baseline is four nodes (a core pair and an
    observability pair); one core host is enough to start. Each runs the fleet OS
-   with disk encryption.
+   with disk encryption. A first site of one core host declares
+   `has_obs_host: false` in its `vars.yml`, as the example below does; the
+   observability host's own group, when you add one, is row 6 of the runbook's
+   prerequisites.
 2. **The site's declaration.** Start from the example site in
    `ops/ansible/group_vars/_examples/zagros_hosts/`, one core host on a LAN for
    the synthetic goatnet `zagros`, written from this release by
@@ -170,13 +191,44 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
 
    in `ops/release/ladder.yaml`. Without the rung the generator stops with
    `ladder.yaml has no live rungs`. Then `goatbuilder validate` checks the
-   generated file. The example site of item 2 is the complete declaration of
-   `zagros` at this release.
-4. **Secrets.** The variables the plays template live in the team password
-   store; your laptop holds references only, one `op://` line each, in
+   generated file, and `python3 ops/pins/generate-pins.py` writes the site's
+   `pins.yml`. A component of the fleet that this site does not run is declared
+   absent for the goatnet, or the generator stops naming it
+   (`<component>: '<site>_hosts' (goatnet '<env>') carries no deviation`). Item 2's
+   scaffold prints the block; under each such component in
+   `ops/pins/fleet-pins.yaml` it reads:
+
+   ```text
+   deviations:
+     zagros: {absent: true, reason: "not run at this site"}
+   ```
+
+   Each run also prints that the goatnet's intent signature is STALE. The
+   standup's push deploy does not read the signed intent, so a first standup
+   goes ahead without it. The example site of item 2 is the complete declaration
+   of `zagros` at this release.
+4. **Secrets.** A team with a password store keeps the variables the plays
+   template there; the laptop holds references only, one `op://` line each, in
    `.envrc.local.d/<file>.refs`. `goatbuilder doctor` names every one it needs.
+   With no team store, keep them in a local env file. The checkout's
+   `ops/goatbuilder/posture.yml` declares the team's store: delete it, generate
+   the config again, and make the file; with no AWS account, every later
+   command runs with `GOAT_AWS_MODE=none`:
+
+   ```text
+   rm ops/goatbuilder/posture.yml
+   python3 ops/goatbuilder/gen-config.py
+   goatbuilder secrets init --env <env>
+   export GOAT_AWS_MODE=none
+   ```
+
+   The generated config then declares `store: env-file`. `secrets init` writes
+   random values and lists by name the few it cannot make
+   ([Secrets](../reference/goatbuilder/04-secrets.md)).
 5. **Tools.** `goatbuilder doctor` checks them; the runbook lists the rest
-   (`yq`, `sshpass`, `go`, `age`, `aws-vault`).
+   (`yq`, `sshpass`, `go`, `age`, `aws-vault`). On Ubuntu 24.04, tutorial 0
+   installs them: [On Ubuntu 24.04](00-goatlite.md#on-ubuntu-2404) and
+   [Set up Python, Ansible and the browser](00-goatlite.md#set-up-python-ansible-and-the-browser).
 6. **The goatnet's CA.** A new goatnet creates its own certificate authority.
    Write the site's cert manifest, `ops/enrollment/manifests/<founder-site>-certs.yaml`,
    from `TEMPLATE-certs.yaml` with this goatnet's `ca.ca_id`, then create the CA:
@@ -212,11 +264,36 @@ nothing. It starts with the run's graph: every step, and which run side by side.
 A real run takes `--mode max-speed` (the default: the observability host and the
 image pull beside the phases, phase 12 in waves) or `--mode sequential` (one step
 at a time, easiest to follow). That printout is the command reference; there is no second list to
-drift. When it reads right:
+drift.
+
+Phase 11 reaches the goatnet's management service from this laptop by name, on a
+LAN site as on an internet-facing one, so the laptop must resolve the goatnet's
+names before the run. Service names have the form `<service>.<site>.<zone>`, and
+the management service is `netbird.<zone>`. Until the mesh resolves them, one
+line in the laptop's hosts file does, with the core host's address:
+
+```text
+echo '<core-host-address> netbird.<zone> dashboard.<site>.<zone> auth.<site>.<zone> oauth2.<site>.<zone> portal.<site>.<zone> mgmt.<site>.<zone>' | sudo tee -a /etc/hosts
+```
+
+Phase 13's assay reads the goatnet over TLS from this laptop, so the laptop
+must also trust the goatnet's root certificate: the file the founder site's cert
+manifest names as `ca.root_cert`, `ops/enrollment/ca/<founder-site>/root-cert.pem`
+when the manifest was written from the template. When it reads right, run to phase 12:
 
 ```text
 ops/scripts/with-secrets \
-  goatbuilder standup <env> --site <founder-site> --ack "<your name>" --yes
+  goatbuilder standup <env> --site <founder-site> --ack "<your name>" --yes --to 12
+```
+
+then trust the root (on Ubuntu; tutorial 0's section 6 has macOS and Fedora)
+and run the rest:
+
+```text
+sudo cp ops/enrollment/ca/<founder-site>/root-cert.pem /usr/local/share/ca-certificates/<founder-site>-root.crt
+sudo update-ca-certificates
+ops/scripts/with-secrets \
+  goatbuilder standup <env> --site <founder-site> --ack "<your name>" --yes --from 13
 ```
 
 `with-secrets` supplies the secrets from whichever store `goatbuilder.yaml`
@@ -284,7 +361,9 @@ goatbuilder status --env <env>
 
 Every machine of every class names its declared ref. **Checkpoint 3.** The last
 phase redeploys the cross-goatnet surfaces; open another goatnet's overview and
-find the new goatnet's card there before you call it done.
+find the new goatnet's card there before you call it done. Your first goatnet
+has no other goatnet to show it: checkpoint 3 applies from the second goatnet,
+after [tutorial 2](02-first-federated-node.md).
 
 ## Undo
 
