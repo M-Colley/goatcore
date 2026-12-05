@@ -549,10 +549,10 @@ components:
     rollback: pin-revert
     var: goatrope_release
     artifact_type: release
-    fleet: "USAREUR-AF/goatrope@goatrope-v0.3.0@sha256:490cccc8d857d468b09c507ebec811fc0f1f8b6054283085134c65f000f60902"
+    fleet: "USAREUR-AF/goatrope@goatrope-v0.4.0@sha256:7be02b9710b15f2b7e53e419c826a9203fadbf4c7dce473fb71df8710a404461"
     release:
       checksums: SHA256SUMS
-      files: {amd64: goatrope-0.3.0.tar.gz, arm64: goatrope-0.3.0.tar.gz}
+      files: {amd64: goatrope-0.4.0.tar.gz, arm64: goatrope-0.4.0.tar.gz}
       signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
       play: deploy/ansible/goatrope-deploy.yml
   # first-bite (gate J20), the decoder: it decodes binary messages captured on a

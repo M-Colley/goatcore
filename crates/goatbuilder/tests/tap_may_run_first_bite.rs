@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GROUPS: [&str; 2] = ["zagros_hosts", "zagros_network_tap_hosts"];
-const GOATROPE: &str = "USAREUR-AF/goatrope@goatrope-v0.3.0@sha256:490cccc8d857d468b09c507ebec811fc0f1f8b6054283085134c65f000f60902";
+const GOATROPE: &str = "USAREUR-AF/goatrope@goatrope-v0.4.0@sha256:7be02b9710b15f2b7e53e419c826a9203fadbf4c7dce473fb71df8710a404461";
 const FIRST_BITE: &str = "USAREUR-AF/first-bite@v1.1.0@sha256:b8776f12584ae4bf283ca647b87c86d21b5e0835ff3ae153c4d8e7d89f4bc499";
 
 fn real() -> PathBuf {
@@ -57,7 +57,7 @@ fn tree(root: &Path) {
     std::fs::write(
         root.join("ops/pins/fleet-pins.yaml"),
         format!(
-            "goatnets:\n  zagros:\n    members: [{}]\ncomponents:\n  goatrope:\n    var: goatrope_release\n    artifact_type: release\n    owns_state: true\n    rollback: pin-revert\n    fleet: \"{GOATROPE}\"\n    release:\n      checksums: SHA256SUMS\n      files: {{amd64: goatrope-0.3.0.tar.gz, arm64: goatrope-0.3.0.tar.gz}}\n      signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml\n      play: deploy/ansible/goatrope-deploy.yml\n  first-bite:\n    var: first_bite_release\n    artifact_type: release\n    owns_state: true\n    rollback: pin-revert\n    fleet: \"{FIRST_BITE}\"\n    release:\n      checksums: SHA256SUMS\n      bundle: attestation\n      files: {{amd64: first-bite-1.1.0-x86_64-linux-gnu.tar.gz, arm64: first-bite-1.1.0-aarch64-linux-gnu.tar.gz}}\n      signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml\n",
+            "goatnets:\n  zagros:\n    members: [{}]\ncomponents:\n  goatrope:\n    var: goatrope_release\n    artifact_type: release\n    owns_state: true\n    rollback: pin-revert\n    fleet: \"{GOATROPE}\"\n    release:\n      checksums: SHA256SUMS\n      files: {{amd64: goatrope-0.4.0.tar.gz, arm64: goatrope-0.4.0.tar.gz}}\n      signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml\n      play: deploy/ansible/goatrope-deploy.yml\n  first-bite:\n    var: first_bite_release\n    artifact_type: release\n    owns_state: true\n    rollback: pin-revert\n    fleet: \"{FIRST_BITE}\"\n    release:\n      checksums: SHA256SUMS\n      bundle: attestation\n      files: {{amd64: first-bite-1.1.0-x86_64-linux-gnu.tar.gz, arm64: first-bite-1.1.0-aarch64-linux-gnu.tar.gz}}\n      signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml\n",
             GROUPS.join(", ")
         ),
     )
