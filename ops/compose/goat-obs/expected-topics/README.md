@@ -18,11 +18,16 @@ Design: `docs/design/zenoh-write-enforcement-rollout.md`
 
 1. **`declared-topics.yml`** — declares, per anchor, the topics that *should*
    exist (the portal registry's declared set, as a deploy-carried snapshot).
-2. **`generate.py`** renders it to **`textfile/goat_declared_topic.prom`** —
-   committed, so the rsync deploy carries it. Each entry is reduced to the
-   `<anchor>/<class>/*` form the audit-subscriber emits.
-3. **node-exporter's textfile collector** (wired in `../docker-compose.yml`)
-   exposes it as `goat_declared_topic{vendor,key_pattern}`.
+2. **`generate.py`** renders it to **`textfile/goat_declared_topic.prom`**.
+   Each entry is reduced to the `<anchor>/<class>/*` form the
+   audit-subscriber emits. goatcore carries neither file: both are a
+   deployment's.
+3. **`obs.yml`** (`tasks/obs-declared-topics.yml`) copies the rendered file,
+   when the synced tree holds one, into node-exporter's one textfile directory
+   (`expected-vendors/textfile`, mounted read-only at `/textfile`), and removes
+   the copy when it does not. node-exporter's textfile collector exposes it as
+   `goat_declared_topic{vendor,key_pattern}`. It is a copy and not a second
+   bind: a file bind inside the read-only `/textfile` mount cannot start.
 4. **`../prometheus/rules/undeclared-topic.yml`** joins that against the
    audit-subscriber's `goat_audit_samples_total{vendor,key_pattern}`:
    - `TopicProducingUndeclared` — an anchor that *has* declared topics is

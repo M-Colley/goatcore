@@ -29,7 +29,7 @@ services:
   prometheus:
     # ARM64 digest — Thor is aarch64. An amd64 host needs
     # a different pin or a per-arch group_vars override.
-    image: prom/prometheus:v2.54.1@sha256:0375e523ffe0ce7522a9968793b57cb36372a4a2a9a570572b48082227790ed7
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -72,7 +72,7 @@ services:
       - mgmt
 
   node-exporter:
-    image: prom/node-exporter:v1.8.2@sha256:1eabab826c9d9f0c534e4e8fa745445f743fef9aee276d561d12811edea74004
+    image: prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706
     container_name: ${OBS_PREFIX:?set OBS_PREFIX in .env}-node-exporter
     restart: unless-stopped
     deploy:
@@ -114,10 +114,10 @@ services:
       # Read-only mount of the generated .prom (only *.prom in this dir is
       # parsed; the manifest yaml + generator live one level up, unmounted).
       - ./expected-vendors/textfile:/textfile:ro
-      # Declared-topic snapshot — a single-file bind into the same
-      # collector dir, so it's parsed alongside goat_expected_vendor without
-      # moving the existing path. Rendered by expected-topics/generate.py.
-      - ./expected-topics/textfile/goat_declared_topic.prom:/textfile/goat_declared_topic.prom:ro
+      # The declared-topic snapshot (expected-topics/generate.py), when a
+      # deployment supplies one, is copied into this directory by obs.yml
+      # (tasks/obs-declared-topics.yml): node-exporter reads one textfile
+      # directory, and a file bind inside this read-only mount cannot start.
       # Identity-reconcile strays (the user209x backstop) are written by
       # identity-reconcile/reconcile.py (obs.yml cron) directly INTO the mounted
       # expected-vendors/textfile dir above (atomic rename → needs a whole-dir
@@ -177,7 +177,7 @@ services:
     # cAdvisor tells you which container is hogging; process-exporter
     # tells you which PROCESS inside (across all containers + bare host).
     # ARM64 digest.
-    image: ncabatoff/process-exporter:0.7.10@sha256:2d6b20224a282fd80604e9aaeb74ddae1c78311a61e530753e1da992ce38c042
+    image: ncabatoff/process-exporter:0.7.10@sha256:d59ca15dfcb6bb6c462651fddeaa78bd5586d58b7cae09146de272fc793e3c4b
     container_name: ${OBS_PREFIX:?set OBS_PREFIX in .env}-process-exporter
     restart: unless-stopped
     deploy:
@@ -237,7 +237,7 @@ services:
       - mgmt
 
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:ba7adea9206f9a8c6e745c4e305039aa9b740b00ca2964cd6a04b7e51bc0bf5b
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -262,7 +262,7 @@ services:
       - mgmt
 
   grafana:
-    image: grafana/grafana:11.3.0
+    image: grafana/grafana:11.3.0@sha256:a0f881232a6fb71a0554a47d0fe2203b6888fe77f4cefb7ea62bed7eb54e13c3
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.

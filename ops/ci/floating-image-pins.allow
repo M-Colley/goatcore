@@ -35,7 +35,6 @@ ops/ansible/roles/operator-idp-postgres/defaults/main.yml operator_idp_pg_image 
 ops/ansible/roles/otel-collector/defaults/main.yml otel_image   # 2026-09-22 seed
 ops/ansible/roles/postgres-streaming-replication/defaults/main.yml postgres_basebackup_client_image   # 2026-09-22 seed
 ops/bootstrap/first-boot/integration-test/Dockerfile ubuntu:24.04   # 2026-09-22 seed
-ops/compose/goat-obs/docker-compose.yml grafana/grafana:11.3.0   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml oryd/kratos:v1.3.1   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml postgres:15   # 2026-09-22 seed
 ops/goat-relay/docker-compose.yml goat-relay:dev   # 2026-09-22 seed
