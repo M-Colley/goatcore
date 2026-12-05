@@ -10,8 +10,8 @@
 #
 # docs-only means every changed path is a document that was added or edited:
 #   - under docs/, or a *.md file outside crates/, ops/, tests/ and .github/;
-#   - not under docs/tutorials/ (the tutorials' rehearsals run as written, and
-#     tests/goatlite_budget.rs reads 00-goatlite.md);
+#   - not under docs/tutorials/ (the commands of their hardware sections parse,
+#     gate row C2, and tests/goatlite_budget.rs reads 00-goatlite.md);
 #   - not under docs/reference/goatbuilder/ (the command reference is
 #     regenerated and compared, and its pages hold the configuration reference).
 # A document deleted, renamed, copied or changed in type is `full`: an error

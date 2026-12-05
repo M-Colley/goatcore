@@ -93,7 +93,9 @@ for page in "$ROOT"/docs/tutorials/[0-9][0-9]-*.md; do
     echo "ok    $name: the rehearsal matches its checkpoint ($(wc -l < "$want" | tr -d ' ') lines)"
   else
     echo "FAIL  $name: the rehearsal no longer matches ${want#"$ROOT"/}"
-    diff -u "$want" <(printf '%s\n' "$norm") | sed 's/^/      /' | head -40
+    # diff exits 1 here; without || true, set -e and pipefail would end the
+    # run at the first difference and the later checkpoints would not report.
+    diff -u "$want" <(printf '%s\n' "$norm") | sed 's/^/      /' | head -40 || true
     fail=1
   fi
 done

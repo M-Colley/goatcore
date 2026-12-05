@@ -512,10 +512,6 @@ jobs:
           cp -R ops/goatbuilder/fixtures/standup "$RUNNER_TEMP/standup-fixture"
           crates/target/debug/goatbuilder --mock "$RUNNER_TEMP/standup-fixture" standup dev --site alpha --ack "CI" --yes
           crates/target/debug/goatbuilder --mock "$RUNNER_TEMP/standup-fixture" status --env dev
-      - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
-        if: env.FULL == 'true'
-        working-directory: ${{ github.workspace }}
-        run: ops/tutorials/check.sh crates/target/debug/goatbuilder
       - name: Every command in tutorials 1 to 3's hardware sections parses, and every script they name exists (gate row C2)
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

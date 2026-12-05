@@ -118,7 +118,7 @@ If we end up with > 10 image workflows, factor `detect-relevant-changes` into a 
 **Built.** `goatbuilder-pr.yml` runs on any change under `docs/`, because `crates/goatbuilder/tests/doc_configs.rs` validates every whole `goatbuilder.yaml` example in any document. For a pull request that changes nothing else, that test is the only gate there that reads the change, so the workflow now runs only it.
 
 - **Which change counts.** A first job, `scope`, reads the pull request's whole diff against the base it merges into (`git diff --name-status HEAD^1 HEAD` on the merge commit). This is not the latest push's delta that the image guard above reads: the question here is what the pull request changes, not what one push changed. `ops/ci/goatbuilder-pr-scope.sh` answers `docs-only` only when every changed path is an added or edited document under `docs/`, or a `*.md` file outside `crates/`, `ops/`, `tests/` and `.github/`. It answers `full` for anything else:
-  - a path under `docs/tutorials/`: the tutorials' rehearsals run as written, and `tests/goatlite_budget.rs` reads `00-goatlite.md`;
+  - a path under `docs/tutorials/`: the commands of the tutorials' hardware sections parse (gate row C2), and `tests/goatlite_budget.rs` reads `00-goatlite.md`. The tutorials' rehearsals run in `ci.yml`'s `rust` job ([ci-discipline.md](ci-discipline.md#merge-queue));
   - a path under `docs/reference/goatbuilder/`: the command reference is regenerated and compared;
   - a document deleted, renamed, copied or changed in type, because an error or phase catalog entry may name its path;
   - an empty diff.

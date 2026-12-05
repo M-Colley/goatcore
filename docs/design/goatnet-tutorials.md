@@ -129,7 +129,8 @@ the whole exchange.
 
 ## How a tutorial is kept true
 
-1. **On every pull request.** `ops/tutorials/check.sh <goatbuilder>` runs each
+1. **On every pull request** that changes code or a tutorial, and on the merge
+   queue's commit (`ci.yml`'s `rust` job, under `ci-result`). `ops/tutorials/check.sh <goatbuilder>` runs each
    tutorial's "Rehearse it on the fixture" section exactly as written, from the
    repository root, and diffs the output against the worked example's
    checkpoint, after normalising milliseconds and scratch paths. A page that

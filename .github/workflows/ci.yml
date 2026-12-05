@@ -69,7 +69,8 @@ jobs:
             while IFS= read -r f; do
               [ -z "$f" ] && continue
               case "$f" in
-                docs/reference/*|docs/operators/*) is_doc=no ;;
+                # docs/tutorials/: the rust job runs their rehearsals as written.
+                docs/reference/*|docs/operators/*|docs/tutorials/*) is_doc=no ;;
                 docs/*.md|docs/*.png|docs/*.jpg|docs/*.jpeg|docs/*.gif|docs/*.svg|docs/*.webp) is_doc=yes ;;
                 */*) is_doc=no ;;
                 *.md) is_doc=yes ;;
@@ -120,6 +121,11 @@ jobs:
         run: |
           cargo build --workspace --locked
           cargo test --workspace --locked
+      # With the goatbuilder the step above built (docs/design/goatnet-tutorials.md).
+      # Here, so ci-result carries it on every pull request and on the merge
+      # queue's commit (docs/design/ci-discipline.md, "Merge queue").
+      - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
+        run: ops/tutorials/check.sh crates/target/debug/goatbuilder
 
   go:
     needs: changes

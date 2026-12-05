@@ -37,7 +37,7 @@ Every required check and required workflow must report on the queue's commit, or
 | `commit-identity` | `commit-identity.yml` | Sets its status on the merge group's head commit. |
 | every commit is signed and verified | `verified-commits.yml` (organization `.github`) | Passes: GitHub creates and signs the queue's commits. |
 | `island-g3-record` | `island-g3-record.yml` | Checks the island write-class G3 record on the queue's commit against `origin/main`, with its delay-run attestations: an entry that changes a path that decided an attested run holds that class, and the stale record fails the check. It reads no pull request context. Not a required check yet. |
-| CI | `ci.yml` | Runs the whole build: the `changes` job runs everything for any event but `pull_request`. The `ci-result` job is one check that fails when any `ci.yml` job failed or was cancelled. |
+| CI | `ci.yml` | Runs the whole build: the `changes` job runs everything for any event but `pull_request`. The `ci-result` job is one check that fails when any `ci.yml` job failed or was cancelled. Its `rust` job runs the goatnet tutorials' rehearsals (`ops/tutorials/check.sh`) with the goatbuilder it built, so `ci-result` carries them on the queue's commit and on every pull request that changes code or `docs/tutorials/`. |
 
 A workflow that keys `concurrency` on `github.event.pull_request.number` adds `github.event.merge_group.head_ref` as the fallback, so the queue's runs do not share one group and cancel each other. `ci.yml` keys on `github.ref`, which is the queue's branch, and needs no change. The `merge_group` trigger takes no `paths` filter, so a path-filtered workflow that becomes required reports in the merge group only through a job that always runs, like `ci.yml`'s `changes` job.
 
