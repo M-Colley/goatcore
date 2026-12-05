@@ -2944,6 +2944,42 @@ rotation_ca_placement_checks()
 rotation_partner_fps_checks()
 rotation_kept_reads_every_key_checks()
 rotation_signing_checks()
+
+
+def lab_lock_host_wide_checks():
+    """Lab names (fe2e-l<N>-*) and the 10.<230+N> networks are host-wide in docker, so the lab
+    locks are too: two runs with their own FE2E_HOME on one host take different labs. The locks
+    live in FE2E_LABS, by default a directory under /var/tmp, never under FE2E_HOME."""
+    env = os.path.join(ROOT, "env")
+    src = read_text(env)
+    check(re.search(r'^FE2E_LABS="\$\{FE2E_LABS:-/var/tmp/[^}]+\}"', src, re.M) is not None,
+          "lab lock: env does not default FE2E_LABS to a host-wide directory under /var/tmp")
+    check("$FE2E_HOME/labs" not in src, "lab lock: env still keeps lab locks under FE2E_HOME")
+    with tempfile.TemporaryDirectory() as d:
+        script = ('set -u; MAX_LAB=3; docker() { :; }; '
+                  'eval "$(sed -n \'/^stale()/,/^lab_env()/p\' env | sed \'$d\')"; '
+                  'export FE2E_LABS="$1/labs"; '
+                  'sleep 300 & p=$!; FE2E_HOME="$1/a"; a="$(lab_take "$p")"; '
+                  'export FE2E_HOME="$1/b"; b="$(timeout 20 bash -c "$(declare -f stale lab_take lab_clean docker); MAX_LAB=3; lab_take $$")"; '
+                  'kill "$p"; echo "TOOK $a $b"')
+        p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
+        check("TOOK 1 2" in p.stdout,
+              f"lab lock: two runs with their own FE2E_HOME on one host do not take different labs: {p.stdout.strip()!r} {p.stderr.strip()[-300:]}")
+    # The directory is shared by every user of the host, so a lab held by another user's live
+    # process (here pid 1, which this user cannot signal) is not stale: it is neither cleaned
+    # nor taken.
+    with tempfile.TemporaryDirectory() as d:
+        script = ('set -u; MAX_LAB=3; T="$1"; docker() { echo "DOCKER $*" >> "$T/log"; }; '
+                  'eval "$(sed -n \'/^stale()/,/^lab_env()/p\' env | sed \'$d\')"; '
+                  'export FE2E_LABS="$1/labs" FE2E_HOME="$1/a"; mkdir -p "$FE2E_LABS/l1"; echo 1 > "$FE2E_LABS/l1/pid"; '
+                  'echo "TOOK $(lab_take $$) $(cat "$FE2E_LABS/l1/pid")"')
+        p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
+        log = read_text(os.path.join(d, "log")) if os.path.exists(os.path.join(d, "log")) else ""
+        check("TOOK 2 1" in p.stdout and "fe2e-l1" not in log,
+              f"lab lock: a lab held by another user's live process is taken or cleaned: {p.stdout.strip()!r} {log!r} {p.stderr.strip()[-300:]}")
+
+
+lab_lock_host_wide_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")

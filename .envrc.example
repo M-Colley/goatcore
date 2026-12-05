@@ -1014,6 +1014,9 @@ export FE2E_KR_AIM=""
 # ops/federation-e2e/lib/engine.sh
 export FE2E_LAB=""
 
+# ops/federation-e2e/env
+export FE2E_LABS=""
+
 # ops/federation-e2e/units/nohand-loop.sh
 export FE2E_LOOP_BIN=""
 
