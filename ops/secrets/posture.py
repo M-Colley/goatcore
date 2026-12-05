@@ -959,9 +959,15 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
             lines.append(f"{env}={generated_value(env)}")
     # A goatlite's phase 1 (if_env_file) has both already: lite.admin is its owner and
     # goatlite-render.py stores the administrator's key (admin_ssh_pubkey).
+    # A grown goatnet declares its owner as deploy.owner, which standup reads; no line.
+    # A value init does not have is written commented out: an empty assignment would
+    # replace the value the operator exports when the run loads this file.
+    owner_declared = bool(_flat_block(os.environ.get("GOAT_BUILDER_CONFIG")
+                                      or os.path.join(repo, "ops/goatbuilder/goatbuilder.yaml"),
+                                      "deploy:").get("owner"))
     operator, from_key, key_problem = [], None, None
     for env, why in ({} if if_env_file else OPERATOR_VALUES).items():
-        if env in names:
+        if env in names or (env == "OWNER_EMAIL" and owner_declared and not existing.get(env)):
             continue
         if existing.get(env):
             kept.append(env)
@@ -971,7 +977,7 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
         if env == "PLATFORM_ADMIN_SSH_PUBKEYS":
             value, from_key, key_problem = own_ssh_pubkey()
         lines.append(f"# OPERATOR: {why}")
-        lines.append(f"{env}={value}")
+        lines.append(f"{env}={value}" if value else f"# {env}=")
         if not value:
             operator.append(env)
     for env, value in sorted(existing.items()):  # keep anything the operator added by hand
@@ -1219,8 +1225,10 @@ def main(argv: list) -> int:
             if not rest:
                 print("usage: posture.py exec -- CMD...", file=sys.stderr)
                 return 2
+            # An empty value in the file never replaces one the environment sets
+            # (goatbuilder 0.14.0's secrets init wrote `OWNER_EMAIL=`).
             env = dict(os.environ)
-            env.update(values())
+            env.update({k: v for k, v in values().items() if v or not env.get(k)})
             env["GOAT_SECRETS_RESOLVED"] = "1"
             os.execvpe(rest[0], rest, env)
         elif cmd == "init":
