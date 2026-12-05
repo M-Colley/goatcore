@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-12-04). Nothing changes on a running goatnet when this merges: the migration tool is added, and no role uses the shared database until a later change switches it on |
+| Status | Accepted (2026-12-05, the operator; proposed 2026-12-04). Nothing changes on a running goatnet when this is accepted: the migration tool is in place, and no role uses the shared database until a later change switches it on |
 | Date | 2026-12-04 |
 | Deciders | operator |
 | Repo scope | goat core (`ops/postgres/admin-stores-merge/`, the `goat-zenoh-portal-store` and `id-admin-console-store` roles, `spock-mesh-peering`, `ops/postgres/spock/init/01-databases.sql`) |
