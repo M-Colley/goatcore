@@ -446,30 +446,37 @@ site declares absent reads N/A, not FAIL.
 
 **Checkpoint 2.** `goatbuilder assay <joiner-site>` is green for the joiner,
 with the fresh-peer rows run from the joiner's network and a goat context for
-each site on the machine that runs it. The cross-site round trip publishes
-through one site's router and listens on the other's, with the contexts named
-after the two sites, `<joiner-site>` and `<founder-site>`. Without them its
-row is `UNKNOWN`, which is never a pass, and the assay exits 3 (GB-048). On a
-goatlite, install both on that machine, your laptop, from the goatnet's
-certificate authority:
+each site on the machine that runs it. The cross-site round trip puts a
+sample on `ops/xsite/**` as one site's operator, through its router, and
+listens through the other site's, then the other way round: two routers of one
+goatnet carry each other's samples only under `ops/**` and `attest/schema/**`
+(ADR 1020), and the operator is who writes `ops/**`. It uses each site's
+operator context, `<joiner-site>-operator` and `<founder-site>-operator`,
+beside the contexts named after the two sites, `<joiner-site>` and
+`<founder-site>`. Without them its row is `UNKNOWN`, which is never a pass, and
+the assay exits 3 (GB-048). On a goatlite, install all four on that machine,
+your laptop, from the goatnet's certificate authority:
 
 ```text
 ops/scripts/create-founder-identity.sh <founder-site>
+ops/scripts/create-founder-identity.sh <founder-site> --operator
 ops/scripts/create-founder-identity.sh <joiner-site>
+ops/scripts/create-founder-identity.sh <joiner-site> --operator
 ```
 
 The first is the context tutorial 0 installed, and running it again changes
-nothing. The second reads the joiner's `vars.yml` and its certificate manifest,
-`ops/enrollment/manifests/<joiner-site>-certs.yaml`, and points the context at
+nothing. The joiner's two read the joiner's `vars.yml` and its certificate manifest,
+`ops/enrollment/manifests/<joiner-site>-certs.yaml`, and point each context at
 the router on the joiner's `goatlite_host` (port 7447). If the joiner's
-`vars.yml` still holds the founder's address there, the context reaches the
-founder's router, its `verified` line still prints, and the cross-site row
+`vars.yml` still holds the founder's address there, the contexts reach the
+founder's router, their `verified` lines still print, and the cross-site row
 proves only one router: set it as in step 1 of "Before the real run". Each ends `verified: goat --context <site> status opens an
 mTLS session to the router`; check the joiner's with
 `goat --context <joiner-site> status`. On a goatnet whose identity console
 issues welcome packages, each site's context comes from the package instead.
 Add `--var goat_context=<name> --var goat_context_peer=<name>` to the assay
-when your contexts are named otherwise. **Checkpoint 3**, the federation
+when your contexts are named otherwise; the operator contexts are then
+`<name>-operator`. **Checkpoint 3**, the federation
 evidence: every replication subscription reports `replicating` in both
 directions (`goatbuilder assay <founder-site>` reads the founder's half); a write on the founder appears in the joiner's database; the
 same deletion replicates back; and `signal-federation-verify.yml` passes, naming

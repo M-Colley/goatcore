@@ -38,8 +38,11 @@ class Checkpoints(unittest.TestCase):
 
     def test_checkpoint_2_gives_the_command_for_each_site_context(self):
         for site in ("<founder-site>", "<joiner-site>"):
-            self.assertIn(f"ops/scripts/create-founder-identity.sh {site}", self.done,
+            self.assertIn(f"ops/scripts/create-founder-identity.sh {site}\n", self.done,
                           f"checkpoint 2 does not give the context command for {site}")
+            # The cross-site row runs as each site's operator (ops/** crosses, hello/** does not).
+            self.assertIn(f"ops/scripts/create-founder-identity.sh {site} --operator", self.done,
+                          f"checkpoint 2 does not give the operator context command for {site}")
         for needed in ("goat --context <joiner-site> status", "UNKNOWN", "GB-048"):
             self.assertIn(needed, self.done, f"checkpoint 2 does not name {needed}")
         # The script's router is tls/<goatlite_host>:7447 from the site's vars.yml.

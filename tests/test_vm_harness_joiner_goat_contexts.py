@@ -38,8 +38,9 @@ HARNESS = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
 
 # create-founder-identity.sh <goatnet>: writes a profile pointing at the founder's machine.
 IDENTITY = """#!/bin/sh
-echo "$1" >> "$CALLS"
-d="$GOAT_PROFILE_DIR/contexts/$1"; mkdir -p "$d"
+c="$1"; [ "$2" = --operator ] && c="$1-operator"
+echo "$c" >> "$CALLS"
+d="$GOAT_PROFILE_DIR/contexts/$c"; mkdir -p "$d"
 printf 'portal_endpoint = "https://portal.%s.zagros.lan"\\nrouter_endpoint = "tls/192.0.2.2:7447"\\ndevice_id = "founder-%s"\\ngoatnet = "%s"\\n' "$1" "$1" "$1" > "$d/profile.toml"
 echo "verified: goat --context $1 status opens an mTLS session to the router"
 """
@@ -78,11 +79,14 @@ class Helper(unittest.TestCase):
     def test_both_contexts_and_the_joining_sites_router(self):
         r, calls, profile = self.run_helper(["tls/192.0.2.2:7447", "tls/100.127.0.3:7447"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual([c for c in calls if not c.startswith("status")], ["zagros", "beta"])
-        self.assertIn('router_endpoint = "tls/192.0.2.2:7447"', profile("zagros"))
-        self.assertIn('router_endpoint = "tls/100.127.0.3:7447"', profile("beta"))
+        self.assertEqual([c for c in calls if not c.startswith("status")],
+                         ["zagros", "zagros-operator", "beta", "beta-operator"])
+        for c in ("zagros", "zagros-operator"):
+            self.assertIn('router_endpoint = "tls/192.0.2.2:7447"', profile(c))
+        for c in ("beta", "beta-operator"):
+            self.assertIn('router_endpoint = "tls/100.127.0.3:7447"', profile(c))
+            self.assertIn("status %s tls/100.127.0.3:7447" % c, calls)
         self.assertIn('goatnet = "beta"', profile("beta"))
-        self.assertIn("status beta tls/100.127.0.3:7447", calls)
 
     def test_no_session_at_the_joining_sites_router_stops(self):
         r, _, _ = self.run_helper(["tls/192.0.2.2:7447"])

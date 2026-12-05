@@ -1334,16 +1334,20 @@ tests:
       at another ref: `goatbuilder diff` reads every host's newest ledger row
       against main's declared ref, and an unreadable ledger is unknown, never same.
   # ---- tutorial 2: the first federated node, seen from both sides ----
-  # A joiner site's sample reaches a subscriber on the founder's router, and
-  # the joiner's identity cannot write into the founder's keyspace. Both need
-  # a context for each goatnet site on the same machine (`goat_context` for
-  # this joiner, `goat_context_peer` for the founder).
+  # A sample put through each site's router reaches a subscriber on the
+  # other's, and the joiner's identity cannot write into the founder's
+  # keyspace. The round trip runs as each site's operator, on ops/xsite/**:
+  # two routers carry each other's samples only under ops/** and
+  # attest/schema/** (ADR 1020), and the operator writes ops/**. It needs an
+  # operator context per site on the same machine, `<goat_context>-operator`
+  # for this joiner and `<goat_context_peer>-operator` for the founder
+  # (ops/scripts/create-founder-identity.sh <site> --operator).
   - id: goat-xsite-roundtrip
     aspect: federation/fabric-round-trip
     probe: cmd-assert
     applies_when: spock_joiner
-    params: {host: localhost, cmd: "ops/validation/goat-xsite-roundtrip.sh {{ goat_context }} {{ goat_context_peer }}",
-             expect: "xsite: PASS", timeout: 90}
+    params: {host: localhost, cmd: "ops/validation/goat-xsite-roundtrip.sh {{ goat_context }}-operator {{ goat_context_peer }}-operator",
+             expect: "xsite: PASS", timeout: 120}
     requires: [goat-zenoh]
     caught_would_have: >-
       two routers that each answer their own operators while the link between

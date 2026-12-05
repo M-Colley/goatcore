@@ -1905,6 +1905,12 @@ export GOAT_VERSIONS=""
 # ops/federation-e2e/env
 export GOAT_VERSIONS_ASKED=""
 
+# ops/validation/goat-xsite-roundtrip.sh
+export GOAT_XSITE_SETTLE=""
+
+# ops/validation/goat-xsite-roundtrip.sh
+export GOAT_XSITE_WAIT=""
+
 # ops/e2e/hermetic.sh
 export GOCACHE_DARWIN=""
 

@@ -211,10 +211,16 @@ across both sites.
   `ops/scripts/signal-federation-check.py <joiner-site> --resolve`;
 - reach to both sites.
 
-The machine that runs the assay holds a goat context named after each site:
-`<joiner-site>` and `<founder-site>`. The cross-site round trip runs `goat`
-under those two names; other names are passed with
-`--var goat_context=<name> --var goat_context_peer=<name>`. You also need a
+The machine that runs the assay holds a goat context named after each site,
+`<joiner-site>` and `<founder-site>`, and each site's operator context,
+`<joiner-site>-operator` and `<founder-site>-operator`
+(`ops/scripts/create-founder-identity.sh <site> --operator`). The cross-site
+round trip puts on `ops/xsite/**` as each site's operator and listens through
+the other's, both ways: two routers of one goatnet carry each other's samples
+only under `ops/**` and `attest/schema/**` (ADR 1020), so `goat hello` stays a
+same-site check. Other names are passed with
+`--var goat_context=<name> --var goat_context_peer=<name>`, and the operator
+contexts are then `<name>-operator`. You also need a
 release binary and the goatnet's checkout at the commit it deploys from.
 
 **The run.** From the root of the checkout:
