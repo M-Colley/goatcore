@@ -5,11 +5,17 @@
 # ---- 0. the bad-day transport ------------------------------------------------
 # Tailscale publishes one apt repository per distribution and codename
 # (pkgs.tailscale.com/stable/<debian|ubuntu>/<codename>), so both come from the
-# host's facts: a Debian joiner gets Debian's packages.
+# host's facts: a Debian joiner gets Debian's packages. Offline
+# (GOAT_DEPLOY_OFFLINE=1, goatbuilder --offline) the packages come from the site
+# bundle's mirror of tailscale's source, which standup-bundle-sources.yml lists with
+# the bundle's key, checked against the pin below (docs/design/site-bundle.md
+# section 5): the key is not downloaded, the internet source is not listed, and apt
+# is not refreshed.
 - name: breakglass-node | tailscale package
   when: breakglass_tailscale_installed | bool
   block:
     - name: breakglass-node | tailscale apt key
+      when: lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1'
       ansible.builtin.get_url:
         url: "https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}.noarmor.gpg"
         dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
@@ -19,6 +25,7 @@
     # The source line tailscale publishes for the release, written here rather
     # than downloaded: one line, and nothing to check.
     - name: breakglass-node | tailscale apt source
+      when: lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1'
       ansible.builtin.copy:
         content: |
           deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} main
@@ -29,7 +36,7 @@
       ansible.builtin.apt:
         name: "{{ breakglass_node_packages }}"
         state: present
-        update_cache: true
+        update_cache: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1' }}"
 
     - name: breakglass-node | tailscaled enabled
       ansible.builtin.systemd:
@@ -93,7 +100,7 @@
       ansible.builtin.apt:
         name: "{{ breakglass_node_packages_htpdate }}"
         state: present
-        update_cache: true
+        update_cache: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1' }}"
         cache_valid_time: 3600
 
     - name: breakglass-node | htpdate configuration
@@ -145,7 +152,7 @@
       ansible.builtin.apt:
         name: "{{ breakglass_node_packages_fake_hwclock }}"
         state: present
-        update_cache: true
+        update_cache: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1' }}"
         cache_valid_time: 3600
       when: breakglass_fake_hwclock_enabled | bool
 

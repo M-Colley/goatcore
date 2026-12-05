@@ -9,8 +9,16 @@ network and the mirror as its only package source, then installs the set: apt ch
 the archive's signature on the copied InRelease and each file's digest, as it does
 against the internet. A package the archive does not carry is listed, not fetched.
 
+With OUT/apt-sources.tsv (ops/scripts/bundle-packages.py --sources, as goatbuilder writes
+it: name, uri, suite, components, key URL, key sha256), each other apt
+source a role installs from is mirrored too, under apt/sources/<name>/ as that source
+published it, with its signing key, checked against the sha256 the role pins, at
+apt/sources/<name>/key; a key with other bytes stops the build.
+
 It needs docker and the archive, so it runs where GOAT_BUNDLE_APT_TEST=1 is set (the
 site-bundle-apt workflow), and is skipped elsewhere."""
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +40,25 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chrony jq cron
 jq --version
 """
+
+
+DOCKER_INSTALL = """set -e
+rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list /etc/apt/apt.conf.d/docker-gzip-indexes
+for s in noble noble-updates noble-security; do
+    echo "deb file:/out/apt $s main restricted universe multiverse"
+done > /etc/apt/sources.list.d/bundle.list
+echo "deb [signed-by=$(ls /out/apt/sources/docker/key.*)] file:/out/apt/sources/docker noble stable" > /etc/apt/sources.list.d/docker.list
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker-ce-cli
+docker --version
+"""
+
+
+def docker_source():
+    v = Path(tempfile.mkdtemp()) / "site.yml"
+    v.write_text("site_id: zagros\n")
+    r = subprocess.run(["python3", str(ROOT / "ops/scripts/bundle-packages.py"), "--vars", str(v), "--sources"], capture_output=True, text=True, check=True)
+    return [s for s in json.loads(r.stdout) if s["name"] == "docker"]
 
 
 @unittest.skipUnless(os.environ.get("GOAT_BUNDLE_APT_TEST") == "1", "needs docker and Ubuntu's archive: set GOAT_BUNDLE_APT_TEST=1")
@@ -58,6 +85,45 @@ class BundleApt(unittest.TestCase):
             r = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{out}:/out:ro", IMAGE, "bash", "/out/install.sh"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
             self.assertIn("jq-1.7", r.stdout)
+
+    def mirror(self, out, sources):
+        out.chmod(0o755)
+        (out / "packages.txt").write_text("docker-ce-cli\n")
+        (out / "apt-sources.tsv").write_text("".join("\t".join([x["name"], x["uri"], x["suite"], " ".join(x["components"]), x["key_url"], x["key_sha256"]]) + "\n" for x in sources))
+        return subprocess.run(["docker", "run", "--rm", "-v", f"{out}:/out", "-v", f"{SCRIPT}:/bundle-apt.sh:ro", IMAGE, "bash", "/bundle-apt.sh", "/out"], capture_output=True, text=True)
+
+    def test_another_source_is_mirrored_with_its_pinned_key_and_installs_with_no_network(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            sources = docker_source()
+            r = self.mirror(out, sources)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            self.assertEqual((out / "apt/not-in-archive.txt").read_text(), "", "Docker's packages come from Docker's source")
+            keys = list((out / "apt/sources/docker").glob("key.*"))
+            self.assertEqual(len(keys), 1, keys)
+            self.assertEqual(hashlib.sha256(keys[0].read_bytes()).hexdigest(), sources[0]["key_sha256"])
+            self.assertTrue((out / "apt/sources/docker/dists/noble/InRelease").is_file())
+            rows = {line.split("\t")[0]: line.split("\t")[4] for line in (out / "apt/packages.tsv").read_text().splitlines()}
+            self.assertTrue(rows["docker-ce-cli"].startswith("sources/docker/"), rows["docker-ce-cli"])
+            self.assertTrue((out / "apt" / rows["docker-ce-cli"]).is_file())
+            self.assertFalse((out / "apt/dists/noble/stable").exists(), "Docker's indexes are not mixed into the archive's")
+            (out / "install.sh").write_text(DOCKER_INSTALL)
+            r = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{out}:/out:ro", IMAGE, "bash", "/out/install.sh"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+            self.assertIn("Docker version", r.stdout)
+
+    def test_a_source_key_with_other_bytes_stops_the_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            sources = [dict(docker_source()[0], key_sha256="0" * 64)]
+            r = self.mirror(out, sources)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("docker", r.stderr)
+            self.assertFalse((out / "apt/packages.tsv").exists() and (out / "apt/packages.tsv").read_text(), "nothing is mirrored")
+            # A build that stops leaves what it wrote owned by the owner of OUT, so the
+            # person who ran it can remove it.
+            for p in [out / "apt", *(out / "apt").rglob("*")]:
+                self.assertEqual(p.stat().st_uid, out.stat().st_uid, p)
 
 
 if __name__ == "__main__":

@@ -282,3 +282,43 @@ fn each_declared_package_is_a_mirrored_item_or_named() {
     assert!(out.contains("package curl") && out.contains("curl_8.5.0_amd64.deb"), "{out}");
     assert!(out.contains("package not-in-noble") && out.contains("the release does not carry it"), "{out}");
 }
+
+/// Docker's packages, as `goatbuilder bundle --ubuntu` mirrors them from Docker's
+/// own apt source (apt/sources/docker/, ops/goatbuilder/apt-sources.yaml): each a
+/// mirrored item whose file is in the bundle, so the run needs nothing more.
+fn with_docker_source(b: &Path, held: bool) {
+    let names = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"];
+    std::fs::write(b.join("packages.txt"), names.join("\n") + "\n").unwrap();
+    let mut m = manifest(b);
+    let items = m["items"].as_array_mut().unwrap();
+    for n in names {
+        let deb = format!("apt/sources/docker/dists/noble/pool/stable/amd64/{n}_1_amd64.deb");
+        std::fs::create_dir_all(b.join(&deb).parent().unwrap()).unwrap();
+        if held || n != "containerd.io" {
+            std::fs::write(b.join(&deb), "deb").unwrap();
+        }
+        items.push(serde_json::json!({"kind": "package", "name": n, "version": "1", "arch": "amd64", "digest": "sha256:00", "source": deb}));
+    }
+    m["apt_sources"] = serde_json::json!([{"name": "docker", "uri": "https://download.docker.com/linux/ubuntu", "suite": "noble", "components": ["stable"], "key_sha256": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570", "key": "apt/sources/docker/key.asc"}]);
+    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+}
+
+#[test]
+fn docker_s_packages_from_docker_s_source_cover_the_run() {
+    let t = lite_checkout(false);
+    let b = built(&t);
+    complete(&b);
+    with_docker_source(&b, true);
+    let (_, out) = standup(&t, &b, true);
+    assert!(!out.contains("GB-548"), "{out}");
+}
+
+#[test]
+fn a_package_of_docker_s_source_whose_file_is_not_in_the_bundle_is_named() {
+    let t = lite_checkout(false);
+    let b = built(&t);
+    complete(&b);
+    with_docker_source(&b, false);
+    let (ok, out) = standup(&t, &b, true);
+    assert!(!ok && out.contains("GB-548") && out.contains("package containerd.io") && out.contains("apt/sources/docker/"), "{out}");
+}

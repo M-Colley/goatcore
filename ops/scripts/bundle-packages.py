@@ -7,7 +7,16 @@ says `packages`, as tests/test_role_packages_declared.py requires) of every role
 a playbook goatbuilder runs applies, with the roles those depend on or include,
 and the packages and package lists of each class in
 ops/goatbuilder/node-classes.yaml. With --json it prints, for each package, where
-it comes from. `goatbuilder bundle` reads it to build the bundle's apt/ mirror."""
+it comes from. `goatbuilder bundle` reads it to build the bundle's apt/ mirror.
+
+With the site's variables (--group, its group_vars; --vars, a YAML mapping), a
+role's list is left out when every task that uses it is gated on a condition
+those variables make false, in the task, a block around it, or the include of
+its task file: the site never installs it. Without them every list is in.
+
+--sources prints, as JSON, each apt source other than the Ubuntu archive
+(ops/goatbuilder/apt-sources.yaml) whose package list is in the set, with the
+sha256 its role pins for the source's signing key."""
 import argparse
 import glob
 import json
@@ -98,7 +107,103 @@ def package_lists(defaults):
             if "packages" in k and isinstance(v, list) and v and all(isinstance(x, str) and "{{" not in x for x in v)}
 
 
-def package_set(root):
+INCLUDES = ("include_tasks", "import_tasks", "ansible.builtin.include_tasks", "ansible.builtin.import_tasks")
+SKIP_KEYS = ("name", "when", "block", "rescue", "always", "tags")
+# A condition is decided only in the shapes a switch takes: `name`, `name | bool`,
+# either under `not`, and those joined by `and`. A part whose parentheses do not
+# balance, a `not` over parentheses, `or`, anything else, and a name the
+# variables do not define or define by a template, leaves the condition
+# undecided, and the list stays in.
+SWITCH = re.compile(r"^(not\s+)?\(?\s*([A-Za-z_][A-Za-z0-9_]*)\s*(\|\s*bool\s*)?\)?$")
+TRUE = ("1", "true", "yes", "on", "y", "t")
+FALSE = ("0", "false", "no", "off", "n", "f", "")
+
+def conditions(node, when, out):
+    """(task, every condition it runs under in its file) for each task under node."""
+    if isinstance(node, list):
+        for x in node:
+            conditions(x, when, out)
+    elif isinstance(node, dict):
+        w = node.get("when", [])
+        here = when + (w if isinstance(w, list) else [w])
+        nested = [k for k in ("block", "rescue", "always") if k in node]
+        for k in nested:
+            conditions(node[k], here, out)
+        if not nested:
+            out.append((node, here))
+    return out
+
+
+def switch(part, ctx):
+    """True or False when part is a switch the variables decide, else None."""
+    if part.count("(") != part.count(")"):
+        return None
+    m = SWITCH.match(part.strip())
+    if not m or m.group(2) not in ctx:
+        return None
+    v = ctx[m.group(2)]
+    if isinstance(v, bool):
+        on = v
+    elif m.group(3) and isinstance(v, (str, int)) and "{{" not in str(v) and str(v).strip().lower() in TRUE + FALSE:
+        on = str(v).strip().lower() in TRUE
+    else:
+        return None
+    return not on if m.group(1) else on
+
+
+def false(cond, ctx):
+    """The condition is decided false: one of its `and` parts is a switch that is off."""
+    text = str(cond).strip()
+    # "or", or a "not" over parentheses, joins parts the split on "and" below would
+    # take apart: the condition is undecided.
+    if re.search(r"\bor\b", text) or re.search(r"\bnot\s*\(", text):
+        return False
+    return any(switch(p, ctx) is False for p in re.split(r"\s+and\s+", text))
+
+def switched_off(role_dir, var, ctx):
+    """Every task of the role that uses var runs under a condition ctx makes false:
+    its own, a block's, or one on every include of its task file."""
+    tasks = role_dir / "tasks"
+    files = {str(f.relative_to(tasks)): load(f) for f in sorted(tasks.rglob("*.yml"))}
+    gates = {}
+    for doc in files.values():
+        for task, when in conditions(doc, [], []):
+            for m in INCLUDES:
+                target = task.get(m)
+                target = target.get("file") if isinstance(target, dict) else target
+                if isinstance(target, str):
+                    gates.setdefault(target, []).append(when)
+    word = re.compile(r"(?<![\w])" + re.escape(var) + r"(?![\w])")
+    uses = []
+    for rel, doc in files.items():
+        for task, when in conditions(doc, [], []):
+            if word.search(json.dumps({k: v for k, v in task.items() if k not in SKIP_KEYS}, default=str)):
+                outer = gates.get(rel) if rel != "main.yml" else None
+                uses.append((when, outer))
+    if not uses:
+        return False
+
+    def off(when, outer):
+        if any(false(c, ctx) for c in when):
+            return True
+        return bool(outer) and all(any(false(c, ctx) for c in w) for w in outer)
+    return all(off(w, o) for w, o in uses)
+
+
+def site_vars(root, group, vars_file):
+    """The variables a site's hosts see: group_vars/all.yml, then the group's, then --vars."""
+    g = root / "ops/ansible/group_vars"
+    out = dict(load(g / "all.yml") or {})
+    if group:
+        for f in [g / f"{group}.yml", g / f"{group}.yaml"] + sorted((g / group).glob("*.y*ml")):
+            if f.is_file():
+                out.update(load(f) or {})
+    if vars_file:
+        out.update(load(Path(vars_file)) or {})
+    return out
+
+
+def package_set(root, site=None):
     roles_dir = root / "ops/ansible/roles"
     found = {}
 
@@ -106,7 +211,11 @@ def package_set(root):
         found.setdefault(pkg, set()).add(source)
 
     for r in reached_roles(root):
-        for var, pkgs in package_lists(load(roles_dir / r / "defaults/main.yml")).items():
+        defaults = load(roles_dir / r / "defaults/main.yml")
+        ctx = dict(defaults if isinstance(defaults, dict) else {}, **(site or {}))
+        for var, pkgs in package_lists(defaults).items():
+            if site is not None and switched_off(roles_dir / r, var, ctx):
+                continue
             for p in pkgs:
                 add(p, f"{r}:{var}")
     classes = (load(root / "ops/goatbuilder/node-classes.yaml") or {}).get("classes") or {}
@@ -120,12 +229,44 @@ def package_set(root):
     return {p: sorted(s) for p, s in sorted(found.items())}
 
 
+def sources(root, got):
+    """Each declared apt source whose package list is in the set, with its role's key pin."""
+    roles_dir = root / "ops/ansible/roles"
+    decl = (load(root / "ops/goatbuilder/apt-sources.yaml") or {}).get("sources") or {}
+    out, problems = [], []
+    for name, s in sorted(decl.items()):
+        role, _, var = s["packages"].partition(":")
+        pkgs = [p for p in package_lists(load(roles_dir / role / "defaults/main.yml")).get(var, []) if s["packages"] in got.get(p, [])]
+        if not pkgs:
+            continue
+        krole, _, kvar = s["key_sha256"].partition(":")
+        pin = str((load(roles_dir / krole / "defaults/main.yml") or {}).get(kvar, ""))
+        if not re.fullmatch(r"[0-9a-f]{64}", pin):
+            problems.append(f"apt source {name}: its key pin {s['key_sha256']} is not a sha256 in roles/{krole}/defaults/main.yml")
+            continue
+        out.append({"name": name, "uri": s["uri"], "suite": s["suite"], "components": list(s["components"]),
+                    "key_url": s["key_url"], "key_sha256": pin, "packages": pkgs})
+    return out, problems
+
+
 def main():
     ap = argparse.ArgumentParser(description="Every package a stand-up or a join can install, one per line.")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]), help="the goatcore checkout (default: this one)")
     ap.add_argument("--json", action="store_true", help="print each package with where it comes from")
+    ap.add_argument("--group", help="an inventory group whose group_vars are the site's variables")
+    ap.add_argument("--vars", help="a YAML mapping of the site's variables")
+    ap.add_argument("--sources", action="store_true", help="print the apt sources other than the archive the set needs, as JSON")
     a = ap.parse_args()
-    got = package_set(Path(a.repo))
+    root = Path(a.repo)
+    site = site_vars(root, a.group, a.vars) if (a.group or a.vars) else None
+    got = package_set(root, site)
+    if a.sources:
+        out, problems = sources(root, got)
+        if problems:
+            print("\n".join(problems), file=sys.stderr)
+            return 1
+        print(json.dumps(out, indent=1))
+        return 0
     print(json.dumps(got, indent=2) if a.json else "\n".join(got))
     return 0
 

@@ -32,6 +32,9 @@
     # The checkout's own list of declared downloads: the bundle's manifest is the
     # bundle's word, and an item is placed only when this list declares it.
     standup_bundle_lister: "{{ playbook_dir }}/../scripts/bundle-binaries.py"
+    # The checkout's own list of the other apt sources a site needs, each with the
+    # sha256 its role pins for the source's key (ops/goatbuilder/apt-sources.yaml).
+    standup_bundle_sources_lister: "{{ playbook_dir }}/../scripts/bundle-packages.py"
   tasks:
     - name: target names one site's host-group, and the state is present or absent
       ansible.builtin.assert:
@@ -102,6 +105,88 @@
                  | map('regex_replace', '^.*/dists/([^/]+)/[^/]+/binary-[^/]+/Packages[.]xz$', '\1')
                  | unique | sort }}
 
+        # Each other apt source the bundle mirrors (apt/sources/<name>/, such as
+        # Docker's) is checked against its key, and apt checks the source's packages
+        # against that key, so the key decides what the host installs. A source is
+        # listed only when this checkout declares it for the target group and the
+        # bundle's key has the sha256 the role pins; any other stops the run before
+        # the host is changed (GB-583).
+        - name: the other apt sources the bundle mirrors (apt/sources/<name>/)
+          ansible.builtin.find:
+            paths: "{{ standup_bundle }}/apt/sources"
+            file_type: directory
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: standup_bundle_source_dirs
+
+        - name: the other apt sources this checkout declares for {{ target }}
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ standup_bundle_sources_lister }}", --group, "{{ target }}", --sources]
+          delegate_to: localhost
+          become: false
+          run_once: true
+          changed_when: false
+          register: standup_bundle_declared_sources_run
+          when: standup_bundle_source_dirs.files | length > 0
+
+        - name: each other source's key in the bundle, hashed on this machine
+          ansible.builtin.stat:
+            path: "{{ item.0.path }}/key.{{ item.1 }}"
+            checksum_algorithm: sha256
+          loop: "{{ standup_bundle_source_dirs.files | product(['asc', 'gpg']) | list }}"
+          loop_control:
+            label: "{{ item.0.path | basename }}/key.{{ item.1 }}"
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: standup_bundle_source_keys
+
+        - name: the bundle's other sources, each with its key and the pin this checkout declares
+          ansible.builtin.set_fact:
+            standup_bundle_sources: >-
+              {%- set declared = (standup_bundle_declared_sources_run.stdout | default('[]')) | from_json -%}
+              {%- set out = [] -%}
+              {%- for d in standup_bundle_source_dirs.files | map(attribute='path') | sort -%}
+              {%-   set name = d | basename -%}
+              {%-   set keys = standup_bundle_source_keys.results | selectattr('stat.exists') | selectattr('item.0.path', 'equalto', d) | list -%}
+              {%-   set pins = declared | selectattr('name', 'equalto', name) | map(attribute='key_sha256') | list -%}
+              {%-   set _ = out.append({'name': name, 'key': (keys | map(attribute='stat.path') | first) if keys else '',
+                                         'sha256': (keys | map(attribute='stat.checksum') | first) if keys else '',
+                                         'pin': pins | first | default('')}) -%}
+              {%- endfor -%}
+              {{ out }}
+          run_once: true
+
+        - name: every other source is one this checkout declares, with the key its role pins
+          ansible.builtin.assert:
+            that:
+              - item.pin | length > 0
+              - item.key | length > 0
+              - item.sha256 == item.pin
+            fail_msg: >-
+              GB-583: the bundle mirrors the apt source {{ item.name }} (apt/sources/{{ item.name }}/),
+              {% if not item.pin %}and this checkout declares no such source for {{ target }}
+              (ops/goatbuilder/apt-sources.yaml, for a package list the site installs){% elif not item.key %}and
+              holds no key.asc or key.gpg for it{% else %}and its key {{ item.key | basename }} has sha256
+              {{ item.sha256 }}, where this checkout pins {{ item.pin }}{% endif %}. Nothing was changed on the host.
+            quiet: true
+          loop: "{{ standup_bundle_sources }}"
+          loop_control:
+            label: "{{ item.name }}"
+          run_once: true
+
+        - name: each other source's suites and components (apt/sources/<name>/dists/<suite>/<component>/binary-<arch>/Packages*)
+          ansible.builtin.find:
+            paths: "{{ standup_bundle }}/apt/sources"
+            patterns: ["Packages", "Packages.gz", "Packages.xz"]
+            recurse: true
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: standup_bundle_source_indexes
+          when: standup_bundle_sources | length > 0
+
         - name: the bundle has no package mirror; the hosts' sources are unchanged
           ansible.builtin.debug:
             msg: "{{ standup_bundle }} holds no apt/ package indexes: packages are fetched from the hosts' own sources"
@@ -145,6 +230,19 @@
               Components: {{ standup_bundle_pairs | select('match', suite ~ ' ') | map('regex_replace', '^[^ ]+ ', '') | join(' ') }}
               Signed-By: {{ standup_bundle_apt_keyring }}
 
+              {% endfor %}
+              {% for src in standup_bundle_sources %}
+              {%   set found = standup_bundle_source_indexes.files | default([]) | map(attribute='path')
+                               | select('search', '/apt/sources/' ~ src.name ~ '/dists/')
+                               | map('regex_replace', '^.*/dists/([^/]+)/([^/]+)/binary-[^/]+/Packages[^/]*$', '\\1 \\2') | unique | sort | list %}
+              {%   for suite in found | map('regex_replace', ' .*$', '') | unique %}
+              Types: deb
+              URIs: file:{{ standup_bundle_apt_dir }}/sources/{{ src.name }}
+              Suites: {{ suite }}
+              Components: {{ found | select('match', suite ~ ' ') | map('regex_replace', '^[^ ]+ ', '') | join(' ') }}
+              Signed-By: {{ standup_bundle_apt_dir }}/sources/{{ src.name }}/{{ src.key | basename }}
+
+              {%   endfor %}
               {% endfor %}
           when: standup_bundle_suites | length > 0
 

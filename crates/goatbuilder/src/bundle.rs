@@ -6,19 +6,24 @@
 //!     manifest.json   every item: kind, name, digest, source; the checkout
 //!                     commit, the digest of the pin table, the tools used
 //!     images/         one OCI image layout holding every image the site's pins name
-//!     packages.txt    with `--ubuntu`: the site's package set (ops/scripts/bundle-packages.py)
-//!     apt/            with `--ubuntu`: a partial mirror of that Ubuntu release
+//!     packages.txt    with `--ubuntu`: the site's package set (ops/scripts/bundle-packages.py
+//!                     --group <site>_hosts: a role's list the site switches off is not in it)
+//!     apt-sources.tsv with `--ubuntu`: each other apt source that set needs, with its key pin
+//!     apt/            with `--ubuntu`: a partial mirror of that Ubuntu release, and of
+//!                     each other source under apt/sources/<name>/ with its signing key
 //!     bin/<sha256>    each file the roles download, named by its declared digest
 //!
 //! Built here: the images (copied by digest with `crane`, so a pinned digest is
 //! the digest in the layout), the package mirror (resolved by
 //! ops/scripts/bundle-apt.sh in the release's container, pinned by digest in
-//! ops/goatbuilder/bundle-ubuntu.yaml), the binaries (each download
+//! ops/goatbuilder/bundle-ubuntu.yaml; each other apt source in
+//! ops/goatbuilder/apt-sources.yaml whose packages the site installs, such as
+//! Docker's, with its key checked against the sha256 its role pins), the binaries (each download
 //! ops/scripts/bundle-binaries.py lists with a declared digest and a URL,
 //! fetched and checked against that digest) and the manifest. The manifest
 //! names each declared download the bundle does not carry, and why: its URL is
-//! learned only at run time, or it has no declared digest; and each package the
-//! release does not carry. `--dry-run` prints what would be copied and writes
+//! learned only at run time, or it has no declared digest; and each package no
+//! source carries. `--dry-run` prints what would be copied and writes
 //! nothing.
 
 use std::path::{Path, PathBuf};
@@ -51,14 +56,38 @@ fn ubuntu_container(repo: &Path, release: &str) -> std::result::Result<(String, 
     }
 }
 
-/// The package set, one per line (ops/scripts/bundle-packages.py).
-fn package_set(repo: &Path) -> Result<String> {
+/// ops/scripts/bundle-packages.py for the site's hosts (`--group <site>_hosts`), with `extra`.
+fn bundle_packages(repo: &Path, site: &str, extra: &[&str]) -> Result<String> {
     let script = repo.join("ops/scripts/bundle-packages.py");
-    let o = Cmd::new("python3").arg(&script).arg("--repo").arg(repo).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
+    let group = format!("{}_hosts", site.replace('-', "_"));
+    let o = Cmd::new("python3").arg(&script).arg("--repo").arg(repo).args(["--group", &group]).args(extra).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 for {}: {e}", script.display())))?;
     if !o.status.success() {
         return Err(goat_errors::coded("GB-244", format!("{} failed: {}", script.display(), String::from_utf8_lossy(&o.stderr).trim())).into());
     }
-    Ok(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect())
+    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// The site's package set, one per line: a role's list the site switches off is not in it.
+fn package_set(repo: &Path, site: &str) -> Result<String> {
+    Ok(bundle_packages(repo, site, &[])?.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect())
+}
+
+/// Each apt source other than the archive the site's set needs (ops/goatbuilder/apt-sources.yaml),
+/// with the sha256 its role pins for the source's key.
+fn apt_sources(repo: &Path, site: &str) -> Result<Vec<serde_json::Value>> {
+    let t = bundle_packages(repo, site, &["--sources"])?;
+    Ok(serde_json::from_str(&t).map_err(|e| goat_errors::coded("GB-244", format!("bundle-packages.py --sources printed no list: {e}")))?)
+}
+
+/// apt-sources.tsv as bundle-apt.sh reads it: name, uri, suite, components, key URL, key sha256.
+fn apt_sources_tsv(sources: &[serde_json::Value]) -> String {
+    sources
+        .iter()
+        .map(|s| {
+            let comps: Vec<&str> = s["components"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect();
+            [s["name"].as_str(), s["uri"].as_str(), s["suite"].as_str(), Some(&comps.join(" ")), s["key_url"].as_str(), s["key_sha256"].as_str()].map(|f| f.unwrap_or("")).join("\t") + "\n"
+        })
+        .collect()
 }
 
 /// Each suite's InRelease in the mirror, with the Date the archive signed it.
@@ -248,9 +277,12 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     items.extend(plan.carried.iter().cloned());
     let mut not_in_bundle = plan.not_carried.clone();
     let mut ubuntu_record = serde_json::Value::Null;
+    let mut apt_sources_record: Vec<serde_json::Value> = Vec::new();
     match &ubuntu {
         Some((release, (codename, image))) => {
-            std::fs::write(out.join("packages.txt"), package_set(repo)?).map_err(|e| wrote(&out.join("packages.txt"), e))?;
+            std::fs::write(out.join("packages.txt"), package_set(repo, o.site)?).map_err(|e| wrote(&out.join("packages.txt"), e))?;
+            let sources = apt_sources(repo, o.site)?;
+            std::fs::write(out.join("apt-sources.tsv"), apt_sources_tsv(&sources)).map_err(|e| wrote(&out.join("apt-sources.tsv"), e))?;
             let abs = out.canonicalize().map_err(|e| wrote(&out, e))?;
             let status = Cmd::new("docker").args(docker_args(image, &abs)).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start docker: {e}")))?;
             if !status.success() {
@@ -267,6 +299,12 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
                 not_in_bundle.push(json!({"kind": "package", "name": p.trim(), "why": format!("Ubuntu {release}'s archive does not carry it: it comes from another apt source")}));
             }
             ubuntu_record = json!({"release": release, "codename": codename, "image": image, "in_release": in_release_dates(&abs.join("apt"))});
+            // Each other source the mirror holds, with the key the run checks against the role's pin.
+            for s in &sources {
+                let name = s["name"].as_str().unwrap_or("");
+                let key = ["asc", "gpg"].iter().map(|e| format!("apt/sources/{name}/key.{e}")).find(|k| abs.join(k).is_file()).unwrap_or_default();
+                apt_sources_record.push(json!({"name": name, "uri": s["uri"], "suite": s["suite"].as_str().unwrap_or("").replace("{codename}", codename), "components": s["components"], "key_sha256": s["key_sha256"], "key": key}));
+            }
         }
         None => not_in_bundle.push(json!({"kind": "packages", "why": "no --ubuntu release was named"})),
     }
@@ -282,6 +320,7 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
         "built_at": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
         "tools": [{"name": "crane", "version": crane}],
         "ubuntu": ubuntu_record,
+        "apt_sources": apt_sources_record,
         "items": items,
         "not_in_bundle": not_in_bundle,
     });

@@ -1,0 +1,30 @@
+# The apt sources other than the Ubuntu archive that a role installs packages
+# from (docs/design/site-bundle.md section 4). `goatbuilder bundle --ubuntu`
+# mirrors each one whose package list is in the site's set
+# (ops/scripts/bundle-packages.py --sources): it downloads the source's signing
+# key and checks it against the sha256 the role itself pins, then lets apt check
+# the source's InRelease against that key. A run with the bundle checks the key
+# against the same pin before apt reads the source.
+#
+#   uri          the source's URI, as the role's apt source line names it
+#   suite        the suite; {codename} is the release's (noble for 24.04)
+#   components   the components the role's source line names
+#   key_url      where the role downloads the signing key from
+#   key_sha256   <role>:<variable> of the role's pin for that key
+#   packages     <role>:<variable> of the package list the role installs from it
+sources:
+  docker:
+    uri: https://download.docker.com/linux/ubuntu
+    suite: "{codename}"
+    components: [stable]
+    key_url: https://download.docker.com/linux/ubuntu/gpg
+    key_sha256: docker-engine:docker_engine_apt_key_sha256
+    packages: docker-engine:docker_engine_packages
+  # Only a site that sets breakglass_tailscale_installed installs it.
+  tailscale:
+    uri: https://pkgs.tailscale.com/stable/ubuntu
+    suite: "{codename}"
+    components: [main]
+    key_url: https://pkgs.tailscale.com/stable/ubuntu/{codename}.noarmor.gpg
+    key_sha256: breakglass-node:breakglass_tailscale_keyring_sha256
+    packages: breakglass-node:breakglass_node_packages

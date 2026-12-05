@@ -13,7 +13,7 @@
   ansible.builtin.apt:
     name: "{{ docker_engine_packages_prereq }}"
     state: present
-    update_cache: true
+    update_cache: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1' }}"
     cache_valid_time: 3600
   when: docker_present_probe.rc != 0
 
@@ -26,6 +26,11 @@
     mode: "0755"
   when: docker_present_probe.rc != 0
 
+# Offline (GOAT_DEPLOY_OFFLINE=1, goatbuilder --offline), Docker's packages come
+# from the site bundle's mirror of Docker's source, which standup-bundle-sources.yml
+# lists with the bundle's key, checked against the pin below (docs/design/site-bundle.md
+# section 5). Nothing here reaches download.docker.com then: the key is not
+# downloaded, the internet source is not listed, and apt is not refreshed.
 - name: Add Docker apt signing key
   ansible.builtin.get_url:
     url: "https://download.docker.com/linux/{{ docker_engine_apt_distro }}/gpg"
@@ -34,7 +39,9 @@
     owner: root
     group: root
     mode: "0644"
-  when: docker_present_probe.rc != 0
+  when:
+    - docker_present_probe.rc != 0
+    - lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1'
 
 - name: Add Docker apt source list
   ansible.builtin.copy:
@@ -44,13 +51,16 @@
     group: root
     mode: "0644"
   register: docker_apt_source_added
-  when: docker_present_probe.rc != 0
+  when:
+    - docker_present_probe.rc != 0
+    - lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1'
 
 - name: Refresh apt cache after adding Docker source
   ansible.builtin.apt:
     update_cache: true
   when:
     - docker_present_probe.rc != 0
+    - lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1'
     - docker_apt_source_added is defined and docker_apt_source_added.changed
 
 - name: Install Docker CE + Compose plugin

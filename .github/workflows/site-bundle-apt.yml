@@ -3,14 +3,21 @@ name: site-bundle-apt
 # The site bundle's package mirror (docs/design/site-bundle.md section 4):
 # ops/scripts/bundle-apt.sh mirrors a package set from Ubuntu's archive in the
 # container ops/goatbuilder/bundle-ubuntu.yaml pins, and a container with no
-# network installs it from the mirror alone. Needs docker and the archive, so it
-# runs here and not in the general pytest job. Uses no secret.
+# network installs it from the mirror alone, with each other apt source the
+# site's roles install from (Docker's) mirrored under its pinned key; then
+# standup-bundle-sources.yml lists that mirror on a host container with no
+# network, which installs from it. Needs docker and the archive, so it runs here
+# and not in the general pytest job. Uses no secret.
 on:
   pull_request:
     paths:
       - 'ops/scripts/bundle-apt.sh'
+      - 'ops/scripts/bundle-packages.py'
+      - 'ops/goatbuilder/apt-sources.yaml'
       - 'ops/goatbuilder/bundle-ubuntu.yaml'
       - 'tests/test_bundle_apt.py'
+      - 'ops/ansible/standup-bundle-sources.yml'
+      - 'tests/test_standup_bundle_sources.py'
       - '.github/workflows/site-bundle-apt.yml'
   workflow_dispatch:
 
@@ -24,15 +31,23 @@ concurrency:
 jobs:
   mirror:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: the test reads the pinned image with PyYAML
-        run: python -m pip install -q pyyaml
+      - name: the test reads the pinned image with PyYAML, and bundle-packages.py renders conditions with Jinja2
+        run: python -m pip install -q pyyaml jinja2
       - name: the mirror installs its packages with no network
         env:
           GOAT_BUNDLE_APT_TEST: "1"
         run: python tests/test_bundle_apt.py -v
+      - name: the play drives a host container, with Ansible and community.docker
+        run: |
+          python -m pip install -q ansible-core
+          ansible-galaxy collection install community.docker
+      - name: a host with no network installs from the bundle the play lists
+        env:
+          GOAT_BUNDLE_APT_TEST: "1"
+        run: python tests/test_standup_bundle_sources.py -v
