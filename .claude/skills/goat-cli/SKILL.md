@@ -9,12 +9,16 @@ audience: both
 
 One operator binary over the whole fabric. Source: `crates/goat-cli` (a binary crate in
 the workspace at `crates/`). Build it with `cd crates && cargo build -p goat-cli --bin goat`.
-The user guide is the mdBook in `docs/goat-cli-book/src/`; error codes are
-`docs/design/goat-cli-error-codes.md`, read by `goat explain`.
+The user guide is the mdBook in `docs/goat-cli-book/src/`.
 
-**`goat <command> --help` is authoritative.** Everything below was checked against
-`--help` of goat 0.5.16 built from this tree. The installed binary may be older than the
-tree: run `goat --version` before assuming a verb or flag exists.
+**The command reference is generated, and it is current.**
+`docs/goat-cli-book/src/reference.md` is `goat docs --markdown` of this tree: every command,
+subcommand, argument and flag. A test in `crates/goat-cli` fails when it differs from the
+binary, and `ops/ci/check-skills-current.py` fails when this skill names a command or flag
+the reference does not have, or leaves a top-level command out. Read the reference for any
+flag this page does not show. Every error code has its page in `docs/reference/errors/`
+(`goat explain <code>` prints it). The installed binary may be older than the tree: run
+`goat --version` and `goat <command> --help` before assuming a verb or flag exists there.
 
 ## First: which goatnet, and with which token
 
@@ -158,25 +162,45 @@ assertions that hold.
 the gap is real it prints the smallest port-set that closes it. Design:
 `docs/design/warrant.md`; data access: `docs/design/data-access-cop.md`.
 
-## Federation (`goat federate`, moving to `goatbuilder federate`)
+## Federation (`goat federate`)
 
-Federating with another sovereign goatnet is a goatbuilder job: `goatbuilder federate <partner>`,
-whose stages `plan | deploy | test | status` arrive beside today's fourteen-phase run (WIP until
-each default switch lands; procedure: `docs/operations/sovereign-federation-runbook.md` step 1).
-The package verbs below move to `goatbuilder federate <verb>` with the same flags and exit codes;
-`goat federate <verb>` keeps working and prints one line naming the goatbuilder command.
-
-Format: `docs/design/federation-package-spec.md`.
+Federating with another sovereign goatnet is a goatbuilder job: `goatbuilder federate <partner>`
+runs the whole peering (see the goatbuilder skill). The six package verbs below run the same
+code in both binaries, with the same flags and exit codes: `goat federate <verb>` here,
+`goatbuilder federate <verb>` there. Format: `docs/design/federation-package-spec.md`.
 
 | Verb | Privilege |
 |---|---|
-| `init` | reads local state, writes only the `--out` package; an underivable value is an error, never a default |
-| `lint` · `compose` · `diff` | pure: no network, no credentials |
-| `verify` | dry-run: could we deliver this agreement? |
-| `apply` | the only verb that renders configuration |
+| `goat federate init` | reads local state, writes only the `--out` package; an underivable value is an error, never a default |
+| `goat federate lint` · `compose` · `diff` | pure: no network, no credentials |
+| `goat federate verify` | dry-run: could we deliver this agreement? |
+| `goat federate apply` | the only verb that renders configuration |
 
 `diff` is the verb for two digests that disagree: it names the differing field, or why
 byte-identical agreements hashed differently.
+
+## The rest of the command tree
+
+| Reach for | When |
+|---|---|
+| `goat topic ls` · `show` · `create` · `delete` · `export` · `import` | Topics in the portal; `export`/`import` move an org's topics as one file |
+| `goat schema upload` · `ls` · `show` · `diff` | A topic's schema body and its versions |
+| `goat mock` | Publish synthetic samples to a topic (hello-world JSON, or protobuf from `--format` and `--message`) |
+| `goat blob` | Send or receive a large file over `volatile/blob`, sha256-checked |
+| `goat replay` | Past events from the audit tail; `goat narrate` tells them as a who-touched-what cascade |
+| `goat inspect` | Ask stethoscope for a diagnostic verdict |
+| `goat ui` | Interactive picker over the declared and live roster |
+| `goat demo` | Run a fabric demo end to end (the goatnet's `demo_service` by default) |
+| `goat org` | Browse the orgs registered in the portal (`goat admin org` changes them) |
+| `goat names` | Publish this device's signed name claim, or collect published claims |
+| `goat machine enroll` · `ls` · `revoke` · `mesh-key` · `ssh` · `grant` | Machines (system principals) against a custodian's enrollment grant |
+| `goat carriage` | Which pods may forward which sources' data (ADR 1251): register pods, `allow`, `extend`, `revoke`, `ratify` |
+| `goat pod status` · `rules` · `pending` | One pod's own authority over its API, including while cut off |
+| `goat client status` · `up` · `down` · `mode` · `mesh` | The local goat-clientd daemon and its tunnel |
+| `goat ca ls` · `add` · `rm` | The CA roots this machine trusts |
+| `goat audit ops` | Read the operator-action audit trail with your operator age identity; `goat audit emit` writes one record |
+| `goat profile` · `goat context` | The local profile (mTLS cert, portal token, endpoints) and the contexts over it |
+| `goat plugin list` | The `goat-<name>` executables on PATH that run as `goat <name>` |
 
 ## Exit codes (`crates/goat-cli/src/exit_codes.rs`)
 

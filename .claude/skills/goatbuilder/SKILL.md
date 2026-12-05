@@ -1,0 +1,104 @@
+---
+name: goatbuilder
+description: "Build, deploy, prove and change a goatnet with the `goatbuilder` CLI: stand up a site, join a node, deploy or roll back a component, release through the ladder, federate with a partner, build an offline bundle, take the goatnet lock, set up secrets, read state (status, verify, diff, survey, assay, endstate, runs, show) and interpret a GB-NNN error. Use when someone names a goatbuilder verb or a GB code, asks to stand up, join, deploy, roll back, release, federate or tear down anything on a goatnet, or asks whether a goatnet is converged or in its end state. Use BEFORE running an ops/scripts/*.sh or ansible-playbook by hand against a goatnet: goatbuilder replaces those scripts step for step and adds the lock, the ledger and the verification. Examples use the synthetic goatnet zagros. For the `goat` operator CLI, see the goat-cli skill; for a one-host goatlite, the goatlite skill."
+allowed-tools: Bash, Read, Grep, Glob
+audience: both
+---
+
+# The `goatbuilder` CLI
+
+The tool that takes a goatnet from declared to converged to verified. Source:
+`crates/goatbuilder`. Build it with `cd crates && cargo build --release -p goatbuilder`.
+The book is `docs/reference/goatbuilder/` (start at `README.md`).
+
+**The command reference is generated, and it is current.**
+`docs/reference/goatbuilder/command-reference.md` is `goatbuilder docs --markdown` of this tree:
+every verb, argument and flag. A test in `crates/goatbuilder` fails when it differs from the
+binary, and `ops/ci/check-skills-current.py` fails when this skill names a verb or flag the
+reference does not have, or leaves a top-level verb out. Read the reference for any flag this
+page does not show. Every error code has its page in `docs/reference/errors/`, and
+`goatbuilder explain <code or pasted text>` prints it. An installed binary may be older than
+the tree: run `goatbuilder --version`, and `goatbuilder update --check` on a goatnet that serves it.
+
+## The method
+
+1. **Read before you change.** Start with the read-only verbs; they are safe anywhere.
+   `goatbuilder doctor --env zagros` (add `--site <site>` to list every missing input of a
+   standup at once) says what a run needs before anything is cut.
+2. **Dry-run every declarative verb first.** `deploy`, `rollback`, `standup`, `join-node`,
+   `teardown`, `federate`, `bundle`, `release` and `fastlane` take `--dry-run`, which decides
+   everything, prints every phase and command, and touches nothing.
+3. **Take the goatnet's lock for a change that spans runs.** `goatbuilder lock take zagros --purpose TEXT --for 4h`,
+   then `lock release zagros`. `join-node`, `standup` and `deploy` refuse a goatnet another
+   holder has locked (GB-510) and refuse when the lock cannot be read (GB-517). `goatbuilder lock status`
+   says who holds what.
+4. **Attribute it.** `--ack <name>` names the person on `deploy`, `release`, `fastlane`,
+   `standup` and `promote graduate`; a run without it is refused where the contract needs it.
+5. **Resume, never restart.** Every phase is idempotent. A stopped run resumes with
+   `--from <phase>`; `goatbuilder runs` lists recorded runs and `goatbuilder show last` prints
+   one phase by phase with each command's exit and log. `goatbuilder runs diff <a> <b>` compares two.
+6. **Believe the exit code, not the colour.** Unknown is not done: a machine whose ledger
+   cannot be read is `unknown`, and the verb exits 3.
+
+Without a terminal a declarative verb needs `--yes` (GB-008). `-o json` gives one clean
+document for a program at every verbosity; `--progress json` streams events on stderr.
+
+## Which verb
+
+| Reach for | When |
+|---|---|
+| `goatbuilder validate` | Is the config well-formed? Offline, no hosts |
+| `goatbuilder doctor` | Everything a run needs: deps, fresh checkout, transport, inputs (`--site`), credentials (`--credentials`), a target type's machines (`--target`) |
+| `goatbuilder secrets` | Which secret store is in force and what is missing; `secrets init --env zagros` writes the zero-SaaS env file |
+| `goatbuilder status` · `goatbuilder verify` · `goatbuilder diff` · `goatbuilder history` | Declared against recorded per machine, one component's ledger, drift from main, the ledger as a timeline |
+| `goatbuilder survey` | Software consistency inside each goatnet and across the ladder, in one pass |
+| `goatbuilder assay` | Was this site built correctly: every acceptance check, layer by layer (`--plan` lists them) |
+| `goatbuilder endstate` | Is the site in its declared end state: everything declared running and healthy, nothing undeclared |
+| `goatbuilder deploy` | Put main's pin for one component onto one goatnet and prove it from every host's ledger. `--node` for one machine |
+| `goatbuilder preflight` | Before a rollout: state, rollback and scope of a component; `deploy` runs it first |
+| `goatbuilder plan` · `goatbuilder apply` | Write a deploy or rollback to a plan file for review, then run exactly that plan |
+| `goatbuilder rollback` | Back to the N-th previous ref from the on-host ledger. `--list` and `--status` read only. Exit 3 refused unsafe, 4 manual steps printed |
+| `goatbuilder adopt` | Propose the pins for what an undeclared environment already runs. Never deploys |
+| `goatbuilder pins` | Render every pins.yml and intent from `ops/pins/fleet-pins.yaml`; `--check` refuses drift |
+| `goatbuilder release` | A release candidate from a tag through the dev goatnet to preprod; `--from prod` after the soak |
+| `goatbuilder promote` | The ladder: `promote review` (what a person must do today), `status`, `open`, `graduate`, `hotfix`, `abandon`. Nothing graduates by itself |
+| `goatbuilder fastlane` | One merged commit to every goatnet, the deliberate exception to the ladder. Needs `--reason` and `--ack` |
+| `goatbuilder standup` | A site from nothing to verified, 14 phases. `--from`/`--to` to resume or stop; `--bundle` for an offline site |
+| `goatbuilder join-node` | One more machine of a class (core, obs, breakglass, network-jump, phone) at a live site. `--slots` reads replication slots; `--reseed` rebuilds a node from its founder |
+| `goatbuilder teardown` | Standup's mirror; records are kept. `--services` stops services and keeps data |
+| `goatbuilder bundle` | Every image, file and (with `--ubuntu 24.04`) package a site needs, for a standup that downloads nothing |
+| `goatbuilder grow` | Hand a goatlite over to the full configuration |
+| `goatbuilder federate` | A sovereign peering end to end: `federate <partner>` at a terminal, or one stage (`plan`, `deploy`, `test`, `status`), `federate backout`, `federate rotate`, and the six package verbs `init`, `lint`, `compose`, `diff`, `verify`, `apply` |
+| `goatbuilder image` | Build a hardware model's golden image one proven step at a time |
+| `goatbuilder labels` | The printable label sheet of a site's machines, from the inventory |
+| `goatbuilder update` | Replace this binary with the release its goatnet serves, checksum and signature checked. `update verify-release` checks a download without installing |
+| `goatbuilder explain` | An error code or pasted error text: what happened, why, what to do. `--list` every code |
+| `goatbuilder tutor` | Lessons that run each verb against throwaway fixtures |
+| `goatbuilder completion` · `goatbuilder docs` | Shell completion; the command reference |
+
+The older scripts each verb replaces are in `docs/reference/goatbuilder/appendix-b-script-equivalents.md`.
+Prefer the verb: it reads the lock, writes the ledger and verifies, which the script does not.
+
+## Rehearse without hosts
+
+`--mock <fixture-dir>` runs a verb against a fixture: no registry, no transport, deterministic.
+`goatbuilder --mock <fixture> standup zagros --site zagros-a` rehearses a whole standup. The
+fixtures and the contract they test are in `docs/design/goatbuilder-conformance.md`.
+
+## Exit codes
+
+`0` ok · `1` refused, a precondition failed (the report names it and the fix) · `2` usage, or
+names something the config does not declare · `3` not converged, pending, unknown or drifted
+(for `rollback` and `teardown`: refused as unsafe) · `4` guided, manual steps printed.
+Chapter 6 of the book (`docs/reference/goatbuilder/06-contract.md`) has the contract C1 to C11
+behind them.
+
+## Where to read more
+
+| Question | Read |
+|---|---|
+| A worked procedure (first session, deploy, release, rollback, founder site, joiner site, peering) | `docs/reference/goatbuilder/11-workflows.md` |
+| Which secret store, and what a run reads | `docs/reference/goatbuilder/04-secrets.md` |
+| How a run reaches hosts, and doors | `docs/reference/goatbuilder/05-reaching-hosts.md` |
+| A refusal or a failed phase | `docs/reference/goatbuilder/12-errors.md`, then `goatbuilder explain` |
+| A standup's phases | `ops/goatbuilder/standup-dag.yaml` and `docs/reference/goatbuilder/10-sites.md` |

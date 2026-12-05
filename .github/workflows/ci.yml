@@ -734,6 +734,12 @@ jobs:
         run: python3 ops/ci/check-go-job-inputs.py
       - name: check-table-header-alignment finds a misaligned header (tests)
         run: python3 ops/ci/test_check_table_header_alignment.py
+      # The goat and goatbuilder skills name every top-level command, and every
+      # command, flag and error code they cite exists in the generated references.
+      - name: check-skills-current --self-test
+        run: python3 ops/ci/check-skills-current.py --self-test
+      - name: the goat and goatbuilder skills match the command trees
+        run: python3 ops/ci/check-skills-current.py
       - name: tree guards (each runs; every failure is named)
         run: |
           set +e  # the step shell is bash -e; run every guard and name each failure

@@ -27,6 +27,7 @@ Every CI check is a script you can run locally before you push. The ones that ap
 | anything | `ops/ci/check-no-identity-spillage.sh` · `ops/ci/check-no-live-secret.sh` — no keys, addresses or credential values in a committed file |
 | Rust (`crates/`) | `cd crates && cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace` |
 | Go (`ops/*/go.mod`) | `go vet ./... && go test ./...` in that module |
+| A `goat` or `goatbuilder` command or flag | regenerate the reference (`goat docs --markdown > docs/goat-cli-book/src/reference.md`, `goatbuilder docs --markdown > docs/reference/goatbuilder/command-reference.md`), then `ops/ci/check-skills-current.py` — the skill in `.claude/skills/` names every top-level command, and every command and flag it cites exists |
 | Ansible | `ops/ci/check-role-template-refs-resolve.sh` · `ansible-playbook --syntax-check` on the playbook you changed |
 | Shell | `shellcheck` · `ops/ci/check-bash-portability.sh` (scripts must run on bash 3.2) |
 | Docs | `ops/ci/check-doc-links.py` · `ops/ci/check-doc-code-citations.sh` — every `path:line` citation must point at an existing line · `ops/ci/check-doc-signer-identity.py` — every documented cosign identity is a release signer's |
