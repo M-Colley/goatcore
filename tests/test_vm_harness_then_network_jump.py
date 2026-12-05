@@ -97,7 +97,8 @@ class ThenNetworkJump(unittest.TestCase):
         nj_pins = next(l for l in leg.splitlines() if "step nj-pins" in l)
         for want in ("goatbuilder -v --offline pins --yes", "python3 ~/nj-sign-intent.py $NET", "pins --check",
                      "^spire_server_image: ops/ansible/group_vars/$NJG/pins.yml",
-                     "^spire_agent_image: ops/ansible/group_vars/$NJG/pins.yml"):
+                     "^spire_agent_image: ops/ansible/group_vars/$NJG/pins.yml",
+                     "^herd_connector_image: ops/ansible/group_vars/$NJG/pins.yml"):
             self.assertIn(want, nj_pins)
         self.assertNotIn("'", nj_pins[nj_pins.index('"'):], "step runs its command inside bash -lc '...'")
         self.assertIn("sign_intent_script nj-sign-intent.py", leg)
@@ -129,7 +130,7 @@ class ThenNetworkJump(unittest.TestCase):
         body = self.leg().splitlines()
         lines = [l.strip() for l in body if l.strip().startswith(("GS_REF=", "GS_IMAGE=", "case \"$GS_REF", "NJG="))]
         lines += [l.strip() for l in body if "inventory/$NET-network-jump.ini" in l and "on_laptop" in l]
-        prelude = f'HERE={ROOT}/ops/e2e/vm; NET=zagros; NJ=zagros-network-jump-1; NJ_ADDR=10.88.0.6; NB_VERSION=0.75.1; NJ_USER=ubuntu; NJ_FAMILY=host-class'
+        prelude = f'HERE={ROOT}/ops/e2e/vm; NET=zagros; NJ=zagros-network-jump-1; NJ_ADDR=10.88.0.6; NB_VERSION=0.75.1; NJ_USER=ubuntu; NJ_FAMILY=host-class; zone=zagros.lan'
         p = self.run_lines(prelude, lines)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("STOPPED=\n", p.stdout, p.stdout)
@@ -144,12 +145,90 @@ class ThenNetworkJump(unittest.TestCase):
             self.assertEqual((Path(d) / "ops/ansible/inventory/zagros-network-jump.ini").read_text(),
                              "[zagros_network_jump_hosts]\nzagros-network-jump-1 ansible_host=10.88.0.6 ansible_user=ubuntu\n")
             v = yaml.safe_load((Path(d) / "ops/ansible/group_vars/zagros_network_jump_hosts/vars.yml").read_text())
-            self.assertEqual(v["herd_connector_image"], image)
+            # The group is a member of the goatnet, so `goatbuilder pins` refuses a governed
+            # variable pinned in its vars.yml (it sorts after pins.yml and would shadow it).
+            self.assertNotIn("herd_connector_image", v, "the stand-in image is a pin-table deviation, not a vars.yml pin")
             self.assertEqual(v["netbird_version"], "0.75.1")
             self.assertEqual(v["site_id"], "zagros", "mesh-enroll-host.yml finds the goatnet's root by it")
+            # Phase 13's SPIRE agent derives its trust domain from site_id and site_dns_zone
+            # (roles/spire/defaults/main.yml: spire_trust_domain, both mandatory); the jump
+            # group is no child of the site's core group, so it carries the zone itself.
+            self.assertEqual(v["site_dns_zone"], "zagros.lan")
             self.assertTrue(v["herd_connector_enabled"])
             self.assertEqual((Path(d) / "ops/ansible/group_vars/zagros_hosts/zz-vm-founder.yml").read_text(), "has_network_jump_node: true\n")
         self.assertIn(ref, subprocess.run(["bash", "-c", f"sed -n 's/^GOATSTUFF_REF=//p' {TYPE}"], capture_output=True, text=True).stdout)
+
+    def test_the_stand_in_image_is_a_member_deviation_with_what_it_overrides(self):
+        """The jump group is a member of the goatnet, so its connector image is a deviation
+        of herd-connector scoped to the group in lite-pins.yaml, naming what the goatnet
+        resolves the component to without it (`over:`, ADR 1256; GB-358 without it). It is
+        written after the group joins the members and before pins renders and signs."""
+        leg = self.leg()
+        line = next((l for l in leg.splitlines() if "ops/e2e/vm/lite-pins-member-deviation.py" in l), None)
+        self.assertIsNotNone(line, "the leg writes the member deviation")
+        self.assertIn("herd-connector $NJG", line)
+        self.assertIn("'$GS_IMAGE'", line)
+        self.assertLess(leg.index("      - $NJG"), leg.index("lite-pins-member-deviation.py"))
+        self.assertLess(leg.index("lite-pins-member-deviation.py"), leg.index("step nj-pins"))
+        image = re.search(r'^STAND_IN_IMAGE="(.*)"$', TYPE.read_text(), re.M).group(1)
+        spec = importlib.util.spec_from_file_location("goatlite_render", ROOT / "ops/scripts/goatlite-render.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        f_ = {"name": "zagros", "name_us": "zagros", "group": "zagros_hosts", "image_registry": ""}
+        with tempfile.TemporaryDirectory() as d:
+            pins = Path(d) / "ops/pins"
+            pins.mkdir(parents=True)
+            (pins / "fleet-pins.yaml").write_text((ROOT / "ops/pins/fleet-pins.yaml").read_text())
+            lite = pins / "lite-pins.yaml"
+            block = m.pins_block(f_).replace("      - zagros_hosts", "      - zagros_hosts\n      - zagros_network_jump_hosts")
+            lite.write_text(f"goatnets:\n# BEGIN goatlite zagros\n{block}\n# END goatlite zagros\ncomponents: {{}}\n")
+            m.LITE_PINS, m.REPO = lite, Path(d)
+            m.lite_table_open(lite)
+            m.pins_deviation_blocks(f_, m.Report(), False)
+            (Path(d) / "ops/consistency").symlink_to(ROOT / "ops/consistency")
+            helper = ROOT / "ops/e2e/vm/lite-pins-member-deviation.py"
+            for _ in range(2):
+                p = subprocess.run(["python3", str(helper), "herd-connector", "zagros_network_jump_hosts", image,
+                                    "the pause image stands in for herd-connector"],
+                                   cwd=d, capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            table = yaml.safe_load(lite.read_text())
+            devs = table["components"]["herd-connector"]["deviations"]
+            self.assertEqual(devs["zagros"]["absent"], True, "the goatnet's own deviation is kept")
+            self.assertEqual(devs["zagros_network_jump_hosts"]["value"], image)
+            self.assertEqual(devs["zagros_network_jump_hosts"]["over"], "absent")
+            self.assertEqual(lite.read_text().count("      zagros_network_jump_hosts:"), 1, "a second run changes nothing")
+            import sys
+            sys.path.insert(0, str(ROOT / "ops/consistency/python"))
+            from goat_consistency import resolve
+            fleet = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())["components"]
+            members = {mb: "zagros" for mb in table["goatnets"]["zagros"]["members"]}
+            resolve.check_member_over(table["goatnets"], {"herd-connector": dict(fleet["herd-connector"], deviations=devs)}, members)
+            # Without the member in the goatnet's members, nothing is written.
+            p = subprocess.run(["python3", str(helper), "herd-connector", "beta_network_jump_hosts", image, "x"],
+                               cwd=d, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("is a member of no goatnet", p.stderr)
+
+    def test_the_stand_in_digest_is_the_registrys_own(self):
+        """The image is checked against the digest the registry's API gives for its tag,
+        before anything is declared; a different answer stops the leg naming both."""
+        leg = self.leg()
+        lines = [l.strip() for l in leg.splitlines() if l.strip().startswith(("GS_IMAGE=", "GS_NAMETAG=", "[ -n \"$STOPPED\" ] || GS_READ=", "[ -n \"$STOPPED\" ] || [ \"$GS_READ\""))]
+        self.assertEqual(len(lines), 4, lines)
+        self.assertLess(leg.index("GS_READ="), leg.index("network-jump: {}}}"))
+        pinned = re.search(r'^STAND_IN_IMAGE="(.*)"$', TYPE.read_text(), re.M).group(1).split("@")[1]
+        for answer, stopped in ((pinned, ""), ("sha256:" + "0" * 64, "the registry answers 'sha256:" + "0" * 64)):
+            stub = ('curl() { case "$*" in *"https://registry.k8s.io/v2/pause/manifests/3.10"*) '
+                    f'printf "HTTP/2 307\\r\\nlocation: x\\r\\n\\r\\nHTTP/2 200\\r\\nDocker-Content-Digest: {answer}\\r\\n\\r\\n" ;; *) return 1 ;; esac; }}')
+            p = self.run_lines(f"HERE={ROOT}/ops/e2e/vm\n{stub}", lines)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = p.stdout.rsplit("STOPPED=", 1)[1]
+            if stopped:
+                self.assertIn(stopped, got)
+                self.assertIn(pinned, got, "names the pinned digest too")
+            else:
+                self.assertEqual(got.strip(), "", got)
 
     def test_the_goatstuff_fetch_is_valid_shell_and_holds_the_pinned_commit(self):
         line = next(l.strip() for l in self.leg().splitlines() if "git init -q" in l)
