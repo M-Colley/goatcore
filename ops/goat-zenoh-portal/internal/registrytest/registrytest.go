@@ -14,6 +14,7 @@
 package registrytest
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -106,4 +107,28 @@ func AsPortal(t testing.TB, dsn string) string {
 	}
 	u.User = url.UserPassword(Login, LoginPassword)
 	return u.String()
+}
+
+// SiteDSN returns the DSN of a new registry recorded as site, in a goatnet
+// whose hub is hub, as the goat-zenoh-portal-store role and the portal's own
+// start record them: the installer's hub and site rows, then SetSite and
+// SetHub. portal_at_hub() is true there exactly when site is hub.
+func SiteDSN(t testing.TB, site, hub string) string {
+	t.Helper()
+	dsn := DSN(t)
+	InstallHub(t, dsn, hub, "", "")
+	r, err := registry.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	RecordSite(t, r.DB(), site)
+	ctx := context.Background()
+	if err := r.SetSite(ctx, site); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetHub(ctx, hub); err != nil {
+		t.Fatal(err)
+	}
+	return dsn
 }

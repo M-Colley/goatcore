@@ -28,6 +28,7 @@ on:
       - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
       - 'ops/ansible/roles/isitup-oidc-client/**'
       - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/scripts/backfill-invite-recipients.py'
       - 'ops/identity/backfill-*.py'
       - 'ops/identity/ory_hub.py'
       - 'ops/netbird/Dockerfile'
@@ -57,6 +58,7 @@ on:
       - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
       - 'ops/ansible/roles/isitup-oidc-client/**'
       - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/scripts/backfill-invite-recipients.py'
       - 'ops/identity/backfill-*.py'
       - 'ops/identity/ory_hub.py'
       - 'ops/netbird/Dockerfile'
@@ -254,6 +256,7 @@ jobs:
           portal-c5-boot-migration-once
           portal-c5-acl-render-after-heal
           portal-c5-carriage-expiry-both-sides
+          portal-c5-export-reissue-off-hub-refused
           portal-x1-rotate-at-a-edit-at-b
           portal-x3-remove-last-admins-both-sides
           portal-x5-revoke-at-a-mint-at-b
@@ -398,6 +401,7 @@ jobs:
           console-c4-ssh-key-both-sides
           console-c5-boot-backfill-once
           console-c5-boot-backfill-owner-edit
+          console-c5-script-backfill-off-hub-refused
           console-x3-two-reissues-both-sides
           console-x9-installer-report-vs-revoke
           console-x3-parent-cycle-both-sides

@@ -663,6 +663,11 @@ func cmdRR3PReissue(args []string) error {
 	}
 	defer reg.Close()
 	ctx := context.Background()
+	// Inventory P46, class 5: the leaves are read from the onboarding tarballs
+	// on the hub's disk and recorded once, for the goatnet, at the hub.
+	if err := rr3pRefuseAwayFromHub(ctx, reg); err != nil {
+		return err
+	}
 	// Migration step 2 first: leaves still identifiable from onboarding
 	// tarballs on disk count as evidence of a second bare-anchor leaf, so
 	// they are recorded (or, in a dry run, recorded and rolled back) before
@@ -743,7 +748,8 @@ func cmdRR3PReissue(args []string) error {
 	}
 	fmt.Printf("applied to %d slot(s); the audit log (action rr3p-reissue) names each anchor and its path\n", done)
 	if elsewhere > 0 {
-		fmt.Printf("%d slot(s) belong to another site and were not changed: run this command at that site\n", elsewhere)
+		fmt.Printf("%d slot(s) belong to another site and were not changed: a slot is advanced only at the site that owns it, "+
+			"and rr3p-reissue runs at the hub only\n", elsewhere)
 	}
 	if cfg.ACLConfigPath != "" {
 		res, err := api.SyncSlotFragment(ctx, reg, &acl.Renderer{ConfigPath: cfg.ACLConfigPath, ReloadFake: true}, cfg)
@@ -757,6 +763,25 @@ func cmdRR3PReissue(args []string) error {
 			"Re-run with --acl-config, or restart the portal.")
 	}
 	return nil
+}
+
+// rr3pRefuseAwayFromHub stops rr3p-reissue, dry run or --apply, at a site that
+// is not the hub, before it reads or writes anything.
+func rr3pRefuseAwayFromHub(ctx context.Context, reg *registry.Registry) error {
+	at, err := reg.AtHub(ctx)
+	if err != nil {
+		return fmt.Errorf("read whether this registry is at the hub: %w", err)
+	}
+	if at {
+		return nil
+	}
+	site, _ := reg.Site(ctx)
+	hub, _ := reg.HubSite(ctx)
+	if hub == "" {
+		hub = "none recorded"
+	}
+	return fmt.Errorf("rr3p-reissue refuses (GB-569): this registry is at site %s and the goatnet's hub is %s; "+
+		"the onboarding tarballs' leaves are recorded once, at the hub: run rr3p-reissue there", site, hub)
 }
 
 func renderACLFromRegistry(ctx context.Context, reg *registry.Registry, aclR *acl.Renderer) error {

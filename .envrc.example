@@ -1842,6 +1842,9 @@ export GOAT_SMTP_SINK_SMTP=""
 # ops/ansible/group_vars/all.yml
 export GOAT_SOURCE_REPO=""
 
+# ops/identity/spock_site_fixture.py
+export GOAT_SPOCK_IMAGE=""
+
 # ops/e2e/suites/goat/stack.sh
 export GOAT_STACK_PG=""
 

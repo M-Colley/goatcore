@@ -313,6 +313,18 @@ var ErrHubMismatch = errors.New("GOAT_HUB_SITE is not the hub the database names
 // one the registry holds.
 var ErrSlotRangesOverlap = errors.New("slot range overlaps one the registry holds")
 
+// AtHub reports whether this registry is at the goatnet's hub, as the store's
+// own hub-only checks decide it (portal_at_hub(), schema version 7): a
+// registry with no site is at the hub; one with a site is at the hub only when
+// the installer's record names this site as the hub and every site records
+// that hub. A command that writes for the whole goatnet (inventory class 5)
+// asks this before it writes, and nothing the caller passes changes it.
+func (r *Registry) AtHub(ctx context.Context) (bool, error) {
+	var at bool
+	err := r.reader().GetContext(ctx, &at, `SELECT portal_at_hub()`)
+	return at, err
+}
+
 // HubSite returns the hub the database names (the installer's record,
 // installer/hub.sql), or "".
 func (r *Registry) HubSite(ctx context.Context) (string, error) {

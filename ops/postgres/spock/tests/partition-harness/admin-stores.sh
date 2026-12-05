@@ -57,7 +57,9 @@ admin_stores_build() { # in the background while the sites come up; writes $STOR
     -v "$portal:/src:ro" -v "$HERE/portal-schema/main.go:/helper.go:ro" -v "$WORK:/out" "$go_image" \
     sh -ec 'cp -r /src /tmp/m && mkdir -p /tmp/m/cmd/harness-schema &&
             grep -v "^//go:build ignore" /helper.go > /tmp/m/cmd/harness-schema/main.go &&
-            cd /tmp/m && go build -o /out/harness-schema ./cmd/harness-schema' >/dev/null
+            cd /tmp/m && go build -o /out/harness-schema ./cmd/harness-schema &&
+            go build -o /out/pubsub-export ./cmd/pubsub-export &&
+            go build -o /out/goat-zenoh-portal ./cmd/portal' >/dev/null
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e GOWORK=off \
     -v "$HERE/netbird-api-standin/main.go:/standin.go:ro" -v "$WORK:/out" "$go_image" \
     sh -ec 'mkdir -p /tmp/s && grep -v "^//go:build ignore" /standin.go > /tmp/s/main.go &&
@@ -375,6 +377,16 @@ con_decide() { # con_decide <site> <operator key id> <approve|revoke>  -> "<http
 opkey_file() { # opkey_file <site> <handle>  -> the sha256 of the handle's key file in that site's key directory, or "absent"
   local f="$WORK/operator-keys-$1/$2.key"
   if [[ -f "$f" ]]; then sha256sum < "$f" | cut -c1-64; else echo absent; fi
+}
+
+reg_tool() { # reg_tool <site> <dir> <tool> <args ...>   a portal command-line tool, built from this tree, run against
+  # that site's registry with <dir> mounted at /work; its DSN is $DSN in the arguments. Prints its output; its exit status.
+  local site="$1" dir="$2" tool="$3" dsn a args=()
+  shift 3
+  dsn="host=$PFX-$site user=postgres password=$PW dbname=portal_registry sslmode=disable"
+  for a in "$@"; do args+=("${a//\$DSN/$dsn}"); done
+  docker run --rm --network "$NET" --user "$(id -u):$(id -g)" -v "$WORK/$tool:/usr/local/bin/$tool:ro" \
+    -v "$dir:/work" --entrypoint "/usr/local/bin/$tool" "$IMAGE" "${args[@]}" 2>&1
 }
 
 # Slots, ranges and a slot's enrolment record (schema version 10). The

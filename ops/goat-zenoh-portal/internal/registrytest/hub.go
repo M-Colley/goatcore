@@ -148,3 +148,42 @@ func RecordSite(t testing.TB, db Execer, site string) {
 		t.Fatalf("record site %s: %v", site, err)
 	}
 }
+
+// TableDigests returns, for every table in the public schema of the database
+// at dsn, the md5 of its rows in a fixed order. Two calls compare equal when
+// no row of any table was added, removed or changed between them.
+func TableDigests(t testing.TB, dsn string) map[string]string {
+	t.Helper()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ctx := context.Background()
+	rows, err := db.QueryContext(ctx, `SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	out := make(map[string]string, len(tables))
+	for _, n := range tables {
+		var d string
+		if err := db.QueryRowContext(ctx,
+			`SELECT md5(coalesce(string_agg(r::text, E'\n' ORDER BY r::text), '')) FROM public.`+n+` r`).Scan(&d); err != nil {
+			t.Fatalf("digest %s: %v", n, err)
+		}
+		out[n] = d
+	}
+	return out
+}
