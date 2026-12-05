@@ -606,48 +606,8 @@
       >> /var/log/pgbackrest/cron.log 2>&1
 
 # --- wal-retention-governor: archive_timeout follows subscriber lag ---------
-- name: Install wal-retention-governor
-  ansible.builtin.copy:
-    src: wal-retention-governor.sh
-    dest: /usr/local/sbin/wal-retention-governor
-    owner: root
-    group: root
-    mode: "0755"
-  when: wal_retention_governor_enabled | bool
-
-- name: Write wal-retention-governor settings
-  ansible.builtin.template:
-    src: wal-retention-governor.env.j2
-    dest: /etc/default/wal-retention-governor
-    owner: root
-    group: root
-    mode: "0644"
-  diff: false
-  when: wal_retention_governor_enabled | bool
-
-- name: Install wal-retention-governor systemd units
-  ansible.builtin.template:
-    src: "wal-retention-governor.{{ item }}.j2"
-    dest: "/etc/systemd/system/wal-retention-governor.{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [service, timer]
-  register: _wal_governor_units
-  when: wal_retention_governor_enabled | bool
-
-- name: Enable and start wal-retention-governor.timer
-  ansible.builtin.systemd:
-    name: wal-retention-governor.timer
-    enabled: true
-    state: started
-    daemon_reload: "{{ _wal_governor_units is changed }}"
-  when: wal_retention_governor_enabled | bool
-
-- name: Stop and disable wal-retention-governor.timer (governor switched off)
-  ansible.builtin.systemd:
-    name: wal-retention-governor.timer
-    enabled: false
-    state: stopped
-  failed_when: false
-  when: not (wal_retention_governor_enabled | bool)
+# Its own file, so wal-retention-governor-deploy.yml can install it on a host
+# whose backups are already set up, without the cipher passphrase or a change
+# to pgbackrest.conf.
+- name: wal-retention-governor
+  ansible.builtin.import_tasks: wal-retention-governor.yml

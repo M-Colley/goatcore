@@ -134,6 +134,9 @@ jobs:
       - name: spock-drift-watch reports unfinished table copies on a run with peers (stand-in psql)
         run: bash ops/ansible/roles/spock-drift-watch/tests/copy-count.sh
 
+      - name: a governor-only run writes no pgbackrest rollback-ledger row (localhost only)
+        run: bash ops/ansible/roles/pgbackrest/tests/governor-only-ledger.sh
+
       - name: wal-retention-governor switches archive_timeout by slot lag (real PostgreSQL 16)
         timeout-minutes: 10
         run: bash ops/ansible/roles/pgbackrest/tests/wal-retention-governor/run.sh

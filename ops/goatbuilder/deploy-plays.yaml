@@ -18,6 +18,7 @@ unreached:
   netbird-boot-selfheal-deploy.yml: "a re-run of one role: the netbird-boot-selfheal role runs in mgmt-host-baseline.yml (standup phase 2, join-node phase 5, the obs type) and breakglass-nodes.yml (the breakglass type)"
   netbird-client-pin-deploy.yml: "a re-run of one role: the netbird-client-pin role runs in mgmt-host-baseline.yml (standup phase 2, join-node phase 5, the obs type) and breakglass-nodes.yml (the breakglass type)"
   ntp-health-agent-deploy.yml: "a re-run of one role on a host already bootstrapped: the ntp-health-agent role runs in site-bootstrap.yml (standup, join-node) and obs-host-bootstrap.yml (the obs type)"
+  wal-retention-governor-deploy.yml: "a re-run of part of one role on a host already bootstrapped: the pgbackrest role, governor included, runs in site-bootstrap.yml (standup, join-node); this play installs only the governor, with no backup secret"
 
 # Plays a verb should run and none does yet: tracked gaps, not answers. Each
 # names the gate row that routes it; the change that gives it a component, a

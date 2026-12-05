@@ -140,6 +140,11 @@ Tunable defaults live in [`defaults/main.yml`](defaults/main.yml).
     shows failed). While degraded, a part-filled segment is archived only every 15 minutes, so a point-in-time restore from the archive can miss up to the last 15 minutes of changes (1 minute while connected). Switch it off with `wal_retention_governor_enabled: false`.
     Test: `tests/wal-retention-governor/run.sh` (real PostgreSQL 16 in Docker
     or Podman; `DOCKER=podman` to use Podman).
+    Its tasks are `tasks/wal-retention-governor.yml`. On a host whose backups
+    are already set up, `ops/ansible/wal-retention-governor-deploy.yml`
+    installs the governor alone: no cipher passphrase, and pgbackrest.conf,
+    `archive_command` and the backup schedule are not touched. It runs the
+    governor once and refuses the host unless the timer is active.
 
 ## Backup scope
 

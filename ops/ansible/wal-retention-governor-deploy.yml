@@ -1,0 +1,54 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Install the WAL retention governor (roles/pgbackrest,
+# tasks/wal-retention-governor.yml) on hosts whose backups are already set up,
+# and nothing else of the pgbackrest role: no cipher passphrase is needed and
+# pgbackrest.conf, archive_command and the backup schedule are not touched.
+#
+#   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/ansible-preflight.sh \
+#     -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini \
+#     -e target=<site>_hosts wal-retention-governor-deploy.yml
+#
+# The governor sets archive_timeout from how far the Spock subscribers have
+# fallen behind (files/wal-retention-governor.sh). It changes nothing on a
+# standby, and counts no invalidated (lost) slot. The first run sets the
+# connected value while every subscriber keeps up.
+#
+# A host is ended here, with one line, when its site declines backups
+# (has_durable_independent_state false): the governor exists to keep its
+# archived WAL fresh. Undo: -e wal_retention_governor_enabled=false stops and
+# disables the timer; archive_timeout keeps its last value until set again.
+
+- name: wal-retention-governor — install it on a site's Postgres host
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+  vars:
+    # The role's rollback-ledger row records pgbackrest.conf and the backup
+    # schedule, which this play does not deploy: no pgbackrest row is written.
+    pgbackrest_governor_only: true
+
+  pre_tasks:
+    - name: wal-retention-governor | this site takes no backups; nothing changes here
+      ansible.builtin.meta: end_host
+      when: not (has_durable_independent_state | default(true) | bool)
+
+  tasks:
+    - name: wal-retention-governor | install, configure and start it
+      ansible.builtin.import_role:
+        name: pgbackrest
+        tasks_from: wal-retention-governor.yml
+
+    - name: wal-retention-governor | run it once now and read back archive_timeout
+      ansible.builtin.command: /usr/local/sbin/wal-retention-governor
+      register: wal_governor_first_run
+      changed_when: "'->' in wal_governor_first_run.stdout"
+      when: wal_retention_governor_enabled | default(true) | bool
+
+    - name: wal-retention-governor | the timer is active
+      ansible.builtin.command: systemctl is-active wal-retention-governor.timer
+      register: wal_governor_timer
+      changed_when: false
+      failed_when: (wal_governor_timer.stdout | trim) != 'active'
+      when: wal_retention_governor_enabled | default(true) | bool
