@@ -30,6 +30,13 @@
 #                       joiner) the founder's site id. The seed source is the
 #                       first host of <join_founder_site>_hosts, the founder's
 #                       active mgmt node; seed_peer_host names a different one.
+#   seed_schema_wait_retries, seed_schema_wait_delay
+#                       (-e, default 36 x 5 s, three minutes) how long the
+#                       seed waits for the joiner's management server to run
+#                       and its migrated netbird schema to be readable. The
+#                       server makes that schema; with the site's own issuer it
+#                       exits at boot until that issuer (deployed by ory-deploy,
+#                       just before the seed) answers its discovery document.
 #   force_reseed        (-e, default false) re-seed an already-populated
 #                       node: the seed tables (exactly the sets below) are
 #                       emptied first, then loaded. The guard below refuses
@@ -67,6 +74,9 @@
     _founder_group: "{{ (join_founder_site | default('')) | replace('-', '_') ~ '_hosts' }}"
     peer_host: "{{ seed_peer_host | default((groups[_founder_group] | default([])) | first | default('')) }}"
     postgres_container: postgres-a
+    management_container: management-a
+    seed_schema_wait_retries: 36
+    seed_schema_wait_delay: 5
     force_reseed: false
     seed_stage_name: "{{ site_id | default('site') }}-seed"
     local_stage_dir: "/tmp/{{ seed_stage_name }}-stage"
@@ -125,14 +135,34 @@
           {{ _founder_group }} is the source), or pass -e seed_peer_host=<host>.
           The source must be a founder node, not this one.
 
-    - name: "seed | probe local netbird.accounts row count"
-      ansible.builtin.command:
+    # The schema comes from management's AutoMigrate. The management server
+    # may still be restarting when the seed starts: with the site's own issuer
+    # it exits at boot until that issuer, deployed just before the seed,
+    # serves its discovery document. Wait, bounded, for the server to run and
+    # the table to be readable.
+    - name: "seed | wait for {{ management_container }} to run and netbird.accounts to be readable"
+      ansible.builtin.shell:
         cmd: >-
+          state=$(docker inspect -f '{% raw %}{{.State.Status}}{% endraw %}' {{ management_container }} 2>&1);
+          [ "$state" = running ] || { echo "{{ management_container }} is $state" >&2; exit 3; };
           docker exec {{ postgres_container }} psql -U postgres -d netbird -tAc
           "SELECT count(*) FROM accounts"
       register: local_accounts
+      until: local_accounts.rc == 0
+      retries: "{{ seed_schema_wait_retries | int }}"
+      delay: "{{ seed_schema_wait_delay | int }}"
       changed_when: false
       failed_when: false
+
+    - name: "seed | read {{ management_container }}'s state and last log lines (the wait ran out)"
+      ansible.builtin.shell:
+        cmd: >-
+          docker inspect -f '{% raw %}{{.State.Status}} restarts={{.RestartCount}} exit={{.State.ExitCode}}{% endraw %}' {{ management_container }} 2>&1;
+          docker logs --tail 20 {{ management_container }} 2>&1
+      register: management_diag
+      changed_when: false
+      failed_when: false
+      when: local_accounts.rc != 0
 
     - name: "seed | require the netbird schema to already exist (PASS 1 must have run)"
       ansible.builtin.assert:
@@ -140,9 +170,15 @@
           - local_accounts.rc == 0
         fail_msg: >-
           Could not read netbird.accounts on {{ inventory_hostname }}
-          (rc={{ local_accounts.rc }}). The schema is not present yet; run
-          PASS 1 first: site-bootstrap.yml -e participates_in_spock=false. The
-          seed is data-only and needs the migrated (empty) schema to load into.
+          (rc={{ local_accounts.rc }}) after waiting
+          {{ (seed_schema_wait_retries | int) * (seed_schema_wait_delay | int) }} s.
+          The schema is not present yet: {{ management_container }} makes it when
+          it starts. Its probe said: {{ local_accounts.stderr | default('') | trim }}.
+          {{ management_container }}, then its last log lines:
+          {{ management_diag.stdout_lines | default([]) }}. If PASS 1 did not
+          run, run it first: site-bootstrap.yml -e participates_in_spock=false.
+          The seed is data-only and needs the migrated (empty) schema to load
+          into.
 
     # A resumed join-node (--from 13) runs the seed again on a node it already
     # seeded. When every seed table still equals the founder's, the seed is

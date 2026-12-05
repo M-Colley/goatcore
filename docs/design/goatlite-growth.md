@@ -88,7 +88,7 @@ A second site can join a running single site. The procedure exists and treats th
 **The join.** `goatbuilder join-node` for a core node at a joiner site runs three passes on the joiner and one on the founder (`crates/goatbuilder/src/joinnode.rs:227` to `crates/goatbuilder/src/joinnode.rs:236`):
 
 1. the joiner is bootstrapped with replication off, so the empty database gets its schema once;
-2. `site-seed-from-peer.yml` copies the founder's identity and mesh rows into it, data only (`ops/ansible/site-seed-from-peer.yml:13`); the seed must come before any subscription (`ops/ansible/site-seed-from-peer.yml:40`);
+2. `site-seed-from-peer.yml` copies the founder's identity and mesh rows into it, data only (`ops/ansible/site-seed-from-peer.yml:13`); the seed must come before any subscription (`ops/ansible/site-seed-from-peer.yml:47`). It first waits, three minutes at most, for the joiner's management server to run and its migrated schema to be readable: with the site's own issuer the server exits at boot until that issuer, deployed just before the seed, answers. If the wait runs out, the seed stops naming the server's state, its last log lines and the database's error (built);
 3. the joiner is bootstrapped with replication on;
 4. `spock-mesh-wire.yml` runs on the founder alone, creating the founder's node and its subscription to the joiner without re-running the founder's bootstrap (`ops/ansible/spock-mesh-wire.yml:2`).
 

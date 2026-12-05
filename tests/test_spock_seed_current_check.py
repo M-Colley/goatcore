@@ -46,6 +46,10 @@ import hashlib, json, os, re, sys
 d = os.environ["SEED_STANDIN"]
 open(os.path.join(d, "argv.log"), "a").write(json.dumps(sys.argv[1:]) + "\n")
 a = sys.argv[1:]
+# The seed waits for the management container to run; here it does.
+if a[:1] == ["inspect"]:
+    print("running")
+    sys.exit(0)
 if not a or a[0] != "exec":
     sys.exit(2)
 a = [x for x in a[1:] if x != "-i"]
