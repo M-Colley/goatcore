@@ -457,6 +457,40 @@ proof: {ci: vm, hardware: required}
 | small computer | family | Built as data (`small-computer.yaml`, model `rpi5` with its entry, its end state and its golden image); `doctor --target --live` holds each small computer to its model's entry (section 3.5); builder built: `goatbuilder image rpi5` runs `ops/rpi-base-image/`'s steps, each proven (section 3.5) | `goatbuilder image rpi5`; not run on a Pi yet |
 | ruggedized mobile edge | family | Listed, not planned: end-state check only | Not built |
 
+### 3.12 The scapegoat type
+
+A scapegoat machine plays the C2 side of a sensor link for sensors that send nothing until a C2 system speaks to them first. Its software is [scapegoat](https://github.com/usareur-af/scapegoat), a public repository of its own, usable without goat: it speaks first, keeps the link alive, shows whether the sensor answers, and copies what the sensor sends to other programs on the machine. Python standard library only, so one archive serves every chip.
+
+**Designed.** The parts are built against this section, each with its own status in section 3.11 as it lands.
+
+| Part | Design |
+|---|---|
+| Type | `ops/goatbuilder/targets/scapegoat.yaml`: families small-computer and host-class, `encryption: root`. Chips amd64 and arm64; Ubuntu 24.04 and 26.04 |
+| Mesh group | `SCAPEGOAT`, a class no other type declares and none may delegate, with VENDOR-GATEWAY's shape (ADR 1275 2f): the machine starts connections only to the core router's fabric port and the mesh nameserver, and `PLATFORM-ADMIN` reaches it on tcp 22. A new ADR amending ADR 1275 adds the row (2g); the example goatnet's taxonomy lists the class with no rules, so a site whose intents lack them is refused (GB-431). Reason, as 2a and 2f: the machine talks to a system outside NetBird, the sensor, so it holds no delegable class and no reach it does not need. Until that ADR lands the type has no `mesh_groups`, and `join-node` refuses it at phase 1 (GB-430) |
+| Phase 13 | the release component `scapegoat`, labelled `scapegoat (its archive at the pinned, signed release, installed by its own install.sh)`. Where the pins have no release pin of it for the machine's group, phase 13 is a declared skip: `scapegoat installs at a pinned, signed release, and it has no pin here: nothing is installed, and this machine speaks to no sensor` |
+| Release | scapegoat's own: `scapegoat-<version>.tar.gz`, `SHA256SUMS` and its cosign bundle, signed by scapegoat's `release.yml` at the tag. The public pins carry an opt-in row at 0.1.0; a goatnet without it gets the skip above |
+| Play | `ops/ansible/scapegoat-deploy.yml` in goatcore, which calls the verified archive's own `deploy/install.sh` (the octo-pod and vendor-bridge model: goatbuilder does not reimplement an installer). The archive carries no play of its own |
+| Site configuration | the goatnet supplies host_vars `scapegoat_toml`, the TOML text of the machine's `scapegoat.toml` (its sensors, the address it speaks from, where it forwards). No default. Missing or empty, the machine is refused before phase 13 changes anything (GB-604) |
+| Doctor | the type lists `checks: [scapegoat]`. `doctor --target scapegoat --live` prints one row per machine, `scapegoat <machine>`: the installed version and the release it came from, `/etc/scapegoat/scapegoat.toml` present, `scapegoat.service` active. A machine it cannot reach is UNKNOWN |
+
+The play's steps, on each host of the group:
+
+1. The release-file role puts the verified archive in place and records the pin, as for every release component (section 3.9).
+2. The play writes `scapegoat_toml` to `/etc/scapegoat/scapegoat.toml`, root's, mode 0640, **before** `install.sh` runs. scapegoat's `install.sh` keeps a configuration file it finds there and writes its template only where none exists, so the goatnet's file is the one the service reads.
+3. `install.sh` runs only when the installed release is not the pinned one. It restarts the service each time it runs, so a second phase 13 with nothing changed must not run it.
+4. The service restarts on a new release or a changed configuration, and on nothing else. A second phase 13 with nothing changed leaves `scapegoat.service` running with the same `ActiveEnterTimestampMonotonic`.
+
+Rollback is the pin's: the role switches back to the archive before and its `install.sh` installs that version over `/opt/scapegoat`, keeping `/etc/scapegoat`.
+
+**Gate row (goatbuilder v1).** Pass words, CI tier: scapegoat.yaml read, and refused when wrong, by goatbuilder; `join-node --class scapegoat` refused without `scapegoat_toml` (GB-604); phase 13 installs scapegoat 0.1.0 from its verified, signed release, and skips with the missing pin named where there is none; a second phase 13 changes nothing; `doctor --target scapegoat --live` passes; `ops/e2e/vm/types/scapegoat.sh` passes on the vm-types workflow on amd64 and arm64. Hardware tier: the same run on the cloud gate-row hosts pm-amd64-2404 (Ubuntu 24.04) and pm-arm64-2604 (Ubuntu 26.04).
+
+| Part | Where it is built |
+|---|---|
+| type file and its tests | `scapegoat.yaml`, `crates/goatbuilder/tests/scapegoat_type.rs`, the golden plans |
+| mesh group | the ADR amending ADR 1275 (row 2g), `mesh_groups: [SCAPEGOAT]` |
+| build path | `scapegoat-deploy.yml`, the opt-in pins row, GB-604, the doctor row, `crates/goatbuilder/tests/scapegoat_build.rs` and `scapegoat_public_pins.rs` |
+| VM scenario | `ops/e2e/vm/types/scapegoat.sh` with `scapegoat_toml` declared in the VM's host_vars and, as the far end, a sensor that speaks scapegoat's toy protocol and sends nothing until spoken to (`ops/e2e/vm/tap-farend.py sensor`, on the QEMU hub's far end), `tests/test_vm_type_scapegoat.py`, the vm-types amd64 and arm64 jobs |
+
 ## 4. The order of work
 
 One revertible pull request per step, on the program's normal path. No dates. **One foundation first, then five lanes that run in parallel.** The only dependencies are real ones: nothing moves onto type files before the files and their reader exist, and nothing on a small computer is built or proven before the small-computer builder exists.
