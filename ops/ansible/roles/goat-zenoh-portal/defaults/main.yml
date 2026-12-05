@@ -233,10 +233,14 @@ portal_acl_admin_rest_url: "http://{{ zenoh_stack | default('goat-zenoh') }}-rou
 # read-only into the container.
 portal_ca_bundle_dir: "/etc/{{ site_id }}-ca"   # a shared role must not name a goatnet
 # Controller-side sources for the Path-B CA bundle + age identity, staged onto
-# the host by the role (real-mint mode). Per-goatnet, derived from site_id — the
-# CA key + age identity live on the operator laptop, never in the repo.
-portal_ca_root_src: "{{ playbook_dir }}/../enrollment/ca/{{ site_id }}/root-cert.pem"
-portal_ca_key_src: "{{ goat_controller_state_dir | default(lookup('env', 'HOME') ~ '/.goat/state') }}/{{ site_id }}-ca/ca.key.age"
+# the host by the role (real-mint mode). Per-goatnet: the CA key + age identity
+# live on the operator laptop, never in the repo. The CA is the goatnet's own,
+# named by its founder site: a joining site (join_founder_site in its
+# group_vars) has no CA of its own, its leaves are signed by its founder's
+# (ops/scripts/mint-site-certs.sh, GB-588), as mesh-enroll-host.yml reads it.
+portal_ca_site: "{{ join_founder_site | default(site_id, true) }}"
+portal_ca_root_src: "{{ playbook_dir }}/../enrollment/ca/{{ portal_ca_site }}/root-cert.pem"
+portal_ca_key_src: "{{ goat_controller_state_dir | default(lookup('env', 'HOME') ~ '/.goat/state') }}/{{ portal_ca_site }}-ca/ca.key.age"
 portal_age_identity_src: "{{ lookup('env', 'HOME') }}/.config/age/keys.txt"
 portal_age_identity_path: "/etc/{{ site_id }}-age/keys.txt"   # a shared role must not name a goatnet
 portal_ca_root_cert: "/etc/{{ site_id }}-ca/root-cert.pem"   # a shared role must not name a goatnet
