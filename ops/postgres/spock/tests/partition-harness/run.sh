@@ -48,13 +48,13 @@
 #   The default, HARNESS_MODE=cut, is the cut above.
 #   Two runs on one machine need their own names and ports (a run removes only
 #   containers under its own prefix): HARNESS_PFX (default ph), HARNESS_NET
-#   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (55432),
-#   HARNESS_PORT_PG_B (55433), HARNESS_PORT_KRATOS_A (54434),
-#   HARNESS_PORT_KRATOS_B (54534), HARNESS_PORT_HYDRA (54445),
-#   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081),
-#   HARNESS_PORT_NBM_A (58090), HARNESS_PORT_NBM_B (58091): a site's NetBird
+#   (partition-harness-net), and the host ports HARNESS_PORT_PG_A (25432),
+#   HARNESS_PORT_PG_B (25433), HARNESS_PORT_KRATOS_A (24434),
+#   HARNESS_PORT_KRATOS_B (24534), HARNESS_PORT_HYDRA (24445),
+#   HARNESS_PORT_CONSOLE_A (28080), HARNESS_PORT_CONSOLE_B (28081),
+#   HARNESS_PORT_NBM_A (28090), HARNESS_PORT_NBM_B (28091): a site's NetBird
 #   management API, for the hub directives applier (netbird-client.sh).
-#   HARNESS_PORT_NBAPI_A (58092), HARNESS_PORT_NBAPI_B (58093): a site's
+#   HARNESS_PORT_NBAPI_A (28092), HARNESS_PORT_NBAPI_B (28093): a site's
 #   NetBird API stand-in that records writes, for the NetBird tools' refusals
 #   off the hub (scenarios/netbird-c5-tools-off-hub-refused.sh).
 #   A scenario argument with a slash is a file run as a scenario but outside
@@ -114,8 +114,8 @@ IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
 PFX="${HARNESS_PFX:-ph}"
 NET="${HARNESS_NET:-partition-harness-net}"
 PW="partition"
-TS_PORT_a="${HARNESS_PORT_PG_A:-55432}"
-TS_PORT_b="${HARNESS_PORT_PG_B:-55433}"
+TS_PORT_a="${HARNESS_PORT_PG_A:-25432}"
+TS_PORT_b="${HARNESS_PORT_PG_B:-25433}"
 # shellcheck source=../lib/two-site.sh
 source ../lib/two-site.sh
 # shellcheck source=../lib/replication-delay.sh
@@ -137,8 +137,8 @@ RUN="$(date +%s)"
 WORK="$(mktemp -d)"
 RESULTS="${RESULTS:-$WORK/results.tsv}"
 : > "$RESULTS"
-KRATOS_ADMIN_a="${HARNESS_PORT_KRATOS_A:-54434}"; KRATOS_ADMIN_b="${HARNESS_PORT_KRATOS_B:-54534}"
-HYDRA_ADMIN="${HARNESS_PORT_HYDRA:-54445}"
+KRATOS_ADMIN_a="${HARNESS_PORT_KRATOS_A:-24434}"; KRATOS_ADMIN_b="${HARNESS_PORT_KRATOS_B:-24534}"
+HYDRA_ADMIN="${HARNESS_PORT_HYDRA:-24445}"
 SHARED_NID="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["ory_shared_nid"])' "$REPO/ops/ansible/roles/ory/defaults/main.yml")"
 PRESEED_TS="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["ory_shared_preseed_ts"])' "$REPO/ops/ansible/roles/ory/defaults/main.yml")"
 

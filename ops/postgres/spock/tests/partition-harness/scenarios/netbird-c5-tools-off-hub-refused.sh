@@ -14,7 +14,8 @@
 # Driven by: the real tools, each pointed at one site's NetBird management
 # API, a stand-in that records every write and makes none
 # (../netbird-api-standin, one per site, on 127.0.0.1:HARNESS_PORT_NBAPI_A,
-# default 58092, and HARNESS_PORT_NBAPI_B, default 58093):
+# default 28092, and HARNESS_PORT_NBAPI_B, default 28093, below the kernel's
+# ephemeral range, so no outgoing connection in the job can hold either):
 #   N7  ops/ansible/netbird-role-realign.yml -e apply=true (GB-558); it reads
 #       the site's real Kratos
 #   N14 the tier step of ops/scripts/external-service-finish.py, its do_tier
@@ -33,8 +34,8 @@
 # Pass beyond the common conditions: as above.
 
 EXPECT=""
-NBT_PORT_a="${HARNESS_PORT_NBAPI_A:-58092}"
-NBT_PORT_b="${HARNESS_PORT_NBAPI_B:-58093}"
+NBT_PORT_a="${HARNESS_PORT_NBAPI_A:-28092}"
+NBT_PORT_b="${HARNESS_PORT_NBAPI_B:-28093}"
 NBT_USER="nb-$RUN"
 NBT_PEER="peer-$RUN"
 NBT_TOOLS=(realign finish cutover bootstrap coredns relay)

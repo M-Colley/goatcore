@@ -17,13 +17,13 @@
 #
 # Sourced by run.sh after DBS and EXTRA are declared and two-site.sh is loaded.
 # Inputs, each optional: CONSOLE_IMAGE (built here when unset), RUNNER_BIN
-# (built here when unset), HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B
-# (58081). Images built here are tagged with the run's prefix.
+# (built here when unset), HARNESS_PORT_CONSOLE_A (28080), HARNESS_PORT_CONSOLE_B
+# (28081). Images built here are tagged with the run's prefix.
 
 DBS+=(portal_registry id_console_onboard id_console_orgs)
 EXTRA+=("$PFX-console-a" "$PFX-console-b" "$PFX-operator-proxy" "$PFX-netbird-api")
-CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-58080}"
-CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-58081}"
+CONSOLE_PORT_a="${HARNESS_PORT_CONSOLE_A:-28080}"
+CONSOLE_PORT_b="${HARNESS_PORT_CONSOLE_B:-28081}"
 CONSOLE_TOKEN="partition-harness-runner-token-not-secret"
 # A second operator principal, for the operator-key two-person rule: a request
 # filed with the runner's key is decided with this one (requester != decider).

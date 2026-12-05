@@ -1,10 +1,10 @@
 {
   "about": "Gate G3 per write class (goatbuilder 1.0 gate row I4), written by ops/ci/island-g3-record.py from the write inventory and the partition harness's pending and expected-failing lists. A class not passed here cannot be listed in island_write_classes (GB-475). ops/ci/island-g3-record.py --explain says what holds each class back.",
   "passed": {
-    "1": true,
-    "2": true,
-    "3": true,
-    "4": true,
-    "5": true
+    "1": false,
+    "2": false,
+    "3": false,
+    "4": false,
+    "5": false
   }
 }

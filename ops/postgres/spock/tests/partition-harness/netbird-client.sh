@@ -44,8 +44,8 @@
 # Inputs: run.sh's WORK, PFX, NET, PW, IMAGE, NB_IMAGE, REPO and ACCT.
 
 NBC_DIR="$WORK/nbc"
-NBC_PORT_a="${HARNESS_PORT_NBM_A:-58090}"
-NBC_PORT_b="${HARNESS_PORT_NBM_B:-58091}"
+NBC_PORT_a="${HARNESS_PORT_NBM_A:-28090}"
+NBC_PORT_b="${HARNESS_PORT_NBM_B:-28091}"
 NBC_BUILT="$WORK/nbc.built"
 NBC_ALL_GROUP="harness-nbc-all"
 NBC_POLICY="harness-nbc-all-to-all"
