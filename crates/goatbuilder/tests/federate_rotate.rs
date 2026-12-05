@@ -1246,6 +1246,44 @@ fn a_gap_rotation_names_the_gap_records_first_and_reissues_our_leaves() {
     assert_eq!((r["stage"].as_str(), r["compromised"].as_bool()), (Some("gap"), Some(true)), "{r}");
 }
 
+/// A gap resumes with its own file after its first run moved our package to
+/// the gap CA (phase 3 rewrites ours.canonical.json): the record names that
+/// file, so `--next-ca` being our current CA now is the resume, not a refusal.
+/// The record keeps its id and its retired CA. A gap that is not under way,
+/// given our current CA, is still refused (GB-318).
+#[test]
+fn a_gap_resumes_with_its_own_file_after_our_package_names_the_gap_ca() {
+    let a = announce_world();
+    let ours = federate_world::resigned("xaa", &federate_world::sha256_hex(b"our-ca-der"));
+    std::fs::write(a.w.work.join("ours.canonical.json"), ours).unwrap();
+    let next_cert = std::fs::read_to_string(&a.next).unwrap();
+    profile_deriving(&a, "our next CA", &next_cert, &a.next_key);
+    let next = a.next.display().to_string();
+    let out = a.run(&["rotate", "hello-ally", "ca", "gap", "--next-ca", &next, "--compromised"]);
+    assert!(!text(&out).contains("GB-318"), "{}", text(&out));
+    let r: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!(r["stage"], "gap", "{r}");
+    // What phase 3 of the gap's first run leaves: our package names the gap CA.
+    std::fs::write(a.w.work.join("ours.canonical.json"), federate_world::resigned("xaa", &a.next_fp)).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "gap", "--next-ca", &next, "--compromised", "--from", "7"]);
+    let t = text(&out);
+    assert!(!t.contains("GB-318") && !t.contains("GB-319"), "the same gap resumes with its own file: {t}");
+    let again: serde_json::Value = serde_json::from_slice(&std::fs::read(&a.record).unwrap()).unwrap();
+    assert_eq!((&again["id"], &again["stage"], &again["next"]), (&r["id"], &r["stage"], &r["next"]), "{again}");
+    assert_eq!(again["retired"], r["retired"], "{again}");
+    assert_eq!(again["compromised"], true, "{again}");
+
+    let a = announce_world();
+    std::fs::write(a.w.work.join("ours.canonical.json"), federate_world::resigned("xaa", &a.next_fp)).unwrap();
+    let next_cert = std::fs::read_to_string(&a.next).unwrap();
+    profile_deriving(&a, "our next CA", &next_cert, &a.next_key);
+    let next = a.next.display().to_string();
+    let out = a.run(&["rotate", "hello-ally", "ca", "gap", "--next-ca", &next, "--compromised"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("is our current CA"), "a gap not under way, given our current CA: {t}");
+    assert!(!a.record.exists(), "nothing was written");
+}
+
 /// announce refuses (GB-318) a next CA that ends inside the agreement's term
 /// (its `expires`) plus a leaf's lifetime, naming the term, and nothing is
 /// written or run.

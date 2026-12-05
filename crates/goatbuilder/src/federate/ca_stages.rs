@@ -382,7 +382,11 @@ pub(crate) fn sha256_of(b: &[u8]) -> String {
 
 /// The fingerprint of `--next-ca`, checked: exactly one certificate and no
 /// private key, a CA, not our current CA, never retired, valid long enough.
-fn next_ca(f: &Facts, w: &str) -> Result<String> {
+/// `resuming` is a gap run again with the file its record names: its first run
+/// already made that CA our current one (phase 3 rewrote our package), so the
+/// current-CA check does not apply; the CA it replaced is in the record's
+/// retired list, which is still refused.
+fn next_ca(f: &Facts, w: &str, resuming: bool) -> Result<String> {
     let p = &f.partner;
     let Some(bytes) = f.next_ca.as_ref() else {
         return Err(not_yet(p, w, format!("`rotate {p} ca` needs --next-ca <pem>, our next CA's certificate alone; nothing ran")));
@@ -418,7 +422,7 @@ fn next_ca(f: &Facts, w: &str) -> Result<String> {
     }
     use sha2::{Digest, Sha256};
     let fp = format!("sha256:{}", Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect::<String>());
-    if fp == f.current {
+    if fp == f.current && !resuming {
         return Err(not_yet(p, w, format!("--next-ca is our current CA ({fp}); a next CA is a different CA. Nothing ran")));
     }
     if f.record.as_ref().is_some_and(|r| r.is_retired(&fp)) {
@@ -472,7 +476,7 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             if f.record.as_ref().is_some_and(|r| r.compromised) {
                 return Err(not_yet(p, w, format!("the CA rotation record of {p} marks our CA compromised (gap --compromised); a compromised CA is never overlapped, so announce is refused (ADR 1242 decision 7). Nothing ran")));
             }
-            next_ca(f, w).map(Some)
+            next_ca(f, w, false).map(Some)
         }
         Stage::Switch => {
             let Some(r) = f.record.as_ref() else {
@@ -520,15 +524,16 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             if f.v2 && !f.compromised {
                 return Err(not_yet(p, w, format!("on a package v2 peering our CA rotates without a gap: announce, switch, retire (goatbuilder federate rotate {p} ca announce --next-ca <pem>). gap is for a package v1 peering, or with --compromised for a CA that may be compromised. Nothing ran")));
             }
+            // The same gap again, with the file the record names, resumes it.
+            let resumes = under_way(&f.record).is_some_and(|r| {
+                r.stage == "gap" && f.next_ca.as_ref().is_some_and(|b| r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str()))
+            });
             if let Some(r) = under_way(&f.record) {
-                // The same gap again, with the file the record names, resumes it.
-                let resumes = r.stage == "gap"
-                    && f.next_ca.as_ref().is_some_and(|b| r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str()));
                 if !f.compromised && !resumes {
                     return Err(not_yet(p, w, format!("a rotation of our CA is under way on {p} (stage {}); finish it first, or pass --compromised if the CA may be compromised. Nothing ran", r.stage)));
                 }
             }
-            let next = next_ca(f, w)?;
+            let next = next_ca(f, w, resumes)?;
             profile_derives(f, w, &next)?;
             Ok(Some(next))
         }
