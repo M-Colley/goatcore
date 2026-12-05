@@ -1297,8 +1297,8 @@ scenarios:
       declares and every drive names, and mints the new seed (units/rotation-keys.d/signing.sh);
       `rotate <partner> signing --new-seed <file>` runs to phase 5's stop, the partner's step is
       the ordinary command from phase 5 with our new verifying key and our new package's digest,
-      then phases 11 to 13, and partner-keyring passes when the partner's keyring line for us
-      holds the new key. After each rotation the
+      then phases 11 to 13, then our own phases 5 to 13; partner-keyring passes when the
+      partner's keyring line for us holds the new key. After each rotation the
       ordinary command, phases 1 to 13, skips 3, 6 and 9 and rotates nothing (rerun-after). A
       rotation the goatbuilder under test refuses (GB-189, GB-282, GB-312, GB-317) is shown to change
       nothing: both sides' material is as before it and no carrier key was set aside

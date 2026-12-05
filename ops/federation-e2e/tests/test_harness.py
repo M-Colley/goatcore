@@ -2715,6 +2715,13 @@ def rotation_signing_checks():
                   f"{what} partner-keyring does not {'pass' if ok else 'fail'}: {lines}")
             check(f"PUB {'NEWPUB' if ok else 'OLDPUB'}" in p.stdout,
                   f"{what} keys/signing.pub is not {'the new key after the keyring took it' if ok else 'kept while the keyring holds the old key'}: {p.stdout[-200:]}")
+            # Our side carries on after the partner's step, as ca.sh's rot_ca_ours_on does: our
+            # rotate stopped at phase 5's stop, so our phases 5 to 13 run again and are recorded,
+            # or a later run from phase 1 stops at phase 5 again.
+            io = next((i for i, l in enumerate(lines) if l == "DRIVE xaa xab goatbuilder 5 13"), -1)
+            check(ik < io, f"{what} our side does not run phases 5 to 13 after the partner's step: {lines}")
+            check("STEP rot-ours-on-signing-xaa ok" in lines,
+                  f"{what} our side's phases 5 to 13 are not recorded as rot-ours-on-signing-xaa: {lines}")
 
 
 def rotation_ca_placement_checks():
