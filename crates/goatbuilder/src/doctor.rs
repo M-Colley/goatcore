@@ -3023,38 +3023,39 @@ mod tests {
         let have: std::collections::HashSet<String> = ["MEADOW_PORTAL_DB".to_string()].into_iter().collect();
         let none: std::collections::HashSet<String> = std::collections::HashSet::new();
         let needed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
-        let token = needed(&[("netbird_api_token", "MEADOW_NB_API_TOKEN")]);
+        let nb_needs = needed(&[("netbird_api_token", "MEADOW_NB_API_TOKEN")]);
         let repo = Path::new("/no/such/repo");
 
         // No standup record on this machine: before the first standup, or the
         // standup ran on another machine; the row says both.
-        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &have);
-        assert!(row.ok && row.skipped(), "{row:?}");
-        let want = format!("no standup record on this machine ({}): before the first standup, MEADOW_NB_API_TOKEN is made by phase 11", state.display());
-        assert!(row.detail.contains(&want), "{row:?}");
-        assert!(row.detail.contains("if this goatnet's standup ran on another machine, export MEADOW_NB_API_TOKEN here"), "{row:?}");
+        let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &have);
+        assert!(row.ok && row.skipped(), "row text");
+        assert!(row.detail.starts_with("not checked: declared: no standup record on this machine ("), "names the missing record");
+        assert!(row.detail.contains(state.to_str().unwrap()), "names the state directory");
+        assert!(row.detail.contains("before the first standup, MEADOW_NB_API_TOKEN is made by phase 11"), "names phase 11");
+        assert!(row.detail.contains("if this goatnet's standup ran on another machine, export MEADOW_NB_API_TOKEN here"), "row text");
         let row = secrets_row(repo, state, &e, "portal", &needed(&[("a", "MEADOW_PORTAL_DB"), ("b", "MEADOW_NB_API_TOKEN"), ("c", "MEADOW_OTHER")]), &have);
-        assert!(!row.ok, "{row:?}");
-        assert!(row.detail.starts_with("1 of 3 not on this machine: MEADOW_OTHER. Not yet: no standup record on this machine"), "{row:?}");
+        assert!(!row.ok, "row text");
+        assert!(row.detail.starts_with("1 of 3 not on this machine: MEADOW_OTHER. Not yet: no standup record on this machine"), "row text");
 
         // A record that stops short of phase 11, one of another site, and a
         // failed phase 11: still not done.
         let rec = |file: &str, rows: &[&str]| std::fs::write(state.join(file), rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
         rec("standup-meadow-timings.tsv", &["2026-12-05T08:00:00Z\t1\tcontroller: 16 cores\t0\t0\tcontroller", "2026-12-05T08:01:00Z\t10\tservices\t300\t0\tok", "2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t1\tGB-281"]);
         rec("standup-other-timings.tsv", &["2026-12-05T08:00:00Z\t12\tacl\t9\t0\tok"]);
-        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &none);
-        assert!(row.ok && row.skipped(), "phase 11 not done here: {row:?}");
-        assert!(row.detail.contains("MEADOW_NB_API_TOKEN is made by phase 11 of the standup") && row.detail.contains("shows phase 11 not yet done"), "a record without phase 11 has its own text: {row:?}");
+        let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none);
+        assert!(row.ok && row.skipped(), "phase 11 not done here");
+        assert!(row.detail.contains("MEADOW_NB_API_TOKEN is made by phase 11 of the standup") && row.detail.contains("shows phase 11 not yet done"), "a record without phase 11 has its own text");
 
         // Phase 11 recorded done, token absent: the row fails.
         rec("standup-meadow-timings.tsv", &["2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t0\tok"]);
-        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &none);
-        assert!(!row.ok, "phase 11 done and the token missing must fail: {row:?}");
-        assert!(row.detail.starts_with("1 of 1 not on this machine: MEADOW_NB_API_TOKEN"), "{row:?}");
-        assert!(!row.detail.contains("Not yet"), "{row:?}");
+        let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none);
+        assert!(!row.ok, "phase 11 done and the token missing must fail");
+        assert!(row.detail.starts_with("1 of 1 not on this machine: MEADOW_NB_API_TOKEN"), "row text");
+        assert!(!row.detail.contains("Not yet"), "row text");
         // A later phase done says the same.
         rec("standup-meadow-timings.tsv", &["2026-12-05T08:20:00Z\t12\tacl\t9\t0\tok"]);
-        assert!(!secrets_row(repo, state, &e, "onboard-runner", &token, &none).ok);
+        assert!(!secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none).ok);
         // A site with a hyphen: its variable uses `_`.
         rec("standup-north-gate-timings.tsv", &["2026-12-05T08:20:00Z\t11\tbootstrap token\t4\t0\tok"]);
         assert_eq!(standup_phase_done(state, "NORTH_GATE_NB_API_TOKEN", 11), Some(true));
@@ -3062,8 +3063,8 @@ mod tests {
 
         // Present: checked like any other variable, before or after.
         let have: std::collections::HashSet<String> = ["MEADOW_NB_API_TOKEN".to_string()].into_iter().collect();
-        let row = secrets_row(repo, state, &e, "onboard-runner", &token, &have);
-        assert!(row.ok && !row.skipped(), "{row:?}");
+        let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &have);
+        assert!(row.ok && !row.skipped(), "row text");
         assert_eq!(made_by_standup("MEADOW_KRATOS_COOKIE"), None);
     }
 
