@@ -1053,7 +1053,8 @@ fi
 # Phase 4. Mint every leaf cert from the manifest (operator machine; idempotent).
 #    goatlite mints the goatnet's own CA first when none exists (ADR 1213 D4,
 #    goatlite.md §5 row 5): the dev blob is no longer out-of-band from anyone.
-MINT_CA_FLAG=""; [ "$LITE" = 1 ] && MINT_CA_FLAG=" --mint-ca-if-missing"
+#    A joiner's leaves are signed by its founder's CA: it never asks for one (GB-588).
+MINT_CA_FLAG=""; [ "$LITE" = 1 ] && [ "$JOINER" = 0 ] && MINT_CA_FLAG=" --mint-ca-if-missing"
 step 4 T "mint leaf certs" \
   "'$REPO/ops/scripts/mint-site-certs.sh' $SITE$MINT_CA_FLAG"
 

@@ -125,6 +125,31 @@ checkpoint 2 on hardware proves.
    when it resolves to another machine, the founder's box on a LAN or the
    relays on the internet; `:8443` only when it resolves to the machine
    itself.
+
+   The joiner also needs its certificate manifest,
+   `ops/enrollment/manifests/<joiner-site>-certs.yaml`. Phase 4 runs
+   `mint-site-certs.sh <joiner-site>`, which mints the joiner's router and
+   service certificates from it and stops when the file is missing. Start from
+   a copy of the founder's:
+
+   ```bash
+   cp ops/enrollment/manifests/<founder-site>-certs.yaml ops/enrollment/manifests/<joiner-site>-certs.yaml
+   ```
+
+   In the copy, change the founder's site name to the joiner's in `site_id`,
+   `out_dir`, every URI SAN (`urn:goat:<joiner-site>:...`), the site part of
+   each DNS name (`zenoh.<joiner-site>.<founder zone>`; the zone stays the
+   founder's), and the router's mesh address marker (`TBD_<JOINER>_MESH_IP_A`,
+   filled from the joiner's `mesh_ip_a`). Leave the `ca:` block as it is. The
+   joiner's certificates are signed by the founder's CA, whose root the plays
+   read at `ops/enrollment/ca/<founder-site>/root-cert.pem`, so no CA is
+   created for the joiner: `mint-site-certs.sh` refuses a joiner's manifest
+   that names another CA, and never mints one for a joiner, with GB-588. The
+   CA's encrypted key (the block's `root_key`) and the age identity that opens
+   it must be on the machine that runs the joiner's standup. In this tutorial
+   that is the machine that stood up the founder.
+   [`joiner-certs.yaml.example`](../../ops/ansible/group_vars/_examples/zagros_hosts/site-files/joiner-certs.yaml.example)
+   is the result for a joiner `zagros-b` of the example goatnet `zagros`.
 2. **The founder names the joiner.** The founder's configuration must list the
    joiner as a replication peer before the mirror runs. The driver cannot
    supply this; the configuration must. Both sites' groups are children of

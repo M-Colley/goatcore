@@ -106,6 +106,25 @@ case "$ROOT_CERT" in /*) ;; *) ROOT_CERT="$REPO_ROOT/$ROOT_CERT" ;; esac
 ROOT_KEY="$(expand_home "$(yq -r '.ca.root_key' "$MANIFEST")")"
 AGE_IDENTITY="$(expand_home "$(yq -r '.ca.age_identity // "~/.config/age/keys.txt"' "$MANIFEST")")"
 CA_ID="$(yq -r '.ca.ca_id' "$MANIFEST")"
+
+# A joining site (goatnet_founder: false, join_founder_site: <founder> in its
+# group_vars) is part of its founder's goatnet: its leaves are signed by the
+# founder's CA, whose root the plays read at ops/enrollment/ca/<founder>/root-cert.pem
+# (mesh-enroll-host.yml, goat-coredns.yml). A CA minted for the joiner would sign
+# leaves the founder does not trust, so a joiner's manifest names the founder's
+# CA and no CA is ever minted for it.
+GROUP_VARS="$REPO_ROOT/ops/ansible/group_vars/${SITE//-/_}_hosts/vars.yml"
+if [ -f "$GROUP_VARS" ]; then
+  founder_flag="$(yq -r '.goatnet_founder' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
+  FOUNDER="$(yq -r '.join_founder_site // ""' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
+  if [ "$founder_flag" = false ] && [ -n "$FOUNDER" ]; then
+    FOUNDER_ROOT="ops/enrollment/ca/$FOUNDER/root-cert.pem"
+    [ "$ROOT_CERT" = "$REPO_ROOT/$FOUNDER_ROOT" ] || die "GB-588: $SITE joins $FOUNDER's goatnet, and its manifest names the CA root $ROOT_CERT. A joining site's leaves are signed by its founder's CA, whose root the plays read at $FOUNDER_ROOT: copy the ca block of ops/enrollment/manifests/$FOUNDER-certs.yaml into $MANIFEST"
+    if [ "$MINT_CA" = 1 ] && { [ ! -f "$ROOT_CERT" ] || [ ! -f "$ROOT_KEY" ]; }; then
+      die "GB-588: $SITE joins $FOUNDER's goatnet, and no CA is minted for a joining site: the founder's CA is not here (root $FOUNDER_ROOT, key $ROOT_KEY). Bring both from the founder's checkout and this machine's state directory, or create the founder's CA first (ops/scripts/mint-site-certs.sh $FOUNDER --mint-ca-only), then run again without --mint-ca-if-missing"
+    fi
+  fi
+fi
 # Where this machine keeps a project's local state when the manifest names no
 # out_dir: what the project declares (deploy.state_dir in
 # ops/goatbuilder/goatbuilder.yaml, the key goatbuilder reads), else ~/.goat/state.
@@ -137,8 +156,8 @@ org_args() {  # org_args <tool> -> prints "--org" and the organisation, one per 
 # post-enrol dependency; this fills it from the authoritative source (mesh_ip_a /
 # mesh_ip_b) and FAILS CLOSED on any placeholder it cannot resolve — rather than
 # minting a cert with a literal "TBD_..." SAN, which passes minting and only
-# fails later as a zenoh-mTLS SAN mismatch against the real mesh IP.
-GROUP_VARS="$REPO_ROOT/ops/ansible/group_vars/${SITE//-/_}_hosts/vars.yml"
+# fails later as a zenoh-mTLS SAN mismatch against the real mesh IP. GROUP_VARS
+# is the site's group_vars file, set above.
 MESH_IP_A="$(yq -r '.mesh_ip_a // ""' "$GROUP_VARS" 2>/dev/null || true)"
 MESH_IP_B="$(yq -r '.mesh_ip_b // ""' "$GROUP_VARS" 2>/dev/null || true)"
 resolve_san() {

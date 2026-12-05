@@ -720,8 +720,10 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         None => ev.push(p(3, "T", "generate per-instance secrets".into(), format!("'{r}/ops/scripts/newsite-secrets.sh' {site}"))),
     }
     // goatlite (goatlite.md §5 row 5): no CA root is handed out of band; phase 4
-    // mints one when the manifest's root does not exist, then the leaves.
-    let mint_ca = if s.lite { " --mint-ca-if-missing" } else { "" };
+    // mints one when the manifest's root does not exist, then the leaves. A
+    // joiner's leaves are signed by its founder's CA, so it never asks for one
+    // (GB-588; mint-site-certs.sh refuses it too).
+    let mint_ca = if s.lite && !s.joiner { " --mint-ca-if-missing" } else { "" };
     ev.push(p(4, "T", "mint leaf certs".into(), format!("'{r}/ops/scripts/mint-site-certs.sh' {site}{mint_ca}")));
     let state = crate::settings::state_dir(repo);
     let ca_key = sh_word(&format!("{state}/{site}-ca/ca.key.age"));
@@ -4768,6 +4770,18 @@ mod tests {
 
     fn phases_of(ev: &[Event]) -> Vec<&Phase> {
         ev.iter().filter_map(|e| if let Event::Phase(p) = e { Some(p) } else { None }).collect()
+    }
+
+    /// A goatlite joiner's phase 4 mints its leaves with its founder's CA and
+    /// never asks for a CA of its own (GB-588): the flag that mints one when the
+    /// root is missing is a founder's only.
+    #[test]
+    fn a_goatlite_joiners_phase_4_never_mints_a_ca() {
+        let o = Options { ack: "", env: "pasture", site: "pasture", profile: Some("lan"), from: 1, to: 14, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        let s = Site { joiner: true, join_founder_site: "meadow".into(), join_founder_group: "meadow_hosts".into(), acl_site: "meadow".into(), ..lan_site(true, false) };
+        let ev = plan(Path::new("/r"), &s, &o, "goatbuilder standup pasture --site pasture");
+        let mint = phases_of(&ev).into_iter().find(|p| p.label == "mint leaf certs").unwrap();
+        assert_eq!((mint.n, mint.cmd.as_str()), (4, "'/r/ops/scripts/mint-site-certs.sh' pasture"));
     }
 
     /// goatlite (ADR 1213): the plan renders the config surface as the FIRST

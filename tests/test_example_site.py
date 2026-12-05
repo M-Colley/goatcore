@@ -225,5 +225,20 @@ class ResolverNamesEveryMissingDeviation(unittest.TestCase):
             self.assertIn(needle, text)
 
 
+class JoinerManifest(unittest.TestCase):
+    """The joiner's example cert manifest (tutorial 2) is its own site's, signed by the
+    founder's CA: mint-site-certs.sh refuses a joiner's manifest that names another (GB-588)."""
+
+    def test_the_joiner_keeps_the_founders_ca_block_and_names_itself(self):
+        founder = yaml.safe_load((EXAMPLE / "site-files/certs.yaml.example").read_text())
+        joiner = yaml.safe_load((EXAMPLE / "site-files/joiner-certs.yaml.example").read_text())
+        self.assertEqual(joiner["ca"], founder["ca"])
+        self.assertEqual(joiner["site_id"], "zagros-b")
+        uris = [u for leaf in joiner["leaves"] for u in leaf.get("uri_sans", [])]
+        self.assertTrue(uris)
+        self.assertTrue(all(u.startswith("urn:goat:zagros-b:") for u in uris), uris)
+        self.assertEqual([leaf["name"] for leaf in joiner["leaves"]], [leaf["name"] for leaf in founder["leaves"]])
+
+
 if __name__ == "__main__":
     unittest.main()

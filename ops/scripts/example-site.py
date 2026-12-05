@@ -25,7 +25,9 @@ with --check.
   site-files/*.example           the site's entries in the files outside group_vars
                                  (inventory, doors, LAN zone, certificate
                                  manifest, cross-env, runners), each headed with
-                                 the file it goes into
+                                 the file it goes into; joiner-certs.yaml.example
+                                 is a second site's certificate manifest, which
+                                 keeps the founder's CA (tutorial 2)
 
 None of these is read by a play: `_examples` is no inventory group.
 
@@ -44,6 +46,8 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "ops/ansible/group_vars/_examples/zagros_hosts"
 NAME, HOST = "zagros", "192.0.2.10"
+# The second site of zagros's goatnet that tutorial 2 adds: its cert manifest only.
+JOINER = "zagros-b"
 # standup-config-preflight.py --scaffold drops the header up to this line.
 HEADER_END = "# -- end of the example's header --"
 
@@ -75,6 +79,25 @@ def facts(render) -> dict:
             "name": NAME, "host": HOST, "ssh_user": "ubuntu", "admin": "admin@example.org",
             "ssh_pubkey": str(pub)}}))
         return render.facts(render.load_config(cfg, NAME))
+
+
+def joiner_manifest(render, founder: dict) -> str:
+    """The cert manifest of JOINER, a second site of zagros's goatnet (tutorial 2): the
+    founder's, with the site's own name in its site_id, out_dir, names and URI SANs, in
+    the founder's zone, and the founder's CA block unchanged, since a joining site's
+    leaves are signed by its founder's CA (mint-site-certs.sh, GB-588)."""
+    own_text = render.manifest_yaml({**founder, "name": JOINER, "upper": JOINER.replace("-", "_").upper()})
+    ca_lines = ("  root_cert:", "  root_key:", "  ca_id:")
+    theirs = {ln.split(":", 1)[0]: ln for ln in render.manifest_yaml(founder).splitlines() if ln.startswith(ca_lines)}
+    body = own_text[own_text.index("site_id:"):]
+    body = "\n".join(theirs.get(ln.split(":", 1)[0], ln) if ln.startswith(ca_lines) else ln for ln in body.splitlines())
+    return (f"# Goes into ops/enrollment/manifests/<joiner-site>-certs.yaml: the whole file, the leaf\n"
+            f"# certificates of a site that joins the goatnet (tutorial 2). Re-thread the name\n"
+            f"# {JOINER} for the joiner and {NAME} for the founder. The ca block\n"
+            f"# is the founder's, copied unchanged from ops/enrollment/manifests/<founder-site>-certs.yaml:\n"
+            f"# the joiner's leaves are signed by the founder's CA, and mint-site-certs.sh refuses\n"
+            f"# a joiner's manifest that names another (GB-588). Phase 4 mints the leaves only.\n\n"
+            + body.rstrip("\n") + "\n")
 
 
 def own(text: str) -> str:
@@ -127,6 +150,7 @@ def files(render) -> dict:
         "site-files/certs.yaml.example": site_file(
             "ops/enrollment/manifests/<site>-certs.yaml", "the whole file, the leaf certificates phase 4 mints",
             render.manifest_yaml(f)),
+        "site-files/joiner-certs.yaml.example": joiner_manifest(render, f),
         "site-files/cross-env.yaml.example": site_file(
             "ops/goatnets/cross-env.yaml", "the goatnet's entry under its top-level map", render.cross_env_block(f)),
         "site-files/goatnet-runners.yaml.example": site_file(
