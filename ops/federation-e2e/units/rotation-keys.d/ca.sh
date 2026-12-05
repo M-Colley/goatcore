@@ -31,12 +31,8 @@
 # refused with GB-189 and is not driven (rotation.sh marks ca-distrust BLOCKED).
 
 ROT_CA_DIR=/etc/fed-e2e
-
-# The fingerprint goatbuilder gives a CA: sha256 over its DER.
-rot_ca_fp() { # $1 a PEM certificate on this host
-  printf 'sha256:%s\n' "$(openssl x509 -in "$1" -outform DER | sha256sum | cut -d' ' -f1)"
-}
-export -f rot_ca_fp
+# rot_ca_fp, rot_ca_now and rot_ca_partner_fps are units/rotation.sh's: every phase 5 the
+# unit drives reads our CA fingerprints from the minted CA files through them.
 
 # The fingerprints of the certificates in a PEM file read on stdin, sorted, comma-joined.
 rot_ca_fps() {
@@ -47,15 +43,6 @@ pems = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", t,
 print(",".join(sorted("sha256:" + hashlib.sha256(ssl.PEM_cert_to_DER_cert(p)).hexdigest() for p in pems)) or "none")'
 }
 export -f rot_ca_fps
-
-# The partner's phase 5 flags: one --partner-ca-fingerprint per CA of side $1 named, read
-# from the CA files the lab minted, as an operator reads their own CA aloud on the call. Phase 5
-# compares them with the CA set our package names, so they never come from the package.
-rot_ca_partner_fps() { # $1 side, $2... CA names
-  local s="$1" n out=""; shift
-  for n in "$@"; do out="$out --partner-ca-fingerprint $(rot_ca_fp "$WORK/$s/keys/$n.pem")"; done
-  echo "${out# }"
-}
 
 # Every other key's material is unchanged across stage $2 of side $1 (rot_one's kept compare
 # brackets the announce; switch and retire run after it). The leaves change at switch, which
@@ -75,7 +62,10 @@ a, b, t = parts(sys.argv[1]), parts(sys.argv[2]), sys.argv[3]
 skip = {x for x in a if x.split("-")[0] == "ca"} | ({"leaves"} if t == "switch" else set())
 problems = [f"{x}: changed" for x in a if x not in skip and a[x] != b.get(x)]
 problems += [f"{x}: no material read" for x in a if x not in skip and not "".join(a[x]).strip()]
-print("compared:", sorted(x for x in a if x not in skip), "; problems:", problems or "none")
+compared = sorted(x for x in a if x not in skip)
+if not compared:
+    problems.append("compared is not empty: no key's material was read before the stage")
+print("compared:", compared, "; problems:", problems or "none")
 sys.exit(1 if problems else 0)
 PY
 }
@@ -142,11 +132,6 @@ sys.exit(1 if bad else 0)
 PY
 }
 export -f rot_ca_judge
-
-# The CA side $1 issues under now (the setup's ca, then each new one the site's CA as goatbuilder reads it moves to).
-rot_ca_now() { # $1 side
-  cat "$WORK/$1/keys/ca-now" 2>/dev/null || echo ca
-}
 
 # A new CA for side $1 named $2, minted as the setup mints the first, valid long enough to
 # outlive the agreement's term and the leaves it signs, with the operator's profile

@@ -1096,11 +1096,44 @@ def mint_ca(keys, name):
     return "sha256:" + hashlib.sha256(der).hexdigest()
 
 
+def rotation_partner_fps_checks():
+    """Every phase 5 the unit drives is given our CA fingerprint read from the CA file the lab
+    minted for the side, the CA it issues under now (ca, or the one the CA leg moved it to,
+    keys/ca-now), never from the package phase 5 compares it with: rot_confirmed and the
+    transport partner step use rot_ca_partner_fps, which rotation.sh itself defines. And
+    rot_ca_kept fails when it compares nothing."""
+    u = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    check('["identity"]["ca_fingerprint"]' not in u,
+          "partner fps: units/rotation.sh still reads a CA fingerprint from a package")
+    one = u.split("rot_one() {", 1)[1].split("\n}\n", 1)[0] if "rot_one() {" in u else ""
+    tr = one.split("      transport)", 1)[-1].split("\n        ;;", 1)[0]
+    check('fp="$(rot_ca_partner_fps "$s" "$(rot_ca_now "$s")")"' in tr,
+          "partner fps: the transport partner step does not read our CA fingerprint from the minted CA file")
+    with tempfile.TemporaryDirectory() as d:
+        keys = os.path.join(d, "xaa", "keys")
+        ca, nxt = mint_ca(keys, "ca"), mint_ca(keys, "ca-next")
+        script = ('set -u; eval "$(sed -n \'/^rot_ca_fp()/,/^}/p; /^rot_ca_now()/,/^}/p; /^rot_ca_partner_fps()/,/^}/p\' units/rotation.sh)"; '
+                  'rot_ca_partner_fps xaa "$(rot_ca_now xaa)"; echo ca-next > "$WORK/xaa/keys/ca-now"; rot_ca_partner_fps xaa "$(rot_ca_now xaa)"')
+        p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, env={**os.environ, "WORK": d})
+        check(p.returncode == 0 and p.stdout.split("\n")[:2] == [f"--partner-ca-fingerprint {ca}", f"--partner-ca-fingerprint {nxt}"],
+              f"partner fps: rotation.sh does not give the minted current CA's fingerprint: {p.stdout!r} {p.stderr.strip()[-300:]}")
+    # rot_ca_kept with no material sections compares nothing, and must fail.
+    with tempfile.TemporaryDirectory() as d:
+        before = os.path.join(d, "before.txt")
+        write_text(before, "")
+        script = ('set -u; RECORD="$1"; rot_all_material() { : > "$2"; }; '
+                  'rec() { while [ "$1" != -- ]; do shift; done; shift; "$@"; }; '
+                  'eval "$(sed -n \'/^rot_ca_kept()/,/^}/p\' units/rotation-keys.d/ca.sh)"; rot_ca_kept xaa switch "$2"')
+        p = subprocess.run(["bash", "-c", script, "x", d, before], cwd=ROOT, capture_output=True, text=True)
+        check(p.returncode != 0 and "compared is not empty" in p.stdout,
+              f"partner fps: rot_ca_kept passes when it compares nothing: rc {p.returncode} {p.stdout.strip()!r}")
+
+
 def rotation_confirmed_checks():
     """units/rotation.sh journals each side's two confirmations before the first key turns, the
     way the partner's step after a transport rotation does: phases 5 and 6 with the partner's
-    verifying key, the partner's CA fingerprint from the partner's package, and our agreement's
-    digest. The lab binds the keyring by hand, so without this the first side to rotate
+    verifying key, the partner's CA fingerprint read from the partner's minted CA file (never
+    from the package phase 5 confirms), and our agreement's digest. The lab binds the keyring by hand, so without this the first side to rotate
     transport has no confirmation on record and stops at phase 5 for the call."""
     u = read_text(os.path.join(ROOT, "units", "rotation.sh"))
     main = re.search(r"^unit_main\(\) \{.*?^\}$", u, re.S | re.M)
@@ -1111,7 +1144,8 @@ def rotation_confirmed_checks():
         for s in ("xaa", "xab"):
             os.makedirs(os.path.join(d, s, "keys"))
             write_text(os.path.join(d, s, "keys", "signing.pub"), f"PUB-{s}\n")
-        # docker stands in for each driver: the partner's package carries its CA fingerprint,
+        fps = {s: mint_ca(os.path.join(d, s, "keys"), "ca") for s in ("xaa", "xab")}
+        # docker stands in for each driver: a package would carry another CA fingerprint,
         # our agreement's digest comes from sha256sum, each read on the host that holds it.
         script = ('set -u; NATED=xaa; PARTNER=xab; AVENUE=goatbuilder; RECORD="$1"; '
                   'other() { [ "$1" = xaa ] && echo xab || echo xaa; }; drv_host() { echo "drv-$1"; }; '
@@ -1121,13 +1155,13 @@ def rotation_confirmed_checks():
                   '*ca_fingerprint*) echo "FP-on-$2" ;; *) echo "docker $*" ;; esac; }; '
                   'drive_x() { echo "drive_x $* :: $DRIVE_EXTRA"; }; '
                   'export -f other drv_host docker drive_x; '
-                  'eval "$(sed -n \'/^rot_here()/p; /^rot_confirmed()/,/^}/p\' units/rotation.sh)"; '
+                  'eval "$(sed -n \'/^rot_here()/p; /^rot_ca_fp()/,/^}/p; /^rot_ca_now()/,/^}/p; /^rot_ca_partner_fps()/,/^}/p; /^rot_confirmed()/,/^}/p\' units/rotation.sh)"; '
                   'WORK="$1"; rot_confirmed xaa; rot_confirmed xab')
         p = subprocess.run(["bash", "-c", script, "x", d], cwd=ROOT, capture_output=True, text=True)
         out = (p.stdout + p.stderr).strip()
         for s, them in (("xaa", "xab"), ("xab", "xaa")):
             want = (f"drive_x {s} {them} goatbuilder 5 6 :: --partner-key PUB-{them} "
-                    f"--partner-ca-fingerprint FP-on-drv-{them} --agreement-digest DIGEST-on-drv-{s}-{them}")
+                    f"--partner-ca-fingerprint {fps[them]} --agreement-digest DIGEST-on-drv-{s}-{them}")
             check(p.returncode == 0 and want in out, f"rotation.sh: {s}'s confirmations are not journaled as the partner step's are: {p.returncode} {out!r}")
 
 
@@ -2090,7 +2124,7 @@ def rotation_ca_checks():
     if not os.path.isfile(ca):
         return
     load = ('A=xaa; B=xab; HERE="$PWD"; drive_rotate() { echo "ROTATE $ROT_KEY ${ROT_ARGS-}"; }; '
-            'eval "$(sed -n \'/^rot_load_key_steps()/,/^}/p\' units/rotation.sh)"; rot_load_key_steps; ')
+            'eval "$(sed -n \'/^rot_ca_fp()/,/^}/p; /^rot_ca_now()/,/^}/p; /^rot_ca_partner_fps()/,/^}/p; /^rot_load_key_steps()/,/^}/p\' units/rotation.sh)"; rot_load_key_steps; ')
     p = subprocess.run(["bash", "-c", "set -u; " + load +
                         'for k in ca ca-gap; do "rot_rotate_args_$k" xaa; done; '
                         'for f in rot_partner_step_ca rot_partner_step_ca-gap rot_before_ca rot_before_ca-gap rot_ca_material rot_ca_old_retired; do declare -F "$f" >/dev/null || echo "MISSING $f"; done; '
@@ -2292,6 +2326,7 @@ rotation_route_in_child_shells_checks()
 role_core_commits_ca_root_checks()
 rotation_ca_checks()
 rotation_ca_placement_checks()
+rotation_partner_fps_checks()
 for f in FAIL:
     print(f"FAIL {f}")
 print("ok: federation e2e harness checks" if not FAIL else f"{len(FAIL)} harness check(s) failed")

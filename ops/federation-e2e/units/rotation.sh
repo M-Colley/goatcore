@@ -61,6 +61,28 @@ rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }
 # shellcheck source=/dev/null
 . "$HERE/lib/flow.sh"
 
+# Our CA fingerprints as an operator reads them aloud: from the CA files the lab minted for
+# a side ($WORK/<side>/keys), never from the package phase 5 compares them with.
+# The fingerprint goatbuilder gives a CA: sha256 over its DER.
+rot_ca_fp() { # $1 a PEM certificate on this host
+  printf 'sha256:%s\n' "$(openssl x509 -in "$1" -outform DER | sha256sum | cut -d' ' -f1)"
+}
+export -f rot_ca_fp
+# The CA side $1 issues under now: the setup's ca, then each new one the site's CA as
+# goatbuilder reads it moves to.
+rot_ca_now() { # $1 side (units/rotation-keys.d/ca.sh writes keys/ca-now)
+  cat "$WORK/$1/keys/ca-now" 2>/dev/null || echo ca
+}
+
+# The partner's phase 5 flags: one --partner-ca-fingerprint per CA of side $1 named, read
+# from the CA files the lab minted, as an operator reads their own CA aloud on the call. Phase 5
+# compares them with the CA set our package names, so they never come from the package.
+rot_ca_partner_fps() { # $1 side, $2... CA names
+  local s="$1" n out=""; shift
+  for n in "$@"; do out="$out --partner-ca-fingerprint $(rot_ca_fp "$WORK/$s/keys/$n.pem")"; done
+  echo "${out# }"
+}
+
 # Per-key extensions: every units/rotation-keys.d/*.sh, read in name order. A file that
 # defines rot_partner_step_<key> runs the partner's step for that key (arguments: the
 # rotating side, the partner, the side's order first or second) in place of the unit's own
@@ -318,15 +340,16 @@ PY
         d="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/ours.canonical.json" | cut -d' ' -f1)"
         # The lab binds the keyring by hand (lib/engine.sh), so no confirmation 1 is
         # journaled on the partner's side: its phase 5 asks the keys with the package. The
-        # values are the ones the call would read: our verifying key and our CA fingerprint.
+        # values are the ones the call would read: our verifying key and our CA fingerprint,
+        # read from our minted CA file, never from the package the partner confirms.
         pub="$(cat "$WORK/$s/keys/signing.pub")"
-        fp="$(docker exec "$(drv_host "$s")" python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identity"]["ca_fingerprint"])' "/var/lib/goat-federation/$them/ours.canonical.json")"
+        fp="$(rot_ca_partner_fps "$s" "$(rot_ca_now "$s")")"
         # Nor is confirmation 2 journaled through the command: the agreement digest is
         # passed too. The agreement carries no WireGuard key, so it is the one held now.
         ad="$(docker exec "$(drv_host "$them")" sha256sum "/var/lib/goat-federation/$s/agreement.json" | cut -d' ' -f1)"
         t0="$(date +%s.%N)"; printf '%s\tpartner-step-start\n' "$t0" >> "$RECORD/rot-$k-$s.times"
         local po="$RECORD/rot-partner-step-$k-$s.out" prc=0
-        DRIVE_EXTRA="--accept-partner-package $d --partner-key $pub --partner-ca-fingerprint $fp --agreement-digest $ad" \
+        DRIVE_EXTRA="--accept-partner-package $d --partner-key $pub $fp --agreement-digest $ad" \
           rot_here "$po" drive_x "$them" "$s" "$AVENUE" 5 14 || prc=$?
         rec "rot-partner-step-$k-$s" -- bash -c "cat '$po'; exit $prc"
         # drive_x stops at phase 10's hand-off; phase 11 is where the partner replaces our
@@ -465,17 +488,18 @@ rot_retired() { # $1 key
 }
 
 # Both confirmations journaled on one side, as a call would leave them: phases 5 and 6 with
-# the partner's verifying key, the partner's CA fingerprint from its package, and our
+# the partner's verifying key, the partner's CA fingerprint read from its minted CA file (never
+# from the package phase 5 confirms), and our
 # agreement's digest, the values the partner's step after a transport rotation passes. The
 # lab binds the keyring by hand, so without this the side that rotates transport first has
 # none, and its rotate and the ordinary command after it stop at phase 5 for the call.
 rot_confirmed() { # $1 side
   local s="$1" them pub fp ad; them="$(other "$s")"
   pub="$(cat "$WORK/$them/keys/signing.pub")"
-  fp="$(docker exec "$(drv_host "$them")" python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identity"]["ca_fingerprint"])' "/var/lib/goat-federation/$s/ours.canonical.json")"
+  fp="$(rot_ca_partner_fps "$them" "$(rot_ca_now "$them")")"
   ad="$(docker exec "$(drv_host "$s")" sha256sum "/var/lib/goat-federation/$them/agreement.json" | cut -d' ' -f1)"
   local co="$RECORD/rot-confirmed-$s.out" crc=0
-  DRIVE_EXTRA="--partner-key $pub --partner-ca-fingerprint $fp --agreement-digest $ad" \
+  DRIVE_EXTRA="--partner-key $pub $fp --agreement-digest $ad" \
     rot_here "$co" drive_x "$s" "$them" "$AVENUE" 5 6 || crc=$?
   rec "rot-confirmed-$s" -- bash -c "cat '$co'; exit $crc"
 }
