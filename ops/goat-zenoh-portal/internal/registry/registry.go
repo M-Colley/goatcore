@@ -270,6 +270,10 @@ var ReplicatedTables = []string{
 	"carriage_opt_outs",
 	// Added at schema version 19 (design §5.3): leaves issued per slot.
 	"slot_leaves",
+	// schema version 20: a pod's ledger lines, under ids derived from the
+	// line, and one decision per line (design §5.3).
+	"carriage_local_rules",
+	"carriage_local_rule_decisions",
 }
 
 // LocalTables hold one site's own state and are never replicated (design

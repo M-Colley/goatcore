@@ -111,6 +111,8 @@ func writeCarriageError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 	case errors.Is(err, registry.ErrCarriageNoUntil):
 		writeError(w, http.StatusBadRequest, "carriage_until_required", err.Error())
 	case errors.Is(err, registry.ErrCarriageTooLong):
@@ -1130,6 +1132,10 @@ func (s *Server) loadLocalForDecision(w http.ResponseWriter, r *http.Request) (*
 	}
 	if !s.mayGovernOrg(r, pod.Org) {
 		carriageForbidden(w, "only an org lead of the pod's org ("+pod.Org+") may ratify or lapse its local rules")
+		return nil, nil, false
+	}
+	if err := s.reg.RequireLocalRuleOwner(r.Context(), lr.ID); err != nil {
+		writeCarriageError(w, err)
 		return nil, nil, false
 	}
 	if lr.State != registry.LocalPending {

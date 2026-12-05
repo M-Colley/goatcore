@@ -100,7 +100,7 @@ spock_mesh_databases:
 # no floor. A store gets its floor in the change that adds the first
 # migration an older copy could not apply alongside it.
 #
-# portal_registry, version 19 (design island-mode-multi-writer.md sections
+# portal_registry, version 20 (design island-mode-multi-writer.md sections
 # 5.1 to 5.3): version 5 empties the key columns of every org row, a write
 # that would erase a version 4 site's keys if it reached one; versions 6 to 10
 # and 12 make the hub and a slot's owner site the only writers of their rows,
@@ -112,13 +112,15 @@ spock_mesh_databases:
 # below it would still write the row; version 17 adds owner_site to orgs,
 # topic budgets and probation holds, a column a row carries that a site below
 # it cannot apply; version 18 only pins every registry function's search_path;
-# and version 19 replicates slot_leaves, with a text id every site gives a leaf
+# version 19 replicates slot_leaves, with a text id every site gives a leaf
 # alike, where a site below it holds the table under numbers the other sites
-# also count. The floor names a migration in
+# also count; and version 20 moves a local rule's decision out of
+# carriage_local_rules, whose rows a site below it would write with the
+# decision columns still in them. The floor names a migration in
 # ops/goat-zenoh-portal/internal/registry/migrations/
 # (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
-  portal_registry: 19
+  portal_registry: 20
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
@@ -232,6 +234,9 @@ spock_mesh_portal_registry_tables:
   - carriage_pods
   - carriage_keyless
   - carriage_local_rules
+  # Added at schema version 20: one decision per local rule, made at the
+  # site that owns the pod's slot.
+  - carriage_local_rule_decisions
 
 spock_mesh_id_console_onboard_tables:
   - onboard_proposals

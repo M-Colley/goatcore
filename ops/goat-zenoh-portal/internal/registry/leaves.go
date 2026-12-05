@@ -73,11 +73,12 @@ SELECT slot_id, 0, '', 0,
 // multi-writer class yet. store-migrate copies the version 1 set only
 // (TablesV1). They are in neither ReplicatedTables nor LocalTables, and no
 // replication set carries them; carriage_rules and carriage_opt_outs, classed
-// at version 16, and slot_leaves, from firstSlotLeavesClassVersion, are in
+// at version 16, slot_leaves, from firstSlotLeavesClassVersion, and
+// carriage_local_rules, classed at version 20, are in
 // ReplicatedTables.
 var TablesSince1 = []string{
 	// migration 3, carriage.go (ADR 1251)
-	"carriage_pods", "carriage_keyless", "carriage_local_rules",
+	"carriage_pods", "carriage_keyless",
 }
 
 // firstSlotLeavesClassVersion is the registry version at which slot_leaves

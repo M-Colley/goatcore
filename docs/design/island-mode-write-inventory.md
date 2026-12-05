@@ -133,10 +133,10 @@ write on a row its range owner holds, not a class 1 insert.
 
 `slot_leaves` (version 2, `internal/registry/leaves.go`) and the five carriage tables
 (versions 3 and 4, `internal/registry/carriage.go`) were made for one site. The classes of
-`slot_leaves` (P43, P44) is built at version 19, and `carriage_rules` and
-`carriage_opt_outs` (P50 to P57) at version 16; the others below are designed, not built;
-[island-mode-multi-writer.md](island-mode-multi-writer.md) §5.3 gives the schema each needs.
-Registry paths are under `internal/registry/`, handlers
+`slot_leaves` (P43, P44) is built at version 19, `carriage_rules` and `carriage_opt_outs`
+(P50 to P57) at version 16, and `carriage_local_rules` (P59, P60) at version 20; the others
+below are designed, not built; [island-mode-multi-writer.md](island-mode-multi-writer.md)
+§5.3 gives the schema each needs. Registry paths are under `internal/registry/`, handlers
 under `internal/api/`.
 
 | # | Trigger → handler | Registry call | Tables | Today | Class | Schema change | Scenario |
@@ -475,6 +475,7 @@ issued to two subjects.
 | `portal-c5-carriage-expiry-both-sides` | P55 | Both sites archive the same rule; no row in `spock.resolutions` differs |
 | `portal-c1-ledger-line-both-sides` | P59 | One row for a line sent to both sites |
 | `portal-c2-local-rule-decide-owner-only` | P60 | The non-owner decision is refused |
+| `portal-c2-local-rule-ratify-at-a-arrival-lapse-at-b` | P60 | The lapse on arrival away from the owner is refused; one decision, the owner's, at both sites |
 | `portal-x8-first-multipub-both-sides` | P28 | One pool handle |
 | `portal-x8-govern-reconcile-both-sides` | P38 | One nomination row |
 | `portal-x9-runtime-write-vs-rekey` | P34, P35 | Rekey survives B's runtime writes |
