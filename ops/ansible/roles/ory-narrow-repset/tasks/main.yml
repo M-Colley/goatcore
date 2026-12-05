@@ -39,9 +39,15 @@
 # ----------------------------------------------------------------------
 
 - name: "ory-narrow-repset | resolve cluster-shared replicator password from env"
+  # Founder's name first, the site's own second (see spock-mesh-peering).
   ansible.builtin.set_fact:
+    ory_spock_replicator_pass_names: >-
+      {{ [join_founder_site | default(site_id, true), site_id]
+         | map('upper') | map('replace', '-', '_')
+         | map('regex_replace', '$', '_REPLICATOR_PASS') | unique | list }}
     ory_spock_replicator_password: >-
-      {{ lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
+      {{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+         or lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
   no_log: true
 
 - name: "ory-narrow-repset | refuse to start without replicator password"
@@ -49,9 +55,10 @@
     that:
       - ory_spock_replicator_password | length > 0
     fail_msg: >-
-      {{ (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }} is empty.
+      {{ ory_spock_replicator_pass_names | join(' and ') }} {{ 'are' if ory_spock_replicator_pass_names | length > 1 else 'is' }} empty.
       Cluster-shared replicator password MUST be set in operator env
-      (same value cluster-wide; see spock-mesh-peering pre-flight).
+      (same value cluster-wide, read under the founder's name first; see
+      spock-mesh-peering pre-flight).
 
 - name: "ory-narrow-repset | wait for kratos + hydra containers healthy"
   # Ensures kratos-migrate / hydra-migrate have created the v1.3.1 /

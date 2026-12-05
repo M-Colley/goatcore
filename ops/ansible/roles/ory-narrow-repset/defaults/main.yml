@@ -53,7 +53,7 @@ ory_spock_databases:
 ory_spock_postgres_container: postgres-a
 
 # Replication user. Cluster-shared password resolved from
-# <SITE_UPPER>_REPLICATOR_PASS env var at runtime (same convention
+# <FOUNDER_UPPER>_REPLICATOR_PASS, else <SITE_UPPER>_REPLICATOR_PASS, at runtime (same convention
 # as spock-mesh-peering).
 ory_spock_replicator_user: replicator
 

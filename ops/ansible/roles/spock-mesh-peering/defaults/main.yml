@@ -64,7 +64,8 @@ spock_mesh_replicating_poll_interval_seconds: 2
 spock_mesh_postgres_container: postgres-a
 
 # Replication user the subscription DSN uses. Cluster-shared password is
-# resolved at runtime from <SITE_UPPER>_REPLICATOR_PASS in operator env
+# resolved at runtime from <FOUNDER_UPPER>_REPLICATOR_PASS (join_founder_site),
+# else <SITE_UPPER>_REPLICATOR_PASS, in operator env
 # (already required by site-preflight on full-profile sites). Each site's
 # value MUST equal the same password cluster-wide so any site's DSN
 # authenticates against any other site's `replicator` role.

@@ -47,7 +47,7 @@ flips `ory_spock_enabled` on at a site, the role does nothing.
 
 Before any SQL runs, the role:
 
-- Resolves `<SITE_UPPER>_REPLICATOR_PASS` from env (refuses to start
+- Resolves `<FOUNDER_UPPER>_REPLICATOR_PASS`, else `<SITE_UPPER>_REPLICATOR_PASS`, from env (refuses to start
   if empty) — same convention as `spock-mesh-peering`.
 - Waits up to `ory_spock_preflight_wait_seconds` (default 60) for both
   `kratos-a` and `hydra-a` containers to have Docker state `running` and health

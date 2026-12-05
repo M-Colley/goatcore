@@ -18,7 +18,8 @@ once per site (against the site's primary Orin: router_role=A for A/B
 pairs, or the only host for single-Orin sites). On each invocation:
 
 1. **Pre-flight.** Resolves the cluster-shared replicator password from
-   `<SITE_UPPER>_REPLICATOR_PASS` env var. Ensures the local `replicator`
+   `<FOUNDER_UPPER>_REPLICATOR_PASS` (`join_founder_site`, the site's own
+   id at the founder), else `<SITE_UPPER>_REPLICATOR_PASS`. Ensures the local `replicator`
    PostgreSQL role exists with the right password (idempotent — no-op
    when `postgres-streaming-replication` already created it on full-
    profile A/B sites).
@@ -117,7 +118,7 @@ Required (operator env, per site, cluster-shared value):
 
 | Env var | Purpose |
 |---|---|
-| `<SITE_UPPER>_REPLICATOR_PASS` | Subscription DSN password. Cluster-shared: the same value at every site. |
+| `<FOUNDER_UPPER>_REPLICATOR_PASS`, else `<SITE_UPPER>_REPLICATOR_PASS` | Subscription DSN password. Cluster-shared: the same value at every site, read under the founder's name first. |
 
 Tunables (defaults in `defaults/main.yml`):
 

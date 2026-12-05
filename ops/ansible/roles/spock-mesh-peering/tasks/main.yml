@@ -43,20 +43,29 @@
 # ----------------------------------------------------------------------
 
 - name: "spock-mesh | resolve cluster-shared replicator password from env"
+  # One value for the whole goatnet (class cluster in newsite-secrets.sh),
+  # read under the founder's name first: a machine that did not run this
+  # site's join holds it only there. The site's own name is read second.
   ansible.builtin.set_fact:
+    spock_mesh_replicator_pass_names: >-
+      {{ [join_founder_site | default(site_id, true), site_id]
+         | map('upper') | map('replace', '-', '_')
+         | map('regex_replace', '$', '_REPLICATOR_PASS') | unique | list }}
     spock_mesh_replicator_password: >-
-      {{ lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
+      {{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+         or lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
   no_log: true
 
-- name: "spock-mesh | refuse to start without {{ (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }}"
+- name: "spock-mesh | refuse to start without the replicator password"
   ansible.builtin.assert:
     that:
       - spock_mesh_replicator_password | length > 0
     fail_msg: >-
-      {{ (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }} is empty.
+      {{ spock_mesh_replicator_pass_names | join(' and ') }} {{ 'are' if spock_mesh_replicator_pass_names | length > 1 else 'is' }} empty.
       The cluster-shared replicator password MUST be set in operator env
-      (.envrc.local; one cluster-wide value, the same for every site).
-      Without it the subscription DSN fails authentication.
+      (.envrc.local; one cluster-wide value, the same for every site, read
+      under the founder's name first). Without it the subscription DSN
+      fails authentication.
 
 - name: "spock-mesh | the Postgres server takes the session options its queries start with"
   ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"

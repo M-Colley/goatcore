@@ -1,6 +1,9 @@
 ---
 # test-b site shape — single-Orin, full_mesh topology.
 site_id: test-b
+# test-b joined test-a: the role reads the replicator password as
+# TEST_A_REPLICATOR_PASS first (run-test.sh exports only that name).
+join_founder_site: test-a
 participates_in_spock: true
 intra_site_pair: false
 inter_site_spock_topology: full_mesh
