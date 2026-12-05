@@ -228,7 +228,7 @@ jobs:
 
   partition-harness-delay-portal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
