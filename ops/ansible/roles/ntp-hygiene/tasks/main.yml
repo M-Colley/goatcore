@@ -26,6 +26,23 @@
 #   * Enrollment-time NTP health check.
 #   * Auto-demote on sustained NTP degradation.
 
+# Ubuntu's chrony package starts chronyd as soon as it is installed, on the sources it
+# ships (/etc/chrony/sources.d/ubuntu-ntp-pools.sources: ntp.ubuntu.com and
+# ubuntu.pool.ntp.org). A first install is masked until the site's chrony.conf below is
+# written, so chronyd never asks those names: a site keeps its own time sources, and one
+# with no route out asks no outside name at all. A host already running chrony is left
+# running.
+- name: Is chrony installed yet
+  ansible.builtin.stat:
+    path: /usr/sbin/chronyd
+  register: ntp_hygiene_chronyd
+
+- name: A first install does not start chrony on the package's own sources
+  ansible.builtin.systemd:
+    name: chrony
+    masked: true
+  when: not ntp_hygiene_chronyd.stat.exists
+
 - name: Install chrony (Ubuntu 22.04 ships 4.2 — NTS-capable)
   ansible.builtin.apt:
     name: "{{ ntp_hygiene_packages }}"
@@ -230,6 +247,7 @@
 - name: Enable + start chrony
   ansible.builtin.systemd:
     name: chrony
+    masked: false
     state: started
     enabled: true
 
