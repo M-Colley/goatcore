@@ -31,7 +31,7 @@ ory           pasture-core-1  converged  v1.3.0   v1.3.0
 portal        pasture-core-1  converged  v1.4.0   v1.4.0
 spire         pasture-core-1  converged  v1.11.0  v1.11.0
 zenoh-router  pasture-core-1  converged  v1.9.0   v1.9.0
-assay plan: env=pasture  47 applicable rows, 50 N/A
+assay plan: env=pasture  48 applicable rows, 50 N/A
 
   audit (1)
     prove  audit-offload-pipeline-runs                  container-health
@@ -39,9 +39,10 @@ assay plan: env=pasture  47 applicable rows, 50 N/A
   data (1)
     prove  pgbackrest-stanza-and-first-backup           cmd-assert
 
-  deploy (2)
+  deploy (3)
     prove  goat-health-consistency                      goat-cli
     prove  deploy-ledgers-match-main                    goat-cli
+    prove  deploy-ledgers-match-main-goatnet            goat-cli
 
   dns (1)
     prove  every-declared-service-resolves              dns-resolve

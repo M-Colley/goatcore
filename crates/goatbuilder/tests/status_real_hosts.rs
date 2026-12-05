@@ -777,3 +777,65 @@ fn c3_measure_keeps_no_live_secret_in_the_record_or_the_kept_stderr() {
         }
     }
 }
+
+/// A goatnet of two sites: zagros (the founder) with one machine a release
+/// behind on portal and one off the mesh, and beta (the site being stood up)
+/// whose one machine is converged. herd does not run at beta.
+fn two_site_world() -> tempfile::TempDir {
+    let d = world_with(serde_json::json!({
+        "core-a": {"ledgers": {"portal": row(PORTAL), "herd": row(HERD)}},
+        "core-b": {"ledgers": {"portal": row(PORTAL_OLD), "herd": row(HERD)}},
+        "core-c": {"state": "unreachable"},
+        "beta-1": {"ledgers": {"portal": row(PORTAL)}},
+    }));
+    let p = d.path();
+    std::fs::write(
+        p.join("ops/pins/fleet-pins.yaml"),
+        format!("goatnets:\n  zagros:\n    members: [zagros_hosts, beta_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL}\"\n  herd:\n    var: herd_image\n    fleet: \"{HERD}\"\n    deviations:\n      beta_hosts: {{absent: true, reason: not run here}}\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(p.join("ops/ansible/group_vars/beta_hosts")).unwrap();
+    std::fs::write(
+        p.join("ops/ansible/group_vars/beta_hosts/pins.yml"),
+        format!("portal_image: \"{PORTAL}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("ops/ansible/inventory/mgmt-hosts.ini"),
+        "[zagros_hosts]\n[beta_hosts]\n",
+    )
+    .unwrap();
+    let w = serde_json::json!({
+        "inventory": {"zagros_hosts": {"hosts": ["core-a", "core-b", "core-c"]}, "beta_hosts": {"hosts": ["beta-1"]}, "_meta": {"hostvars": {}}},
+        "hosts": serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(p.join("hosts.json")).unwrap()).unwrap()["hosts"].clone(),
+    });
+    std::fs::write(p.join("hosts.json"), w.to_string()).unwrap();
+    d
+}
+
+/// The acceptance row of a site's stand-up compares that site, not the
+/// goatnet: `diff --group` reads one member group, so another site's drift or
+/// a site off the mesh does not fail it, and a component the group declares
+/// absent is not asked for. Without `--group` the goatnet-wide answer is
+/// unchanged.
+#[test]
+fn diff_with_group_reads_only_that_member() {
+    let w = two_site_world();
+    let repo = w.path();
+    let (code, doc, text) = run(repo, &["diff", "--env", "zagros"]);
+    assert_eq!(code, 3, "the goatnet-wide diff still fails on the founder's drift:\n{text}");
+    assert!(from_rows(&doc).contains_key(&("core-b".to_string(), "portal".to_string())), "{text}");
+
+    let (code, doc, text) = run(repo, &["diff", "--env", "zagros", "--group", "beta_hosts"]);
+    assert_eq!(code, 0, "the joining site's own diff passes:\n{text}");
+    let rows = from_rows(&doc);
+    assert_eq!(
+        rows.keys().cloned().collect::<Vec<_>>(),
+        vec![("beta-1".to_string(), "portal".to_string())],
+        "only the group's machine, only what it runs:\n{text}"
+    );
+
+    let (code, _, text) = run(repo, &["diff", "--env", "zagros", "--group", "gamma_hosts"]);
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("GB-003") && text.contains("gamma_hosts"), "a group that is not a member is refused by name:\n{text}");
+}

@@ -41,7 +41,7 @@ commands without the binary:
 | fabric | 13 | router identity and storages, a mesh beat under the site's own key, `goat status` chain, a `goat hello` round trip, a put/subscribe round trip, presence, fabric and presence health, the adminspace refuses a write |
 | time | 1 | `goat health --domain time` green and fresh |
 | observability | 6 | scrape targets up, alert rules loaded, Alertmanager reached, the deadman firing and routed outside |
-| deploy | 2 | every declared component's ledger names main's ref (`goatbuilder diff`); `goat health --domain consistency` |
+| deploy | 3 | every component declared for this site has a ledger naming the declared ref (`goatbuilder diff --group <site group>`); the same across the goatnet's every site, at `severity: warn`; `goat health --domain consistency` |
 | federation | 9 | joiner only: replication both ways, seeded from the founder, a sample from the joiner received through the founder's router, site-local tables kept out of the replicated set |
 | others | 20 | onboarding intake and review gate, portal, microscope, surfaces, services, audit, data, rescue nodes, enrolment |
 
@@ -211,7 +211,7 @@ probe type only when no existing one fits.
 capability flags + fleet-pins components + cloud-parity rows — decide which rows apply to
 which goatnet. A row whose `applies_when` is false renders N/A, not green.
 
-**Declared off** (built): a row with `declared_off_by: <key>` reads SKIP when the site sets that key to a reason, and the report prints the reason whole; with no reason the row runs, so leaving the key out never passes. A row's `declared_on_by: <key>` wins over the reason: a site that sets it is checked. `fed-signal-federation-proven` uses `signal_federation_absent_reason` (`ops/validation/run-acceptance.py`; `tests/test_assay_checkpoint_3_signal_federation.py` holds this).
+**Declared off** (built): a row with `declared_off_by: <key>` reads SKIP when the site sets that key to a reason, and the report prints the reason whole; with no reason the row runs, so leaving the key out never passes. A row's `declared_on_by: <key>` wins over the reason: a site that sets it is checked. `fed-signal-federation-proven` uses `signal_federation_absent_reason` (`ops/validation/run-acceptance.py`; `tests/test_assay_checkpoint_3_signal_federation.py` holds this). `breakglass-node-is-on-the-mesh` uses `breakglass_node_unbuilt`, which `generate-values.py` sets when the site declares `has_breakglass_node: true` and its break-glass inventory group holds no machine yet: the row reads SKIP with the reason standup's phase 14 prints for the same state, declared and not yet built, never FAIL on the absence. The two out-of-band rows, which ask the node itself, apply only where a machine is in that group: an interface declared before the machine exists leaves them N/A (`tests/test_acceptance_rows_judge_the_site_being_stood_up.py`).
 
 **Severity** (built): a row's `severity` is `gate` (the default) or `warn`. A failing `warn` row is recorded as WARN, listed with its evidence, and counted in its own column and on the GATE line; it does not fail the gate (`ops/validation/run-acceptance.py`, `warn_rows`) or `goatbuilder assay` (`crates/goatbuilder/src/assay.rs`). A failing `gate` row is FAIL and fails both. `tests/test_acceptance_severity_warn.py` holds this.
 

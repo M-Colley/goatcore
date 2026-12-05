@@ -938,6 +938,10 @@ pub enum Cmd {
         /// Every component the environment runs (the default without a component).
         #[arg(long, conflicts_with = "component")]
         all: bool,
+        /// One member group of the environment instead of every member: a
+        /// site's own comparison, which another site's drift does not fail.
+        #[arg(long)]
+        group: Option<String>,
     },
     /// The runs this machine recorded, newest first: one row per run, with its
     /// id, verb, exit code, number of commands and arguments. Each run of a verb
@@ -2079,9 +2083,10 @@ fn main() {
             let req = converger::Converge { env, component: Some(component), group: group.as_deref(), node: None, actor: "", dry_run: *dry_run, verify_only: true, frozen: false, ladder: Default::default() };
             converger::select(&repo, cli.mock.as_deref()).and_then(|t| t.verify(&req))
         }
-        Cmd::Diff { component, env, all: _ } => match &cli.mock {
+        Cmd::Diff { component, env, all: _, group } => match &cli.mock {
+            Some(_) if group.is_some() => Err(goat_errors::coded("GB-242", "diff --group reads real hosts; a --mock fixture has no member groups to choose from".to_string()).into()),
             Some(dir) => verbs::Fixture::open(dir).and_then(|f| inspect::diff_mock(&f, env, component.as_deref())),
-            None => inspect::diff(&repo, env, component.as_deref()),
+            None => inspect::diff(&repo, env, component.as_deref(), group.as_deref()),
         },
         Cmd::Runs { sub, verb, last } => {
             let state = PathBuf::from(settings::state_dir_abs(&repo));

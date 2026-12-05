@@ -1016,12 +1016,15 @@ tests:
     aspect: rescue/breakglass
     probe: cmd-assert
     applies_when: has_breakglass_node
+    # Declared with no machine in its inventory group yet: SKIPPED with the
+    # reason standup's phase 14 prints (generate-values), as in the plan.
+    declared_off_by: breakglass_node_unbuilt
     params: {host: "{{ orin_a }}", cmd: "netbird status -d | grep -A6 breakglass | grep -c 'Status: Connected'", expect: "1", timeout: 60}
     requires: [netbird-mgmt]
     caught_would_have: >-
       A break-glass node off the mesh for days after a site power cut with
       nothing grading it, because it was never added to the mesh-health roster.
-      This row fails on the absence itself.
+      A node that is in its inventory group fails on its absence from the mesh.
   # The clock is the thing that took the node out, so the row asserts the
   # recovery path is armed rather than that the clock is currently right — a
   # correct clock proves nothing about the next power cut.
@@ -1324,15 +1327,29 @@ tests:
       the live mesh: the must_refuse rows are the live boundary checks.
       The scope is the goatnet's (acl_scope: a joiner site's is its founder's),
       because ACL declarations are per goatnet, not per site.
+  # This site's machines against the refs the checkout declares for its member
+  # group: the stand-up is judged on the site it stood up. The goatnet's other
+  # sites are the next row's, which warns.
   - id: deploy-ledgers-match-main
+    aspect: deploy/ledgers
+    probe: goat-cli
+    params: {via: "localhost", bin: goatbuilder, verb: "diff --env {{ goatbuilder_env }} --group {{ goatbuilder_group }}", expect_rc: 0, timeout: 240}
+    requires: [mgmt-host-baseline]
+    caught_would_have: >-
+      a component declared for this site that its hosts never received, or
+      received at another ref: `goatbuilder diff --group` reads each of the
+      site's hosts' newest ledger row against the declared ref, and an
+      unreadable ledger is unknown, never same.
+  - id: deploy-ledgers-match-main-goatnet
     aspect: deploy/ledgers
     probe: goat-cli
     params: {via: "localhost", bin: goatbuilder, verb: "diff --env {{ goatbuilder_env }}", expect_rc: 0, timeout: 240}
     requires: [mgmt-host-baseline]
+    severity: warn
     caught_would_have: >-
-      a component declared on main that the hosts never received, or received
-      at another ref: `goatbuilder diff` reads every host's newest ledger row
-      against main's declared ref, and an unreadable ledger is unknown, never same.
+      another site of the goatnet drifting, or off the mesh, while this one is
+      stood up. `warn`, not `gate`: it is the goatnet's state, which this
+      site's stand-up neither caused nor can fix, and it stays visible.
   # ---- tutorial 2: the first federated node, seen from both sides ----
   # A sample put through each site's router reaches a subscriber on the
   # other's, and the joiner's identity cannot write into the founder's

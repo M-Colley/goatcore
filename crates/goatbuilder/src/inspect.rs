@@ -272,12 +272,12 @@ pub fn collect(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>
 
 /// [`collect`], plus each host's own facts from the same read (`survey`).
 pub fn collect_full(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>, String, BTreeMap<String, HostFacts>)> {
-    read_rows(repo, env, only).map(|(rows, t, facts)| (rows, t.detail, facts))
+    read_rows(repo, env, only, None).map(|(rows, t, facts)| (rows, t.detail, facts))
 }
 
 /// The one pass over an environment's hosts that [`collect_full`], [`diff`] and
 /// [`status`] share: the rows, and the transport they were read over.
-fn read_rows(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>, push::Transport, BTreeMap<String, HostFacts>)> {
+fn read_rows(repo: &Path, env: &str, only: Option<&str>, group: Option<&str>) -> Result<(Vec<Drift>, push::Transport, BTreeMap<String, HostFacts>)> {
     let comps = match only {
         Some(c) => {
             push::declared(repo, c, env, None)?;
@@ -292,6 +292,14 @@ fn read_rows(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>, 
     let first = push::declared(repo, &comps[0], env, None)?;
     let mut all_members: Vec<String> = first.members.clone();
     all_members.extend(first.skipped.clone());
+    // `--group`: one member's own comparison. The group must be a member; a
+    // component it declares absent is not asked of it, as for every member.
+    if let Some(g) = group {
+        if !all_members.iter().any(|m| m == g) {
+            return Err(goat_errors::coded("GB-003", format!("--group {g:?} is not a member of goatnet {env:?}")).into());
+        }
+        all_members.retain(|m| m == g);
+    }
     let name = env.replace('_', "-");
     let t = push::transport(repo, &name, &all_members, false)?;
     let inv = push::inventory_args(&t);
@@ -303,7 +311,7 @@ fn read_rows(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>, 
     let mut rows = Vec::new();
     for c in &comps {
         let r = push::declared(repo, c, env, None)?;
-        for g in &r.members {
+        for g in r.members.iter().filter(|m| group.is_none_or(|want| want == m.as_str())) {
             let Some(want) = push::want(repo, g, &r.var) else { continue };
             let declared = push::render_ref(&want);
             if ledger_null(repo, c) {
@@ -386,8 +394,8 @@ fn finished(d: &Drift) -> bool {
 /// A host the inventory names that gave no answer is a `no-answer` row. Returns
 /// the rows, the transport's description, and a row per group whose inventory
 /// could not be read (nothing about its hosts is then known).
-fn read_expected(repo: &Path, env: &str, only: Option<&str>) -> Result<(Vec<Drift>, String, Vec<Check>)> {
-    let (mut rows, t, _) = read_rows(repo, env, only)?;
+fn read_expected(repo: &Path, env: &str, only: Option<&str>, group: Option<&str>) -> Result<(Vec<Drift>, String, Vec<Check>)> {
+    let (mut rows, t, _) = read_rows(repo, env, only, group)?;
     let n = env.replace('_', "-");
     let mut problems = Vec::new();
     // (component, group) pairs whose hosts were read; a group never provisioned,
@@ -539,8 +547,8 @@ fn unfinished_fix(d: &Drift) -> String {
 }
 
 /// `diff`: what is different from main right now. Exit 3 on any drift or unknown host.
-pub fn diff(repo: &Path, env: &str, only: Option<&str>) -> Result<Report> {
-    let (mut rows, transport, problems) = read_expected(repo, env, only)?;
+pub fn diff(repo: &Path, env: &str, only: Option<&str>, group: Option<&str>) -> Result<Report> {
+    let (mut rows, transport, problems) = read_expected(repo, env, only, group)?;
     // What the end-state model says a site does not run yet is a gap, not an
     // unknown: the plan, the grade and this verb read one source.
     mark_gaps(&mut rows, &mut |site| crate::joinnode::model_services(repo, site).ok());
@@ -615,7 +623,7 @@ fn status_check(n: &str, d: &Drift) -> Check {
 /// The push converger's `machines` (gate D): every host the environment's reads
 /// grade, the way `status` reads them, sorted and once each.
 pub(crate) fn machines(repo: &Path, env: &str) -> Result<Vec<String>> {
-    let (rows, _, _) = read_expected(repo, env, None)?;
+    let (rows, _, _) = read_expected(repo, env, None, None)?;
     let mut hosts: Vec<String> = rows.iter().filter(|d| grade(d).is_some()).map(|d| d.host.clone()).collect();
     hosts.sort();
     hosts.dedup();
@@ -626,7 +634,7 @@ pub(crate) fn machines(repo: &Path, env: &str) -> Result<Vec<String>> {
 /// for a component, read and graded as `status` reads it. `Ok(None)` when the
 /// machine has no record; `Err` when it was not read (C7: unknown).
 pub(crate) fn record(repo: &Path, env: &str, machine: &str, component: &str) -> Result<Option<crate::converger::Record>> {
-    let (rows, _, _) = read_expected(repo, env, Some(component))?;
+    let (rows, _, _) = read_expected(repo, env, Some(component), None)?;
     let Some(d) = rows.iter().find(|d| d.host == machine && d.component == component) else { return Ok(None) };
     match (grade(d), d.state.as_str()) {
         (Some(Verdict::Unknown), _) => Err(goat_errors::coded(
@@ -651,7 +659,7 @@ pub(crate) fn record(repo: &Path, env: &str, machine: &str, component: &str) -> 
 /// so the three never disagree about a machine (gate row C3). Reads only: no
 /// play runs and no file is written. Exit 3 while any machine is pending or unknown.
 pub fn status(repo: &Path, env: &str, only: Option<&str>) -> Result<Report> {
-    let (mut rows, _transport, mut checks) = read_expected(repo, env, only)?;
+    let (mut rows, _transport, mut checks) = read_expected(repo, env, only, None)?;
     // As `diff` reads it: a component the end-state model marks a gap at its
     // site is a gap, so the two verbs agree about the machine.
     mark_gaps(&mut rows, &mut |site| crate::joinnode::model_services(repo, site).ok());
@@ -1538,7 +1546,7 @@ sys.exit(rc)
             from_verify(&r, c, &hosts, &mut by_verify);
             verify_args.extend(["--verify".to_string(), format!("{c}={}", save(&format!("verify-{c}.json"), &r))]);
         }
-        let d = diff(repo, "zagros", None).unwrap();
+        let d = diff(repo, "zagros", None, None).unwrap();
         let diff_json = save("diff.json", &d);
         let by_diff = from_rows(&d);
         // The expected table, written out: what each machine is.

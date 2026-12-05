@@ -942,6 +942,7 @@ What is different from main right now (C8): main's declared ref against each hos
 |---|---|---|
 | `--env <ENV>` | The environment (the pins' goatnet key) |  |
 | `--all` | Every component the environment runs (the default without a component) |  |
+| `--group <GROUP>` | One member group of the environment instead of every member: a site's own comparison, which another site's drift does not fail |  |
 
 ## `goatbuilder runs`
 
