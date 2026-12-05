@@ -437,3 +437,4 @@ not_kept:
   bundle: copies every image the site's pins name with crane, from the checkout's ops/pins/fleet-pins.yaml, which this repository declares for no deployment; there is no fixture for it yet
   labels: writes a label sheet, one HTML file per paper size, to --out from an inventory group; it prints no -o json document
   secrets: prints no -o json document
+  lock: reads and writes the overlay's goatnet-locks branch, so its document depends on git refs this repository does not hold; there is no fixture for it yet

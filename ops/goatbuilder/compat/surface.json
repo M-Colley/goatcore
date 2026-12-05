@@ -1109,6 +1109,31 @@
    ]
   }
  },
+ "goatbuilder lock": {
+  "args": [
+   {
+    "name": "ARGS",
+    "required": true
+   }
+  ],
+  "flags": {},
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ]
+  }
+ },
  "goatbuilder pins": {
   "args": [],
   "flags": {
