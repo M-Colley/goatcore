@@ -21,6 +21,10 @@ GROUP_VARS="herd_connector_enabled: true
 herd_connector_image: \"$STAND_IN_IMAGE\"
 herd_connector_site: zagros
 herd_connector_console_ws_url: wss://herd.zagros.example.org/ws/gear-connector"
+# Phase 13's SPIRE agent reads the goatnet's SPIRE images, which a member group gets
+# in its pins.yml: the goatnet's spire and spire-agent rows, kept as this checkout's
+# fleet-pins.yaml has them and rendered for the group at their fleet pins (run.sh).
+PUBLIC="spire spire-agent"
 CONNECTOR_ROW=network-jump-connector-runs
 SSH_ROW=network-jump-accepts-only-ssh
 ROW_VARS=(network_jump_host="$NODE" has_network_jump_node=true)

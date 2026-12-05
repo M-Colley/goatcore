@@ -16,10 +16,17 @@ site:
   absent_reason: network_jump_absent_reason
   standup: phase-14
 # herd-connector has no public image, and its role's default is a placeholder.
+# Phase 13's SPIRE agent (spire-agent-deploy.yml) reads the goatnet's SPIRE
+# images, which reach the machine only through its group's pins.yml:
+# `goatbuilder pins` writes that file for a member group of the goatnet alone.
 inputs:
   - var: herd_connector_image
     refuse: [PENDING]
     why: "herd-connector has no public image: set herd_connector_image in group_vars to an image you supply, pinned by its index digest (the herd-connector role's README in goatstuff)"
+  - var: spire_server_image
+    why: "phase 13's SPIRE agent reads the goatnet's SPIRE images from the group's pins.yml, which goatbuilder pins writes only for a member group of the goatnet: list the machine's group under the goatnet's members in ops/pins (fleet-pins.yaml, or lite-pins.yaml on a goatlite), then run goatbuilder pins and sign the goatnet's intent again"
+  - var: spire_agent_image
+    why: "phase 13's SPIRE agent reads the goatnet's SPIRE images from the group's pins.yml, which goatbuilder pins writes only for a member group of the goatnet: list the machine's group under the goatnet's members in ops/pins (fleet-pins.yaml, or lite-pins.yaml on a goatlite), then run goatbuilder pins and sign the goatnet's intent again"
 phases:
   # An agent-only SPIRE node attesting to the site's own server (ADR 1164), on
   # the path the site declares for the attestation port.

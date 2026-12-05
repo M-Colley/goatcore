@@ -94,9 +94,12 @@ fn zagros() -> tempfile::TempDir {
     for site in ["zagros", "zagros_b", "zagros_c"] {
         write(d.join(format!("ops/ansible/group_vars/{site}_simple_boundary_hosts/vars.yml")), "simple_bn:\n  node: sb-1\n  feeds: [radar-a]\n");
     }
-    // network-jump's input, which join-node refuses a machine without (GB-414).
+    // network-jump's inputs, which join-node refuses a machine without (GB-414):
+    // the connector's image, and the goatnet's SPIRE images, as goatbuilder pins
+    // writes them into a member group's pins.yml.
     for site in ["zagros", "zagros_b", "zagros_c"] {
         write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/vars.yml")), "herd_connector_image: \"ghcr.io/example-org/herd-connector:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001\"\n");
+        write(d.join(format!("ops/ansible/group_vars/{site}_network_jump_hosts/pins.yml")), "spire_server_image: \"ghcr.io/spiffe/spire-server:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000002\"\nspire_agent_image: \"ghcr.io/spiffe/spire-agent:1.11.2@sha256:0000000000000000000000000000000000000000000000000000000000000003\"\n");
     }
     for site in ["zagros-b", "zagros-c"] {
         write(

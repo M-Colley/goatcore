@@ -100,6 +100,25 @@ class ThenNetworkJump(unittest.TestCase):
         pinned = {c.get("var") for c in fleet["components"].values()}
         self.assertTrue({"spire_server_image", "spire_agent_image"} <= pinned)
 
+    def test_the_vm_type_supplies_every_input_its_target_type_declares(self):
+        # join-node refuses a machine without one of its type's inputs before any phase
+        # (GB-414). The VM type gives each, in its group or host vars, or as a fleet-pins
+        # row rendered into its group's pins.yml at the fleet pin (PUBLIC, read from
+        # fleet-pins.yaml by ops/e2e/vm/run.sh, never typed).
+        target = yaml.safe_load((ROOT / "ops/goatbuilder/targets/network-jump.yaml").read_text())
+        wanted = {i["var"] for i in target.get("inputs", [])}
+        self.assertTrue({"herd_connector_image", "spire_server_image", "spire_agent_image"} <= wanted, wanted)
+        fleet = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())["components"]
+        for arch in ("amd64", "arm64"):
+            script = f'VM_ARCH={arch}; NODE=vm-node-1; . "{TYPE}"; printf "%s\\0" "${{PUBLIC:-}}" "$GROUP_VARS" "$HOST_VARS"'
+            public, group_vars, host_vars = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                                           timeout=30, check=True).stdout.split("\0")[:3]
+            given = set((yaml.safe_load(group_vars) or {}).keys()) | set((yaml.safe_load(host_vars) or {}).keys())
+            for name in public.split():
+                self.assertIn(name, fleet, f"PUBLIC names {name}, which is no row of fleet-pins.yaml")
+                given.add(fleet[name]["var"])
+            self.assertEqual(wanted - given, set(), f"{arch}: inputs the VM type does not give")
+
     def test_the_pins_are_the_vm_types_and_the_declarations_parse(self):
         body = self.leg().splitlines()
         lines = [l.strip() for l in body if l.strip().startswith(("GS_REF=", "GS_IMAGE=", "case \"$GS_REF", "NJG="))]
