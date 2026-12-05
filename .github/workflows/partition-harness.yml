@@ -372,8 +372,12 @@ jobs:
           ops/postgres/spock/tests/partition-harness/run.sh
           portal-c1-leaf-quarantine-after-range-move
           portal-c1-ledger-line-both-sides
+          portal-c2-custody-restamp-by-hub
+          portal-c2-enrolment-arrives-from-non-owner
           portal-c2-local-rule-decide-owner-only
           portal-c2-local-rule-ratify-at-a-arrival-lapse-at-b
+          portal-c2-restamp-after-reallocation
+          portal-c2-restamp-arrives-from-non-hub
           portal-c2-slot-claim-off-range-refused
           portal-c4-alias-both-sides
           portal-c5-affiliation-repair-off-hub-refused
