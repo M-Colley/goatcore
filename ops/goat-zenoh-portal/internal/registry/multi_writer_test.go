@@ -375,3 +375,181 @@ func TestSiteNameIsLocalState(t *testing.T) {
 		t.Error("Tables is not every local and replicated table")
 	}
 }
+
+// An org's offboarding is a revocation (design §3.1 class 3, kind portal.vendor,
+// inventory row P8). The delete appends a ledger row naming the org's id, not
+// its prefix, so a replay of the row after the prefix names a new org leaves
+// the new org. The ledger row arriving from another site removes the org there
+// with everything that references it: Spock's apply runs with
+// session_replication_role = replica, where foreign-key cascades do not run.
+// Neither writes a second ledger row.
+func TestVendorOffboardIsALedgerRow(t *testing.T) {
+	r := open(t)
+	ctx := t.Context()
+	db := r.DB()
+	rows := func(id string) int {
+		t.Helper()
+		var n int
+		if err := db.GetContext(ctx, &n,
+			`SELECT count(*) FROM goat_revocations WHERE kind = 'portal.vendor' AND subject_id = $1 AND action = 'revoke'`, id); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	orgID := func(prefix string) string {
+		t.Helper()
+		var id string
+		if err := db.GetContext(ctx, &id, `SELECT id FROM vendors WHERE prefix = $1`, prefix); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// asReplica runs stmt as Spock's apply does.
+	asReplica := func(stmt string, args ...any) {
+		t.Helper()
+		tx, err := db.BeginTxx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// withChildren gives the org a row in every table that references it,
+	// directly or through its topic.
+	withChildren := func(prefix string) {
+		t.Helper()
+		if err := r.CreateVendor(ctx, &registry.Vendor{Prefix: prefix, DisplayName: prefix}); err != nil {
+			t.Fatal(err)
+		}
+		topic, err := r.CreateTopic(ctx, &registry.Topic{VendorPrefix: prefix, KeyPattern: prefix + "/sys/x/v1", Format: "json"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{
+			`INSERT INTO topic_schemas (topic_id, version, file_path, size_bytes, sha256, uploaded_at, uploaded_by) VALUES ($1::bigint, 'v1', 'f', 1, 's', 1, 'u')`,
+			`INSERT INTO topic_code_examples (topic_id, language, code, updated_at, updated_by) VALUES ($1::bigint, 'go', 'c', 1, 'u')`,
+		} {
+			if _, err := db.ExecContext(ctx, q, topic); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, q := range []string{
+			`INSERT INTO envelopes (anchor, min_msgs_per_s, mean_msgs_per_s, high_msgs_per_s, max_msgs_per_s,
+			   min_bytes_per_s, mean_bytes_per_s, high_bytes_per_s, max_bytes_per_s, created_at, updated_at)
+			 VALUES ($1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)`,
+			`INSERT INTO vendor_topic_activity (prefix, topic, first_seen_at, last_seen_at) VALUES ($1, 't', 1, 1)`,
+			`INSERT INTO vendor_api_keys (vendor_id, api_key_sha256, created_at) SELECT id, 'd-' || prefix, 1 FROM vendors WHERE prefix = $1`,
+		} {
+			if _, err := db.ExecContext(ctx, q, prefix); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// children names the tables that still hold a row of the org.
+	children := func(prefix, id string) []string {
+		t.Helper()
+		var left []string
+		for _, q := range []string{
+			`SELECT count(*) FROM topics WHERE vendor_prefix = $1`,
+			`SELECT count(*) FROM topic_schemas WHERE topic_id IN (SELECT portal_derived_id('topic', $1, $1 || '/sys/x/v1'))`,
+			`SELECT count(*) FROM topic_code_examples WHERE topic_id IN (SELECT portal_derived_id('topic', $1, $1 || '/sys/x/v1'))`,
+			`SELECT count(*) FROM envelopes WHERE anchor = $1`,
+			`SELECT count(*) FROM vendor_topic_activity WHERE prefix = $1`,
+		} {
+			var n int
+			if err := db.GetContext(ctx, &n, q, prefix); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				left = append(left, q)
+			}
+		}
+		var n int
+		if err := db.GetContext(ctx, &n, `SELECT count(*) FROM vendor_api_keys WHERE vendor_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			left = append(left, "vendor_api_keys")
+		}
+		return left
+	}
+
+	// Offboarding here: one ledger row, naming the org's id.
+	if err := r.CreateVendor(ctx, &registry.Vendor{Prefix: "civet", DisplayName: "civet"}); err != nil {
+		t.Fatal(err)
+	}
+	civet := orgID("civet")
+	if err := r.DeleteVendor(ctx, "civet"); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(civet); n != 1 {
+		t.Fatalf("ledger rows for an offboarded org = %d, want 1", n)
+	}
+
+	// Another site's offboarding of dingo arrives, after dingo gained rows here.
+	withChildren("dingo")
+	dingo := orgID("dingo")
+	if left := children("dingo", dingo); len(left) != 6 {
+		t.Fatalf("the org's rows were made in %d of 6 tables", len(left))
+	}
+	asReplica(`INSERT INTO goat_revocations (kind, subject_id, action, site) VALUES ('portal.vendor', $1, 'revoke', 'site_b')`, dingo)
+	if _, err := r.GetVendor(ctx, "dingo"); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("org after another site's offboarding arrived: %v, want ErrNotFound", err)
+	}
+	if left := children("dingo", dingo); len(left) > 0 {
+		t.Fatalf("rows of the org left after its offboarding arrived: %v", left)
+	}
+	if n := rows(dingo); n != 1 {
+		t.Fatalf("ledger rows after the arrival = %d, want 1 (removing the org here records nothing more)", n)
+	}
+
+	// The other site's delete of the org row arrives first (no edit here).
+	withChildren("emu")
+	emu := orgID("emu")
+	asReplica(`DELETE FROM vendors WHERE id = $1`, emu)
+	if left := children("emu", emu); len(left) > 0 {
+		t.Fatalf("rows of the org left after its delete arrived: %v", left)
+	}
+
+	// The hub's re-issue of an org row deletes and re-inserts it: its rows stay.
+	withChildren("fossa")
+	fossa := orgID("fossa")
+	if _, err := db.ExecContext(ctx, `SELECT portal_resave_vendor($1)`, fossa); err != nil {
+		t.Fatal(err)
+	}
+	if kept := children("fossa", fossa); len(kept) != 6 {
+		t.Fatalf("rows of a re-issued org kept in %d of 6 tables, want all", len(kept))
+	}
+
+	// A prefix back in the pool can name a new org; its offboarding is recorded
+	// too, and a replay of the old org's ledger row leaves the new org.
+	if err := r.CreateVendor(ctx, &registry.Vendor{Prefix: "civet", DisplayName: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	asReplica(`INSERT INTO goat_revocations (kind, subject_id, action, site) VALUES ('portal.vendor', $1, 'revoke', 'site_a')`, civet)
+	if _, err := r.GetVendor(ctx, "civet"); err != nil {
+		t.Fatalf("new org on a reused prefix after the old org's ledger row was replayed: %v, want kept", err)
+	}
+	civet2 := orgID("civet")
+	if err := r.DeleteVendor(ctx, "civet"); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(civet2); n != 1 {
+		t.Fatalf("ledger rows for the new org on a reused prefix = %d, want 1", n)
+	}
+
+	// The kind check names every portal kind.
+	for _, k := range []string{"portal.api_key", "portal.grant", "portal.network_admin", "portal.carriage_rule", "portal.vendor"} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO goat_revocations (kind, subject_id, action) VALUES ($1, 'kind-check', 'revoke')`, k); err != nil {
+			t.Errorf("kind %s refused: %v", k, err)
+		}
+	}
+}

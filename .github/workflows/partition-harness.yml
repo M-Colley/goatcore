@@ -250,6 +250,7 @@ jobs:
           portal-c2-carriage-rule-edit-owner-only
           portal-c2-carriage-generation-owner-only
           portal-c3-grant-revoke-both-sides
+          portal-c3-offboard-at-a-edit-at-b
           portal-c3-carriage-revoke-at-a-extend-at-b
           portal-c4-probation-hold-both-sides
           portal-c4-org-rule-both-sides
