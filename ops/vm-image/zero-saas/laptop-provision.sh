@@ -22,6 +22,11 @@ sudo cloud-init status --wait >/dev/null || true
 # wait on DPkg::Lock::Timeout, so the wait comes first.
 sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer
 sudo systemd-run --quiet --wait --property=After=apt-daily.service --property=After=apt-daily-upgrade.service true
+# This VM is saved and booted for every run, and stopped timers come back on that boot:
+# an unattended upgrade mid-run restarts systemd-networkd and drops the run's resolver
+# settings. Masked once no run is going, the apt units stay off in the saved image.
+sudo systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service >/dev/null 2>&1
+sudo systemctl disable --now unattended-upgrades.service >/dev/null 2>&1
 echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/90-lab-apt-lock-timeout >/dev/null
 sudo apt-get -o Acquire::Retries=3 update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq \

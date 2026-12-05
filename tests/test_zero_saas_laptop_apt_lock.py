@@ -88,6 +88,28 @@ class WaitsBeforeTheFirstAptCall(unittest.TestCase):
         self.assertTrue(any(re.search(r'DPkg::Lock::Timeout "\d{3,}";', c) for c in written), calls)
 
 
+class NoAptRunWhenTheSavedImageBoots(unittest.TestCase):
+    """The laptop image is saved after provisioning and booted for every run. Stopped
+    timers come back on that boot: apt-daily-upgrade then fired mid-run, upgraded
+    packages, and needrestart restarted systemd-networkd, which dropped the run's
+    resolver settings (founder.sh sets them with resolvectl), so the laptop could no
+    longer resolve an outside name. Masked units stay off in the saved image."""
+
+    def test_the_apt_units_are_masked_and_unattended_upgrades_disabled_after_the_wait(self):
+        calls = [c for c in WaitsBeforeTheFirstAptCall().run_head() if not c.startswith("  stdin:")]
+        wait = next(i for i, c in enumerate(calls) if c.startswith("systemd-run") and "--wait" in c)
+        masks = [(i, c) for i, c in enumerate(calls) if c.startswith("systemctl mask")]
+        self.assertTrue(masks, calls)
+        masked = " ".join(c for _, c in masks)
+        for unit in ("apt-daily.timer", "apt-daily-upgrade.timer", "apt-daily.service", "apt-daily-upgrade.service"):
+            self.assertIn(unit, masked)
+        # Masked once a run already started has ended: --now would stop it partway.
+        self.assertTrue(all(i > wait for i, _ in masks), calls)
+        self.assertNotIn("--now", masked)
+        self.assertTrue(any(c.startswith("systemctl disable") and "unattended-upgrades.service" in c
+                            for c in calls[wait:]), calls)
+
+
 class EveryAptCallComesAfter(unittest.TestCase):
     def test_no_apt_call_before_the_timeout_is_set(self):
         lines = TEXT.splitlines()

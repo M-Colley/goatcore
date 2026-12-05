@@ -21,7 +21,8 @@ account", since an account is always reached over the network.
   (`laptop-provision.sh`, tutorial 00 section 1: the packages, the checkout, the two
   programs, Ansible, the browser, and the Go modules phase 1 builds from). It first stops
   the VM's apt timers and waits for an apt run its first boot started, so its own apt calls
-  do not meet a held lock.
+  do not meet a held lock, then masks the apt units, so no apt runs when the saved image
+  boots for a run.
 
 ## How
 
