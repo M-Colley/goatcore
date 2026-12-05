@@ -5,3 +5,7 @@ docs/operations/goat-ha-dev-validation.md  the invalidation drill sets a small c
 ops/postgres/spock/tests/site-rebuild/run.sh  the lab test sets a small cap on purpose, to invalidate slots quickly; it is not a statement of the configured cap
 ops/postgres/spock/tests/kratos-reseed/run.sh  the lab test sets a small cap on purpose, to invalidate slots quickly; it is not a statement of the configured cap
 ops/ansible/roles/pgbackrest/tests/wal-retention-governor/run.sh  the test sets a small cap on purpose, to invalidate a slot quickly; it is not a statement of the configured cap
+ops/ansible/roles/postgres-spock-plan/tasks/main.yml  the deploy plan reads the cap from the pin's postgresql.conf, whatever size it is written in, to check the disk before a host moves; it is not a statement of the configured cap
+ops/scripts/join-readiness.py  GB-585's free-disk floor (8 GiB, or twice the cap it reads from each site) is a disk requirement, not a statement of the configured cap
+docs/reference/errors/GB-585.md  GB-585's free-disk floor (8 GiB, or twice the cap read from the site) is a disk requirement, not a statement of the configured cap
+ops/errors/catalog.d/GB-585.yaml  GB-585's free-disk floor (8 GiB, or twice the cap read from the site) is a disk requirement, not a statement of the configured cap

@@ -94,6 +94,59 @@
       Nothing moved. Check the digest is published for this host's architecture and the
       registry is reachable from it.
 
+# The cap a host runs with after the move: its own ALTER SYSTEM value when it
+# has one (postgresql.auto.conf survives the move, as on a pair's primary),
+# otherwise the pin's postgresql.conf (a bare number there is megabytes),
+# otherwise PostgreSQL's default, -1 (no cap), which is refused.
+- name: postgres-spock-plan | the slot WAL cap the pin sets
+  ansible.builtin.set_fact:
+    _pgp_pin_cap: >-
+      {{ (_pgp_conf.stdout | regex_search("(?m)^\s*max_slot_wal_keep_size\s*=\s*'?(-?[0-9]+\s*[kMGT]?B?)'?\s*(#.*)?$", '\1')
+          or ['-1']) | first | replace(' ', '') | regex_replace('^([0-9]+)$', '\1MB') }}
+  when: (_pgp_self_raw.stdout | from_json).image != postgres_spock_image
+
+- name: postgres-spock-plan | read the free space under PGDATA and the slot WAL cap it will run with
+  ansible.builtin.shell: |
+    set -euo pipefail
+    q() { docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ postgres_spock_container | quote }} psql -X -q -At -U postgres -c "$1"; }
+    dd=$(q "SELECT setting FROM pg_catalog.pg_settings WHERE name = 'data_directory'")
+    if [ "$(q "SELECT coalesce(sourcefile, '') LIKE '%postgresql.auto.conf' FROM pg_catalog.pg_settings WHERE name = 'max_slot_wal_keep_size'")" = t ]; then
+      cap=$(q "SELECT pg_catalog.pg_size_bytes(pg_catalog.current_setting('max_slot_wal_keep_size'))")
+    else
+      cap=$(q "SELECT pg_catalog.pg_size_bytes('{{ _pgp_pin_cap }}')")
+    fi
+    free=$(docker exec {{ postgres_spock_container | quote }} df -Pk "$dd" | awk 'NR == 2 {print $4 * 1024}')
+    echo "$free|$cap"
+  args:
+    executable: /bin/bash
+  register: _pgp_disk
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+  when:
+    - (_pgp_self_raw.stdout | from_json).image != postgres_spock_image
+    - _pgp_pin_cap is match('^-?[0-9]+([kMGT]B)?$')
+
+- name: postgres-spock-plan | refuse a host without the disk its slot WAL cap needs
+  vars:
+    _out: "{{ _pgp_disk.stdout | default('') }}"
+    _free: "{{ _out.split('|')[0] | int if '|' in _out else 0 }}"
+    _cap: "{{ _out.split('|')[1] | int if '|' in _out else -1 }}"
+    _floor: "{{ (postgres_spock_min_free_gib | int) * 1024 * 1024 * 1024 }}"
+    _need: "{{ [_floor | int, 2 * (_cap | int)] | max }}"
+  ansible.builtin.assert:
+    that:
+      - _out is match('^[0-9]+[|]-?[0-9]+$')
+      - (_cap | int) >= 0
+      - (_free | int) >= (_need | int)
+    fail_msg: >-
+      {{ inventory_hostname }}: {{ ((_free | int) / 1073741824) | round(1) }} GiB free under PGDATA;
+      it needs {{ ((_need | int) / 1073741824) | round(0) | int }} GiB (at least {{ postgres_spock_min_free_gib }} GiB,
+      or twice the slot WAL cap it will run with) before it moves to {{ postgres_spock_image }}. Nothing moved, on
+      any host. Free space on that volume, or move the data to a larger one, then run this deploy again. A cap that
+      cannot be read, or none (-1), is refused too: free/cap read '{{ _out }}', the pin's cap '{{ _pgp_pin_cap }}'.
+    quiet: true
+  when: (_pgp_self_raw.stdout | from_json).image != postgres_spock_image
+
 - name: postgres-spock-plan | the pin's limits
   ansible.builtin.set_fact:
     _pgs_image_limits: >-

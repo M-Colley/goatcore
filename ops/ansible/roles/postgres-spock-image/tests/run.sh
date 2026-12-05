@@ -10,6 +10,7 @@
 #
 # Needs docker (with compose), ansible-playbook, and sudo for the ledger
 # directory, as a GitHub-hosted runner has. Cases:
+#   0  a host short of disk for its slot WAL cap -> refused, nothing moved, no ledger row
 #   1  a raise limited to the primary   -> refused before any ledger row
 #   2  a raise, the pair                 -> standby first; limits 48 on both; streaming; deploy rows
 #   3  a pin that cannot be pulled       -> refused in the plan, nothing moved
@@ -135,6 +136,12 @@ inventory "$W/inventory-swapped.ini" B A
 
 play() { local inv=$1 pin=$2; shift 2; ANSIBLE_ROLES_PATH="$ANS/roles" ANSIBLE_STDOUT_CALLBACK=default ansible-playbook -i "$inv" "$ANS/postgres-spock-deploy.yml" -e target=pair -e "postgres_spock_image=$pin" "$@" > "$W/play.log" 2>&1; }
 I="$W/inventory.ini"
+
+# 0 a host without the disk its slot WAL cap needs (the floor set beyond any disk)
+if ! play "$I" "$HIGH" -e postgres_spock_min_free_gib=1000000 && grep -q "GiB free under PGDATA" "$W/play.log" \
+   && [ "$(img pgs-test-a)" = "$LOW" ] && [ "$(img pgs-test-b)" = "$LOW" ] \
+   && [ -z "$(newest "$W/ledger-a")" ] && [ -z "$(newest "$W/ledger-b")" ]; then
+  ok "0 a host short of disk for its slot WAL cap is refused, nothing moved, no ledger row"; else bad "0"; tail -20 "$W/play.log"; fi
 
 # 1 a raise limited to the primary, while its standby is on LOW
 if ! play "$I" "$HIGH" --limit ha && grep -q "must be on the pin first" "$W/play.log" \

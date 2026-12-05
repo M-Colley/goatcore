@@ -34,6 +34,9 @@
         q postgres "SELECT 'lost', slot_name FROM pg_replication_slots WHERE wal_status = 'lost' AND NOT active"
         q postgres "SELECT 'origins', count(*) FROM pg_replication_origin_status"
         q postgres "SELECT 'orphan', local_id FROM pg_replication_origin_status WHERE external_id IS NULL"
+        q postgres "SELECT 'walcap', pg_size_bytes(current_setting('max_slot_wal_keep_size'))"
+        dd=$(q postgres "SELECT setting FROM pg_settings WHERE name = 'data_directory'")
+        printf 'pgfree|%s\n' "$(docker exec "$c" df -Pk "$dd" 2>/dev/null | awk 'NR == 2 {print $4 * 1024}')"
         {% for db in readiness_dbs %}
         q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
         {% endfor %}

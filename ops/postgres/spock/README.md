@@ -97,28 +97,51 @@ The bits of `postgresql.conf` that matter for replication correctness
 Each site holds one logical replication slot, and one WAL sender, for every
 other site that subscribes to each replicated database (`netbird` from
 `spock-mesh-peering`, `kratos` and `hydra` from `ory-narrow-repset`), and one
-more for a streaming standby when the site has a pair. With three databases
-that is three for each other site, so the earlier limit of 10 ran out at a
-four-site goatnet: 9 logical slots and a standby's fill all 10, leaving none
-for another subscriber. The image allows 32 of each. A change of either setting takes effect only when Postgres restarts. On
-a site with a streaming pair, the standby needs values at least as large as
-the primary's, so it restarts on the new image first.
+more for a streaming standby when the site has a pair. With D replicated
+databases and N sites in a full mesh that is D × (N − 1) slots and senders,
+plus the standby's.
 
-The background workers ran out first. A site runs one Spock apply worker for
-each subscription it holds, so three for each other site; one Spock manager for
-each of the three databases; and three more: the Spock supervisor, the
-`spock_failover_slots` worker and Postgres's logical replication launcher. That
-is 3 × sites + 3: measured as 12 at three sites, 15 at four and 18 at five,
-with every subscription `replicating` (Spock 5.0.11, PostgreSQL 16.15). The
-earlier `max_worker_processes` of 16 therefore held four sites. At five, one
-database's Spock manager did not start, and none of that database's
-subscriptions reached `replicating`. Parallel queries take their workers from
-the same pool (`max_parallel_workers`, 8 by default). `max_worker_processes` is
-48: the 36 that the 11 sites the slots allow need, and the 8 parallel workers.
-With 48, a mesh of eleven sites ran 36 workers at each site, with all 330 subscriptions
-`replicating`.
-Like the slots, it takes effect only at a restart, and a pair's standby needs a
-value at least as large as the primary's, so it restarts first.
+A site also runs one Spock apply worker for each subscription it holds (D for
+each other site), one Spock manager for each replicated database, and three
+more: the Spock supervisor, the `spock_failover_slots` worker and Postgres's
+logical replication launcher. That is D × N + 3 background workers, measured
+with three databases as 12 at three sites, 15 at four and 18 at five (Spock
+5.0.11, PostgreSQL 16.15). A site short of workers does not start a database's
+Spock manager, and none of that database's subscriptions reaches
+`replicating`. Parallel queries take their workers from the same pool
+(`max_parallel_workers`, 8 by default).
+
+| Setting | Value | Holds |
+|---|---|---|
+| `max_replication_slots` | 64 | D × (N − 1) + 1: 57 at four databases and 15 sites |
+| `max_wal_senders` | 64 | the same count |
+| `max_worker_processes` | 96 | D × N + 3 + 8 parallel: 71 at four databases and 15 sites |
+
+Plan for at most 15 sites at four databases: that leaves 7 slots and senders
+spare for a reseed's temporary slots and a second standby. Sixteen sites take 61
+of 64, with 3 spare. Four databases is island mode's count once the admin stores
+share one database (ADR 1296). The cost of each process was measured on a three-site mesh of four
+databases (`docs/measurements/spock-process-cost-2026-12/`): a WAL sender used
+about 1.7 MiB of private memory and 2.6 MiB proportional, an apply worker about
+1.6 MiB and 3.0 MiB, each under 0.4 % of a core at 4 rows a second per
+database. At 16 sites that projects to about 340 MiB and 38 % of one core per
+site at that write rate, inside the smallest supported host (4 GiB, 2 vCPU).
+CPU grows with the write rate, because every sender reads the whole WAL; a
+sender's decoding buffer is bounded by `logical_decoding_work_mem` before it
+spills to disk.
+
+A change of any of these settings takes effect only when Postgres restarts. On
+a site with a streaming pair the standby needs values at least as large as the
+primary's, so it restarts on the new image first.
+
+Going back to the previous image (32 slots and senders, 48 workers, a 1 GB slot
+WAL cap) is safe only while the site uses no more than it allows. Read before
+moving the pin back: `SELECT count(*) FROM pg_replication_slots` must be at most
+32, and the WAL its slots retain,
+`SELECT max(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots`,
+at most 1 GB. Above 32 slots the previous image refuses to start; above 1 GB of
+retained WAL it invalidates the slots behind it at its first checkpoint, and
+those subscribers must be seeded again.
 
 ## The slot WAL cap
 
@@ -129,7 +152,7 @@ it, and both values are meant:
 
 | Where | Value | Which Postgres |
 |---|---|---|
-| This image's `conf/postgresql.conf`, which every site's `postgres-a` starts with (`-c config_file=`) | 1 GB | every site |
+| This image's `conf/postgresql.conf`, which every site's `postgres-a` starts with (`-c config_file=`) | 4 GB | every site |
 | The `postgres-streaming-replication` role, variable `postgres_max_slot_wal_keep_size`, written with `ALTER SYSTEM` | 6 GB | the primary of a site with a streaming pair (`intra_site_pair: true`), and its standby, whose data directory is a copy of the primary's |
 
 Postgres reads `postgresql.auto.conf`, where `ALTER SYSTEM` writes, after the
@@ -141,19 +164,23 @@ The two differ because the hosts do. A site with a streaming pair runs its
 database on the storage tier sized for it, and holds a slot's WAL for longer
 outages: 6 GB is about 18 hours at the write rate measured during F-093
 (about 330 megabytes an hour), and days at a normal rate. A site with no pair may be
-one small machine, such as a goatlite or a phone node, and the image keeps its
-cap at 1 GB. All of a site's slots share one WAL stream, so the cap bounds the
-WAL the site keeps in total, from its furthest-behind slot, not per slot.
+one small machine, such as a goatlite or a phone node, and the image sets its
+cap at 4 GB. All of a site's slots share one WAL stream, so the cap bounds the
+WAL the site keeps in total, from its furthest-behind slot, not per slot: a site
+needs free space under its PGDATA of at least 8 GiB, or twice its cap if that is
+larger. join-node phase 0 checks this on every existing Spock site before a new
+site joins (GB-585), and the postgres-spock deploy play checks it on every host,
+against the cap the host will run with, before any host moves.
 
 Most of what counts against the cap is not data. `archive_timeout` closes a
 part-filled 16 MB segment so it can be archived, and each close moves the WAL
 position to the next segment boundary; the cap counts WAL position. At one
 minute that is 16 MB a minute of position whatever the write rate (measured on
 an idle founder: under 0.05 MB a minute of real WAL), which spends the image's
-cap in about an hour. The `pgbackrest` role's `wal-retention-governor` therefore
+cap in about four hours. The `pgbackrest` role's `wal-retention-governor` therefore
 holds `archive_timeout` at one minute while every logical slot keeps up and
 moves it to 15 minutes once one falls 15 segments behind, so an absent
-subscriber's slot lasts about 16 hours at an idle site instead of one.
+subscriber's slot lasts about 2.7 days at an idle site instead of four hours.
 Replication to connected subscribers streams per commit and does not depend on
 `archive_timeout`.
 

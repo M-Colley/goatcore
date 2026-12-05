@@ -30,6 +30,9 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
           goat_zenoh_connect_endpoints of its own: goat-zenoh renders the
           router-peer ACL subject only when that list is non-empty, so a site
           with none denies every peer router and no peer data reaches it.
+  GB-585  each existing Spock site has free space under its PGDATA of at least
+          8 GiB or twice its max_slot_wal_keep_size, whichever is larger: the
+          slots the new site takes may hold that much WAL there.
   GB-509  a joining site does not take fabric-health's identity from SPIRE:
           a second site has no SPIRE agent, and fabric-health would crash-loop
           on the agent socket.
@@ -59,7 +62,7 @@ from pathlib import Path
 import yaml
 
 MIN_FREE_BYTES = 2 * 1024 ** 3
-SHIPPED_SLOTS = 32  # ops/postgres/spock/conf/postgresql.conf (#1039)
+SHIPPED_SLOTS = 64  # ops/postgres/spock/conf/postgresql.conf
 ENV_RE = re.compile(r"""lookup\(\s*["']env["']\s*,\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\)""")
 UNRESOLVED_PREFIXES = ("op://", "bw://")
 
@@ -331,6 +334,8 @@ class PeerState:
     orphans: list[str] = field(default_factory=list)
     subs: list[tuple[str, str, str, str]] = field(default_factory=list)  # db, name, status, provider
     suberr: list[str] = field(default_factory=list)  # databases whose subscriptions could not be read
+    walcap: int | None = None  # max_slot_wal_keep_size in bytes (-1: unlimited)
+    pgfree: int | None = None  # bytes free on the volume holding PGDATA
 
 
 def parse_peer(stdout: str) -> PeerState:
@@ -352,6 +357,10 @@ def parse_peer(stdout: str) -> PeerState:
                 st.origins = int(f[1])
             elif k == "orphan" and len(f) > 1:
                 st.orphans.append(f[1])
+            elif k == "walcap" and len(f) > 1:
+                st.walcap = int(f[1])
+            elif k == "pgfree" and len(f) > 1 and f[1]:
+                st.pgfree = int(float(f[1]))
             elif k == "suberr" and len(f) > 1:
                 st.suberr.append(f[1])
             elif k == "sub" and len(f) > 4:
@@ -400,7 +409,10 @@ def check_peer(res: Result, peer: str, st: PeerState | None, unreachable: str | 
     if st.orphans:
         orphan_note = f"; {len(st.orphans)} orphaned origin state(s) (local id {', '.join(st.orphans)}: a dropped subscription left them, they survive a restart and count against the limit)"
     if not room_ok:
-        raise_hint = f" Its limit is {st.max_slots}; the shipped image sets {SHIPPED_SLOTS}: ALTER SYSTEM SET max_replication_slots = {SHIPPED_SLOTS}; ALTER SYSTEM SET max_wal_senders = {SHIPPED_SLOTS}; then restart its Postgres." if st.max_slots < SHIPPED_SLOTS else ""
+        raise_hint = (f" Its limit is {st.max_slots}; the shipped image sets {SHIPPED_SLOTS}: move the goatnet's postgres_spock_image pin"
+                      " (ops/pins/fleet-pins.yaml, through the release ladder) to the shipped image and deploy it with"
+                      " ops/ansible/postgres-spock-deploy.yml, which moves a streaming standby before its primary."
+                      " Do not ALTER SYSTEM a primary: it would sit above its standby, which pauses replay, and the override would outlast the image.")
         res.fail("GB-504", f"peer {peer} ({host}) has {free_slots} free replication slot(s) and {free_origins} free origin state(s) of {st.max_slots}; {target} needs {need} of each ({', '.join(dbs)}){orphan_note}. Its subscriptions would sit 'down' with 'all replication slots are in use'.{raise_hint}")
     dead = []
     if st.lost:
@@ -412,7 +424,20 @@ def check_peer(res: Result, peer: str, st: PeerState | None, unreachable: str | 
         dead.append(f"{len(retired)} subscription(s) not replicating from provider(s) no inventory declares ({', '.join(provs)}: a retired site), retrying and holding workers: {lines}")
     if dead:
         res.fail("GB-505", f"peer {peer} ({host}) holds dead replication state: " + " | ".join(dead))
-    if room_ok and not dead:
+    disk_ok = True
+    floor = 8 * 1024 ** 3
+    if st.pgfree is None or st.walcap is None:
+        disk_ok = False
+        res.fail("GB-585", f"peer {peer} ({host}): the free space under its PGDATA or its max_slot_wal_keep_size could not be read, so whether its disk holds the WAL the new site's slots may keep is unknown.")
+    else:
+        need_disk = floor if st.walcap < 0 else max(floor, 2 * st.walcap)
+        if st.walcap < 0:
+            disk_ok = False
+            res.fail("GB-585", f"peer {peer} ({host}) has no max_slot_wal_keep_size (-1): a slot the new site takes may hold WAL without limit. Move its postgres_spock_image pin to the shipped image, which sets a cap.")
+        elif st.pgfree < need_disk:
+            disk_ok = False
+            res.fail("GB-585", f"peer {peer} ({host}) has {st.pgfree / 1024 ** 3:.1f} GiB free under its PGDATA; with max_slot_wal_keep_size {st.walcap / 1024 ** 3:.0f} GiB it needs {need_disk / 1024 ** 3:.0f} GiB. Free space on that volume or move the data to a larger one before this site joins.")
+    if room_ok and not dead and disk_ok:
         res.ok.append(f"peer {peer}: {free_slots} free slots, {free_origins} free origin states of {st.max_slots} (needs {need}); no dead replication state{orphan_note}")
 
 

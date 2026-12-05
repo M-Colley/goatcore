@@ -861,7 +861,7 @@ export DEV_EVID=""
 # ops/federation-e2e/env
 export DIRECTORY_REF=""
 
-# ops/postgres/admin-stores-merge/drive.sh, ops/postgres/admin-stores-merge/merge.sh …
+# docs/measurements/spock-process-cost-2026-12/spock-process-cost.sh, ops/postgres/admin-stores-merge/drive.sh …
 export DOCKER=""
 
 # .github/workflows/_image-build.yml
@@ -2078,6 +2078,9 @@ export ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT=""
 
 # ops/ansible/roles/id-admin-console/templates/docker-compose.id-admin-console.yml.j2
 export ID_ADMIN_CONSOLE_PLATFORM=""
+
+# docs/measurements/spock-process-cost-2026-12/spock-process-cost.sh
+export IMAGE=""
 
 # ops/rpi-base-image/00-prerequisites.sh
 export IMAGES_DIR=""

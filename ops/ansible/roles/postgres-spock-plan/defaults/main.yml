@@ -43,3 +43,11 @@ postgres_spock_site_set_params:
 
 # Privilege escalation for docker. Tests set false.
 postgres_spock_become: true
+
+# Before a host moves, the volume holding its PGDATA must have this many GiB
+# free, or twice the slot WAL cap the host will run with after the move if that
+# is larger: the cap bounds the WAL its replication slots may keep there (the
+# image's value and the reason: ops/postgres/spock/README.md, "The slot WAL
+# cap"). Checked here, on every host before any host moves (GB-585 is the same
+# rule at join-node phase 0).
+postgres_spock_min_free_gib: 8
