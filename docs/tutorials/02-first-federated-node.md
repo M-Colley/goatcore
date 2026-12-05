@@ -168,6 +168,21 @@ checkpoint 2 on hardware proves.
    identity store refuses the grant until the hub is named before `join-node`
    wires replication (its phase 13 records the hub at both sites). Without its
    own name, or without the ranges, the site's portal deploy refuses to run.
+   A goatlite renders none of these. For a founder `meadow` and a joiner
+   `meadow-b`, each one host, the founder's `vars.yml` adds
+
+   ```yaml
+   goatnet_hub_site: meadow
+   goatnet_site: meadow
+   goatnet_slot_ranges: "meadow:0-499,meadow_b:500-999"
+   ```
+
+   and the joiner's the same with `goatnet_site: meadow_b`. A site of one
+   host is its `site_id` with `-` written as `_` and no `_a`; the example
+   file's `zagros_a` is a site of two hosts. The render already sets
+   `portal_slot_pool_size: 1000`. The founder reruns nothing for this now:
+   the joiner runs no portal (item 5), `join-node` records the hub at both
+   sites, and the founder's portal takes its name and range at its next deploy.
 3. **The founder turns on replication.** A goatlite founder renders
    `participates_in_spock: false` and `inter_site_spock_topology: none`, so it
    has nothing for a joiner to subscribe to. In the founder's `vars.yml`, and
@@ -232,6 +247,15 @@ checkpoint 2 on hardware proves.
    its own node; the hostnames have A records over the relays, applied. Check
    with `ops/scripts/signal-federation-check.py <joiner-site> --resolve`. A
    joiner that stays off declares `signal_federation_absent_reason` instead.
+   That is the LAN pair's case: a goatlite founder on a LAN has no relays, no
+   public A records and no DNS-01 certificate, and its peers all home on the
+   founder's signal. The joiner's `vars.yml` then says why, in its own words:
+
+   ```yaml
+   signal_federation_absent_reason: "one LAN, no relays: every peer homes on the founder's signal"
+   ```
+
+   Checkpoint 3's signal federation row then reads SKIP and prints this line.
 7. **Reach.** The joiner's machines reachable for the first key seeding, and
    your laptop able to reach both sites: on the goatnet's mesh, or through its
    door (`join-node --via door`, below).

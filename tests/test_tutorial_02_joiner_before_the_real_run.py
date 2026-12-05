@@ -68,6 +68,25 @@ class BeforeTheRealRun(unittest.TestCase):
                          "the section does not give the LAN joiner's enrolment URL")
         self.assertIn(":8443", self.s, "the section does not say when the port is :8443")
 
+    def test_a_goatlite_pair_gets_its_hub_values_written_out(self):
+        # A goatlite renders no hub, site name or slot ranges; a one-host
+        # site's Spock node is its site_id with no `_a`
+        # (roles/spock-mesh-peering/tasks/main.yml), and the joiner runs no
+        # portal, so the founder reruns nothing for them.
+        for needed in ("goatnet_hub_site: meadow", "goatnet_site: meadow_b",
+                       'goatnet_slot_ranges: "meadow:0-499,meadow_b:500-999"'):
+            self.assertIn(needed, self.s, f"the hub item does not write out {needed} for a goatlite pair")
+        self.assertRegex(self.s, r"(?i)founder reruns nothing",
+                         "the hub item does not say whether the founder reruns anything")
+
+    def test_a_lan_pair_declares_signal_federation_off_with_its_line(self):
+        # Signal federation needs the founder's relays, public A records and a
+        # DNS-01 certificate; a LAN goatlite pair has none, and checkpoint 3's
+        # row reads SKIP only on a declared reason.
+        self.assertRegex(self.s, r'signal_federation_absent_reason: "[^"]+"',
+                         "the signal federation item does not give the line a LAN pair writes")
+        self.assertRegex(self.s, r"(?i)LAN", "the signal federation item does not say the LAN pair is the off case")
+
 
 if __name__ == "__main__":
     unittest.main()
