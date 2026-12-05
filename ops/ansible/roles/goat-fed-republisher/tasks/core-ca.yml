@@ -1,0 +1,45 @@
+---
+# Our CA file. The republisher reads it only to verify the core and the edge when it dials
+# them, and it reads it again at each dial (the directory is mounted, so a replaced file is
+# seen). A CA ADDED to it, with nothing removed (a CA rotation's announce), is written without
+# a restart: open sessions keep flowing, and the next dial trusts the added CA. A first
+# placement, a removal or a replacement restarts the republisher as before.
+- name: republisher | our CA file as placed now
+  ansible.builtin.slurp:
+    src: "{{ goat_fed_republisher_dir }}/core-ca.pem"
+  register: _rp_ca_placed
+  failed_when: false
+
+- name: republisher | whether our CA file only adds a CA
+  vars:
+    _blocks: '-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----'
+    _new: "{{ lookup('ansible.builtin.file', goat_fed_republisher_core_ca_src) | regex_findall(_blocks) | map('regex_replace', '\\s', '') | list }}"
+    _old: "{{ (_rp_ca_placed.content | default('') | b64decode) | regex_findall(_blocks) | map('regex_replace', '\\s', '') | list }}"
+  ansible.builtin.set_fact:
+    _rp_ca_add_only: "{{ _old | length > 0 and _old | difference(_new) | length == 0 and _new | difference(_old) | length > 0 }}"
+
+- name: republisher | our CA, a CA only added (no restart; the next dial reads it)
+  ansible.builtin.copy:
+    src: "{{ goat_fed_republisher_core_ca_src }}"
+    dest: "{{ goat_fed_republisher_dir }}/core-ca.pem"
+    owner: "{{ goat_fed_republisher_ca_owner | default('root') }}"
+    group: "{{ goat_fed_republisher_ca_owner | default('root') }}"
+    mode: "0644"
+  when: _rp_ca_add_only | bool
+
+- name: republisher | no restart for a trust add
+  ansible.builtin.debug:
+    msg: >-
+      our CA file only adds a CA to the set the republisher holds; it reads the file at its
+      next dial, so its open sessions are kept.
+  when: _rp_ca_add_only | bool
+
+- name: republisher | our CA
+  ansible.builtin.copy:
+    src: "{{ goat_fed_republisher_core_ca_src }}"
+    dest: "{{ goat_fed_republisher_dir }}/core-ca.pem"
+    owner: "{{ goat_fed_republisher_ca_owner | default('root') }}"
+    group: "{{ goat_fed_republisher_ca_owner | default('root') }}"
+    mode: "0644"
+  when: not (_rp_ca_add_only | bool)
+  notify: Restart goat fed republisher

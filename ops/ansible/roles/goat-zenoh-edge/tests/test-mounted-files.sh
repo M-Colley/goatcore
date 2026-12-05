@@ -94,6 +94,17 @@ else
   fail "one replaced file: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
+# A CA only ADDED to our CA file still restarts the edge: the edge mounts the file on its
+# own, so a replaced file reaches it only by a restart, and it needs the added CA when it
+# dials our core again after the core's own switch to the next CA.
+all_old; started -60
+{ cat "$T/pki/our-ca.pem"; printf -- '-----BEGIN CERTIFICATE-----\nQ0EtbmV4dA==\n-----END CERTIFICATE-----\n'; } > "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/our-ca.pem"
+if play && [ "$(restarts)" = 1 ]; then
+  pass "a CA added to our CA file: one restart"
+else
+  fail "trust add to our-ca.pem: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
 all_old; started -60; replace peering-inward.pem; replace peering-outward-key.pem; replace partner-ca.pem
 if play && [ "$(restarts)" = 1 ]; then
   pass "several mounted files replaced: still one restart"

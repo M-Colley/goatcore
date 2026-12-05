@@ -219,8 +219,11 @@ jobs:
       - name: Peering edge certificate installation (disposable CAs, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-certificates.sh
 
-      - name: Peering edge restarts for mounted files replaced after it started (stand-in docker, localhost only)
+      - name: Peering edge restarts for mounted files replaced after it started, not for a CA only added to our CA file (stand-in docker, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-mounted-files.sh
+
+      - name: Republisher writes a CA only added to our CA file without a restart (localhost only)
+        run: bash ops/ansible/roles/goat-fed-republisher/tests/test-core-ca.sh
 
       - name: Peering leaves read back from the running edge and republisher containers (stand-in docker, localhost only)
         run: bash ops/ansible/tests/leaf-readback/test-leaf-readback.sh
