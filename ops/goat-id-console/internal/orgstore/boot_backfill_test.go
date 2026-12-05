@@ -6,7 +6,11 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
+
+// everyRow is the scope of a backfill run as single-site: every org.
+func everyRow(args []any) (string, []any) { return "", args }
 
 // replicated stands in for Spock's catalog, as the owner tests do: the table
 // is listed in spock.replication_set_table, the catalog Open reads.
@@ -28,14 +32,14 @@ func replicated(t *testing.T, db *sqlx.DB, table string) {
 	})
 }
 
-// The boot backfills (inventory C37) rewrite orgs once per goatnet, at the hub:
-// where orgs replicates, a console at another site opens the registry and
-// leaves a legacy org as it was, and the hub's Open rewrites it. Two sites that
-// start while cut off would otherwise both rewrite the row, and heal would
-// resolve the two updates against each other. Where orgs does not replicate,
-// no hub's rewrite can reach the site, so its own Open rewrites the row, as a
-// single-site console does.
-func TestBootBackfillsRunOnlyAtTheHub(t *testing.T) {
+// The boot backfills (inventory C37) rewrite each org once per goatnet: where
+// orgs replicates, at the org's owner site, and an org with no owner at the
+// hub; another site's Open leaves it as it was. Two sites that both rewrote a
+// row would conflict on heal, and a rewrite committed after the owner's edit
+// made while cut off would replace that edit. Where orgs does not replicate,
+// no other site's rewrite can reach the row, so each site's Open rewrites
+// every org, as a single-site console does.
+func TestBootBackfillsRunAtTheOwnerSite(t *testing.T) {
 	legacy := func(t *testing.T, s *Store) {
 		t.Helper()
 		if _, err := s.db.ExecContext(context.Background(),
@@ -79,18 +83,32 @@ func TestBootBackfillsRunOnlyAtTheHub(t *testing.T) {
 		}
 	})
 
-	t.Run("goatnet, orgs replicated", func(t *testing.T) {
-		dsn := pgtest.DSN(t)
-		first := openAt(t, dsn, siteOther)
-		legacy(t, first)
-		replicated(t, first.db, "orgs")
-		b := openAt(t, dsn, siteOther)
-		if got := facts(t, b); got != " US" {
-			t.Fatalf("Open at a site that is not the hub rewrote the legacy org: sector and nation = %q, want %q", got, " US")
-		}
-		a := openAt(t, dsn, siteHub)
-		if got := facts(t, a); got != "commercial USA" {
-			t.Fatalf("Open at the hub: sector and nation = %q, want %q", got, "commercial USA")
-		}
-	})
+	// Where orgs replicates, each org is backfilled at its owner site, an org
+	// with no owner at the hub: a backfill writes the whole row, so a rewrite
+	// at another site that commits after the owner's edit made while cut off
+	// would replace that edit on heal.
+	for _, tc := range []struct {
+		name, owner string
+		other, at   siteid.Identity
+	}{
+		{"goatnet, orgs replicated, owned by a site that is not the hub", "site_b", siteHub, siteOther},
+		{"goatnet, orgs replicated, owned by the hub", "site_a", siteOther, siteHub},
+		{"goatnet, orgs replicated, no owner", "", siteOther, siteHub},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := pgtest.DSN(t)
+			first := openAt(t, dsn, tc.other)
+			legacy(t, first)
+			if _, err := first.db.ExecContext(context.Background(), `UPDATE orgs SET owner_site = $1 WHERE id = 'legacy-org'`, tc.owner); err != nil {
+				t.Fatal(err)
+			}
+			replicated(t, first.db, "orgs")
+			if got := facts(t, openAt(t, dsn, tc.other)); got != " US" {
+				t.Fatalf("Open at %s rewrote an org owned by %q: sector and nation = %q, want %q", tc.other.Site, tc.owner, got, " US")
+			}
+			if got := facts(t, openAt(t, dsn, tc.at)); got != "commercial USA" {
+				t.Fatalf("Open at %s, an org owned by %q: sector and nation = %q, want %q", tc.at.Site, tc.owner, got, "commercial USA")
+			}
+		})
+	}
 }

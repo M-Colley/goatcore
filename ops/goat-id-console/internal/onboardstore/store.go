@@ -206,26 +206,28 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// Where the proposals replicate, the backfill runs once per goatnet, at the
-	// hub (inventory C30, class 5): a site that is not the hub, started while
-	// cut off, would rewrite the same rows and heal would resolve the two
-	// updates against each other, and the hub's rewrite reaches it by
-	// replication. Where they do not replicate, nothing would reach it, so it
-	// runs here as at a single site.
-	backfill := st.site.SingleSite() || st.site.IsHub()
-	if !backfill {
-		replicated, err := pgstore.Replicated(ctx, db, "onboard_proposals")
-		if err != nil {
+	// Where the proposals replicate, each is backfilled once per goatnet, at its
+	// owner site, and one with no owner at the hub (inventory C30, class 5).
+	// The backfill writes the whole row, so a rewrite at another site would
+	// both conflict with the owner's on heal and, committed after an edit the
+	// owner made while cut off, replace that edit. Where they do not
+	// replicate, every row here is this site's to backfill, as single-site.
+	owned := false
+	if !st.site.SingleSite() {
+		if owned, err = pgstore.Replicated(ctx, db, "onboard_proposals"); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("onboarding store: %w", err)
 		}
-		backfill = !replicated
 	}
-	if backfill {
-		if err := backfillOrgSource(ctx, db); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
+	scope := func(args []any) (string, []any) {
+		if !owned {
+			return "", args
 		}
+		return st.ownerFilter("owner_site", args)
+	}
+	if err := backfillOrgSource(ctx, db, scope); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("backfill onboard_proposals.org_source: %w", err)
 	}
 	if st.ledger, err = openLedger(ctx, db); err != nil {
 		_ = db.Close()
@@ -243,13 +245,13 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 // document that is not an object.)
 const (
 	backfillOrgSourceSponsor = `UPDATE onboard_proposals SET org_source = $1
-		WHERE org_source = '' AND id IN (
+		WHERE org_source = ''%s AND id IN (
 			SELECT proposal_id FROM onboard_invites
 			WHERE proposal_id IS NOT NULL
 			  AND CASE WHEN prebound_json IS JSON
 			           THEN TRIM(COALESCE(prebound_json::jsonb->>'org', '')) != '' END)`
 	backfillOrgSourceTyped = `UPDATE onboard_proposals SET org_source = $1
-		WHERE org_source = '' AND id IN (
+		WHERE org_source = ''%s AND id IN (
 			SELECT proposal_id FROM onboard_invites
 			WHERE proposal_id IS NOT NULL
 			  AND CASE WHEN prebound_json IS JSON
@@ -265,15 +267,19 @@ const (
 // batch intakes) keeps an empty value, which the review page reads as a claim:
 // the conservative default, left only where the truth cannot be recovered.
 //
-// Runs on every Open except at a site that is not the hub when the proposals
-// replicate, and only ever fills an empty value, so it is idempotent and never
-// overwrites a recorded provenance.
-func backfillOrgSource(ctx context.Context, db *sqlx.DB) error {
-	if _, err := db.ExecContext(ctx, backfillOrgSourceSponsor, OrgSourceSponsor); err != nil {
-		return fmt.Errorf("sponsor-pinned rows: %w", err)
-	}
-	if _, err := db.ExecContext(ctx, backfillOrgSourceTyped, OrgSourceTyped); err != nil {
-		return fmt.Errorf("typed rows: %w", err)
+// Runs on every Open, over the rows scope admits (Open: the rows this site
+// owns where the proposals replicate, every row elsewhere), and only ever
+// fills an empty value, so it is idempotent and never overwrites a recorded
+// provenance.
+func backfillOrgSource(ctx context.Context, db *sqlx.DB, scope func([]any) (string, []any)) error {
+	for _, b := range []struct{ query, source, rows string }{
+		{backfillOrgSourceSponsor, OrgSourceSponsor, "sponsor-pinned rows"},
+		{backfillOrgSourceTyped, OrgSourceTyped, "typed rows"},
+	} {
+		filter, args := scope([]any{b.source})
+		if _, err := db.ExecContext(ctx, fmt.Sprintf(b.query, filter), args...); err != nil {
+			return fmt.Errorf("%s: %w", b.rows, err)
+		}
 	}
 	return nil
 }

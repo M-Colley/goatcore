@@ -6,6 +6,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
 
 // replicated stands in for Spock's catalog, as the owner tests do: the table
@@ -28,14 +29,14 @@ func replicated(t *testing.T, db *sqlx.DB, table string) {
 	})
 }
 
-// The boot backfill (inventory C30) recovers org_source once per goatnet, at
-// the hub: where onboard_proposals replicates, a console at another site opens
-// the store and leaves a legacy proposal as it was, and the hub's Open fills it
-// in. Two sites that start while cut off would otherwise both rewrite the row,
-// and heal would resolve the two updates against each other. Where the table
-// does not replicate, no hub's rewrite can reach the site, so its own Open
-// fills the row in, as a single-site console does.
-func TestBootBackfillRunsOnlyAtTheHub(t *testing.T) {
+// The boot backfill (inventory C30) recovers each proposal's org_source once
+// per goatnet: where the proposals replicate, at the proposal's owner site,
+// and one with no owner at the hub; another site's Open leaves it as it was.
+// Two sites that both rewrote a row would conflict on heal, and a rewrite
+// committed after the owner's edit made while cut off would replace that edit.
+// Where the table does not replicate, no other site's rewrite can reach the
+// row, so each site's Open fills every row in, as a single-site console does.
+func TestBootBackfillRunsAtTheOwnerSite(t *testing.T) {
 	legacy := func(t *testing.T, s *Store) string {
 		t.Helper()
 		ctx := context.Background()
@@ -90,16 +91,32 @@ func TestBootBackfillRunsOnlyAtTheHub(t *testing.T) {
 		}
 	})
 
-	t.Run("goatnet, proposals replicated", func(t *testing.T) {
-		dsn := pgtest.DSN(t)
-		first := openAt(t, dsn, siteOther)
-		id := legacy(t, first)
-		replicated(t, first.db, "onboard_proposals")
-		if got := source(t, openAt(t, dsn, siteOther), id); got != "" {
-			t.Fatalf("Open at a site that is not the hub rewrote the legacy proposal: org_source = %q, want empty", got)
-		}
-		if got := source(t, openAt(t, dsn, siteHub), id); got != OrgSourceSponsor {
-			t.Fatalf("Open at the hub: org_source = %q, want %q", got, OrgSourceSponsor)
-		}
-	})
+	// Where the proposals replicate, each is backfilled at its owner site, one
+	// with no owner at the hub: a backfill writes the whole row, so a rewrite
+	// at another site that commits after the owner's edit made while cut off
+	// would replace that edit on heal.
+	for _, tc := range []struct {
+		name, owner string
+		other, at   siteid.Identity
+	}{
+		{"goatnet, proposals replicated, owned by a site that is not the hub", "site_b", siteHub, siteOther},
+		{"goatnet, proposals replicated, owned by the hub", "site_a", siteOther, siteHub},
+		{"goatnet, proposals replicated, no owner", "", siteOther, siteHub},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := pgtest.DSN(t)
+			first := openAt(t, dsn, tc.other)
+			id := legacy(t, first)
+			if _, err := first.db.ExecContext(context.Background(), `UPDATE onboard_proposals SET owner_site = $1 WHERE id = $2`, tc.owner, id); err != nil {
+				t.Fatal(err)
+			}
+			replicated(t, first.db, "onboard_proposals")
+			if got := source(t, openAt(t, dsn, tc.other), id); got != "" {
+				t.Fatalf("Open at %s rewrote a proposal owned by %q: org_source = %q, want empty", tc.other.Site, tc.owner, got)
+			}
+			if got := source(t, openAt(t, dsn, tc.at), id); got != OrgSourceSponsor {
+				t.Fatalf("Open at %s, a proposal owned by %q: org_source = %q, want %q", tc.at.Site, tc.owner, got, OrgSourceSponsor)
+			}
+		})
+	}
 }
