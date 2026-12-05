@@ -855,7 +855,7 @@ export DEV_EVID=""
 # ops/federation-e2e/env
 export DIRECTORY_REF=""
 
-# ops/scripts/austerity.sh, ops/upstream/candidate/zenoh/mixed-version.sh
+# ops/postgres/admin-stores-merge/drive.sh, ops/postgres/admin-stores-merge/merge.sh …
 export DOCKER=""
 
 # .github/workflows/_image-build.yml
@@ -863,6 +863,9 @@ export DOCKERFILE=""
 
 # ops/compose/goat-obs/dormancy-report/dormancy_report.py
 export DORMANCY_THRESHOLDS=""
+
+# ops/postgres/admin-stores-merge/drive.sh
+export DRILL_RECORD=""
 
 # ops/zenoh/docker-compose.yml, ops/zenoh/loadgen/main.go
 export DRY_RUN=""
@@ -2277,6 +2280,9 @@ export MANAGEMENT_A_MEMORY_RESERVATION=""
 # ops/rpi-base-image/03b-headless-dropbear-unlock.sh
 export MASK=""
 
+# ops/postgres/admin-stores-merge/drive.sh
+export MAX_BACKUP_AGE_HOURS=""
+
 # ops/netbird/netbird-boot-selfheal.sh
 export MAX_RESTARTS_PER_BOOT=""
 
@@ -2586,6 +2592,12 @@ export OC_PREFIX=""
 # ops/federation-e2e/units/onecmd.sh
 export OC_SCENARIO=""
 
+# ops/postgres/admin-stores-merge/drive.sh
+export OFFHOST_COPY=""
+
+# ops/postgres/admin-stores-merge/drive.sh
+export OFFHOST_HASH=""
+
 # ops/goat-id-console/internal/config/config.go
 export ONBOARD_CLAIM_REQUEUE_AFTER=""
 
@@ -2679,6 +2691,9 @@ export PCRS=""
 # ops/ci/peering-fixtures.sh
 export PEERING_FIXTURES_PULL_WAIT=""
 
+# ops/postgres/admin-stores-merge/drive.sh
+export PEERS=""
+
 # ops/relay/metrics-publish.sh
 export PEERS_WINDOW_MIN=""
 
@@ -2703,7 +2718,7 @@ export PF_INNER_FOR=""
 # ops/mgmt-host-bootstrap/main.go
 export PGDSN=""
 
-# ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh, ops/scripts/peer-dormancy-report.sh …
+# ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh, ops/postgres/admin-stores-merge/drive.sh …
 export PG_CONTAINER=""
 
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh
@@ -3303,7 +3318,7 @@ export TAP_RUN_MARGIN=""
 # ops/e2e/bench/tap-run.sh
 export TAP_RUN_SSH=""
 
-# ops/e2e/vm/run.sh
+# ops/e2e/vm/run.sh, ops/postgres/admin-stores-merge/drive.sh
 export TARGET=""
 
 # ops/mgmt-host-bootstrap/Dockerfile, ops/postgres/spock/Dockerfile
