@@ -138,31 +138,7 @@ emit "spock_ace_drift_watch_peers{site=\"${SPOCK_DRIFT_SITE}\"} ${PEER_COUNT}"
 
 if [[ "$PEER_COUNT" -lt 2 ]]; then
   echo "spock-drift-watch: ${PEER_COUNT} peer(s) configured; need ≥2 for diff. Emitting heartbeat only."
-  # Per peer: tables an enabled subscription has not finished copying.
-for peer_json in "${PEERS_LIST[@]}"; do
-  peer_name=$(jq -r '.name' <<<"$peer_json")
-  for db in "${LOST_DBS[@]}"; do
-    access=$(peer_sql "$peer_json" "$db" "$SYNC_ACCESS_SQL" catalog)
-    if [[ "$access" == "ERR" ]]; then
-      fail=$((fail + 1))
-      continue
-    fi
-    if [[ "$access" != "readable" ]]; then
-      [[ "$access" == "denied" ]] && echo "spock-drift-watch: ${peer_name}/${db}: this user cannot read spock.local_sync_status; no copy count" >&2
-      emit "spock_table_sync_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 0"
-      continue
-    fi
-    pending=$(peer_sql "$peer_json" "$db" "$SYNC_PENDING_SQL" catalog)
-    if [[ "$pending" == "ERR" || ! "$pending" =~ ^[0-9]+$ ]]; then
-      fail=$((fail + 1))
-      continue
-    fi
-    emit "spock_table_sync_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 1"
-    emit "spock_table_sync_pending_tables{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} ${pending}"
-  done
-done
-
-emit "spock_ace_drift_watch_last_run_seconds{site=\"${SPOCK_DRIFT_SITE}\"} $(date +%s)"
+  emit "spock_ace_drift_watch_last_run_seconds{site=\"${SPOCK_DRIFT_SITE}\"} $(date +%s)"
   install -m 0644 "$TMP_OUT" "$SPOCK_DRIFT_TEXTFILE"
   exit 0
 fi
@@ -536,6 +512,30 @@ for peer_json in "${PEERS_LIST[@]}"; do
       n=$(awk -F'|' -v t="$table" '$1 == t {print $2}' <<<"$lost")
       emit "spock_ace_lww_lost_rows{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\",table=\"${table}\"} ${n:-0}"
     done < <(jq -r --arg db "$db" '.[] | select(.db == $db) | .table' <<<"$SPOCK_DRIFT_TABLES")
+  done
+done
+
+# Per peer: tables an enabled subscription has not finished copying.
+for peer_json in "${PEERS_LIST[@]}"; do
+  peer_name=$(jq -r '.name' <<<"$peer_json")
+  for db in "${LOST_DBS[@]}"; do
+    access=$(peer_sql "$peer_json" "$db" "$SYNC_ACCESS_SQL" catalog)
+    if [[ "$access" == "ERR" ]]; then
+      fail=$((fail + 1))
+      continue
+    fi
+    if [[ "$access" != "readable" ]]; then
+      [[ "$access" == "denied" ]] && echo "spock-drift-watch: ${peer_name}/${db}: this user cannot read spock.local_sync_status; no copy count" >&2
+      emit "spock_table_sync_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 0"
+      continue
+    fi
+    pending=$(peer_sql "$peer_json" "$db" "$SYNC_PENDING_SQL" catalog)
+    if [[ "$pending" == "ERR" || ! "$pending" =~ ^[0-9]+$ ]]; then
+      fail=$((fail + 1))
+      continue
+    fi
+    emit "spock_table_sync_readable{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} 1"
+    emit "spock_table_sync_pending_tables{site=\"${SPOCK_DRIFT_SITE}\",peer=\"${peer_name}\",db=\"${db}\"} ${pending}"
   done
 done
 

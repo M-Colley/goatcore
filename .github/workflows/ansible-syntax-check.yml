@@ -130,6 +130,9 @@ jobs:
       - name: pgBackRest retires the runner sidecar (a running container, its overlay and .env block)
         run: bash ops/ansible/roles/pgbackrest/tests/retire-runner-test.sh
 
+      - name: spock-drift-watch reports unfinished table copies on a run with peers (stand-in psql)
+        run: bash ops/ansible/roles/spock-drift-watch/tests/copy-count.sh
+
       - name: wal-retention-governor switches archive_timeout by slot lag (real PostgreSQL 16)
         timeout-minutes: 10
         run: bash ops/ansible/roles/pgbackrest/tests/wal-retention-governor/run.sh
