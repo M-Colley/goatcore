@@ -341,6 +341,14 @@ rot_partner_step_ca() { # $1 side, $2 partner, $3 first|second
   rot_ca_leaves_under "$s" "rot-ca-leaves-next-$s" ca-next
   rot_ca_kept "$s" switch "$RECORD/rot-ca-switch-$s-before.txt"
   rot_ca_accept "$s" "$them" switch
+  # FE2E_ROT_CA_STOP_AFTER=switch: a probe of the switch stage. The unit ends here, after
+  # switch and its checks, and says why; the steps after it read BLOCKED. A measuring run
+  # leaves it unset.
+  if [ "${FE2E_ROT_CA_STOP_AFTER:-}" = switch ]; then
+    local l; for l in a2b b2a; do [ -e "$RECORD/flow-$l.pid" ] && touch "$RECORD/flow-$l.stop"; done
+    printf '%s\n' "a probe of the switch stage: the CA leg stops after switch on $s (FE2E_ROT_CA_STOP_AFTER=switch); the steps after it are not run" >> "$RECORD/stopped.reason"
+    exit 0
+  fi
   # retire: the site's CA as goatbuilder reads it moves to the next CA, then our package names it alone.
   rot_ca_as_goatbuilder_reads "$s" ca-next "rot-ca-profile-next-$s" "$cur"
   rot_all_material "$s" "$RECORD/rot-ca-retire-$s-before.txt"

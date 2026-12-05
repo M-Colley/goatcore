@@ -2229,6 +2229,18 @@ def rotation_ca_leg_follows_the_phase_5_stop_checks():
                     side = l.split(" ")[1]
                     check(last == f"drv-{other[side]}",
                           f"{what} {side}'s --agreement-digest was not read from {other[side]}'s agreement (last read on {last}): {l}")
+    # A probe of the switch stage (FE2E_ROT_CA_STOP_AFTER=switch): the leg runs announce and
+    # switch with their checks, then ends the unit cleanly, saying why, before retire.
+    with tempfile.TemporaryDirectory() as d:
+        p = subprocess.run(["bash", "-c", "FE2E_ROT_CA_STOP_AFTER=switch\n" + stubs + legs["ca"] + '\necho "AFTER"', "x", d],
+                           cwd=ROOT, capture_output=True, text=True)
+        log = read_text(os.path.join(d, "log")) if os.path.exists(os.path.join(d, "log")) else ""
+        why = read_text(os.path.join(d, "rec", "stopped.reason")) if os.path.exists(os.path.join(d, "rec", "stopped.reason")) else ""
+        check(p.returncode == 0 and "AFTER" not in p.stdout and "STEP rot-ca-switch-xaa-ran ok" in log
+              and "retire" not in log and "FE2E_ROT_CA_STOP_AFTER" in why,
+              f"ca leg probe: FE2E_ROT_CA_STOP_AFTER=switch does not end the unit after switch, before retire, saying why: rc {p.returncode} {why!r} {[l for l in log.splitlines() if 'retire' in l or 'switch' in l][:6]} {p.stderr.strip()[-200:]}")
+
+
 def driver_pull_meets_staged_copy_checks():
     """goatbuilder's phase 10 stages peerings.yml in the driver's checkout, uncommitted, for
     review. core_declare then commits the reviewed copy to the trunk and pulls it on the driver:

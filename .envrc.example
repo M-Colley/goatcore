@@ -1077,6 +1077,9 @@ export FE2E_REF_GB_VERSION=""
 # ops/federation-e2e/units/rollback.sh
 export FE2E_REF_GOAT_VERSION=""
 
+# ops/federation-e2e/units/rotation-keys.d/ca.sh
+export FE2E_ROT_CA_STOP_AFTER=""
+
 # ops/federation-e2e/lib/engine.sh
 export FE2E_RP_TAG=""
 
