@@ -2215,6 +2215,9 @@ export LAB_BOX_MEMORY_MB=""
 export LAB_CPUS=""
 
 # ops/vm-image/zero-saas/lab.sh
+export LAB_IMAGE_CACHE=""
+
+# ops/vm-image/zero-saas/lab.sh
 export LAB_LAPTOP_MEMORY_MB=""
 
 # ops/vm-image/zero-saas/lab.sh

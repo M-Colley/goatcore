@@ -28,6 +28,9 @@
 # Env: LAB_BOX_MEMORY_MB (10240), LAB_LAPTOP_MEMORY_MB (3072), LAB_CPUS (2 each),
 #      LAB_SSH_PORT (2321), LAB_NAME (zsaas), LAB_STEP_TIMEOUT (5400 s per standup call),
 #      LAB_GOATBUILDER_FLAGS (--offline; empty runs the default, which fetches origin).
+#      LAB_IMAGE_CACHE (prepare-laptop: an OCI layout on this host, such as
+#      /var/cache/goat-images, copied into the laptop for goatbuilder bundle's
+#      GOATBUILDER_IMAGE_CACHE; unset, the bundle pulls every image).
 # Needs: qemu-system-x86_64 (amd64) or qemu-system-aarch64 and UEFI firmware (arm64,
 # ops/e2e/vm/vm.sh vm_machine), qemu-img, xorriso or cloud-localds, ssh, curl, python3.
 # Exit: 0 the standup verified and the judge passed; 1 the judge failed (the record names
@@ -165,7 +168,20 @@ prepare_laptop() {
   # from it. With --offline (GB_FLAGS) the bundle is the box's only apt source.
   say "the site bundle: goatbuilder bundle --arch $ARCH --ubuntu $UBUNTU, with outside network (before the clock)"
   goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"
-  on_laptop "bash -lc 'cd ~/goatcore && goatbuilder bundle $NAME --site $NAME --arch $ARCH --ubuntu $UBUNTU --out ~/site-bundle'" \
+  # The host's image cache (LAB_IMAGE_CACHE, an OCI layout): the laptop's pulls leave
+  # through the host's address, and a registry counts every manifest request against
+  # that address (Docker Hub's pull limit). An image the copy holds is not pulled.
+  local gic=""
+  if [ -n "${LAB_IMAGE_CACHE:-}" ]; then
+    [ -f "$LAB_IMAGE_CACHE/index.json" ] || die "LAB_IMAGE_CACHE=$LAB_IMAGE_CACHE holds no OCI layout (no index.json)"
+    say "the host's image cache into the laptop ($LAB_IMAGE_CACHE)"
+    tar -C "$LAB_IMAGE_CACHE" -cf - oci-layout index.json blobs \
+      | on_laptop "rm -rf ~/image-cache && mkdir -p ~/image-cache && tar -C ~/image-cache -xf -" \
+      || die "the image cache did not reach the laptop"
+    # shellcheck disable=SC2088 # the laptop expands it, in the assignment below
+    gic="~/image-cache"
+  fi
+  on_laptop "bash -lc 'cd ~/goatcore && GOATBUILDER_IMAGE_CACHE=$gic goatbuilder bundle $NAME --site $NAME --arch $ARCH --ubuntu $UBUNTU --out ~/site-bundle'" \
     2>&1 | tee "$WORK/laptop-bundle.log" || die "the site bundle was not built (laptop-bundle.log)"
   # Docker was only for building the bundle: it does not run on the clock.
   on_laptop "sudo systemctl disable --now docker.service docker.socket containerd.service" >/dev/null 2>&1 \

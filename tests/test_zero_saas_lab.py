@@ -202,3 +202,24 @@ class LabNamesTheStepThatFailed(unittest.TestCase):
         self.assertRegex(LAB_SH, r'echo "lab: FAILED: \$FAILED_STEP[^"]*"[^\n]*\n[^\n]*exit 3', "exit 3 follows a line naming the failed step")
         self.assertIn('"failed_step": failed_step', LAB_SH, "summary.json keeps the failed step")
         self.assertIn("lab: FAILED", LAB_SH)
+
+
+class LabBundleReadsTheHostImageCache(unittest.TestCase):
+    """The laptop builds the site bundle with the host's image cache (LAB_IMAGE_CACHE, an
+    OCI layout on the host; goatbuilder bundle's GOATBUILDER_IMAGE_CACHE): the laptop's
+    pulls leave through the host's address, and a registry counts every manifest request
+    against that address's pull limit (Docker Hub's). Unset, the bundle pulls everything,
+    as before."""
+
+    def test_the_cache_is_copied_into_the_laptop_before_the_bundle(self):
+        prepare = function_body("prepare_laptop")
+        copy = prepare.find('"$LAB_IMAGE_CACHE"')
+        bundle = prepare.find("goatbuilder bundle $NAME")
+        self.assertTrue(0 < copy < bundle, "the host's cache reaches the laptop before goatbuilder bundle runs")
+        self.assertIn("GOATBUILDER_IMAGE_CACHE=$gic goatbuilder bundle $NAME", prepare, "the bundle reads the copy")
+        self.assertIn('gic="~/image-cache"', prepare, "the copy is the laptop's ~/image-cache; empty, the bundle reads none")
+
+    def test_with_no_cache_the_bundle_runs_as_before(self):
+        prepare = function_body("prepare_laptop")
+        self.assertRegex(prepare, r'if \[ -n "\$\{?LAB_IMAGE_CACHE', "the copy happens only when LAB_IMAGE_CACHE is set")
+        self.assertIn("LAB_IMAGE_CACHE", LAB_SH.split("\n\n")[0] + LAB_SH[:3000], "the header names LAB_IMAGE_CACHE among the lab's env")
