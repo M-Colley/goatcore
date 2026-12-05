@@ -61,9 +61,14 @@ class EdgeRouterResult(unittest.TestCase):
         # s_client prints what the listener presented, then exits 1: the partner-facing
         # listener asks for a client certificate and this handshake offers none, so it
         # fails after the server's certificate was sent (openssl 3.5 s_client against
-        # s_server -Verify 1). x509 -outform DER passes a certificate on and, as openssl
-        # does, fails on empty input.
-        self.stand_in("openssl", f"case \"$1\" in s_client) [ -s '{self.listening}' ] && cat '{self.listening}'; exit 1;; "
+        # s_server -Verify 1). The partner's edge dials the listener's address and sends no
+        # server name; given one such as the peering CN fed.xaa.xab.01, the edge router
+        # answers with alert illegal parameter and sends no certificate, as this stand-in
+        # does. x509 -outform DER passes a certificate on and, as openssl does, fails on
+        # empty input.
+        self.stand_in("openssl", "case \"$1\" in s_client) case \" $* \" in *' -servername '*) "
+                      "echo 'alert illegal parameter' >&2; exit 1;; esac; "
+                      f"[ -s '{self.listening}' ] && cat '{self.listening}'; exit 1;; "
                       "x509) in=$(cat); [ -n \"$in\" ] || exit 1; printf %s \"$in\"; exit 0;; esac")
         self.edge = self.tmp / "edge-host"
         tls = self.edge / "tls"
