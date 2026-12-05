@@ -996,6 +996,17 @@ class Committed(unittest.TestCase):
                 self.assertIn(m.group(1), named.get(pid, set()),
                               f"§11 {pid} is measured by {m.group(1)}, which its row in §3 to §7 does not name")
 
+    def test_every_refusal_the_inventory_calls_built_names_the_scenarios_that_measure_it(self):
+        # A one-site-only path counts only when its refusal cell names, in
+        # backticks first, the scenarios that measure it; a cell that says
+        # built in prose holds its classes whatever the scenario shows.
+        secs = g3.sections((g3.ROOT / g3.INVENTORY).read_text())
+        ctx = g3.Context(set(), set(), set(), set())
+        unread = sorted(pid for pid, row in g3.read_verdicts(secs).items()
+                        if g3.plain(row["Refused at the second site"]).startswith("built")
+                        and "is not built" in (g3.one_site_only(pid, row["Refused at the second site"], ctx) or ""))
+        self.assertEqual(unread, [])
+
 
 if __name__ == "__main__":
     unittest.main()
