@@ -231,7 +231,10 @@ re-reads the partition table, mounts the boot partition (`/dev/sdX1`, or
 unmounts. On macOS it uses `diskutil`, writes `/dev/rdiskN`, and finds the boot partition at
 `/Volumes/system-boot`; it turns Spotlight off on it at once (`mdutil -i off`), copies
 without `._` files, and unmounts it before the read-back. The write, the copy, the
-read-back and the eject run as one root process, so sudo asks once per card.
+read-back and the unmount run as one root process, so sudo asks once per card.
+On macOS the card is unmounted at the end, not ejected: `/dev/diskN` stays, so
+`goatbuilder image rpi5 --step verify-image --device /dev/diskN` reads it again
+without it being put back, and the card can be removed.
 
 These land on the boot partition: `user-data`, `network-config` (if present),
 `02-clone-to-nvme.sh`, `03-prepare-encryption.sh`,
@@ -513,8 +516,8 @@ the proofs that need one say so.
 | Step | Where | What runs | What proves it |
 |---|---|---|---|
 | `prerequisites` (00) | workstation | `00-prerequisites.sh`, with the key list | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; the key list holds at least one key |
-| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list; `--yes` confirms erasing that device | `01b-verify-image.sh` holds, with the key list (01-flash.sh reads the card back itself; on macOS it then ejects the card) |
-| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list; after a flash on macOS, put the card in the reader again first | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
+| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list; `--yes` confirms erasing that device | `01b-verify-image.sh` holds, with the key list (01-flash.sh reads the card back itself, then leaves it attached, unmounted) |
+| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
 | `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished, and the keys row: the login user's `~/.ssh/authorized_keys` holds every listed key (a key beside the list is reported, not failed) |
 | `clone` (02) | the Pi | `02-clone-to-nvme.sh` (its first pass applies the NVMe power fix and reboots: run the step again); then a person takes the SD card out | the root's disk is the NVMe, and the boot order is `0xf416`, which 02 sets once it has cloned. Whether the NVMe held an install before is not read: start from a blank one |
 | `prepare-encryption` (03) | the Pi | `03-prepare-encryption.sh` | the next boot's `cmdline.txt` boots `root=/dev/mapper/...` with `cryptdevice=`; cryptsetup in the initramfs |
@@ -573,7 +576,7 @@ REC=~/pi-bench-$(date -u +%Y%m%dT%H%MZ); mkdir -p "$REC"
    before it writes, then sudo asks once), then reads the card back in the same
    root process; a flash that held names boot as the next step. To keep a
    separate record of the card, read it again, which asks for root once more
-   (on macOS, put the ejected card back in the reader first):
+   (the card stays attached, unmounted, after the flash):
    `$GB -o json image rpi5 --step verify-image --device /dev/sdX > "$REC/02-card.json"`
 5. Boot: card in the Pi, NVMe in its HAT, Ethernet, power. After 3 to 5
    minutes find its address; below it is `<addr>`.

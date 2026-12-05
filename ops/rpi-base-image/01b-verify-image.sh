@@ -176,7 +176,7 @@ check_card_keys() {
 verify_image_main() {
     [ $# -eq 2 ] || { echo "Usage: $0 <disk> /path/to/ubuntu-image.img.xz"; exit 2; }
     DISK="$1"; IMAGE="$2"
-    [ -e "$DISK" ] || die "$DISK does not exist"
+    [ -e "$DISK" ] || die "$DISK does not exist: put the card in the reader again, find it with diskutil list or lsblk, and read it again"
     if [ -b "$DISK" ] || [ -c "$DISK" ]; then
         # A card is a whole disk, as 01-flash.sh writes it: never a partition.
         disk_path_valid "$(host_os)" "$DISK" || die "$DISK is not a whole disk ($(disk_path_hint "$(host_os)"))"

@@ -5,6 +5,7 @@ and mtools, "flashed" by copying it and putting 01-flash.sh's copy list on its
 boot partition. Each way a card can be wrong is made once and must fail its
 own check. ops/ci/test-rpi-flash-linux.sh runs the script on a real block
 device after a real flash."""
+import hashlib
 import os
 import re
 import shutil
@@ -118,6 +119,25 @@ def test_a_card_as_01_flash_leaves_it_holds(world):
     assert "[ok] boot partition: 02-clone-to-nvme.sh is this checkout's 02-clone-to-nvme.sh" in out
     assert "[ok] boot partition: helper-scripts/encrypt-rootfs.sh is this checkout's" in out
     assert "put it in the Pi" in out
+
+
+def test_reading_the_card_back_changes_no_byte_of_it(world):
+    """On macOS 01-flash.sh leaves the card attached, unmounted, for this read:
+    the read writes nothing, whether the card holds or fails."""
+    builder, card, image = world
+    before = hashlib.sha256(card.read_bytes()).hexdigest()
+    rc, out = verify(builder, card, image)
+    assert rc == 0, out
+    assert hashlib.sha256(card.read_bytes()).hexdigest() == before
+    with open(card, "r+b") as fh:
+        fh.seek(ROOT * 512 + 12345)
+        b = fh.read(1)
+        fh.seek(ROOT * 512 + 12345)
+        fh.write(bytes([b[0] ^ 1]))
+    changed = hashlib.sha256(card.read_bytes()).hexdigest()
+    rc, out = verify(builder, card, image)
+    assert rc == 1, out
+    assert hashlib.sha256(card.read_bytes()).hexdigest() == changed
 
 
 def test_a_root_partition_byte_changed_fails_the_root_check_alone(world):

@@ -455,7 +455,7 @@ class OneElevationPerStep(FlashTestCase):
         self.assertIn("ran", r.stdout)
         self.assertEqual([l for l in self.lines() if l.startswith("sudo ")], ["sudo -A -- echo ran"], self.lines())
 
-    def test_the_root_step_on_macos_writes_reads_back_then_ejects_and_asks_nothing(self):
+    def test_the_root_step_on_macos_writes_reads_back_then_unmounts_never_ejects_and_asks_nothing(self):
         r = self.fn('read_back() { echo "read_back $*" >> "$STUB_CALLS"; }\n'
                     'as_root_main darwin /dev/disk4 "$IMG" 0',
                     STUB_OS="Darwin", STUB_UID="0", STUB_DU_ROOT=MAC_ROOT, STUB_DU_DISK=MAC_SD, STUB_CALLS=str(self.calls), STUB_DD_OUT=str(self.out),
@@ -465,9 +465,12 @@ class OneElevationPerStep(FlashTestCase):
         self.assertEqual(self.out.read_bytes(), self.payload)
         steps = [l.split()[0] + " " + l.split()[1] for l in self.lines()]
         # Spotlight is off on the boot partition from the moment it is mounted
-        # for the copy, and the card is unmounted before it is read back.
+        # for the copy, and the card is unmounted before it is read back. At the
+        # end it is left attached, unmounted: an eject would remove /dev/disk4,
+        # and goatbuilder's verify-image reads the card by that name.
         self.assertEqual(steps, ["diskutil info", "diskutil info", "diskutil unmountDisk", "dd /dev/rdisk4", "diskutil mountDisk", "mdutil -i",
-                                 "diskutil unmountDisk", "read_back /dev/disk4", "diskutil eject"])
+                                 "diskutil unmountDisk", "read_back /dev/disk4", "diskutil unmountDisk"])
+        self.assertFalse([l for l in self.lines() if l.startswith("diskutil eject")], self.lines())
         self.assertIn("mdutil -i off %s" % (self.vols / "system-boot"), self.lines())
         self.assertTrue((self.vols / "system-boot" / "user-data").is_file())
 

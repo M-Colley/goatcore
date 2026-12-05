@@ -430,9 +430,9 @@ fn read_card(repo: &Path, o: &Options, g: &Golden, k: Option<&Keys>) -> Verdict 
     let Some(k) = k else {
         return Verdict::Unread(format!("the card is held to the key list, and there is none: {}", authorized_keys::how()));
     };
-    // macOS ejects the card at the end of a flash, after 01-flash.sh's own read-back.
+    // A flash leaves the card attached (unmounted on macOS), so a card that is not there was taken out.
     if !Path::new(dev).exists() {
-        return Verdict::Unread(format!("{dev} is not there: 01-flash.sh ejects the card on macOS after its own read-back, which is the flash's proof; to read it again, put it in the reader again"));
+        return Verdict::Unread(format!("{dev} is not there: put the card in the reader again, find it with diskutil list or lsblk, and name it with --device"));
     }
     // The card is held to the pinned image, never to whatever image is named.
     let img = match pinned(repo, o, g) {
@@ -872,17 +872,17 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     }
     // 01-flash.sh reads the card back itself (01b-verify-image.sh, in its one
     // root process) and exits 0 only when the card holds: a second read here
-    // would ask for root again, and macOS has ejected the card by now.
+    // would ask for root again.
     let v = if ran && step.name == "flash" {
         Verdict::Holds(format!("{} holds {} and this checkout's boot files (01-flash.sh read it back after writing it)", o.device.unwrap_or_default(), g.file))
     } else {
         prove(repo, o, &g, &model, &d, step, &mut read, k)
     };
     match v {
-        // A system that ejects the card after writing it (macOS does) has nothing to read back.
+        // A card taken out of the reader after the write has nothing to read back.
         Verdict::Unread(why) if ran && step.proof == Proof::Card => Ok(Report::new(
             "image",
-            vec![Check { name: format!("step {} {}", step.number, step.name), ok: false, detail: format!("ran; the card cannot be read back now ({why}): put it in the reader again if it was ejected, then: {}", the_command(o, "verify-image", false)), fix: None }],
+            vec![Check { name: format!("step {} {}", step.number, step.name), ok: false, detail: format!("ran; the card cannot be read back now ({why}): put it in the reader again if it was taken out, then: {}", the_command(o, "verify-image", false)), fix: None }],
             crate::EXIT_NOT_CONVERGED,
         )),
         Verdict::Fails(why) if !o.check => Err(goat_errors::coded("GB-413", format!("image step {name} ran and its proof does not hold: {why}")).into()),
