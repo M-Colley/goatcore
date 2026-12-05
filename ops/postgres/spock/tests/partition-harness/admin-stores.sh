@@ -5,8 +5,9 @@
 # No role puts these databases in a replication set yet (program step 6). The
 # harness does, with the tables each store declares in Go (harness.py,
 # STORE_TABLES), so a scenario shows what a write does when one does:
-#   - portal_registry, at the schema the portal runs on: the registry's own
-#     Open applies every migration (portal-schema/main.go), repset portal_registry;
+#   - portal_registry, at the schema the portal runs on: the registry's
+#     MigrateAndOpen applies every migration (portal-schema/main.go), repset
+#     portal_registry;
 #   - id_console_onboard and id_console_orgs, made by the console's own
 #     migrations when it starts, repset id_console. The console runs at each
 #     site, built from ops/goat-id-console;

@@ -185,7 +185,7 @@ func TestBackfills_carryMachineCustodian(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestPrepatchLinkedSlot_backfillAttributesAndRelinkHandsOver(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO slots (slot_id, idx, identity_id, revoked_at) VALUES ($1, 1, $2, $3)`, free, idB, ts); err != nil {
 		t.Fatal(err)
 	}
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

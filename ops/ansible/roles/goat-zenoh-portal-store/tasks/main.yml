@@ -7,7 +7,10 @@
 #    superuser password, which re-asserts the pg_hba line after a postgres-a
 #    recreate. A routine portal deploy without it skips this step; the cutover
 #    playbook always runs it.
-# 3. On that new host, the marker that says its rows are in Postgres.
+# 3. With portal_store_install_sql, the registry schema (tasks/schema.yml),
+#    on every Postgres deploy, before the portal starts: the running portal
+#    changes no schema. Without it the portal migrates its own database.
+# 4. On that new host, the marker that says its rows are in Postgres.
 
 - name: goat-zenoh-portal-store | gate
   ansible.builtin.include_tasks: gate.yml
@@ -17,6 +20,10 @@
   when:
     - portal_store == 'postgres'
     - (gzps_host_store == '') or (postgres_superuser_password | default('') | length > 0)
+
+- name: goat-zenoh-portal-store | install the registry schema
+  ansible.builtin.include_tasks: schema.yml
+  when: portal_store == 'postgres'
 
 - name: goat-zenoh-portal-store | the marker directory
   ansible.builtin.file:

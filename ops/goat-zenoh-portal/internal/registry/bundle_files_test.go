@@ -34,7 +34,7 @@ func requireKept(t *testing.T, p string) {
 
 func bundleTestRegistry(t *testing.T, prefixes ...string) (*Registry, string) {
 	t.Helper()
-	reg, err := Open(pgtest.DSN(t))
+	reg, err := MigrateAndOpen(pgtest.DSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}

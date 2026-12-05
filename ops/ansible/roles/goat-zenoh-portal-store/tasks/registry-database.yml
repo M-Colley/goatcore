@@ -1,0 +1,91 @@
+---
+# goat-zenoh-portal-store / registry-database.yml: the registry database and
+# who owns it. Included from postgres-db.yml with portal_pg_env, the postgres
+# role's 0600 env file, and by tests/schema/database.yml.
+#
+# A new host's init script (01-databases.sql) creates the database owned by
+# postgres, before this role exists.
+#
+# portal_store_install_sql false: the database is created for, or handed to,
+# the portal's login (portal_db_user). The portal runs CREATE TABLE at schema
+# version 1, so it must own it. postgres-db.yml records this site's hub after
+# its spock and ledger steps, as it did before the installer path.
+#
+# portal_store_install_sql true: a missing database is created for the role
+# that owns the schema (portal_db_owner, which cannot log in);
+# tasks/schema-install.yml installs the schema as that role, moves a database
+# the portal's login still owns, and installs the hub record.
+
+- name: goat-zenoh-portal-store | postgres — read the current owner of the database
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - --env-file
+      - "{{ portal_pg_env.path }}"
+      - "{{ portal_db_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -tAc
+      - "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ portal_db_name }}'"
+  register: gzps_pg_owner
+  changed_when: false
+
+- name: goat-zenoh-portal-store | postgres — create the database, or hand it to the portal role
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - --env-file
+      - "{{ portal_pg_env.path }}"
+      - "{{ portal_db_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -v
+      - ON_ERROR_STOP=1
+      - -c
+      - >-
+        {{ ('CREATE DATABASE ' ~ portal_db_name ~ ' OWNER ' ~ portal_db_user)
+           if (gzps_pg_owner.stdout | trim | length == 0)
+           else ('ALTER DATABASE ' ~ portal_db_name ~ ' OWNER TO ' ~ portal_db_user) }}
+  when:
+    - not (portal_store_install_sql | bool)
+    - gzps_pg_owner.stdout | trim != portal_db_user
+  changed_when: true
+
+- name: goat-zenoh-portal-store | postgres — create the database for the schema's owner role
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - --env-file
+      - "{{ portal_pg_env.path }}"
+      - "{{ portal_db_container }}"
+      - psql
+      - -X
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -v
+      - ON_ERROR_STOP=1
+      - -v
+      - "owner={{ portal_db_owner }}"
+      - -qtA
+    stdin: |
+      SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :'owner') AS missing \gset
+      \if :missing
+      CREATE ROLE :"owner" NOLOGIN;
+      \endif
+      CREATE DATABASE {{ portal_db_name }} OWNER :"owner" TEMPLATE template0;
+  when:
+    - portal_store_install_sql | bool
+    - gzps_pg_owner.stdout | trim | length == 0
+  changed_when: true

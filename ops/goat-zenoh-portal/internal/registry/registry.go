@@ -290,11 +290,47 @@ var LocalTables = []string{
 // written at version 4 (ops/ci/check-admin-repset-tables.py).
 var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
 
+// ErrSchemaBehind is a registry database whose schema is older than this
+// build's: the installer has not brought it forward yet.
+var ErrSchemaBehind = errors.New("X-PORTAL-001: the registry database is behind this portal's schema")
+
 // Open connects to the Postgres database named by dsn (a libpq URL or keyword
-// string) and applies any schema migration not yet recorded. Safe to call
-// repeatedly and from several processes at once: migrations run under an
-// advisory lock.
+// string) as the running portal does. It changes no schema: the installer
+// brings the database to this build's schema first (InstallScript, run by
+// goat-zenoh-portal-store), and Open refuses a database whose schema is older
+// than this build's (ErrSchemaBehind).
 func Open(dsn string) (*Registry, error) {
+	ctx, cancel := migrationCtx()
+	defer cancel()
+	db, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	v, err := pgstore.SchemaVersion(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("read schema version: %w", err)
+	}
+	if want := SchemaVersion(); v < want {
+		_ = db.Close()
+		return nil, fmt.Errorf("%w: it is at version %d and this portal needs %d; run the goat-zenoh-portal-store role (it runs with every portal deploy), which installs the schema", ErrSchemaBehind, v, want)
+	}
+	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	// The data fixes a portal makes at start (the ADR 1075 label fill and the
+	// custodian normalization) are not made here: they run only at the hub,
+	// after the portal has recorded its site (RunStartFills, schema version 7).
+	return &Registry{db: db, dsn: dsn}, nil
+}
+
+// MigrateAndOpen applies every schema migration not yet recorded, as the role
+// dsn connects as, then opens the registry. For tests, the partition harness
+// and store-migrate; never the running portal, whose database login may not
+// change the schema (Open). Safe to call repeatedly and from several processes
+// at once: migrations run under an advisory lock.
+func MigrateAndOpen(dsn string) (*Registry, error) {
 	ctx, cancel := migrationCtx()
 	defer cancel()
 	db, err := pgstore.Open(ctx, dsn)
@@ -309,9 +345,6 @@ func Open(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	// The data fixes a portal makes at start (the ADR 1075 label fill and the
-	// custodian normalization) are not made here: they run only at the hub,
-	// after the portal has recorded its site (RunStartFills, schema version 7).
 	return &Registry{db: db, dsn: dsn}, nil
 }
 

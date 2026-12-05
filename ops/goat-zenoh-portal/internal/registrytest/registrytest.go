@@ -14,7 +14,14 @@
 package registrytest
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"net/url"
 	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // the pgx driver for database/sql
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
@@ -24,14 +31,79 @@ import (
 // removed when the test ends. The test is skipped when TEST_PG_DSN is unset.
 func DSN(t testing.TB) string {
 	t.Helper()
-	return pgtest.TemplateDSN(t, registry.Fingerprint(), Prepare)
+	// The template's key covers the install script as well as the
+	// migrations, so a template made another way is never reused.
+	script, err := registry.InstallScript(Owner, Login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(script))
+	dsn := pgtest.TemplateDSN(t, registry.Fingerprint()+"-installed-"+hex.EncodeToString(sum[:8]), Prepare)
+	// A clone belongs to the role that made it; the schema's owner owns the
+	// database, as the installer leaves it.
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`DO $r$ BEGIN EXECUTE format('ALTER DATABASE %I OWNER TO ` + Owner + `', current_database()); END $r$`); err != nil {
+		t.Fatal(err)
+	}
+	return dsn
 }
 
-// Prepare migrates the database at dsn to the current schema and closes it.
+// The roles every test database is installed with, as goat-zenoh-portal-store
+// installs a site's: Owner owns the schema and cannot log in; Login is the
+// portal's database login (password LoginPassword). Roles are shared by the
+// whole Postgres server, so every test uses the same two.
+const (
+	Owner         = "portal_registry_test_owner"
+	Login         = "portal_registry_test_login"
+	LoginPassword = "portal-test"
+)
+
+// Prepare installs the registry schema into the database at dsn as the
+// installer does (registry.InstallScript, run by the bootstrap role dsn connects
+// as) and closes it.
 func Prepare(dsn string) error {
-	r, err := registry.Open(dsn)
+	return install(dsn)
+}
+
+func install(dsn string) error {
+	script, err := registry.InstallScript(Owner, Login)
 	if err != nil {
 		return err
 	}
-	return r.Close()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	// Two test packages may create the roles at once; a duplicate is fine.
+	if _, err := db.Exec(`DO $r$ BEGIN
+  BEGIN CREATE ROLE ` + Owner + ` NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
+  BEGIN CREATE ROLE ` + Login + ` LOGIN PASSWORD '` + LoginPassword + `'; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
+END $r$`); err != nil {
+		return fmt.Errorf("test roles: %w", err)
+	}
+	if _, err := db.Exec(script); err != nil {
+		return fmt.Errorf("install script: %w", err)
+	}
+	return nil
+}
+
+// AsPortal installs the schema again on the database at dsn (a clone of the
+// template does not keep the database's own grants) and returns a DSN that
+// connects as the portal's login.
+func AsPortal(t testing.TB, dsn string) string {
+	t.Helper()
+	if err := install(dsn); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(Login, LoginPassword)
+	return u.String()
 }

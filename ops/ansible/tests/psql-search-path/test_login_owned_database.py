@@ -212,15 +212,27 @@ def ansible_store(role, tasks_from, extra, login, db, env_name):
 
 
 def g_store_roles():
-    for role, login, dbs, extra, env_name in [
+    # The portal registry belongs to a role that cannot log in (ADR 1288), so its login
+    # owns the database only on a host made before that: the database is the login's,
+    # with the login's objects in it, before the role first runs there.
+    for role, login, dbs, extra, env_name, owned_before in [
         ("goat-zenoh-portal-store", "portal", ["portal_registry"],
          {"portal_db_container": PG, "postgres_superuser_password": PW, "portal_traefik_network": "bridge",
-          "site_id": "zagros", "portal_db_password": PW}, "ZAGROS_PORTAL_DB_PASS"),
+          "site_id": "zagros", "portal_db_password": PW}, "ZAGROS_PORTAL_DB_PASS", True),
         ("id-admin-console-store", "id_console", ["id_console_onboard", "id_console_orgs"],
          {"id_admin_console_db_container": PG, "postgres_superuser_password": PW, "site_id": "zagros",
-          "id_admin_console_db_password": PW}, "ZAGROS_ID_CONSOLE_DB_PASS"),
+          "id_admin_console_db_password": PW}, "ZAGROS_ID_CONSOLE_DB_PASS", False),
     ]:
         run = ansible_store(role, "postgres-db.yml", extra, login, dbs[0], env_name)
+        if owned_before:
+            psql(PG, f"CREATE ROLE {login} LOGIN PASSWORD '{PW}'")
+            for d in dbs:
+                psql(PG, f"CREATE DATABASE {d} OWNER {login}")
+                create_login_objects(PG, d, login)
+            r1, r2, r3 = run(), run(), run()
+            record(f"{role}: tasks/postgres-db.yml via ansible-playbook, three times in a database the login owned first",
+                   PG, login, [r1.returncode, r2.returncode, r3.returncode])
+            continue
         r1 = run()
         if r1.returncode:
             results.append((f"{role} (first run)", "SETUP-FAIL", r1.stdout[-1500:]))

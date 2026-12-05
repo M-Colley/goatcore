@@ -59,6 +59,26 @@ portal_db_host: postgres-a
 portal_db_port: 5432
 portal_db_user: portal
 portal_db_name: portal_registry
+# Whether the installer installs the registry schema from the portal image
+# (`install-sql`, tasks/schema-install.yml) and the database belongs to
+# portal_db_owner. Off: the database belongs to the portal's login and the
+# portal migrates it at start. It follows the pinned portal image (an image
+# without install-sql fails the install step): ops/ci/check-portal-install-sql-pin.py
+# fails when the two disagree, so the change that moves the pin sets this too.
+portal_store_install_sql: false
+# The role that owns the registry database and its schema (tasks/schema.yml).
+# It cannot log in and no login is a member of it; the portal's login
+# (portal_db_user) holds DML on the tables and EXECUTE on the functions it
+# calls.
+portal_db_owner: portal_registry_owner
+# A registry database kept by the move to the owner role
+# (<portal_db_name>_before_installer_<UTC yyyymmddhhmm>, connections off) is
+# removed only when this names it exactly.
+portal_registry_remove_kept: ""
+# 0: install the build's whole schema. ops/ansible/portal-postgres-cutover.yml
+# sets 1 before store-migrate import, which fills a version 1 database as the
+# login; the portal role's next run installs the rest over the imported rows.
+portal_registry_install_upto: 0
 # The record of the goatnet's hub the portal reads (installer/hub.sql),
 # installed into portal_db_name by tasks/postgres-db.yml; its rows come from
 # goatnet_hub_site and goatnet_hub_epoch, and this site's name from

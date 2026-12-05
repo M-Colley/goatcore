@@ -42,7 +42,13 @@ on:
       - 'ops/e2e/**'
       - 'ops/goat-id-console/scripts/**'
       - 'ops/ci/check-postgres-psql-search-path.py'
+      - 'ops/ci/check-portal-store-before-portal.py'
+      # The pinned portal image and portal_store_install_sql agree.
+      - 'ops/ci/check-portal-install-sql-pin.py'
+      - 'ops/pins/fleet-pins.yaml'
       - 'ops/ci/postgres-search-path-databases.yaml'
+      # The registry schema test builds the portal and installs its migrations.
+      - 'ops/goat-zenoh-portal/**'
       - '.github/workflows/ansible-syntax-check.yml'
 
 concurrency:
@@ -248,6 +254,16 @@ jobs:
           python3 ops/ci/check-postgres-psql-search-path.py --self-test
           python3 ops/ci/check-postgres-psql-search-path.py
 
+      - name: The portal registry's schema is installed before the portal starts
+        run: |
+          python3 ops/ci/check-portal-store-before-portal.py --self-test
+          python3 ops/ci/check-portal-store-before-portal.py
+
+      - name: The pinned portal image and portal_store_install_sql agree
+        run: |
+          python3 ops/ci/check-portal-install-sql-pin.py --self-test
+          python3 ops/ci/check-portal-install-sql-pin.py
+
       - name: Each fixed command shows search_path pg_catalog,pg_temp in a login-owned database
         run: python3 ops/ansible/tests/psql-search-path/test_psql_search_path.py
 
@@ -263,6 +279,14 @@ jobs:
         env:
           PSQL_SEARCH_PATH_SPOCK_IMAGE: postgres-spock:psql-search-path
         run: python3 ops/ansible/tests/psql-search-path/test_login_owned_database.py
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache-dependency-path: ops/goat-zenoh-portal/go.sum
+
+      - name: The registry database belongs to a role that cannot log in, and a login-owned one is copied into it (throwaway Postgres container)
+        run: bash ops/ansible/roles/goat-zenoh-portal-store/tests/schema/run.sh
 
   # Its own job: the stand-in Hydra runs take minutes, and per-role-syntax-check
   # is near its limit.

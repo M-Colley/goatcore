@@ -138,7 +138,7 @@ func newCarriageFixture(t *testing.T) *carriageFixture {
 		CarriageSignerCert:  write("signer.pem", certPEM(signerCert)),
 		CARootCert:          write("root.pem", certPEM(caCert)),
 	}
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.MigrateAndOpen(pgtest.DSN(t))
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

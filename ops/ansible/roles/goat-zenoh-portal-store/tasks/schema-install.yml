@@ -1,0 +1,219 @@
+---
+# goat-zenoh-portal-store / schema-install.yml: the portal registry's schema, installed
+# by the installer before the portal starts (design island-mode-multi-writer.md
+# §5.2, ADR 1288). Runs on every Postgres deploy, through the container's local
+# socket as its bootstrap role (`docker exec <container> psql -U postgres`), so
+# it needs no password.
+#
+# portal_db_owner, a role that cannot log in, owns the registry database and
+# every object in its public schema; portal_db_user, the portal's login, holds
+# DML on the tables and EXECUTE on the functions it calls, and cannot change
+# the schema. The running portal applies no migration: it refuses a database
+# behind its build (X-PORTAL-001).
+#
+# The SQL comes from the portal image itself (`goat-zenoh-portal install-sql`,
+# in a container with no network), so the schema installed is the one the
+# portal about to start expects. files/registry-schema.sh does the work inside
+# the Postgres container.
+#
+# A registry database the login still owns moves once, to a new database the
+# owner role owns: the schema is installed there, the old database's catalog
+# is compared with it (a database or role setting on it, any relation, index or
+# constraint the schema does not have, or any column whose name, position, type
+# or collation differs fails here, naming it, before anything stops), the
+# portal is stopped, the old database's schema version is matched with the
+# build's, the rows are copied, both sides are counted, and the old database is
+# renamed and kept with connections off until the operator removes it by name
+# (portal_registry_remove_kept). A failure after the portal stopped gives the
+# old database back to the owner and connection limit it had before the move,
+# and starts the portal again; the failure message says where the registry is.
+
+- name: goat-zenoh-portal-store | schema — names
+  ansible.builtin.assert:
+    that:
+      - portal_db_name is match('^[a-z_][a-z0-9_]{0,40}$')
+      - portal_db_owner is match('^[a-z_][a-z0-9_]{0,62}$')
+      - portal_db_user is match('^[a-z_][a-z0-9_]{0,62}$')
+      - portal_db_owner != portal_db_user
+    fail_msg: >-
+      portal_db_name ({{ portal_db_name }}), portal_db_owner ({{ portal_db_owner }}) and
+      portal_db_user ({{ portal_db_user }}) are lower-case names of letters, digits and _,
+      and the owner role is not the login.
+    quiet: true
+
+- name: goat-zenoh-portal-store | schema — where the script lives inside the Postgres container
+  ansible.builtin.set_fact:
+    gzps_schema_sh: /tmp/goat-zenoh-portal-registry-schema.sh
+
+- name: goat-zenoh-portal-store | schema — put the script that runs inside the Postgres container there
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ portal_db_container }}", "sh", "-c", "umask 077 && cat > {{ gzps_schema_sh }}"]
+    stdin: "{{ lookup('ansible.builtin.file', '../files/registry-schema.sh') }}"
+  changed_when: false
+
+- name: goat-zenoh-portal-store | schema — the install SQL from the portal image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - none
+      - "{{ portal_image }}"
+      - install-sql
+      - --owner
+      - "{{ portal_db_owner }}"
+      - --login
+      - "{{ portal_db_user }}"
+      - --upto
+      - "{{ portal_registry_install_upto | default(0) | int }}"
+  register: gzps_install_sql
+  changed_when: false
+
+- name: goat-zenoh-portal-store | schema — the owner role, which cannot log in
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -e
+      - PGOPTIONS=-c role=none -c search_path=pg_catalog,pg_temp
+      - "{{ portal_db_container }}"
+      - psql
+      - -X
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -v
+      - ON_ERROR_STOP=1
+      - -v
+      - "owner={{ portal_db_owner }}"
+      - -qtA
+    stdin: |
+      SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :'owner') AS missing \gset
+      \if :missing
+      CREATE ROLE :"owner" NOLOGIN;
+      SELECT 'created';
+      \endif
+  register: gzps_owner_role
+  changed_when: "'created' in gzps_owner_role.stdout_lines"
+
+- name: goat-zenoh-portal-store | schema — the registry database's state
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - "{{ portal_db_container }}"
+      - sh
+      - "{{ gzps_schema_sh }}"
+      - state
+      - "{{ portal_db_name }}"
+      - "{{ portal_db_owner }}"
+      - "{{ portal_db_user }}"
+  register: gzps_schema_state
+  changed_when: false
+
+- name: goat-zenoh-portal-store | schema — read the state
+  ansible.builtin.set_fact:
+    gzps_schema: >-
+      {{ dict(gzps_schema_state.stdout_lines | last | split(' ') | map('split', '=', 1)) }}
+
+- name: goat-zenoh-portal-store | schema — move the registry from the login's database
+  when: gzps_schema.state == 'cutover'
+  block:
+    - name: goat-zenoh-portal-store | schema — install into a new database and compare (nothing stops yet)
+      ansible.builtin.command:
+        argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'check',
+               "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]
+        stdin: "{{ gzps_install_sql.stdout }}"
+      changed_when: true
+
+    - name: goat-zenoh-portal-store | schema — is the portal running
+      ansible.builtin.command:
+        argv: ["docker", "inspect", "--format", "{{ '{{' }}.State.Running{{ '}}' }}", "{{ portal_container_name | default('goat-zenoh-portal') }}"]
+      register: gzps_portal_running
+      changed_when: false
+      failed_when: false
+
+    - name: goat-zenoh-portal-store | schema — stop, copy, rename; the old database back if any of it fails
+      block:
+        - name: goat-zenoh-portal-store | schema — stop the portal for the copy
+          ansible.builtin.command:
+            argv: ["docker", "stop", "{{ portal_container_name | default('goat-zenoh-portal') }}"]
+          when: (gzps_portal_running.stdout | trim) == 'true'
+          changed_when: true
+
+        - name: goat-zenoh-portal-store | schema — copy the rows, count them, keep the old database
+          ansible.builtin.command:
+            argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'copy',
+                   "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]
+          register: gzps_schema_copy
+          changed_when: true
+
+        - name: goat-zenoh-portal-store | schema — where the old database is kept
+          ansible.builtin.debug:
+            msg: "{{ gzps_schema_copy.stdout_lines | last }}"
+      rescue:
+        - name: goat-zenoh-portal-store | schema — give the old database back
+          ansible.builtin.command:
+            argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'abandon',
+                   "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}",
+                   "{{ gzps_schema.owner }}:{{ gzps_schema.connlimit }}"]
+          register: gzps_schema_abandon
+          changed_when: true
+
+        - name: goat-zenoh-portal-store | schema — start the portal again
+          ansible.builtin.command:
+            argv: ["docker", "start", "{{ portal_container_name | default('goat-zenoh-portal') }}"]
+          when: (gzps_portal_running.stdout | trim) == 'true'
+          changed_when: true
+
+        - name: goat-zenoh-portal-store | schema — the move failed
+          ansible.builtin.fail:
+            msg: >-
+              {{ gzps_schema_abandon.stdout_lines | last }}.
+              The step that failed: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('')) }}
+
+- name: goat-zenoh-portal-store | schema — install the build's schema
+  ansible.builtin.command:
+    argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'install',
+           "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]
+    stdin: "{{ gzps_install_sql.stdout }}"
+  register: gzps_schema_install
+  changed_when: (gzps_schema_install.stdout | trim | length) > 0
+
+# This site's own record of the goatnet's hub (tasks/hub-record.yml).
+- name: goat-zenoh-portal-store | schema — record the hub in the registry database
+  ansible.builtin.include_tasks: hub-record.yml
+
+- name: goat-zenoh-portal-store | schema — remove a kept database the operator named
+  ansible.builtin.command:
+    argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'remove-kept',
+           "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}", "{{ portal_registry_remove_kept }}"]
+  when: portal_registry_remove_kept | default('') | length > 0
+  register: gzps_schema_remove_kept
+  changed_when: gzps_schema_remove_kept.stdout is match('removed ')
+
+- name: goat-zenoh-portal-store | schema — the kept database named is gone already
+  ansible.builtin.debug:
+    msg: "{{ gzps_schema_remove_kept.stdout }}"
+  when:
+    - portal_registry_remove_kept | default('') | length > 0
+    - gzps_schema_remove_kept.stdout is not match('removed ')
+
+- name: goat-zenoh-portal-store | schema — kept databases
+  ansible.builtin.command:
+    argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'kept',
+           "{{ portal_db_name }}", "{{ portal_db_owner }}", "{{ portal_db_user }}"]
+  register: gzps_schema_kept
+  changed_when: false
+
+- name: goat-zenoh-portal-store | schema — say which kept databases remain
+  ansible.builtin.debug:
+    msg: >-
+      {{ item | regex_replace('^kept=', '') }} is the registry as it was before the installer
+      owned the schema, kept with connections off. Remove it with
+      -e portal_registry_remove_kept={{ item | regex_replace('^kept=', '') }} once it is no longer needed.
+  loop: "{{ gzps_schema_kept.stdout_lines }}"

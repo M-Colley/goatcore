@@ -6,8 +6,8 @@
 // of ops/goat-zenoh-portal as cmd/harness-schema and builds it there with that
 // module's Go image.
 //
-//	harness-schema <dsn>                               the registry's own Open, which applies every
-//	                                                   migration the portal applies at start
+//	harness-schema <dsn>                               the registry's MigrateAndOpen, which applies
+//	                                                   every migration of this build
 //	harness-schema render <dsn> <config> <storage dir> the portal's renderACL: the approved orgs read
 //	                                                   from that registry, rendered into the router
 //	                                                   config by acl.Render, with no router to signal
@@ -99,7 +99,7 @@ func open(dsn string) *registry.Registry {
 func main() {
 	switch {
 	case len(os.Args) == 2:
-		reg, err := registry.Open(os.Args[1])
+		reg, err := registry.MigrateAndOpen(os.Args[1])
 		if err != nil {
 			fail("%v", err)
 		}

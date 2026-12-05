@@ -27,7 +27,7 @@ CREATE DATABASE id_console_onboard;
 CREATE DATABASE id_console_orgs;
 -- ADR 1165 step A — the goat-zenoh-portal registry. Created here so a new host
 -- has it; owned by postgres until the goat-zenoh-portal-store role
--- (tasks/postgres-db.yml) creates the `portal` login role and hands the database
--- to it, which it also does on existing hosts. Per-site: no spock extension, no
+-- (tasks/schema.yml) hands it to the role that owns the registry schema, which
+-- cannot log in, and installs the schema. Per-site: no spock extension, no
 -- replication set (island-mode program step 6 is where it would join one).
 CREATE DATABASE portal_registry;

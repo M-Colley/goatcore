@@ -112,6 +112,9 @@ components:
     # the label (#1027). Moving the pin to an image built with the label means
     # setting required in the same change.
     storage_tls: none
+    # This digest has no install-sql, so the store role's portal_store_install_sql
+    # is false. Moving the pin means recording the new digest in
+    # ops/ci/check-portal-install-sql-pin.py and setting that default to match.
     fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5
   consistency-health:
     owns_state: false

@@ -220,7 +220,16 @@ CASES = [
      {'portal_db_container': 'postgres-a', 'portal_db_user': 'goat_portal',
       'portal_db_name': 'goat_portal', 'portal_db_host': 'postgres-a',
       'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
-      # A role default; the case includes the task file without the role.
+      # Role defaults; the case includes the task file without the role.
+      'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': False,
+      'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
+     ['postgres_superuser_password', 'portal_db_password']),
+    ('portal registry database, the installer path', 'roles/goat-zenoh-portal-store/tasks/postgres-db.yml', None,
+     {'portal_db_container': 'postgres-a', 'portal_db_user': 'goat_portal',
+      'portal_db_name': 'goat_portal', 'portal_db_host': 'postgres-a',
+      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
+      # Role defaults; the case includes the task file without the role.
+      'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': True,
       'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
      ['postgres_superuser_password', 'portal_db_password']),
     ('id console databases', 'roles/id-admin-console-store/tasks/postgres-db.yml', None,

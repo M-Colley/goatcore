@@ -12,7 +12,7 @@ import (
 func templateDSN(t testing.TB) string {
 	t.Helper()
 	return pgtest.TemplateDSN(t, Fingerprint(), func(dsn string) error {
-		r, err := Open(dsn)
+		r, err := MigrateAndOpen(dsn)
 		if err != nil {
 			return err
 		}

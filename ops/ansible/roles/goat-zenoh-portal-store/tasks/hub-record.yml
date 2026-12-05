@@ -1,8 +1,8 @@
 ---
 # goat-zenoh-portal-store / hub-record.yml: this site's own record of the
 # goatnet's hub in the registry database (design island-mode-multi-writer.md
-# §5.2). Included from postgres-db.yml with portal_pg_env, the postgres role's
-# 0600 env file.
+# §5.2). Included from schema.yml; psql reaches the server over the
+# container's local socket.
 #
 # Installs installer/hub.sql as the postgres role, then writes the hub's row
 # from goatnet_hub_site and goatnet_hub_epoch, emptied when goatnet_hub_site is
@@ -16,8 +16,9 @@
 # refuses to install over objects another role made, and the task fails
 # unless the postgres role owns the schema, the tables and the readers, and
 # goat_installer_mark, a role without login, owns mark() and unmark(). Its
-# session starts with search_path pg_catalog, pg_temp (PGOPTIONS, which wins
-# over the database's own setting), no non-system view or foreign table and
+# session runs as the postgres role whatever role a setting names (role none)
+# and starts with search_path pg_catalog, pg_temp (PGOPTIONS, which wins over
+# the database's own settings), no non-system view or foreign table and
 # standard_conforming_strings on, reads no psqlrc, and names every object
 # outside pg_catalog with its schema, never resolving a name through the
 # public schema the portal's login owns.
@@ -41,8 +42,6 @@
       - docker
       - exec
       - -i
-      - --env-file
-      - "{{ portal_pg_env.path }}"
       - -e
       - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - "{{ portal_db_container }}"

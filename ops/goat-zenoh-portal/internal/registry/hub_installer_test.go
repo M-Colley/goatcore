@@ -221,8 +221,8 @@ func newLogin(t *testing.T, dsn string, owner bool) (string, string) {
 
 func TestThePortalLoginCannotChangeTheRecord(t *testing.T) {
 	_, dsn := openWithHubEpoch(t, "site_a", testEpoch)
-	login, ldsn := newLogin(t, dsn, true)
-	registrytest.InstallHub(t, dsn, "site_a", testEpoch, login)
+	ldsn := registrytest.AsPortal(t, dsn)
+	registrytest.InstallHub(t, dsn, "site_a", testEpoch, registrytest.Login)
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestThePortalLoginCannotChangeTheRecord(t *testing.T) {
 		`TRUNCATE goat_installer.hub`,
 		`DROP TABLE goat_installer.hub`,
 		`DROP SCHEMA goat_installer CASCADE`,
-		`ALTER TABLE goat_installer.hub OWNER TO ` + login,
+		`ALTER TABLE goat_installer.hub OWNER TO ` + registrytest.Login,
 		`CREATE OR REPLACE FUNCTION goat_installer.hub_site() RETURNS text LANGUAGE sql AS $$ SELECT 'site_b' $$`,
 		`CREATE FUNCTION goat_installer.hub_site_b() RETURNS text LANGUAGE sql AS $$ SELECT 'site_b' $$`,
 	} {

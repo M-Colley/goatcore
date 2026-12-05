@@ -440,6 +440,20 @@
         pgrs_databases: ["{{ portal_db_name }}"]
       tags: [phase1]
 
+    # With portal_store_install_sql (tasks/schema.yml skips this without it):
+    # store-migrate import (phase 4) fills a version 1 database as the portal's
+    # login, which cannot create tables: the installer creates version 1 here,
+    # and the portal role's run at phase 6 installs the later versions over the
+    # imported rows.
+    - name: "Registry schema at version 1 for the import (goat-zenoh-portal-store)"
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store
+        tasks_from: schema.yml
+      vars:
+        portal_registry_install_upto: 1
+      when: not gzpc_imported
+      tags: [phase1]
+
     - name: "gate | rows in the target database after provisioning"
       ansible.builtin.shell:
         executable: /bin/bash

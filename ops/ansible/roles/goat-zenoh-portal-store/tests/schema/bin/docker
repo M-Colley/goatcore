@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Stand-in docker for tests/schema/run.sh.
+#   docker exec [-i] [--env-file F] [-e VAR=VALUE] <container> ...  runs in the
+#     test's Postgres container (SCHEMA_TEST_PG);
+#   docker run --rm ... <image> install-sql ...  runs the portal binary the test
+#     built (SCHEMA_TEST_PORTAL_BIN) with the arguments after the image, and
+#     appends "<image> install-sql" to SCHEMA_TEST_RUNS;
+#   docker inspect / stop / start <portal container>  keep the portal
+#     container's state in SCHEMA_TEST_STATE and append each stop and start to
+#     SCHEMA_TEST_CALLS; a stop runs SCHEMA_TEST_ON_STOP when it is set;
+#   with SCHEMA_TEST_FAIL_AFTER=<mode>, an exec of the schema script in that
+#     mode runs to its end and then reports a failure, as a connection lost
+#     after the script finished would.
+# Anything else fails.
+set -u
+case "${1:-}" in
+  exec)
+    shift
+    args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -i) args+=(-i); shift ;;
+        --env-file) shift 2 ;;
+        -e) args+=(-e "$2"); shift 2 ;;
+        *) break ;;
+      esac
+    done
+    shift # the container the role names
+    if [[ -n "${SCHEMA_TEST_FAIL_AFTER:-}" && "${3:-}" == "$SCHEMA_TEST_FAIL_AFTER" ]]; then
+      "$SCHEMA_TEST_DOCKER" exec "${args[@]}" "$SCHEMA_TEST_PG" "$@"
+      echo "stand-in docker: the connection was lost" >&2
+      exit 1
+    fi
+    exec "$SCHEMA_TEST_DOCKER" exec "${args[@]}" "$SCHEMA_TEST_PG" "$@"
+    ;;
+  run)
+    shift
+    image=""
+    while [[ $# -gt 0 && "$1" != install-sql ]]; do image="$1"; shift; done
+    [[ $# -gt 0 ]] || { echo "stand-in docker: run only install-sql" >&2; exit 2; }
+    [[ -z "${SCHEMA_TEST_RUNS:-}" ]] || echo "$image install-sql" >> "$SCHEMA_TEST_RUNS"
+    exec "$SCHEMA_TEST_PORTAL_BIN" "$@"
+    ;;
+  inspect)
+    cat "$SCHEMA_TEST_STATE" 2>/dev/null || { echo "Error: No such object: ${!#}" >&2; exit 1; }
+    ;;
+  stop)
+    echo "stop $2" >> "$SCHEMA_TEST_CALLS"
+    echo false > "$SCHEMA_TEST_STATE"
+    if [[ -n "${SCHEMA_TEST_ON_STOP:-}" ]]; then bash -c "$SCHEMA_TEST_ON_STOP" || exit 1; fi
+    echo "$2"
+    ;;
+  start)
+    echo "start $2" >> "$SCHEMA_TEST_CALLS"
+    echo true > "$SCHEMA_TEST_STATE"
+    echo "$2"
+    ;;
+  *) echo "stand-in docker: not $1" >&2; exit 2 ;;
+esac

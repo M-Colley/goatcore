@@ -97,6 +97,11 @@ func main() {
 			slog.Error("problem-pages failed", "err", err)
 			os.Exit(1)
 		}
+	case "install-sql":
+		if err := cmdInstallSQL(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "install-sql: "+err.Error())
+			os.Exit(2)
+		}
 	case "version":
 		fmt.Println(version)
 	case "-h", "--help", "help":
@@ -120,6 +125,8 @@ usage:
   goat-zenoh-portal slot-range-remove --db-dsn ... <site>:<lo>-<hi>  (at the hub)
   goat-zenoh-portal healthcheck [--url http://127.0.0.1:8090/api/health] [--timeout 3s]
   goat-zenoh-portal problem-pages [--listen 0.0.0.0:8091]
+  goat-zenoh-portal install-sql --owner <role> --login <role> [--upto <version>]  (the registry schema, as SQL)
+  goat-zenoh-portal install-sql --schema-version                (the version it installs)
   goat-zenoh-portal version
 
 design: docs/design/zenoh-trial-fabric.md §Vendor self-service portal + inspector

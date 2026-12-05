@@ -422,9 +422,10 @@ Status: item 2 built for the portal registry (§5.1); not built for the console.
 Built. Versions 1 to 4 are SQL constants in Go: version 1 the SQLite schema moved
 unchanged, versions 2 to 4 the slot leaves (`leaves.go`) and the carriage tables
 (`carriage.go`), made for one site. Version 5 on is one file each,
-`ops/goat-zenoh-portal/internal/registry/migrations/<version>_*.sql`, applied in order at
-start (`registry.Migrations`); the partition harness applies them through the registry's
-own `Open`. Two requirements shape it:
+`ops/goat-zenoh-portal/internal/registry/migrations/<version>_*.sql`, applied in order
+(`registry.Migrations`) by the `goat-zenoh-portal-store` role before the portal starts
+(§5.4); the partition harness applies them through `registry.MigrateAndOpen`. Two
+requirements shape it:
 
 - **A value two sites can create independently is held by a unique index that is not
   the primary key, and the primary key is made at the writing site.** Two sites creating
@@ -454,8 +455,9 @@ registry joins a replication set: version 5 empties the key columns of every org
 and that write replicated to a site still at version 4 would erase its keys.
 `TestMigration5_carriesAPopulatedV4Registry` applies it to a registry populated at
 version 4. The columns version 5 stops writing stay
-until a later version drops them. `store-migrate import` creates version 1 only, and the
-portal applies the later versions when it next starts; `store-migrate export` refuses a
+until a later version drops them. The cutover installs version 1, `store-migrate import`
+fills it as the portal's login, and the store role installs the later versions when the
+portal role next runs (§5.4); `store-migrate export` refuses a
 database past version 1, so from then on the way back is a Postgres point-in-time
 restore.
 
@@ -588,7 +590,6 @@ while any site is below version 17 (`spock_mesh_schema_floor`).
     the registry's schema and then `pg_temp`, fixed when the migration runs. The triggers
     fire on this site's own writes and not inside Spock's apply, so the owner's change
     reaches every site.
-
 - **Version 13, this site's name from the installer.** The goat-zenoh-portal-store role
   records this site's name (`goatnet_site`) at each site in `goat_installer.site`, beside
   the hub's record (`installer/hub.sql`; only the portal's login calls its reader,
@@ -664,6 +665,17 @@ while any site is below version 17 (`spock_mesh_schema_floor`).
   (version 5). Measured in the partition harness through the portal's own routes
   (`portal-c2-vendor-edit-owner-only`, `portal-c2-budget-edit-owner-only`,
   `portal-c2-decide-off-owner-refused`), across a cut and inside the replication delay.
+- **Version 18, every registry function reads the registry's own tables.** Each function
+  in the registry's schema whose `search_path` did not already end in `pg_temp` gets
+  `pg_catalog`, the registry's schema, then `pg_temp`, as versions 12 and 13 give their
+  own. The portal's login may make temporary tables (the start fills and the enrolment
+  marker need them); with this, a temporary table of a registry table's name changes
+  nothing a registry function reads. With `pg_catalog` first, `current_schema()` inside a
+  function is `pg_catalog`, so a function that calls it is made again first with the
+  registry schema's name in its place: `portal_value_collisions()` still finds Spock's
+  logged unique-key conflicts for the registry's tables. The installer refuses a registry
+  with a function whose `search_path` does not end in `pg_temp`
+  (`files/registry-schema.sh`, GB-538).
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 
@@ -690,6 +702,63 @@ then holds the replicated set to `spock_mesh_portal_registry_tables` with the ve
 removed, and `spock_mesh_schema_floor` moves to the new version.
 
 ---
+
+### 5.4 Who applies the registry's migrations
+
+Built ([ADR 1288](../adr/1288-the-installer-not-the-portal-moves-the-portal-registry-schema.md), Proposed); not measured on a goatnet.
+
+- **The switch.** The store role takes this path only when `portal_store_install_sql` is
+  true. Its default is false while the pinned portal image (`ops/pins/fleet-pins.yaml`,
+  `portal_image`) predates `install-sql`: the database then belongs to the portal's login
+  and that image migrates it at start, as before this section. The change that pins an
+  image built with `install-sql` sets the default to true in the same commit;
+  `ops/ci/check-portal-install-sql-pin.py` records for each pinned digest whether its
+  image has `install-sql` and fails when the default and the pin disagree. A goatnet that
+  runs a newer portal with the switch off is refused by that portal at start
+  (`X-PORTAL-001`).
+
+- **Owner and login.** The registry database, its `public` schema and every object a
+  migration makes belong to `portal_db_owner` (default `portal_registry_owner`), a role
+  that cannot log in and has no members. `portal_db_user`, the portal's login, holds
+  `CONNECT` and `TEMPORARY`, `USAGE` on `public`, row access to the tables (`SELECT` only on
+  `schema_migrations`), the sequences and the functions that are not trigger functions,
+  and no `CREATE` anywhere. Every registry function ends its `search_path` in `pg_temp`
+  (version 18), so it reads the registry's own tables whatever temporary table a session
+  has, and none runs with its owner's rights; the install's check refuses either.
+- **The installer applies them.** `goat-zenoh-portal install-sql --owner <role> --login
+  <login>` prints the build's install script (no database, no secret). The
+  `goat-zenoh-portal-store` role runs it on every Postgres deploy (`tasks/schema-install.yml`)
+  through `docker exec ... psql` over the database container's local socket, then
+  records the hub (version 11 above). A new registry database is made from `template0`.
+  Before any schema version is installed, `CREATE` on `public` is taken from `PUBLIC`
+  and every other session in the database that holds a transaction id is ended (every
+  other session when `CREATE` was open), and the deploy
+  fails with `GB-538` when the database has a prepared transaction, a role other than the
+  owner role may still create there, `public` belongs to another role, or it holds anything (no schema yet) or an object the
+  owner role does not own. The portal role includes the store role before it
+  renders or starts the portal; `ops/ci/check-portal-store-before-portal.py` holds every
+  play to that order.
+- **The portal applies none.** `registry.Open` refuses a database older than the build
+  with `X-PORTAL-001`, naming both versions and the store role.
+- **A database the login owns** (every registry made before this) is copied into a new
+  one, not handed over (`files/registry-schema.sh`): `<db>_next`, owned by the owner
+  role, made from `template0` and taking no connection until the move, gets the build's
+  schema. Every session of the script and of the hub record runs as the bootstrap role
+  whatever role a setting names (`role` none). The old database's catalog is compared with it, and a
+  database or role setting on the old database, a relation, index or constraint the
+  schema does not have, or a column whose name, position, type or collation differs
+  fails the deploy before anything stops. The portal is then stopped, the old database
+  is closed to the login (its owner and connection limit recorded on it once), its
+  schema version is read with `COPY` and must equal the build's, the rows are copied
+  with `pg_dump --data-only` and loaded in one transaction with the new database's
+  trigger states, row counts from the dump are compared with the new
+  database's per table, and the databases are renamed in one transaction: the old one is
+  kept as `<db>_before_installer_<UTC time>` with connections off until
+  `portal_registry_remove_kept` names it, and the new one takes connections. A failure after the stop gives the old
+  database back to the owner and connection limit it had before the move and leaves no
+  `<db>_next`, even when an earlier attempt stopped part way; a failure after the rename
+  committed says the registry moved. The role's test
+  (`tests/schema/run.sh`) runs each case against a throwaway `postgres:16`.
 
 ## 6. The partition harness
 
