@@ -330,6 +330,14 @@ for s in a b; do
   [[ "$(q "$s" kratos "SELECT goat_hub_name();")" == site_a ]] \
     || { echo "::error::$PFX-$s does not read goat_hub_site"; exit 1; }
 done
+# The offboard's Kratos revoke calls goat_revoke_identity as
+# goat_identity_revoker, which each site gives a login of its own, as
+# ory-narrow-repset does; admin_stores_apply_revokes connects with it.
+KRATOS_REVOKER_PW="$(openssl rand -hex 32)"
+for s in a b; do
+  printf "ALTER ROLE goat_identity_revoker LOGIN PASSWORD '%s';\n" "$KRATOS_REVOKER_PW" \
+    | docker exec -i "$PFX-$s" psql -X -U postgres -d kratos -v ON_ERROR_STOP=1 -q >/dev/null
+done
 echo "  goat_hub_site = site_a at both sites"
 # The portal registry reads the hub and this site's name only from the record
 # the installer keeps in its database (ops/goat-zenoh-portal/installer/hub.sql),

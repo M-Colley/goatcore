@@ -474,14 +474,19 @@ runner_cycle() { # runner_cycle <site>   one poll cycle of that site's runner, t
 }
 
 admin_stores_apply_revokes() { # admin_stores_apply_revokes <site> <revokes.tsv>   each revoke's NetBird and Kratos writes
-  local s="$1" handle id code port="KRATOS_ADMIN_$1"
+  # The Kratos write is the one the runner makes at a replicated site
+  # (GOAT_KRATOS_REVOKER_DSN, crates/goat-cli/src/cmd/admin.rs): goat_revoke_identity
+  # as goat_identity_revoker, which records the revocation and leaves the
+  # identity's credential rows alone; the guard deactivates the identity.
+  local s="$1" handle id got
   [[ -f "$2" ]] || return 0
   while IFS= read -r handle; do
     nb "$s" "UPDATE setup_keys SET revoked = true, updated_at = now() WHERE name = '$handle' AND NOT revoked;" >/dev/null
     for id in $(kr "$s" "SELECT id FROM identities WHERE traits->>'name' = '$handle' AND state <> 'inactive';"); do
-      code="$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "http://127.0.0.1:${!port}/admin/identities/$id" \
-        -H 'Content-Type: application/json' -d '[{"op": "replace", "path": "/state", "value": "inactive"}]')"
-      [[ "$code" == 200 ]] || { echo "admin_stores_apply_revokes: Kratos at site $s answered $code for $handle" >&2; return 1; }
+      got="$(docker exec -i -e PGPASSWORD="$KRATOS_REVOKER_PW" "$PFX-$s" psql -X -v ON_ERROR_STOP=1 -tAq \
+        "host=127.0.0.1 port=5432 dbname=kratos user=goat_identity_revoker" \
+        -c "SELECT goat_revoke_identity('$id', 'onboard-runner-$s');" 2>&1)"
+      [[ "$got" == t ]] || { echo "admin_stores_apply_revokes: goat_revoke_identity at site $s for $handle: $got" >&2; return 1; }
     done
   done < "$2"
 }
