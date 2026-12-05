@@ -55,6 +55,20 @@ class Check(unittest.TestCase):
         self.assertIn("roles/a/defaults/main.yml", p[0])
         self.assertIn("not listed", p[0])
 
+    def test_the_refusal_gives_the_exact_entry_to_add(self):
+        p = self.problems({
+            "crates/x/tests/fixture.rs": "let db = \"portal_registry\";\n",
+            "roles/a/defaults/main.yml": "a_db_name: id_console_orgs\n",
+            REG: registry(),
+        })
+        self.assertEqual(len(p), 2)
+        test_entry = [x for x in p if "crates/x/tests/fixture.rs" in x][0]
+        self.assertIn("  - path: crates/x/tests/fixture.rs\n    class: old-layout\n    why: <", test_entry)
+        role_entry = [x for x in p if "roles/a/defaults/main.yml" in x][0]
+        self.assertIn("  - path: roles/a/defaults/main.yml\n    class: pending\n    why: <", role_entry)
+        for x in p:
+            self.assertIn("ops/ci/check-admin-stores-readers.py", x)
+
     def test_a_longer_word_containing_a_name_is_not_a_mention(self):
         self.assertEqual(self.problems({
             "a.md": "portal_registry_owner and xid_console_onboard\n",
@@ -105,6 +119,14 @@ class Check(unittest.TestCase):
             REG: "files:\n  - path: a.yml\n    class: old-layout\n",
         })
         self.assertTrue(any("why" in x for x in p), p)
+
+    def test_the_placeholder_reason_is_refused(self):
+        p = self.problems({
+            "a.yml": "portal_registry\n",
+            REG: registry(entry("a.yml", "pending", why="<what the file does with the old database>")),
+        })
+        self.assertEqual(len(p), 1)
+        self.assertIn("why", p[0])
 
     def test_a_file_matched_by_two_entries_is_refused(self):
         p = self.problems({

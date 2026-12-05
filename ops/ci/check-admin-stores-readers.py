@@ -119,8 +119,9 @@ def check(root: pathlib.Path, flag_true: bool = False) -> list[str]:
             problems.append(f"{REGISTRY}: {where}: give one of path or glob")
         if e.get("class") not in CLASSES:
             problems.append(f"{REGISTRY}: {where}: class must be one of {', '.join(CLASSES)}, not {e.get('class')!r}")
-        if not str(e.get("why") or "").strip():
-            problems.append(f"{REGISTRY}: {where}: give its why")
+        why = str(e.get("why") or "").strip()
+        if not why or why.startswith("<"):
+            problems.append(f"{REGISTRY}: {where}: give its why, in your own words")
 
     files = tracked(root)
     naming: dict[str, str] = {}
@@ -141,8 +142,14 @@ def check(root: pathlib.Path, flag_true: bool = False) -> list[str]:
         mine = [i for i, e in enumerate(entries)
                 if (e.get("path") and f == e["path"]) or (e.get("glob") and match(f, e["glob"]))]
         if not mine:
-            problems.append(f"{f}: names an old admin database ({NAMES.search(t).group(1)}) and is not listed "
-                            f"in {REGISTRY}; list it with its class (ADR 1296)")
+            cls = "old-layout" if in_tests(f) else "pending"
+            problems.append(
+                f"{f}: names an old admin database ({NAMES.search(t).group(1)}) and is not listed in {REGISTRY}. "
+                f"Add this entry to the list there (ADR 1296), with your own reason:\n"
+                f"  - path: {f}\n    class: {cls}\n    why: <what the file does with the old database>\n"
+                f"Use class old-layout only for a test, fixture or record that opens no database on a goatnet; "
+                f"pending for anything that still opens the old database; follows-flag once it reads "
+                f"admin_stores_shared_database. The classes: the top of ops/ci/check-admin-stores-readers.py.")
             continue
         if len(mine) > 1:
             problems.append(f"{f}: matched by two entries in {REGISTRY}; keep one")
