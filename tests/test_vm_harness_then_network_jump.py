@@ -4,7 +4,11 @@
 Its group is NETWORK-JUMP alone, which nothing reaches (ADR 1280), so join-node finishes
 it at the LAN address its line in the type's inventory declares (GB-432). Its play and
 role are goatstuff's at the commit the jump box's VM type pins, and the pause image
-stands in for the connector's. Each piece is run here as the harness writes it."""
+stands in for the connector's. Its SPIRE agent (phase 13) reads the goatnet's SPIRE
+images from the group's pins.yml, which goatbuilder pins writes only for a member group
+of the goatnet, so the group joins the goatnet's members first. Each piece is run here
+as the harness writes it."""
+import importlib.util
 import re
 import subprocess
 import tempfile
@@ -56,6 +60,45 @@ class ThenNetworkJump(unittest.TestCase):
                     self.assertEqual(yaml.safe_load(hv.read_text()), {"spire_server_bind_address": "10.88.0.2"})
                     self.assertEqual(p.stdout.strip(), "1")
         self.assertNotIn("spire_server_bind_address", self.src[:block.start()].split("zz-vm-founder.yml", 1)[-1].split("\nEOF\n", 1)[0], "not in the founder's group_vars")
+
+    def test_the_jump_group_becomes_a_member_of_the_goatnet_once(self):
+        # Phase 13's SPIRE agent play reads spire_server_image and spire_agent_image, which
+        # goatbuilder pins writes only into a member group's pins.yml.
+        spec = importlib.util.spec_from_file_location("goatlite_render", ROOT / "ops/scripts/goatlite-render.py")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        line = next(l for l in self.leg().splitlines() if "lite-pins.yaml" in l and "      - $NJG" in l and "sed -i" in l)
+        cmd = re.search(r'on_laptop "(cd ~/goatcore && .*?lite-pins\.yaml)"', line).group(1)
+        cmd = (cmd.replace("$NJG", "zagros_network_jump_hosts").replace("${NET}", "zagros").replace("$NET", "zagros")
+               .replace("\\$", "$").replace("cd ~/goatcore && ", ""))
+        f_ = {"name": "zagros", "name_us": "zagros", "group": "zagros_hosts"}
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "ops/pins/lite-pins.yaml"
+            f.parent.mkdir(parents=True)
+            block = m.pins_block(f_).replace("      - zagros_hosts", "      - zagros_hosts\n      - beta_hosts")
+            f.write_text(f"goatnets:\n# BEGIN goatlite zagros\n{block}\n# END goatlite zagros\ncomponents: {{}}\n")
+            for _ in range(2):
+                p = subprocess.run(["bash", "-c", cmd], cwd=d, capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            members = yaml.safe_load(f.read_text())["goatnets"]["zagros"]["members"]
+            self.assertEqual(sorted(members), ["beta_hosts", "zagros_hosts", "zagros_network_jump_hosts"])
+            self.assertEqual(f.read_text().count("zagros_network_jump_hosts"), 1)
+
+    def test_the_groups_spire_pins_are_rendered_and_signed_before_the_first_join(self):
+        leg = self.leg()
+        self.assertLess(leg.index("      - $NJG"), leg.index("step nj-pins"))
+        self.assertLess(leg.index("step nj-pins"), leg.index('step "nj-join-$n"'))
+        nj_pins = next(l for l in leg.splitlines() if "step nj-pins" in l)
+        for want in ("goatbuilder -v --offline pins --yes", "python3 ~/nj-sign-intent.py $NET", "pins --check",
+                     "^spire_server_image: ops/ansible/group_vars/$NJG/pins.yml",
+                     "^spire_agent_image: ops/ansible/group_vars/$NJG/pins.yml"):
+            self.assertIn(want, nj_pins)
+        self.assertNotIn("'", nj_pins[nj_pins.index('"'):], "step runs its command inside bash -lc '...'")
+        self.assertIn("sign_intent_script nj-sign-intent.py", leg)
+        # Both images are pinned for the goatnet, so a member group's pins.yml carries them.
+        fleet = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())
+        pinned = {c.get("var") for c in fleet["components"].values()}
+        self.assertTrue({"spire_server_image", "spire_agent_image"} <= pinned)
 
     def test_the_pins_are_the_vm_types_and_the_declarations_parse(self):
         body = self.leg().splitlines()
