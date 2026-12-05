@@ -29,9 +29,12 @@ the email, identity id, password and TOTP secret to FILE as JSON, created new
 with mode 0600, and prints neither secret. The identity carries
 metadata_admin.seeded_by = seed-platform-admin. seed refuses an identity that
 already exists and a FILE that exists, and removes a half-made identity when
-enrolment fails, naming it when that removal fails. remove deletes only an
-identity this tool seeded, and FILE when given; it is quiet when there is
-none. The address must be @example.org, so the identity is plainly synthetic."""
+enrolment fails, naming it, and whether it holds PLATFORM-ADMIN, when that
+removal fails. remove deletes only an identity this tool seeded, then FILE
+when given, and only when FILE parses as this tool's secrets file for that
+address; any other FILE refuses the remove before anything is deleted. It is
+quiet when there is no identity. The address must be @example.org, so the
+identity is plainly synthetic."""
 import argparse
 import base64
 import http.client
@@ -166,6 +169,7 @@ def seed(a):
     if find(a.kratos_admin, a.email):
         raise Refused(f"{a.email} already exists; remove it first")
     password = secrets.token_urlsafe(24)
+    held = "it holds no group"
     code, ident = call("POST", f"{a.kratos_admin}/admin/identities", {
         "schema_id": "default", "state": "active",
         "traits": {"email": a.email, "name": a.email},
@@ -187,14 +191,16 @@ def seed(a):
             raise Refused(f"GB-556: the identity {ident['id']} made at {a.kratos_admin} cannot sign in at "
                           f"{a.kratos_public}: the admin and public ports are not one Kratos. It held no group and "
                           "is removed")
+        held = f"it may HOLD {GROUP}"  # the PATCH is sent; whether it landed is not known until it answers
         code, _ = call("PATCH", f"{a.kratos_admin}/admin/identities/{ident['id']}",
                        [{"op": "replace", "path": "/metadata_public", "value": {"groups": [GROUP]}}])
+        held = f"it HOLDS {GROUP}" if code == 200 else held
         if code != 200:
             raise Refused(f"Kratos admin API answered {code} to the group PATCH")
         secret = enrol_totp(a.kratos_public, token)
         fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump({"email": a.email, "identity_id": ident["id"], "group": GROUP,
+            json.dump({"seeded_by": TAG["seeded_by"], "email": a.email, "identity_id": ident["id"], "group": GROUP,
                        "password": password, "totp_secret": secret}, f, indent=2)
             f.write("\n")
     except BaseException:
@@ -204,29 +210,40 @@ def seed(a):
         except (OSError, http.client.HTTPException) as e:
             why = f"the delete failed: {e!r}"
         if why:
-            print(f"seed-platform-admin: could not remove the half-made identity {ident['id']} ({a.email}): {why}; "
-                  "remove it with `seed-platform-admin.py remove`", file=sys.stderr)
+            print(f"seed-platform-admin: could not remove the half-made identity {ident['id']} ({a.email}), and "
+                  f"{held}: {why}; remove it with `seed-platform-admin.py remove`", file=sys.stderr)
         raise
     print(f"seed-platform-admin: {a.email} ({ident['id']}) is a {GROUP} with password and TOTP; "
           f"its secrets are in {a.out} (0600)", file=sys.stderr)
 
 
+def own_secrets_file(path, email):
+    """True when path parses as the secrets file this tool wrote for email."""
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(doc, dict) and doc.get("seeded_by") == TAG["seeded_by"] and doc.get("email") == email
+            and {"identity_id", "password", "totp_secret"} <= doc.keys())
+
+
 def remove(a):
+    if a.out and os.path.lexists(a.out) and not own_secrets_file(a.out, a.email):
+        raise Refused(f"{a.out} is not this tool's secrets file for {a.email}; nothing was removed")
     found = find(a.kratos_admin, a.email)
-    if a.out and os.path.lexists(a.out):
-        os.remove(a.out)
-        print(f"seed-platform-admin: removed {a.out}", file=sys.stderr)
-    if not found:
-        print(f"seed-platform-admin: none to remove for {a.email}", file=sys.stderr)
-        return
     foreign = [i["id"] for i in found if (i.get("metadata_admin") or {}).get("seeded_by") != TAG["seeded_by"]]
     if foreign:
         raise Refused(f"{a.email} is held by identity {', '.join(foreign)}, which this tool did not seed; it is left alone")
+    if not found:
+        print(f"seed-platform-admin: none to remove for {a.email}", file=sys.stderr)
     for ident in found:
         code, _ = call("DELETE", f"{a.kratos_admin}/admin/identities/{ident['id']}")
         if code not in (204, 404):
             raise Refused(f"Kratos admin API answered {code} to the delete of {ident['id']}")
         print(f"seed-platform-admin: removed {a.email} ({ident['id']})", file=sys.stderr)
+    if a.out and os.path.lexists(a.out):
+        os.remove(a.out)
+        print(f"seed-platform-admin: removed {a.out}", file=sys.stderr)
 
 
 def main(argv):

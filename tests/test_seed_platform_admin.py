@@ -199,6 +199,7 @@ class Seed(unittest.TestCase):
         self.assertEqual(rec["totp_secret"], SECRET)
         self.assertGreaterEqual(len(rec["password"]), 20)
         self.assertEqual(rec["identity_id"], ident["id"])
+        self.assertEqual(rec["seeded_by"], "seed-platform-admin")
         for secret in (rec["password"], SECRET):
             self.assertNotIn(secret, p.stdout + p.stderr)
 
@@ -335,6 +336,40 @@ class Seed(unittest.TestCase):
         [ident] = k.by_email("j@example.org")
         self.assertIn("could not remove", p.stderr)
         self.assertIn(ident["id"], p.stderr)
+        self.assertIn("HOLDS PLATFORM-ADMIN", p.stderr)
+
+    def test_a_failed_cleanup_before_the_group_says_it_holds_none(self):
+        admin_side, public_side = Kratos(delete_fails=True), Kratos()
+        admin_url, public_url = self.serve(admin_side), self.serve(public_side)
+        p = self.run_seed(public_url, "seed", "--email", "r@example.org", "--out", str(self.dir / "r"), admin=admin_url)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("could not remove", p.stderr)
+        self.assertIn("holds no group", p.stderr)
+        self.assertNotIn("HOLDS PLATFORM-ADMIN", p.stderr)
+
+    def test_remove_refuses_an_out_file_that_is_not_its_own_and_deletes_nothing(self):
+        k = Kratos()
+        url = self.serve(k)
+        good = self.dir / "s.json"
+        self.assertEqual(self.run_seed(url, "seed", "--email", "s@example.org", "--out", str(good)).returncode, 0)
+        other = self.dir / "other.json"
+        self.assertEqual(self.run_seed(url, "seed", "--email", "t@example.org", "--out", str(other)).returncode, 0)
+        cases = {"a text file": "not json at all\n", "json of another kind": '{"email": "s@example.org"}\n',
+                 "the secrets of another address": other.read_text()}
+        for name, body in cases.items():
+            with self.subTest(name):
+                f = self.dir / ("wrong-" + name.replace(" ", "-"))
+                f.write_text(body)
+                p = self.run_seed(url, "remove", "--email", "s@example.org", "--out", str(f))
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("not this tool's secrets file", p.stderr)
+                self.assertEqual(f.read_text(), body)
+                self.assertEqual(len(k.by_email("s@example.org")), 1)
+        self.assertTrue(good.exists())
+        p = self.run_seed(url, "remove", "--email", "s@example.org", "--out", str(good))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(good.exists())
+        self.assertEqual(k.by_email("s@example.org"), [])
 
     def test_a_proxy_in_the_environment_is_not_used(self):
         k = Kratos()
