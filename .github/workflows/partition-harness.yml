@@ -28,6 +28,18 @@ on:
       - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
       - 'ops/ansible/roles/isitup-oidc-client/**'
       - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/ansible/netbird-role-realign.yml'
+      - 'ops/ansible/netbird-acl-cutover.yml'
+      - 'ops/ansible/netbird-acl-bootstrap.yml'
+      - 'ops/ansible/goat-coredns.yml'
+      - 'ops/ansible/netbird-class5-check.yml'
+      - 'ops/ansible/ansible.cfg'
+      - 'ops/ansible/filter_plugins/**'
+      - 'ops/ansible/roles/mesh-coredns/**'
+      - 'ops/ansible/tasks/netbird-class5-may-create.yml'
+      - 'ops/ansible/tasks/netbird-exercise-expand.yml'
+      - 'ops/scripts/external-service-finish.py'
+      - 'ops/relay/relay-nameserver-group.sh'
       - 'ops/scripts/backfill-invite-recipients.py'
       - 'ops/identity/backfill-*.py'
       - 'ops/identity/ory_hub.py'
@@ -58,6 +70,18 @@ on:
       - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
       - 'ops/ansible/roles/isitup-oidc-client/**'
       - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/ansible/netbird-role-realign.yml'
+      - 'ops/ansible/netbird-acl-cutover.yml'
+      - 'ops/ansible/netbird-acl-bootstrap.yml'
+      - 'ops/ansible/goat-coredns.yml'
+      - 'ops/ansible/netbird-class5-check.yml'
+      - 'ops/ansible/ansible.cfg'
+      - 'ops/ansible/filter_plugins/**'
+      - 'ops/ansible/roles/mesh-coredns/**'
+      - 'ops/ansible/tasks/netbird-class5-may-create.yml'
+      - 'ops/ansible/tasks/netbird-exercise-expand.yml'
+      - 'ops/scripts/external-service-finish.py'
+      - 'ops/relay/relay-nameserver-group.sh'
       - 'ops/scripts/backfill-invite-recipients.py'
       - 'ops/identity/backfill-*.py'
       - 'ops/identity/ory_hub.py'
@@ -291,7 +315,7 @@ jobs:
       - name: The postgres-spock image
         run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
       # Gate row I6: the Kratos owner and hub scenarios, the hub directive
-      # scenarios and the Ory tools' hub refusals, inside the delay. Their own
+      # scenarios and the Ory and NetBird tools' hub refusals, inside the delay. Their own
       # job, since with the job above they run past one job's timeout.
       - name: Partition harness inside a replication delay, owner and hub paths (gate row I6)
         env:
@@ -310,6 +334,7 @@ jobs:
           kratos-c2-transfer-owner-by-hub
           kratos-c5-tools-off-hub-refused
           hydra-c5-clients-off-hub-refused
+          netbird-c5-tools-off-hub-refused
           hub-directive-from-non-hub-refused
           hub-sever-site-stops-its-writes
           kratos-roundtrip-probe-cleans-up

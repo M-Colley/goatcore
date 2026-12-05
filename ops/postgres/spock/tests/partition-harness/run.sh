@@ -54,6 +54,9 @@
 #   HARNESS_PORT_CONSOLE_A (58080), HARNESS_PORT_CONSOLE_B (58081),
 #   HARNESS_PORT_NBM_A (58090), HARNESS_PORT_NBM_B (58091): a site's NetBird
 #   management API, for the hub directives applier (netbird-client.sh).
+#   HARNESS_PORT_NBAPI_A (58092), HARNESS_PORT_NBAPI_B (58093): a site's
+#   NetBird API stand-in that records writes, for the NetBird tools' refusals
+#   off the hub (scenarios/netbird-c5-tools-off-hub-refused.sh).
 #   A scenario argument with a slash is a file run as a scenario but outside
 #   inventory §10's coverage: the harness's own self-tests, selftest/*.sh.
 #   HARNESS_SHARD=i/n, with no scenario named, runs every n-th scenario file
