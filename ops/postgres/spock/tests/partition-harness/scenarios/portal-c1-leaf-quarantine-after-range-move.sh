@@ -11,7 +11,9 @@
 #
 # Pass beyond the common conditions: both sites hold the leaf row, and B's
 # claim takes idx 1, not the quarantined idx 0: slot_leaves replicates from
-# registry version 19, so B holds A's leaf and its free pool skips idx 0.
+# registry version 19, so B holds A's leaf and its free pool skips idx 0. A's
+# revoke supersedes the leaf in the same transaction (P44, superseded_at, set
+# once from NULL at the slot's owner), and both sites hold the same time.
 
 SA="c1lq-a-$RUN"; SB="c1lq-b-$RUN"
 EXPECT=""
@@ -41,5 +43,10 @@ check() {
     expect_eq "$s: the leaf A minted for idx 0" \
       "$(reg "$s" "SELECT count(*) FROM slot_leaves WHERE slot_id = '$(reg_slot_at "$s" 0)' AND serial <> '';")" 1
   done
+  expect_eq "a: A's revoke superseded its leaf" \
+    "$(reg a "SELECT count(*) FROM slot_leaves WHERE slot_id = '$(reg_slot_at a 0)' AND serial <> '' AND superseded_at IS NOT NULL;")" 1
+  expect_eq "b: the leaf's superseded_at, as at A" \
+    "$(reg b "SELECT superseded_at FROM slot_leaves WHERE slot_id = '$(reg_slot_at b 0)' AND serial <> '';")" \
+    "$(reg a "SELECT superseded_at FROM slot_leaves WHERE slot_id = '$(reg_slot_at a 0)' AND serial <> '';")"
   expect_eq "b: B's claim skips the quarantined slot" "$(reg_portal b claim "$SB" 2>&1)" 1
 }
