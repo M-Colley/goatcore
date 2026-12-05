@@ -105,16 +105,21 @@ def _bool(v):
 
 
 def _yaml_list(text, key):
-    """The `- item` entries of a simple `key:` block in an ansible vars file.
-    Walks the block (tolerating comments/blank lines between entries) and stops
-    at the next key at any indent. Returns [] if the key is absent. Used for
+    """The entries of a simple list `key` in an ansible vars file, written either
+    as a flow list on the key's line (`key: [a, b]`) or as a block of `- item`
+    lines below it. A block is walked tolerating comments/blank lines between
+    entries and stops at the next key at any indent. The last definition wins,
+    as in _extract. Returns [] if the key is absent. Used for
     `inter_site_spock_peers`, the joiner's federation peer list."""
     lines = text.splitlines()
-    try:
-        i = next(n for n, ln in enumerate(lines)
-                 if re.match(rf'^{re.escape(key)}:[ \t]*(?:#.*)?$', ln))
-    except StopIteration:
+    at = [(n, m.group(1)) for n, ln in enumerate(lines)
+          for m in [re.match(rf'^{re.escape(key)}:[ \t]*(\[[^\]#]*\])?[ \t]*(?:#.*)?$', ln)] if m]
+    if not at:
         return []
+    i, flow = at[-1]
+    if flow:
+        items = (v.strip().strip('"').strip("'").strip() for v in flow[1:-1].split(","))
+        return [v for v in items if v]
     out = []
     for line in lines[i + 1:]:
         st = line.strip()
