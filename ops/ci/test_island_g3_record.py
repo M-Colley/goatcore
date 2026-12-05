@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """ops/ci/island-g3-record.py: gate G3 per write class, from the inventory and the harness lists."""
+import contextlib
 import importlib.util
+import io
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -975,10 +978,26 @@ class Record(unittest.TestCase):
         self.lists(pending=["portal-c1-z"])
         self.assertEqual(g3.main([]), 1)
 
+    def test_a_stale_record_names_the_command_ci_checks_with(self):
+        # CI checks with --verify; a rewrite without it keeps attestations a
+        # verified check does not count, so the record stays stale there.
+        self.classes([("P1", "1")], [measured("P1", "1", "portal-c1-a")])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(g3.main([]), 1)
+        self.assertIn("GITHUB_TOKEN=", err.getvalue())
+        self.assertIn("GITHUB_REPOSITORY=", err.getvalue())
+        self.assertIn("ops/ci/island-g3-record.py --verify --write", err.getvalue())
+
 
 class Committed(unittest.TestCase):
     def test_the_committed_record_is_current(self):
-        self.assertEqual(g3.main([]), 0)
+        # The same check as CI's 'record is current' step: an attestation
+        # counts only once the Actions API confirms it, so without a token
+        # there is no check to repeat here.
+        if not os.environ.get("GITHUB_TOKEN"):
+            self.skipTest("GITHUB_TOKEN is not set: CI's 'record is current' step checks the record with --verify")
+        self.assertEqual(g3.main(["--verify"]), 0)
 
     def test_each_verdict_is_measured_by_a_scenario_its_path_row_names(self):
         """A §11 row counts its path measured by the scenario in its cut cell,

@@ -33,7 +33,8 @@ The record is written to ops/ansible/files/island-write-class-g3.json, where
 tasks/assert-admin-write-host.yml and `goatbuilder join-node` read it (GB-475).
 
     island-g3-record.py           check the committed record is current (CI)
-    island-g3-record.py --write   rewrite it
+    island-g3-record.py --write   rewrite it (with --verify, and GITHUB_TOKEN and
+                                  GITHUB_REPOSITORY set, as CI checks it)
     island-g3-record.py --explain what holds each class back
 """
 import json
@@ -699,7 +700,8 @@ def main(argv):
         print(f"island-g3-record: wrote {RECORD}")
         return 0
     if not target.exists() or target.read_text() != text:
-        print(f"island-g3-record: {RECORD} is stale; run ops/ci/island-g3-record.py --write", file=sys.stderr)
+        print(f"island-g3-record: {RECORD} is stale; run GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=<owner>/<repo> "
+              "ops/ci/island-g3-record.py --verify --write (CI checks with --verify)", file=sys.stderr)
         return 1
     passed = [c for c, ok in json.loads(text)["passed"].items() if ok]
     print(f"island-g3-record: {RECORD} is current; classes passed: {', '.join(passed) or 'none'}")
