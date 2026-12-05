@@ -86,6 +86,11 @@ steps:
     label: "generate per-instance secrets"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: joiner-secrets
+    phase: 3
+    label: "the site's secrets: the values every site shares"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: leaf-certs
     phase: 4
     label: "mint leaf certs"

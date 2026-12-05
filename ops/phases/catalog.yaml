@@ -594,6 +594,9 @@ phases:
     database passwords,
     the NetBird encryption key,
     cipher passphrases) into the declared secrets store.
+    At a joining site (goatnet_founder: false) the values every site shares are taken from the founder's
+    with join-node's step (join-site-secrets.py), compared with them by digest,
+    and only the site's own are minted.
   why: >-
     The plays from phase 5 on read these values;
     generating them once,
@@ -601,7 +604,9 @@ phases:
     means every phase reads the same values.
   changes: The site's secrets store (the operator's envrc or the declared value store); a value already present is kept.
   verify: the site's `<SITE>_` values are listed after `direnv allow` (or read from the declared store)
-  runs: ops/scripts/newsite-secrets.sh
+  runs: >-
+    ops/scripts/newsite-secrets.sh,
+    ops/scripts/join-site-secrets.py
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 3 --to 3 --dry-run prints this phase's commands exactly as the run
     starts them;

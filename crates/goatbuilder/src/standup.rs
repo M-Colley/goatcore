@@ -170,7 +170,6 @@ impl Site {
     /// `join_founder_site`, else `None` (a founder, or a joiner that names no
     /// founder). Every value a joiner shares with its founder (the secrets every
     /// site holds alike, the bootstrap NetBird token) is read from here.
-    #[cfg_attr(not(test), expect(dead_code, reason = "its callers, standup's phase 3 and phase 11 on a joiner, come in the changes that stack on this one"))]
     pub(crate) fn joiner_founder(&self) -> Option<&str> {
         (self.joiner && !self.join_founder_site.is_empty()).then_some(self.join_founder_site.as_str())
     }
@@ -178,7 +177,7 @@ impl Site {
     /// The founder's name for a per-site variable: `<FOUNDER, - as _, upper>_<suffix>`
     /// (`NB_API_TOKEN` gives `ALPHA_NB_API_TOKEN` for founder `alpha`), on a joiner
     /// that names its founder; `None` elsewhere.
-    #[cfg_attr(not(test), expect(dead_code, reason = "its callers, standup's phase 3 and phase 11 on a joiner, come in the changes that stack on this one"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "its caller, standup's phase 11 on a joiner, comes in a change that stacks on this one"))]
     pub(crate) fn founder_var(&self, suffix: &str) -> Option<String> {
         self.joiner_founder().map(|f| format!("{}_{suffix}", f.replace('-', "_").to_uppercase()))
     }
@@ -431,6 +430,9 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
     let founder = declares_founder(&gv, lite);
     let phase11_mint = !joiner && founder && crate::secrets::store_declared(repo).is_some_and(|st| phase11_mints(founder, &st));
     let join_founder_site = if joiner { gv_first(&gv, "join_founder_site") } else { String::new() };
+    if joiner && join_founder_site.is_empty() {
+        return Err(goat_errors::coded("GB-250", format!("group_vars/{group}/vars.yml declares goatnet_founder: false and no join_founder_site — a joiner must name the founder it takes its shared values from")).into());
+    }
     let join_founder_group = if join_founder_site.is_empty() { String::new() } else { format!("{}_hosts", join_founder_site.replace('-', "_")) };
     let acl_site = if joiner { join_founder_site.clone() } else { site.clone() };
     // The ACL site names the token variable phase 12 reads (<SITE>_NB_API_TOKEN),
@@ -707,7 +709,16 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
             log: format!("{}/standup-{site}-images.log", s.state_dir),
         });
     }
-    ev.push(p(3, "T", "generate per-instance secrets".into(), format!("'{r}/ops/scripts/newsite-secrets.sh' {site}")));
+    // A joiner takes the values every site shares from its founder, with
+    // join-node's step; minting its own would split the goatnet's NetBird
+    // datastore key, replicator, Kratos cipher and Ory network id.
+    match s.joiner_founder() {
+        Some(founder) => {
+            let (label, cmd) = crate::joinnode::joiner_site_secrets_step(r, site, founder);
+            ev.push(p(3, "T", label, cmd));
+        }
+        None => ev.push(p(3, "T", "generate per-instance secrets".into(), format!("'{r}/ops/scripts/newsite-secrets.sh' {site}"))),
+    }
     // goatlite (goatlite.md §5 row 5): no CA root is handed out of band; phase 4
     // mints one when the manifest's root does not exist, then the leaves.
     let mint_ca = if s.lite { " --mint-ca-if-missing" } else { "" };
@@ -5149,6 +5160,38 @@ mod tests {
                 (r, _) => panic!("{jfs}: {:?}", r.map(|s| s.acl_site)),
             }
         }
+    }
+
+    /// A joiner that names no founder has no one to take the shared values
+    /// from, so it is refused before anything is planned, with join-node's code.
+    #[test]
+    fn a_joiner_that_names_no_founder_is_refused_with_gb_250() {
+        let repo = crate::testdir::path("gb-no-founder-");
+        std::fs::create_dir_all(repo.join("ops/ansible/group_vars/pasture_hosts")).unwrap();
+        std::fs::write(repo.join("ops/ansible/group_vars/pasture_hosts/vars.yml"), "goatnet_founder: false\n").unwrap();
+        let o = Options { ack: "", env: "pasture", site: "pasture", profile: Some("lan"), from: 1, to: 14, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        let e = read_site(&repo, &o).err().expect("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-250"), "{e}");
+        assert!(e.to_string().contains("join_founder_site"), "{e}");
+    }
+
+    /// Phase 3 on a joiner takes the values every site shares from its founder,
+    /// with join-node's step (join-site-secrets.py), and mints none of them; a
+    /// founder's phase 3 is newsite-secrets.sh, as before.
+    #[test]
+    fn a_joiners_phase_3_takes_the_shared_secrets_from_its_founder() {
+        let o = Options { ack: "", env: "e", site: "zagros", profile: None, from: 1, to: 14, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        let tree = tempfile::tempdir().unwrap();
+        let three = |s: &Site| -> Vec<(String, String)> {
+            phases_of(&plan(tree.path(), s, &o, "R")).into_iter().filter(|p| p.n == 3).map(|p| (p.label.clone(), p.cmd.clone())).collect()
+        };
+        let j = three(&test_site(true));
+        assert_eq!(j.len(), 1, "{j:?}");
+        assert_eq!(j[0], crate::joinnode::joiner_site_secrets_step("/r", "zagros", "alpha"), "join-node's step, unchanged");
+        assert!(j[0].1.contains("ops/scripts/join-site-secrets.py' zagros --founder alpha"), "{}", j[0].1);
+        assert!(!j[0].1.contains("newsite-secrets.sh'"), "a joiner mints no shared value: {}", j[0].1);
+        let f = three(&test_site(false));
+        assert_eq!(f, vec![("generate per-instance secrets".to_string(), "'/r/ops/scripts/newsite-secrets.sh' zagros".to_string())]);
     }
 
     /// For a founder the ACL site is the site itself, so a site name that cannot

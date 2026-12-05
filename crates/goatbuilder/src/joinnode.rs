@@ -435,6 +435,15 @@ fn preflight_ca(repo: &Path, gv: &Path, ca_site: &str) -> String {
     format!("printf 'export NETBIRD_MANAGEMENT_CA_PEM=%q\\n' \"$(cat '{}/{root}')\"; ", repo.display())
 }
 
+/// A joining site's secrets step, the same in join-node and in standup: the
+/// values every site shares are taken from the founder's and compared with
+/// them by digest, the site's own are minted, and nothing is overwritten
+/// (docs/design/join-node-site-secrets.md). Returns the step's label and command.
+pub(crate) fn joiner_site_secrets_step(r: &str, site: &str, founder_site: &str) -> (String, String) {
+    (format!("the site's secrets: the values every site shares (newsite-secrets.sh --cluster-json: NetBird's datastore key, the replicator, the relay secret, the relays' metrics bearer, Ory's network id, the Kratos cipher, the Hydra system secret) are taken from {founder_site}'s, as references or under a value store; newsite-secrets.sh mints the site's own; each shared value is compared with the founder's, by digest. Nothing is overwritten: a joiner value that differs is refused (GB-353)"),
+     format!("python3 '{r}/ops/scripts/join-site-secrets.py' {} --founder {}", sh_word(site), sh_word(founder_site)))
+}
+
 /// Whether `site` declares itself a joining site (`goatnet_founder: false` in its
 /// core group's vars), as join-node reads it to pick a type's steps.
 pub(crate) fn site_is_joiner(repo: &Path, site: &str) -> bool {
@@ -2623,7 +2632,8 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // value is compared with the founder's; nothing is overwritten
     // (docs/design/join-node-site-secrets.md).
     if converge == "core" && joiner && !founder_site.is_empty() {
-        ev.push(p(3, "T", &format!("the site's secrets: the values every site shares (newsite-secrets.sh --cluster-json: NetBird's datastore key, the replicator, the relay secret, the relays' metrics bearer, Ory's network id, the Kratos cipher, the Hydra system secret) are taken from {founder_site}'s, as references or under a value store; newsite-secrets.sh mints the site's own; each shared value is compared with the founder's, by digest. Nothing is overwritten: a joiner value that differs is refused (GB-353)"), format!("python3 '{r}/ops/scripts/join-site-secrets.py' {} --founder {}", sh_word(site), sh_word(&founder_site))));
+        let (label, cmd) = joiner_site_secrets_step(&r, site, &founder_site);
+        ev.push(p(3, "T", &label, cmd));
     }
     // The node's key carries the groups the founder's own peer holds: the
     // site's INFRA group, the management hosts' tier. A core node takes them,

@@ -427,6 +427,12 @@ if grep -qE '^[[:space:]]*goatnet_founder:[[:space:]]*false' "$GV_FILE" 2>/dev/n
   # driver that did everything.
   JOIN_FOUNDER_SITE="$(grep -E '^[[:space:]]*join_founder_site:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d '"'\''' || true)"
   [ -n "$JOIN_FOUNDER_SITE" ] && JOIN_FOUNDER_GROUP="${JOIN_FOUNDER_SITE//-/_}_hosts"
+  # A joiner takes the values every site shares from its founder (phase 3), so
+  # one that names none is refused before any phase, as the binary does.
+  if [ -z "$JOIN_FOUNDER_SITE" ]; then
+    echo "GB-250: group_vars/$GROUP/vars.yml declares goatnet_founder: false and no join_founder_site — a joiner must name the founder it takes its shared values from" >&2
+    exit 1
+  fi
 fi
 
 # Phase 11 automated (ADR 1274): a founder that declares goatnet_founder: true,
@@ -1033,8 +1039,16 @@ pull_start "every pinned image for $GROUP, pulled on its hosts in parallel (join
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} standup-image-pull.yml -e target=$GROUP$BUNDLE_ARG"
 
 # Phase 3. Per-instance secrets (operator machine; idempotent; store values + local references).
-step 3 T "generate per-instance secrets" \
-  "'$REPO/ops/scripts/newsite-secrets.sh' $SITE"
+#    A joiner takes the values every site shares from its founder with join-node's
+#    step and mints only its own (docs/design/join-node-site-secrets.md); the
+#    label is joinnode.rs joiner_site_secrets_step's, word for word (parity gate).
+if [ "$JOINER" = 1 ]; then
+  step 3 T "the site's secrets: the values every site shares (newsite-secrets.sh --cluster-json: NetBird's datastore key, the replicator, the relay secret, the relays' metrics bearer, Ory's network id, the Kratos cipher, the Hydra system secret) are taken from ${JOIN_FOUNDER_SITE}'s, as references or under a value store; newsite-secrets.sh mints the site's own; each shared value is compared with the founder's, by digest. Nothing is overwritten: a joiner value that differs is refused (GB-353)" \
+    "python3 '$REPO/ops/scripts/join-site-secrets.py' $SITE --founder $JOIN_FOUNDER_SITE"
+else
+  step 3 T "generate per-instance secrets" \
+    "'$REPO/ops/scripts/newsite-secrets.sh' $SITE"
+fi
 
 # Phase 4. Mint every leaf cert from the manifest (operator machine; idempotent).
 #    goatlite mints the goatnet's own CA first when none exists (ADR 1213 D4,

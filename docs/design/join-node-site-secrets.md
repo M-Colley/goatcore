@@ -36,6 +36,8 @@ The seven cluster names are the ones [host-site-node-credentialing.md](../operat
 
 A new step in `join-node`'s phase 3 for a joining site's core node (`goatnet_founder: false`, `--class core`). It runs on the operator's machine. It changes the operator's secret store and reference files only, never the node. Phase 3 holds the checks that run before the node changes (the config preflight and the clock); before it, phase 2 only seeds the SSH key. So a missing founder value stops the run before phase 4 changes the node.
 
+`goatbuilder standup` builds a joining site's first core host with the same step in its own phase 3, in place of `newsite-secrets.sh` (`joiner_site_secrets_step` in `crates/goatbuilder/src/joinnode.rs`, called by both commands). **Built**, tested on the plan (`a_joiners_phase_3_takes_the_shared_secrets_from_its_founder` in `crates/goatbuilder/src/standup.rs`), not measured. `standup` refuses a site that declares `goatnet_founder: false` and names no `join_founder_site` before it plans anything (GB-250), as `join-node` does.
+
 In order:
 
 1. **Take the shared values from the founder.** For each cluster name, the joiner's name `<SITE>_X` is made to resolve to the founder's `<FOUNDER>_X` (`join_founder_site`). How depends on the declared posture:
@@ -49,7 +51,7 @@ What the step never does:
 
 - It never overwrites a value the joiner already holds. A joiner that already has a different value for a cluster name, for example one written by hand before this step existed, is refused with that name. The person decides which value is right; for `NB_ENCKEY`, a joiner whose NetBird database already holds rows encrypted with the wrong key has to be rebuilt.
 - It never mints a cluster value. A founder whose value cannot be resolved stops the run.
-- It never runs at a founder site. A founder's values come from `standup`.
+- It never runs at a founder site. A founder's values come from `newsite-secrets.sh` in `standup`'s phase 3.
 
 ## 4. What the plan and the refusals say
 
