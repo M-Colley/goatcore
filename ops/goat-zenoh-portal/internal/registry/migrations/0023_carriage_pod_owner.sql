@@ -28,9 +28,9 @@
 -- Spock's apply (session_replication_role = replica), so the owner's changes
 -- reach every site unchanged. The three columns this version drops are on a
 -- table the spock-mesh-peering list replicates: every site reaches this
--- version before the registry joins a replication set
--- (spock_mesh_schema_floor 15), and a set already running is not wired across
--- sites at versions 14 and 15.
+-- version before the registry joins a replication set (the role's
+-- spock_mesh_schema_floor is this version or higher), and the role does not
+-- wire a set across sites on each side of it.
 
 CREATE TABLE carriage_pod_visits (
     pod_slot               TEXT COLLATE "C" PRIMARY KEY,
