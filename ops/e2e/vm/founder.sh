@@ -821,6 +821,13 @@ fi
 on_laptop "cd ~/goatcore && cp goatlite.yaml ~/vm-founder-facts.yaml"
 if [ "$PRESET" = full ]; then
   on_laptop "bash -lc 'cd ~/goatcore && python3 ops/scripts/goatlite-render.py --site $NET --config goatlite.yaml && goatbuilder grow --yes && goatbuilder secrets init --env $NET && echo export GOAT_SECRET_STORE=env-file >> ~/.profile'" > "$RECORD/full-preset.log" 2>&1 || die "the full preset: render, grow or secrets init failed ($RECORD/full-preset.log)"
+  # Phase 13's vantage is this laptop, and relay-cert-system-trust (ops/validation/
+  # acceptance-tests.yaml) asks its system store. A lab goatnet has no public CA, so the
+  # laptop trusts the goatnet's own root, as 00-goatlite section 6 has the person do; the
+  # row still checks the chain, the name and the dates. founder-trusts-root below does the
+  # same later, for --assay and --then, and finds it done.
+  on_laptop "cd ~/goatcore && sudo -n cp ops/enrollment/ca/$NET/root-cert.pem /usr/local/share/ca-certificates/$NET-root.crt && sudo -n update-ca-certificates" >> "$RECORD/full-preset.log" 2>&1 || die "the goatnet's root CA did not go into the laptop's system trust store ($RECORD/full-preset.log)"
+  DECLS+=("the laptop's system trust store holds the goatnet's own root (ops/enrollment/ca/$NET/root-cert.pem): relay-cert-system-trust passes under a lab-managed trust store, not a public CA, so this run does not show F-188 is avoided")
   # standup reads the bootstrap owner from $OWNER_EMAIL under full (goatlite.yaml is gone):
   # the address grow wrote as deploy.owner, in the profile each step's bash -lc reads.
   on_laptop "cd ~/goatcore && o=\$(sed -n 's/^  owner: //p' ops/goatbuilder/goatbuilder.yaml) && [ -n \"\$o\" ] && echo \"export OWNER_EMAIL=\$o\" >> ~/.profile" >> "$RECORD/full-preset.log" 2>&1 || die "no deploy.owner in the goatbuilder.yaml grow wrote"
@@ -1006,6 +1013,9 @@ PY
     # names, and the name the play's smoke test asks at the node's own address.
     on_laptop "cd ~/goatcore && mkdir -p ops/dns/$JSITE && f=ops/dns/$JSITE/$zone.hosts && { [ ! -f ops/dns/$NET/$zone.hosts ] || grep -v ' mgmt-$JSITE-01.$zone\$' ops/dns/$NET/$zone.hosts; printf '%s    mgmt-%s-01.%s\n' $NODE_ADDR $JSITE $zone; } > \$f && grep -c ' mgmt-$JSITE-01.$zone\$' \$f | grep -qx 1"
     DECLS+=("the site's LAN zone ops/dns/$JSITE/$zone.hosts: the founder's zone file, with mgmt-$JSITE-01.$zone at $NODE_ADDR")
+    # The joining site's oauth2 name, which its acceptance (oidc-dashboard-login-flow) asks
+    # from this laptop: the site's own node serves it.
+    on_laptop "echo '$NODE_ADDR oauth2.$JSITE.$zone' | sudo tee -a /etc/hosts >/dev/null"
     # --then goat-processors: the runner publishes on this site's own router, which
     # grants a peer its own namespace by the seed-vendor rule (CN <vendor>-trial-peer
     # writes <vendor>/** and volatile/<vendor>/**). Declared before the core joins, so
