@@ -48,6 +48,10 @@ OUT = REPO / "ops/ansible/group_vars/_examples/zagros_hosts"
 NAME, HOST = "zagros", "192.0.2.10"
 # The second site of zagros's goatnet that tutorial 2 adds: its cert manifest only.
 JOINER = "zagros-b"
+# The example's CA id. The preset dates a new CA id by the day it renders and
+# reads a minted CA's id back from ops/enrollment/public-keys, so the example
+# names its own: the committed files are the same on any day and in any checkout.
+CA_ID = "dev-zagros-ca-ecdsa-2026-12-05"
 # standup-config-preflight.py --scaffold drops the header up to this line.
 HEADER_END = "# -- end of the example's header --"
 
@@ -78,7 +82,7 @@ def facts(render) -> dict:
         cfg.write_text(yaml.safe_dump({"schema": "goatbuilder/v1", "preset": "lite", "lite": {
             "name": NAME, "host": HOST, "ssh_user": "ubuntu", "admin": "admin@example.org",
             "ssh_pubkey": str(pub)}}))
-        return render.facts(render.load_config(cfg, NAME))
+        return {**render.facts(render.load_config(cfg, NAME)), "ca_id": CA_ID}
 
 
 def joiner_manifest(render, founder: dict) -> str:

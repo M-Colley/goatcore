@@ -57,6 +57,26 @@ class ExampleIsCurrent(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_example_is_the_same_on_any_day(self):
+        """The example's CA id is the example's own: a run on another day, or in a
+        checkout holding a minted zagros CA, writes the committed files."""
+        site = load("example_site", ROOT / "ops/scripts/example-site.py")
+        render = site.load_render()
+
+        class Later(render.dt.date):
+            @classmethod
+            def today(cls):
+                return cls(2031, 1, 2)
+
+        real = render.dt
+        render.dt = type("dt", (), {"date": Later})
+        try:
+            files = site.files(render)
+        finally:
+            render.dt = real
+        for name, text in files.items():
+            self.assertEqual(text, (site.OUT / name).read_text(encoding="utf-8"), name)
+
     def test_the_example_is_a_one_core_host_site_with_the_assay_blocks(self):
         gv = yaml.safe_load((EXAMPLE / "vars.yml").read_text())
         self.assertEqual(gv.get("site_id"), "zagros")
