@@ -2,8 +2,9 @@
 # Row C40. Class 3: a revocation (design §3.1, ledger kind console.invite).
 # Pass beyond the common conditions (inventory §10): an admin invite minted at
 # A; while cut off, A revokes it and its token is accepted at B; after heal
-# each site's ledger holds the revocation and the token is refused at both
-# sites.
+# each site's ledger holds the revocation, the token is refused at both
+# sites, and the identity B's accept made is one resolution-queue entry at
+# both sites, for an admin to review (keep and queue).
 #
 # Driven by: the real console at each site (../admin-stores.sh). Before the
 # cut, the operator mints through POST /invites at A (op, the admin web form,
@@ -49,5 +50,6 @@ check() {
   for s in a b; do
     expect_eq "$s: ledger rows for the invite" "$(con_ledger "$s" console.invite "$id")" 1
     expect_eq "$s: the token after heal" "$(accept "$s")" 400
+    expect_eq "$s: the accept after the revoke in the resolution queue" "$(queue_entries "$s" id_console_onboard admin_invites "$id")" 1
   done
 }

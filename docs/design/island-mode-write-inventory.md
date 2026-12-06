@@ -226,7 +226,7 @@ The console's admin invites were a process map (`internal/store/invites.go`, `Me
 |---|---|---|---|---|---|
 | C38 | `POST /invites` ag (`handlers.go:2486`) → `AdminInvites.Create` `admin_invites.go:156` | `admin_invites` row with a random id, stamped with the minting site (built) | **1** | — | `console-c1-admin-invite-mint-both-sides` |
 | C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:57`) → `GetForAccept`, then `AdminInvites.MarkUsed` `admin_invites.go:254`, then Kratos `CreateIdentity` and the recovery mint | `MarkUsed` takes the invite in one `UPDATE … RETURNING` that holds every condition, before the identity is created, and the identity is built from the row it took, so one site creates one identity per token (built). Two sites that each take the token while cut off each create one: each accept also writes an insert-only `admin_invite_uses` row for its site in the same transaction; the rows replicate, so after heal `value_collisions` lists the invite under its id as one queue entry at every site (`valuecollisions.go`, built) | **4** | — | `console-c4-admin-invite-accept-both-sides` |
-| C40 | `POST /invites/{token}/revoke` ag, the path naming the invite's id (`handlers.go:2586`) → `AdminInvites.Revoke` `admin_invites.go:303` | `admin_invites.revoked_at` and, where the database holds the ledger, a `goat_revocations` row of kind `console.invite` for the id; every read takes the revocation from the ledger (built) | **3** | — | `console-c3-admin-invite-revoke-vs-accept` |
+| C40 | `POST /invites/{token}/revoke` ag, the path naming the invite's id (`handlers.go:2586`) → `AdminInvites.Revoke` `admin_invites.go:303` | `admin_invites.revoked_at` and, where the database holds the ledger, a `goat_revocations` row of kind `console.invite` for the id; every read takes the revocation from the ledger (built). An accept at another site while cut off leaves the identity it made; after heal `value_collisions` lists that accept at every site, with its site and address, for an admin to review: the identity is kept and queued, never removed (built) | **3** | — | `console-c3-admin-invite-revoke-vs-accept` |
 
 ### 4.4 Kratos admin writes from the console (`internal/kratos/client.go`)
 
@@ -501,7 +501,7 @@ issued to two subjects.
 | `console-c3-offboard-runs-at-both-sites` | C11 | Both sites' runners finish; no error from the second |
 | `console-c3-offboard-decision-at-a-cut-at-b` | C10 | The offboard recorded at A and the cut queued at B, which B's runner runs, are both accepted; the person is offboarded, their setup key revoked and their identity inactive at both sites |
 | `console-c3-invite-revoke-vs-consume` | C14 | Token refused at both sites after heal |
-| `console-c3-admin-invite-revoke-vs-accept` | C40 | An admin invite revoked at one site and accepted at the other: token refused at both sites after heal |
+| `console-c3-admin-invite-revoke-vs-accept` | C40 | An admin invite revoked at one site and accepted at the other: token refused at both sites after heal, and the accept one resolution-queue entry at both sites |
 | `console-c3-operator-key-revoke-both-sides` | C28 | Key revoked; key directory without it at both sites |
 | `console-c3-hold-release-both-sides` | C17 | One release per hold; the finished release's outcome kept at both sites, and the second site's runner has nothing to claim |
 | `console-c4-same-email-both-sides` | C1, C3 | One queue entry for the email |

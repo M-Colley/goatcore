@@ -26,8 +26,12 @@ import (
 //     each accepted while cut off: each created an identity. Each accept is
 //     an admin_invite_uses row keyed by invite and site, which replicates, so
 //     every site lists the invite once both uses are there. The value is the
-//     invite's id. (A revoke at one site against an accept at the other is
-//     settled by the revocation ledger, C40, and is not listed.)
+//     invite's id.
+//   - collision: an admin invite one site accepted while another revoked it,
+//     cut off (inventory C40). The ledger makes the invite revoked at every
+//     site; the identity the accept created stays, and is listed for an admin
+//     to review, one row per accept, naming its site and address. The value
+//     is the invite's id.
 //   - collision: a unique violation Spock logged in spock.exception_log for a
 //     table of this store, with the value of the index that refused it, as
 //     the portal registry's view reads it.
@@ -69,6 +73,16 @@ BEGIN
              'accepted at two sites'::text, ''::text, to_timestamp(max(u.used_at))
         FROM admin_invite_uses u
        GROUP BY u.invite_id HAVING count(*) > 1
+    $q$;
+  END IF;
+  IF to_regclass('admin_invite_uses') IS NOT NULL
+     AND to_regprocedure('goat_revoked(text,text)') IS NOT NULL THEN
+    RETURN QUERY EXECUTE $q$
+      SELECT 'collision'::text, 'admin_invites'::text, u.invite_id::text,
+             format('accepted at %s by %s; the invite is revoked', u.site, u.used_by_email),
+             ''::text, to_timestamp(u.used_at)
+        FROM admin_invite_uses u
+       WHERE goat_revoked('console.invite', u.invite_id)
     $q$;
   END IF;
   IF to_regclass('spock.resolutions') IS NOT NULL THEN

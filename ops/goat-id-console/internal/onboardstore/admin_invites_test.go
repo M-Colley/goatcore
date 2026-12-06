@@ -214,6 +214,42 @@ func TestAdminInviteAcceptedAtBothSitesIsAQueueEntry(t *testing.T) {
 	}
 }
 
+// An accept at one site while another site revoked the invite, cut off from
+// it (inventory C40): the ledger makes the invite revoked at both, and the
+// identity the accept created is a queue entry at both, for an admin to
+// review (keep and queue). The entry names the site and the address of the
+// accept, so the reviewer finds the identity.
+func TestAdminInviteAcceptedAndRevokedIsAQueueEntry(t *testing.T) {
+	ctx := context.Background()
+	s := openAt(t, pgtest.DSN(t), siteHub)
+	ai := s.AdminInvites()
+	inv, err := ai.Create("tenant", "admin@example.org", "", []string{"OBSERVERS"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ai.MarkUsed(inv.Token, "pat@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if got := collisionsFor(t, s, "admin_invites", inv.ID); len(got) != 0 {
+		t.Fatalf("accepted, not revoked: queue = %v, want no entry", got)
+	}
+	// The other site's revoke, as replication brings its ledger row after heal.
+	tx, err := s.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeRevocation(ctx, tx, LedgerInvite, inv.ID, "admin@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	want := "collision accepted at " + siteHub.Site + " by pat@example.org; the invite is revoked"
+	if got := collisionsFor(t, s, "admin_invites", inv.ID); len(got) != 1 || got[0] != want {
+		t.Fatalf("accepted and revoked: queue = %v, want [%s]", got, want)
+	}
+}
+
 // A use is insert-only: it is the record that an identity was created, so a
 // later write cannot erase it, also when replication applies it.
 func TestAdminInviteUseIsInsertOnly(t *testing.T) {
