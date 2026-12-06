@@ -1,0 +1,13 @@
+code: GB-615
+tool: goatbuilder
+title: the founder's LAN zone lacks names a joining site serves
+what: "The goatnet's founder serves its zone with LAN DNS (lan-coredns, as a goatlite on one LAN does), and every peer, a laptop included, resolves the zone through it. A joining site's own LAN zone, ops/dns/<site_id>/<zone>.hosts, has names of that zone that the founder's file, ops/dns/<founder site_id>/<zone>.hosts, lacks or has at another address, so no peer would resolve them. join-node refuses the plan before any phase and lists each line to add. Nothing was changed."
+causes:
+- the joining site's names were added to its own zone file and not to the founder's
+- a name is in both files at different addresses
+fixes:
+- 'add each line the message lists to the founder''s ops/dns/<founder site_id>/<zone>.hosts and commit it, then run join-node again; phase 13 runs the founder''s LAN DNS again so it serves them'
+read: docs/tutorials/02-first-federated-node.md
+exit: 1
+matches:
+- 'GB-615: '

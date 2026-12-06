@@ -418,6 +418,12 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
    for each service, `oauth2.<site_id>.<zone>` among them. The joiner serves its
    own sign-in under that name, and its dashboard sends every login there;
    `join-node` refuses a zone without it, naming the line to add (GB-584).
+   Add the same lines of the joiner's own names to the founder's
+   `ops/dns/<founder-site_id>/<zone>.hosts` too: every machine that uses the
+   founder's LAN DNS, a laptop on the goatnet's mesh included, resolves the zone
+   there, so a name only the joiner's file has resolves nowhere else. `join-node` refuses a
+   founder's file that lacks one, listing each line to add (GB-615), and phase
+   13 runs the founder's LAN DNS again so it serves them.
 
 ## Run it on your hardware
 
@@ -564,6 +570,19 @@ that proves it, so the same steps can be run one at a time.
 join-node's phase 15 runs the acceptance rows against the site's end state
 (`endstate.py model <site>`, passed as `--endstate`): a row for a service the
 site declares absent reads N/A, not FAIL.
+
+**Make your laptop resolve the joiner's names first.** Phase 15's rows reach the
+joiner's services from your laptop by their names, `<service>.<joiner-site_id>.<zone>`.
+A laptop on the goatnet's mesh resolves the zone through the founder's LAN DNS,
+which serves the joiner's lines once they are in the founder's zone file (item 8
+of "Before the real run"). A laptop that resolves the founder's names from its
+hosts file, as tutorial 0 sets it up, needs one more line, for the joiner: replace
+`192.0.2.60` with the joiner's core machine's address, and `zagros` and
+`zagros-b` with your founder's and joiner's names. **On your laptop:**
+
+```text
+echo '192.0.2.60 dashboard.zagros-b.zagros.lan auth.zagros-b.zagros.lan oauth2.zagros-b.zagros.lan portal.zagros-b.zagros.lan mgmt.zagros-b.zagros.lan zenoh.zagros-b.zagros.lan' | sudo tee -a /etc/hosts
+```
 
 **Checkpoint 2.** `goatbuilder assay <joiner-site>` is green for the joiner,
 with the fresh-peer rows run from the joiner's network and a goat context for
