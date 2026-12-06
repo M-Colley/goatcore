@@ -110,5 +110,20 @@ class BeforeTheRealRun(unittest.TestCase):
         self.assertIn("spock_mesh_publisher_host", self.s)
         self.assertIn("GB-441", self.s)
 
+
+    def test_the_joiner_mesh_address_starts_as_the_placeholder(self):
+        # join-readiness GB-503 checks a declared mesh_ip_a against the router
+        # leaf; join-node records the real address in phase 8.
+        self.assertIn('"TBD_<JOINER>_MESH_IP_A"', self.s)
+        self.assertNotIn("set both to the joiner's machine address", self.s)
+
+    def test_the_joiner_fabric_health_reads_a_static_identity(self):
+        self.assertIn('fabric_health_identity_source: "static"', self.s)
+        self.assertIn("GB-509", self.s)
+
+    def test_a_lan_founder_is_enrolled_on_its_mesh_before_the_run(self):
+        self.assertRegex(self.s, r"standup <goatnet> --site <founder-site> --from 12 --to 12")
+
+
 if __name__ == "__main__":
     unittest.main()

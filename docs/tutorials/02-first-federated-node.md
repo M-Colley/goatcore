@@ -125,9 +125,12 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
    `site_id_upper`, `goatnet_site: <joiner node>`, and
    `goatlite_host: <joiner host address>`, the joiner's own machine, which
    its router and its goat context use. The copy also carries the founder's
-   machine address in `lan_bind_ip` and `mesh_ip_a`, which the router's
-   certificate is made for: set both to the joiner's machine address. Then
-   each secret the
+   machine address in `lan_bind_ip` and `mesh_ip_a`. Set `lan_bind_ip` to the
+   joiner's machine address. Set `mesh_ip_a` to the placeholder
+   `"TBD_<JOINER>_MESH_IP_A"`: `join-node` records the joiner's mesh address
+   there in phase 10, when the node has enrolled. A real address
+   declared before then must already be in the router certificate's names, or
+   phase 0 refuses with GB-503. Then each secret the
    file reads, `lookup('env', '<FOUNDER>_...')`, takes the joiner's prefix,
    `<JOINER>_...`: `join-site-secrets.py` makes the joiner's name of each
    shared secret resolve to the founder's value, and mints the rest. Then add
@@ -155,10 +158,34 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
    relays on the internet; `:8443` only when it resolves to the machine
    itself.
 
+   A joining site has no SPIRE agent of its own, so its fabric-health reads a
+   static identity. In `group_vars/<joiner node>_hosts/fabric-health.yml`:
+
+   ```yaml
+   fabric_health_identity_source: "static"
+   ```
+
+   Without it, phase 0 refuses with GB-509.
+
+   `join-node` mints the joiner's key with the groups the founder's peer
+   holds, so phase 10 fails unless the founder's box is on its own mesh. Check
+   on the founder's box: `netbird status` must show the management service
+   connected. A goatlite founder on a LAN may not be: its box may have no
+   NetBird client, and its `vars.yml` may have no `mesh_enrollment_url`. Then,
+   before the run, give the founder's `vars.yml` the same
+   `mesh_enrollment_url` line, install the NetBird client on the founder's box
+   if it has none (the installer in tutorial 0, section 1), and enrol it by
+   rerunning the founder's phase 12, which enrols a site's own hosts once the
+   site declares that URL:
+
+   ```bash
+   ops/scripts/with-secrets goatbuilder standup <goatnet> --site <founder-site> --from 12 --to 12 --yes
+   ```
+
    The two sites' data routers dial each other over the mesh, and each site
    declares the link in its own group_vars. A router dials the other router's
-   mesh address, the `mesh_ip_a` that phase 8 records for each site (`standup`
-   for the founder, `join-node` for the joiner). Name it by reference rather
+   mesh address, the `mesh_ip_a` recorded for each site (by `standup`'s
+   phase 8 for the founder, by `join-node`'s phase 10 for the joiner). Name it by reference rather
    than copying the address, because a mesh address changes when a machine
    enrols again. In the joiner's `group_vars/<joiner node>_hosts/zenoh.yml`,
    name the founder's router:
@@ -177,7 +204,7 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
 
    The founder's router takes its entry when it is redeployed, and the
    joiner's mesh address exists only once `join-node` has recorded it in
-   phase 8. `join-node` does not redeploy the founder's router, so the run
+   phase 10. `join-node` does not redeploy the founder's router, so the run
    below stops after phase 12, redeploys it, and resumes at phase 13, where
    the joiner's own router is deployed.
 
