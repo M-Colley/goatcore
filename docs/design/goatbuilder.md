@@ -513,12 +513,12 @@ Before this design, phases 8 and 10 were manual. A person minted a setup key, an
 
 | Code | What phase 0 reads | Why a run would stop on it |
 |---|---|---|
-| GB-501 | every secret the run's Spock and front-door plays look up: the site's own and each existing peer site's `<SITE>_REPLICATOR_PASS`, the variable `cloudflare_api_token` reads, the node's LUKS passphrase variable | the peer's half of the Spock wiring runs on the peer with the peer's password; the play stops on the empty value |
+| GB-501 | every secret the run's Spock and front-door plays look up: the site's own and each existing peer site's `<SITE>_REPLICATOR_PASS` (a joining site's own, until its phase 3 writes it, is its founder's: the password is shared, and `join-site-secrets.py` gives the joiner's name the founder's value), the variable `cloudflare_api_token` reads, the node's LUKS passphrase variable | the peer's half of the Spock wiring runs on the peer with the peer's password; the play stops on the empty value |
 | GB-502 | a core pair (`intra_site_pair: true`) declares `postgres_primary_app_name` and `postgres_standby_app_name` | phase 6A's standby patch fails after a full base backup, its output hidden |
 | GB-503 | once a mesh address is declared, the router leaf in `ops/enrollment/manifests/<site>-certs.yaml` carries it and no `TBD_` | peers refuse the router's certificate on its mesh address |
 | GB-504 | free replication slots and origin states on each existing Spock site, one per replicated database the new site adds | its subscriptions sit `down`: all replication slots are in use |
 | GB-505 | dead replication state on each existing Spock site: lost inactive slots; subscriptions not replicating from a provider no inventory declares | they hold the room and apply workers the new site needs |
-| GB-506 | each existing Spock site's Postgres can be read over the run's own transport | phase 13 wires the new site to it and stops |
+| GB-506 | each existing Spock site's Postgres can be read over the run's own transport; a database with no Spock extension or no Spock node passes only at the new site's founder when the founder lists no other Spock peer (a goatlite founder's first join: phase 13's founder-side mirror makes the node), and says so; at any other peer it is refused | phase 13 wires the new site to it and stops |
 | GB-507 | 2 GiB free on this machine where the run writes | Ansible stops with `No space left on device` |
 | GB-508 | every site the new router dials declares `goat_zenoh_connect_endpoints` of its own | goat-zenoh renders the router-peer ACL subject only when that list is non-empty; the dialled router denies the new one |
 | GB-602 | a joining site declares `goat_zenoh_connect_endpoints`: its router dials at least one router, the founder's | a router with no connect block only listens; no sample crosses between the sites (built: `ops/scripts/join-readiness.py`, `test_a_joiner_whose_router_dials_no_site_is_refused`) |

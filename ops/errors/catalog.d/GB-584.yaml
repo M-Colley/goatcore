@@ -6,7 +6,7 @@ causes:
   - "the site's zone file was copied from the founder's, which names the founder's services (oauth2.<founder>.<zone>) and not the site's own"
   - "the line is there with the founder's address"
 fixes:
-  - "add the line `<node address>    oauth2.<site_id>.<zone>` to ops/dns/<site_id>/<zone>.hosts, as tutorial 2 step 3 writes the site's own names, then run join-node again"
+  - "add the line `<node address>    oauth2.<site_id>.<zone>` to ops/dns/<site_id>/<zone>.hosts, as tutorial 2, \"Before the real run\", the item \"The site's own names\" writes them, then run join-node again"
 read: docs/tutorials/02-first-federated-node.md
 exit: 1
 matches:

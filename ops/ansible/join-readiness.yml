@@ -37,8 +37,16 @@
         q postgres "SELECT 'walcap', pg_size_bytes(current_setting('max_slot_wal_keep_size'))"
         dd=$(q postgres "SELECT setting FROM pg_settings WHERE name = 'data_directory'")
         printf 'pgfree|%s\n' "$(docker exec "$c" df -Pk "$dd" 2>/dev/null | awk 'NR == 2 {print $4 * 1024}')"
+        # A database with no Spock extension, or with it and no Spock node yet (a
+        # goatlite founder before phase 13 makes its node), holds no subscription,
+        # dead or alive: nospock, not an unread database (suberr).
         {% for db in readiness_dbs %}
-        q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
+        if [ "$(q {{ db | quote }} "SELECT count(*) FROM pg_extension WHERE extname = 'spock'" 2>/dev/null)" = 0 ] \
+          || [ "$(q {{ db | quote }} "SELECT count(*) FROM spock.local_node" 2>/dev/null)" = 0 ]; then
+          echo "nospock|{{ db }}"
+        else
+          q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
+        fi
         {% endfor %}
       register: readiness_read
       changed_when: false

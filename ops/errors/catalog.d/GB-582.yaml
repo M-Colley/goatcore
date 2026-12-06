@@ -3,7 +3,7 @@ tool: goatbuilder
 title: a joining site's group is not a member of the goatnet it joins
 what: "join-node reads the goatnet a joining site joins, and its members, from the pin tables (ops/pins/lite-pins.yaml, then ops/pins/fleet-pins.yaml). The founder's group is a member of a goatnet there, and the joining site's core group is in no goatnet's members, or in another goatnet's; or a pin table that is in the checkout cannot be read or does not parse. The end-state model decides each service a site runs from that membership, its health publishers among them, so the site would be joined with none of them, or with another goatnet's. The plan was refused before any phase; nothing was changed."
 causes:
-  - "the joiner's group was not added to the goatnet's row in the pin table (tutorial 2, \"Before the real run\", step 3: the pins)"
+  - "the joiner's group was not added to the goatnet's row in the pin table (tutorial 2, \"Before the real run\", the item \"The pins\")"
   - "the goatnet's row is in the lite sidecar (a grown goatlite) and the group was added to the fleet table, or the other way round"
   - "the joiner's group was added to another goatnet's members"
   - "a pin table was edited by hand and no longer parses as YAML, or cannot be read (its permissions, or bytes that are not UTF-8)"

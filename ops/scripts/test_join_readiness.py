@@ -121,6 +121,21 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(codes(res), ["GB-501"])
         self.assertIn("BETA_REPLICATOR_PASS", res.findings[0].text)
 
+    def test_a_joiners_own_replicator_password_is_the_founders_until_phase_3_writes_it(self):
+        # The replicator password is shared by every site: phase 3
+        # (join-site-secrets.py) gives the joiner's name the founder's value, so
+        # phase 0 takes the founder's in its place.
+        env = dict(ENV)
+        del env["GAMMA_REPLICATOR_PASS"]
+        res = self.repo.run(env=env)
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+        self.assertTrue(any("ALPHA_REPLICATOR_PASS" in o and "phase 3" in o for o in res.ok), res.ok)
+        del env["ALPHA_REPLICATOR_PASS"]
+        res = self.repo.run(env=env)
+        self.assertEqual(codes(res), ["GB-501"], [f.text for f in res.findings])
+        self.assertIn("ALPHA_REPLICATOR_PASS", res.findings[0].text)
+        self.assertNotIn("GAMMA_REPLICATOR_PASS", res.findings[0].text)
+
     def test_an_unresolved_reference_is_not_a_value(self):
         env = dict(ENV, CLOUDFLARE_API_TOKEN_X="op://vault/item/field")
         res = self.repo.run(env=env)
@@ -321,6 +336,33 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(codes(res), ["GB-506"])
         self.assertIn("kratos", res.findings[0].text)
 
+    def nospock(self):
+        return "".join(f"nospock|{db}\n" for db in ("netbird", "kratos", "hydra"))
+
+    def founder_peers(self, peers):
+        (self.repo.dir / "ops/ansible/group_vars/alpha_hosts/spock.yml").write_text(f"inter_site_spock_peers: {peers}\n")
+
+    def test_a_founder_with_no_spock_node_and_no_other_peer_passes_and_says_so(self):
+        # A goatlite founder has no Spock node until phase 13's mirror makes one.
+        self.founder_peers(["gamma"])
+        res = self.repo.run(facts={"alpha-core": {"stdout": "max|32\nslots|0\norigins|0\n" + self.nospock()}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+        self.assertTrue(any("alpha" in o and "no Spock node yet" in o and "phase 13" in o for o in res.ok), res.ok)
+
+    def test_a_founder_with_no_spock_node_that_lists_another_peer_is_refused(self):
+        # A founder already federated with another site has lost its node: refused.
+        self.founder_peers(["beta", "gamma"])
+        res = self.repo.run(facts={"alpha-core": {"stdout": "max|32\nslots|0\norigins|0\n" + self.nospock()}, "beta-core": {"stdout": HEALTHY}})
+        self.assertEqual(codes(res), ["GB-506"], [f.text for f in res.findings])
+        self.assertIn("no Spock node", res.findings[0].text)
+
+    def test_a_peer_that_is_not_the_founder_with_no_spock_node_is_refused(self):
+        # Only the founder-side mirror makes a node; phase 13 would stop at any other peer.
+        self.founder_peers(["gamma"])
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY}, "beta-core": {"stdout": "max|32\nslots|0\norigins|0\n" + self.nospock()}})
+        self.assertEqual(codes(res), ["GB-506"], [f.text for f in res.findings])
+        self.assertIn("beta", res.findings[0].text)
+
     def test_a_failed_read_of_a_database_the_site_does_not_replicate_is_ignored(self):
         res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY + "suberr|other\n"}, "beta-core": {"stdout": HEALTHY}})
         self.assertEqual(codes(res), [])
@@ -367,6 +409,59 @@ class LockTest(unittest.TestCase):
     def test_no_runner_means_no_lock_check(self):
         res = jr.evaluate(self.repo, "gamma-x", "node-x", "obs", {}, self.repo, None, "", usage=PLENTY)
         self.assertFalse(any("goatnet lock" in o for o in res.ok))
+
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+# A stand-in for `docker exec <c> psql ... -d <db> ... -c <sql>` and `docker exec <c> df`.
+db=""; sql=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) db="$2"; shift ;;
+    -c) sql="$2"; shift ;;
+    df) echo "Filesystem 1024-blocks Used Available"; echo "x 1 1 1048576"; exit 0 ;;
+  esac
+  shift
+done
+case "$db|$sql" in
+  postgres*max_replication_slots*) echo "max|32" ;;
+  postgres*data_directory*) echo "/var/lib/postgresql/data" ;;
+  postgres*) ;;
+  *pg_extension*) case "$db" in kratos) echo 0 ;; *) echo 1 ;; esac ;;
+  *spock.local_node*) case "$db" in netbird) echo 0 ;; *) echo 1 ;; esac ;;
+  *sub_show_status*) echo "ERROR: current database is not configured as spock node" >&2; exit 1 ;;
+esac
+"""
+
+
+class ReadinessPlayReadsEachDatabase(unittest.TestCase):
+    """The readiness play's read, run against a stand-in docker: a database with no
+    Spock extension, or with the extension and no Spock node yet, holds no
+    subscription, dead or alive (a goatlite founder before phase 13 makes its
+    node), and is not an unreadable one. Only a database with a node whose
+    subscriptions cannot be read is."""
+
+    def test_a_database_with_no_spock_node_is_not_an_unread_one(self):
+        import os
+        import subprocess
+        import jinja2
+        import yaml
+        play = yaml.safe_load((HERE.parent / "ansible/join-readiness.yml").read_text())
+        task = next(t for p in play for t in p.get("tasks", []) if "read slots" in t.get("name", ""))
+        env = jinja2.Environment()
+        env.filters["quote"] = __import__("shlex").quote
+        script = env.from_string(task["ansible.builtin.shell"]).render(readiness_dbs=["netbird", "kratos", "hydra"])
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "docker").write_text(FAKE_DOCKER)
+            (d / "docker").chmod(0o755)
+            out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}).stdout
+        finally:
+            shutil.rmtree(d)
+        self.assertIn("nospock|netbird", out)
+        self.assertIn("nospock|kratos", out)
+        self.assertIn("suberr|hydra", out, "a node whose subscriptions cannot be read is still unread")
+        st = jr.parse_peer(out)
+        self.assertEqual(st.suberr, ["hydra"])
 
 
 if __name__ == "__main__":

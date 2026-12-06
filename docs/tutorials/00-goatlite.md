@@ -160,7 +160,7 @@ export PATH="$HOME/.local/bin:$PATH"
 goatbuilder --version && goat --version
 ```
 
-The export line covers this terminal. If a new terminal says "command not found", add the same line to your shell profile (on Ubuntu, the .profile file in your home directory); on macOS the setup above already added it. To build both programs from the checkout with Rust instead, which the first time takes several minutes: `(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)`, then install the two programs from `crates/target/release/` into the same directory.
+The export line covers this terminal. If a new terminal says "command not found", add the same line to your shell profile (on Ubuntu, the .profile file in your home directory); on macOS the setup above already added it. To build both programs from the checkout with Rust instead, which the first time takes several minutes: `(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)`, then install the two programs from `crates/target/release/` into the same directory. A goatbuilder built from source at a release tag runs from the checkout at that tag; one built from any other commit runs from a main checkout kept up to date with the repository's main, and the doctor refuses a checkout left at that commit (F-586).
 
 ### Set up Python, Ansible and the browser
 

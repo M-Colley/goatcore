@@ -425,7 +425,7 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
     if branch != "main" && branch != "master" {
         return refused(
             "checkout",
-            format!("{} is on '{}': releases run from a main checkout, or from a checkout exactly at {tag}, the release of this goatbuilder (rc.sh deploys from the invoking checkout; F-586)", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
+            format!("{} is on '{}': releases run from a main checkout, or from a checkout exactly at {tag}, the release of this goatbuilder (rc.sh deploys from the invoking checkout; F-586); a goatbuilder built from source runs from a main checkout, not from the commit it was built at", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
             "git checkout main && git pull --ff-only origin main",
         );
     }
@@ -4074,6 +4074,8 @@ mod tests {
         let c = checkout_check(&t, false, false);
         assert!(!c.ok, "{c:?}");
         assert!(c.detail.contains("is on 'a detached HEAD': releases run from a main checkout") && c.detail.contains("F-586"), "{}", c.detail);
+        // A goatbuilder built from source, at no release tag, is told which checkout it runs from.
+        assert!(c.detail.contains("a goatbuilder built from source runs from a main checkout, not from the commit it was built at"), "{}", c.detail);
         assert_eq!(c.fix.as_deref(), Some("git checkout main && git pull --ff-only origin main"));
         let _ = std::fs::remove_dir_all(&t);
     }
