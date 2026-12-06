@@ -558,6 +558,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         _extract(text, "join_founder_site"))
     values["joiner_keeps_founder_apex"] = site_joiner and not _bool(
         _extract(text, "signal_federation_proxy_enabled"))
+    # The name the row resolves is the one the role pins: its override, else the zone.
     apex = _extract(text, "mesh_coredns_mgmt_apex_fqdn") or values.get("site_dns_zone")
     if apex:
         values["mesh_dns_apex_fqdn"] = apex

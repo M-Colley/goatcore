@@ -57,7 +57,7 @@ Status: **built**, **not measured** on a joined site. A core node of a site on a
 
 ## The enrollment apex at a joining site
 
-Status: **built**, **not measured** on a joined site. The role pins the enrollment apex to 127.0.0.1 on a management host so its own NetBird client reaches local management. A joining site's client enrolled with the founder's management, so the pin goes on a joiner only when its signal federation proxy is on; otherwise the role removes it and the client keeps the founder's apex (`roles/mesh-coredns/README.md`, "The enrollment apex on a management host"; `roles/mesh-coredns/tests/apex-pin-standby.sh`). The acceptance row `mesh-dns-joiner-apex-not-loopback` fails a joiner whose DNS host resolves the apex to loopback (`tests/test_acceptance_joiner_apex_not_loopback.py`).
+Status: **built**, **not measured** on a joined site. The role pins the enrollment apex to 127.0.0.1 on a management host so its own NetBird client reaches local management. A joining site's client enrolled with the founder's management, so the pin goes on a joiner only when its signal federation proxy is on; otherwise the role removes it and the client keeps the founder's apex (`roles/mesh-coredns/README.md`, "The enrollment apex on a management host"; `roles/mesh-coredns/tests/apex-pin-standby.sh`). The acceptance row `mesh-dns-joiner-apex-not-loopback` reads the name the role pins (`mesh_coredns_mgmt_apex_fqdn`, else `site_dns_zone`) at a joiner's DNS host and fails it only when that name resolves to loopback. A name with no answer passes: a LAN goatnet enrols at `netbird.<zone>` and publishes no record for its bare zone, so a joiner with no pin has none (`tests/test_acceptance_joiner_apex_not_loopback.py`).
 
 ## Outside forwarders
 

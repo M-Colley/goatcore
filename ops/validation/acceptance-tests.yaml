@@ -278,8 +278,8 @@ tests:
     applies_when: joiner_keeps_founder_apex
     params:
       host: "{{ orin_a }}"
-      cmd: 'sudo -n sh -c "a=\$(getent ahostsv4 {{ mesh_dns_apex_fqdn }} | head -n1 | cut -d\" \" -f1); case \"\$a\" in 127.*) echo apex-loopback \$a;; \"\") echo apex-unresolved;; *) echo apex-off-loopback \$a;; esac"'
-      expect: "apex-off-loopback"
+      cmd: 'sudo -n sh -c "a=\$(getent ahostsv4 {{ mesh_dns_apex_fqdn }} | head -n1 | cut -d\" \" -f1); case \"\$a\" in 127.*) echo apex-loopback \$a;; \"\") echo apex-not-loopback unresolved;; *) echo apex-not-loopback \$a;; esac"'
+      expect: "apex-not-loopback"
     requires: [mesh-coredns]
     severity: gate
     caught_would_have: >-
