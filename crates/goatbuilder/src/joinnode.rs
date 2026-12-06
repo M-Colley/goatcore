@@ -136,6 +136,36 @@ fn declared_inventories(via: &str, typed: &str) -> String {
     format!("-i inventory/mgmt-hosts.ini -i {over}{typed}")
 }
 
+/// The node's line in the mesh inventory when its address is a placeholder
+/// (`TBD_<SITE>_MESH_IP_A`) or anything else that is not an address, and why
+/// a `--via mesh` run before enrolment is refused with it (GB-606): every phase
+/// before enrolment loads the mesh inventory after the goatnet's, so the line
+/// would win over the node's LAN address and the first play would fail on a
+/// host name nothing resolves. Phase 10 writes the line with the enrolled
+/// address (`standup-mesh-record.py --add-missing`).
+fn mesh_placeholder(repo: &Path, node: &str) -> Option<String> {
+    let rel = "inventory/mgmt-hosts-mesh.ini";
+    let text = std::fs::read_to_string(repo.join("ops/ansible").join(rel)).ok()?;
+    let mut group = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(name) = t.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            group = name.to_string();
+            continue;
+        }
+        let mut words = t.split_whitespace();
+        if words.next() != Some(node) {
+            continue;
+        }
+        let Some(a) = words.find_map(|w| w.strip_prefix("ansible_host=")).map(|v| v.trim_matches(|c| c == '"' || c == '\'')) else { continue };
+        if usable_address(a) {
+            return None;
+        }
+        return Some(format!("GB-606: ops/ansible/{rel} declares the node before it is enrolled, `{t}` under [{group}], and {a:?} is not an address. Every phase before enrolment (5 to 10) loads that inventory after the goatnet's, so the line wins over the node's LAN address and the first play fails on a host name nothing resolves. Remove the line: phase 10 writes it with the address the node enrols at. Nothing was changed."));
+    }
+    None
+}
+
 /// An address join-node may put in a command as it is: an IP address or a
 /// host name, no shell or ssh option in it.
 fn usable_address(a: &str) -> bool {
@@ -2881,6 +2911,14 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         if o.from <= 14 && o.to >= 11 {
             let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
             ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} is reached after enrolment at the address its site declares, and that address is not usable: refused before the node changes (GB-432)", o.class), format!("echo {} >&2; exit 1", sh_quote(why))));
+        }
+    }
+    // GB-606: before enrolment a `--via mesh` run reaches the node at its LAN
+    // address only while the mesh inventory gives it no placeholder line.
+    if o.via == "mesh" && o.from <= 10 && o.to >= 5 {
+        if let Some(why) = mesh_placeholder(repo, node) {
+            let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
+            ev.insert(at, p(o.from.max(1), "GATE", "the mesh inventory gives the node no placeholder line that would shadow its LAN address before enrolment: refused before the node changes (GB-606)", format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
     if let Some(why) = &reach {

@@ -769,6 +769,40 @@ fn an_unresolved_reference_is_refused_before_it_reaches_the_node() {
     assert!(!argv.contains("op://"), "{argv}");
 }
 
+/// A node declared in the mesh inventory with the placeholder address before
+/// it is enrolled: every phase before enrolment of a `--via mesh` run loads the
+/// mesh inventory after the goatnet's, so the placeholder would win over the
+/// node's LAN address and phase 5 would fail on an unresolvable host name. The
+/// run is refused at its first phase with GB-606, naming the line to remove,
+/// before any play reaches the node. Phase 10 writes the line itself.
+#[test]
+fn a_placeholder_mesh_line_for_the_node_is_refused_before_any_play_reaches_it() {
+    let s = site();
+    let mesh = s.checkout.join("ops/ansible/inventory/mgmt-hosts-mesh.ini");
+    let text = std::fs::read_to_string(&mesh).unwrap();
+    std::fs::write(
+        &mesh,
+        text.replace("[gamma_hosts]\n", "[gamma_hosts]\ngamma-core-1 ansible_host=TBD_GAMMA_MESH_IP_A\n"),
+    )
+    .unwrap();
+    for from in [None, Some("5")] {
+        let (out, _) = join_node(&s, from);
+        let all = says(&out);
+        let argv = std::fs::read_to_string(&s.log).unwrap_or_default();
+        assert!(!out.status.success(), "from {from:?}: {all}");
+        assert!(
+            all.contains("GB-606")
+                && all.contains("gamma-core-1 ansible_host=TBD_GAMMA_MESH_IP_A")
+                && all.contains("inventory/mgmt-hosts-mesh.ini"),
+            "from {from:?}: the refusal names its code and the line: {all}"
+        );
+        assert!(
+            !argv.lines().any(|l| l.starts_with("play ") && l.contains("-l gamma-core-1")),
+            "from {from:?}: no play reached the node:\n{argv}"
+        );
+    }
+}
+
 /// Gate row C5: a first-login password variable that is empty is refused with
 /// its code (GB-535), naming the variable, before anything is sent to the node.
 #[test]
