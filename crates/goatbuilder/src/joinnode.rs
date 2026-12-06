@@ -355,6 +355,17 @@ fn python_refusal(phases: &[Phase], from: u32, to: u32, python3_has_yaml: bool, 
     )
 }
 
+/// What a plan prints where `--address` is left out and nothing declares the node's address.
+const NO_ADDRESS: &str = "<the node's LAN address>";
+
+/// GB-242 for a run without `--address`: only when a phase in range reaches
+/// the node at its LAN address (phases before 12, and phase 14 through the
+/// env door). A resume from phase 12 on reaches it at its mesh address.
+fn address_refusal(phases: &[Phase], from: u32, to: u32) -> Option<anyhow::Error> {
+    let ph = phases.iter().find(|p| p.n >= from && p.n <= to && p.cmd.contains(NO_ADDRESS))?;
+    Some(goat_errors::coded("GB-242", format!("--address <the node's LAN address> is required to run phase {} (\"{}\"), which reaches the node there (phase 1 says how to find it); --dry-run plans without it", ph.n, ph.label)).into())
+}
+
 /// The roster the host baseline seeds and asserts non-empty
 /// (ops/ansible/group_vars/all.yml reads it into admin_authorized_keys).
 const ADMIN_ROSTER: &str = "PLATFORM_ADMIN_SSH_PUBKEYS";
@@ -2722,7 +2733,7 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // A type reached at its declared address is reached there from phase 1 too
     // when --address is left out.
     let declared_ok = match &declared_at { Some(Ok(a)) => Some(a.as_str()), _ => None };
-    let addr = o.address.or(declared_ok).unwrap_or("<the node's LAN address>");
+    let addr = o.address.or(declared_ok).unwrap_or(NO_ADDRESS);
     // `--via usb`: until the node has a mesh address (phases 1 to 11) ssh uses
     // the configuration the run wrote, and the plays the inventory line that
     // names it, loaded after the goatnet's inventories. From phase 12 the
@@ -3899,9 +3910,6 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     }
     // A type reached at its declared address is reached there from phase 1 when --address is left out.
     let declared_at = || targets::load(repo).ok().and_then(|t| t.require(o.class).ok().filter(|t| t.reach == targets::Reach::Declared).and_then(|t| t.declared_address(repo, o.site, o.node)));
-    if !o.dry_run && o.address.is_none() && o.via != "usb" && declared_at().is_none() {
-        return Err(goat_errors::coded("GB-242", "--address <the node's LAN address> is required to run (phase 1 says how to find it); --dry-run plans without it").into());
-    }
     // A target table that does not load, or an unknown --class, is plan()'s
     // error to report, not this one.
     let login_known = match targets::load(repo).ok().and_then(|t| t.require(o.class).ok().map(|t| node_login(repo, t, o.site, o.node))) {
@@ -3912,6 +3920,11 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         return Err(goat_errors::coded("GB-251", format!("this checkout declares no SSH user for a new machine ({}): set its ansible_user in the inventory, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml; --dry-run plans without it", o.node)).into());
     }
     let phases = plan(repo, o)?;
+    if !o.dry_run && o.address.is_none() && o.via != "usb" && declared_at().is_none() {
+        if let Some(e) = address_refusal(&phases, o.from, o.to) {
+            return Err(e);
+        }
+    }
     // Before any host: a play the type converges with, from another repository
     // or an overlay, that this tree was assembled without.
     if !o.dry_run {
@@ -5320,6 +5333,30 @@ mod tests {
         assert!(founder.contains("GB-301") || founder.contains("a phone node joins a goatnet"), "{founder}");
     }
 
+    /// A run without --address is refused with GB-242 only when a phase in
+    /// its range reaches the node at its LAN address: phases 1 to 11, and
+    /// phase 14 through the env door. From phase 12 on over the mesh the node
+    /// is reached at its mesh address, so a resume there needs no --address.
+    #[test]
+    fn a_run_from_phase_12_over_the_mesh_is_not_asked_for_an_address() {
+        let t = joiner_checkout();
+        let code = |o: &Options| execute(t.path(), o).err().and_then(|e| e.downcast_ref::<goat_errors::Coded>().map(|c| (c.code.clone(), e.to_string())));
+        let run = |from, via| Options { dry_run: false, from, to: 15, via, ..opts("zagros-b", "core", "zagros") };
+        // No SSH user is declared, so a run that passes the address check
+        // stops at GB-251, before any host.
+        let (c, msg) = code(&run(12, "mesh")).expect("refused before any host");
+        assert_eq!(c, "GB-251", "a resume from 12 over the mesh is not asked for --address: {msg}");
+        let gb = t.path().join("ops/goatbuilder");
+        std::fs::create_dir_all(&gb).unwrap();
+        std::fs::write(gb.join("goatbuilder.yaml"), "deploy:\n  ssh_user: ops\n").unwrap();
+        let (c, msg) = code(&run(1, "mesh")).expect("phase 1 reaches the LAN address");
+        assert_eq!(c, "GB-242", "{msg}");
+        assert!(msg.contains("phase 1 ("), "{msg}");
+        let (c, msg) = code(&run(12, "door")).expect("through the door phase 14 reaches the LAN address");
+        assert_eq!(c, "GB-242", "{msg}");
+        assert!(msg.contains("phase 14 ("), "{msg}");
+    }
+
     /// One line per service the site does not run yet: its name, a dash, and the
     /// model's reason verbatim. A checkout with no model gets one `not read`
     /// line under the heading, naming the missing script, and no list.
@@ -5580,6 +5617,25 @@ mod tests {
             let other = if want == "goat" { "operator@" } else { "goat@" };
             assert!(!text.contains(other), "no direct step logs in as {other} for\n{ini}\n{text}");
         }
+    }
+
+    /// A run without --address was refused with GB-242 whatever --from was.
+    /// It is refused only when a phase in range reaches the node at its LAN
+    /// address: phases before 12, and phase 14 through the env door; a resume
+    /// from phase 12 over the mesh reaches it at its mesh address.
+    #[test]
+    fn a_resume_from_phase_12_over_the_mesh_needs_no_address() {
+        let t = joiner_checkout();
+        let mesh = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(address_refusal(&mesh, 12, 15).is_none(), "from 12 over the mesh");
+        let e = address_refusal(&mesh, 1, 15).expect("phase 1 reaches the LAN address");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-242"), "{e}");
+        assert!(format!("{e}").contains("phase 1 ("), "{e}");
+        let lan: std::collections::BTreeSet<u32> = mesh.iter().filter(|p| p.cmd.contains(NO_ADDRESS)).map(|p| p.n).collect();
+        assert!(lan.iter().all(|n| *n <= 11), "over the mesh only phases up to 11 reach the LAN address: {lan:?}");
+        let door = plan(t.path(), &Options { via: "door", ..opts("zagros-b", "core", "zagros") }).unwrap();
+        let e = address_refusal(&door, 12, 15).expect("through the door phase 14 reaches the LAN address");
+        assert!(format!("{e}").contains("phase 14 ("), "{e}");
     }
 
     /// The gate reads the inventories the agent's play is given, from join-node's
