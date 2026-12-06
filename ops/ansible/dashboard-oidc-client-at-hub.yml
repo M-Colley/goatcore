@@ -215,7 +215,10 @@
           {{ joining_site_group }}'s site_id {{ _joining_site }} or auth_audience
           {{ _joining.auth_audience }} is declared by another site in this
           inventory ({{ _same_site_elsewhere | join(', ') or 'audience' }}). Each
-          site's client and its management audience are its own.
+          site's client and its management audience are its own. A vars.yml
+          copied from the founder's builds auth_audience from
+          netbird_dashboard_oidc_client_id: set it to
+          netbird-dashboard-{{ _joining_site }} in the site's group_vars.
         quiet: true
 
     - name: This is the goatnet's hub

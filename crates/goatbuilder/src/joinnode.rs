@@ -1631,7 +1631,9 @@ fn single_host_obs(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
 /// the node, read-only, with the client at the hub. No secret is read: the
 /// client is public. The run is refused before any phase (GB-476) when the
 /// goatnet names no hub that a group of the inventory is, the site's own
-/// group vars declare no `auth_audience`, or the site is the hub: there the
+/// group vars declare no `auth_audience`, its `auth_audience` is built from
+/// `netbird_dashboard_oidc_client_id` and it declares no client id of its own
+/// (`netbird-dashboard-<site_id>`), or the site is the hub: there the
 /// hub play would refuse, or the dashboard would not be read-only. The switch
 /// and the audience are read as Ansible reads the group vars. Phase 3 runs the
 /// hub play's own checks, check only, so an audience or site_id another site's
@@ -1672,6 +1674,14 @@ fn read_only_dashboard(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
     });
     if !audience {
         missing.push(format!("the site's management audience (auth_audience, in group_vars/{site_group}/; a value from group_vars/all is not the site's own), which the dashboard's client is written with"));
+    }
+    // A vars.yml copied from the founder (tutorial 2) carries its audience as
+    // a template of the dashboard's client id; with no client id of the site's
+    // own, it resolves to the founder's audience, which the hub play refuses.
+    let own_str = |k: &str| own.get(k).and_then(|v| v.as_str()).map(str::trim);
+    let own_client = [format!("netbird-dashboard-{site}"), "netbird-dashboard-{{ site_id }}".to_string()];
+    if own_str("auth_audience").is_some_and(|a| a.contains("netbird_dashboard_oidc_client_id")) && !own_str("netbird_dashboard_oidc_client_id").is_some_and(|c| own_client.iter().any(|w| w == c)) {
+        missing.push(format!("a dashboard client id of its own: its auth_audience is built from netbird_dashboard_oidc_client_id, and without the site's own it is the founder's audience, which the hub refuses. Add netbird_dashboard_oidc_client_id: \"netbird-dashboard-{site}\" to group_vars/{site_group}/vars.yml before the site's first run"));
     }
     if !missing.is_empty() {
         return Err(goat_errors::coded("GB-476", format!("group_vars/{site_group}/ sets netbird_dashboard_read_only, and the read-only dashboard's client is written at the goatnet's hub: {node} lacks {}. Declare {}, or turn netbird_dashboard_read_only off at {site}. Nothing on the node was changed", missing.join("; "), if missing.len() == 1 { "it" } else { "them" })).into());
@@ -7481,6 +7491,38 @@ mod tests {
     /// The read-only dashboard's client takes its hub as the OIDC surfaces and
     /// Grafana do: every site group names the same hub, the joining site
     /// never names itself, and each run of the hub play is told that hub.
+    /// A joiner whose vars.yml is a copy of the founder's (tutorial 2, item 1)
+    /// carries the founder's audience template, auth_audience: "{{
+    /// netbird_dashboard_oidc_client_id | default('netbird-dashboard') }}": with
+    /// no client id of its own it resolves to the founder's audience, and the
+    /// hub play refuses it. The run is refused before any phase (GB-476),
+    /// naming the line to add; with the site's own client id it plans.
+    #[test]
+    fn a_read_only_joiner_with_the_founders_audience_template_names_its_own_client_id() {
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        let gv = gvd.join("zagros_b_hosts/vars.yml");
+        let base = format!("{}site_id: zagros-b\n", std::fs::read_to_string(&gv).unwrap());
+        std::fs::create_dir_all(gvd.join("zagros_hosts")).unwrap();
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        std::fs::write(gvd.join("zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        fake_model(t.path(), r#"{"netbird-dashboard": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": null}}"#);
+        let o = opts("zagros-b", "core", "zagros");
+        let copied = format!("{base}netbird_dashboard_read_only: true\ngoatnet_hub_site: zagros\nauth_audience: \"{{{{ netbird_dashboard_oidc_client_id | default('netbird-dashboard') }}}}\"\n");
+        std::fs::write(&gv, &copied).unwrap();
+        let Err(e) = plan(t.path(), &o) else { panic!("the founder's audience is refused") };
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-476"), "{e}");
+        let e = e.to_string();
+        assert!(e.contains("netbird_dashboard_oidc_client_id: \"netbird-dashboard-zagros-b\""), "{e}");
+        for own in ["netbird-dashboard-zagros-b", "netbird-dashboard-{{ site_id }}"] {
+            std::fs::write(&gv, format!("{copied}netbird_dashboard_oidc_client_id: \"{own}\"\n")).unwrap();
+            assert!(plan(t.path(), &o).is_ok(), "{own}");
+        }
+        // Another site's client id is not the site's own.
+        std::fs::write(&gv, format!("{copied}netbird_dashboard_oidc_client_id: netbird-dashboard\n")).unwrap();
+        assert!(plan(t.path(), &o).is_err());
+    }
+
     #[test]
     fn a_read_only_dashboard_takes_the_hub_every_site_group_names() {
         let t = joiner_checkout();

@@ -129,6 +129,10 @@ environment's `groups`, and the site under its `sites`:
    `zenoh_stack: <joiner-site_id>-zenoh`, the name its data router and every
    health publisher read. Without these three, `join-node` refuses the plan
    with GB-361.
+   Add `netbird_dashboard_oidc_client_id: "netbird-dashboard-<joiner-site_id>"`
+   too, the joiner's own dashboard client: the copied `auth_audience` is built
+   from it, so without it the joiner's management audience is the founder's, and
+   the hub refuses to write the joiner's client (GB-476).
 
    The joiner also declares where its machines enrol on the mesh. A joiner
    enrols into the founder's NetBird, so this is the founder's enrolment name;
