@@ -44,4 +44,23 @@ check() { # check <flag> <want db> <want schema>
 }
 check false portal_registry public
 check true goat_admin portal_registry
+
+# The role's defaults alone, without goat-zenoh-portal-store's include (a
+# static render, as render-diff makes): the same answers, not an undefined
+# variable.
+sed '/include_role:/,/public: true/d' "$work/play.yml" > "$work/play-static.yml"
+check_static() { # check_static <flag> <want db> <want schema>
+  local out="$work/static-$1"
+  if ! ansible-playbook -i localhost, "$work/play-static.yml" -e "admin_stores_shared_database=$1" -e "out=$out" -e "role_dir=$PWD/.." \
+       > "$work/slog-$1" 2>&1; then
+    echo "  FAIL static, flag $1: the render failed"; grep -m3 -i "undefined\|error" "$work/slog-$1"; fail=1; return
+  fi
+  if grep -qx "SPOCK_DRIFT_APPLY_DB=$2" "$out" && grep -qx "SPOCK_DRIFT_APPLY_SCHEMA=$3" "$out"; then
+    echo "  ok   static, flag $1: SPOCK_DRIFT_APPLY_DB=$2, SPOCK_DRIFT_APPLY_SCHEMA=$3"
+  else
+    echo "  FAIL static, flag $1: $(grep APPLY "$out")"; fail=1
+  fi
+}
+check_static false portal_registry public
+check_static true goat_admin portal_registry
 exit "$fail"

@@ -75,8 +75,14 @@ spock_drift_watch_tables:
 # follow admin_stores_shared_database (ADR 1296): the portal_registry
 # database and public while it is false, goat_admin and schema
 # portal_registry while it is true.
-spock_drift_watch_apply_db: "{{ portal_db_database }}"
-spock_drift_watch_apply_schema: "{{ portal_db_tables_schema }}"
+# Rendered without that include (a static render of the role's defaults, as
+# render-diff does), the same answer comes from the same flag and names.
+spock_drift_watch_apply_db: >-
+  {{ portal_db_database | default((admin_stores_database | default('goat_admin'))
+     if (admin_stores_shared_database | default(false) | bool) else (portal_db_name | default('portal_registry'))) }}
+spock_drift_watch_apply_schema: >-
+  {{ portal_db_tables_schema | default((portal_db_schema | default('portal_registry'))
+     if (admin_stores_shared_database | default(false) | bool) else 'public') }}
 
 # Whether the timer is enabled. Default true; set to false on hosts
 # that should not run drift-watch (e.g. when this role is installed
