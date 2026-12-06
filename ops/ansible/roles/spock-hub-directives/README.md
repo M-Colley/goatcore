@@ -54,7 +54,10 @@ The log line names the identity id, the queue reason, the result and the attempt
 only.
 
 The same run, where the portal registry is in Postgres (`spock_hub_directives_portal_db`,
-set from `portal_db_name` when `portal_store` is `postgres`), also writes again each slot
+set from goat-zenoh-portal-store's `portal_db_database` when `portal_store` is `postgres`, and
+`spock_hub_directives_portal_schema`, its `portal_db_tables_schema`: the `portal_registry`
+database and `public` while `admin_stores_shared_database` is false, `goat_admin` and schema
+`portal_registry` while it is true, ADR 1296), also writes again each slot
 this site owns that a hub re-stamp of an earlier assignment arrived for
 (`portal_slot_reassert()`, registry schema version 25): the slot's row then reaches the
 hub later than the re-stamp, so the newer assignment stands at both sites. Each slot is

@@ -130,6 +130,12 @@
         dest: /etc/systemd/system/budget-notify-failure.service
         mode: "0644"
 
+- name: budget-notify | where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.include_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+    public: true
+
 - name: budget-notify | systemd service
   ansible.builtin.template:
     src: budget-notify.service.j2

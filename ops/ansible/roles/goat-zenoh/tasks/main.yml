@@ -252,6 +252,15 @@
 # So the render refuses rather than reverts. Regenerate, commit, deploy — in
 # that order, always. Advisory-only would be useless here: the whole failure is
 # that nobody notices.
+# Where the portal registry is: goat-zenoh-portal-store's defaults
+# (portal_db_database, portal_db_tables_schema), which the pre-flight below
+# reads. A static import, untagged: the defaults are the play's from the start,
+# so a run under --tags zenoh-admit has them without running anything here.
+- name: Pre-flight | lazy storage — where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.import_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+
 - name: Pre-flight | lazy storage — read the live slot set from the portal registry
   tags: [zenoh-admit]
   ansible.builtin.command:
@@ -264,11 +273,12 @@
              "AND assigned_to != '' AND revoked_at IS NULL")
         if "{{ zenoh_lazy_registry_store }}" == "postgres":
             # portal_store: postgres (ADR 1165 step A): the same SELECT through
-            # the Postgres container's local socket, in a read-only session.
+            # the Postgres container's local socket, in a read-only session;
+            # in goat_admin the registry's schema is the session's search_path.
             try:
                 out = subprocess.run(
                     ["docker", "exec", "-i",
-                     "-e", "PGOPTIONS=-c default_transaction_read_only=on",
+                     "-e", "PGOPTIONS=-c default_transaction_read_only=on{{ (' -c search_path=' ~ zenoh_lazy_registry_pg_schema) if zenoh_lazy_registry_pg_schema != 'public' else '' }}",
                      "{{ zenoh_lazy_registry_pg_container }}", "psql", "-X", "-q", "-A", "-t",
                      "-v", "ON_ERROR_STOP=1", "-U", "{{ zenoh_lazy_registry_pg_user }}",
                      "-d", "{{ zenoh_lazy_registry_pg_db }}"],

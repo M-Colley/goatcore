@@ -546,7 +546,11 @@ def main(argv=None):
         "db": env.get("FED_SLOT_DB", ""),
         "pg_ssh": env.get("FED_SLOT_PG_SSH", ""),
         "pg_container": env.get("FED_SLOT_PG_CONTAINER", "") or str(gv("portal_db_container") or ""),
-        "pg_db": env.get("FED_SLOT_PG_DB", "") or str(gv("portal_db_name") or ""),
+        # Database and schema: sync-slot-anchors reads them from the goatnet's
+        # group_vars and the store role's defaults (admin_stores_shared_database,
+        # ADR 1296) unless these name them.
+        "pg_db": env.get("FED_SLOT_PG_DB", ""),
+        "pg_schema": env.get("FED_SLOT_PG_SCHEMA", ""),
         "pg_user": env.get("FED_SLOT_PG_USER", "") or str(gv("portal_db_user") or ""),
     }
     slot_applicable = bool(slot_env) and live.slot_anchor_file(a.repo, slot_env).is_file()

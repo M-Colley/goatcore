@@ -30,9 +30,15 @@ spock_hub_directives_dbs: "{{ ['netbird'] + (['kratos', 'hydra'] if (ory_spock_e
 # Local Postgres container (psql runs inside it, no password) and Kratos admin.
 spock_hub_directives_postgres_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
 spock_hub_directives_kratos_admin: "{{ 'http://127.0.0.1:4434' if (ory_spock_enabled | default(false) | bool) else '' }}"
-# The portal registry database whose slots the owner's re-assert writes again
-# after heal (registry schema version 25): only where the registry is in Postgres.
-spock_hub_directives_portal_db: "{{ (portal_db_name | default('portal_registry')) if (portal_store | default('sqlite')) == 'postgres' else '' }}"
+# The portal registry whose slots the owner's re-assert writes again after
+# heal (registry schema version 25): only where the registry is in Postgres.
+# Its database and the schema its tables are in come from
+# goat-zenoh-portal-store's own defaults (tasks/main.yml loads them), so they
+# follow admin_stores_shared_database (ADR 1296): the portal_registry database
+# and public while it is false, goat_admin and schema portal_registry while it
+# is true.
+spock_hub_directives_portal_db: "{{ portal_db_database if portal_store == 'postgres' else '' }}"
+spock_hub_directives_portal_schema: "{{ portal_db_tables_schema }}"
 
 # netbird_push (inventory rule X15): this site's NetBird management API and the
 # site's existing API token, <SITE>_NB_API_TOKEN from the operator's

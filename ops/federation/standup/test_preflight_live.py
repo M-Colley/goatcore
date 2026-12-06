@@ -247,6 +247,19 @@ class SlotAnchors(unittest.TestCase):
         self.assertEqual(argv[argv.index("--pg-ssh") + 1], "mgmt-1")
         self.assertNotIn("--db", argv)
 
+    def test_postgres_registry_schema_flag(self):
+        # A registry in goat_admin (admin_stores_shared_database, ADR 1296)
+        # reaches sync-slot-anchors with its database and schema; one in its
+        # own database gives no --pg-schema, the command as before.
+        argv = live.slot_check_command(self.t.name, "zagros", {"store": "postgres", "pg_ssh": "mgmt-1",
+                                                                "pg_db": "goat_admin", "pg_schema": "portal_registry"})
+        self.assertEqual(argv[argv.index("--pg-db") + 1], "goat_admin")
+        self.assertEqual(argv[argv.index("--pg-schema") + 1], "portal_registry")
+        argv = live.slot_check_command(self.t.name, "zagros", {"store": "postgres", "pg_ssh": "mgmt-1",
+                                                                "pg_db": "", "pg_schema": ""})
+        self.assertNotIn("--pg-schema", argv)
+        self.assertNotIn("--pg-db", argv)
+
     def test_no_lazy_storage_is_not_applicable(self):
         fake, calls = self.runner(0)
         r = live.check_slot_anchors(self.t.name, "other-net", {"db": "/x"}, fake)

@@ -52,14 +52,29 @@ files:
 
   # Readers outside the store roles.
   - path: ops/ansible/roles/budget-notify/defaults/main.yml
-    class: pending
-    why: budget-notify reads the registry from portal_db_name, default portal_registry
+    class: follows-flag
+    why: budget-notify reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - glob: ops/ansible/roles/budget-notify/tests/**
+    class: follows-flag
+    why: renders the notifier's unit under both values of the flag
   - path: ops/ansible/roles/goat-zenoh/defaults/main.yml
-    class: pending
-    why: the Zenoh lazy registry reads the portal's database
+    class: follows-flag
+    why: the lazy-storage pre-flight reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - path: ops/ansible/roles/goat-zenoh/tests/lazy-registry-location.sh
+    class: follows-flag
+    why: runs the pre-flight's read under both values of the flag, against a stand-in docker
   - path: ops/ansible/roles/spock-hub-directives/defaults/main.yml
-    class: pending
-    why: the hub directives name the portal's database
+    class: follows-flag
+    why: the owner's re-assert reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - path: ops/ansible/roles/spock-hub-directives/README.md
+    class: follows-flag
+    why: says which database and schema the re-assert writes under each value of the flag
+  - path: ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+    class: follows-flag
+    why: re-asserts in the database and schema the role names (HUB_DIRECTIVES_PORTAL_DB, HUB_DIRECTIVES_PORTAL_SCHEMA); a comment names the old database
+  - glob: ops/ansible/roles/spock-hub-directives/tests/**
+    class: follows-flag
+    why: tests the re-assert and the env file under both values of the flag
   - path: ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
     class: follows-flag
     why: reads the portal registry's apply log in the database and schema the role names (SPOCK_DRIFT_APPLY_DB, SPOCK_DRIFT_APPLY_SCHEMA); portal_registry is the default when none is named
@@ -79,11 +94,14 @@ files:
     class: follows-flag
     why: the schema-floor test reads the floor under both values of the flag
   - path: ops/scripts/portal_registry_pg.py
-    class: pending
-    why: the portal registry helper opens the portal's database
+    class: follows-flag
+    why: reads the registry where the goatnet's group_vars and the store role's defaults put it; portal_registry is the default when the caller names no goatnet
   - path: ops/scripts/test_portal_registry_pg.py
-    class: pending
-    why: tests the helper's database name
+    class: follows-flag
+    why: tests the helper's database and schema under both values of the flag
+  - path: ops/federation/standup/test_preflight_live.py
+    class: follows-flag
+    why: tests that the slot check passes a registry's schema in goat_admin to sync-slot-anchors
   - path: tests/test_portal_install_sql_refusal.py
     class: old-layout
     why: renders the store role's image check with the flag unset, the old layout; runs a stand-in docker, opens no database

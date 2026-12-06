@@ -39,6 +39,8 @@ on:
       - 'ops/scripts/reap-orphans.py'
       - 'ops/scripts/test_reap_orphans.py'
       - 'ops/scripts/sync-slot-anchors.py'
+      # Where the registry is (admin_stores_shared_database, ADR 1296).
+      - 'ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml'
       # The Thor probe's delivery-stall counters feed rules/zenoh-wedge.yml.
       - 'ops/relay/health/zenoh-router-signals.py'
       - 'ops/relay/health/test_zenoh_router_signals.py'

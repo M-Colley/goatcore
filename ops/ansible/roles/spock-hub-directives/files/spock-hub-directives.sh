@@ -48,6 +48,9 @@
 #                             (portal_slot_reassert, registry schema version 25)
 #   HUB_DIRECTIVES_PORTAL_DB  the portal registry database at this site; empty
 #                             when no portal registry here
+#   HUB_DIRECTIVES_PORTAL_SCHEMA  the registry's schema there (default public):
+#                             public in its own database, portal_registry in
+#                             goat_admin (admin_stores_shared_database, ADR 1296)
 #
 # The re-issue step logs, per identity, only its id, the queue reason, the
 # result, the attempt number and the count of rows re-issued: never a row.
@@ -64,6 +67,12 @@ ENV_FILE="${HUB_DIRECTIVES_ENV_FILE:-/etc/spock-hub-directives.env}"
 source "$ENV_FILE"
 : "${HUB_DIRECTIVES_SITE:?missing}" "${HUB_DIRECTIVES_HUB:?missing}" "${HUB_DIRECTIVES_DBS:?missing}"
 : "${HUB_DIRECTIVES_POSTGRES:?missing}"
+# The portal registry's schema: written into SQL as it stands, so a plain name only.
+portal_schema="${HUB_DIRECTIVES_PORTAL_SCHEMA:-public}"
+if [[ ! "$portal_schema" =~ ^[a-z_][a-z0-9_]*$ ]]; then
+  echo "spock-hub-directives: HUB_DIRECTIVES_PORTAL_SCHEMA '$portal_schema' is not a lowercase name" >&2
+  exit 1
+fi
 
 # netbird and kratos only: the ledger's and the guard's functions resolve names
 # through the database's own path, and postgres owns both databases.
@@ -278,11 +287,11 @@ fi
 # older than this site's after a heal: written again, unchanged, in one
 # transaction. A registry below schema version 25 has no queue.
 if [[ "${HUB_DIRECTIVES_OWNER_REASSERT:-false}" == true && -n "${HUB_DIRECTIVES_PORTAL_DB:-}" ]]; then
-  if [[ "$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT to_regprocedure('public.portal_slot_reassert()') IS NOT NULL;")" == t ]]; then
-    if n=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT public.portal_slot_reassert();"); then
+  if [[ "$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT to_regprocedure('${portal_schema}.portal_slot_reassert()') IS NOT NULL;")" == t ]]; then
+    if n=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT ${portal_schema}.portal_slot_reassert();"); then
       # A slot a local guard refused stays queued (the function names it in a
       # warning); each one counts as a failed re-issue, retried next run.
-      q=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT count(*) FROM public.portal_slot_reassert_due;") || q=0
+      q=$(sql "$HUB_DIRECTIVES_PORTAL_DB" "SELECT count(*) FROM ${portal_schema}.portal_slot_reassert_due;") || q=0
       echo "spock-hub-directives: portal slots re-asserted: $n; still queued: $q"
       reassert_failed=$((reassert_failed+q))
     else

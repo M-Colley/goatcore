@@ -27,6 +27,12 @@
     mode: "0755"
   become: true
 
+- name: Where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.include_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+    public: true
+
 - name: Render env file
   diff: false
   ansible.builtin.template:

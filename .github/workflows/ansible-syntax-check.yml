@@ -228,6 +228,19 @@ jobs:
       - name: Republisher writes a CA only added to our CA file without a restart (localhost only)
         run: bash ops/ansible/roles/goat-fed-republisher/tests/test-core-ca.sh
 
+      # The portal registry's readers name its database and schema from
+      # goat-zenoh-portal-store's defaults (admin_stores_shared_database, ADR
+      # 1296). BASE: the pull request's base, whose output the old layout's must equal.
+      - name: Portal registry readers follow the shared-database flag (localhost only)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          bash ops/ansible/roles/goat-zenoh/tests/lazy-registry-location.sh
+          bash ops/ansible/roles/spock-hub-directives/tests/env-render.sh
+          BASE="$BASE_SHA" bash ops/ansible/roles/spock-hub-directives/tests/portal-reassert.sh
+          BASE="$BASE_SHA" bash ops/ansible/roles/budget-notify/tests/unit-render.sh
+
       - name: Peering leaves read back from the running edge and republisher containers (stand-in docker, localhost only)
         run: bash ops/ansible/tests/leaf-readback/test-leaf-readback.sh
 

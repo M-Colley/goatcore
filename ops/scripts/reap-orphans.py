@@ -402,7 +402,7 @@ def main() -> int:
     degraded: list[str] = []
     proposals = read_proposals(args.onboard_db)
     if args.registry_store == "postgres":
-        slots = read_slots_pg(portal_registry_pg.kwargs(args))
+        slots = read_slots_pg(portal_registry_pg.kwargs(args, group=f"{args.env.replace('-', '_')}_hosts"))
     else:
         slots = read_slots(args.registry_db)
 

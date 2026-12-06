@@ -111,7 +111,7 @@ def main() -> int:
 
     target = GROUP_VARS / f"{a.env.replace('-', '_')}_hosts" / "zenoh-lazy-storage.yml"
     if a.registry_store == "postgres":
-        anchors = live_anchors_pg(portal_registry_pg.kwargs(a))
+        anchors = live_anchors_pg(portal_registry_pg.kwargs(a, group=f"{a.env.replace('-', '_')}_hosts"))
     elif not a.db:
         return ap.error("--db is required with --registry-store sqlite")
     else:

@@ -393,11 +393,16 @@ zenoh_lazy_registry_db: "/opt/goat-zenoh-portal/registry.db"
 # Which store holds that registry (ADR 1165 step A). Follows the goatnet's
 # portal_store: on postgres the pre-flight reads the slots table through
 # `docker exec <container> psql` (local socket, read-only session) and
-# zenoh_lazy_registry_db is unused.
-zenoh_lazy_registry_store: "{{ portal_store | default('sqlite') }}"
-zenoh_lazy_registry_pg_container: "{{ portal_db_container | default('postgres-a') }}"
-zenoh_lazy_registry_pg_db: "{{ portal_db_name | default('portal_registry') }}"
-zenoh_lazy_registry_pg_user: "{{ portal_db_user | default('portal') }}"
+# zenoh_lazy_registry_db is unused. The container, database, schema and login
+# are goat-zenoh-portal-store's own (the pre-flight loads its defaults first),
+# so they follow admin_stores_shared_database (ADR 1296): the portal_registry
+# database and public while it is false, goat_admin and schema portal_registry
+# while it is true.
+zenoh_lazy_registry_store: "{{ portal_store }}"
+zenoh_lazy_registry_pg_container: "{{ portal_db_container }}"
+zenoh_lazy_registry_pg_db: "{{ portal_db_database }}"
+zenoh_lazy_registry_pg_schema: "{{ portal_db_tables_schema }}"
+zenoh_lazy_registry_pg_user: "{{ portal_db_user }}"
 zenoh_lazy_slot_storage: false
 zenoh_active_slot_anchors: []
 

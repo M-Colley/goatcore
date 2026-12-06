@@ -783,13 +783,13 @@ def slot_anchor_file(repo, env):
 
 
 def slot_check_command(repo, env, registry):
-    """registry: {store, db, pg_ssh, pg_container, pg_db, pg_user} (empty = not given)."""
+    """registry: {store, db, pg_ssh, pg_container, pg_db, pg_schema, pg_user} (empty = not given)."""
     argv = ["python3", str(Path(repo) / "ops/scripts/sync-slot-anchors.py"), "--env", env, "--check"]
     store = registry.get("store") or "sqlite"
     if store == "postgres":
         argv += ["--registry-store", "postgres"]
         for flag, key in (("--pg-ssh", "pg_ssh"), ("--pg-container", "pg_container"),
-                          ("--pg-db", "pg_db"), ("--pg-user", "pg_user")):
+                          ("--pg-db", "pg_db"), ("--pg-schema", "pg_schema"), ("--pg-user", "pg_user")):
             if registry.get(key):
                 argv += [flag, registry[key]]
     else:
