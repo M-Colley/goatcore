@@ -550,6 +550,17 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     joiner = _bool(values.get("participates_in_spock")) and not _bool(
         values.get("goatnet_founder", "true"))
     values["spock_joiner"] = joiner
+    # A joining site's DNS host keeps the founder's enrollment apex: mesh-coredns
+    # pins it to loopback only where the site's own management may take the
+    # client (a founder, or a joiner whose signal federation proxy is on). The
+    # role and spire's joining-site-federation.yml judge a joiner the same way.
+    site_joiner = not _bool(values.get("goatnet_founder", "true")) or bool(
+        _extract(text, "join_founder_site"))
+    values["joiner_keeps_founder_apex"] = site_joiner and not _bool(
+        _extract(text, "signal_federation_proxy_enabled"))
+    apex = _extract(text, "mesh_coredns_mgmt_apex_fqdn") or values.get("site_dns_zone")
+    if apex:
+        values["mesh_dns_apex_fqdn"] = apex
     if joiner:
         sid = values["site_id"]
         intra = _bool(values.get("intra_site_pair"))

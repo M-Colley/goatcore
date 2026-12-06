@@ -55,6 +55,10 @@ Status: **built** on the fixture for `join-node`, **not measured** on a joined s
 
 Status: **built**, **not measured** on a joined site. A core node of a site on a LAN goatnet runs lan-coredns on port 53 (127.0.0.1 and its LAN address, forwarding nothing) and the netbird daemon answers DNS on the node's mesh IP at port 53. `goat-coredns.yml` runs the replica on 5353 whatever the site's group_vars say (a LAN render's `mesh_coredns_port: 53` is the founder's nameserver seed for its LAN server), and its nameserver group names that port. The role leaves 127.0.0.1 to a LAN server on the same port (`mesh_coredns_bind_loopback`) and refuses, with GB-581, an address another server already answers on. The host's resolved drop-in names the replica's own address, never 127.0.0.1, because a global `DNS=` serves every name (`roles/mesh-coredns/README.md`, "The host's own resolver").
 
+## The enrollment apex at a joining site
+
+Status: **built**, **not measured** on a joined site. The role pins the enrollment apex to 127.0.0.1 on a management host so its own NetBird client reaches local management. A joining site's client enrolled with the founder's management, so the pin goes on a joiner only when its signal federation proxy is on; otherwise the role removes it and the client keeps the founder's apex (`roles/mesh-coredns/README.md`, "The enrollment apex on a management host"; `roles/mesh-coredns/tests/apex-pin-standby.sh`). The acceptance row `mesh-dns-joiner-apex-not-loopback` fails a joiner whose DNS host resolves the apex to loopback (`tests/test_acceptance_joiner_apex_not_loopback.py`).
+
 ## Outside forwarders
 
 Status: **built**. A name outside the mesh zone goes to the forwarders in `mesh_coredns_forwarders` (`roles/mesh-coredns/defaults/main.yml`), rendered in order on one `forward .` line. The default is the pair every goatnet ran before the variable existed, `1.1.1.1` and `8.8.8.8`, so a goatnet that sets nothing renders the same Corefile byte for byte.

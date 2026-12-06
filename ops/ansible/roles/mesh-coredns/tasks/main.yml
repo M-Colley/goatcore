@@ -292,6 +292,21 @@
 # netbird client at a dead management, so it can never enrol or reconnect. A
 # standby keeps the public apex (relays) instead; a promoted node gets the pin
 # on the next run. An unknown state preserves the current pin without adding one.
+# A JOINING site (goatnet_founder false, or join_founder_site set) keeps the
+# founder's apex too: its NetBird client enrolled with the founder's management,
+# and a pin would attach it to the joiner's own management and Signal on its
+# next reconnect, which reach the founder only through signal federation. So
+# the pin goes on a joiner only when its signal federation proxy is on; without
+# it an existing pin is removed. Founders are judged as spire's
+# joining-site-federation.yml judges them.
+- name: Decide whether this site's management may take its own NetBird client
+  ansible.builtin.set_fact:
+    _apex_local_mgmt_ok: >-
+      {{ ((goatnet_founder | default(true) | bool)
+          and (join_founder_site | default('', true) | string | trim | length) == 0)
+         or (signal_federation_proxy_enabled | default(false) | bool) }}
+  when: mesh_coredns_host_zone_route_enabled | bool
+
 - name: Ask whether this host's postgres is a streaming standby (no local management)
   ansible.builtin.command:
     cmd: docker exec postgres-a psql -U postgres -tAc 'SELECT pg_is_in_recovery()'
@@ -313,6 +328,7 @@
     - mesh_coredns_host_zone_route_enabled | bool
     - (mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone) | default('')) | length > 0
     - (_apex_pg_recovery.stdout | default('') | trim) == 'f'
+    - _apex_local_mgmt_ok | bool
 
 - name: Remove the enrollment-apex split-horizon (flag off — rollback arm)
   ansible.builtin.lineinfile:
@@ -329,6 +345,26 @@
   when:
     - mesh_coredns_host_zone_route_enabled | bool
     - (_apex_pg_recovery.stdout | default('') | trim) == 't'
+
+- name: Remove the enrollment-apex split-horizon at a joining site (its client stays with the founder)
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\s*127\.0\.0\.1\s+{{ (mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone)) | regex_escape }}\s*$'
+    state: absent
+  when:
+    - mesh_coredns_host_zone_route_enabled | bool
+    - not (_apex_local_mgmt_ok | bool)
+
+- name: Say why a joining site keeps the founder's apex
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} is at a joining site with signal federation off, so
+      {{ mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone) }} is not pinned to
+      127.0.0.1: its NetBird client keeps the founder's management. Turning
+      signal_federation_proxy_enabled on lets the pin go on.
+  when:
+    - mesh_coredns_host_zone_route_enabled | bool
+    - not (_apex_local_mgmt_ok | bool)
 
 - name: Apply pending resolver changes before smoke-testing
   ansible.builtin.meta: flush_handlers

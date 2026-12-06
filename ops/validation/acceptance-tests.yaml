@@ -268,6 +268,25 @@ tests:
       a call between them never connects while every replication row passes.
       A LAN pair with no relays declares the reason instead, and the row says
       which it was.
+  # A joining site's DNS host resolves the enrollment apex to the founder's
+  # address, never loopback: mesh-coredns pins the apex to 127.0.0.1 only where
+  # the site's own management may take the client, and a pinned joiner's NetBird
+  # client reattaches to the joiner's management on its next reconnect.
+  - id: mesh-dns-joiner-apex-not-loopback
+    aspect: federation/mesh-dns
+    probe: cmd-assert
+    applies_when: joiner_keeps_founder_apex
+    params:
+      host: "{{ orin_a }}"
+      cmd: 'sudo -n sh -c "a=\$(getent ahostsv4 {{ mesh_dns_apex_fqdn }} | head -n1 | cut -d\" \" -f1); case \"\$a\" in 127.*) echo apex-loopback \$a;; \"\") echo apex-unresolved;; *) echo apex-off-loopback \$a;; esac"'
+      expect: "apex-off-loopback"
+    requires: [mesh-coredns]
+    severity: gate
+    caught_would_have: >-
+      A joiner whose mesh DNS row wrote 127.0.0.1 for the apex into /etc/hosts
+      reconnects its NetBird client to the joiner's own management and Signal;
+      with signal federation off it loses every route to the founder
+      (replication, SPIRE federation).
   - id: fed-ory-narrow-subscriptions-replicating
     aspect: federation/ory-narrow
     probe: cmd-assert
