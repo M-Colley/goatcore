@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Run cj.settle() every {{ change_journal_settle_interval }}
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec={{ change_journal_settle_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -8,6 +8,9 @@ on:
   pull_request:
     paths:
       - ops/postgres/change-journal/**
+      - ops/ansible/roles/change-journal/**
+      - ops/ansible/change-journal-deploy.yml
+      - ops/pins/fleet-pins.yaml
       - .github/workflows/change-journal.yml
   workflow_dispatch:
 
@@ -22,9 +25,20 @@ jobs:
   tests:
     name: change-journal tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The role installs only SQL whose sha256 is the fleet pin, so a change to
+      # the SQL moves the pin in the same change.
+      - name: The fleet pin is the SQL's sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(awk '/^  change-journal:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//')"
+          want="change-journal@sha256:$(sha256sum ops/postgres/change-journal/sql/change_journal.sql | cut -d' ' -f1)"
+          echo "pin:  $pin"; echo "file: $want"
+          [ "$pin" = "$want" ] || { echo "::error file=ops/pins/fleet-pins.yaml::change-journal's pin is not the sha256 of sql/change_journal.sql; move the pin to $want"; exit 1; }
 
       - name: Run the tests
         shell: bash
@@ -33,3 +47,18 @@ jobs:
           img="$(awk '/^  postgres-spock:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//; s/\{\{ *ghcr_org *\}\}/usareur-af/')"
           echo "image: $img"
           IMAGE="$img" DOCKER=docker ops/postgres/change-journal/tests/run.sh
+
+      # The role, played by change-journal-deploy.yml against one PostgreSQL +
+      # Spock container: off by default, install, idempotence, refusals, undo.
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: The change-journal role
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="$(awk '/^  postgres-spock:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//; s/\{\{ *ghcr_org *\}\}/usareur-af/')"
+          IMAGE="$img" DOCKER=docker bash ops/ansible/roles/change-journal/tests/run.sh

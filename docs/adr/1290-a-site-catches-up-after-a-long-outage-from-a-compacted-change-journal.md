@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. Built as a prototype in the change that adds this record (`ops/postgres/change-journal/`, version 0.1.0); installed on no goatnet |
+| Status | Proposed. Built as a prototype in the change that adds this record (`ops/postgres/change-journal/`, version 0.1.0). Installed by the role `change-journal` (`change-journal-deploy.yml`, fleet-pins component `change-journal`, opt-in), off unless a goatnet sets `change_journal_enabled`; on no goatnet |
 | Date | 2026-12-04 |
 | Repo scope | goat core (`ops/postgres/change-journal/`); mirror `USAREUR-AF/pg-change-journal` (private) |
 | Supersedes | — |

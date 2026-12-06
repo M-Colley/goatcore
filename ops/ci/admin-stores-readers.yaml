@@ -125,6 +125,12 @@ files:
   - glob: ops/postgres/spock/tests/partition-harness/**
     class: old-layout
     why: tests island mode as ADR 1165 configures it, three replicated databases, in throwaway containers; it moves to goat_admin with ADR 1296 rollout step 5, which no goatnet runs
+  - path: ops/ansible/roles/change-journal/vars/main.yml
+    class: old-layout
+    why: the change journal refuses the admin stores' databases by name, old and new; it opens none of them
+  - path: ops/ansible/roles/change-journal/README.md
+    class: old-layout
+    why: lists the databases the change journal refuses; opens nothing
   - path: ops/ci/check-postgres-psql-search-path.py
     class: old-layout
     why: its self-test fixtures name a database in psql command lines; no database is opened

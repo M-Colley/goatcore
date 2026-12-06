@@ -750,6 +750,21 @@ export CHROME=""
 # ops/postgres/spock/ci-image.sh
 export CI_IMAGE_PULL_WAIT=""
 
+# ops/ansible/roles/change-journal/files/change-journal-settle.sh
+export CJ_CONTAINER=""
+
+# ops/ansible/roles/change-journal/files/change-journal-settle.sh
+export CJ_DATABASES=""
+
+# ops/ansible/roles/change-journal/files/change-journal-settle.sh
+export CJ_DOCKER=""
+
+# ops/ansible/roles/change-journal/files/change-journal-settle.sh
+export CJ_PRUNE_AFTER=""
+
+# ops/ansible/roles/change-journal/files/change-journal-settle.sh
+export CJ_QUERY_TIMEOUT=""
+
 # ops/e2e/vm/founder.sh
 export CLASS=""
 

@@ -1,0 +1,30 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# The undo, for one database: drop schema cj, which drops its capture trigger
+# on every tracked table with it. The tracked tables keep every row.
+
+- name: "change-journal | [{{ change_journal_db }}] remove the journal"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -i, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, --single-transaction,
+            -d, "{{ change_journal_db }}" ]
+    stdin: |
+      SET LOCAL lock_timeout = '10s';
+      SELECT CASE WHEN to_regnamespace('cj') IS NULL THEN 'absent' ELSE 'removed' END;
+      DROP SCHEMA IF EXISTS cj CASCADE;
+  register: change_journal_remove
+  changed_when: change_journal_remove.stdout is search('removed')
+  retries: 3
+  delay: 5
+  until: change_journal_remove.rc == 0
+
+- name: "change-journal | [{{ change_journal_db }}] read back: no capture trigger is left"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "SELECT count(*) FROM pg_trigger WHERE tgname = 'cj_capture'" ]
+  register: change_journal_left
+  changed_when: false
+  failed_when: change_journal_left.rc != 0 or (change_journal_left.stdout | trim) != '0'

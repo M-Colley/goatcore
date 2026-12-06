@@ -431,12 +431,14 @@
 
 # Postgres owning the database is not enough on its own: nothing in it (a table,
 # index, sequence, view or schema) may be owned by a role that is not a superuser
-# (pg_database_owner, which owns public, stands for postgres here).
+# (pg_database_owner, which owns public, stands for postgres here), unless no
+# login can act as it: a role that cannot log in and has no members, such as
+# cj_owner, which owns the change journal (ADR 1290).
 # The failure names each object and its owner.
 - name: "Nothing in the Kratos and Hydra databases is owned by a login"
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", postgres-a, psql, -X, -U, postgres, -d, "{{ item }}", -tAc,
-           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' ORDER BY 1"]
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
   loop:
     - kratos
     - hydra

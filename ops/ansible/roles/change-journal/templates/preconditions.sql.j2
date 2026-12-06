@@ -1,0 +1,9 @@
+SELECT json_build_object(
+  'owner', (SELECT pg_get_userbyid(d.datdba) FROM pg_database d WHERE d.datname = current_database()),
+  'track_commit_timestamp', current_setting('track_commit_timestamp'),
+  'spock_node', CASE WHEN to_regclass('spock.local_node') IS NULL THEN '' ELSE coalesce((xpath('/row/n/text()', query_to_xml('SELECT n.node_name AS n FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id', false, true, '')))[1]::text, '') END,
+  'reader', EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ change_journal_reader_role }}'),
+  'cj_owner', (SELECT json_build_object('login', r.rolcanlogin OR r.rolsuper, 'members', (SELECT count(*) FROM pg_auth_members m WHERE m.roleid = r.oid)) FROM pg_roles r WHERE r.rolname = 'cj_owner'),
+  'installed_sha256', CASE WHEN to_regclass('cj.meta') IS NULL THEN '' ELSE coalesce((xpath('/row/v/text()', query_to_xml('SELECT v FROM cj.meta WHERE k = ''sql_sha256''', false, true, '')))[1]::text, '') END,
+  'local_origin', CASE WHEN to_regclass('cj.meta') IS NULL THEN '' ELSE coalesce((xpath('/row/v/text()', query_to_xml('SELECT v FROM cj.meta WHERE k = ''local_origin''', false, true, '')))[1]::text, '') END
+)

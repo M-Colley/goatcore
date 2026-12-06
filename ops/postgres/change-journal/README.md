@@ -47,7 +47,11 @@ than a logical-decoding output plugin, so it works on servers whose
 
 ## Install
 
-From this directory, whether it sits in a monorepo or in its own repository:
+In goatcore, the Ansible role `ops/ansible/roles/change-journal` installs it on
+a site: SQL pinned by its sha256, the tables Spock replicates tracked, the
+reader granted, settle and prune on timers, and an undo.
+
+By hand, from this directory, whether it sits in a monorepo or in its own repository:
 
 ```sh
 ./install.sh -h <host> -U <superuser> -d <database>     # idempotent; re-run to upgrade

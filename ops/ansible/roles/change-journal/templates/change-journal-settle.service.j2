@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=change-journal: cj.settle() in each journaled database
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/change-journal
+ExecStart=/usr/local/sbin/change-journal-settle settle
+TimeoutStartSec={{ change_journal_query_timeout * 2 }}
