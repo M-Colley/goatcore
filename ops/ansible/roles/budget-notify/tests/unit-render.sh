@@ -46,7 +46,9 @@ render() { # render <name> <role dir> <include the store location: true|false> [
   ansible-playbook -i localhost, "$work/play.yml" -e "role_dir=$2" -e "include_location=$3" -e "out=$work/$1.service" \
     "${@:4}" > "$work/$1.log" 2>&1 || { echo "  FAIL $1: the render failed"; sed -n '1,60p' "$work/$1.log"; fail=1; }
 }
-render base "$work/base" false
+# The base renders with the store's location too: a base after the change that made the
+# unit read it (portal_db_container and the rest) needs it, and one before ignores it.
+render base "$work/base" true
 render old "$PWD/.." true -e admin_stores_shared_database=false
 render shared "$PWD/.." true -e admin_stores_shared_database=true
 if cmp -s "$work/base.service" "$work/old.service"; then
