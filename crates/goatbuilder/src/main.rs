@@ -33,6 +33,7 @@ mod envrefs;
 mod explain_phase;
 mod fastlane;
 mod federate;
+mod genconfig;
 mod first_bite_machine;
 mod fresh;
 mod fun;
@@ -1978,8 +1979,9 @@ fn main() {
             // the file that declares its goatnet, goatlite.yaml, when that is all it has.
             let own = repo.join("ops/goatbuilder/goatbuilder.yaml");
             let lite = repo.join("goatlite.yaml");
-            let path = path.clone().unwrap_or_else(|| if !own.is_file() && lite.is_file() { lite } else { own });
-            config::validate_report(&path)
+            let path = path.clone().unwrap_or_else(|| if !own.is_file() && lite.is_file() { lite } else { own.clone() });
+            // The checkout's own config is generated: a hand edit is refused (GB-613).
+            config::validate_report(&path).map(|r| if path == own { r.with_checks(genconfig::checks(&repo)) } else { r })
         }
         Cmd::Image { model, step, check, host, device, image, unlock, headless, dry_run, ubuntu, keys } => image::run(
             &repo,

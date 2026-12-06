@@ -51,6 +51,9 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
             if let Some(l) = &c.lite {
                 checks.push(ok("lite", lite_summary(l, c.secrets.as_ref().map(|s| s.store.as_str()))));
             }
+            // The config is generated from the pins, the ladder and the project
+            // values: a hand edit is refused with the regenerate line (GB-613).
+            checks.extend(crate::genconfig::checks(repo));
             Some(c)
         }
         Err(e) => {

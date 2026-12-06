@@ -375,8 +375,8 @@ pub fn opted_out(spec: &Value, goatnet: &str) -> bool {
 
 /// Read the lite sidecar and merge it into the fleet table IN PLACE (resolve.py
 /// `load_lite`, same words). A lite goatnet (ADR 1213) is declared there and
-/// never in fleet-pins.yaml, so rendering one moves no committed intent's
-/// `sources` hash. The sidecar carries `goatnets:` rows and, under
+/// never in fleet-pins.yaml, so rendering one changes no byte of that table;
+/// each intent's `sources` hashes only its own part of a table ([`goatnet_slice`]). The sidecar carries `goatnets:` rows and, under
 /// `components:`, `deviations:` blocks for those goatnets or their members —
 /// component DEFINITIONS live in fleet-pins.yaml and a sidecar carrying one is
 /// refused. Goatnets union (a name in both is an error); deviations union per
@@ -1635,13 +1635,16 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
 
     // The input files this generation was rendered from (intent.py `sources_of`).
     // A goatnet declared in fleet-pins.yaml: the fleet table and the capabilities
-    // file — unchanged since CF-1, so a lite render beside it moves no committed
-    // intent. A goatnet declared in the lite sidecar (ADR 1213): the fleet table,
-    // the sidecar and the capabilities file.
+    // file. A goatnet declared in the lite sidecar (ADR 1213): the fleet table,
+    // the sidecar and the capabilities file. A pin table is recorded as the hash
+    // of this goatnet's own part of it ([`goatnet_slice`]), so another goatnet's
+    // rows leave this intent and its signature current.
+    let mut scopes: BTreeSet<String> = members.iter().cloned().collect();
+    scopes.insert(goatnet.to_string());
     let mut sources = Map::new();
-    sources.insert(p.rel(&p.table()), Value::String(sha256_of_file(&p.table())?));
+    sources.insert(p.rel(&p.table()), Value::String(slice_hash(&p.table(), goatnet, &scopes)?));
     if t.lite.contains(goatnet) {
-        sources.insert(p.rel(&p.lite_table()), Value::String(sha256_of_file(&p.lite_table())?));
+        sources.insert(p.rel(&p.lite_table()), Value::String(slice_hash(&p.lite_table(), goatnet, &scopes)?));
     }
     for caps_file in p.caps_files() {
         sources.insert(p.rel(&caps_file), Value::String(sha256_of_file(&caps_file)?));
@@ -1660,6 +1663,47 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
     body.insert("retired".into(), Value::Array(retired));
     body.insert("ungoverned".into(), Value::Array(ungoverned));
     Ok(body)
+}
+
+/// One goatnet's part of a pin table (intent.py `goatnet_slice`, same rule): its
+/// own `goatnets:` row, every component definition with its `deviations:` cut
+/// to the goatnet and its members, and any other top-level key whole. A
+/// component left with nothing (a sidecar entry for another goatnet) is dropped.
+pub fn goatnet_slice(data: &Value, goatnet: &str, scopes: &BTreeSet<String>) -> Value {
+    let mut out = Map::new();
+    for (key, value) in obj(data).into_iter().flatten() {
+        let part = match (key.as_str(), value) {
+            ("goatnets", Value::Object(g)) => Value::Object(g.iter().filter(|(gn, _)| gn.as_str() == goatnet).map(|(k, v)| (k.clone(), v.clone())).collect()),
+            ("components", Value::Object(c)) => {
+                let mut comps = Map::new();
+                for (cname, spec) in c {
+                    let Value::Object(spec) = spec else {
+                        comps.insert(cname.clone(), spec.clone());
+                        continue;
+                    };
+                    let mut spec = spec.clone();
+                    if let Some(Value::Object(devs)) = spec.remove("deviations") {
+                        let own: Map<String, Value> = devs.into_iter().filter(|(scope, _)| scopes.contains(scope)).collect();
+                        if !own.is_empty() {
+                            spec.insert("deviations".into(), Value::Object(own));
+                        }
+                    }
+                    if !spec.is_empty() {
+                        comps.insert(cname.clone(), Value::Object(spec));
+                    }
+                }
+                Value::Object(comps)
+            }
+            _ => value.clone(),
+        };
+        out.insert(key.clone(), part);
+    }
+    Value::Object(out)
+}
+
+/// The sha256 of the canonical JSON of `goatnet`'s part of the pin table at `path`.
+fn slice_hash(path: &Path, goatnet: &str, scopes: &BTreeSet<String>) -> Result<String> {
+    Ok(sha256_of(canonical_json(&goatnet_slice(&read_yaml(path)?, goatnet, scopes)).as_bytes()))
 }
 
 /// The committed artifact, or {} when there isn't a usable one.
@@ -2853,6 +2897,59 @@ mod lite_tests {
         refuses("scope-in-both", "goatnets:\n  p:\n    members: [zagros]\ncomponents:\n  alpha:\n    deviations:\n      zagros:\n        absent: true\n        reason: r\n", "is also declared in");
         refuses("extra-key", "goatnets: {}\ncomponents: {}\nextra: 1\n", "unknown top-level key");
         refuses("not-a-map", "goatnets: [a]\ncomponents: {}\n", "`goatnets:` must be a mapping");
+    }
+
+    /// The `sources` and content hash of one goatnet's intent, rendered from a
+    /// tree holding `fleet` and, when given, `lite`.
+    fn intent_of(name: &str, goatnet: &str, fleet: &str, lite: Option<&str>) -> (Value, String) {
+        let d = tree(name, lite);
+        std::fs::write(d.join("ops/pins/fleet-pins.yaml"), fleet).unwrap();
+        std::fs::write(d.join("ops/pins/parity-capabilities.yaml"), "capabilities: []\n").unwrap();
+        let p = Paths::new(d.as_path());
+        let t = load_table(&p.table()).unwrap();
+        let body = build_body(&p, goatnet, &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        (body["sources"].clone(), content_hash(&body))
+    }
+
+    /// The slice hash is the same bytes the Python renderer hashes: a date stays
+    /// its text, `yes` stays a string, a float and non-ASCII text survive
+    /// (test_lite_sidecar.py `SLICE_GOLDEN`, same table, same hash).
+    #[test]
+    fn the_slice_hash_matches_the_python_renderer() {
+        let d = tree("slice-golden", None);
+        let path = d.join("ops/pins/fleet-pins.yaml");
+        std::fs::write(&path, "goatnets:\n  zagros:\n    members: [zagros_a]\n    note: yes\n  pasture:\n    members: [pasture_a]\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: \"a@sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n    weight: 1.5\n    deviations:\n      zagros_a:\n        value: \"a:tag\"\n        reason: \"rc — über\"\n        until: 2026-12-31\n      pasture:\n        absent: true\n        reason: off\n").unwrap();
+        let scopes: BTreeSet<String> = ["zagros".to_string(), "zagros_a".to_string()].into();
+        assert_eq!(slice_hash(&path, "zagros", &scopes).unwrap(), "sha256:47a0db598ff2e0f40eb3648f4e125c6e3b37229f2c504ade592913e177b56959");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A change to another goatnet's rows leaves a goatnet's intent current, so
+    /// one goatnet's pin change needs only its own CA holder's signature.
+    #[test]
+    fn another_goatnets_rows_leave_a_goatnets_intent_unchanged() {
+        let base = format!("goatnets:\n  zagros:\n    members: [zagros_a]\n  pasture:\n    members: [pasture_a]\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: \"a{D}\"\n    deviations:\n      zagros:\n        value: \"a:tag\"\n        reason: rc\n  beta:\n    var: beta_image\n    fleet: \"b{D}\"\n");
+        let (sources, hash) = intent_of("scoped-base", "zagros", &base, None);
+
+        let other_member = base.replace("members: [pasture_a]", "members: [pasture_a, pasture_b]");
+        assert_eq!(intent_of("scoped-member", "zagros", &other_member, None), (sources.clone(), hash.clone()), "a member added to pasture moved zagros's intent");
+        let other_dev = base.replace("    fleet: \"b", "    deviations:\n      pasture_a:\n        absent: true\n        reason: not here\n    fleet: \"b");
+        assert_eq!(intent_of("scoped-dev", "zagros", &other_dev, None), (sources.clone(), hash.clone()), "a pasture deviation moved zagros's intent");
+        let comment = format!("# a note about pasture\n{base}");
+        assert_eq!(intent_of("scoped-comment", "zagros", &comment, None), (sources.clone(), hash.clone()), "a comment moved zagros's intent");
+
+        let own_reason = base.replace("reason: rc", "reason: rc two");
+        assert_ne!(intent_of("scoped-own", "zagros", &own_reason, None).0, sources, "zagros's own deviation reason did not move its sources");
+        let definition = base.replace("var: beta_image\n", "var: beta_image\n    note: moved\n");
+        assert_ne!(intent_of("scoped-def", "zagros", &definition, None).0, sources, "a component definition did not move its sources");
+
+        // Two lite goatnets share the sidecar: one's rows leave the other's intent as it was.
+        let lite = "goatnets:\n  hill:\n    members: [hill_a]\n  dale:\n    members: [dale_a]\ncomponents:\n  beta:\n    deviations:\n      hill:\n        absent: true\n        reason: r\n";
+        let (lite_sources, lite_hash) = intent_of("scoped-lite", "hill", &base, Some(lite));
+        let dale_dev = lite.replace("        reason: r\n", "        reason: r\n      dale_a:\n        absent: true\n        reason: d\n");
+        assert_eq!(intent_of("scoped-lite-dale", "hill", &base, Some(&dale_dev)), (lite_sources.clone(), lite_hash.clone()), "a dale deviation moved hill's intent");
+        assert_eq!(intent_of("scoped-lite-fleet", "hill", &other_member, Some(lite)), (lite_sources, lite_hash), "a pasture member moved hill's intent");
     }
 }
 

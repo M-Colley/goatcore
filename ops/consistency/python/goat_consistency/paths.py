@@ -28,7 +28,8 @@ TABLE = os.path.join(REPO_ROOT, "ops", "pins", "fleet-pins.yaml")
 # The sidecar table a lite goatnet (ADR 1213, docs/design/goatlite.md) lives in:
 # goatnet rows plus deviation blocks ONLY, merged into the fleet table at load.
 # It is a separate file so a learner's render never changes fleet-pins.yaml's
-# bytes — the hash every committed intent carries in `sources`.
+# bytes. Each committed intent's `sources` hashes only its own goatnet's part
+# of a table (intent.goatnet_slice).
 LITE_TABLE = os.path.join(REPO_ROOT, "ops", "pins", "lite-pins.yaml")
 CAPS_FILE = os.path.join(REPO_ROOT, "ops", "pins", "parity-capabilities.yaml")
 ALLOWLIST = os.path.join(REPO_ROOT, "ops", "pins", "unmigrated-pins.txt")

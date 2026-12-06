@@ -16,6 +16,9 @@ import datetime
 import hashlib
 import json
 import os
+import re
+
+import yaml
 
 from .paths import INTENT_SCHEMA, LITE_TABLE, TABLE, intent_path, rel
 from .resolve import (SchemaError, all_scope_vars, artifact_type, caps_files, opted_out,
@@ -146,19 +149,72 @@ def resolve_ca_id(spec, members, scopes, all_scope, defaults):
     return values.pop() if len(values) == 1 else None
 
 
-def sources_of(goatnet, lite_goatnets=frozenset(), table=None, lite_table=None):
-    """The input files this goatnet's generation was rendered from, each as the
-    sha256 of its exact bytes. A goatnet declared in fleet-pins.yaml: the fleet
-    table and the capabilities file — unchanged since CF-1, so a lite render
-    beside it moves no committed intent. A goatnet declared in the lite sidecar
-    (ADR 1213): the fleet table, the sidecar and the capabilities file. Each
-    capabilities extension a deployment supplies (resolve.caps_files) is listed
-    after the capabilities file."""
+class _PlainLoader(yaml.SafeLoader):
+    """A YAML reader whose scalars are the ones the Rust reader gives: a date
+    stays its text and only true/false are booleans (YAML 1.2). The slice hash
+    must be the same bytes on both sides of the parity gate."""
+
+
+_PlainLoader.yaml_implicit_resolvers = {
+    k: [(tag, rx) for tag, rx in v if tag not in ("tag:yaml.org,2002:timestamp", "tag:yaml.org,2002:bool")]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+for _first in "tTfF":
+    _PlainLoader.yaml_implicit_resolvers.setdefault(_first, []).insert(
+        0, ("tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")))
+
+
+def goatnet_slice(data, goatnet, scopes):
+    """One goatnet's part of a pin table (pins.rs `goatnet_slice`, same rule):
+    its own `goatnets:` row, every component definition with its `deviations:`
+    cut to the goatnet and its members, and any other top-level key whole. A
+    component left with nothing (a sidecar entry for another goatnet) is
+    dropped."""
+    out = {}
+    for key, value in (data or {}).items():
+        if key == "goatnets" and isinstance(value, dict):
+            value = {gn: row for gn, row in value.items() if gn == goatnet}
+        elif key == "components" and isinstance(value, dict):
+            comps = {}
+            for cname, spec in value.items():
+                if not isinstance(spec, dict):
+                    comps[cname] = spec
+                    continue
+                spec = dict(spec)
+                devs = spec.pop("deviations", None)
+                if isinstance(devs, dict):
+                    own = {s: d for s, d in devs.items() if s in scopes}
+                    if own:
+                        spec["deviations"] = own
+                if spec:
+                    comps[cname] = spec
+            value = comps
+        out[key] = value
+    return out
+
+
+def slice_hash(path, goatnet, scopes):
+    """The sha256 of the canonical JSON of `goatnet`'s part of the table at `path`."""
+    with open(path) as f:
+        data = yaml.load(f, Loader=_PlainLoader) or {}
+    return sha256_of(canonical_json(goatnet_slice(data, goatnet, scopes)).encode("utf-8"))
+
+
+def sources_of(goatnet, lite_goatnets=frozenset(), table=None, lite_table=None, members=()):
+    """The input files this goatnet's generation was rendered from. A goatnet
+    declared in fleet-pins.yaml: the fleet table and the capabilities file. A
+    goatnet declared in the lite sidecar (ADR 1213): the fleet table, the
+    sidecar and the capabilities file. Each capabilities extension a
+    deployment supplies (resolve.caps_files) is listed after the capabilities
+    file, as the sha256 of its exact bytes. A pin table is recorded as the
+    hash of this goatnet's own part of it (`goatnet_slice`), so another
+    goatnet's rows leave this intent and its signature current."""
     table = table or TABLE
-    out = {rel(table): sha256_of_file(table)}
+    scopes = set(members) | {goatnet}
+    out = {rel(table): slice_hash(table, goatnet, scopes)}
     if goatnet in lite_goatnets:
         lite_table = lite_table or LITE_TABLE
-        out[rel(lite_table)] = sha256_of_file(lite_table)
+        out[rel(lite_table)] = slice_hash(lite_table, goatnet, scopes)
     for caps_file in caps_files():
         out[rel(caps_file)] = sha256_of_file(caps_file)
     return out
@@ -245,7 +301,7 @@ def build_body(goatnet, goatnets, components, caps, member_of, allow, outside,
         "members": members,
         "ttl_seconds": TTL_SECONDS,
         "ca_id": resolve_ca_id(spec, members, scopes, all_scope, defaults),
-        "sources": sources_of(goatnet, lite_goatnets, table, lite_table),
+        "sources": sources_of(goatnet, lite_goatnets, table, lite_table, members),
         "components": comps,
         "capabilities": [var_row(r, members, goatnet, scopes, all_scope, defaults, cap_devs)
                          for r in (caps.get("capabilities") or [])],

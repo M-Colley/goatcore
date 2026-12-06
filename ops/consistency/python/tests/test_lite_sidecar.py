@@ -106,8 +106,66 @@ def lite_only_checkout():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def sources_for(goatnet, fleet, lite=None):
+    """`goatnet`'s intent sources, rendered from a tree holding `fleet` and `lite`."""
+    d = tempfile.mkdtemp(prefix="scoped-sources-")
+    try:
+        with open(os.path.join(d, "fleet-pins.yaml"), "w") as f:
+            f.write(fleet)
+        if lite is not None:
+            with open(os.path.join(d, "lite-pins.yaml"), "w") as f:
+                f.write(lite)
+        t = resolve.load_tables(os.path.join(d, "fleet-pins.yaml"))
+        members = t.goatnets[goatnet]["members"]
+        # The keys are paths into this temporary tree; the hashes are what compare.
+        return list(intent_mod.sources_of(goatnet, t.lite_goatnets, t.table, t.lite_table, members).values())
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def another_goatnets_rows_leave_a_goatnets_sources():
+    """A change to another goatnet's rows leaves a goatnet's intent current, so
+    one goatnet's pin change needs only its own CA holder's signature (pins.rs
+    another_goatnets_rows_leave_a_goatnets_intent_unchanged, same cases)."""
+    base = FLEET.replace("components:\n", "  pasture:\n    members: [pasture_a]\ncomponents:\n", 1)
+    zagros = sources_for("zagros", base)
+    other_member = base.replace("members: [pasture_a]", "members: [pasture_a, pasture_b]")
+    check("scoped: a pasture member leaves zagros", sources_for("zagros", other_member) == zagros)
+    other_dev = base.replace('    fleet: "b', '    deviations:\n      pasture_a:\n        absent: true\n        reason: not here\n    fleet: "b')
+    check("scoped: a pasture deviation leaves zagros", sources_for("zagros", other_dev) == zagros)
+    check("scoped: a comment leaves zagros", sources_for("zagros", "# a note about pasture\n" + base) == zagros)
+    check("scoped: zagros's own reason moves it", sources_for("zagros", base.replace("reason: rc", "reason: rc two")) != zagros)
+    check("scoped: a definition moves it", sources_for("zagros", base.replace("var: beta_image\n", "var: beta_image\n    note: moved\n")) != zagros)
+    lite = ("goatnets:\n  hill:\n    members: [hill_a]\n  dale:\n    members: [dale_a]\ncomponents:\n"
+            "  beta:\n    deviations:\n      hill:\n        absent: true\n        reason: r\n")
+    hill = sources_for("hill", base, lite)
+    dale_dev = lite.replace("        reason: r\n", "        reason: r\n      dale_a:\n        absent: true\n        reason: d\n")
+    check("scoped: a dale deviation leaves hill", sources_for("hill", base, dale_dev) == hill)
+    check("scoped: a pasture member leaves hill", sources_for("hill", other_member, lite) == hill)
+
+
+# A table whose scalars read differently under YAML 1.1 and 1.2. Its slice
+# hash is pinned here and in pins.rs the_slice_hash_matches_the_python_renderer.
+SLICE_TABLE = 'goatnets:\n  zagros:\n    members: [zagros_a]\n    note: yes\n  pasture:\n    members: [pasture_a]\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: "a@sha256:0000000000000000000000000000000000000000000000000000000000000000"\n    weight: 1.5\n    deviations:\n      zagros_a:\n        value: "a:tag"\n        reason: "rc — über"\n        until: 2026-12-31\n      pasture:\n        absent: true\n        reason: off\n'
+SLICE_GOLDEN = "sha256:47a0db598ff2e0f40eb3648f4e125c6e3b37229f2c504ade592913e177b56959"
+
+
+def the_slice_hash_matches_the_rust_renderer():
+    d = tempfile.mkdtemp(prefix="slice-golden-")
+    try:
+        path = os.path.join(d, "fleet-pins.yaml")
+        with open(path, "w") as f:
+            f.write(SLICE_TABLE)
+        got = intent_mod.slice_hash(path, "zagros", {"zagros", "zagros_a"})
+        check("slice hash: same bytes as the Rust renderer", got == SLICE_GOLDEN, got)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     lite_only_checkout()
+    another_goatnets_rows_leave_a_goatnets_sources()
+    the_slice_hash_matches_the_rust_renderer()
     # 1. no sidecar / an empty sidecar: the fleet table alone, nothing declared lite
     for lite in (None, "goatnets: {}\ncomponents: {}\n", "---\n# header only\ngoatnets: {}\ncomponents: {}\n"):
         t, d = load(lite)
