@@ -7,7 +7,7 @@
 #              [--avenue cli|scripts] [--mode sequential|max-speed] [--acceptance] [--assay] [--keep]
 #              [--arch amd64|arm64] [--ubuntu 24.04]
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --write-classes N[,N...]
-#   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump|breakglass --node-address USER@ADDRESS
+#   founder.sh ... --phase-11-stand-in --joiner-site NAME --then network-tap|network-jump|breakglass|federation-boundary --node-address USER@ADDRESS
 #   founder.sh ... --phase-11-self --joiner-site NAME
 #   founder.sh ... --phase-11-stand-in --joiner-site NAME --class phone --node-image debian-13
 #
@@ -154,8 +154,8 @@
 # stored token, printing only how many files hold it, which must be none. The rest is
 # as --phase-11-stand-in.
 #
-# --node-address USER@ADDRESS (with --then network-tap, network-jump or breakglass, gate rows J22,
-# J16 and J14 on hardware): the --then machine is the real machine at ADDRESS, reached from this
+# --node-address USER@ADDRESS (with --then network-tap, network-jump, breakglass or
+# federation-boundary, gate rows J22, J16, J14 and J9 on hardware): the --then machine is the real machine at ADDRESS, reached from this
 # machine over SSH as USER, which is the lab's first-reach account, ubuntu (join-node
 # reaches every new machine as the project's deploy.ssh_user), with key login and
 # NOPASSWD sudo there; no VM is made for it. There is no
@@ -370,8 +370,8 @@ case "$THEN" in
   *) die "--then takes obs, breakglass, network-jump, simple-boundary, vendor-gateway, goat-processors, federation-boundary, overlay, network-tap or first-bite" ;;
 esac
 # --node-address: the --then machine is the real machine named, not a VM (gate rows J22,
-# J16 and J14 on hardware). Its user is the one the laptop reaches it as.
-TP_USER=ubuntu; NJ_USER=ubuntu; BG_USER=ubuntu; REAL_USER=""; REAL_ADDR=""; REAL_N=""
+# J16, J14 and J9 on hardware). Its user is the one the laptop reaches it as.
+TP_USER=ubuntu; NJ_USER=ubuntu; BG_USER=ubuntu; FB_USER=ubuntu; REAL_USER=""; REAL_ADDR=""; REAL_N=""
 # The break-glass machine's out-of-band interface: the VM's oob0, or the real machine's
 # second interface, which the person names (FOUNDER_OOB_INTERFACE).
 BG_OOB=oob0
@@ -392,7 +392,8 @@ if [ -n "$REAL" ]; then
       REAL_N=$BG_N; BG_USER=$REAL_USER; BG_OOB="${FOUNDER_OOB_INTERFACE:-}"
       printf '%s' "$BG_OOB" | grep -Eqx '[a-z][a-z0-9]{0,14}' \
         || die "--node-address with --then breakglass needs FOUNDER_OOB_INTERFACE: the real machine's out-of-band interface, its second one, such as ens6" ;;
-    *) die "--node-address takes the machine of --then network-tap, network-jump or breakglass: the real machine joins in place of its VM" ;;
+    federation-boundary) REAL_N=$FB_N; FB_USER=$REAL_USER ;;
+    *) die "--node-address takes the machine of --then network-tap, network-jump, breakglass or federation-boundary: the real machine joins in place of its VM" ;;
   esac
   printf '%s' "$LINK_PORT" | grep -Eqx '[0-9]{4,5}' || die "FOUNDER_NODE_LINK_PORT is a UDP port: $LINK_PORT"
   if [ "$THEN" = network-tap ]; then
@@ -546,7 +547,7 @@ LIST
 LISTEN_RC=0; LISTENERS=$([ "$THEN" != network-jump ] || [ -z "$REAL" ] || real_node_listeners) || LISTEN_RC=$?
 [ "$LISTEN_RC" != 1 ] || die "the jump box $REAL already listens on TCP besides SSH, which phase 15's network-jump-accepts-only-ssh refuses at the run's end: $(printf '%s' "$LISTENERS" | paste -sd ';' -). Stop those services, or use a freshly installed machine, and run again; no VM was made"
 [ "$LISTEN_RC" = 0 ] || [ "$LISTEN_RC" = 1 ] || die "the jump box $REAL: its TCP listeners could not be read (sudo -n ss -Hltnp over SSH), so phase 15's network-jump-accepts-only-ssh cannot be checked before the run; no VM was made"
-REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class; BG_FAMILY=small-computer
+REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class; BG_FAMILY=small-computer; FB_FAMILY=host-class
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2" ${BOX_DISK:+"$BOX_DISK"}
 qemu-img create -q -f qcow2 -F qcow2 -b "$NODE_BASE" "$R/node.qcow2" 30G
@@ -560,7 +561,7 @@ if [ "$THEN" = network-jump ] && [ -z "$REAL" ]; then qemu-img create -q -f qcow
 if [ "$THEN" = simple-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/sb.qcow2" 30G; seed sb ubuntu "$SB_N"; fi
 if [ "$THEN" = vendor-gateway ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/vg.qcow2" 30G; seed vg ubuntu "$VG_N"; fi
 if [ "$THEN" = goat-processors ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/gp.qcow2" 30G; seed gp ubuntu "$OBS_N"; fi
-if [ "$THEN" = federation-boundary ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/fb.qcow2" 30G; seed "$FB" ubuntu "$FB_N"; fi
+if [ "$THEN" = federation-boundary ] && [ -z "$REAL" ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/fb.qcow2" 30G; seed "$FB" ubuntu "$FB_N"; fi
 if [ "$THEN" = overlay ]; then qemu-img create -q -f qcow2 -F qcow2 -b "$VM_IMAGE" "$R/ov.qcow2" 30G; seed ov ubuntu "$OBS_N"; fi
 TP_NET=()
 if [ "$THEN" = network-tap ] && [ -z "$REAL" ]; then
@@ -605,13 +606,13 @@ boot node "$R/node.qcow2" 3 "$NODE_MEM" 2 ""
 [ "$THEN" != network-jump ] || [ -n "$REAL" ] || boot nj "$R/nj.qcow2" "$NJ_N" "$NJ_MEM" 2 ""
 [ "$THEN" != simple-boundary ] || boot sb "$R/sb.qcow2" "$SB_N" "$SB_MEM" 2 ""
 [ "$THEN" != vendor-gateway ] || boot vg "$R/vg.qcow2" "$VG_N" "$VG_MEM" 2 ""
-[ "$THEN" != federation-boundary ] || boot "$FB" "$R/fb.qcow2" "$FB_N" "$FB_MEM" 2 ""
+[ "$THEN" != federation-boundary ] || [ -n "$REAL" ] || boot "$FB" "$R/fb.qcow2" "$FB_N" "$FB_MEM" 2 ""
 [ "$THEN" != network-tap ] || [ -n "$REAL" ] || boot tp "$R/tp.qcow2" "$TP_N" "$TP_MEM" 2 "" "${TP_NET[@]}"
 [ "$THEN" != first-bite ] || boot "$BT" "$R/bt.qcow2" "$BT_N" "$BT_MEM" 2 "" "${BT_NET[@]}"
 wait_for() { local _i; for _i in $(seq 1 120); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; die "not after 10 minutes: $*"; }
 if [ -n "$REAL" ]; then
   real_node_link || die "the real machine $REAL on the lab's segment (node-link.py; its log: $RECORD/node-link-segment.log)"
-  TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY; BG_FAMILY=$REAL_FAMILY
+  TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY; BG_FAMILY=$REAL_FAMILY; FB_FAMILY=$REAL_FAMILY
 fi
 wait_for on_laptop true
 # The laptop's own resolver is the box, which serves no name yet, and phase 5 builds
@@ -1795,10 +1796,10 @@ PY
     [ -n "$STOPPED" ] || class_acl PEERING-EDGE "A federation edge router (ADR 1219): placed by the membership declaration; reached by the administrator on SSH only." || STOPPED="the PEERING-EDGE class in the goatlite's ACL"
     [ -n "$STOPPED" ] || step fb-acl "goatbuilder -v --offline standup $NET$SITEARG$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the goatlite's ACL with the PEERING-EDGE class"
     DECLS+=("the PEERING-EDGE class in the goatlite's ACL: the group in its taxonomy (ops/ansible/netbird_acl_taxonomy.yml) and the rule PLATFORM-ADMIN to PEERING-EDGE on tcp 22, one way, in its rule intents, regenerated (ops/warrant/generate.py) and applied by standup phase 12 again")
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && printf '\n[$FBG]\n$FB ansible_host=$FB_ADDR ansible_user=ubuntu\n' >> ops/ansible/inventory/mgmt-hosts.ini && mkdir -p ops/ansible/group_vars/$FBG && printf 'site_id: $NET\nplatform_family: host-class\nnetbird_version: \"$NB_VERSION\"\n' > ops/ansible/group_vars/$FBG/vars.yml && mkdir -p $MEMB && printf 'version: 1\nscope: $NET\nconverge: enforce\n' > $MEMB/_scope.yaml && printf 'version: 1\nscope: $NET\ngenerated_from: \"\"\nidentity_hashes: {}\npeople: {}\n' > $MEMB/_baseline.generated.yaml && printf 'version: 1\nentries:\n  - peer: $FB\n    exact: [$UPN-PEERING-EDGE]\n    owner: admin@example.org\n    reason: the federation boundary of $NET, placed in PEERING-EDGE alone (ADR 1219)\n' > $MEMB/substrate.yaml" || STOPPED="declaring the federation boundary"
-    DECLS+=("the federation boundary $FB: the federation-boundary class at $NET in goatbuilder.yaml, its line under [$FBG] in inventory/mgmt-hosts.ini, group_vars/$FBG with its site (site_id), the NetBird client the run pins ($NB_VERSION) and the host-class family, and the site's membership declaration $MEMB (converge: enforce; no person baseline; one entry: $FB exact [$UPN-PEERING-EDGE])")
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && printf '\n[$FBG]\n$FB ansible_host=$FB_ADDR ansible_user=$FB_USER\n' >> ops/ansible/inventory/mgmt-hosts.ini && mkdir -p ops/ansible/group_vars/$FBG && printf 'site_id: $NET\nplatform_family: $FB_FAMILY\nnetbird_version: \"$NB_VERSION\"\n' > ops/ansible/group_vars/$FBG/vars.yml && mkdir -p $MEMB && printf 'version: 1\nscope: $NET\nconverge: enforce\n' > $MEMB/_scope.yaml && printf 'version: 1\nscope: $NET\ngenerated_from: \"\"\nidentity_hashes: {}\npeople: {}\n' > $MEMB/_baseline.generated.yaml && printf 'version: 1\nentries:\n  - peer: $FB\n    exact: [$UPN-PEERING-EDGE]\n    owner: admin@example.org\n    reason: the federation boundary of $NET, placed in PEERING-EDGE alone (ADR 1219)\n' > $MEMB/substrate.yaml" || STOPPED="declaring the federation boundary"
+    DECLS+=("the federation boundary $FB: the federation-boundary class at $NET in goatbuilder.yaml, its line under [$FBG] in inventory/mgmt-hosts.ini, group_vars/$FBG with its site (site_id), the NetBird client the run pins ($NB_VERSION) and the $FB_FAMILY family, and the site's membership declaration $MEMB (converge: enforce; no person baseline; one entry: $FB exact [$UPN-PEERING-EDGE])")
     STAND_INS+=("the membership declaration's converger, which a governed goatnet runs on its management host on a timer (warrant-membership.yml): the laptop runs the same goat warrant apply --mode enforce --max-changes 1 every 15 s while join-node phase 10 runs, in a goat context $NET that names the goatnet's root as its CA (ca-roots.pem), and the stored token under the declared posture; its log is fb-converger.log")
-    [ -n "$STOPPED" ] || lab_disk_unencrypted "$FBG" || STOPPED="declaring $FBG's disk as the lab's, not encrypted"
+    [ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$FBG"; else lab_disk_unencrypted "$FBG"; fi || STOPPED="declaring $FBG's disk"
     [ -n "$STOPPED" ] || for n in $(seq 1 15); do
       if [ "$n" = 10 ]; then
         on_laptop "cd ~/goatcore && mkdir -p ~/.goat/contexts/$NET && cp ops/enrollment/ca/$NET/root-cert.pem ~/.goat/contexts/$NET/ca-roots.pem && rm -f /tmp/fb-converger.stop && : > /tmp/fb-converger.log && (nohup sh -c 'export PATH=\$HOME/.local/bin:\$PATH; while [ ! -e /tmp/fb-converger.stop ]; do python3 ops/secrets/posture.py exec -- env GOAT_CONTEXT=$NET goat warrant apply --membership --scope $NET --file $MEMB --acl-declaration ops/ansible --mode enforce --max-changes 1 --mgmt-url https://netbird.$zone --state-dir /tmp/fb-warrant-state >> /tmp/fb-converger.log 2>&1; echo \"-- \$(date -u +%H:%M:%SZ) exit \$?\" >> /tmp/fb-converger.log; sleep 15; done' > /dev/null 2>&1 &)" || { STOPPED="starting the membership converger"; break; }

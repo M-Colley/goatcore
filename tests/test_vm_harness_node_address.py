@@ -38,9 +38,9 @@ class NodeAddress(unittest.TestCase):
         return self.src[start:self.src.index("\nfi\n", start) + 4]
 
     def run_checks(self, then, real, env=None):
-        p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6; BG_N=5\n%s\n'
+        p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6; BG_N=5; FB_N=8\n%s\n'
                'echo "n=$REAL_N tp=$TP_USER nj=$NJ_USER mode=$TAP_MODE ports=$TAP_PORTS port=$LINK_PORT"\n'
-               'echo "bg=$BG_USER oob=$BG_OOB"\n'
+               'echo "bg=$BG_USER oob=$BG_OOB fb=$FB_USER"\n'
                % (then, real, self.checks()), env=env)
         return p.returncode, p.stdout + p.stderr
 
@@ -72,6 +72,24 @@ class NodeAddress(unittest.TestCase):
             self.assertEqual(rc, 2, (oob, out))
             self.assertIn("needs FOUNDER_OOB_INTERFACE", out)
 
+    def test_a_real_federation_boundary_takes_its_address(self):
+        # Gate row J9 on hardware: the real machine joins in place of the fb VM.
+        rc, out = self.run_checks("federation-boundary", '""')
+        self.assertEqual(rc, 0, out)
+        self.assertIn("fb=ubuntu", out)
+        rc, out = self.run_checks("federation-boundary", "ubuntu@192.0.2.10")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("n=8 ", out)
+        self.assertIn("fb=ubuntu", out)
+
+    def test_the_real_federation_boundary_is_declared_as_reached(self):
+        self.assertIn('if [ "$THEN" = federation-boundary ] && [ -z "$REAL" ]; then', self.src)
+        self.assertIn('[ "$THEN" != federation-boundary ] || [ -n "$REAL" ] || boot "$FB"', self.src)
+        self.assertIn("BG_FAMILY=$REAL_FAMILY; FB_FAMILY=$REAL_FAMILY", self.src)
+        for s in ("$FB ansible_host=$FB_ADDR ansible_user=$FB_USER", "platform_family: $FB_FAMILY"):
+            self.assertIn(s, self.src)
+        self.assertIn('if [ -n "$REAL" ]; then real_disk_unmanaged "$FBG"; else lab_disk_unencrypted "$FBG"; fi', self.src)
+
     def test_the_real_break_glass_machine_is_declared_as_reached(self):
         self.assertIn('if [ "$THEN" = breakglass ] && [ -z "$REAL" ]; then', self.src)
         self.assertIn('[ "$THEN" != breakglass ] || [ -n "$REAL" ] || boot bg', self.src)
@@ -96,7 +114,7 @@ class NodeAddress(unittest.TestCase):
     def test_what_the_option_refuses(self):
         tap = {"FOUNDER_TAP_PORTS": "eth1 eth2"}
         for then, real, env, says in (
-                ("obs", "ubuntu@192.0.2.10", {}, "takes the machine of --then network-tap, network-jump or breakglass"),
+                ("obs", "ubuntu@192.0.2.10", {}, "takes the machine of --then network-tap, network-jump, breakglass or federation-boundary"),
                 ("network-tap", "192.0.2.10", tap, "is <user>@<IPv4 address>"),
                 ("network-tap", "ubuntu@pi.example.org", tap, "is <user>@<IPv4 address>"),
                 ("network-tap", "ubuntu@192.0.2.10", {}, "needs FOUNDER_TAP_PORTS"),
