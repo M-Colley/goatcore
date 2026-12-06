@@ -42,7 +42,9 @@
 #       Rewrites ci-image.txt for a published image: reads its revision label
 #       and records the inputs as they were at that commit (which must be in
 #       this clone), and the Dockerfile's and build/'s own hashes, which
-#       overlay compares without the commit.
+#       overlay compares without the commit. A layered image (labelled
+#       org.goat.postgres-spock.build=layered) also records layered_on=, the
+#       image by digest whose package layers it carries.
 #
 # Each key=value line is also appended to $GITHUB_OUTPUT when it is set.
 # Building the image fetches packages from outside sources; a job that only
@@ -209,6 +211,12 @@ case "${1:-}" in
     sed -n '/^#/p' "$PIN" > "$tmp"
     printf 'image=%s\nrevision=%s\ninputs=%s\ndockerfile=%s\nbuild=%s\n' "$image" "$revision" "$(inputs "$revision")" \
       "$(hash_of "$revision" Dockerfile)" "$(hash_of "$revision" build)" >> "$tmp"
+    # A layered image (the workflow's fallback when a push's source build did
+    # not finish) names the image it was layered on; the pin says so.
+    kind="$(docker image inspect --format '{{ index .Config.Labels "org.goat.postgres-spock.build" }}' "$image")"
+    if [ "$kind" = layered ]; then
+      printf 'layered_on=%s\n' "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.base.name" }}' "$image")" >> "$tmp"
+    fi
     mv "$tmp" "$PIN"
     cat "$PIN"
     ;;

@@ -24,7 +24,7 @@ cat > "$T/bin/docker" <<'STAND_IN'
 echo "$*" >> "$DOCKER_LOG"
 case "$1" in
   pull) [ -z "$PULL_FAILS" ] ;;
-  image) case "$*" in *.Id*) echo "sha256:$(printf 'f%.0s' $(seq 64))" ;; *) echo "$LABEL" ;; esac ;;
+  image) case "$*" in *.Id*) echo "sha256:$(printf 'f%.0s' $(seq 64))" ;; *postgres-spock.build*) echo "$KIND" ;; *base.name*) echo "$BASE" ;; *) echo "$LABEL" ;; esac ;;
   tag) : ;;
   build) case "$*" in *" -f - "*) cat > "$BUILD_STDIN" ;; *) [ -z "$BUILD_FAILS" ] ;; esac ;;
 esac
@@ -33,7 +33,7 @@ chmod +x "$T/bin/docker"
 g() { git -C "$R" -c user.name=t -c user.email=t@example.org "$@"; }
 g init -q; g add -A; g commit -qm one
 REV="$(g rev-parse HEAD)"
-export PATH="$T/bin:$PATH" DOCKER_LOG="$T/docker.log" BUILD_STDIN="$T/build.stdin" LABEL="$REV" PULL_FAILS="" BUILD_FAILS="" CI_IMAGE_PULL_WAIT=0
+export PATH="$T/bin:$PATH" DOCKER_LOG="$T/docker.log" BUILD_STDIN="$T/build.stdin" LABEL="$REV" KIND="" BASE="" PULL_FAILS="" BUILD_FAILS="" CI_IMAGE_PULL_WAIT=0
 IMG="ghcr.io/example/postgres-spock@sha256:$(printf 'a%.0s' $(seq 64))"
 
 "$S/ci-image.sh" pin "$IMG" > /dev/null
@@ -41,6 +41,12 @@ check "pin records the image, its revision label and the inputs" \
   "grep -qx 'image=$IMG' '$S/ci-image.txt' && grep -qx 'revision=$REV' '$S/ci-image.txt' && grep -q '^inputs=[0-9a-f]\{64\}$' '$S/ci-image.txt' && grep -qx '# comment kept by pin' '$S/ci-image.txt'"
 check "pin records the Dockerfile's and build/'s own hashes, which overlay reads in a shallow clone" \
   "grep -q '^dockerfile=[0-9a-f]\{64\}$' '$S/ci-image.txt' && grep -q '^build=[0-9a-f]\{64\}$' '$S/ci-image.txt'"
+check "pin of an image built from the sources records no layered_on" "! grep -q '^layered_on=' '$S/ci-image.txt'"
+cp "$S/ci-image.txt" "$T/pin.kept"
+KIND=layered BASE="ghcr.io/example/postgres-spock@sha256:$(printf 'b%.0s' $(seq 64))" "$S/ci-image.sh" pin "$IMG" > /dev/null
+check "pin of a layered image records the image it was layered on" \
+  "grep -qx 'layered_on=ghcr.io/example/postgres-spock@sha256:$(printf 'b%.0s' $(seq 64))' '$S/ci-image.txt'"
+cp "$T/pin.kept" "$S/ci-image.txt"
 g add -A; g commit -qm pinned
 # A change outside the inputs (tests/) leaves the image as published.
 echo t > "$S/tests/t"; g add -A; g commit -qm tests

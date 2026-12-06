@@ -79,6 +79,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # What this run compared, and so what the build job publishes on a push:
+    # none, source or layered.
+    outputs:
+      path: ${{ steps.path.outputs.path }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A run that publishes an image built from the sources builds those
@@ -92,8 +96,16 @@ jobs:
       - name: Have the image's inputs changed, and which?
         id: img
         run: ops/postgres/spock/ci-image.sh scope
-      - name: Build twice
+      - name: Builder
         if: steps.img.outputs.scope != 'published'
+        run: docker buildx create --name repro --driver docker-container >/dev/null
+      # A push that changes only conf/ or init/ goes on when this build cannot
+      # finish (an outside package source down): the layered build below
+      # takes its place, and the build job publishes that image.
+      - name: Build twice
+        id: src
+        if: steps.img.outputs.scope != 'published'
+        continue-on-error: ${{ github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' }}
         env:
           OVERLAY_ONLY: ${{ github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay' }}
         run: |
@@ -105,16 +117,44 @@ jobs:
             ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/overlay.Dockerfile"
             file=(-f "$RUNNER_TEMP/overlay.Dockerfile")
           fi
-          docker buildx create --name repro --driver docker-container >/dev/null
           for side in a b; do
             docker buildx build --builder repro --platform linux/amd64 --no-cache \
               --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
               --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
               "${file[@]}" ops/postgres/spock
           done
+      # The push's source build did not finish and only conf/ or init/
+      # changed: the published image by digest with this commit's conf/ and
+      # init/ copied over it (ci-image.sh overlay-file), built twice. This is
+      # the image the build job then publishes, labelled as layered.
+      - name: Build the layered image twice, when the source build did not finish
+        id: layered
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && steps.src.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/layered.Dockerfile"
+          for side in a b; do
+            docker buildx build --builder repro --platform linux/amd64 --no-cache \
+              --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+              --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
+              -f "$RUNNER_TEMP/layered.Dockerfile" ops/postgres/spock
+          done
+          echo "::warning title=postgres-spock layered::the source build did not finish; this push publishes the published image with this commit's conf/ and init/ copied over it"
       - name: Same layers from both builds
         if: steps.img.outputs.scope != 'published'
         run: python3 ops/postgres/spock/tests/reproducible/compare.py "$RUNNER_TEMP/a.tar" "$RUNNER_TEMP/b.tar"
+      - name: What this run compared
+        id: path
+        env:
+          SCOPE: ${{ steps.img.outputs.scope }}
+          LAYERED: ${{ steps.layered.outcome }}
+        run: |
+          if [ "$SCOPE" = published ]; then path=none
+          elif [ "$LAYERED" = success ]; then path=layered
+          else path=source; fi
+          echo "path=$path" | tee -a "$GITHUB_OUTPUT"
 
   smoke-test:
     # Build the image for the native arch only and run it briefly — verifies
@@ -580,7 +620,7 @@ jobs:
 
       - name: Build and push
         id: build
-        if: steps.img.outputs.scope == 'full' || (github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay')
+        if: steps.img.outputs.scope == 'full' || (github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && needs.reproducible.outputs.path == 'source')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
@@ -590,3 +630,46 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=postgres-spock
           cache-to: type=gha,mode=max,scope=postgres-spock,ignore-error=true
+
+      # A push that changed only conf/ or init/ whose source build did not
+      # finish (the reproducible job compared the layered image instead):
+      # publish the published image, by its pinned digest, with this commit's
+      # conf/ and init/ copied over it. Its labels name the base digest and
+      # say it is layered, and it carries a layered-sha- tag as well, so it is
+      # never taken for a build from the sources.
+      - name: Layered image's Dockerfile, labels and tag
+        id: layered
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && needs.reproducible.outputs.path == 'layered'
+        run: |
+          set -euo pipefail
+          base="$(sed -n 's/^image=//p' ops/postgres/spock/ci-image.txt)"
+          base_rev="$(sed -n 's/^revision=//p' ops/postgres/spock/ci-image.txt)"
+          [ -n "$base" ] || { echo "ci-image.txt records no image" >&2; exit 1; }
+          ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/layered.Dockerfile"
+          {
+            echo "file=$RUNNER_TEMP/layered.Dockerfile"
+            echo "labels<<LABELS"
+            echo "org.goat.postgres-spock.build=layered"
+            echo "org.goat.postgres-spock.base.revision=$base_rev"
+            echo "org.opencontainers.image.base.name=$base"
+            echo "org.opencontainers.image.base.digest=${base#*@}"
+            echo "LABELS"
+            echo "tag=$REGISTRY_IMAGE:layered-sha-${GITHUB_SHA::7}"
+          } >> "$GITHUB_OUTPUT"
+          echo "::warning title=postgres-spock layered::publishing $base with this commit's conf/ and init/ copied over it; the source build did not finish"
+
+      - name: Publish the layered image
+        if: steps.layered.outcome == 'success'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          file: ${{ steps.layered.outputs.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          no-cache: true
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ steps.layered.outputs.tag }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            ${{ steps.layered.outputs.labels }}

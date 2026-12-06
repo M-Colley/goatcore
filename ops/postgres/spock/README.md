@@ -39,11 +39,27 @@ still fails, naming which, since those layers come only from a build.
 | Inputs compared with the published image | `build`, pull request | `build`, push or tag | `reproducible` |
 |---|---|---|---|
 | the same | nothing | retags the pinned digest; builds nothing | nothing |
-| only `conf/` or `init/` changed | `ci-image.sh ensure` | builds and publishes from the sources | pull request: that overlay twice; push: the sources twice |
+| only `conf/` or `init/` changed | `ci-image.sh ensure` | builds and publishes from the sources; publishes the layered image when `reproducible` could not build them | pull request: that overlay twice; push: the sources twice, or the layered image twice when the source build does not finish |
 | anything else changed | builds from the sources | builds and publishes from the sources | the sources twice |
 
-A run that publishes an image built from the sources builds those sources twice
-in the same run and compares every layer.
+A run publishes the image `reproducible` built twice and compared. On a push
+that changes only `conf/` or `init/`, a source build that cannot finish (a
+package source down) no longer fails the run: `reproducible` builds the layered
+image twice instead (the published image by its pinned digest with this
+commit's `conf/` and `init/` copied over it, `ci-image.sh overlay-file`), and
+`build` publishes that image for both architectures under main's tags and an
+extra `layered-sha-<short sha>` tag. Its labels say what it is:
+
+| Label | Value |
+|---|---|
+| `org.goat.postgres-spock.build` | `layered` |
+| `org.opencontainers.image.base.name` | the image it was layered on, by digest (`image=` in `ci-image.txt`) |
+| `org.opencontainers.image.base.digest` | that digest |
+| `org.goat.postgres-spock.base.revision` | the commit that image was built from |
+
+`ci-image.sh pin` on a layered image adds `layered_on=` to `ci-image.txt`. A
+change to the `Dockerfile` or `build/` is never layered: it publishes only a
+build from the sources.
 
 ## Layout
 
