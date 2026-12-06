@@ -173,7 +173,10 @@
 # the volume read open and mounted with no passphrase given (not for a tap). LAB ONLY: frames cross the network between the two
 # unencrypted. A real tap's declaration takes its ports from FOUNDER_TAP_PORTS (one or
 # two names, two inline), its mode from FOUNDER_TAP_MODE (listen, the default, or
-# inline) and a watchdog module from FOUNDER_TAP_WATCHDOG_MODULE (none by default); its
+# inline), a watchdog module from FOUNDER_TAP_WATCHDOG_MODULE (none by default) and its
+# management port from FOUNDER_TAP_MANAGEMENT: the port the machine's default route leaves
+# by, such as eth0 (default lan0, goat-lab-link's tap, which is right only for a machine
+# with no other route; doctor --target network-tap --live checks it); its
 # row checks on QEMU's far ends are not run: on hardware the link is fed and counted by
 # gate row J22's bench session (ops/e2e/bench/tap-run.sh), on the machine as the run left
 # it, so such a run is a --keep run. Without --keep, the run's end takes goat-lab-link,
@@ -230,7 +233,7 @@ while [ $# -gt 0 ]; do
     --preset) PRESET="${2:-}"; shift 2 ;;
     --arch) ARCH="${2:-}"; shift 2 ;;
     --ubuntu) UBUNTU="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,203p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; exit 0 ;;
     *) echo "founder: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -378,7 +381,7 @@ TP_USER=ubuntu; NJ_USER=ubuntu; BG_USER=ubuntu; FB_USER=ubuntu; REAL_USER=""; RE
 # The break-glass machine's out-of-band interface: the VM's oob0, or the real machine's
 # second interface, which the person names (FOUNDER_OOB_INTERFACE).
 BG_OOB=oob0
-TAP_MODE="${FOUNDER_TAP_MODE:-listen}"; TAP_PORTS="${FOUNDER_TAP_PORTS:-}"; TAP_WATCHDOG="${FOUNDER_TAP_WATCHDOG_MODULE:-}"
+TAP_MODE="${FOUNDER_TAP_MODE:-listen}"; TAP_PORTS="${FOUNDER_TAP_PORTS:-}"; TAP_WATCHDOG="${FOUNDER_TAP_WATCHDOG_MODULE:-}"; TAP_MGMT="${FOUNDER_TAP_MANAGEMENT:-lan0}"
 LINK_PORT="${FOUNDER_NODE_LINK_PORT:-$((SEG + 200))}"
 # The real machine's data disk (FOUNDER_NODE_DATA_DISK): declared as join-node encrypts one
 # and opened at boot by its TPM; unset, the machine's disks are left as they are.
@@ -417,6 +420,8 @@ if [ -n "$REAL" ]; then
       *) die "FOUNDER_TAP_MODE is listen or inline" ;;
     esac
     [ -z "$TAP_WATCHDOG" ] || printf '%s' "$TAP_WATCHDOG" | grep -Eqx '[a-z0-9_]{1,32}' || die "FOUNDER_TAP_WATCHDOG_MODULE is a kernel module name"
+    printf '%s' "$TAP_MGMT" | grep -Eqx '[a-z][a-z0-9]{0,14}' || die "FOUNDER_TAP_MANAGEMENT is one interface name, such as eth0: $TAP_MGMT"
+    case " $TAP_PORTS " in *" $TAP_MGMT "*) die "FOUNDER_TAP_MANAGEMENT is not one of FOUNDER_TAP_PORTS: the tap's management port is never a port it records" ;; esac
   fi
 fi
 R="$WORK/founder"; rm -rf "$R"; mkdir -p "$R"
@@ -702,13 +707,13 @@ gp_fabric_read() {
 # tap_decl: the network tap's host_vars. The VM's: listen from a bypass relay on its two
 # QEMU links, with QEMU's watchdog. A real tap's (--node-address): its ports, mode and
 # watchdog module from FOUNDER_TAP_PORTS, FOUNDER_TAP_MODE and FOUNDER_TAP_WATCHDOG_MODULE.
-# Management is lan0 either way: the VM's LAN, or goat-lab-link's tap on the real machine.
+# Management is the VM's LAN, lan0; on the real machine, FOUNDER_TAP_MANAGEMENT (default lan0).
 tap_decl() {
-  local mode=listen ports="tap0, tap1" wd=i6300esb
-  [ -z "$REAL" ] || { mode="$TAP_MODE"; ports="$(printf '%s' "$TAP_PORTS" | sed 's/ /, /')"; wd="$TAP_WATCHDOG"; }
+  local mode=listen ports="tap0, tap1" wd=i6300esb mgmt=lan0
+  [ -z "$REAL" ] || { mode="$TAP_MODE"; ports="$(printf '%s' "$TAP_PORTS" | sed 's/ /, /')"; wd="$TAP_WATCHDOG"; mgmt="${TAP_MGMT:-lan0}"; }
   printf 'tap:\n  mode: %s\n' "$mode"
   [ "$mode" != listen ] || printf '  source: bypass-relay\n'
-  printf '  ports: [%s]\n  management: lan0\ngoatrope_record:\n  ports: [%s]\n  filter: ""\n  file_mb: 5\n  files: 4\n' "$ports" "$ports"
+  printf '  ports: [%s]\n  management: %s\ngoatrope_record:\n  ports: [%s]\n  filter: ""\n  file_mb: 5\n  files: 4\n' "$ports" "$mgmt" "$ports"
   [ -z "$wd" ] || printf 'tap_watchdog_module: %s\n' "$wd"
 }
 # The network tap's checks (gate J21): on the tap, over the laptop; the far ends of its

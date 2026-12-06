@@ -39,7 +39,7 @@ class NodeAddress(unittest.TestCase):
 
     def run_checks(self, then, real, env=None):
         p = sh('die() { echo "$*" >&2; exit 2; }\nTHEN=%s; REAL=%s; SEG=23310; TP_N=9; NJ_N=6; BG_N=5; FB_N=8\n%s\n'
-               'echo "n=$REAL_N tp=$TP_USER nj=$NJ_USER mode=$TAP_MODE ports=$TAP_PORTS port=$LINK_PORT"\n'
+               'echo "n=$REAL_N tp=$TP_USER nj=$NJ_USER mode=$TAP_MODE ports=$TAP_PORTS port=$LINK_PORT mgmt=$TAP_MGMT"\n'
                'echo "bg=$BG_USER oob=$BG_OOB fb=$FB_USER"\n'
                % (then, real, self.checks()), env=env)
         return p.returncode, p.stdout + p.stderr
@@ -56,6 +56,21 @@ class NodeAddress(unittest.TestCase):
         rc, out = self.run_checks("network-jump", "ubuntu@192.0.2.10")
         self.assertEqual(rc, 0, out)
         self.assertIn("n=6 tp=ubuntu nj=ubuntu", out)
+
+    def test_a_real_tap_takes_its_management_port(self):
+        rc, out = self.run_checks("network-tap", "ubuntu@192.0.2.10", {"FOUNDER_TAP_PORTS": "eth1"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("mgmt=lan0", out)
+        rc, out = self.run_checks("network-tap", "ubuntu@192.0.2.10",
+                                  {"FOUNDER_TAP_PORTS": "eth1", "FOUNDER_TAP_MANAGEMENT": "ens5"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("mgmt=ens5", out)
+        for bad, want in (("eth 0", "FOUNDER_TAP_MANAGEMENT is one interface name"),
+                          ("eth1", "FOUNDER_TAP_MANAGEMENT is not one of FOUNDER_TAP_PORTS")):
+            rc, out = self.run_checks("network-tap", "ubuntu@192.0.2.10",
+                                      {"FOUNDER_TAP_PORTS": "eth1", "FOUNDER_TAP_MANAGEMENT": bad})
+            self.assertEqual(rc, 2, out)
+            self.assertIn(want, out)
 
     def test_a_real_break_glass_machine_takes_its_address_and_out_of_band_interface(self):
         # Gate row J14 on hardware: the real machine joins in place of the bg VM, and
@@ -297,6 +312,12 @@ class TapDeclaration(unittest.TestCase):
         d = self.decl({"REAL": "goatnet@192.0.2.10", "TAP_MODE": "listen", "TAP_PORTS": "eth1", "TAP_WATCHDOG": "bcm2835_wdt"})
         self.assertEqual(d["tap"], {"mode": "listen", "source": "bypass-relay", "ports": ["eth1"], "management": "lan0"})
         self.assertEqual(d["tap_watchdog_module"], "bcm2835_wdt")
+
+    def test_a_real_tap_is_managed_on_the_port_its_default_route_leaves_by(self):
+        d = self.decl({"REAL": "ubuntu@192.0.2.10", "TAP_MODE": "listen", "TAP_PORTS": "mirror0", "TAP_WATCHDOG": "softdog",
+                       "TAP_MGMT": "ens5"})
+        self.assertEqual(d["tap"]["management"], "ens5")
+        self.assertEqual(d["goatrope_record"]["ports"], ["mirror0"])
 
     def test_a_real_tap_runs_doctor_live_and_goatrope_check_and_names_the_bench_session(self):
         start = self.src.index('if [ -z "$STOPPED" ] && [ "$THEN" = network-tap ]; then')

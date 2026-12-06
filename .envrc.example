@@ -1555,6 +1555,9 @@ export FOUNDER_STEP_TIMEOUT=""
 export FOUNDER_TAP_FAREND=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_TAP_MANAGEMENT=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_TAP_MODE=""
 
 # ops/e2e/vm/founder.sh
@@ -3404,6 +3407,9 @@ export TANG_URL=""
 
 # ops/e2e/vm/tap-count.py
 export TAP_COUNT_ROOT=""
+
+# ops/e2e/vm/founder.sh
+export TAP_MGMT=""
 
 # ops/e2e/bench/tap-run.sh
 export TAP_RUN_ID=""
