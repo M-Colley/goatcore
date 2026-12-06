@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** A later class value. Operator decision, 2026-11-15 (gate group D, D2): goatbuilder 1.0 keeps a phone a full `core` joiner, and this profile is among the first work after 1.0 |
+| Status | **Designed, not built.** A later class value. Decided 2026-11-15 (gate group D, D2): goatbuilder 1.0 keeps a phone a full `core` joiner, and this profile is among the first work after 1.0 |
 | Design | [phone-node.md](phone-node.md) · [goatbuilder-hardware-measurement.md](goatbuilder-hardware-measurement.md), "How long a phone may be off" · [node-topologies-and-replication-mechanisms.md](node-topologies-and-replication-mechanisms.md) · [island-mode-multi-writer.md](island-mode-multi-writer.md) |
 | Audience | whoever decides what a phone node carries, and whoever builds the class value |
 

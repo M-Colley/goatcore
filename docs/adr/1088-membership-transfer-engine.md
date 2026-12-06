@@ -12,8 +12,8 @@ Three needs — exercise/activity sets, probation isolation, and unforeseen
 reorganizations — all reduce to *moving a set of entities between groups*.
 The VENDOR→DEVELOPER and MGMT-HOST→INFRA retirements (2026-07-16) proved the
 correct manual pattern (mirror-first, coverage-gated, audited, re-runnable) at
-the cost of hand-driven scripts each time. The operator asked for this to be a
-mechanistic process usable in bulk, on individuals, or on selected sets.
+the cost of hand-driven scripts each time. The transfer must be a mechanistic
+process, usable in bulk, on individuals, or on selected sets.
 
 ## Decision
 

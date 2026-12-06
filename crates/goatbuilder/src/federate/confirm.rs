@@ -2695,7 +2695,7 @@ mod tests {
         assert!(!incoming.exists());
     }
 
-    /// The code for a package older than the one held (the owner's rule on
+    /// The code for a package older than the one held (the rule decided on
     /// ADR 1229): refused, never asked about.
     const OLDER: &str = "GB-308";
     /// The vector packages are issued on 2026-09-05.

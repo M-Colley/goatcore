@@ -8,9 +8,9 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
 )
 
-// The stale-invite archive lane. The operator ask was "a category for revoked
-// or expired invites, archived after they are stale for 7 days or more", and
-// the two halves of that sentence are what these tests pin: only dead links
+// The stale-invite archive lane. The requirement: a category for revoked or
+// expired invites, archived once they have been stale for 7 days or more. The
+// two halves of that requirement are what these tests pin: only dead links
 // move, and only after the window.
 
 func mustMint(t *testing.T, s *Store, inv *Invite) string {

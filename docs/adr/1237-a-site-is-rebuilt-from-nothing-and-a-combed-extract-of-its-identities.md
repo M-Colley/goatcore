@@ -42,15 +42,15 @@ A whole copy carries everything: an account no one can explain, a privilege rais
 identity created at the site while it was severed. If the site was compromised, the copy can
 carry the compromise back.
 
-The operator's direction, 2026-11-14:
+The requirement, 2026-11-14: a phoenix engineering design pattern, in which
 
-> "we need a new adr that establishes a phoenix engineering design pattern. it should be easy to
-> extract only the essential identities of people, machines, and processes from any given site
-> and/or tactical pod site and to rebuild the entire site from scratch, the same for entire
-> environmentes comprised of multiple host nodes at multiple sites. the rebuild process should
-> include a combing and revalidation of all accounts, calling out any indicators for concern and
-> providing some kind of validation for each element, probably manual for higher privilege
-> entities and machine level for limited least privs that are routine."
+- only the essential identities of people, machines and processes are extracted from any site
+  or tactical pod site, easily;
+- the whole site is rebuilt from scratch, and likewise a whole environment of many hosts at
+  many sites;
+- the rebuild combs and revalidates every account, calls out any indicator of concern, and
+  validates each element: by a person for higher-privilege entities, by machine for routine
+  least-privilege ones.
 
 ## Decision
 
@@ -156,7 +156,7 @@ ADR carry data it was written to leave behind.
 ### D7 — After 1.0: a fast follow, not in the 1.0 gate
 
 This ADR is written now. Nothing of the pattern is in the 1.0 gate: it is a fast follow
-after 1.0 (operator, 2026-11-14). Its drill, which severs one joiner site of the two-site
+after 1.0 (decided 2026-11-14). Its drill, which severs one joiner site of the two-site
 goatnet of gate row I5, takes its extract at the hub, burns it down, joins it again, imports with
 the comb, restores it and checks that the sites agree, is listed under the "Fast follow after 1.0"
 section of [`goatbuilder-v1-gate.md`](../design/goatbuilder-v1-gate.md).

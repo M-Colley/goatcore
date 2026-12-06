@@ -10,9 +10,11 @@
 
 A team adopting goat chooses how its deploy secrets are held and declares that choice once. goat's own choice stays what ADR 1186 says: references only, resolved by 1Password per command, so no credential value sits on a disk. Another team may choose a simpler store — a gitignored plaintext file, values encrypted in git, or variables already in its shell — and owns that trade. A developer with only a laptop and the hardware or VMs can stand a goat environment up without first opening any SaaS account.
 
-The operator's words, which this design implements:
+This design must:
 
-> "ADR 1186 says no credential value ever sits on disk" we hold this true for ourselves, but we can't enforce this for others and devs will want an ability to rapidly get a goat env up without provisioning and configuring SaaS accounts and things like that
+- keep ADR 1186's rule, that no credential value sits on disk, for goat's own deployments;
+- not impose that rule on other teams, which cannot be made to keep it;
+- let a developer stand a goat environment up quickly without provisioning or configuring SaaS accounts.
 
 ## The posture
 
@@ -57,7 +59,7 @@ Presence is the posture's, not the shell's. Under a value store the values live 
 
 **Plain:** a developer uses the two reference stores the same way — the same reference grammar, the same run command, the same doctor rows and the same "sign in" fix — and meets a difference only where the stores really differ: how you authenticate, where the store lives, and OpenBao's CA certificate.
 
-The operator's words: "if possible and appropriate I'd like to hold symmetry in design of cred management and cli usage for op and openbao … but if that is not appropriate or it would make it contrived then don't force it."
+Credential management and command-line use are symmetric for 1Password and OpenBao where that is possible and appropriate, and differ where symmetry would be contrived.
 
 | Concern | Symmetric or different | What both do, or what differs and why |
 |---|---|---|

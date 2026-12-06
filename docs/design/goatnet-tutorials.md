@@ -25,9 +25,9 @@ deployment e2e harness reads: the hosts' own records, never a play's report.
 
 ## Where each part lives
 
-The operator's direction: "the core of this should live in this monorepo (and
-the forthcoming open source repo) but the particular example implementation
-that is proven e2e will live in a hello galaxy repo".
+The core lives in this repository, and so in the open-source repository; the
+worked example, proven end to end, lives in a hello-galaxy repository
+([ADR 1202](../adr/1202-goatnet-tutorial-program.md)).
 
 | Part | Home | Why there |
 |---|---|---|

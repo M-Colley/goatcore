@@ -155,7 +155,7 @@ def fetch_peers():
 
 # The cloud relay-health box gets the names it always had and the owner STATE
 # only: no person, identity id, organization or nationality leaves the
-# management host (operator decision, 2026-11-16). The full owner block stays
+# management host (decided 2026-11-16). The full owner block stays
 # in the on-host file.
 _REMOTE_CARD_KEYS = tuple(_CARD_COLS)
 # The cloud ingest's body cap (relay-metrics-ingest.py RELAY_METRICS_MAX_BYTES).

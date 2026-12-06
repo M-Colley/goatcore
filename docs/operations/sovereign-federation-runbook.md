@@ -435,7 +435,7 @@ codes of `goat federate`: `20` refused · `21` malformed · `22` digest mismatch
 
 ## The earlier method
 
-Before 0.5.0, federation ran through `goat federate <verb>` and by hand around it. The operator decided on
+Before 0.5.0, federation ran through `goat federate <verb>` and by hand around it. Decided on
 11 November 2026:
 
 1. **`goat federate <verb>` is sunset.** In 0.5.0 it still runs and prints one line naming the

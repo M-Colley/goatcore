@@ -15,9 +15,8 @@
 
 ## Context
 
-The operator's question was short: *"why isn't there a simple thing that just
-shows if high-load web services are loading well… panoscope is data hungry, why
-is that nowhere here."*
+The question was short: why is there no simple check that shows whether the
+high-load web services are loading well, when panoscope in particular is data-hungry?
 
 It was right, and the situation was worse than it looked. The heavy inspection
 surfaces — panoscope, goat-map, flashlight, netvis — were watched from

@@ -750,6 +750,8 @@ jobs:
         run: python3 ops/ci/check-go-job-inputs.py --self-test
       - name: every path Go code reads is an input of the go job
         run: python3 ops/ci/check-go-job-inputs.py
+      - name: check-no-quoted-chat --self-test
+        run: python3 ops/ci/check-no-quoted-chat.py --self-test
       - name: check-table-header-alignment finds a misaligned header (tests)
         run: python3 ops/ci/test_check_table_header_alignment.py
       # The goat and goatbuilder skills name every top-level command, and every
@@ -780,6 +782,7 @@ jobs:
             ops/ci/check-no-docker-bridge-ip-pins.sh \
             ops/ci/check-no-goatnet-defaults.sh \
             ops/ci/check-no-live-secret-shape-test.sh \
+            ops/ci/check-no-quoted-chat.py \
             ops/ci/check-no-region-based-authz.sh \
             ops/ci/check-no-socket-network-online.sh \
             ops/ci/check-no-spendable-credential-links.sh \

@@ -1541,8 +1541,8 @@ def main():
         # Retain the handles for the sender's lifetime; no explicit reads are needed.
         _unused_subscribers = [session.declare_subscriber(f.key, f.on_sample) for f in feeds]
     elif a.scene_ref != "none":
-        # Simulated and real side by side (operator 2026-11-22: "we will run both the real and sim for
-        # a little while and then eventually just the real"). A profile with "input": "relay" or
+        # Simulated and real side by side (decided 2026-11-22: both run for a while, then only
+        # the real one). A profile with "input": "relay" or
         # "fabric" is a real feed beside the simulated scene; real feeds never travel in plain UDP, and
         # SAC separates the classes (synthetic is always SAC 0).
         real = [n for n in names if profiles[n].get("input") in ("relay", "fabric")]

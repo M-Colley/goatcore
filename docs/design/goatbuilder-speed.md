@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Built; the hour not yet measured on hardware.** Built: SSH multiplexing for direct hosts, per-phase timing, a static required-input scan as a phase-1 gate, phase 12 in dependency waves (`--parallel`), the bot-token pause removed, phase 8 enrolment as a scripted step, a parallel pre-pull of every pinned image, the site cache on the obs host, and a teardown with a built way down for every step that is not refused, in both avenues. The autoinstall seed per node class is built and **Status: WIP, not for production use — gate: a timed host baseline on a seeded Karbon 801 against a stock one, recorded as a measurement** |
 | Design | [goatbuilder.md](goatbuilder.md) §"Standing up a goatnet in an hour" · [phoenix-architecture.md](phoenix-architecture.md) · [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md) (both avenues) |
-| Targets | founder site declared → verified ≤ 90 min for 1.0, ≤ 60 min after it · one new node ≤ 15 min · burn-down to nothing, records kept ≤ 15 min. Each is a goal, with 10 minutes' leeway (the operator, 3 Dec 2026; quoted in row C1 of [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md)) |
+| Targets | founder site declared → verified ≤ 90 min for 1.0, ≤ 60 min after it · one new node ≤ 15 min · burn-down to nothing, records kept ≤ 15 min. Each is a goal, with 10 minutes' leeway (decided 3 Dec 2026; recorded in row C1 of [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md)) |
 
 ## Where the day goes
 

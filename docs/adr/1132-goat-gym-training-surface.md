@@ -175,7 +175,7 @@ All modules are now written (80 of 80); `planned` remains a legal state for what
 comes next.
 
 **A7 — the gym is opt-in per goatnet, and zagros-prod deliberately does not host
-it** (operator decision, 2026-08-15). The role defaults to off; a goatnet hosts
+it** (decided 2026-08-15). The role defaults to off; a goatnet hosts
 it by declaring `gym_enabled` in its own group_vars, and the play REFUSES rather
 than skipping when pointed at a goatnet that has not opted in — a silent skip on
 the wrong target is indistinguishable from a successful run. The absence on
@@ -195,7 +195,7 @@ SPIFFE/SPIRE, Matrix and age to the original fourteen. 49 readings, all reached
 and answered on 2026-08-15.
 
 **A9 — an unhosted document is named, previewed and located, not apologised
-for** (operator direction, 2026-08-15). Each carries its title in normal ink,
+for** (decided 2026-08-15). Each carries its title in normal ink,
 what it gives you, a scrubbed preview of one contiguous opening paragraph, and a
 link to the repository it lives in with the caveat that access must be
 requested. Where it is a goat core repository the page also states that goat is

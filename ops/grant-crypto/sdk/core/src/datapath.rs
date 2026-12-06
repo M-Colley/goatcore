@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn confirm_audience_reads_the_change_back() {
-        // The operator's rule: a publisher that changes access validates that the change
+        // The rule: a publisher that changes access validates that the change
         // took effect. A publish returning Ok proves only that a write was attempted.
         let rs = "f498-confirm";
         let producer = party("prod");

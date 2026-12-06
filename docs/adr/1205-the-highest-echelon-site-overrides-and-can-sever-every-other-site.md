@@ -24,32 +24,29 @@ site, which no single site, the hub included, can do on its own.
 Otherwise, a person's record is changed only by the site the person is registered at, so
 two sites never edit the same person at the same time.
 
-## The operator's decision
+## The requirements
 
-> "yes except there is a higher authority that supercedes others and that is the highest
-> echelon node for an evnironment. the highest echelon would reside at the higher command
-> at the most secure and well resourced location. and it's actions should take precedence
-> over any other node including an emergency act to sever a site if it is compromised.
-> only the higher echelon site would have those two asymetric overrides, other wise yes
-> the priority should go to the site to which an identity is register and active last"
-> (2026-10-29, accepting the F-590 fix with this amendment)
+Decided 2026-10-29, accepting the F-590 fix with this amendment:
 
-> "there should be site that can overrule other, overwrite others and even disconnect or
-> reauthorize the joining of others. that is not necessarily the founder site, but very
-> oftern might be, and initial at the first site and then the two site configuration by
-> defualt would be that. we need this so that if one site is infiltrated it cannot wreck
-> havoc on all sites." (2026-11-14)
+- An environment has one highest-echelon site, at the higher command, in the most secure
+  and best-resourced location. Its actions take precedence over every other site's.
+- It alone holds two asymmetric overrides: precedence over any other site, and an
+  emergency act to sever a site that is compromised.
+- Otherwise, priority goes to the site at which an identity is registered and was last active.
 
-> "the limit shoul dbe at the platform admin level ... only hub sites can establsih a new
-> platform admin." (2026-11-14)
+Decided 2026-11-14:
 
-Accepted with ADR 1165, which the operator chose as the 1.0 target on 2026-11-13 with
-"yeah c": island mode starts now, 1.0 requires it, and the cut-apart drill on standing
-goatnets proves it. On 2026-11-14 the operator restated it: "I thought we agreedthat all
-sites would be island mode fully capable." The scope of this ADR's parts, the same day:
-"the major steps that we have described that are related to goatbuilder like hub
-authority, phoenix mechanisms, I think these should be planned to be fast follow features
-post 1.0", and, on the split below, "this soudns correct".
+- One site can overrule and overwrite the others, and disconnect them or reauthorize their
+  joining. It is not necessarily the founder site, though it often is; by default it is the
+  first site, and stays so in a two-site configuration. A site that is infiltrated then
+  cannot wreck every site.
+- The limit sits at the platform-admin level: only a hub site can make a new platform admin.
+
+Accepted with ADR 1165, chosen as the 1.0 target on 2026-11-13: island mode starts now,
+1.0 requires it, and the cut-apart drill on standing goatnets proves it. Restated on
+2026-11-14: every site is fully capable of island mode. The scope of this ADR's parts,
+decided the same day: the goatbuilder steps described here, such as hub authority and
+the phoenix mechanisms, are planned as fast-follow features after 1.0, split as below.
 
 ## Hubs, as declared
 
@@ -178,7 +175,7 @@ empty `forward_origins` a requirement: the role refuses a goatnet that sets
 `spock_mesh_forward_origins`.
 
 *Reason:* a site that could bring in another site could bring in an attacker's node with
-it; the operator asked for the hub to "disconnect or reauthorize the joining of others".
+it; the hub must be able to disconnect other sites or reauthorize their joining.
 
 **D10 — Only the hub makes a platform admin.** *In 1.0* (gate row I4). A platform admin is a person whose Kratos
 identity holds the `PLATFORM-ADMIN` group (`metadata_public.groups`), which replicates in
@@ -243,7 +240,7 @@ ADR 1165 decides that every site writes, and how concurrent writes are kept apar
 ADR decides which site's word is final, and limits what any one site can do to the
 others. Neither is safe without the other: every site writing with no hub lets one
 compromised site corrupt every other, and a hub with no multi-writer design leaves
-cut-off sites unable to work. The operator accepted them together on 2026-11-14.
+cut-off sites unable to work. They were accepted together on 2026-11-14.
 
 | Part | Scope | State |
 |---|---|---|

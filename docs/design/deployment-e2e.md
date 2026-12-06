@@ -171,7 +171,7 @@ dead candidate. Operator keys never go on a host.
 
 ## Both avenues, three golden paths
 
-The operator's rule, recorded as [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md):
+The rule, recorded as [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md):
 both avenues — the shell scripts and the `goatbuilder` CLI — stay functional for
 the three golden paths (founder standup, federating node, deployments across
 environments); the CLI is the supported path, the scripts documented. Every tier

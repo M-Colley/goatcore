@@ -59,7 +59,7 @@ jobs:
         run: |
           # Nomination is a repository-role question, answered by GitHub's own
           # permission model with the token every workflow already has: only
-          # the admin role may cut a release candidate (operator decision,
+          # the admin role may cut a release candidate (decided
           # 2026-09-09: the repository's direct admins, nobody else). No org
           # read, no secret, no team lookup.
           role=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${GITHUB_ACTOR}/permission" --jq .role_name 2>/dev/null || echo unknown)

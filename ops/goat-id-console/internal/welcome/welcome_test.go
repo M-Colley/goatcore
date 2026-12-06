@@ -1437,8 +1437,8 @@ func TestRender_partnerOrgGetsThePartnerViewPointer(t *testing.T) {
 
 // The steps are a short list of things to do; every caveat a support case
 // earned lives in ONE notes section at the end, after the guide pointer
-// (operator direction: "move troubleshooting notes to the bottom to
-// lean out the main section"). Pins both halves: the notes come last, and
+// (troubleshooting notes go at the bottom so the main section stays lean).
+// Pins both halves: the notes come last, and
 // Step 1 stays short.
 func TestRender_troubleshootingNotesSitAfterTheStepsAndStep1StaysShort(t *testing.T) {
 	out := Render(zagrosCatalogWithGuide(),

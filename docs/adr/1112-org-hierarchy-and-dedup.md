@@ -50,9 +50,9 @@ Nothing is deployed by this ADR (design only). At build time each increment is i
 ## Amendment 1 — bulk backfill dropped (2026-08-09)
 
 The build map's increment 4 (bulk import of the legacy roster catalog into the
-org registry) is **dropped by operator decision**. It was a build-map inference,
-never an operator requirement — the stated requirement is "the ability to
-appropriately deal with orgs as they come in" — and its own mandatory dry-run
+org registry) is **dropped**. It was a build-map inference,
+never a requirement — the requirement is to deal appropriately with
+organisations as they come in — and its own mandatory dry-run
 refuted it: the roster's "orgs" mix genuine affiliations with seed-model
 per-person producer rows, so a bulk import would re-introduce the producer/org
 conflation ADR 1043 separated. The registry accretes **incrementally at

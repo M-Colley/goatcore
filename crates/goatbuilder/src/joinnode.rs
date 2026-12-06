@@ -1060,7 +1060,7 @@ pub(crate) fn spire_agent_values(repo: &Path, site: &str, site_group: &str, foun
 }
 
 /// A machine's agent-only SPIRE node, attesting to its own site's server
-/// (ADR 1164; the owner's ruling on the attestation port). The site declares
+/// (ADR 1164, and the decision on the attestation port). The site declares
 /// in its group_vars the path the port is reached on: a LAN address
 /// (`spire_server_bind_address`, neither loopback nor every interface) by
 /// default, or the server's own mesh address with `spire_server_bind_on_mesh`.

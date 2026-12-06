@@ -13,8 +13,8 @@ list only shrinks.
 
 One exemption: the body of `const RELEASE_SIGNERS` in
 crates/goatbuilder/src/update.rs. Those entries name goatbuilder's own release
-publisher, whose signatures every build trusts; the operator decided that trust
-is a list compiled into the binary, not a deployment's value (ADR 1252, and the
+publisher, whose signatures every build trusts; that trust is, by decision,
+a list compiled into the binary, not a deployment's value (ADR 1252, and the
 exception AGENTS.md states beside the one-build rule). The const's declaration
 line is still read, the block must close, and the same const in any other
 file, or the same name anywhere else in update.rs, is still counted.

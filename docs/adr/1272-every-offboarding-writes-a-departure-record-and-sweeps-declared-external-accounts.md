@@ -16,9 +16,7 @@ When a person leaves a team that runs goat, two things are now written down and 
 
 ## Context
 
-The operator, 2026-11-27:
-
-> "we need to keep track of when someone offboards due to moving to a new position in the mil/gov or when they leave the service like [a named person] did and have a throguh offboarding process for all their privs across all accounts and envs."
+The requirement, 2026-11-27: record when a person offboards, whether they move to a new position in the military or government or leave the service, and run a thorough offboarding of all their privileges across every account and environment.
 
 The driver of ADR 1187 removes a person from twelve access planes on every goatnet a checkout declares and fails when a plane cannot run. Three things were outside it:
 
@@ -73,7 +71,7 @@ The driver's per-run receipt (ADR 1187 §5) and the per-plane `OperatorActionV1`
 
 Plug-ins goat ships are listed in the design document with each one's status.
 
-**Accounts whose users are managed as code.** The operator, 2026-11-28, on cloud and similar accounts: "those should manage users in IaC". Where a deployment declares an account's people in infrastructure code (a Terraform map of users, for example), offboarding changes that code: the plug-in's `remove` proposes the change (moves the person to the tier that holds no access, or removes them) as a pull request on the repository that holds the code, and answers `pending` with the pull request's address. The driver writes a `pending` answer as an open by-hand row, "merge and apply", and the record stays `open` until the code is applied and a later `check` reads the person as not holding access. The plug-in never changes the live account behind the code's back. An account that is not yet managed as code is declared `manual` until it is.
+**Accounts whose users are managed as code.** Decided 2026-11-28: cloud and similar accounts manage their users in infrastructure code. Where a deployment declares an account's people in infrastructure code (a Terraform map of users, for example), offboarding changes that code: the plug-in's `remove` proposes the change (moves the person to the tier that holds no access, or removes them) as a pull request on the repository that holds the code, and answers `pending` with the pull request's address. The driver writes a `pending` answer as an open by-hand row, "merge and apply", and the record stays `open` until the code is applied and a later `check` reads the person as not holding access. The plug-in never changes the live account behind the code's back. An account that is not yet managed as code is declared `manual` until it is.
 
 ### 4. Confirmation and one table
 
@@ -87,7 +85,7 @@ A read-only report per goatnet, `/access-review` in the id console: active login
 
 ### 6. The id console is the turnkey door
 
-The operator, 2026-11-27: "full offboarding should be turnkey in the id console".
+Requirement, 2026-11-27: full offboarding is turnkey in the identity console.
 
 One click on a person in the id console starts the whole offboarding and one page shows where it stands. The console is the door; the driver of §1 to §4 is the engine behind it, and `ops/scripts/offboard.sh` stays the scripts avenue with the same behaviour (ADR 1201).
 
@@ -100,7 +98,7 @@ One click on a person in the id console starts the whole offboarding and one pag
 | Finish | `ops/scripts/offboard.sh <handle> --finish`, run once by an admin on their own computer with their own logins: every plane of every goatnet that holds the person's manifest, host SSH keys, both directories, the team-wide planes and every declared account. It reads the departure from the console's machine API and records its outcome there | built |
 | Register | `/departures` shows both steps; a departure is closed when the cut landed and the finish reported `success` | built |
 
-**The executor is split (decided).** The operator, 2026-11-28, on the recommendation of a split executor: "finishe the work and deploy it. do the recommended". The runner on each goatnet holds only that goatnet's credentials. The team-wide planes, the declared accounts and anything that needs a broad credential run in the finish step, on an admin's computer, under the admin's own logins; no server holds a password-manager, GitHub-enterprise or store owner credential for offboarding.
+**The executor is split (decided 2026-11-28, as recommended).** The runner on each goatnet holds only that goatnet's credentials. The team-wide planes, the declared accounts and anything that needs a broad credential run in the finish step, on an admin's computer, under the admin's own logins; no server holds a password-manager, GitHub-enterprise or store owner credential for offboarding.
 
 Two placements follow from the rule that no server holds a broad standing credential:
 
@@ -126,7 +124,7 @@ A new thing onboarding grants needs its row in this table and its plane or plug-
 
 ### 8. A change of role or organisation instead of a departure
 
-The operator asked, 2026-11-28 (paraphrased here, because the request names the deployment's own organisation): offboarding must also be able to move a person to a different organisation, or change their role, instead of removing them. The cases named: a member of the deployment's own organisation who becomes an outside contributor and is still trusted (in a source-code host, from organisation member to outside collaborator); a platform admin who becomes an external developer; and a contractor who holds platform admin.
+The requirement, 2026-11-28: offboarding must also be able to move a person to a different organisation, or change their role, instead of removing them. The cases named: a member of the deployment's own organisation who becomes an outside contributor and is still trusted (in a source-code host, from organisation member to outside collaborator); a platform admin who becomes an external developer; and a contractor who holds platform admin.
 
 A **transition** is recorded beside departures, in the same file family, with `kind: transition` and the role and organisation the person moves to. It follows three rules:
 

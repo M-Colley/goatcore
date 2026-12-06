@@ -17,7 +17,7 @@ Both binaries get an `explain` verb for a code or any text, and both route their
 
 ## Why
 
-The operator's instruction, verbatim: "I want to avoid the situation that they output an error message that the user cannot immediately understand", and the reason a general store was considered: "error messages might include content in them that is not from the tool itself if spitting out the response from the call to something else". Deploy-path errors such as a stale checkout, a profile-name fallthrough or a malformed secret reference were understandable only to someone who had read the scripts.
+No binary may print an error message its user cannot immediately understand. A general store was considered because an error message can carry text that is not the tool's own, when the tool passes on the response of something it called. Deploy-path errors such as a stale checkout, a profile-name fallthrough or a malformed secret reference were understandable only to someone who had read the scripts.
 
 A catalog with patterns answers both halves: the binaries' own refusals carry a code so they are understood wherever the text travels, and the tools' words are matched wherever they sit in the text.
 

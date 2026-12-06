@@ -896,8 +896,8 @@ netbird_version: "$NB_VERSION"
 goat_lab_harness: vm-founder
 goat_lab_harness_zone: $zone
 EOF
-# A full founder declares its disk as the goatlite does (no time on disk encryption, the
-# operator 4 Dec 2026): the lab's cloud image is not encrypted (GB-481).
+# A full founder declares its disk as the goatlite does (no time on disk encryption,
+# decided 4 Dec 2026): the lab's cloud image is not encrypted (GB-481).
 if [ "$PRESET" = full ]; then
   on_laptop "cd ~/goatcore/ops/ansible && echo 'luks_volumes_mgmt_host: []' >> group_vars/${NET}_hosts/zz-vm-founder.yml"
   DECLS+=("group_vars/${NET}_hosts/zz-vm-founder.yml: luks_volumes_mgmt_host: [], the full founder's disk as $ORIGIN declares its own: not encrypted (GB-481)")

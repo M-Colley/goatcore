@@ -62,7 +62,7 @@ One entry per error. The fields:
 |---|---|
 | `code` | stable: `E_*` is goat's own namespace (unchanged, from `crates/goat-cli/src/errors.rs`), `GB-NNN` goatbuilder's, `X-<TOOL>-NNN` a tool either binary calls |
 | `tool` | who prints it: `goat`, `goatbuilder`, or the tool (`ansible`, `ssh`, `op`, `aws`, `git`, `gh`, `cosign`, `docker`, `netbird`, `http`, `dns`, `tls`, `python`) |
-| `title` | the claim, in the operator's words |
+| `title` | the claim, in the words an operator uses |
 | `what` | what happened |
 | `causes` | likely reasons, most likely first |
 | `fixes` | what to do; commands where a command exists |
@@ -71,7 +71,7 @@ One entry per error. The fields:
 | `matches` | regular expressions over the whole text of an error, for errors that arrive as text; any one matching is a hit |
 | `retired` | `"<release tag>: <why>"` for a code no binary raises any more: the tag of the release that stopped raising it, `goatbuilder/vX.Y.Z` or `goat-cli-vX.Y.Z` (ADR 1228's form), such as `retired: "goatbuilder/v0.6.0: standup reads the site from the plan"`. A code a release printed is never deleted and never given another meaning, because logs, run records and pasted output keep it and `explain` must still answer for it with the meaning it had. A retired entry stays in the catalog, and only a retired entry may change its title |
 
-The catalog is the lexical data store the operator asked for: expandable by a YAML block, read by both binaries, no code to change for a new pattern.
+The catalog is the lexical data store ADR 1199 requires: expandable by a YAML block, read by both binaries, no code to change for a new pattern.
 
 **Where entries live (built).** `ops/errors/catalog.yaml` holds the schema and every entry written before ADR 1281; those entries stay there and are edited there. Every code added since is one file, `ops/errors/catalog.d/<CODE>.yaml`, named for its code and holding that one entry as a mapping with the fields above. Codes are handed out in sequence, so when every new entry was appended to the one file, any two pull requests that each added a code appended at the same place and conflicted; two new files never do. The two are one catalog: `crates/goat-errors/build.rs` embeds every per-code file beside `catalog.yaml`, and the Python gates read both through `ops/errors/catalog_files.py`. Moving an old entry into its own file is allowed and changes nothing a binary prints. `ops/ci/check-error-catalog.py` holds it to the contract (§"The gate").
 

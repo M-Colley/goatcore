@@ -15,7 +15,7 @@ When a session stops with work unfinished, it leaves a small note in the repo. T
 
 ## Context
 
-ADR 0839 carries a session's state across a break: the handoff baton commit holds the hypothesis, what was tried and the next step. What it does not do is start anything. After a break the operator was handed steps to remember: start the local services, check a PR, resume a paused queue (operator, 2026-10-27: "don't be producing bespoke custom processes that I need to personally recall and do on restarts; I'm too busy, I'll never remember it"). A session start hook can do those steps, if something tells it what they are, and the cost of checking must stay near zero for the many sessions that have nothing to resume.
+ADR 0839 carries a session's state across a break: the handoff baton commit holds the hypothesis, what was tried and the next step. What it does not do is start anything. After a break the operator was handed steps to remember: start the local services, check a PR, resume a paused queue. Requirement (2026-10-27): a restart needs no custom steps that a person has to recall and carry out. A session start hook can do those steps, if something tells it what they are, and the cost of checking must stay near zero for the many sessions that have nothing to resume.
 
 ## Decision
 

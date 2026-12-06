@@ -35,8 +35,8 @@ signal ([`environment-health-surface.md`](environment-health-surface.md) §5):
 - panoscope — the **web COP**: an environment band over the persistent node graph.
 - stethoscope — the **"why is it red"** target.
 
-None of those is the operator question this command answers: *"give me one screen that shows the
-**whole** environment at once and keeps refreshing, and rank the producers driving it."* `goat health`
+None of those answers the question this command answers: one screen that shows the
+**whole** environment at once, keeps refreshing, and ranks the producers driving it. `goat health`
 shows one domain and returns; panoscope is a browser COP that presumes a workstation and a network
 path to the web surface. The tactical-edge / SSH-session need is a **collected operator pane** — every
 domain's weather plus the producer "top" rows, live, in a terminal over a constrained link.
@@ -75,7 +75,7 @@ into a `pub(crate)` module (`crates/goat-cli/src/health_wire.rs`) that both `goa
 
 ## 3. Host-process CPU/mem resource usage — explicitly deferred to v2
 
-The operator's framing included "resource usage … of the actual producer processes." There is
+The requirement included the resource usage of the producer processes themselves. There is
 **no per-host process probe on the bus today** — fabric health observes *byte and message rates* off
 real traffic, not the CPU/RSS of the producing process. Adding host CPU/mem would mean adding a **new
 producer** (a per-host agent publishing process stats), which is out of scope for an

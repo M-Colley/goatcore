@@ -79,7 +79,7 @@ admission audit, its own Zenoh router and the node-scoped health publishers.
 
 **What a phone node replicates: decided.** A full joiner holds a copy of the
 goatnet's control-plane databases, and every replicating site keeps a
-replication slot for it. Operator decision, 2026-11-15 (gate group D, D2): a
+replication slot for it. Decided 2026-11-15 (gate group D, D2): a
 phone stays a full `core` joiner for goatbuilder 1.0. How long it may be off
 before a slot is invalidated, what it sees when it returns, and how it is
 seeded again are measured on lab containers, and the re-seed is built as

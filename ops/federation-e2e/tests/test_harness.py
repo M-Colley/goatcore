@@ -2099,7 +2099,7 @@ def rotation_windows_checks():
 
 
 def samples_loss_decided_checks():
-    """The operator decided the loss tolerance (4 Dec): each rotating side may have at most one gap
+    """The loss tolerance (decided 4 Dec): each rotating side may have at most one gap
     of at most 60 s, and nothing is lost outside it, which samples.py check --gap judges. So
     samples-loss is a result, passing only when every key's samples row passed, never BLOCKED."""
     u = pathlib.Path(os.path.join(ROOT, "units", "rotation.sh")).read_text(encoding="utf-8")

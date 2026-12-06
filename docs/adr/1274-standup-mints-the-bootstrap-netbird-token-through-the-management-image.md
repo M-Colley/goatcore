@@ -19,7 +19,7 @@ Standup phase 11 is manual today (`standup.rs`, the two `MANUAL` rows for LAN an
 
 The design ([`goatbuilder-build-targets.md`](../design/goatbuilder-build-targets.md) §4.1) chose a new `ops/mgmt-host-bootstrap` verb that writes the service user and token into NetBird's database with raw SQL. It rejected a route through the management service because that "would need a modified NetBird management service", which it took to conflict with ADR 1248. Examining that design against the code the fleet runs showed two things. First, the raw-SQL route writes NetBird's tables behind its back: in the version the fleet runs (upstream v0.71.4), `users.name` and `users.email` are encrypted at rest with a key the verb does not hold, and any NetBird upgrade can add a column, change the token hash or move a field. Second, the premise was wrong: the fleet's management image (`ops/netbird/Dockerfile`, ADR 0301) already applies `service-user-token-bootstrap.patch`, a recorded ADR 1248 departure that adds `management service-user bootstrap-token`. It is listed with the other departures in [`upstream-netbird-wireguard-watch.md`](../design/upstream-netbird-wireguard-watch.md), with the retirement condition "an upstream equivalent" and not proposed upstream. That command mints a service user and token through NetBird's own store code. It prints the plaintext token to stdout, mints another admin token on every run, and writes no activity event.
 
-The operator chose, on 2026-11-27, to fix that command and use it for phase 11, with the conditions below.
+Decided 2026-11-27: that command is fixed and used for phase 11, with the conditions below.
 
 ## Decision
 

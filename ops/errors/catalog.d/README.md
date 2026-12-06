@@ -5,7 +5,7 @@ Every error code added from now on is one file here, named for the code and hold
 ```yaml
 code: GB-470
 tool: goatbuilder
-title: the claim, in the operator's words
+title: the claim, in the words an operator uses
 what: what happened, one or two sentences
 causes:
   - the likely reason

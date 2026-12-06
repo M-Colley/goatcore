@@ -191,7 +191,7 @@ output differs is a fix to the tool or to the text, and the tutorial is
 followed again from that step.
 
 A real machine is one the reader reaches over the network: a physical
-board or a cloud host, not a fixture or a CI VM (the operator, 29 Nov 2026).
+board or a cloud host, not a fixture or a CI VM (decided 29 Nov 2026).
 The pass conditions below are the same on either.
 
 ### Tutorial 2, a first federated node
@@ -519,7 +519,7 @@ or the node answers on the mesh), and the node's rows converged in `status`
 again. "Without a person" is met only when nobody touches the phone. The
 launcher starts the VM at the first unlock, and Android delivers its start
 signal at boot only on a phone with no lock screen. A node phone with no lock
-screen is a decision about the phone's own security. Operator decision,
+screen is a decision about the phone's own security. Decided
 2026-11-15: the phone of the seven-day record may run with no lock screen, and
 only a dedicated test phone may. With a lock screen, the run records the one
 unlock, and H8 is not met as written.
@@ -570,7 +570,7 @@ postgres-spock containers (`ops/postgres/spock/tests/slot-offline-window/run.sh`
 four runs on 2026-11-15); the re-seed procedure is measured on the same
 containers; the re-seed in `goatbuilder` is built, and its helper is measured
 on the same containers (below). Nothing in
-this part is measured on a phone or a live goatnet. Operator decision,
+this part is measured on a phone or a live goatnet. Decided
 2026-11-15 (gate group D, D2): a phone stays a full `core` joiner for
 goatbuilder 1.0, and these are the guards asked for before H8.
 

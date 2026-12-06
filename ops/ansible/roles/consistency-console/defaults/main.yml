@@ -108,7 +108,7 @@ consistency_console_oauth2_proxy_cookie_secret: ""
 # On-container OIDC-discovery resolution for the issuer's mesh-DNS name,
 # pinned to this host's mesh address (mesh_ip_a, bind-safe at boot).
 consistency_console_oauth2_proxy_oidc_host_entry: "oauth2.{{ site_id | mandatory }}.{{ public_mgmt_fqdn | default(site_dns_zone | mandatory) }}:{{ mesh_ip_a | mandatory }}"
-# Ory groups admitted at the fence. Widened by operator decision
+# Ory groups admitted at the fence. Widened by decision
 # (bus msg p1522): the CF-6 IAM-ADMIN exclusion is superseded for these
 # read-only drift pages — PLATFORM-ADMIN + IAM-ADMIN both view. (No
 # network-admin group exists to add: ADR 1113 rejected a NETWORK-ADMIN role;
@@ -230,7 +230,7 @@ consistency_aggregator_traefik_cert_resolver: le
 #   authenticated-emails file the relay-health door uses (ADR 1093 auto-sync),
 #   bind-mounted read-only. Dex emits no groups claim, so the email allowlist
 #   IS the authorization. Off-mesh reachable by design; use where the
-#   audience is the roster, not the admin group (operator decision
+#   audience is the roster, not the admin group (decided
 #   for the hosted aggregator).
 consistency_aggregator_gate: "hydra-groups"
 consistency_aggregator_oauth2_proxy_enabled: true

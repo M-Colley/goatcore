@@ -1,6 +1,6 @@
 # ADR 1164 — A SPIRE trust domain per site, named before the first federating party exists
 
-- **Status:** **Accepted** (2026-12-01, operator). Accepted by the operator on 1 Dec 2026: "close the gaps, build it all out now, not after 1.0". The build follows in its own changes; the [acceptance record](#acceptance-record) states how D1 applies to a goatnet `goatbuilder` stands up.
+- **Status:** **Accepted** (2026-12-01, operator). Decided 1 Dec 2026: the gaps are closed and it is all built now, not after 1.0. The build follows in its own changes; the [acceptance record](#acceptance-record) states how D1 applies to a goatnet `goatbuilder` stands up.
 - **Date:** 2026-09-06
 - **Deciders:** operator
 - **Evidence:** `ops/ansible/group_vars/zagros_hosts/spire.yml:7` · `ops/ansible/roles/spire/defaults/main.yml:17,42-45` · `docs/project/zagros-spire-implementation-plan.md:9` · F-424
@@ -147,7 +147,7 @@ admit/revoke classification, and the effect-deduplication design. Those are ADRs
 
 ## Acceptance record
 
-Accepted by the operator on 1 Dec 2026, in these words: "close the gaps, build it all out now, not after 1.0". The build of D1 and D2 at every site follows in its own changes, each with its own verification, as D4 requires.
+Accepted on 1 Dec 2026: the gaps are closed and it is all built now, not after 1.0. The build of D1 and D2 at every site follows in its own changes, each with its own verification, as D4 requires.
 
 How D1 applies, read against the tree at acceptance:
 

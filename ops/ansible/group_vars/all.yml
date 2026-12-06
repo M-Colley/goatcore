@@ -314,8 +314,8 @@ isitup_external_services_catalog:
   # NAMED AS A SCOPE PAIR with the mesh `consistency` row every goatnet also
   # carries (group_vars/<env>_hosts/vars.yml), because they are ONE binary and
   # ONE image in two deployment modes and the page was showing them as two
-  # unexplained services called the same thing (operator: "we list
-  # consistency as both an external and internal service"). The pair reads the
+  # unexplained services called the same thing (consistency was listed as both
+  # an external and an internal service). The pair reads the
   # same way as relay-health-public / relay-health-goatnets above — "this
   # goatnet" vs "all goatnets" — and the desc on each says what the OTHER one
   # survives that it does not. Keep the two descs edited together.

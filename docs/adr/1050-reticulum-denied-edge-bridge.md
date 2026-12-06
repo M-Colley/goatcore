@@ -111,9 +111,9 @@ running the unmodified package is covered. The first bridge required
 covers Reticulum-Go. The Reticulum protocol itself is in the public domain; the
 license covers the implementations.
 
-**The rule (operator, 2026-11-28, verbatim):** "okay then only do reads and
-gleans and clean room rebuilds against anythign with this license", and, for the
-implementation, "other than that go with the recommendations".
+**The rule (decided 2026-11-28):** code under this license is only read, learned
+from and rebuilt clean-room; the rest of the implementation follows the
+recommendations above.
 
 | Action on Reticulum-License code | Allowed |
 |---|---|

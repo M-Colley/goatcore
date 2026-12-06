@@ -19,7 +19,7 @@ Build, in order: `tracing`+JSON with a per-connection span; the stats counters �
 
 ## Alternatives considered
 
-- **Raw metrics dashboard only (no processor).** Rejected per operator direction — leaving a human to spot race/wedge/flap patterns in raw graphs is what made this RCA slow; the page must classify.
+- **Raw metrics dashboard only (no processor).** Rejected — leaving a human to spot race/wedge/flap patterns in raw graphs is what made this RCA slow; the page must classify.
 - **Push metrics to the central observability stack instead of a relay endpoint.** Relays are not fabric peers and the external probe path must work when the mesh is down; pull from a relay-side endpoint keeps the black-box and white-box paths aligned. (OTLP/central audit can still consume it later.)
 - **Verbose `eprintln` logging.** Rejected — unstructured, uncorrelated, and on the hot path it is a log-flood DoS.
 

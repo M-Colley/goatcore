@@ -1537,7 +1537,7 @@ def acl_taxonomy_block(f: dict) -> str:
 def acl_intents_block(f: dict) -> str:
     n, up = f["name"], f["upper"]
     return f"""  {n}:
-    # goatlite (ADR 1213): the zagros posture (operator intent 2026-07-15) shrunk
+    # goatlite (ADR 1213): the zagros posture (as intended 2026-07-15) shrunk
     # to one box. A: everyone <-> INFRA (the box). B: participants <->
     # participants (a goatlite's mesh is LAN P2P). The administrator keeps
     # any-port reach to the box, because the cutover deletes the Default

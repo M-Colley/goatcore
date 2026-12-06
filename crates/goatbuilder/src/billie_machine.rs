@@ -9,7 +9,7 @@
 //! - `billie kids <machine>`: every kid a declared sensor names runs
 //!   (`billie-kid-<kid>.service` active), else it fails. A kid that runs and
 //!   that no sensor names is a warning, not a failure: the `billie` commands
-//!   stay supported on their own (operator, 23 Nov), so a person may have
+//!   stay supported on their own (decided 23 Nov), so a person may have
 //!   started it, and join-node never stops it.
 //! - `billie verify <machine>`: the platform's own verification passes.
 
