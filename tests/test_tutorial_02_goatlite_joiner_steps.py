@@ -48,7 +48,7 @@ class GoatliteJoinerSteps(unittest.TestCase):
         lite = s.find("ops/pins/lite-pins.yaml")
         gen = s.find("python3 ops/pins/generate-pins.py", lite)
         self.assertGreater(gen, lite, "generate-pins.py runs after the group is added")
-        self.assertIn("group_vars/<joiner-site>_hosts/pins.yml", s)
+        self.assertIn("group_vars/<joiner node>_hosts/pins.yml", s)
 
 
 if __name__ == "__main__":

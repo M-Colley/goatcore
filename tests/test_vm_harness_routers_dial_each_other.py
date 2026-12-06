@@ -48,8 +48,8 @@ class RoutersDialEachOther(unittest.TestCase):
 
     def test_the_tutorial_has_the_operator_declare_both(self):
         t = TUTORIAL.read_text()
-        self.assertIn("group_vars/<joiner-site>_hosts/zenoh.yml", t)
-        self.assertIn("group_vars/<founder-site>_hosts/zenoh.yml", t)
+        self.assertIn("group_vars/<joiner node>_hosts/zenoh.yml", t)
+        self.assertIn("group_vars/<founder node>_hosts/zenoh.yml", t)
         self.assertIn("GB-602", t)
         self.assertIn("hostvars['<founder host>'].mesh_ip_a", t)
 
@@ -59,7 +59,7 @@ class RoutersDialEachOther(unittest.TestCase):
         # resumes at phase 13, the order founder.sh runs.
         t = TUTORIAL.read_text()
         to12 = t.find("--yes --to 12")
-        deploy = t.find("(cd ops/ansible && ../scripts/with-secrets ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=<founder-site>_hosts -l <founder host>)", to12)
+        deploy = t.find("(cd ops/ansible && ../scripts/with-secrets ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=<founder node>_hosts -l <founder host>)", to12)
         from13 = t.find("--yes --from 13", deploy)
         self.assertTrue(0 <= to12 < deploy < from13, (to12, deploy, from13))
         # A person's laptop may be a Mac, whose env has no -C.

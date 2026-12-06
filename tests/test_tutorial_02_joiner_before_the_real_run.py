@@ -41,8 +41,8 @@ class BeforeTheRealRun(unittest.TestCase):
         assert cls.s, "tutorial 2 has no section 'Before the real run'"
 
     def test_the_joiner_group_vars_have_a_starting_point(self):
-        self.assertRegex(self.s, r"cp ops/ansible/group_vars/<founder-site>_hosts/vars\.yml\s+"
-                                 r"ops/ansible/group_vars/<joiner-site>_hosts/vars\.yml",
+        self.assertRegex(self.s, r"cp ops/ansible/group_vars/<founder node>_hosts/vars\.yml\s+"
+                                 r"ops/ansible/group_vars/<joiner node>_hosts/vars\.yml",
                          "the section does not say which file a joiner's group_vars start from")
         for needed in ("goatlite-render.py", "example-site.py", "goatnet_founder: false",
                        "join_founder_site", "zenoh_stack", "goatnet_site", "GB-361"):
@@ -87,6 +87,28 @@ class BeforeTheRealRun(unittest.TestCase):
                          "the signal federation item does not give the line a LAN pair writes")
         self.assertRegex(self.s, r"(?i)LAN", "the signal federation item does not say the LAN pair is the off case")
 
+
+
+    def test_a_group_name_is_the_site_id_with_underscores(self):
+        # goatbuilder reads site.replace('-', '_') + '_hosts' (joinnode.rs).
+        self.assertNotIn("<joiner-site>_hosts", self.s)
+        self.assertIn("zagros_b_hosts", self.s)
+
+    def test_the_copied_vars_rethread_the_machine_addresses(self):
+        self.assertRegex(self.s, r"`lan_bind_ip` and `mesh_ip_a`")
+
+    def test_the_numbered_items_do_not_repeat(self):
+        nums = [int(n) for n in re.findall(r"^(\d+)\. \*\*", self.s, re.M)]
+        self.assertEqual(nums, list(range(1, len(nums) + 1)))
+
+    def test_the_joiner_has_an_inventory_host_and_a_door_entry(self):
+        self.assertRegex(self.s, r"\[zagros_b_hosts\]\n\s*mgmt-zagros-b-01 ansible_host=")
+        self.assertRegex(self.s, r"name: mgmt-zagros-b-01, .*group: zagros_door_hosts, gv_group: zagros_b_hosts")
+
+    def test_each_site_names_its_publisher_host(self):
+        # GB-441: two sites sharing a signal_uri default to one publisher host.
+        self.assertIn("spock_mesh_publisher_host", self.s)
+        self.assertIn("GB-441", self.s)
 
 if __name__ == "__main__":
     unittest.main()
