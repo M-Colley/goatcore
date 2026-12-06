@@ -137,7 +137,9 @@
 
     - name: Start management-a on the migrator
       ansible.builtin.command:
-        cmd: docker compose -f /opt/mgmt-host/docker-compose.yml up -d management-a
+        # Bare, so .env's COMPOSE_FILE names the host's overlays (ACME, lan-tls).
+        cmd: docker compose up -d management-a
+        chdir: /opt/mgmt-host
 
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in
@@ -237,7 +239,9 @@
 
     - name: Start management-a (AutoMigrate migrates this site's database)
       ansible.builtin.command:
-        cmd: docker compose -f /opt/mgmt-host/docker-compose.yml up -d management-a
+        # Bare, so .env's COMPOSE_FILE names the host's overlays (ACME, lan-tls).
+        cmd: docker compose up -d management-a
+        chdir: /opt/mgmt-host
 
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in

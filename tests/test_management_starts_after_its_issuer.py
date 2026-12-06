@@ -64,7 +64,8 @@ def render(text, **v):
     return " ".join(env.from_string(text).render(**v).split())
 
 
-BASE = dict(phase2=False, _mgmt_acme_overlay={"stat": {"exists": False}})
+BASE = dict(phase2=False, _mgmt_acme_overlay={"stat": {"exists": False}},
+            _mgmt_lan_tls_overlay={"stat": {"exists": False}})
 
 
 class TheStackWaitsForTheIssuer(unittest.TestCase):

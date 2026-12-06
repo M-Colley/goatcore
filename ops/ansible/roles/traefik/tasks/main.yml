@@ -252,11 +252,20 @@
     path: "{{ mgmt_host_compose_dir }}/docker-compose.acme.yml"
   register: _traefik_acme_overlay
 
+# traefik depends on management-a, so this up recreates management-a too: name
+# the LAN overlay (lan-traefik-routes.yml) or management-a loses SSL_CERT_FILE.
+- name: Detect the lan-tls compose overlay (lan-traefik-routes.yml)
+  ansible.builtin.stat:
+    path: "{{ mgmt_host_compose_dir }}/docker-compose.lan-tls.yml"
+  register: _traefik_lan_tls_overlay
+
 - name: Ensure traefik service is up via compose (overlay-aware)
   ansible.builtin.command:
     cmd: >-
       docker compose
-      {% if _traefik_acme_overlay.stat.exists %}-f docker-compose.yml -f docker-compose.acme.yml{% endif %}
+      {% if _traefik_acme_overlay.stat.exists or _traefik_lan_tls_overlay.stat.exists %}-f docker-compose.yml{% endif %}
+      {% if _traefik_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+      {% if _traefik_lan_tls_overlay.stat.exists %}-f docker-compose.lan-tls.yml{% endif %}
       up -d
       {% if not (mgmt_host_runs_identity_plane | default(true) | bool) %}--no-deps{% endif %}
       traefik

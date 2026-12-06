@@ -119,12 +119,42 @@
         mode: "0644"
       register: lan_override_rendered
 
+    # traefik depends on management-a (ops/compose/mgmt-host/docker-compose.yml),
+    # so any `up -d traefik` recreates management-a from the files it names. A bare
+    # `docker compose` in /opt/mgmt-host reads COMPOSE_FILE from .env, and
+    # mgmt-host.yml merges .env and keeps this key, so the overlay stays named.
+    - name: lan-routes | stat the ACME overlay for the COMPOSE_FILE pin
+      ansible.builtin.stat:
+        path: /opt/mgmt-host/docker-compose.acme.yml
+      register: lan_acme_overlay
+
+    - name: lan-routes | pin COMPOSE_FILE in .env so a bare compose call keeps the overlay
+      diff: false   # .env holds secrets; a lineinfile diff prints the whole file
+      ansible.builtin.lineinfile:
+        path: /opt/mgmt-host/.env
+        regexp: '^COMPOSE_FILE='
+        line: "COMPOSE_FILE=docker-compose.yml{{ ':docker-compose.acme.yml' if lan_acme_overlay.stat.exists else '' }}:docker-compose.lan-tls.yml"
+        create: true
+        mode: "0600"
+
+    # The files can be unchanged while the running management-a was recreated
+    # without the overlay by a call that did not name it. Read the container,
+    # not the files: without SSL_CERT_FILE its JWKS fetch distrusts the goatnet's
+    # root and every dashboard call answers 401.
+    - name: lan-routes | read management-a's trust (SSL_CERT_FILE in its environment)
+      ansible.builtin.command:
+        cmd: docker inspect -f '{{ '{{' }}range .Config.Env{{ '}}' }}{{ '{{' }}println .{{ '}}' }}{{ '{{' }}end{{ '}}' }}' management-a
+      register: lan_mgmt_env
+      changed_when: false
+      failed_when: false
+
     - name: lan-routes | re-up traefik + management-a with the lan-tls override
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.yml -f docker-compose.lan-tls.yml up -d traefik management-a
         chdir: /opt/mgmt-host
       when: lan_cert_copied is changed or lan_key_copied is changed or
-            lan_override_rendered is changed or lan_trust_bundle is changed
+            lan_override_rendered is changed or lan_trust_bundle is changed or
+            'SSL_CERT_FILE=/etc/netbird/lan-trust-bundle.pem' not in lan_mgmt_env.stdout_lines
       register: lan_traefik_up
       changed_when: true
 

@@ -394,6 +394,14 @@
             path: "{{ compose_dir }}/docker-compose.acme.yml"
           register: _mgmt_acme_overlay
 
+        # The LAN sibling (lan-traefik-routes.yml): management-a's SSL_CERT_FILE
+        # trust in the goatnet's root. traefik depends on management-a, so a
+        # call that recreates either names this overlay too.
+        - name: Detect the lan-tls compose overlay (lan-traefik-routes.yml)
+          ansible.builtin.stat:
+            path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+          register: _mgmt_lan_tls_overlay
+
         # FAIL CLOSED. An unresolvable token would render an empty value and carry
         # on -- the same outage arriving quietly. A host carrying the overlay
         # cannot serve TLS without this token, so refuse to write a .env that
@@ -649,7 +657,9 @@
               {# every scoped call in the roles behaves exactly as before.       #}
               {% if _mgmt_acme_overlay.stat.exists %}
               CLOUDFLARE_DNS_API_TOKEN={{ cloudflare_api_token }}
-              COMPOSE_FILE=docker-compose.yml:docker-compose.acme.yml
+              {% endif %}
+              {% if _mgmt_acme_overlay.stat.exists or _mgmt_lan_tls_overlay.stat.exists %}
+              COMPOSE_FILE=docker-compose.yml{{ ':docker-compose.acme.yml' if _mgmt_acme_overlay.stat.exists else '' }}{{ ':docker-compose.lan-tls.yml' if _mgmt_lan_tls_overlay.stat.exists else '' }}
               {% endif %}
 
         - name: Read the current .env
@@ -784,6 +794,7 @@
               -f docker-compose.yml
               {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
               {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+              {% if _mgmt_lan_tls_overlay.stat.exists %}-f docker-compose.lan-tls.yml{% endif %}
               up -d
               {% if _mgmt_wait_for_issuer | bool %}--scale management-a=0{% endif %}
             chdir: "{{ compose_dir }}"
@@ -799,6 +810,7 @@
               -f docker-compose.yml
               {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
               {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+              {% if _mgmt_lan_tls_overlay.stat.exists %}-f docker-compose.lan-tls.yml{% endif %}
               create management-a
             chdir: "{{ compose_dir }}"
           when: _mgmt_wait_for_issuer | bool
