@@ -2822,7 +2822,15 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         sh_quote(&crate::settings::state_dir_abs(repo)),
         sh_quote(&format!("../scripts/with-aws {} -- ../scripts/ansible-preflight.sh {inv} ", sh_word(&aws))),
     ));
-    let mut ev = vec![ready, reach];
+    let mut ev = vec![ready];
+    // A joining core reads every Spock peer its site replicates with in
+    // phase 13 (the forward-origins check); a peer that does not answer is
+    // left unread there and named as owed. Said here first, before anything
+    // changes: a warning only (spock-peers-answer.yml never fails).
+    if joiner && converge == "core" {
+        ev.push(p(0, "GATE", "[joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it)", format!("cd '{r}/ops/ansible' && {pre} {inv} spock-peers-answer.yml -e target={site_group}")));
+    }
+    ev.push(reach);
     ev.extend(key);
     ev.extend([
         // Phases 3 and 7 run before enrolment: the mesh-address placeholder
@@ -5082,7 +5090,8 @@ mod tests {
     /// Phase 0 comes before phase 1 in every plan: a read-only GATE that
     /// runs join-readiness.py for the site and node, over the run's own
     /// transport, and names no site but the one given (its secrets come from
-    /// the site's configuration). Phases 1 to 15 keep their numbers.
+    /// the site's configuration); a joining core's phase 0 then warns about
+    /// Spock peers that do not answer. Phases 1 to 15 keep their numbers.
     #[test]
     fn phase_0_reads_the_goatnet_before_phase_1_and_keeps_the_numbering() {
         let t = joiner_checkout();
@@ -5095,8 +5104,10 @@ mod tests {
             let over = if via == "door" { "inventory/doors-groupvars.ini" } else { "inventory/mgmt-hosts-mesh.ini" };
             assert!(first.cmd.contains(over), "{via}: {}", first.cmd);
             assert!(first.writes.is_empty(), "phase 0 writes nothing in the checkout");
-            assert_eq!(ph.iter().filter(|p| p.n == 0).count(), 1);
-            assert!(ph[1].n >= 1);
+            // A joining core also hears which Spock peers do not answer, in phase 0.
+            let zero = if class == "core" { 2 } else { 1 };
+            assert_eq!(ph.iter().filter(|p| p.n == 0).count(), zero, "{class}/{via}");
+            assert!(ph[zero].n >= 1);
             assert_eq!(ph.iter().map(|p| p.n).max(), Some(15));
         }
     }
@@ -5558,6 +5569,26 @@ mod tests {
         std::fs::create_dir_all(t.path().join("ops/dns/zagros")).unwrap();
         std::fs::write(t.path().join("ops/dns/zagros/mesh-hosts"), "# zagros mesh DNS\n100.127.0.1 isitup.zagros.zagros.example.org\n").unwrap();
         t
+    }
+
+    /// A Spock peer that is down is named before anything changes: a joining
+    /// core's phase 0 runs spock-peers-answer.yml on its site's group, after
+    /// the readiness gate and before phase 1, as a warning. A node of another
+    /// class replicates nothing and runs none.
+    #[test]
+    fn a_joining_core_hears_in_phase_0_which_spock_peers_do_not_answer() {
+        let t = joiner_checkout();
+        let ph = plan(t.path(), &Options { address: Some("192.0.2.9"), ..opts("zagros-b", "core", "zagros") }).unwrap();
+        let warn = ph.iter().position(|p| p.cmd.contains("spock-peers-answer.yml")).expect("a joining core is warned about unread peers");
+        assert_eq!((ph[warn].n, ph[warn].kind), (0, "GATE"));
+        assert!(ph[warn].cmd.ends_with("spock-peers-answer.yml -e target=zagros_b_hosts"), "{}", ph[warn].cmd);
+        let ready = ph.iter().position(|p| p.cmd.contains("join-readiness.py")).unwrap();
+        let first = ph.iter().position(|p| p.n == 1).unwrap();
+        assert!(ready < warn && warn < first, "after the readiness gate, before phase 1");
+        let obs = plan(t.path(), &Options { address: Some("192.0.2.9"), ..opts("zagros-b", "obs", "zagros") });
+        if let Ok(obs) = obs {
+            assert!(!obs.iter().any(|p| p.cmd.contains("spock-peers-answer.yml")), "a node that replicates nothing runs none");
+        }
     }
 
     /// GBI-5: in a terminal whose python3 lacks PyYAML, phase 3 stopped on

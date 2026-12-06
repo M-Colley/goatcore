@@ -453,7 +453,18 @@ pub fn task_marker(line: &str) -> Option<String> {
 /// The marker may stand anywhere in the line, so Ansible's `"msg": "..."` form
 /// of a debug task is read as well; its closing quote and comma are dropped.
 pub fn owed_marker(line: &str) -> Option<String> {
-    let (_, rest) = line.split_once("goatbuilder-owed: ")?;
+    marker(line, "goatbuilder-owed: ")
+}
+
+/// The text of a `goatbuilder-warning: <text>` line a step printed: something
+/// a person should know now, which does not stop the step, such as a peer that
+/// did not answer before the phase that reads it. Read as [`owed_marker`] reads.
+pub fn warning_marker(line: &str) -> Option<String> {
+    marker(line, "goatbuilder-warning: ")
+}
+
+fn marker(line: &str, tag: &str) -> Option<String> {
+    let (_, rest) = line.split_once(tag)?;
     let t = rest.trim_end();
     let t = t.strip_suffix(',').unwrap_or(t);
     let t = t.strip_suffix('"').unwrap_or(t).trim();
@@ -702,6 +713,8 @@ mod tests {
         assert_eq!(owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read""#).as_deref(), Some("peer b not read"));
         assert_eq!(owed_marker("TASK [goatbuilder-owed]"), None);
         assert_eq!(owed_marker("goatbuilder-owed: "), None);
+        assert_eq!(warning_marker(r#"    "msg": "goatbuilder-warning: spock peer site-c did not answer over SSH (timed out).","#).as_deref(), Some("spock peer site-c did not answer over SSH (timed out)."));
+        assert_eq!(warning_marker("goatbuilder-owed: peer b not read"), None);
     }
     use super::*;
 

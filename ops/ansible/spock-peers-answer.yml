@@ -1,0 +1,41 @@
+---
+# Before anything changes (join-node phase 0, for a joining core): warn about
+# each Spock peer this site replicates with that does not answer over SSH. The
+# forward-origins check that runs when the site's Spock is wired (join-node
+# phase 13) cannot read such a peer; it names it as owed and the run goes on,
+# so this play only says so early. It never fails the run.
+#
+# The peers are the forward-origins check's own (spock-forward-origins-check,
+# tasks/peers.yml). Each line reads
+#   goatbuilder-warning: spock peer <host> did not answer over SSH (...)
+# and goatbuilder shows it at the normal output level.
+#
+# Usage: ansible-playbook spock-peers-answer.yml -e target=<site group>
+- name: "Spock peers this site replicates with answer over SSH (a warning only)"
+  hosts: "{{ target }}"
+  gather_facts: false
+  tasks:
+    - name: "spock-peers-answer | the peers this site replicates with"
+      ansible.builtin.include_role:
+        name: spock-forward-origins-check
+        tasks_from: peers.yml
+
+    - name: "spock-peers-answer | each peer answers over SSH"
+      ansible.builtin.ping:
+      delegate_to: "{{ item }}"
+      register: spock_peers_answer_ping
+      ignore_unreachable: true
+      ignore_errors: true
+      loop: "{{ spock_forward_origins_hosts | reject('equalto', inventory_hostname) | list }}"
+
+    - name: "spock-peers-answer | name each peer that did not answer"
+      ansible.builtin.debug:
+        msg: >-
+          goatbuilder-warning: spock peer {{ item.item }} did not answer over SSH
+          ({{ item.msg | default('unreachable') | regex_replace('["\\\\]', '') | truncate(160) }}).
+          The Spock wiring goes on without reading it: its forward-origins check names it
+          as owed, and spock-mesh-wire.yml --limit {{ inventory_hostname }} reads
+          it once it is back.
+      loop: "{{ spock_peers_answer_ping.results | default([]) | selectattr('unreachable', 'defined') | selectattr('unreachable') | list }}"
+      loop_control:
+        label: "{{ item.item }}"

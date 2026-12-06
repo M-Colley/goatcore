@@ -1,0 +1,26 @@
+---
+# The hosts the forward-origins check reads: this host, then each peer this
+# site replicates with (spock_forward_origins_hosts). Shared with
+# spock-peers-answer.yml, which warns before anything changes about a peer
+# that does not answer, so both read the same peers.
+
+- name: "spock-forward-origins | start with this host"
+  ansible.builtin.set_fact:
+    spock_forward_origins_hosts: ["{{ inventory_hostname }}"]
+
+- name: "spock-forward-origins | add each peer that takes part in Spock"
+  ansible.builtin.set_fact:
+    spock_forward_origins_hosts: "{{ spock_forward_origins_hosts + [item] }}"
+  loop: "{{ groups['mgmt_hosts'] | default([]) }}"
+  when:
+    - spock_forward_origins_check_peers | bool
+    - item != inventory_hostname
+    - hostvars[item].participates_in_spock | default(false) | bool
+    - (hostvars[item].router_role | default('A')) == 'A'
+    # Only the peers this site replicates with. mgmt_hosts can hold every goatnet
+    # an inventory declares, and a peer that only "takes part in Spock" may belong
+    # to another goatnet: this check must never reach into one.
+    - >-
+      (inter_site_spock_topology | default('none')) == 'full_mesh'
+      or (hostvars[item].site_id | default('')) in (inter_site_spock_peers | default([]))
+      or (site_id | default('')) in (hostvars[item].inter_site_spock_peers | default([]))

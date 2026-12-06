@@ -151,7 +151,14 @@ arbitrary line of output:
 A line a step prints as `goatbuilder-owed: <text>` names work it left undone
 without failing. It does not reach the running line either: the run record keeps
 it (`owed[]` in [goatbuilder-legibility.md](goatbuilder-legibility.md)) and the
-run's end prints it.
+run's end prints it, whether the run waited for the step or started it in the
+background.
+
+A line a step prints as `goatbuilder-warning: <text>` is something a person
+should know now that does not stop the step, such as a Spock peer that does not
+answer before the phase that reads it. It is shown at normal as
+`  warning: <text>` when it is read (at verbose the step's own line already
+shows it), and it stays in the run's log.
 
 Any other output never reaches the running line. A tool's last line may hold a
 value that must not be on the screen (a phase prints a setup key, for one), and

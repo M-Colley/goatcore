@@ -262,6 +262,9 @@ jobs:
       - name: The forward-origins check goes on past a peer that does not answer, and names it as owed
         run: bash ops/ansible/roles/spock-forward-origins-check/tests/unreachable-peer/run.sh
 
+      - name: A joiner is warned before phase 6 about a Spock peer that does not answer
+        run: bash ops/ansible/roles/spock-forward-origins-check/tests/peers-answer/run.sh
+
       - name: Spock drift-watch names the portal registry where the store role puts it (localhost only)
         run: bash ops/ansible/roles/spock-drift-watch/tests/env-render.sh
 

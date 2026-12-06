@@ -2621,6 +2621,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  [joiner] the Spock peers this site replicates with ans..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -2887,6 +2892,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] [joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-peers-answer.yml -e target=zagros_b_hosts"
     },
     {
       "name": "phase",
@@ -5806,6 +5821,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  [joiner] the Spock peers this site replicates with ans..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -6047,6 +6067,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] [joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-peers-answer.yml -e target=zagros_c_hosts"
     },
     {
       "name": "phase",
@@ -11514,6 +11544,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  [joiner] the Spock peers this site replicates with ans..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
     },
     {
@@ -11795,6 +11830,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] [joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-peers-answer.yml -e target=zagros_b_hosts"
     },
     {
       "name": "phase",
@@ -13931,6 +13976,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  [joiner] the Spock peers this site replicates with ans..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the node answers over SSH at --address (its SSH server..."
     },
     {
@@ -14197,6 +14247,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' gamma --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] [joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-peers-answer.yml -e target=gamma_hosts"
     },
     {
       "name": "phase",
@@ -15090,6 +15150,11 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": "  0  [joiner] the Spock peers this site replicates with ans..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
     },
     {
@@ -15356,6 +15421,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' delta --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] [joiner] the Spock peers this site replicates with answer over SSH (a warning only: each that does not is named; phase 13 goes on without reading it) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-peers-answer.yml -e target=delta_hosts"
     },
     {
       "name": "phase",

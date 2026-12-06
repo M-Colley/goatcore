@@ -1318,6 +1318,8 @@ phases:
     and no subscription that is not replicating from a provider no inventory declares.
     It also checks this machine has 2 GiB free where the run writes.
     Each problem is one line with its code, GB-501 to GB-509, and the exact fix.
+    A joining core is then told which Spock peers its site replicates with do not answer over SSH:
+    a warning only, since phase 13 goes on without reading such a peer and names it as owed.
   why: >-
     Each of these stops a run partway through phase 13,
     twenty to forty minutes in,
@@ -1331,7 +1333,10 @@ phases:
     It writes one JSON file of what it read to the state directory.
   verify: >-
     the phase prints `join-readiness: the goatnet is ready to take <node>`
-  runs: ops/scripts/join-readiness.py, ops/scripts/ansible-preflight.sh (the read-only ops/ansible/join-readiness.yml)
+  runs: >-
+    ops/scripts/join-readiness.py,
+    ops/scripts/ansible-preflight.sh (the read-only ops/ansible/join-readiness.yml),
+    ops/ansible/spock-peers-answer.yml
   by_hand: >-
     cd ops/ansible &&
     python3 ../scripts/join-readiness.py <site> --node <node> --converge core --state-dir <state>

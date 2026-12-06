@@ -3,7 +3,8 @@
 # (site-c, a documentation address): the check reads the peers that answer,
 # names the one it could not read on a goatbuilder-owed line and passes. It
 # still refuses (GB-351) a subscription with forward_origins set on a peer
-# that answers, and still fails when it cannot read this host itself.
+# that answers, and still fails when it cannot read this host itself. sort.yml
+# gives the role's sorting a result that carries unreachable: false: it is read.
 set -u
 cd "$(dirname "$0")" || exit 1
 command -v ansible-playbook >/dev/null || { echo "SKIP: no ansible-playbook"; exit 0; }
@@ -31,6 +32,13 @@ check "with GB-351 naming it" yes "$(has 'GB-351 refusing to wire Spock: 1 subsc
 rc="$(play -e target=site-c)"
 check "this host not answering still fails the run" yes "$([ "$rc" != 0 ] && echo yes || echo no)"
 check "and is never an owed line" no "$(has 'goatbuilder-owed: spock-forward-origins site-c ')"
+
+ansible-playbook -i inventory.ini sort.yml >"$LOG" 2>&1
+rc=$?
+check "a result carrying unreachable: false is read, and its forward_origins refused" 2 "$rc"
+check "with GB-351 naming it" yes "$(has 'GB-351 refusing to wire Spock: 1 subscription(s) with forward_origins set: site-b goat.sub_pg_b')"
+check "and it is never named as owed" no "$(has 'goatbuilder-owed: spock-forward-origins site-b ')"
+check "the result that is unreachable is named as owed" yes "$(has 'goatbuilder-owed: spock-forward-origins site-c ')"
 
 [ "$fail" = 0 ] && echo "PASS" || echo "FAILED"
 exit "$fail"

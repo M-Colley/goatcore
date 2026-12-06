@@ -1,0 +1,68 @@
+---
+# What the forward-origins check does with what it read
+# (spock_forward_origins_read): the hosts that did not answer, each named as
+# owed (this host refused), and every subscription with forward_origins set on
+# the hosts that did, refused (GB-351). Its own file so a test can give it
+# results (tests/unreachable-peer/sort.yml).
+
+# One test decides both lists: a result is unread when it carries
+# `unreachable` and it is true; every other result is read (collected below as
+# the rest), so no result is in neither.
+- name: "spock-forward-origins | find the hosts that did not answer"
+  ansible.builtin.set_fact:
+    spock_forward_origins_unread: >-
+      {{ spock_forward_origins_read.results
+         | selectattr('unreachable', 'defined') | selectattr('unreachable')
+         | list }}
+
+- name: "spock-forward-origins | refuse when this host itself cannot be read"
+  ansible.builtin.fail:
+    msg: >-
+      GB-351 refusing to wire Spock: this host ({{ inventory_hostname }}) did
+      not answer, so its subscriptions' forward_origins cannot be read:
+      {{ (spock_forward_origins_unread | selectattr('item', 'equalto', inventory_hostname) | first).msg | default('') }}
+  when: inventory_hostname in (spock_forward_origins_unread | map(attribute='item'))
+
+# One line per peer that was not read. goatbuilder carries each
+# goatbuilder-owed line into the run record and prints it when the run ends.
+- name: "spock-forward-origins | name each peer that was not read"
+  ansible.builtin.debug:
+    msg: >-
+      goatbuilder-owed: spock-forward-origins {{ item.item }} not read, it did
+      not answer over SSH ({{ item.msg | default('unreachable') | regex_replace('["\\\\]', '') | truncate(160) }}).
+      Its subscriptions' forward_origins are unchecked; when it is back, run
+      spock-mesh-wire.yml --limit {{ inventory_hostname }} to read them.
+  loop: "{{ spock_forward_origins_unread }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: "spock-forward-origins | collect subscriptions with forward_origins set"
+  ansible.builtin.set_fact:
+    spock_forward_origins_found: >-
+      {{ spock_forward_origins_found
+         + [item.0.item ~ ' ' ~ spock_forward_origins_row[0] ~ '.' ~ spock_forward_origins_row[1]
+            ~ ' (forward_origins=' ~ spock_forward_origins_row[3] ~ ')'] }}
+  vars:
+    # <database> TAB <subscription> TAB <0|1> TAB <forward_origins>
+    spock_forward_origins_row: "{{ item.1.split('\t') }}"
+  loop: >-
+    {{ spock_forward_origins_read.results | reject('in', spock_forward_origins_unread)
+       | list | subelements('stdout_lines') }}
+  loop_control:
+    label: "{{ item.0.item }}: {{ item.1 }}"
+  when:
+    - spock_forward_origins_row | length == 4
+    - spock_forward_origins_row[2] | trim == '1'
+
+- name: "spock-forward-origins | refuse subscriptions with forward_origins set"
+  ansible.builtin.fail:
+    msg: >-
+      GB-351 refusing to wire Spock: {{ spock_forward_origins_found | length }}
+      subscription(s) with forward_origins set: {{ spock_forward_origins_found | join('; ') }}.
+      A subscription with forward_origins set in a mesh replicates in a loop:
+      each change goes on to the next site and comes back, without end, while
+      the subscription still reads replicating and nothing is logged. Recreate
+      each one with forward_origins empty: on that host and database,
+      SELECT spock.sub_drop('<subscription>'); then run this playbook again,
+      which creates it with forward_origins := ARRAY[]::text[].
+  when: spock_forward_origins_found | default([]) | length > 0
