@@ -6,8 +6,10 @@ own encryption, Tang and FIPS steps (ops/rpi-base-image), with its root on an NV
 controller, and then held by doctor --target --live. The steps run unchanged except
 for what a GRUB machine needs: the root partition given by name, and the kernel
 command line in /etc/default/grub.d when there is no cmdline.txt."""
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -142,6 +144,33 @@ class TangdGoesWithTheRun(unittest.TestCase):
         self.assertIn("type_cleanup", trap)
         self.assertIn("type_cleanup() {", TYPE.read_text())
 
+
+
+TANGD_PATHS = [Path(d) / n for d in ("/usr/libexec", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib/tang") for n in ("tangd", "tangd-keygen")]
+
+
+class HostPreflight(unittest.TestCase):
+    """The type runs tangd on the host that runs the VM; a host without it stops before a VM is made."""
+
+    def test_a_host_without_tang_stops_before_the_vm(self):
+        if any(p.exists() for p in TANGD_PATHS):
+            self.skipTest("tang is installed on this machine")
+        with tempfile.TemporaryDirectory() as d:
+            stubs = Path(d) / "bin"
+            stubs.mkdir()
+            for t in ("qemu-img", "curl", "ssh", "ssh-keygen", "ansible-playbook", "xorriso", "goatbuilder"):
+                (stubs / t).write_text("#!/bin/sh\nexit 0\n")
+                (stubs / t).chmod(0o755)
+            env = dict(os.environ, PATH="%s:/usr/bin:/bin" % stubs, VM_IMAGES=str(Path(d) / "images"))
+            r = subprocess.run(["bash", str(ROOT / "ops/e2e/vm/run.sh"), "small-computer", "--goatbuilder", str(stubs / "goatbuilder"),
+                                "--work", str(Path(d) / "work")], capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("package tang", r.stderr)
+        self.assertNotIn("the VM:", r.stdout)
+
+    def test_run_sh_reads_the_types_preflight_before_the_vm(self):
+        src = (ROOT / "ops/e2e/vm/run.sh").read_text()
+        self.assertLess(src.index("type_preflight"), src.index("vm_up ||"))
 
 if __name__ == "__main__":
     unittest.main()

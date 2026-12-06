@@ -139,6 +139,8 @@ PY
 fi
 # The family the machine declares, for the record.
 FAMILY="${VM_FAMILY:-$(printf '%s\n' "$HOST_VARS" | sed -n 's/^platform_family: *//p' | head -1)}"
+# A type may check this machine for what its steps run here (type_preflight), before a VM is made.
+if declare -F type_preflight >/dev/null; then type_preflight >&2 || { echo "vm harness: $TYPE needs the above on this machine" >&2; exit 2; }; fi
 
 export HOME_REAL="$HOME"; export HOME="$WORK/home"; mkdir -p "$HOME/.ssh" "$WORK/bin" "$WORK/tmp"; chmod 700 "$HOME/.ssh"
 export TMPDIR="$WORK/tmp" GOAT_MESH_PROBE=0 GOAT_DOOR_OPEN=0 GOAT_AWS_MODE=none GOAT_SECRET_STORE=env GOAT_NO_FUN=1 GOAT_EXPLAIN=0 GOAT_ANSIBLE_TRUNK_REMOTE=origin GIT_LFS_SKIP_SMUDGE=1

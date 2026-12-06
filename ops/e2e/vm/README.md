@@ -33,6 +33,10 @@ cache (`VM_IMAGES`, default `~/.cache/goat-vm-images`).
   changed.
   Its `type_tree` function, where it has one, writes more of the synthetic
   goatnet's files into the clone before it is committed.
+  Its `type_preflight` function, where it has one, checks this machine for what
+  the type's steps run here before a VM is made, and the run stops with exit 2
+  naming what is missing: `small-computer` runs `tangd` here (packages `tang`,
+  `jose`, `socat`).
 - The cloud image's disk is not encrypted, so the synthetic goatnet declares the
   machine's group excluded from LUKS (`luks_volumes_mgmt_host: []`, in
   `group_vars/<group>/lab-disk.yml`), as a site with no encrypted volume does;
