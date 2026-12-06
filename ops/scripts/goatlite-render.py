@@ -427,6 +427,15 @@ luks_fido2_with_pin: false"""
         f'# lan_allowlist_cidr: the host is named, not addressed; set the LAN CIDR here to fence the LAN-only routes\nlan_allowlist_cidr: ""'
     inet = f.get("internet")
     if inet:
+        listen, listen_comment = "{{ mesh_ip_a }}", ""
+    else:
+        # The goat contexts dial goatlite_host; a peer site's router dials
+        # mesh_ip_a, which phase 8 or join-node records as the mesh address.
+        listen = "{{ '0.0.0.0' if goat_zenoh_connect_endpoints | default([]) else goatlite_host }}"
+        listen_comment = ("# The router listens on goatlite_host, where the goat contexts dial it. Once it\n"
+                          "# peers with another site's router (goat_zenoh_connect_endpoints), that router\n"
+                          "# dials its mesh address, so it listens on every address (mTLS still required).\n")
+    if inet:
         head = f"""# {n} — a goatlite goatnet grown to the internet (ADR 1213, docs/design/goatlite.md §6):
 # ONE box, enrollable from anywhere through its own relays, stood up by
 # docs/operations/goatnet-standup.md in its internet profile, tier ceiling 1.
@@ -776,7 +785,7 @@ zenoh_universal_read_cns:
   - goat-assay-probe-trial-peer
 zenoh_slot_pool_salt: "{{{{ lookup('env', '{up}_SLOT_POOL_SALT') }}}}"
 zenoh_slot_pool_size: 1000
-zenoh_listen_host_override: "{{{{ {'mesh_ip_a' if inet else 'goatlite_host'} }}}}"
+{listen_comment}zenoh_listen_host_override: "{listen}"
 goat_zenoh_rest_host: "127.0.0.1"
 # The fleet zenoh pin is the pqc-fips variant; the flag must move with it (row 25, F-260).
 goat_zenoh_fips_variant: true
