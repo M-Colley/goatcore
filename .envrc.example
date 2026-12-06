@@ -1516,6 +1516,9 @@ export FOUNDER_NET=""
 export FOUNDER_NJ_MB=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_NODE_DATA_DISK=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_NODE_LINK_PORT=""
 
 # ops/e2e/vm/founder.sh
@@ -1529,6 +1532,9 @@ export FOUNDER_OOB_INTERFACE=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_PRESET=""
+
+# ops/e2e/vm/founder.sh
+export FOUNDER_REBOOT_SETTLE=""
 
 # ops/e2e/vm/founder.sh
 export FOUNDER_SB_MB=""

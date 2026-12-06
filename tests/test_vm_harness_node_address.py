@@ -88,7 +88,7 @@ class NodeAddress(unittest.TestCase):
         self.assertIn("BG_FAMILY=$REAL_FAMILY; FB_FAMILY=$REAL_FAMILY", self.src)
         for s in ("$FB ansible_host=$FB_ADDR ansible_user=$FB_USER", "platform_family: $FB_FAMILY"):
             self.assertIn(s, self.src)
-        self.assertIn('if [ -n "$REAL" ]; then real_disk_unmanaged "$FBG"; else lab_disk_unencrypted "$FBG"; fi', self.src)
+        self.assertIn('if [ -n "$REAL" ]; then real_disk "$FBG"; else lab_disk_unencrypted "$FBG"; fi', self.src)
 
     def test_the_real_break_glass_machine_is_declared_as_reached(self):
         self.assertIn('if [ "$THEN" = breakglass ] && [ -z "$REAL" ]; then', self.src)
@@ -96,7 +96,7 @@ class NodeAddress(unittest.TestCase):
         self.assertIn("TP_FAMILY=$REAL_FAMILY; NJ_FAMILY=$REAL_FAMILY; BG_FAMILY=$REAL_FAMILY", self.src)
         for s in ("ansible_host=$BG_ADDR ansible_user=$BG_USER", "platform_family: $BG_FAMILY", "breakglass_oob_interface: $BG_OOB"):
             self.assertIn(s, self.src)
-        self.assertIn('[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "$BGG"; else lab_disk_unencrypted "$BGG"; fi', self.src)
+        self.assertIn('[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk "$BGG"; else lab_disk_unencrypted "$BGG"; fi', self.src)
         # The record says why the encryption check reads UNKNOWN for the machine it ran on.
         self.assertIn('[ -z "$REAL" ] || BG_ROOT_SAYS="the real machine\'s disk is left as it is and not measured (GB-481)"', self.src)
         self.assertIn("encryption check: $BG_ROOT_SAYS, so it reads UNKNOWN", self.src)
@@ -197,8 +197,8 @@ class RealDisk(unittest.TestCase):
     src = SCRIPT.read_text()
 
     def test_both_legs_declare_the_real_machines_disk_unmanaged(self):
-        for group in ("NJG", "TPG"):
-            self.assertIn(f'[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then real_disk_unmanaged "${group}"; '
+        for group, helper in (("NJG", "real_disk"), ("TPG", "real_disk_unmanaged")):
+            self.assertIn(f'[ -n "$STOPPED" ] || if [ -n "$REAL" ]; then {helper} "${group}"; '
                           f'else lab_disk_unencrypted "${group}"; fi', self.src)
 
     def test_the_helper_declares_the_exclusion_and_records_it(self):
