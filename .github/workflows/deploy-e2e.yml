@@ -44,8 +44,11 @@ on:
       - 'ops/goat-id-console/**'
       - 'crates/Cargo.toml'
       - 'crates/Cargo.lock'
-      - 'docs/operations/goatbuilder-first-run.md'
       - '.github/workflows/deploy-e2e.yml'
+      # No Markdown under the paths above is read by a job here, except the
+      # page doc-as-test runs (ops/e2e/hermetic.sh). A later pattern wins.
+      - '!**/*.md'
+      - 'docs/operations/goatbuilder-first-run.md'
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:

@@ -147,7 +147,9 @@ operator's nightly command, not a workflow.
 `ops/e2e/rehearsal.sh`, daily in the CI of the repository that carries the
 deployment's release records and live ladder rungs (this repository carries
 neither, so `deploy-e2e.yml` here runs the hermetic tier, the goat suite and
-the gates): for every open ladder candidate (a record
+the gates; on a pull request it starts for a change to the drivers and the
+paths they read, not for Markdown under them, except
+`docs/operations/goatbuilder-first-run.md`, which doc-as-test runs): for every open ladder candidate (a record
 in state `candidate`) the next step is `--from prod`; for every component whose
 dev rung carries an rc deviation with no open record, `--from dev`. Both
 `rc.sh --dry-run` and `goatbuilder release --dry-run` rehearse it, and the run
