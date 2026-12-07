@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie, small-computer, scapegoat]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie, small-computer, scapegoat, goatrope]
         # Ubuntu 26.04 runs in CI; the host-class family keeps 26.04 'not built' until
         # every type passes it. Each exclude is a type not yet passing on 26.04, and the
         # change that makes it pass removes its line.
