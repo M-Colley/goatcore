@@ -109,9 +109,24 @@ func (s *Store) finishReissue(ctx context.Context, id, status, resultJSON, errMs
 	if status == ActionDone && !s.owns(p.OwnerSite) {
 		return nil, ErrNotOwnerSite
 	}
+	// The resend after a reissue hands over both keys, so the one not
+	// replaced comes from this site's table (proposal_keys.go).
+	one := []Proposal{p}
+	if err := s.applyLocalKeys(ctx, tx, one); err != nil {
+		return nil, err
+	}
+	p = one[0]
 	refused := status == ActionDone && !actionEligible(p.Status)
 	if refused {
 		_, err = tx.ExecContext(ctx, `UPDATE onboard_actions SET status = $1, result_json = '{}', error = $2, finished_at = $3 WHERE id = $4`, ActionFailed, "reissue result refused: proposal is no longer onboarded", time.Now().Unix(), id)
+	} else if status == ActionDone && (setupKey != "" || handsetKey != "") && s.localProposalKeys {
+		err = holdProposalKeys(ctx, tx, p.ID, setupKey, handsetKey)
+		if setupKey != "" {
+			p.SetupKey = setupKey
+		}
+		if handsetKey != "" {
+			p.HandsetKey = handsetKey
+		}
 	} else if status == ActionDone && (setupKey != "" || handsetKey != "") {
 		_, err = tx.ExecContext(ctx, `UPDATE onboard_proposals SET
             setup_key = CASE WHEN $1 <> '' THEN $2 ELSE setup_key END,

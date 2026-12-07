@@ -9,11 +9,12 @@ import (
 
 // LocalTables hold one site's own state and never replicate (design
 // island-mode-multi-writer.md §3.2). They exist only in a store opened with a
-// site (migration versions 7 to 9); spock_mesh_admin_local_tables lists them,
+// site (migration versions 7 to 10); spock_mesh_admin_local_tables lists them,
 // and ops/ci/check-admin-repset-tables.py holds the two lists equal.
 // operator_key_secrets holds an approved operator key's secret until its one
-// collection (operatorkey_secret.go).
-var LocalTables = []string{"ssh_key_installs", "offboard_claims", "operator_key_secrets"}
+// collection (operatorkey_secret.go). onboard_proposal_keys holds a person's
+// NetBird keys at the proposal's owner site (proposal_keys.go).
+var LocalTables = []string{"ssh_key_installs", "offboard_claims", "operator_key_secrets", "onboard_proposal_keys"}
 
 // localTablesSQL is migration version 7, applied only by a store opened with a
 // site. It moves the installer's reports on an ssh key off the replicated
@@ -150,6 +151,16 @@ func (s *Store) effectiveStatus(args []any) (string, []any) {
 	          (SELECT 1 FROM offboard_claims c WHERE c.proposal_id = onboard_proposals.id AND c.site = $%d
 	                AND c.claimed_at >= onboard_proposals.offboard_requested_at)
 	         THEN 'offboarding' ELSE status END)`, len(args)), args
+}
+
+// applyLocalRows gives proposals read from onboard_proposals what this site's
+// own tables hold for them: the keys (proposal_keys.go) and the offboard
+// claims.
+func (s *Store) applyLocalRows(ctx context.Context, ps []Proposal) error {
+	if err := s.applyLocalKeys(ctx, s.db, ps); err != nil {
+		return err
+	}
+	return s.applyLocalClaims(ctx, ps)
 }
 
 // applyLocalClaims gives each proposal this site holds a claim on its current

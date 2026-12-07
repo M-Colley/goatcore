@@ -392,7 +392,7 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.applyLocalClaims(ctx, ps); err != nil {
+	if err := s.applyLocalRows(ctx, ps); err != nil {
 		return nil, err
 	}
 	return ps, nil
@@ -409,7 +409,7 @@ func (s *Store) GetProposal(ctx context.Context, id string) (*Proposal, error) {
 		return nil, err
 	}
 	one := []Proposal{p}
-	if err := s.applyLocalClaims(ctx, one); err != nil {
+	if err := s.applyLocalRows(ctx, one); err != nil {
 		return nil, err
 	}
 	return &one[0], nil
@@ -664,7 +664,7 @@ func (s *Store) ListDepartures(ctx context.Context) ([]Proposal, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list departures: %w", err)
 	}
-	if err := s.applyLocalClaims(ctx, ps); err != nil {
+	if err := s.applyLocalRows(ctx, ps); err != nil {
 		return nil, err
 	}
 	return ps, nil
@@ -832,9 +832,21 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	if collabActivated {
 		activatedInt = 1
 	}
-	owned, args := s.ownerFilter("owner_site", []any{status, setupKey, setupKey, handsetKey, handsetKey, bundlePath, bundlePath, note, note,
+	// With onboard_proposal_keys the keys go to this site's table in the same
+	// transaction and the row's key columns are left as they are, empty
+	// (proposal_keys.go).
+	rowSetup, rowHandset := setupKey, handsetKey
+	if s.localProposalKeys {
+		rowSetup, rowHandset = "", ""
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set proposal result: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	owned, args := s.ownerFilter("owner_site", []any{status, rowSetup, rowSetup, rowHandset, rowHandset, bundlePath, bundlePath, note, note,
 		collabAccount, collabAccount, activatedInt, id})
-	res, err := s.db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_proposals SET status = $1,
 		   setup_key      = CASE WHEN $2 <> '' THEN $3 ELSE setup_key      END,
 		   handset_key    = CASE WHEN $4 <> '' THEN $5 ELSE handset_key    END,
@@ -850,7 +862,16 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
+		_ = tx.Rollback()
 		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
+	}
+	if s.localProposalKeys {
+		if err := holdProposalKeys(ctx, tx, id, setupKey, handsetKey); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit proposal result: %w", err)
 	}
 	return nil
 }
@@ -1059,8 +1080,14 @@ func (s *Store) ArchiveProposal(ctx context.Context, id, reason string) (bool, e
 // previously still asks for the old 90-day key, which the mint now
 // refuses, so without it every such restore lands straight in `failed`.
 func (s *Store) RestoreProposal(ctx context.Context, id, actor string) (bool, error) {
+	// With onboard_proposal_keys the setup key this site holds is emptied in
+	// the same statement; a restore that moves no row is rolled back with it.
+	emptyHeld := ""
+	if s.localProposalKeys {
+		emptyHeld = `WITH held AS (UPDATE onboard_proposal_keys SET setup_key = '' WHERE proposal_id = $5) `
+	}
 	return s.reenterApproved(ctx, id, ProposalArchived,
-		`UPDATE onboard_proposals SET status = $1, manifest_json = $2, setup_key = '', bundle_path = '',
+		emptyHeld+`UPDATE onboard_proposals SET status = $1, manifest_json = $2, setup_key = '', bundle_path = '',
 		        restored_by = $3, restored_at = $4
 		   WHERE id = $5 AND status = $6`,
 		func(manifest string) []any {

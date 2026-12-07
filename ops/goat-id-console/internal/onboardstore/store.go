@@ -37,7 +37,8 @@ var schemaSQL string
 // revocation ledger goat_revocations (ledger.go), version 6 the release
 // outcomes onboard_action_outcomes (outcomes.go), versions 7 and 8 this site's
 // own tables (local.go), version 9 the operator keys' secrets held at the
-// approving site (operatorkey_secret.go); they are applied
+// approving site (operatorkey_secret.go), version 10 a person's NetBird keys
+// held at the proposal's owner site (proposal_keys.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
 var Migrations = []pgstore.Migration{
@@ -50,6 +51,7 @@ var Migrations = []pgstore.Migration{
 	{Version: 7, SQL: localTablesSQL},
 	{Version: 8, SQL: offboardClaimsSQL},
 	{Version: 9, SQL: operatorKeySecretsSQL},
+	{Version: 10, SQL: proposalKeysSQL},
 }
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
@@ -83,6 +85,9 @@ type Store struct {
 	// localSecrets is whether the database holds operator_key_secrets
 	// (operatorkey_secret.go).
 	localSecrets bool
+	// localProposalKeys is whether the database holds onboard_proposal_keys
+	// (proposal_keys.go).
+	localProposalKeys bool
 }
 
 // Option configures Open.
@@ -263,6 +268,10 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		return nil, err
 	}
 	if st.localSecrets, err = openLocalSecrets(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if st.localProposalKeys, err = openLocalProposalKeys(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

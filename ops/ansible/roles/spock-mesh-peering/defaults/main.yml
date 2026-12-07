@@ -138,16 +138,19 @@ spock_mesh_databases:
 # ops/goat-zenoh-portal/internal/registry/migrations/
 # (tests/schema-floor/run.sh).
 #
-# id_console_onboard, version 9 (design island-mode-multi-writer.md section
+# id_console_onboard, version 10 (design island-mode-multi-writer.md section
 # 3.2): version 9 moves an approved operator key's secret out of the
 # replicated operator_keys row into operator_key_secrets, a table each site
 # keeps to itself; a console below it would still write the secret into the
-# replicated row, and every site would hold it. The floor names a version in
+# replicated row, and every site would hold it. Version 10 moves a person's
+# setup key and handset key out of the replicated onboard_proposals row into
+# onboard_proposal_keys, kept at the proposal's owner site; a console below it
+# would still write both keys into the replicated row. The floor names a version in
 # the Migrations list of ops/goat-id-console/internal/onboardstore/store.go
 # (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
   portal_registry: 27
-  id_console_onboard: 9
+  id_console_onboard: 10
 
 # Where each admin store with a floor is: its database and the schema its
 # tables are in. Both come from the store role's own defaults, which
@@ -348,6 +351,7 @@ spock_mesh_admin_local_tables:
     - ssh_key_installs
     - offboard_claims
     - operator_key_secrets
+    - onboard_proposal_keys
   id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary
