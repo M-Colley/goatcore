@@ -992,6 +992,14 @@ pub fn declared_absent(t: &Table, cname: &str, member: &str) -> Option<String> {
     absent.then(|| gn.clone())
 }
 
+/// Whether deviation scope `scope` belongs to the lite sidecar: a goatnet it
+/// declares, or a member group of one (what `goatlite-render.py` writes).
+pub fn lite_scope(t: &Table, scope: &str) -> bool {
+    t.lite
+        .iter()
+        .any(|gn| gn == scope || t.goatnets.get(gn).is_some_and(|g| members_of(g).iter().any(|m| m == scope)))
+}
+
 pub fn deviation_scope(spec: &Value, member: &str, goatnet: &str) -> Option<String> {
     let devs = deviations(spec);
     for scope in [member, goatnet] {

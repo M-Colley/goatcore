@@ -2409,6 +2409,42 @@ mod tests {
         );
     }
 
+    /// A grown goatlite: its render declared the republisher absent in the lite
+    /// sidecar (no standup phase deploys it), and a peering's phase 12 is what
+    /// deploys it, so the rendered core half takes the fleet pin.
+    #[test]
+    fn a_goatlite_render_absent_gives_the_republisher_its_fleet_pin() {
+        let mut a = p("xab", true);
+        a["deployment"] = json!("rendered");
+        let d = repo_with_site(json!([a]), "# none\n");
+        with_owners(d.path());
+        let pins = d.path().join("ops/pins");
+        std::fs::write(
+            pins.join("fleet-pins.yaml"),
+            "goatnets: {}\ncomponents:\n  goat-fed-republisher:\n    var: goat_fed_republisher_image\n    \
+             fleet: ghcr.io/{{ ghcr_org }}/goat-fed-republisher@sha256:22\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pins.join("lite-pins.yaml"),
+            "goatnets:\n  dev:\n    members: [dev_hosts]\ncomponents:\n  goat-fed-republisher:\n    \
+             deviations:\n      dev:\n        absent: true\n        reason: deployed by no standup phase\n",
+        )
+        .unwrap();
+        run(d.path(), &opts(false)).unwrap();
+        let core = std::fs::read_to_string(
+            d.path()
+                .join("ops/ansible/group_vars/xab_core/peering-deployment.yml"),
+        )
+        .unwrap();
+        for frag in [
+            "goat_fed_republisher_image: \"ghcr.io/{{ ghcr_org }}/goat-fed-republisher@sha256:22\"",
+            "# goat_fed_republisher_image: ops/pins/fleet-pins.yaml components.goat-fed-republisher.fleet (ops/pins/lite-pins.yaml declares it absent for the goatlite's standup",
+        ] {
+            assert!(core.contains(frag), "{frag}\n---\n{core}");
+        }
+    }
+
     /// goat-peering-spire's own default for the bundle endpoint port.
     fn spire_role(d: &Path) {
         let r = d.join("ops/ansible/roles/goat-peering-spire/defaults");
