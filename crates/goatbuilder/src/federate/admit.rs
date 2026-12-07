@@ -1446,15 +1446,15 @@ pub fn admit(
     }
     // Where their CA goes for the edge router: the controller-side file the
     // edge role copies (goat_zenoh_edge_partner_ca_path), unless the role
-    // installs it from <work>/theirs-ca.pem itself (goat_zenoh_edge_install_certs).
+    // installs it from <work>/theirs-ca.pem itself (goat_zenoh_edge_install_certs,
+    // read as allocate and phase 12 read it: the edge group, else peering_edges,
+    // else all).
     let edge_ca = edge_partner_ca_path(repo, edge_group);
-    let role_installs =
-        super::preflight::group_var(repo, edge_group, "goat_zenoh_edge_install_certs")
-            .is_some_and(|v| matches!(v.trim(), "true" | "True" | "yes" | "1"));
+    let role_installs = super::peering_files::installs_certs(repo, edge_group);
     if edge_ca.is_none() && !role_installs {
         return fail(
             "GB-194",
-            format!("nothing says where their CA goes for the edge router: set goat_zenoh_edge_partner_ca_path (or goat_zenoh_edge_install_certs) in group_vars/{edge_group}/"),
+            format!("nothing says where their CA goes for the edge router: set goat_zenoh_edge_partner_ca_path in group_vars/{edge_group}/, or goat_zenoh_edge_install_certs: true in group_vars/{edge_group}/, group_vars/peering_edges/ or group_vars/all/"),
             "declare it, make a new plan, and deploy again",
         );
     }

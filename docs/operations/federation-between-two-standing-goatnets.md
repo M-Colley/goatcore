@@ -119,6 +119,13 @@ two goatlites has not yet run to the end: treat it as a first run.
      `<state_dir>/<goatnet>-ca/ca.key.age`) is opened in phase 8 only with
      `goat_federation_ca_key_from_age: true` in the edge group's group_vars (or
      `FED_CA_KEY_FROM_AGE=1`); without it the run stops at phase 8, after phases 1 to 7;
+   - when `goatbuilder` runs on another machine than the edge host (a laptop or a workspace),
+     `goat_zenoh_edge_install_certs: true` in a hand-written file under
+     `ops/ansible/group_vars/<edge_group>/` (for example `certs.yml`), or under
+     `group_vars/peering_edges/` or `group_vars/all/` for every edge. Phase 8 places the leaves
+     and our CA on the machine that runs `goatbuilder`, and the role then copies them to the edge;
+     `goatbuilder` does not read the switch from a site group's group_vars. Without it, phase 12
+     refuses ([GB-275](../reference/errors/GB-275.md)). Set it before `allocate` (step 3);
    - `environments[].peering_directory` (the directory's `url`, and `ca_cert` if its
      certificate is not a public one);
    - the edge and core in your site inventory, if the peering does not name `hosts:`;

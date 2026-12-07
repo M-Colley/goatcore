@@ -128,9 +128,12 @@ pub fn refusal(
         "GB-275: phase 12 deploys the edge router of {edge_group} on {named}, which is not this machine, \
          and goat_zenoh_edge_install_certs is off for {edge_group}: the edge mounts {files}, which phase 8 \
          placed in {pki} on this machine and nothing copies to that host, so the edge would start with \
-         nothing to mount and never reach the core. Set goat_zenoh_edge_install_certs: true for \
-         {edge_group} (the role then installs the leaves, the partner's CA and our CA's certificate \
-         from this machine, never a CA key), run goatbuilder federate allocate again when the \
+         nothing to mount and never reach the core. Set goat_zenoh_edge_install_certs: true in a hand-written \
+         file under ops/ansible/group_vars/{edge_group}/ (for example \
+         ops/ansible/group_vars/{edge_group}/certs.yml), or under group_vars/peering_edges/ or \
+         group_vars/all/ for every edge; goatbuilder does not read it from a site group's group_vars (the role then \
+         installs the leaves, the partner's CA and our CA's certificate from this machine, never a CA \
+         key), run goatbuilder federate allocate again when the \
          deployment is rendered, and resume from phase 12. If this machine is that host, mark it \
          ansible_connection=local in the inventory instead."
     ))
@@ -205,6 +208,8 @@ mod tests {
             "/var/lib/goat-federation/xab/pki/",
             "goat_zenoh_edge_our_ca_path, goat_zenoh_edge_outward_cert",
             "goat_zenoh_edge_install_certs: true",
+            "ops/ansible/group_vars/xab_edge/certs.yml",
+            "group_vars/peering_edges/",
             "never a CA key",
             "ansible_connection=local",
         ] {

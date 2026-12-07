@@ -2919,3 +2919,31 @@ fn the_edge_partner_ca_file_is_written_from_the_certificates_the_check_read() {
         "the partner CA file on the edge is the certificates read, in standard form"
     );
 }
+
+/// Where their CA goes for the edge router is read the way Ansible reads it:
+/// `goat_zenoh_edge_install_certs: true` set for every edge in
+/// group_vars/peering_edges/ (the edge group's parent) means the role installs
+/// it, so phase 10 goes on to its approval stop instead of refusing with GB-194.
+#[test]
+fn install_certs_set_in_peering_edges_says_where_their_ca_goes() {
+    let w = world();
+    let gv = w.repo.join("ops/ansible/group_vars/hello-ally_edge/peering.yml");
+    let text = std::fs::read_to_string(&gv).unwrap();
+    let text: String = text
+        .lines()
+        .filter(|l| !l.starts_with("goat_zenoh_edge_partner_ca_path:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&gv, text).unwrap();
+    let parent = w.repo.join("ops/ansible/group_vars/peering_edges");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(parent.join("certs.yml"), "goat_zenoh_edge_install_certs: true\n").unwrap();
+    let plan = ready(&w, true);
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let said = says(&out);
+    assert!(!said.contains("GB-194"), "{said}");
+    assert!(
+        out.status.success() && rows(&v, "stopped").iter().any(|d| d.starts_with("GB-197")),
+        "phase 10 reaches its approval stop: {said}"
+    );
+}
