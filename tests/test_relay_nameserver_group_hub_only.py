@@ -55,6 +55,9 @@ class NetBird:
 
             def do_GET(self):
                 if self.path == "/api/dns/nameservers":
+                    # A (code, body) tuple stands in for a failed read.
+                    if isinstance(api.nameservers, tuple):
+                        return self._send(*api.nameservers)
                     return self._send(200, api.nameservers)
                 if self.path == "/api/groups":
                     return self._send(200, [{"id": "g-all", "name": "All"}])
@@ -161,5 +164,24 @@ def test_one_site_creates(tmp_path):
         out = run(tmp_path, nb, hub=None, spock="none")
         assert out.returncode == 0, out.stdout + out.stderr
         assert nb.writes == [("POST", "/api/dns/nameservers")], nb.writes
+    finally:
+        nb.close()
+
+
+# A failed read of the existing groups is not "no group": taking the create
+# path on it, at the hub, would add a second <prefix>-mesh-dns beside the one
+# the read missed. Each stops with exit 1 before any write and before the
+# class 5 check.
+@pytest.mark.parametrize("answer", [(500, {"message": "internal error"}), (401, {"message": "token invalid"}),
+                                    (200, {"not": "a list"}), (200, [{"no": "name"}, "x"])])
+def test_a_failed_read_of_the_existing_groups_creates_nothing(tmp_path, answer):
+    nb = NetBird(answer)
+    try:
+        out = run(tmp_path, nb, hub="zagros_a")
+        text = out.stdout + out.stderr
+        assert out.returncode == 1, text
+        assert "cannot read the existing nameserver groups" in text, text
+        assert nb.writes == [], nb.writes
+        assert not (tmp_path / "docker.log").exists(), "stops before the class 5 check"
     finally:
         nb.close()

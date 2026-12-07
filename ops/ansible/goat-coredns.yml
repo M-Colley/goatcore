@@ -405,6 +405,7 @@
       become: false   # an HTTPS call from the operator's machine: no local sudo
       when: mesh_dns_register_group | bool and mesh_dns_group is not none
       register: ns_update
+      tags: [netbird-nameserver]
 
     # ------------------------------------------------------------------
     # Handset nameserver group (ADR 1175 decision 5, mobile-device-onboarding.md
@@ -419,7 +420,6 @@
     # OBSERVER, so every DNS query from a connected phone reaches CoreDNS, which
     # forwards non-mesh names upstream. Desktops keep the match-domain group.
     # ------------------------------------------------------------------
-      tags: [netbird-nameserver]
 
     - name: Resolve the <SITE_PREFIX>-HANDSET group (handset DNS)
       ansible.builtin.uri:

@@ -12,9 +12,12 @@
 #   0  "one site: no subscription"           Spock, but this site subscribes to no other
 #   3  "cut off: <name> <status>, ..."       a subscription that is not replicating
 #   2  "cannot read: <why>"                  the state cannot be read: a caller refuses, as if cut off
+#   4  "cannot read: <why>"                  Spock is on the database, its subscriptions cannot be read:
+#                                            as 2, and the site may be one of several (a caller with no
+#                                            declared hub refuses)
 #
 # A caller that creates or deletes class 5 state (netbird-acl-cutover.yml) runs
-# it on the site's primary and refuses on exit 3 or 2. The partition harness
+# it on the site's primary and refuses on any exit but 0. The partition harness
 # runs it against a site it has cut off.
 set -uo pipefail
 
@@ -46,8 +49,8 @@ if [ "$has" != "t" ]; then
   exit 2
 fi
 if ! subs=$(q "SELECT subscription_name, status FROM spock.sub_show_status() ORDER BY 1" 2>&1); then
-  echo "cannot read: $container/$db: $(printf '%s' "$subs" | tail -1)"
-  exit 2
+  echo "cannot read: $container/$db: Spock is present, its subscriptions are not: $(printf '%s' "$subs" | tail -1)"
+  exit 4
 fi
 if [ -z "$subs" ]; then
   echo "one site: no subscription"

@@ -126,12 +126,14 @@ class NetBird:
 
 # A stand-in for `docker exec <container> psql ...` on the site's primary: it
 # answers the two reads spock-cut-off.sh makes from FAKE_SPOCK ("none" = no
-# Spock; "fail" = psql fails; otherwise "<name>=<status>,..."), and records each
-# SQL it was given, so a test can show the read wrote nothing.
+# Spock; "fail" = psql fails; "subfail" = Spock is there but its subscriptions
+# cannot be read; otherwise "<name>=<status>,..."), and records each SQL it was
+# given, so a test can show the read wrote nothing.
 FAKE_DOCKER = """#!/usr/bin/env bash
 sql="${@: -1}"
 printf '%s\n' "$sql" >> "$FAKE_DOCKER_LOG"
 case "$FAKE_SPOCK" in fail) echo "psql: connection refused" >&2; exit 2;; esac
+case "$FAKE_SPOCK:$sql" in subfail:*sub_show_status*) echo "ERROR: permission denied for function sub_show_status" >&2; exit 1;; esac
 case "$sql" in
   *to_regnamespace*) [ "$FAKE_SPOCK" = none ] && echo f || echo t ;;
   *sub_show_status*) IFS=, ; for kv in $FAKE_SPOCK; do printf '%s|%s\n' "${kv%%=*}" "${kv#*=}"; done ;;
@@ -423,6 +425,8 @@ def test_the_hub_is_compared_by_its_spock_node_name(tmp_path, drifted_and_missin
     ("none", True, "it declares a netbird_mgmt replication set"),
     ("sub_zagros_elburz=replicating", False, "replicating: 1 subscription(s)"),
     ("sub_zagros_elburz=disabled", False, "cut off: sub_zagros_elburz disabled"),
+    # Spock on the NetBird database, its subscriptions unreadable: it may be one of several sites.
+    ("subfail", False, "Spock is present, its subscriptions are not"),
 ])
 def test_several_sites_with_no_hub_declared_refuse(tmp_path, drifted_and_missing, spock, mesh, shown):
     nb = drifted_and_missing
@@ -431,3 +435,32 @@ def test_several_sites_with_no_hub_declared_refuse(tmp_path, drifted_and_missing
     assert out.returncode != 0 and "GB-295" in text, text
     assert "the goatnet declares no hub (goatnet_hub_site)" in text and shown in text, text
     assert nb.writes == [], nb.writes
+
+
+@needs_ansible
+def test_the_hub_with_its_subscriptions_unreadable_refuses(tmp_path, drifted_and_missing):
+    nb = drifted_and_missing
+    out = run(tmp_path, nb, "mode=apply", at=site(tmp_path, hub="zagros_a", spock="subfail", intra=True))
+    text = out.stdout + out.stderr
+    assert out.returncode != 0 and "GB-295" in text and "Spock is present, its subscriptions are not" in text, text
+    assert nb.writes == [], nb.writes
+
+
+CUT_OFF = REPO / "ops" / "postgres" / "spock" / "cut-off" / "spock-cut-off.sh"
+
+
+@pytest.mark.parametrize("spock,rc,line", [
+    ("none", 0, "one site: no Spock"),
+    ("", 0, "one site: no subscription"),
+    ("sub_zagros_elburz=replicating", 0, "replicating: 1 subscription(s)"),
+    ("sub_zagros_elburz=down", 3, "cut off: sub_zagros_elburz down"),
+    ("fail", 2, "cannot read: postgres-a/netbird: psql: connection refused"),
+    # Spock answered, its subscriptions did not: a caller counts this as several sites.
+    ("subfail", 4, "cannot read: postgres-a/netbird: Spock is present, its subscriptions are not: "
+                   "ERROR: permission denied for function sub_show_status"),
+])
+def test_spock_cut_off_exit_codes(tmp_path, spock, rc, line):
+    at = site(tmp_path, spock=spock)
+    env = dict(os.environ, PATH=at["PATH"], FAKE_SPOCK=spock, FAKE_DOCKER_LOG=at["FAKE_DOCKER_LOG"])
+    out = subprocess.run(["bash", str(CUT_OFF), "postgres-a", "netbird"], env=env, capture_output=True, text=True, timeout=30)
+    assert (out.returncode, out.stdout.strip()) == (rc, line), out.stdout + out.stderr

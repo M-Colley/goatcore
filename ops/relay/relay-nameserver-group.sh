@@ -56,13 +56,22 @@ if [ -z "$all_group_id" ]; then
   exit 1
 fi
 
-existing=$(api GET /dns/nameservers 2>/dev/null | PREFIX="$prefix" python3 -c "
+# A read that fails is not "no group": the create path on it would add a
+# second group beside the one it missed. curl -f fails on an HTTP error; the
+# answer must be a list of groups, each with a name.
+if ! listing=$(curl -skf -H "Authorization: Token $NETBIRD_API_TOKEN" "$mgmt_url/api/dns/nameservers" 2>&1) \
+  || ! existing=$(printf '%s' "$listing" | PREFIX="$prefix" python3 -c "
 import os,sys,json
 groups=json.load(sys.stdin)
+if not isinstance(groups, list) or not all(isinstance(g, dict) and isinstance(g.get('name'), str) for g in groups):
+    sys.exit(1)
 p=os.environ['PREFIX'].lower()
-matches=[g for g in groups if p in g.get('name','').lower()]
+matches=[g for g in groups if p in g['name'].lower()]
 print(matches[0]['id'] if matches else '')
-" 2>/dev/null)
+" 2>/dev/null); then
+  err "cannot read the existing nameserver groups (GET $mgmt_url/api/dns/nameservers), so this run neither updates nor creates one. Nothing was written."
+  exit 1
+fi
 
 payload="{
   \"name\": \"${prefix}-mesh-dns\",

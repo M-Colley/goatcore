@@ -4342,7 +4342,7 @@ entries:
       - enforce with the Default policy action delete
       - the teardown play, which only deletes
       - "the run was at a site whose Spock node is not goatnet_hub_site, or at the hub while it is cut off (the message names the subscription and its state)"
-      - "the goatnet has more than one site (the site declares a netbird_mgmt replication set, or its NetBird database subscribes to another site) and declares no goatnet_hub_site"
+      - "the goatnet has more than one site (the site declares a netbird_mgmt replication set, its NetBird database subscribes to another site, or that database has Spock and its subscriptions cannot be read) and declares no goatnet_hub_site"
     fixes:
       - "wait for the heal; the hub then runs ops/ansible/netbird-acl-bootstrap.yml and netbird-acl-cutover.yml without cut_off and makes the creates and deletes"
       - "declare the hub's Spock node as goatnet_hub_site in the goatnet's group_vars (docs/design/island-mode-multi-writer.md, the hub's authority), then run it at the hub"

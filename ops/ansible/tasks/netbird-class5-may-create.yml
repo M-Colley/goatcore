@@ -13,9 +13,11 @@
 # when intra_site_pair. The site's Spock state is read on its primary with
 # ops/postgres/spock/cut-off/spock-cut-off.sh; at the hub a state it cannot
 # read counts as cut off. A goatnet is of more than one site when the site
-# declares a netbird_mgmt replication set (spock_mesh_databases) or its
-# NetBird database subscribes to another site; with no goatnet_hub_site there
-# it refuses, as the *-at-hub plays do. One site: nothing applies.
+# declares a netbird_mgmt replication set (spock_mesh_databases), its NetBird
+# database subscribes to another site, or that database has Spock and its
+# subscriptions cannot be read (spock-cut-off.sh exit 4); with no
+# goatnet_hub_site there it refuses, as the *-at-hub plays do. One site:
+# nothing applies.
 #
 # Needs: target_site, or class5_hosts_group (the inventory group of the site's
 # hosts), or class5_hosts (the site's hosts as a list, for a play that runs on
@@ -54,7 +56,7 @@
   vars:
     _rc: "{{ _c5_spock.rc | default(-1) if _c5_spock is not skipped else -1 }}"
     _line: "{{ (_c5_spock.stdout | default('') | trim).splitlines() | last | default('') }}"
-    _subscribes: "{{ (_rc | int) == 3 or ((_rc | int) == 0 and _line is match('replicating: ')) }}"
+    _subscribes: "{{ (_rc | int) in [3, 4] or ((_rc | int) == 0 and _line is match('replicating: ')) }}"
     _multi: "{{ _c5_declared_mesh | bool or _subscribes | bool }}"
   ansible.builtin.set_fact:
     _c5_why: >-
