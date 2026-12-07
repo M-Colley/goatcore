@@ -591,13 +591,13 @@ mod tests {
         assert_eq!(verify_component(b"other\n", BILLIE, Format::Sigstore, &BILLIE_C, &root).unwrap_err().check, "signature");
     }
 
-    // goatrope 0.4.1 (gate J21), the network tap's own software, signed by its release
+    // goatrope 0.4.2 (gate J21), the network tap's own software, signed by its release
     // workflow with cosign's older bundle over SHA256SUMS: the file the public row pins.
-    const GOATROPE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/goatrope-v0.4.1/SHA256SUMS");
-    const GOATROPE: &str = include_str!("../../tests/fixtures/signature/goatrope-v0.4.1/SHA256SUMS.cosign-bundle");
+    const GOATROPE_SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/goatrope-v0.4.2/SHA256SUMS");
+    const GOATROPE: &str = include_str!("../../tests/fixtures/signature/goatrope-v0.4.2/SHA256SUMS.cosign-bundle");
     const GOATROPE_C: Component = Component {
         repo: "USAREUR-AF/goatrope",
-        tag: "goatrope-v0.4.1",
+        tag: "goatrope-v0.4.2",
         signer: "https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml",
     };
 
@@ -605,7 +605,7 @@ mod tests {
     fn item_9_goatrope_published_bundle_is_accepted_at_the_public_rows_pin() {
         let root = TrustRoot::parse(super::super::EMBEDDED_ROOT, "embedded").unwrap();
         let v = verify_component(GOATROPE_SUMS, GOATROPE, Format::Cosign, &GOATROPE_C, &root).unwrap();
-        assert_eq!(v.identity, format!("{}@refs/tags/goatrope-v0.4.1", GOATROPE_C.signer));
+        assert_eq!(v.identity, format!("{}@refs/tags/goatrope-v0.4.2", GOATROPE_C.signer));
         // The fixture is the file the public row pins; its one archive serves both
         // architectures, and its play runs from that archive (`release.play`).
         let pins: serde_yaml::Value =
@@ -613,7 +613,7 @@ mod tests {
         let row = &pins["components"]["goatrope"];
         assert_eq!(
             row["fleet"].as_str().unwrap(),
-            format!("USAREUR-AF/goatrope@goatrope-v0.4.1@sha256:{}", hex(&Sha256::digest(GOATROPE_SUMS)))
+            format!("USAREUR-AF/goatrope@goatrope-v0.4.2@sha256:{}", hex(&Sha256::digest(GOATROPE_SUMS)))
         );
         assert_eq!(row["var"].as_str(), Some("goatrope_release"));
         assert_eq!(row["artifact_type"].as_str(), Some("release"));
@@ -625,7 +625,7 @@ mod tests {
         let sums = String::from_utf8_lossy(GOATROPE_SUMS);
         for arch in ["amd64", "arm64"] {
             let file = row["release"]["files"][arch].as_str().unwrap();
-            assert_eq!(file, "goatrope-0.4.1.tar.gz", "{arch}");
+            assert_eq!(file, "goatrope-0.4.2.tar.gz", "{arch}");
             assert!(sums.lines().any(|l| l.split_whitespace().nth(1) == Some(file)), "{arch}: {file} is not a line of the signed SHA256SUMS");
         }
         // Another tag, another workflow of the repository, or other bytes are refused.

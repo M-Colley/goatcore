@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const GOATROPE: &str = "USAREUR-AF/goatrope@goatrope-v0.4.1@sha256:469be7448b4d92120eeb903b19fbd7cf018601e603f7c8cadc342635526bf507";
+const GOATROPE: &str = "USAREUR-AF/goatrope@goatrope-v0.4.2@sha256:da552c1da54edf58970dd15453bc2fe50884090a1a7bc69b6ac9fb4f4ec2c764";
 const GROUPS: [&str; 4] = [
     "zagros_hosts",
     "zagros_network_tap_hosts",

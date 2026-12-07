@@ -580,10 +580,10 @@ components:
     rollback: pin-revert
     var: goatrope_release
     artifact_type: release
-    fleet: "USAREUR-AF/goatrope@goatrope-v0.4.1@sha256:469be7448b4d92120eeb903b19fbd7cf018601e603f7c8cadc342635526bf507"
+    fleet: "USAREUR-AF/goatrope@goatrope-v0.4.2@sha256:da552c1da54edf58970dd15453bc2fe50884090a1a7bc69b6ac9fb4f4ec2c764"
     release:
       checksums: SHA256SUMS
-      files: {amd64: goatrope-0.4.1.tar.gz, arm64: goatrope-0.4.1.tar.gz}
+      files: {amd64: goatrope-0.4.2.tar.gz, arm64: goatrope-0.4.2.tar.gz}
       signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
       play: deploy/ansible/goatrope-deploy.yml
   # scapegoat, the C2 side of a sensor link: it keeps the sensor sending and
