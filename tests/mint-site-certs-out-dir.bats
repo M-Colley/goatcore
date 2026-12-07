@@ -90,7 +90,10 @@ EOF
   mkdir -p "$FAKE/ops/enrollment/cmd/cert-sign" "$BATS_TEST_TMPDIR/gobin"
   printf 'module example.org/enrollment\n\ngo 1.26.11\n' > "$FAKE/ops/enrollment/go.mod"
   printf '#!/bin/sh\necho "go: build failed" >&2\nexit 2\n' > "$BATS_TEST_TMPDIR/gobin/go"
-  chmod +x "$BATS_TEST_TMPDIR/gobin/go"
+  # The C toolchain the build needs is present (stubs), so the build itself fails.
+  printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/gobin/gcc"
+  printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/gobin/pkg-config"
+  chmod +x "$BATS_TEST_TMPDIR/gobin/go" "$BATS_TEST_TMPDIR/gobin/gcc" "$BATS_TEST_TMPDIR/gobin/pkg-config"
   PATH="$BATS_TEST_TMPDIR/gobin:$PATH" run "$FAKE/ops/scripts/mint-site-certs.sh" testsite
   [ "$status" -eq 1 ]
   [[ "$output" == *"GB-551 cert-sign is not on PATH, and building it"* ]]

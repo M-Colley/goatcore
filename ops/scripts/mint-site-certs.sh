@@ -173,16 +173,28 @@ resolve_san() {
 }
 
 # build_enrollment_tool <name>: build ops/enrollment/cmd/<name> into ops/enrollment/bin and
-# print its path. A missing go, or a build that fails, stops with GB-551, which names
-# the Go version ops/enrollment/go.mod asks for.
+# print its path. cert-sign and ca-init link piv-go, which is cgo: the build needs go at
+# the version ops/enrollment/go.mod names, a C compiler (go turns cgo off without one),
+# and on Linux pkg-config and the PC/SC headers (libpcsclite-dev). Anything missing, or a
+# build that fails, stops with GB-551, which names what is missing.
 build_enrollment_tool() {
-  local name="$1" want rc=0
+  local name="$1" want rc=0 cc missing=""
   want="$(sed -n 's/^go \([0-9.]*\)$/\1/p' "$REPO_ROOT/ops/enrollment/go.mod" 2>/dev/null | head -1)"
   [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ] || die "GB-551 $name is not on PATH and ops/enrollment/cmd/$name is not in this checkout to build it from"
   command -v go >/dev/null || die "GB-551 $name is not on PATH, and go is not installed to build it from ops/enrollment/cmd/$name (needs go ${want:-as ops/enrollment/go.mod names} or newer)"
+  cc="${CC:-$(go env CC 2>/dev/null)}"; cc="${cc%% *}"
+  command -v "${cc:-gcc}" >/dev/null || missing="a C compiler (${cc:-gcc})"
+  if [ "$(uname -s)" = Linux ]; then
+    if ! command -v pkg-config >/dev/null; then
+      missing="${missing:+$missing, }pkg-config"
+    elif ! pkg-config --exists libpcsclite; then
+      missing="${missing:+$missing, }the PC/SC headers (libpcsclite-dev)"
+    fi
+  fi
+  [ -z "$missing" ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name needs what this machine lacks: $missing. Its smart-card library (piv-go) is C code built with go. On Ubuntu: sudo apt install -y build-essential pkg-config libpcsclite-dev (docs/tutorials/00-goatlite.md, On Ubuntu 24.04), then run again"
   echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
   ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2 || rc=$?
-  [ "$rc" = 0 ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name with $(go version 2>/dev/null || echo go) failed (exit $rc; needs go ${want:-as ops/enrollment/go.mod names} or newer)"
+  [ "$rc" = 0 ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name with $(go version 2>/dev/null || echo go) failed (exit $rc; the go output above names the cause; the build needs go ${want:-as ops/enrollment/go.mod names} or newer, a C compiler and, on Linux, pkg-config and libpcsclite-dev)"
   printf '%s' "$REPO_ROOT/ops/enrollment/bin/$name"
 }
 
