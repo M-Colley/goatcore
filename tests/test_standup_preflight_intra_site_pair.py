@@ -43,8 +43,15 @@ class IntraSitePair(unittest.TestCase):
     def test_a_pair_with_no_standby_is_refused_naming_both_ways_out(self):
         fails = self.check(ONE, {"intra_site_pair": True})
         self.assertEqual(len(fails), 1, fails)
-        for needle in ("intra_site_pair", "mesh_ip_b", "router_role=B", "intra_site_pair: false", "join"):
+        for needle in ("GB-625: ", "intra_site_pair", "mesh_ip_b", "router_role=B", "intra_site_pair: false", "join"):
             self.assertIn(needle, fails[0])
+
+    def test_the_refusal_is_a_catalogued_code(self):
+        # goatbuilder explain answers for the code the refusal prints.
+        entry = (ROOT / "ops/errors/catalog.d/GB-625.yaml").read_text()
+        self.assertIn("code: GB-625", entry)
+        self.assertIn("intra_site_pair: false", entry)
+        self.assertTrue(self.check(ONE, {"intra_site_pair": True})[0].startswith("GB-625: "))
 
     def test_a_b_host_without_mesh_ip_b_is_refused(self):
         self.assertEqual(len(self.check(TWO, {"intra_site_pair": True})), 1)

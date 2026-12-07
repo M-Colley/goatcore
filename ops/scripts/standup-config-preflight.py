@@ -296,7 +296,8 @@ def check_intra_site_pair(group, v, before_enrolment=False):
     'mesh_ip_b' is undefined. Refused here unless both are declared. Before
     enrolment (join-node phases 3 and 7 pass --before-enrolment) the standby has
     no mesh address yet, so a mesh placeholder (TBD_<...>MESH_IP<...>) stands for
-    mesh_ip_b; the router_role=B host line is required either way."""
+    mesh_ip_b; the router_role=B host line is required either way. The refusal
+    is GB-625 in ops/errors/catalog.d/."""
     if v.get("intra_site_pair") is not True:
         return
     mesh_b = str(v.get("mesh_ip_b") or "").strip()
@@ -306,7 +307,7 @@ def check_intra_site_pair(group, v, before_enrolment=False):
     if has_mesh_b and has_b:
         return
     lacking = [w for w, ok in (("mesh_ip_b", has_mesh_b), (f"a router_role=B host under [{group}] in inventory/mgmt-hosts.ini", has_b)) if not ok]
-    fail(f"[pair] intra_site_pair is true but the standby is not declared: no {' and no '.join(lacking)}. "
+    fail(f"GB-625: [pair] intra_site_pair is true but the standby is not declared: no {' and no '.join(lacking)}. "
          f"The pair play reads both and stops mid-run without them. Set intra_site_pair: false "
          f"until the standby joins, or join the standby (its router_role=B line and mesh_ip_b) first.")
 
