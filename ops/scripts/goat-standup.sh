@@ -1407,9 +1407,14 @@ fi
 #     that cannot form direct P2P falls back to; without it a goatnet works
 #     until two peers happen to sit behind unfriendly NAT, and then does not.
 #
-#     relay-server.yml installs coturn, rathole and the certbot renewal path
-#     onto the hosts of inventory/hosts-<site>.ini, which phase 5 generated
-#     (generate-relays.sh). Without that file it silently matches zero hosts.
+#     goat-relay-colocated.yml deploys goat-relay (with the certbot deploy hook
+#     that restarts it on every renewal), coturn STUN and rathole onto the hosts
+#     of inventory/hosts-<site>.ini, which phase 5 generated (generate-relays.sh),
+#     through inventory/<site>-goat-relay-alias.ini, which names them
+#     goat_relay_hosts. The overlay may keep its own alias; a site with none gets
+#     the one-line file here. Without the relay inventory the play matches zero
+#     hosts. On a goatnet whose relays run the NetBird relay container, the
+#     goat-relay role replaces it on the same certificate.
 #
 #     LAN goatnets have no relay tier and skip this whole block: enrollment is
 #     on the LAN and there is nothing to relay through. A joiner has none of its
@@ -1424,10 +1429,14 @@ if [ "$PROFILE" = internet ] && [ "$JOINER" = 0 ]; then
 # Standup passes secrets through the environment, not the command line: each
 # `-e` carries the play's own lookup("env", ...) inside single quotes, so the
 # shell expands nothing and no value is written to a file or an argument list.
-step 7 A "[internet] relay tier (coturn + rathole + TLS renewal)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'$RENEWAL_LATER"
+RELAY_ALIAS_OWN="$(sh_word "inventory/$SITE-goat-relay-alias.ini")"
+RELAY_HOSTS_INV="$(sh_word "inventory/hosts-$SITE.ini")"
+step 7 T "[internet] the relay hosts as goat_relay_hosts (inventory/$SITE-goat-relay-alias.ini, kept when it exists)" \
+  "'$REPO/ops/scripts/standup-relay-alias.sh' $SITE"
+step 7 A "[internet] relay tier (goat-relay + coturn + rathole + TLS renewal)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i $RELAY_HOSTS_INV -i $RELAY_ALIAS_OWN goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'$RENEWAL_LATER"
 renewal_start "the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}'"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}'"
 fi
 
 # Phase 7. [joiner+internet] Wire this site into the FOUNDER's relay ingress dispatch

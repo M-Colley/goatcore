@@ -533,6 +533,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros  default: the site itself"
     },
     {
@@ -1175,6 +1190,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros  default: the site itself"
     },
     {
@@ -1788,6 +1818,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -2500,6 +2545,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -3646,6 +3706,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-b  default: the site itself"
     },
     {
@@ -4325,6 +4400,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-b  default: the site itself"
     },
     {
@@ -4963,6 +5053,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -5700,6 +5805,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -6771,6 +6891,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-c  default: the site itself"
     },
     {
@@ -7450,6 +7585,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-c  default: the site itself"
     },
     {
@@ -8088,6 +8238,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -8829,6 +8994,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-c  default: the site itself"
     },
     {
@@ -9427,6 +9607,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -10083,6 +10278,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros  default: the site itself"
     },
     {
@@ -10706,6 +10916,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -11428,6 +11653,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -12599,6 +12839,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=zagros-b  default: the site itself"
     },
     {
@@ -13218,6 +13473,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -13855,6 +14125,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -15026,6 +15311,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=gamma  default: the site itself"
     },
     {
@@ -16185,6 +16485,21 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "target_site=delta  default: the site itself"
     },
     {
@@ -17048,6 +17363,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-goat-relay-alias.ini  derived from the site 'zagros' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -17211,6 +17531,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -17454,7 +17789,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -17829,12 +18169,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/zagros-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' zagros"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini -i inventory/zagros-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -17844,7 +18194,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -18244,6 +18594,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-goat-relay-alias.ini  derived from the site 'zagros' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -18407,6 +18762,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -18670,6 +19040,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-goat-relay-alias.ini  derived from the site 'zagros' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -18833,6 +19208,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -19631,6 +20021,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-goat-relay-alias.ini  derived from the site 'zagros' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -19794,6 +20189,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -20587,6 +20997,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-d-goat-relay-alias.ini  derived from the site 'zagros-d' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -20745,6 +21160,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",

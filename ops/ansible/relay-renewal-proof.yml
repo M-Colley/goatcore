@@ -33,11 +33,16 @@
       retries: 40
       delay: 15
       when:
-        - relay_cert_dns01 | default(false) | bool
+        - (relay_cert_dns01 | default(false) | bool) or (goat_relay_le_http01 | default(false) | bool)
         - nb_relay_auth_secret is defined and nb_relay_auth_secret | length > 0
 
+    # Under DNS-01 and under HTTP-01 (goat_relay_le_http01, which stand-up
+    # phase 7 passes): HTTP-01 renews by certbot answering on port 80 itself,
+    # so this also proves nothing holds port 80 when the timer fires. For the
+    # relay's own lineage, named as relay-server.yml names it.
     - name: Prove unattended renewal actually works (certbot --dry-run)
-      ansible.builtin.command: certbot renew --dry-run --non-interactive
+      ansible.builtin.command:
+        argv: [certbot, renew, --dry-run, --non-interactive, --cert-name, "{{ relay_dns_name | default(relay_dns_name_fallback) }}"]
       register: relay_le_dryrun
       changed_when: false
       failed_when: relay_le_dryrun.rc != 0
@@ -46,5 +51,5 @@
       async: 600
       poll: 15
       when:
-        - relay_cert_dns01 | default(false) | bool
+        - (relay_cert_dns01 | default(false) | bool) or (goat_relay_le_http01 | default(false) | bool)
         - nb_relay_auth_secret is defined and nb_relay_auth_secret | length > 0

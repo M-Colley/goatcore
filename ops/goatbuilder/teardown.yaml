@@ -141,6 +141,9 @@ steps:
   - label: "[signal federation]"
     action: refused
     why: "founder-side federation state; take it down by hand, both sides at once (federation_peers_for_a empty on each, then signal-federation-transport.yml on each; tutorial 2, Undo): the founder's signal proxy forwarding to this site, the founder's relay backend and pin for it, this site's tunnel to the founder's relays"
+  - label: "the relay hosts as goat_relay_hosts"
+    action: keep
+    why: "a one-line overlay inventory file naming the relay hosts; the relays outlive the site, and a joining site reads its founder's"
   - label: "relay tier"
     action: refused
     why: "the relays are shared cloud infrastructure, torn down by terraform, not by a site"

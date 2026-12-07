@@ -146,14 +146,14 @@ fn the_tag_and_row_readers_read_what_a_plan_prints() {
     assert!(labelled("zagros's relays: the zagros-b backend", "*'s relays: the "));
     assert!(!labelled("zagros's relays: the zagros-b backend", "relays: the "));
     let plan = serde_json::json!([
-        {"name": "phase", "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="},
+        {"name": "phase", "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="},
         {"name": "leg", "detail": "=== Observability leg \"host\" [A ∥] observability host: baseline + LUKS, then utility (Forgejo) ==="},
         {"name": "cmd", "detail": "true"}
     ]);
     assert_eq!(
         steps(&plan),
         vec![
-            Step::Phase(7, "relay tier (coturn + rathole + TLS renewal)".into()),
+            Step::Phase(7, "relay tier (goat-relay + coturn + rathole + TLS renewal)".into()),
             Step::Leg("obs-host".into(), "observability host: baseline + LUKS, then utility (Forgejo)".into())
         ]
     );

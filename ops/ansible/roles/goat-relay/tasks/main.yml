@@ -178,6 +178,24 @@
   register: orphan_kill
   changed_when: "'killing orphan' in (orphan_kill.stdout | default(''))"
 
+# A relay host built by relay-server.yml runs the NetBird relay container
+# (netbird-relay) on the same port. goat-relay replaces it here, as late as
+# possible, so a deploy that stops earlier leaves that relay serving. Its
+# certbot deploy hook goes with it: with no container to restart, the hook
+# would fail every renewal. The certificate lineage
+# (/etc/letsencrypt/live/<relay_dns_name>) is the one goat-relay serves.
+- name: Replace the NetBird relay container (netbird-relay) on this host
+  ansible.builtin.command:
+    argv: [docker, rm, -f, netbird-relay]
+  register: goat_relay_legacy_rm
+  changed_when: goat_relay_legacy_rm.rc == 0
+  failed_when: goat_relay_legacy_rm.rc != 0 and 'No such container' not in (goat_relay_legacy_rm.stderr | default(''))
+
+- name: Remove the NetBird relay container's certbot deploy hook
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh
+    state: absent
+
 - name: F-027 — run goat-relay container with network_mode=host
   community.docker.docker_container:
     name: "{{ goat_relay_container_name }}"

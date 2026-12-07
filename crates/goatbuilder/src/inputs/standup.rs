@@ -113,6 +113,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         format!("inventory/hosts-{site}.ini"),
         site_rule("inventory/hosts-<site>.ini, the relay inventory phase 7 generates"),
     ));
+    v.push(Input::new(
+        "relay_alias_inventory",
+        format!("inventory/{site}-goat-relay-alias.ini"),
+        site_rule("inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"),
+    ));
     for f in ["mgmt-hosts.ini", "mgmt-hosts-mesh.ini"] {
         v.push(Input::new(
             format!("inventory_path {f}"),
@@ -546,6 +551,9 @@ pub(super) fn fixed(site: &str) -> Vec<Input> {
         fixed("mode", "enforce", "the declared NetBird ACL is applied in enforce mode (standup phase 12)"),
         fixed("confirm_cutover", "YES", "the ACL cutover is confirmed by running the phase (standup phase 12)"),
         fixed("relay_target", "goat_relay_hosts", "the relay ingress group a joiner is wired into"),
+        fixed("skip_tags archive_load", "archive_load", "standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"),
+        fixed("goat_relay_le_http01", "true", "standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"),
+        fixed("deploy_coturn", "true", "standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"),
         fixed("target_site", site, "the site itself"),
         fixed("acl_inventory", "localhost,", "the ACL plays run on this machine against the NetBird API"),
     ]

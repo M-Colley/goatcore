@@ -161,9 +161,14 @@ steps:
     label: "public TLS certificate"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: relay-alias
+    phase: 7
+    label: "the relay hosts as goat_relay_hosts"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: relay-tier
     phase: 7
-    label: "relay tier (coturn + rathole + TLS renewal)"
+    label: "relay tier (goat-relay + coturn + rathole + TLS renewal)"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: founder-relay-inventory

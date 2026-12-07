@@ -891,11 +891,20 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         // stopped in those phases took its proof with it.
         let renewal = o.from <= 12 && o.to >= 13;
         let later = if renewal && in_range(7, o) { " -e relay_renewal_proof_later=true" } else { "" };
-        ev.push(p(7, "A", "[internet] relay tier (coturn + rathole + TLS renewal)".into(), format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-server.yml -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'relay_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'cloudflare_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'{later}")));
+        // The relay tier is goat-relay (goat-relay-colocated.yml: the goat-relay
+        // data plane with its certbot deploy hook, coturn STUN, then rathole) on
+        // the hosts of the relay inventory, through the alias that names them
+        // goat_relay_hosts (ops/scripts/standup-relay-alias.sh: kept when the
+        // overlay has one, refused over a goat_relay_hosts group the relay
+        // inventory declares itself, written otherwise).
+        let alias = sh_word(&format!("inventory/{site}-goat-relay-alias.ini"));
+        let hosts = sh_word(&format!("inventory/hosts-{site}.ini"));
+        ev.push(p(7, "T", format!("[internet] the relay hosts as goat_relay_hosts (inventory/{site}-goat-relay-alias.ini, kept when it exists)"), format!("'{r}/ops/scripts/standup-relay-alias.sh' {site}")));
+        ev.push(p(7, "A", "[internet] relay tier (goat-relay + coturn + rathole + TLS renewal)".into(), format!("cd '{r}/ops/ansible' && {pre} -i {hosts} -i {alias} goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}' -e 'cloudflare_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'{later}")));
         if renewal {
             ev.push(Event::RenewalStart {
                 label: "the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13)".into(),
-                cmd: format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}'"),
+                cmd: format!("cd '{r}/ops/ansible' && {pre} -i inventory/hosts-{site}.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{{{ lookup(\"env\", \"{u}_RELAY_SECRET\") }}}}'"),
                 log: format!("{}/standup-{site}-relay-renewal.log", s.state_dir),
             });
         }
@@ -3513,7 +3522,7 @@ mod tests {
     fn teardown_declarations_match_labels_and_name_their_dirs_as_the_script_does() {
         let decls = load_teardown(&repo_root()).unwrap();
         assert_eq!(teardown_decl(&decls, "portal (registry, certificate minting, grant rows)").unwrap().action, "compose-down");
-        assert_eq!(teardown_decl(&decls, "[internet] relay tier (coturn + rathole + TLS renewal)").unwrap().action, "refused");
+        assert_eq!(teardown_decl(&decls, "[internet] relay tier (goat-relay + coturn + rathole + TLS renewal)").unwrap().action, "refused");
         assert_eq!(teardown_decl(&decls, "break-glass node (ADR 1114)").unwrap().action, "keep");
         let intake = teardown_decl(&decls, "onboarding intake front desk (public)").unwrap();
         assert_eq!(serde_json::to_string(&intake.dirs).unwrap(), r#"[{"var":"onboard_intake_dir","default":"/opt/onboard-intake"},{"var":"intake_mesh_advisory_compose_dir","default":"/opt/intake-mesh-advisory"}]"#);
@@ -4744,9 +4753,9 @@ mod tests {
         assert_eq!(seq[join + 1..].iter().find(|x| x.parse::<u32>().is_ok()).map(String::as_str), Some("13"), "joined before phase 13: {seq:?}");
         assert!(seq[start + 1..join].iter().all(|x| x.parse::<u32>().is_ok_and(|n| (7..=12).contains(&n)) || x == "other"), "{seq:?}");
         let relay_cmd = match &ev[relay] { Event::Phase(p) => p.cmd.clone(), _ => unreachable!() };
-        assert!(relay_cmd.contains("relay-server.yml") && relay_cmd.contains("-e relay_renewal_proof_later=true"), "{relay_cmd}");
+        assert!(relay_cmd.contains("goat-relay-colocated.yml") && relay_cmd.contains("-e relay_renewal_proof_later=true"), "{relay_cmd}");
         let proof = format!("{:?}", ev[start]);
-        assert!(proof.contains("-i inventory/hosts-zagros.ini relay-renewal-proof.yml"), "{proof}");
+        assert!(proof.contains("-i inventory/hosts-zagros.ini relay-renewal-proof.yml -e goat_relay_le_http01=true"), "the proof covers an HTTP-01 relay too: {proof}");
         assert!(proof.contains("/s/standup-zagros-relay-renewal.log"), "{proof}");
 
         // A run that stops before acceptance proves renewal inside the relay tier, as before.
@@ -4767,15 +4776,81 @@ mod tests {
         assert!(!lan.iter().any(|e| tag(e) == "renewal"));
 
         // The plays: the relay tier skips the dry-run when told to; the proof play runs it.
-        let relay_play = std::fs::read_to_string(repo_root().join("ops/ansible/relay-server.yml")).unwrap();
-        let task = relay_play.split("- name: Prove unattended renewal actually works (certbot --dry-run)").nth(1).unwrap().split("- name:").next().unwrap();
+        let relay_play = std::fs::read_to_string(repo_root().join("ops/ansible/goat-relay-deploy.yml")).unwrap();
+        let task = relay_play.split("- name: LE — prove unattended renewal actually works (certbot --dry-run)").nth(1).unwrap().split("- name:").next().unwrap();
         assert!(task.contains("not (relay_renewal_proof_later | default(false) | bool)"), "{task}");
+        assert!(task.contains("- goat_relay_le_mode | length > 0"), "the inline dry run covers HTTP-01 too: {task}");
         let proof_play = std::fs::read_to_string(repo_root().join("ops/ansible/relay-renewal-proof.yml")).unwrap();
-        assert!(proof_play.contains("hosts: relay_servers") && proof_play.contains("certbot renew --dry-run --non-interactive"), "{proof_play}"); // oss-allow: shared relay inventory group name, as main relay-server.yml:31
+        assert!(proof_play.contains("hosts: relay_servers") && proof_play.contains("[certbot, renew, --dry-run, --non-interactive, --cert-name"), "{proof_play}"); // oss-allow: shared relay inventory group name, as main relay-server.yml:31
 
         // The script avenue: the same start after the relay tier and the same join.
         let sh = std::fs::read_to_string(repo_root().join("ops/scripts/goat-standup.sh")).unwrap();
-        assert!(sh.contains("relay-renewal-proof.yml") && sh.contains("relay_renewal_proof_later=true") && sh.contains("renewal_join 13"), "the script runs the same rows");
+        assert!(sh.contains("relay-renewal-proof.yml -e goat_relay_le_http01=true") && sh.contains("relay_renewal_proof_later=true") && sh.contains("renewal_join 13"), "the script runs the same rows");
+    }
+
+    /// Phase 7 deploys the relay tier through goat-relay
+    /// (goat-relay-colocated.yml), never the NetBird relay play
+    /// relay-server.yml, which installs no certbot deploy hook: its relay kept
+    /// serving the certificate it started with after certbot renewed the file,
+    /// and every relay failed when that certificate expired. The hosts are the
+    /// relay inventory's, named goat_relay_hosts by the site's alias, which
+    /// the step before writes when the overlay has none, keeps when it has
+    /// one, and refuses to write over a goat_relay_hosts group the inventory
+    /// declares itself. The script avenue runs the same commands.
+    #[test]
+    fn phase_7_deploys_the_relay_through_goat_relay() {
+        let o = Options { ack: "", env: "e", site: "zagros", profile: None, from: 7, to: 7, skip_obs: false, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        let mut s = test_site(false);
+        s.profile = "internet".into();
+        let ev = plan(&repo_root(), &s, &o, "RESUME");
+        let rows: Vec<&Phase> = ev.iter().filter_map(|e| match e { Event::Phase(p) if p.n == 7 => Some(p), _ => None }).collect();
+        let i = rows.iter().position(|p| p.label.starts_with("[internet] relay tier")).unwrap_or_else(|| panic!("{rows:?}"));
+        let relay = &rows[i].cmd;
+        assert!(!relay.contains("relay-server.yml"), "{relay}");
+        for want in [
+            "-i inventory/hosts-zagros.ini -i inventory/zagros-goat-relay-alias.ini goat-relay-colocated.yml",
+            "--skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true",
+            // A relay with no DNS-01 declared takes its certificate by HTTP-01,
+            // as relay-server.yml issued it, never the self-signed one clients reject.
+            "-e goat_relay_le_http01=true",
+            "-e 'relay_secret={{ lookup(\"env\", \"ZAGROS_RELAY_SECRET\") }}'",
+            "-e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS\") }}'",
+        ] {
+            assert!(relay.contains(want), "{want}: {relay}");
+        }
+        let alias = rows[i - 1];
+        assert!(alias.kind == "T" && alias.label.contains("inventory/zagros-goat-relay-alias.ini"), "{alias:?}");
+
+        assert!(alias.cmd.ends_with("/ops/scripts/standup-relay-alias.sh' zagros"), "{}", alias.cmd);
+
+        // The alias script, run in a scratch tree: written, kept, refused. The
+        // relay inventory's group is the one relay-server.yml targets.
+        let d = tempfile::tempdir().unwrap();
+        let group = std::fs::read_to_string(repo_root().join("ops/ansible/relay-renewal-proof.yml")).unwrap().lines().find_map(|l| l.trim().strip_prefix("hosts: ").map(|g| g.split_whitespace().next().unwrap().to_string())).unwrap();
+        std::fs::create_dir_all(d.path().join("ops/scripts")).unwrap();
+        std::fs::create_dir_all(d.path().join("ops/ansible/inventory")).unwrap();
+        std::fs::copy(repo_root().join("ops/scripts/standup-relay-alias.sh"), d.path().join("ops/scripts/standup-relay-alias.sh")).unwrap();
+        let run = || crate::runner::Cmd::new("bash").args([d.path().join("ops/scripts/standup-relay-alias.sh").to_str().unwrap(), "zagros"]).output().unwrap();
+        let inv = d.path().join("ops/ansible/inventory");
+        std::fs::write(inv.join("hosts-zagros.ini"), format!("[{group}]\nrelay-a ansible_host=192.0.2.7\n")).unwrap();
+        let out = run();
+        assert!(out.status.success(), "{out:?}");
+        let written = inv.join("zagros-goat-relay-alias.ini");
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), format!("[goat_relay_hosts:children]\n{group}\n"));
+        std::fs::write(&written, "[goat_relay_hosts:children]\n# kept\n").unwrap();
+        assert!(run().status.success());
+        assert!(std::fs::read_to_string(&written).unwrap().ends_with("# kept\n"), "an overlay's own alias is kept");
+        std::fs::remove_file(&written).unwrap();
+        std::fs::write(inv.join("hosts-zagros.ini"), format!("[{group}]\nrelay-a\n[goat_relay_hosts]\ngoat-relay-a\n")).unwrap();
+        let out = run();
+        assert!(!out.status.success() && !written.exists(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("declares its own [goat_relay_hosts] group"), "{out:?}");
+
+        // The script avenue: the same two commands, the legacy play gone.
+        let sh = std::fs::read_to_string(repo_root().join("ops/scripts/goat-standup.sh")).unwrap();
+        assert!(sh.contains("goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true"), "the script runs goat-relay");
+        assert!(sh.contains("/ops/scripts/standup-relay-alias.sh' $SITE"), "the script writes the alias with the same script");
+        assert!(!sh.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("relay-server.yml")), "the script runs no relay-server.yml");
     }
 
     fn alive(pid: &str) -> bool {

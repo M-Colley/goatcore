@@ -184,8 +184,12 @@ class BundleBinaries(unittest.TestCase):
         got = json.loads(r.stdout)
         carried = [(x["file"], x["task"], x["check"]) for x in got if x["check"] != "unselected" and not x["sha256"]]
         self.assertEqual(carried, [], "a goatlite download no bundle can carry")
-        relay = [x for x in got if x["file"] == "goat-relay-deploy.yml"]
-        self.assertTrue(relay and all(x["check"] == "unselected" for x in relay), relay)
+        # An internet goatlite's phase 7 runs goat-relay-deploy.yml with
+        # --skip-tags archive_load: the offline image archive is unselected, and
+        # every other download of the play carries its digest.
+        relay = {x["task"]: x for x in got if x["file"] == "goat-relay-deploy.yml"}
+        self.assertEqual(relay["Download the goat-relay image archive from its presigned URL"]["check"], "unselected", relay)
+        self.assertTrue(all(x["sha256"] for t, x in relay.items() if x["check"] != "unselected"), relay)
 
     def test_the_goatbuilder_payload_is_unselected_until_the_site_turns_it_on(self):
         payload = [x for x in self.lists["amd64"] if x["file"] == "roles/goat-get/tasks/goatbuilder.yml"]

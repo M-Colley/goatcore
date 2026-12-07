@@ -175,6 +175,30 @@
           Re-run ops/ansible/inventory/generate.sh after `terraform apply`
           completes; the script reads the goat_relays output.
 
+    # coturn's external-ip is goat_relay_public_ip. The goat_relay_hosts
+    # generator writes it; the relay inventory lines a stand-up deploys
+    # through its alias do not, and the role's fallback is the instance's private
+    # address. Read it from instance metadata (IMDSv2) when it is not set,
+    # as relay-server.yml does.
+    - name: Detect public IP from EC2 metadata (IMDSv2) when the inventory has none
+      ansible.builtin.shell: |
+        TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
+          -H "X-aws-ec2-metadata-token-ttl-seconds: 30")
+        curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+          http://169.254.169.254/latest/meta-data/public-ipv4
+      register: goat_relay_imds_ip
+      changed_when: false
+      when:
+        - goat_relay_public_ip is not defined
+        - deploy_coturn | default(false) | bool
+
+    - name: Set goat_relay_public_ip from instance metadata
+      ansible.builtin.set_fact:
+        goat_relay_public_ip: "{{ goat_relay_imds_ip.stdout | trim }}"
+      when:
+        - goat_relay_imds_ip is not skipped
+        - goat_relay_imds_ip.stdout | default('') | trim | length > 0
+
     # ==================================================================
     # Docker prereqs (mirrors relay-server.yml install pattern). The
     # goat-relay role at roles/goat-relay/ assumes docker is present.
@@ -253,6 +277,27 @@
     # cloudflare_api_token and works with :80/:443 occupied (rathole owns :443).
     # certbot auto-renews via its systemd timer; the deploy-hook re-stages the
     # renewed cert into the role's mount path + restarts the container.
+    # Which Let's Encrypt challenge, if any: DNS-01 where the inventory declares
+    # it (posture le-dns01, generate-relays.sh), else HTTP-01 where the run asks
+    # for it (stand-up phase 7 passes goat_relay_le_http01=true), else none and
+    # the self-signed path below. This is relay-server.yml's selection: a relay
+    # without DNS-01 took its certificate by HTTP-01, so a goatnet moved onto
+    # goat-relay keeps a certificate its clients trust.
+    - name: LE — choose the challenge (DNS-01, HTTP-01 or none)
+      ansible.builtin.set_fact:
+        goat_relay_le_mode: >-
+          {{ 'dns01' if (goat_relay_le_dns01 | default(false) | bool)
+             else ('http01' if (goat_relay_le_http01 | default(false) | bool) else '') }}
+
+    - name: LE — require relay_dns_name for HTTP-01
+      ansible.builtin.assert:
+        that:
+          - relay_dns_name is defined and (relay_dns_name | length > 0)
+        fail_msg: >-
+          goat_relay_le_http01=true needs relay_dns_name (emitted per-host by
+          inventory/generate-relays.sh).
+      when: goat_relay_le_mode == 'http01'
+
     # `length > 0` is not enough. A relay can serve an
     # EXPIRED certificate because cloudflare.ini held a value that was present
     # but not a usable token: certbot's dns-cloudflare plugin rejected it, every
@@ -275,19 +320,19 @@
           the deploy, it fails every renewal 60 days later.
       when: goat_relay_le_dns01 | default(false) | bool
 
-    - name: LE — install certbot + Cloudflare DNS-01 plugin
+    - name: LE — install certbot (+ the Cloudflare DNS-01 plugin for DNS-01)
       ansible.builtin.apt:
-        name: [certbot, python3-certbot-dns-cloudflare]
+        name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if goat_relay_le_mode == 'dns01' else []) }}"
         state: present
         update_cache: true
-      when: goat_relay_le_dns01 | default(false) | bool
+      when: goat_relay_le_mode | length > 0
 
     - name: LE — ensure goat-relay cert dir exists
       ansible.builtin.file:
         path: /etc/goat-relay
         state: directory
         mode: "0755"
-      when: goat_relay_le_dns01 | default(false) | bool
+      when: goat_relay_le_mode | length > 0
 
     - name: LE — write Cloudflare DNS-01 credentials (0600)
       ansible.builtin.copy:
@@ -301,13 +346,15 @@
 
     # Deploy-hook re-stages the renewed cert (deref'd to stable, non-symlink
     # files the role's two-file bind-mount can serve) + restarts the container.
-    # certbot fires it on first issuance AND every unattended renewal.
+    # certbot fires it on first issuance AND every unattended renewal. A failed
+    # restart fails the hook (set -eu), so certbot logs the failure instead of
+    # leaving the relay on the old certificate in silence.
     - name: LE — ensure certbot renewal-hooks/deploy dir exists
       ansible.builtin.file:
         path: /etc/letsencrypt/renewal-hooks/deploy
         state: directory
         mode: "0755"
-      when: goat_relay_le_dns01 | default(false) | bool
+      when: goat_relay_le_mode | length > 0
 
     - name: LE — install certbot deploy-hook (restage cert + restart goat-relay)
       ansible.builtin.copy:
@@ -319,14 +366,14 @@
           D=/etc/letsencrypt/live/{{ relay_dns_name }}
           install -m 0644 "$D/fullchain.pem" /etc/goat-relay/cert.pem
           install -m 0644 "$D/privkey.pem"   /etc/goat-relay/key.pem
-          docker restart {{ goat_relay_container_name | default('goat-relay') }} 2>/dev/null || true
-      when: goat_relay_le_dns01 | default(false) | bool
+          docker restart {{ goat_relay_container_name | default('goat-relay') }}
+      when: goat_relay_le_mode | length > 0
 
     - name: LE — check for an existing cert
       ansible.builtin.stat:
         path: "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem"
       register: le_cert
-      when: goat_relay_le_dns01 | default(false) | bool
+      when: goat_relay_le_mode | length > 0
 
     - name: LE — obtain cert via certbot DNS-01 (Cloudflare)
       ansible.builtin.shell: |
@@ -354,8 +401,42 @@
     # It fails the DEPLOY. A relay whose renewal is broken is a relay that will
     # take the mesh's fallback path down in under 90 days, and the deploy is
     # the last moment anyone is looking.
+
+    # HTTP-01 standalone, as relay-server.yml issued it: certbot answers the
+    # challenge on port 80 itself (goat-relay listens on 33073 only, rathole on
+    # 443), and records the method, so the certbot timer renews it the same way.
+    # A relay that already holds the lineage (one relay-server.yml built) keeps
+    # it: nothing is reissued.
+    - name: LE — obtain cert via certbot HTTP-01 (standalone, port 80)
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --standalone
+          - --preferred-challenges
+          - http
+          - -d
+          - "{{ relay_dns_name }}"
+          - --email
+          - "{{ relay_certbot_email | mandatory('set relay_certbot_email: the contact address certbot registers with the certificate authority') }}"
+          - --agree-tos
+          - --non-interactive
+      when:
+        - goat_relay_le_mode == 'http01'
+        - not (le_cert.stat.exists | default(false))
+
+    - name: LE — require the certificate on disk before it is staged
+      ansible.builtin.stat:
+        path: "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem"
+      register: le_cert_after
+      failed_when: not le_cert_after.stat.exists
+      when: goat_relay_le_mode | length > 0
+    # Under either challenge, for the relay's own lineage: HTTP-01 renews by
+    # certbot answering on port 80 itself, so the dry run also proves nothing
+    # holds port 80 when the timer fires.
     - name: LE — prove unattended renewal actually works (certbot --dry-run)
-      ansible.builtin.command: certbot renew --dry-run --non-interactive
+      ansible.builtin.command:
+        argv: [certbot, renew, --dry-run, --non-interactive, --cert-name, "{{ relay_dns_name }}"]
       register: le_dryrun
       changed_when: false
       failed_when: le_dryrun.rc != 0
@@ -367,7 +448,12 @@
       # play stops BEFORE the tasks that start the relay container — which
       # is worse than no check, because it half-deploys: certificates
       # issued, relay never started, nothing listening on 33073.
-      when: goat_relay_le_dns01 | default(false) | bool
+      # A stand-up that reaches acceptance runs the same dry run beside its
+      # later phases (relay-renewal-proof.yml) and says so with
+      # relay_renewal_proof_later.
+      when:
+        - goat_relay_le_mode | length > 0
+        - not (relay_renewal_proof_later | default(false) | bool)
 
     # First-issuance staging (the deploy-hook only fires on renewals). key 0644
     # for the Chainguard-distroless nonroot reader (same trade-off the role
@@ -377,7 +463,7 @@
         set -eu
         install -m 0644 /etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem /etc/goat-relay/cert.pem
         install -m 0644 /etc/letsencrypt/live/{{ relay_dns_name }}/privkey.pem   /etc/goat-relay/key.pem
-      when: goat_relay_le_dns01 | default(false) | bool
+      when: goat_relay_le_mode | length > 0
       changed_when: true
 
     # ==================================================================
@@ -407,6 +493,7 @@
     - name: Generate self-signed cert
       when:
         - goat_relay_self_signed_cert | bool
+        - goat_relay_le_mode | length == 0
         - not existing_cert.stat.exists
       ansible.builtin.shell: |
         set -eu
@@ -432,7 +519,9 @@
       loop:
         - /etc/goat-relay/cert.pem
         - /etc/goat-relay/key.pem
-      when: goat_relay_self_signed_cert | bool
+      when:
+        - goat_relay_self_signed_cert | bool
+        - goat_relay_le_mode | length == 0
 
     # phase0 → phase1 image transport. Download the local-built tarball via
     # the presigned URL, checked against the sha256 the archive play measured,
@@ -550,6 +639,65 @@
       register: udp_listener
       changed_when: false
       failed_when: "'UDP_OK' not in udp_listener.stdout"
+
+    # PROVE THE RENEWAL HOOK RESTARTS THE RELAY, as relay-server.yml proves it
+    # for the NetBird relay. The role above (re)started goat-relay, so on its
+    # own the certificate check below would pass whether or not a renewal can
+    # ever reach the relay. This runs the installed hook the way certbot does
+    # after a renewal and fails the deploy unless the container's start time
+    # moved: a missing hook, a hook that is not executable and a hook that exits
+    # 0 without restarting the relay all fail here. Under either Let's Encrypt
+    # challenge. The cost is one extra relay restart per deploy.
+    - name: Prove the renewal hook restarts goat-relay
+      ansible.builtin.shell: |
+        set -euo pipefail
+        hook=/etc/letsencrypt/renewal-hooks/deploy/goat-relay-restage.sh
+        c={{ goat_relay_container_name | default('goat-relay') }}
+        if [ ! -x "$hook" ]; then
+          echo "no executable deploy hook at $hook: a renewed certificate never reaches the relay" >&2
+          exit 1
+        fi
+        before=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' "$c")
+        "$hook"
+        after=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' "$c")
+        if [ "$before" = "$after" ]; then
+          echo "$hook exited 0 but did not restart $c (started $before)" >&2
+          exit 1
+        fi
+      args:
+        executable: /bin/bash
+      register: goat_relay_hook_proof
+      changed_when: true
+      when: goat_relay_le_mode | default('') | length > 0
+
+    # PROVE THE RELAY SERVES THE CERTIFICATE ON DISK. The renewal dry run
+    # proves certbot can renew; it says nothing about the certificate the
+    # running relay holds in memory. A relay with a renewed certificate on disk
+    # and an expired one in memory passes every other check here and still
+    # refuses every client. This compares the two by fingerprint and fails the
+    # deploy when they differ, or when nothing answers on 33073. Under either
+    # Let's Encrypt challenge.
+    - name: Prove goat-relay serves the certificate on disk
+      ansible.builtin.shell: |
+        set -euo pipefail
+        disk=$(openssl x509 -noout -fingerprint -sha256 \
+          -in "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem")
+        served=$(timeout 10 openssl s_client -connect 127.0.0.1:33073 \
+          -servername "{{ relay_dns_name }}" </dev/null 2>/dev/null \
+          | openssl x509 -noout -fingerprint -sha256) || served='no certificate'
+        if [ "$disk" != "$served" ]; then
+          echo "goat-relay on 33073 serves: $served" >&2
+          echo "the certificate on disk is: $disk" >&2
+          exit 1
+        fi
+      args:
+        executable: /bin/bash
+      register: goat_relay_served_cert
+      changed_when: false
+      retries: 5
+      delay: 3
+      until: goat_relay_served_cert.rc == 0
+      when: goat_relay_le_mode | default('') | length > 0
 
     - name: Smoke — capture container state for the deploy record
       ansible.builtin.shell: |

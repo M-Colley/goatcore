@@ -708,6 +708,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -866,6 +871,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -1104,7 +1124,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -1439,12 +1464,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/dev-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' dev"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini -i inventory/dev-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -1454,7 +1489,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -1814,6 +1849,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -1972,6 +2012,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -2760,6 +2815,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/preprod-goat-relay-alias.ini  derived from the site 'preprod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -2918,6 +2978,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -3156,7 +3231,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -3491,12 +3571,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/preprod-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' preprod"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini -i inventory/preprod-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -3506,7 +3596,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -3866,6 +3956,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/preprod-goat-relay-alias.ini  derived from the site 'preprod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -4024,6 +4119,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -4812,6 +4922,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -4970,6 +5085,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -5208,7 +5338,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -5543,12 +5678,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' alpha"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -5558,7 +5703,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -5918,6 +6063,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -6076,6 +6226,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -6864,6 +7029,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -7022,6 +7192,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -7260,7 +7445,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -7595,12 +7785,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' alpha"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -7610,7 +7810,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -7970,6 +8170,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -8128,6 +8333,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -8916,6 +9136,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -9074,6 +9299,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -9312,7 +9552,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -9647,12 +9892,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/beta-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' beta"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini -i inventory/beta-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -9662,7 +9917,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -10022,6 +10277,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -10180,6 +10440,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -10968,6 +11243,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -11126,6 +11406,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -11364,7 +11659,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -11699,12 +11999,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' alpha"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -11714,7 +12024,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -12074,6 +12384,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -12232,6 +12547,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -13020,6 +13350,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -13178,6 +13513,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -13416,7 +13766,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -13751,12 +14106,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/beta-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' beta"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini -i inventory/beta-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -13766,7 +14131,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -14126,6 +14491,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -14284,6 +14654,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -15072,6 +15457,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -15230,6 +15620,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -15468,7 +15873,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -15803,12 +16213,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' alpha"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -15818,7 +16238,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -16178,6 +16598,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -16336,6 +16761,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -17124,6 +17564,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -17282,6 +17727,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -17520,7 +17980,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -17855,12 +18320,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/beta-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' beta"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini -i inventory/beta-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_BETA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -17870,7 +18345,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-beta.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"BETA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -18230,6 +18705,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/beta-goat-relay-alias.ini  derived from the site 'beta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -18388,6 +18868,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -19176,6 +19671,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/gamma-goat-relay-alias.ini  derived from the site 'gamma' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -19334,6 +19834,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -19572,7 +20087,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -19907,12 +20427,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/gamma-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_GAMMA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' gamma"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini -i inventory/gamma-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_GAMMA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -19922,7 +20452,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-gamma.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"GAMMA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -20282,6 +20812,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/gamma-goat-relay-alias.ini  derived from the site 'gamma' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -20440,6 +20975,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -21228,6 +21778,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/delta-goat-relay-alias.ini  derived from the site 'delta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -21386,6 +21941,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -21624,7 +22194,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -21959,12 +22534,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/delta-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DELTA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' delta"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini -i inventory/delta-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DELTA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -21974,7 +22559,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/hosts-delta.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DELTA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -22334,6 +22919,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/delta-goat-relay-alias.ini  derived from the site 'delta' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -22492,6 +23082,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -23280,6 +23885,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-dev-goat-relay-alias.ini  derived from the site 'zagros-dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -23438,6 +24048,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -23676,7 +24301,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -24011,12 +24641,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/zagros-dev-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' zagros-dev"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini -i inventory/zagros-dev-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -24026,7 +24666,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -24386,6 +25026,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-dev-goat-relay-alias.ini  derived from the site 'zagros-dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -24544,6 +25189,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -25332,6 +25992,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -25490,6 +26155,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -25728,7 +26408,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -26063,12 +26748,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' alpha"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ALPHA\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -26078,7 +26773,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-alpha.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ALPHA_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -26438,6 +27133,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/alpha-goat-relay-alias.ini  derived from the site 'alpha' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -26596,6 +27296,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -27384,6 +28099,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-dev-goat-relay-alias.ini  derived from the site 'zagros-dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -27542,6 +28262,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -27780,7 +28515,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -28115,12 +28855,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/zagros-dev-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' zagros-dev"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini -i inventory/zagros-dev-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_ZAGROS_DEV\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -28130,7 +28880,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-zagros-dev.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"ZAGROS_DEV_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -28490,6 +29240,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/zagros-dev-goat-relay-alias.ini  derived from the site 'zagros-dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -28648,6 +29403,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -29436,6 +30206,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -29594,6 +30369,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -29832,7 +30622,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -30167,12 +30962,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/dev-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' dev"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini -i inventory/dev-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -30182,7 +30987,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -30542,6 +31347,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -30700,6 +31510,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -31488,6 +32313,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/prod-goat-relay-alias.ini  derived from the site 'prod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -31646,6 +32476,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -31884,7 +32729,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -32219,12 +33069,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/prod-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PROD\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' prod"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini -i inventory/prod-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PROD\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -32234,7 +33094,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-prod.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PROD_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -32594,6 +33454,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/prod-goat-relay-alias.ini  derived from the site 'prod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -32752,6 +33617,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -33540,6 +34420,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -33698,6 +34583,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -33936,7 +34836,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -34271,12 +35176,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/dev-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' dev"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini -i inventory/dev-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_DEV\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -34286,7 +35201,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-dev.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"DEV_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -34646,6 +35561,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/dev-goat-relay-alias.ini  derived from the site 'dev' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -34804,6 +35724,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -35592,6 +36527,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/preprod-goat-relay-alias.ini  derived from the site 'preprod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -35750,6 +36690,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",
@@ -35988,7 +36943,12 @@
     {
       "name": "graph",
       "ok": true,
-      "detail": "  7  [internet] relay tier (coturn + rathole + TLS renewal)"
+      "detail": "  7  [internet] the relay hosts as goat_relay_hosts (invent..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  [internet] relay tier (goat-relay + coturn + rathole +..."
     },
     {
       "name": "graph",
@@ -36323,12 +37283,22 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 7 [A] [internet] relay tier (coturn + rathole + TLS renewal) ==="
+      "detail": "=== Phase 7 [T] [internet] the relay hosts as goat_relay_hosts (inventory/preprod-goat-relay-alias.ini, kept when it exists) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
+      "detail": "'<repo>/ops/scripts/standup-relay-alias.sh' preprod"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini -i inventory/preprod-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_PREPROD\") }}' -e relay_renewal_proof_later=true"
     },
     {
       "name": "phase",
@@ -36338,7 +37308,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/hosts-preprod.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"PREPROD_RELAY_SECRET\") }}'"
     },
     {
       "name": "note",
@@ -36698,6 +37668,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "relay_alias_inventory=inventory/preprod-goat-relay-alias.ini  derived from the site 'preprod' by inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "inventory_path mgmt-hosts.ini=<repo>/ops/ansible/inventory/mgmt-hosts.ini  default: ops/ansible/inventory/mgmt-hosts.ini, the host preflight's inventory"
     },
     {
@@ -36856,6 +37831,21 @@
       "name": "input",
       "ok": true,
       "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
     },
     {
       "name": "input",

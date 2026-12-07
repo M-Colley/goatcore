@@ -731,9 +731,13 @@ phases:
     On an internet site:
     the public TLS certificate through ACME (DNS-01),
     the relay inventory generated from terraform,
-    and the relay tier (coturn,
-    rathole,
-    TLS renewal).
+    and the relay tier: goat-relay with the certbot deploy hook that reloads it on every renewal,
+    coturn STUN and rathole,
+    on the relay inventory's hosts,
+    named goat_relay_hosts by inventory/<site>-goat-relay-alias.ini
+    (written when the overlay keeps none).
+    On a goatnet whose relays run the NetBird relay container,
+    goat-relay replaces it on the same certificate.
     A joiner has no relay tier of its own:
     it takes its certificate on the token its group_vars declare
     and is wired into its founder's relay ingress.
@@ -743,7 +747,7 @@ phases:
     without a valid certificate and relay tier they cannot enrol.
   changes: >-
     Traefik's public certificate,
-    the generated relay inventory,
+    the generated relay inventory and its goat-relay alias,
     the relay hosts' services;
     on a joiner,
     the founder's relay ingress.
@@ -751,7 +755,8 @@ phases:
   runs: >-
     ops/ansible/traefik-acme.yml,
     ops/ansible/inventory/generate-relays.sh,
-    ops/ansible/relay-server.yml,
+    ops/scripts/standup-relay-alias.sh,
+    ops/ansible/goat-relay-colocated.yml,
     ops/ansible/relay-ingress-add-site.yml
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 7 --to 7 --dry-run prints this phase's commands exactly as the run

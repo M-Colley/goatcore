@@ -26,7 +26,9 @@ role includes only under a condition the site's variables make false (goat-get's
 goatbuilder payload, off unless goat_get_goatbuilder_enabled). With --preset
 lite, a playbook no goatlite runs is "unselected" too: the goatlite's playbooks
 are the record crates/goatbuilder/tests/fixtures/goatlite-plays.golden.json and
-those they import. A get_url with no declared checksum stops the list: it
+those they import. So is a download under a tag the stand-up skips
+(SKIPPED_BY_STANDUP): goat-relay-deploy.yml's offline image archive, which
+phase 7 skips with --skip-tags archive_load. A get_url with no declared checksum stops the list: it
 names the file and the task, prints nothing on standard output, and exits 1.
 
 --group <name> reads that inventory group's variables from the checkout's
@@ -88,6 +90,14 @@ RESERVED_HOST = re.compile(r"^https?://[^/]*\.(example|invalid|test)(:\d+)?(/|$)
 DEB = re.compile(r"\.deb$")
 KEY = re.compile(r"(\.asc|\.gpg|/gpg)$|/keyrings/")
 
+
+
+# Downloads under a tag the stand-up skips, by (playbook, task): the reason is
+# the command that skips them. A goatlite bundle need not carry them.
+SKIPPED_BY_STANDUP = {
+    ("goat-relay-deploy.yml", "Download the goat-relay image archive from its presigned URL"):
+        "standup phase 7 runs goat-relay-colocated.yml with --skip-tags archive_load: the role pulls its pinned image",
+}
 
 def regex_replace(value, pattern, replacement=""):
     return re.sub(pattern, replacement, str(value))
@@ -268,6 +278,7 @@ def lite_plays():
 
 def rows(arch, site, plays=None):
     out, problems = [], []
+    skipped = SKIPPED_BY_STANDUP if plays is not None else {}
     for f in dl.files():
         doc = dl.load(f)
         found = []
@@ -285,7 +296,7 @@ def rows(arch, site, plays=None):
             base = {"file": rel, "task": name, "check": check, "sha256": None, "item": None}
             if off is None:
                 off = (plays is not None and not rel.startswith("roles/") and rel not in plays) or switched_off(f, arch, site)
-            if off:
+            if off or key in skipped:
                 out.append(dict(base, check="unselected", kind="binary", url=None, dest=str(spec.get("dest"))))
                 continue
             if check != "declared":

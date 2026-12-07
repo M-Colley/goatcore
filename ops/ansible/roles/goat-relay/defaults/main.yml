@@ -82,8 +82,14 @@ goat_relay_key_host_path: /etc/goat-relay/key.pem
 #   for environments that need it). Mutually exclusive with self-signed in practice — when
 #     LE is on, the LE cert is staged before the self-signed step's `creates:`
 #     guard, and generate-relays.sh also sets self_signed=false.
+#   goat_relay_le_http01: obtain the Let's Encrypt cert by HTTP-01 (certbot
+#     standalone on port 80) where DNS-01 is not declared; DNS-01 wins when
+#     both are set. Stand-up phase 7 sets it, as relay-server.yml issued by
+#     HTTP-01 whenever DNS-01 was not declared. Either LE mode skips the
+#     self-signed step.
 goat_relay_self_signed_cert: true
 goat_relay_le_dns01: false
+goat_relay_le_http01: false
 
 # kTLS hand-off attempt threshold env var override (ADR 0709 D8).
 # Mirrors upstream's NB_RELAY_HC_ATTEMPT_THRESHOLD (default 1).

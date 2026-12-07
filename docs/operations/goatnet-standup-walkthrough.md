@@ -242,7 +242,7 @@ configuration is the driver's:
 
 1. **Provision (before the run, Terraform):** `terraform-<env>/` creates the relay VPSes, the public DNS zone, and the records. *The driver has no terraform phase* — you apply this before the run.
 2. **Connect (phase 5, internet):** `site-rathole-client.yml` (or the site's own `<site>-rathole-client.yml`) links the management host out to the relays (rathole tunnel).
-3. **Build the tier (phase 7, two steps):** `generate-relays.sh` reads Terraform's `relays` output → writes `inventory/hosts-<site>.ini`; then `relay-server.yml` installs **coturn + rathole + the certbot TLS-renewal path** onto those hosts. Two steps because a relay VPS that exists in Terraform but has no inventory row is a relay no playbook can target, and nothing reports it.
+3. **Build the tier (phase 7, two steps):** `generate-relays.sh` reads Terraform's `relays` output → writes `inventory/hosts-<site>.ini`; then `goat-relay-colocated.yml` installs **goat-relay (with the certbot hook that restarts it on every renewal) + coturn STUN + rathole** onto those hosts, named `goat_relay_hosts` by `inventory/<site>-goat-relay-alias.ini` (written when the overlay keeps none). Two steps because a relay VPS that exists in Terraform but has no inventory row is a relay no playbook can target, and nothing reports it.
 
 A **joiner** builds no relays of its own — phase 7 wires it into the *founder's*
 relay ingress and re-renders the dispatch.
