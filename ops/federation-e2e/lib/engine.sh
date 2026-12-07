@@ -789,11 +789,30 @@ for t in sys.argv[2:]:
     p = os.path.join(d, f"fragment-{t}.json5")
     if not os.path.exists(p):
         continue
-    m = re.search(r'id:\s*"fed-%s",\s*cert_common_names:\s*\["([^"]+)"\]' % re.escape(t), open(p).read())
+    text = open(p).read()
+    m = re.search(r'id:\s*"fed-%s",\s*cert_common_names:\s*\["([^"]+)"\]' % re.escape(t), text)
     if not m:
         sys.exit(f"no subject fed-{t} in {p}")
-    out.append({"sovereign": t, "cn": m.group(1)})
-print("# Each admitted peering, from the subject of its reviewed fragment (phase 10).")
+    # The whole entry, as goatbuilder's phase 10 writes it (admit_role.rs fragment_entry):
+    # the subject's CN, the release rules and our republisher's subject and rule, each
+    # from the fragment, a rule with no key expressions left out.
+    rules, subjects = {}, {}
+    for rid, body in re.findall(r'\{\s*id\s*:\s*"([^"]+)"\s*,([^{}]*?)\}', text, re.S):
+        for field, into in (("key_exprs", rules), ("cert_common_names", subjects)):
+            f = re.search(field + r'\s*:\s*\[([^\]]*)\]', body)
+            if f:
+                into[rid] = re.findall(r'"([^"]*)"', f.group(1))
+                break
+    e = {"sovereign": t, "cn": m.group(1)}
+    for key, rid in (("release_key_exprs", f"fed-r-{t}"), ("release_interest_key_exprs", f"fed-r-interest-{t}")):
+        if rules.get(rid):
+            e[key] = rules[rid]
+    rp = subjects.get(f"fed-rp-{t}") or []
+    if len(rp) == 1 and rules.get(f"fed-rp-r-{t}"):
+        e["republisher_cn"] = rp[0]
+        e["republisher_release_key_exprs"] = rules[f"fed-rp-r-{t}"]
+    out.append(e)
+print("# Each admitted peering, its whole entry from its reviewed fragment (phase 10).")
 print(yaml.safe_dump({"zenoh_sovereign_peerings": out}, sort_keys=False), end="")
 PY
   local pf; pf="$(role_peerings_declared "$s" "$d/peerings.yml")" || exit 1

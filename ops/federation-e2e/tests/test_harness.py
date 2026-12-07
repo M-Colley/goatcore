@@ -2639,7 +2639,7 @@ def driver_pull_meets_staged_copy_checks():
                       f"driver pull ({name}): a staged copy that is not the declared one does not stop core_declare naming both, untouched: rc {p.returncode} head {head!r} {p.stderr.strip()[-300:]}")
 
     # admit_by_role declares goatbuilder's staged copy when its list is the reviewed one.
-    render = "# Each admitted peering, from the subject of its reviewed fragment (phase 10).\n" + declared
+    render = "# Each admitted peering, its whole entry from its reviewed fragment (phase 10).\n" + declared
     gb = "# Each partner this core admits (the goat-zenoh role's zenoh_sovereign_peerings),\n# goatbuilder admission.\n" + declared
     for name, staged, want in (("none", None, "render"), ("same list", gb, "staged"), ("other list", gb.replace("fed-xab", "fed-other"), None),
                               ("same list, another key", gb + "zenoh_other: unreviewed\n", None)):
@@ -2665,6 +2665,34 @@ def driver_pull_meets_staged_copy_checks():
                       f"admit_by_role ({name}): a staged document that is not the reviewed one does not stop, naming both: rc {p.returncode} {p.stderr.strip()[-300:]}")
     check("role_peerings_declared" in read_text(eng).split("admit_by_role() {", 1)[-1].split("\n}\n", 1)[0],
           "admit_by_role: does not declare through role_peerings_declared")
+
+    # admit_by_role renders each partner's whole entry from its reviewed fragment, as
+    # goatbuilder's phase 10 writes it (admit_role.rs fragment_entry, #2677), so the staged
+    # copy of a reviewed admission is the reviewed document.
+    body = read_text(eng).split("admit_by_role() {", 1)[-1].split("\n}\n", 1)[0]
+    py = re.search(r"<<'PY'[^\n]*\n(.*?)\nPY\n", body, re.S)
+    rule = lambda rid, keys: ('      {\n        id: "%s",\n        messages: ["put", "delete"],\n        flows: ["egress"],\n'
+                              '        permission: "allow",\n        key_exprs: [\n%s        ],\n      },\n'
+                              % (rid, "".join(f'          "{k}",\n' for k in keys)))
+    subject = lambda sid, cn: f'      {{\n        id: "{sid}",\n        cert_common_names: ["{cn}"],\n      }},\n'
+    whole = ("// GENERATED\n##ACL-ORG-REGION write-rules\n" + rule("fed-w-xab", ["from/xab/**"])
+             + rule("fed-r-xab", ["from/xaa/all/**", "from/xaa/xab/**"]) + rule("fed-r-interest-xab", ["from/xaa/**"])
+             + rule("fed-rp-r-xab", ["release/all/**", "release/xab/**"]) + rule("fed-rp-w-xab", ["from/xaa/all/**"])
+             + "##ACL-ORG-REGION subjects\n" + subject("fed-xab", "fed.xab.xaa.01")
+             + subject("fed-rp-xab", "fed.xaa.xab.republisher.01") + "##ACL-ORG-REGION policies\n")
+    staged = {"zenoh_sovereign_peerings": [{
+        "sovereign": "xab", "cn": "fed.xab.xaa.01",
+        "release_key_exprs": ["from/xaa/all/**", "from/xaa/xab/**"], "release_interest_key_exprs": ["from/xaa/**"],
+        "republisher_cn": "fed.xaa.xab.republisher.01", "republisher_release_key_exprs": ["release/all/**", "release/xab/**"]}]}
+    plain = "// GENERATED\n##ACL-ORG-REGION subjects\n" + subject("fed-xab", "fed.xab.xaa.01")
+    for name, frag, want in (("whole", whole, staged),
+                             ("subject only", plain, {"zenoh_sovereign_peerings": [{"sovereign": "xab", "cn": "fed.xab.xaa.01"}]})):
+        with tempfile.TemporaryDirectory() as d:
+            write_text(os.path.join(d, "fragment-xab.json5"), frag)
+            p = subprocess.run(["python3", "-", d, "xab", "xac"], input=py.group(1) if py else "", capture_output=True, text=True)
+            got = yaml.safe_load(p.stdout) if p.returncode == 0 else None
+            check(py is not None and got == want,
+                  f"admit_by_role ({name}): the reviewed render is not the whole entry goatbuilder's phase 10 stages: rc {p.returncode} {p.stdout.strip()[-300:]} {p.stderr.strip()[-200:]}")
 
     # A failed admission stops the rotation unit there, so later steps read BLOCKED.
     u = read_text(os.path.join(ROOT, "units", "rotation.sh")) + read_text(os.path.join(ROOT, "units", "rotation-keys.d", "ca.sh"))
