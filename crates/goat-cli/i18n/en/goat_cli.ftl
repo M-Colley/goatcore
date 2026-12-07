@@ -239,6 +239,7 @@ status-ztol-unreachable = off-mesh (router { $host }:{ $port } unreachable in { 
 status-portal-ok = portal /api/health 2xx
 status-portal-ok-no-key = portal /api/health 2xx (this context holds no portal key: liveness only)
 status-portal-no-endpoint = portal not probed (this context names no portal)
+status-portal-absent = portal N/A: this site runs no portal ({ $why })
 status-portal-failed = portal /api/health failed: { $err }
 status-portal-timeout = portal /api/health timed out in { $secs }s
 status-cert-read-failed = cert read failed: { $err }

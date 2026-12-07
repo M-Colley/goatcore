@@ -92,6 +92,11 @@ fi
 [ -n "$ZONE" ] || die "$GV lacks site_dns_zone"
 [ -n "$HOST" ] || die "$GV declares neither goatlite_host nor a recorded mesh_ip_a (join-node records it at phase 10)"
 PORTAL="https://portal.${GOATNET}.${ZONE}"
+# A site that runs no portal by its own declarations (a joining site, until the
+# goatnet opens a write class) records why in the context as portal_absent, read
+# from the same model the endstate grades; goat status then reads its portal row
+# as N/A instead of probing a portal that is not there. Empty when it runs one.
+PORTAL_ABSENT="$(python3 "$REPO/ops/goatbuilder/endstate/endstate.py" not-running "$GOATNET" portal --root "$REPO" 2>/dev/null | tr -d '"\\' | head -1 || true)"
 ROUTER="tls/${HOST}:7447"
 ROOT_CERT="$REPO/$(yq -r '.ca.root_cert' "$MANIFEST")"
 OUT_DIR="$(yq -r '.out_dir' "$MANIFEST")"; OUT_DIR="${OUT_DIR/#\~/$HOME}"
@@ -102,6 +107,7 @@ echo "goatnet  $GOATNET"
 echo "context  $CTX_NAME at $CTX"
 echo "router   $ROUTER"
 echo "leaf     CN=$CN from $ROOT_CERT"
+[ -z "$PORTAL_ABSENT" ] || echo "portal   none at this site: $PORTAL_ABSENT"
 if [ "$MODE" = "--dry-run" ]; then
   "$REPO/ops/scripts/mint-site-certs.sh" "$GOATNET" --only "$LEAF" --dry-run
   echo "dry run: would install the context and run 'goat --context $CTX_NAME status'"
@@ -118,6 +124,14 @@ want="$(openssl x509 -in "$LEAF_CERT" -noout -fingerprint -sha256)"
 have=""; [ -f "$CTX/mtls.cert.pem" ] && have="$(openssl x509 -in "$CTX/mtls.cert.pem" -noout -fingerprint -sha256)"
 if [ "$have" = "$want" ]; then
   echo "installed: the context already holds this leaf"
+  # Only the portal_absent line follows the site's declarations again; every
+  # other line of the installed profile is left as it is.
+  if [ -f "$CTX/profile.toml" ]; then
+    kept="$(grep -v '^portal_absent = ' "$CTX/profile.toml" || true)"
+    ( umask 077
+      { printf '%s\n' "$kept"; [ -z "$PORTAL_ABSENT" ] || printf 'portal_absent = "%s"\n' "$PORTAL_ABSENT"; } > "$CTX/profile.toml.new"
+      mv "$CTX/profile.toml.new" "$CTX/profile.toml" )
+  fi
 else
   echo "installing the context"
   ( umask 077
@@ -132,6 +146,7 @@ router_endpoint = "$ROUTER"
 device_id = "$LEAF-$GOATNET"
 goatnet = "$GOATNET"
 TOML
+    [ -z "$PORTAL_ABSENT" ] || printf 'portal_absent = "%s"\n' "$PORTAL_ABSENT" >> "$CTX/profile.toml"
   )
 fi
 

@@ -1485,6 +1485,22 @@ def self_test():
     return 1 if failed else 0
 
 
+def not_running(m, service):
+    """Why the site of model `m` runs no `service`, in the words the grade
+    prints: the catalog's gap ("declared, not yet built at this site: ...")
+    or the reason it is declared absent. Empty when the site runs it, or the
+    catalog names no such service. `goat status` reads it from the context
+    (`portal_absent`, written by ops/scripts/create-founder-identity.sh)."""
+    row = (m.get("services") or {}).get(service)
+    if not row:
+        return ""
+    if row.get("gap"):
+        return gap_text(row["gap"])
+    if row.get("present") is False:
+        return str(row.get("reason") or "declared absent at this site")
+    return ""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--self-test", action="store_true")
@@ -1502,6 +1518,10 @@ def main(argv=None):
             p.add_argument("--facts-out")
             p.add_argument("--strict", action="store_true", help="a grade with no signal (UNOBSERVED) fails too")
             p.add_argument("--json-out", help="also write the grades to this file as JSON")
+    p = sub.add_parser("not-running", help="why the site runs no such service; prints nothing when it runs it")
+    p.add_argument("site")
+    p.add_argument("service")
+    p.add_argument("--root", default=str(REPO))
     p = sub.add_parser("check")
     p.add_argument("--root", default=str(REPO))
     a = ap.parse_args(argv)
@@ -1513,6 +1533,11 @@ def main(argv=None):
         ap.print_help()
         return 2
     m = model(a.site, Path(a.root))
+    if a.cmd == "not-running":
+        why = not_running(m, a.service)
+        if why:
+            print(why)
+        return 0
     if a.cmd == "model":
         print(json.dumps(m, indent=2))
         return 0

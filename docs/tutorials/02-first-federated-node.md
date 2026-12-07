@@ -672,7 +672,8 @@ that declares no `goatlite_host` (a full preset), on the `mesh_ip_a` that
 founder's router, their `verified` lines still print, and the cross-site row
 proves only one router: set it as in step 1 of "Before the real run". Each ends `verified: goat --context <site> status opens an
 mTLS session to the router`; check the joiner's with
-`goat --context <joiner-site> status`. On a goatnet whose identity console
+`goat --context <joiner-site> status`. Its portal row reads N/A, naming the gap: the
+joining site runs no portal yet, and the command records that in the context. On a goatnet whose identity console
 issues welcome packages, each site's context can come from the package; a
 joining site runs no portal until the goatnet opens a write class (gate row I4),
 so until then its two contexts come from the commands above, on the machine

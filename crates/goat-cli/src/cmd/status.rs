@@ -687,12 +687,19 @@ pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::S
 /// liveness verdict: `/api/health` takes no bearer token, so the probe
 /// runs without one and trusts the context's own CA roots beside the
 /// public ones, because a goatlite's portal certificate comes from the
-/// goatnet's own authority. Neutral only when the context names no portal.
+/// goatnet's own authority. Neutral when the context names no portal, and
+/// N/A when the context records that its site runs none (`portal_absent`,
+/// the reason the site's declarations give, which
+/// ops/scripts/create-founder-identity.sh reads from the endstate model: a
+/// joining site runs no portal until the goatnet opens a write class).
 async fn probe_portal_any(
     profile: &Profile,
     portal: &panoscope_core::portal::PortalClient,
     fallback: Option<(String, std::net::SocketAddr)>,
 ) -> Verdict {
+    if let Some(why) = profile.profile_field("portal_absent") {
+        return verdict_neutral(tr2!("status-portal-absent", why = why.clone()));
+    }
     if portal.is_enabled() {
         return probe_portal(portal).await;
     }
@@ -944,6 +951,36 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).to_string()
         });
         (url, h)
+    }
+
+    /// A context whose site runs no portal by declaration (`portal_absent`)
+    /// reads N/A on the portal row, with the reason, and never fails the
+    /// exit code, even though its portal_endpoint answers 404.
+    #[tokio::test]
+    async fn a_portal_the_site_declares_absent_reads_not_applicable() {
+        let (url, _server) = one_shot("HTTP/1.1 404 Not Found").await;
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            dir: dir.path().to_path_buf(),
+            context: "zagros-b".into(),
+        };
+        std::fs::create_dir_all(profile.context_dir()).unwrap();
+        let keyless = panoscope_core::portal::PortalClient::new(String::new(), String::new());
+        std::fs::write(profile.profile_toml_path(), format!("portal_endpoint = \"{url}\"\n")).unwrap();
+        let v = probe_portal_any(&profile, &keyless, None).await;
+        assert!(!v.ok, "without the declaration the 404 fails: {}", v.summary);
+        let (url, _server) = one_shot("HTTP/1.1 404 Not Found").await;
+        std::fs::write(
+            profile.profile_toml_path(),
+            format!("portal_endpoint = \"{url}\"\nportal_absent = \"declared, not yet built at this site (gate row I4)\"\n"),
+        )
+        .unwrap();
+        let v = probe_portal_any(&profile, &keyless, None).await;
+        assert!(v.ok && v.neutral, "{}", v.summary);
+        assert_eq!(
+            v.summary,
+            "portal N/A: this site runs no portal (declared, not yet built at this site (gate row I4))"
+        );
     }
 
     #[tokio::test]
