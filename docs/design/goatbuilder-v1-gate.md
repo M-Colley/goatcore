@@ -308,12 +308,16 @@ Rows that need a person or a machine outside the build: B9 (a real partner), C1 
 ## Fast follow after 1.0
 
 Decided 2026-11-14: these follow 1.0 soon after it, and are not gate
-rows; 1.0 does not wait for them. Decided 15 Nov: the
-pull converger and the phone peer profile are the first of them, in that order
+rows; 1.0 does not wait for them. Decided 7 Dec: the validation and the
+deployment of encryption on every hop (ADR 1302) come first, in that order; their
+building runs alongside 1.0 and never takes a 1.0 slot. Decided 15 Nov: the
+pull converger and the phone peer profile follow them, in that order
 (group D). Each is designed and none is built.
 
 | Item | Design |
 |---|---|
+| Validation of encryption on every hop: every hop between two services is TLS with both ends authenticated on a FIPS 140-3 validated module, and every component's probe (the module in FIPS mode inside the running process, an approved handshake accepted, a ChaCha20-only or certificate-less handshake refused) passes on the VM harness and on one standing goatnet (state: designed, being built) | [validated-encryption-every-hop.md](validated-encryption-every-hop.md) §2; [ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md) |
+| Deployment of encryption on every hop: every goatnet in the pin table runs the validated builds of Ory, Traefik, oauth2-proxy, NetBird, SPIRE, grant-crypto and the boundary host, with TLS on every hop and Postgres at `sslmode=verify-full` with client certificates (state: designed) | [validated-encryption-every-hop.md](validated-encryption-every-hop.md) §6; [ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md) decision 12 |
 | The pull converger: an agent on each machine, on a timer, fetches its environment's signed index (a per-environment index with a serial that only increases, made from the signed intent document `goatbuilder pins` writes), verifies it and applies its class's release; `converger: pull-agent` then converges in place of GB-307's refusal | [goatbuilder-pull-converger-options.md](goatbuilder-pull-converger-options.md); [ADR 1198](../adr/1198-goatbuilder-config-driven-deploy-release-cli.md) item 5; [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) |
 | The phone peer profile: a phone that is a mesh peer with its own router and local services, and not a replication member, as a later value of the `phone` class | [phone-peer-profile.md](phone-peer-profile.md) |
 | H7, moved out of the gate 2026-11-26: One phone is built from a reset VM to a verified node by one command, with the released binary, in one uninterrupted run, and the record is kept (state then: not measured: the first run was resumed several times. Since #869 nothing in the tool stops the pass condition: phase 1 of a phone run is a check that the phone answers over USB (`adb get-state`), and the run goes on to phase 15 with no operator step (`crates/goatbuilder/tests/join_node_phone.rs`, `a_phone_joins_over_usb_from_phase_1_to_15`, on the fixture). The row waits for that run on a phone) | [phone-node.md](phone-node.md) |
