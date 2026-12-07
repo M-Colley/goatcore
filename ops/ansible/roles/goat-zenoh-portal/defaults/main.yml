@@ -718,3 +718,10 @@ portal_router_load_retries: 40
 portal_router_load_delay: 10
 portal_router_wait_retries: 100
 portal_router_wait_delay: 3
+
+# With portal_store_only true, a run stops after the store step (the gate, the
+# Postgres database and, with portal_store_install_sql, the registry's schema)
+# and starts nothing: `goatbuilder join-node` installs a joiner's registry
+# schema this way before it seeds goat_admin from the founder and wires it to
+# Spock, and deploys the portal after that (ADR 1296; the seed is data-only).
+portal_store_only: false

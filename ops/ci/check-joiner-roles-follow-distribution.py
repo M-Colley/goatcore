@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # joiner branch of crates/goatbuilder/src/standup.rs.
 PLAYS = (
     "mgmt-host-baseline", "wireguard-kmod", "mesh-enroll-host", "site-bootstrap", "site-bootstrap-for",
-    "ory-deploy", "site-seed-from-peer", "spock-mesh-wire", "stage-service-leaves", "zenoh-deploy",
+    "ory-deploy", "site-seed-from-peer", "site-seed-admin-stores-from-peer", "spock-mesh-wire", "stage-service-leaves", "zenoh-deploy",
     "traefik-acme", "lan-traefik-routes", "signal-federation-transport", "signal-federation-verify",
     "relay-ingress-add-site", "site-rathole-client", "goat-coredns", "fabric-health-deploy",
     "mesh-health-deploy", "presence-health-deploy", "time-health-deploy", "consistency-health-deploy",

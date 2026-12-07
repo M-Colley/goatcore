@@ -206,6 +206,12 @@
     name: goat-zenoh-portal-store
     public: true
 
+# portal_store_only (defaults): the store step alone, nothing published,
+# rendered or started.
+- name: goat-zenoh-portal | the store step alone (portal_store_only)
+  ansible.builtin.meta: end_host
+  when: portal_store_only | bool
+
 # ---------------------------------------------------------------------------
 # Cloudflare DNS publish — mirrors the airdefenders + panoscope pattern.
 # Runs only when portal_publish_cloudflare_dns is true; delegate_to:

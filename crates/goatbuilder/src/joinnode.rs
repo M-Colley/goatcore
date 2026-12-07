@@ -460,6 +460,24 @@ fn row(name: &str, detail: String) -> Check {
 /// node is enrolled, roles/wireguard-kmod/tasks/main.yml), and there is one.
 const WT0_ABSENT_ONLY: &str = "awk '/^TASK \\[/{t=$0} /^fatal:/{n++; if (t !~ /verify wt0 is kernelspace wireguard/) bad=1} END{exit !(n>0 && !bad)}'";
 
+/// The admin stores' database (`admin_stores_database`, goat_admin unless the
+/// site's vars.yml names another) when the site's vars.yml replicates it: an
+/// entry of `spock_mesh_databases` names it (ADR 1296; a goatnet born on
+/// goat_admin). Its tables exist only once the id console and the portal's
+/// store are deployed, so join-node leaves it out of seed-and-replicate's
+/// wiring (`spock_mesh_skip_databases`) and seeds and wires it among the admin
+/// surfaces. A name that is not a plain database name is not read.
+fn admin_database_replicated(gv: &Path) -> Option<String> {
+    let doc: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(gv).ok()?).ok()?;
+    let db = doc.get("admin_stores_database").and_then(|v| v.as_str()).unwrap_or("goat_admin").to_string();
+    let plain = regex::Regex::new(r"^[a-z_][a-z0-9_]*$").expect("a valid pattern");
+    if !plain.is_match(&db) {
+        return None;
+    }
+    let named = doc.get("spock_mesh_databases")?.as_sequence()?.iter().any(|e| e.get("name").and_then(|n| n.as_str()) == Some(db.as_str()));
+    named.then_some(db)
+}
+
 fn gv_matches(file: &Path, key: &str, value: &str) -> bool {
     std::fs::read_to_string(file)
         .map(|t| t.lines().any(|l| l.trim_start().strip_prefix(key).and_then(|r| r.strip_prefix(':')).map(|v| v.trim_start().starts_with(value)).unwrap_or(false)))
@@ -2105,16 +2123,24 @@ impl Converge<'_> {
         // subscription on the peer, so the three steps below are staged:
         // joiner node+repset, founder node+repset+subscription, joiner
         // subscription+reconcile (which copies history both ways).
-        ev.push(p13("A", "[core, joiner] pass 3 — bootstrap with Spock: netbird subscriptions on both sides, polled to replicating; Ory node + repset only", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {ev_secrets} -e ory_spock_wire_subscriptions=false --skip-tags stack")));
-        ev.push(p13("A", &format!("[core, joiner] the founder-side mirror on {founder_group}, peer={site} only (the same change, not a follow-up): netbird + Ory node, repset, subscription"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(founder_group))));
+        // A replicated admin stores' database is left out of this wiring: its
+        // tables exist only once the admin surfaces are deployed, and the
+        // schema floors refuse it before then. admin_surfaces seeds and wires it.
+        let deferred = admin_database_replicated(gv);
+        let (skip, skip_key, skip_note) = match &deferred {
+            Some(db) => (format!(" -e '{{\"spock_mesh_skip_databases\":[\"{db}\"]}}'"), format!(",\"spock_mesh_skip_databases\":[\"{db}\"]"), format!(" ({db} left out: wired with the admin surfaces)")),
+            None => (String::new(), String::new(), String::new()),
+        };
+        ev.push(p13("A", &format!("[core, joiner] pass 3 — bootstrap with Spock: netbird subscriptions on both sides, polled to replicating; Ory node + repset only{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {ev_secrets} -e ory_spock_wire_subscriptions=false{skip} --skip-tags stack")));
+        ev.push(p13("A", &format!("[core, joiner] the founder-side mirror on {founder_group}, peer={site} only (the same change, not a follow-up): netbird + Ory node, repset, subscription{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false{skip_key}}}'", sh_word(founder_group))));
         // In island mode the joiner's wiring next checks the reverse
         // subscription on every peer its inter_site_spock_peers names, so each
         // peer besides the founder gets the same mirror first.
         for peer in crate::standup::spock_mirror_peers(gv, site, founder_site) {
             let pg = format!("{}_hosts", peer.replace('-', "_"));
-            ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(&pg))));
+            ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false{skip_key}}}'", sh_word(&pg))));
         }
-        ev.push(p13("A", "[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile", format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}")));
+        ev.push(p13("A", &format!("[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}{skip}")));
         // And once the joiner's subscriptions from the founder have caught
         // up: a write made before they existed never arrives (GB-367).
         ev.push(p13("GATE", "[core, joiner] the seed reached the wire: once the subscriptions from the founder have caught up, every seed table equals the founder's (GB-367 names each table that differs)", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} spock-seed-current-check.yml -e site_id={site} -e seed_check_phase=after")));
@@ -2418,7 +2444,7 @@ impl Converge<'_> {
     /// is refused before any phase (GB-513) when the checkout has no hub play
     /// or the inventory disagrees on the hub.
     fn admin_surfaces(&self, ev: &mut Vec<Phase>) -> Result<()> {
-        let Converge { repo, site_group, pre, inv, .. } = *self;
+        let Converge { repo, gv, site_group, pre, inv, .. } = *self;
         let (site, node) = (self.o.site, self.o.node);
         let Ok(services) = model_services(repo, site) else { return Ok(()) };
         let on = |s: &serde_json::Value| s.get("hosts").and_then(|h| h.as_array()).is_some_and(|h| h.iter().any(|n| n.as_str() == Some(node)));
@@ -2450,7 +2476,15 @@ impl Converge<'_> {
         if let Some((_, at)) = &listed {
             g3_passed(repo, at)?;
         }
-        let absent: Vec<String> = present.iter().filter(|(_, play)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play)| format!("{name} (ops/ansible/{play})")).collect();
+        // A replicated admin stores' database (seed-and-replicate left it out)
+        // is seeded from the founder by its own play before it is wired.
+        let deferred = admin_database_replicated(gv);
+        let mut absent: Vec<String> = present.iter().filter(|(_, play)| !repo.join("ops/ansible").join(play).is_file()).map(|(name, play)| format!("{name} (ops/ansible/{play})")).collect();
+        if let Some(db) = &deferred {
+            if !repo.join("ops/ansible").join(ADMIN_DB_SEED_PLAY).is_file() {
+                absent.push(format!("the seed of {db} from the founder (ops/ansible/{ADMIN_DB_SEED_PLAY})"));
+            }
+        }
         if !absent.is_empty() {
             return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", absent.join(", "), if absent.len() == 1 { "it" } else { "them" })).into());
         }
@@ -2483,7 +2517,20 @@ impl Converge<'_> {
             let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
             ev.insert(at, self.oidc_hub_check(hub, hub_at, console_surface, "[admin surfaces, hub checks]"));
         }
-        for (name, play) in present {
+        // With the admin stores' database replicated, the console comes first
+        // (it makes its tables when it starts), then the portal's store alone
+        // (the registry's schema), the seed of that database from the founder,
+        // its Spock wiring on both sides, and then the portal and the runner.
+        let mut ordered = present.clone();
+        if deferred.is_some() {
+            ordered.sort_by_key(|(name, _)| *name != "id-admin-console");
+        }
+        let mut seeded = deferred.is_none();
+        for (name, play) in ordered {
+            if !seeded && name != "id-admin-console" {
+                self.seed_and_wire_admin_database(ev, deferred.as_deref().unwrap_or_default(), present.iter().any(|(n, _)| *n == "portal"), &pg_env);
+                seeded = true;
+            }
             let pg = if reads_pg(name) { format!(" -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{pg_env}\") }}}}'") } else { String::new() };
             let mut client = String::new();
             if let (Some((hub, hub_at)), "id-admin-console") = (&console_hub, name) {
@@ -2493,7 +2540,32 @@ impl Converge<'_> {
             let signs_in = if client.is_empty() { "" } else { "; it signs in with the client the hub holds, and the play writes none" };
             ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open{signs_in}"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{client}{pg}", self.r)));
         }
+        if !seeded {
+            self.seed_and_wire_admin_database(ev, deferred.as_deref().unwrap_or_default(), false, &pg_env);
+        }
         Ok(())
+    }
+
+    /// A joiner's replicated admin stores' database `db`, once the id console
+    /// has made its tables: the portal's store alone installs the registry's
+    /// schema (`portal_store_only`, when the portal is built here), the seed
+    /// play copies the founder's rows into the empty tables, and Spock wires
+    /// `db` on the founder, on every other peer the site names, then on the
+    /// node, as seed-and-replicate wires netbird (it left `db` out).
+    fn seed_and_wire_admin_database(&self, ev: &mut Vec<Phase>, db: &str, portal: bool, pg_env: &str) {
+        let Converge { r, gv, site_group, group, founder_site, founder_group, pre, inv, .. } = *self;
+        let (site, node) = (self.o.site, self.o.node);
+        if portal {
+            ev.push(p13("A", &format!("[admin surfaces] the portal's store alone (portal-deploy.yml, portal_store_only), limited to the node: the registry's schema in {db}, before {db} is seeded; the portal starts after the seed"), format!("cd '{r}/ops/ansible' && {pre} {inv} portal-deploy.yml -e target={site_group} -l {node} -e portal_store_only=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{pg_env}\") }}}}'")));
+        }
+        ev.push(p13("A", &format!("[admin surfaces] seed {db} from founder {founder_site}: data-only, the tables {db} replicates, into the node's empty tables (refuses a table that holds rows or a node already wired)"), format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {ADMIN_DB_SEED_PLAY} -e site_id={site}")));
+        let mirror = |g: &str| format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(g));
+        ev.push(p13("A", &format!("[admin surfaces] the founder-side mirror on {founder_group}, peer={site} only: {db} node, repsets, subscription, now that {site}'s {db} holds the founder's rows"), mirror(founder_group)));
+        for peer in crate::standup::spock_mirror_peers(gv, site, founder_site) {
+            let pg = format!("{}_hosts", peer.replace('-', "_"));
+            ev.push(p13("A", &format!("[admin surfaces] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): {db} node, repsets, subscription"), mirror(&pg)));
+        }
+        ev.push(p13("A", &format!("[admin surfaces] the joiner's Spock wiring with {db}: node, repsets and subscriptions, polled to replicating"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}")));
     }
 
     /// Each credential the plays of `present` read, required by name (never by
@@ -3755,6 +3827,10 @@ fn oidc_ledger(name: &str) -> &'static str {
 /// both. These three refuse a write whose class is not open, and their plays
 /// are the ones the admin-write guard installs away from the admin writer.
 /// End-state catalog names.
+/// The play that seeds a joiner's replicated admin stores' database from the
+/// founder (`admin_surfaces`).
+const ADMIN_DB_SEED_PLAY: &str = "site-seed-admin-stores-from-peer.yml";
+
 const ADMIN_SURFACES: [(&str, &str); 3] = [
     ("portal", "portal-deploy.yml"),
     ("id-admin-console", "id-admin-console-deploy.yml"),
@@ -7229,6 +7305,67 @@ mod tests {
     /// with its client at the hub; the hub play's checks run check only in
     /// phase 3. A checkout with no hub play is refused before any phase
     /// (GB-513).
+    /// A joiner whose vars.yml replicates goat_admin (spock_mesh_databases
+    /// names it, ADR 1296): seed-and-replicate leaves goat_admin out of its
+    /// wiring (pass 3, the founder's mirror, the joiner's wiring), because
+    /// goat_admin's tables exist only once the admin surfaces are deployed.
+    /// Among the admin surfaces: the console first (it makes its tables), the
+    /// portal's store alone (the registry's schema), the seed of goat_admin
+    /// from the founder, its wiring on the founder and then the node, and only
+    /// then the portal and the runner. A checkout without the seed play is
+    /// refused before any phase (GB-463).
+    #[test]
+    fn a_joiner_that_replicates_goat_admin_seeds_and_wires_it_after_the_console() {
+        let t = joiner_checkout();
+        let a = t.path().join("ops/ansible");
+        console_hub_at_founder(t.path());
+        for play in ["portal-deploy.yml", "onboard-runner-deploy.yml", ADMIN_DB_SEED_PLAY] {
+            std::fs::write(a.join(play), "---\n").unwrap();
+        }
+        std::fs::write(a.join("id-admin-console-deploy.yml"), "---\n# id_admin_console_kratos_admin_token\n").unwrap();
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 2, 4]\ngoatnet_hub_site: zagros\nid_admin_console_kratos_admin_token: \"{{ lookup('env', 'ZAGROS_B_KRATOS_ADMIN_TOKEN') }}\"\n").unwrap();
+        std::fs::create_dir_all(a.join("host_vars")).unwrap();
+        std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
+        g3_record(t.path(), &["1", "2", "4"]);
+        fake_model(t.path(), r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let vars = a.join("group_vars/zagros_b_hosts/vars.yml");
+        let base = std::fs::read_to_string(&vars).unwrap();
+        let mesh = "spock_mesh_databases:\n  - name: netbird\n    replication_sets: [netbird_mgmt]\n";
+        let goat_admin = "  - name: goat_admin\n    replication_sets: \"{{ spock_mesh_goat_admin_database.replication_sets }}\"\n    repsets: \"{{ spock_mesh_goat_admin_database.repsets }}\"\n";
+        // goat_admin not replicated: nothing deferred, no seed of it.
+        std::fs::write(&vars, format!("{base}{mesh}")).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(!ph.iter().any(|p| p.cmd.contains("spock_mesh_skip_databases") || p.cmd.contains(ADMIN_DB_SEED_PLAY) || p.cmd.contains("portal_store_only")), "{:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>());
+        // Replicated.
+        std::fs::write(&vars, format!("{base}{mesh}{goat_admin}")).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let cmds = || ph.iter().map(|p| &p.cmd).collect::<Vec<_>>();
+        let find = |what: &str, f: &dyn Fn(&Phase) -> bool| ph.iter().position(f).unwrap_or_else(|| panic!("no {what}: {:#?}", cmds()));
+        let skip = r#"-e '{"spock_mesh_skip_databases":["goat_admin"]}'"#;
+        let pass3 = find("pass 3", &|p| p.label.contains("pass 3"));
+        assert!(ph[pass3].cmd.ends_with(&format!("-e ory_spock_wire_subscriptions=false {skip} --skip-tags stack")), "{}", ph[pass3].cmd);
+        let early_mirror = find("founder mirror", &|p| p.label.starts_with("[core, joiner] the founder-side mirror"));
+        assert!(ph[early_mirror].cmd.ends_with(r#"-e '{"inter_site_spock_peers":["zagros-b"],"ory_spock_reconcile_history":false,"spock_mesh_skip_databases":["goat_admin"]}'"#), "{}", ph[early_mirror].cmd);
+        let early_wire = find("joiner wiring", &|p| p.label.starts_with("[core, joiner] the joiner's Spock wiring again"));
+        assert!(ph[early_wire].cmd.ends_with(&format!("spock-mesh-wire.yml --limit node-x {skip}")), "{}", ph[early_wire].cmd);
+        let at = |play: &str| find(play, &|p| p.n == 13 && p.cmd.contains(&format!(" {play} -e target=zagros_b_hosts -l node-x")) && !p.cmd.contains("portal_store_only"));
+        let (portal, console, runner) = (at("portal-deploy.yml"), at("id-admin-console-deploy.yml"), at("onboard-runner-deploy.yml"));
+        let store = find("portal store alone", &|p| p.cmd.contains(" portal-deploy.yml -e target=zagros_b_hosts -l node-x -e portal_store_only=true -e 'postgres_superuser_password="));
+        let seed = find("goat_admin seed", &|p| p.cmd.ends_with(&format!("-l node-x {ADMIN_DB_SEED_PLAY} -e site_id=zagros-b")));
+        let mirror = find("founder mirror with goat_admin", &|p| p.label.starts_with("[admin surfaces] the founder-side mirror on zagros_hosts"));
+        assert!(ph[mirror].cmd.ends_with(r#"spock-mesh-wire.yml --limit zagros_hosts -e '{"inter_site_spock_peers":["zagros-b"],"ory_spock_reconcile_history":false}'"#), "{}", ph[mirror].cmd);
+        let wire = find("joiner wiring with goat_admin", &|p| p.label.starts_with("[admin surfaces] the joiner's Spock wiring with goat_admin"));
+        assert!(ph[wire].cmd.ends_with("spock-mesh-wire.yml --limit node-x"), "{}", ph[wire].cmd);
+        assert!(early_wire < console && console < store && store < seed && seed < mirror && mirror < wire && wire < portal && portal < runner,
+            "console, store, seed, founder mirror, joiner wiring, portal, runner: {:#?}", cmds());
+        assert_eq!(ph.iter().filter(|p| p.cmd.contains(ADMIN_DB_SEED_PLAY)).count(), 1);
+        // No seed play in the checkout: refused before any phase.
+        std::fs::remove_file(a.join(ADMIN_DB_SEED_PLAY)).unwrap();
+        let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-463"), "{e}");
+        assert!(e.to_string().contains(&format!("the seed of goat_admin from the founder (ops/ansible/{ADMIN_DB_SEED_PLAY})")), "{e}");
+    }
+
     #[test]
     fn a_joiners_core_node_runs_its_admin_surfaces_once_a_write_class_opens() {
         let t = joiner_checkout();
