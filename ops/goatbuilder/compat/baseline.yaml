@@ -1,9 +1,9 @@
 # The release this directory holds goatbuilder to (README.md). Written by
 # `compat.py refresh` when a release is published; never edited by hand.
-release: goatbuilder/v0.18.0
-commit: b0e0e83f31ddd81427bfaaf36f0271fa2d60d55e
-binary_sha256: c3f7e4260e661645d79ee09fa5be4612cd09844b3ff5561bd850da1b7d19624c
+release: goatbuilder/v0.18.1
+commit: aad9559d25f79b7b302dc76dc9de500fa15c5f8e
+binary_sha256: 2322422bd54d876c25461bbc2057398dbb982fc0ee5860ab6742903684c56b22
 recorded: '2026-12-07'
 binary: goatbuilder-linux-amd64
-sums_sha256: cf27c6578fdacd3e35358c99be2d78ce78d05b1dacf81717c2d14e13e9b9ed66
-documents_sha256: 7c3f79490367237061eba0e06a6e8f879e1bf7f6b044401db14c38567b69c3a6
+sums_sha256: 6fda221a07d1592b382261d75bd96367ecfcd20edc8ac2ac8c12b460a68e8dc9
+documents_sha256: 93b34879b5a583923258b08db63938b1a7a5a7f8aff09f6bf0c6358ad899fbf4

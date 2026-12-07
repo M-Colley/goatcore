@@ -125,6 +125,7 @@
    "--arch": true,
    "--dry-run": false,
    "--out": true,
+   "--sign": false,
    "--site": true,
    "--ubuntu": true
   },
