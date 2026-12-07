@@ -1,6 +1,6 @@
 # Island mode, every site writes: portal, console, NetBird and Kratos on Spock
 
-**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra, and runs the portal registry and the id console beside them; `console-c2-claim-both-runners` passes with the console's owner-filtered claim (§3.1), `portal-c1-topic-create-both-sides` passes at the portal's schema version 5, one row under one id (passed on a local run), and the rest are listed in `scenarios/pending.tsv`. Step B for the portal registry built: schema version 5 (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql`, §5.1), in no replication set on a goatnet. Step B for the console and the per-class turn-on (gate G3) are designed, not built. The drill (gate G4) is built and tested against stand-in sites, not run on a goatnet. Until a write class passes gate G3, the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
+**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra, and runs the portal registry and the id console beside them; every scenario it registers has its file (`scenarios/pending.tsv` lists none). Gate G3 per class built and passing: `ops/ansible/files/island-write-class-g3.json` passes classes 1 to 5, from main's partition-harness run 47869696945 at `9aebb2e9` (#2689). Step B for the portal registry built: schema version 5 (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql`, §5.1) and later versions, in no replication set on a goatnet. Step B for the console built in part (§5): the onboarding store's versions 2 to 10 and the org registry's 2 to 5, applied by a console that has a site. Measured in gate row I1 (#2681, VM run `gb-i1-vm-aad9559-2` on `main` at `aad9559d`): the portal registry at version 27 and the console's stores at onboarding version 10 and org registry version 5, with `owner_site` on 10 tables. The drill (gate G4) is built and tested against stand-in sites, not run on a goatnet. No class is open on any goatnet (`island_write_classes` defaults to `[]`), so the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
 
 Any site of a goatnet that is cut off from the others must keep working fully —
 admitting people, enrolling machines, changing and revoking access — and merge cleanly
@@ -466,9 +466,10 @@ is the way back.
 **Step B — schema, on Postgres**
 
 1. Versioned migration table in both modules; version 1 is the step A schema. The
-   onboarding store has versions 2 and 3 and the org registry a version 2 (`owner_site`,
-   §3.1), applied only by a console that
-   has a site.
+   onboarding store has versions 2 to 10 and the org registry versions 2 to 5
+   (`ops/goat-id-console/internal/onboardstore/store.go`,
+   `ops/goat-id-console/internal/orgstore/store.go`; `owner_site` at onboarding 2 and 3
+   and org registry 2, §3.1), applied only by a console that has a site.
 2. Migrations for §3.1 and §3.2, each expand-then-contract.
 3. Invite store and peerview hold records into Postgres. The console's admin invites are
    rows of `admin_invites` in the onboarding store (inventory C38): built. Peerview hold
@@ -478,8 +479,11 @@ is the way back.
 5. After 28 days on all three goatnets: delete the archives, remove `modernc.org/sqlite`
    from both `go.mod` files, repoint the 11 scripts (§2.1).
 
-Status: item 2 built for the portal registry (§5.1); not built for the console. Items 1,
-3, 4 and 5 not built.
+Status: items 1 and 2 built for the portal registry (§5.1) and the console. Measured in
+gate row I1 (#2681, VM run `gb-i1-vm-aad9559-2` on `main` at `aad9559d`): at the founder,
+the console's onboarding store at version 10 with `owner_site` on 10 tables and its org
+registry at version 5. Item 3 built for the admin invites; peerview hold records not
+built. Items 4 and 5 not built (both `go.mod` files still require `modernc.org/sqlite`).
 
 ### 5.1 The portal registry's schema version 5
 
@@ -1140,7 +1144,7 @@ Status: built in code; no goatnet sets the list.
   (`ops/ansible/tasks/assert-island-write-class-g3.yml`, every tag), so a play that runs
   them without the guard, such as `site-refresh.yml`, refuses too, and their env
   templates never render a class the record does not pass, whatever tags a run skips.
-  `goatbuilder join-node` refuses a listed class the same way before any phase. Built; no class passes today.
+  `goatbuilder join-node` refuses a listed class the same way before any phase. Built; classes 1 to 5 pass (#2689).
 
 - **The list.** `island_write_classes` defaults to `[]` in `ops/ansible/group_vars/all.yml`.
   `tasks/assert-admin-write-host.yml` refuses a value that is not a list of 1 to 5, a
@@ -1173,8 +1177,8 @@ Status: built in code; no goatnet sets the list.
     and any route with no entry, it is answered 409 `write_class_closed`, naming the
     site and the class, before its handler runs. A route under both `/api/vendors` and
     `/api/orgs` has one entry. A route that writes no replicated store (the browser
-    session, the peering workbench) is not gated. Built; no class passes G3 today, so
-    away from the hub every portal write is still refused. Reads are not gated, by
+    session, the peering workbench) is not gated. Built; classes 1 to 5 pass G3 (#2689),
+    and no class is open on any goatnet, so away from the hub every portal write is still refused. Reads are not gated, by
     design, including the three reads that write: gating them would refuse the read
     itself at a site that is not the hub, and a class 5 read (P55) for good. What guards
     each: P48, the pod's generation, is numbered only at the pod's owner site, and
@@ -1209,11 +1213,12 @@ scenarios do not account for, and every subscription `replicating`.
 ### 9.3 Per class
 
 Measured on the harness (`ops/postgres/spock/tests/partition-harness`), the state each
-class starts from:
+class starts from. `scenarios/pending.tsv` lists no scenario, and every class passes G3
+from main's partition-harness run 47869696945 (#2689):
 
 | Class | Harness today | What blocks it |
 |---|---|---|
-| 1 New rows | NetBird setup keys and service users pass. The portal's derived ids are built (schema version 5, §5.1); `portal-c1-topic-create-both-sides` passes, one row under one id (passed on a local run). Console class 1 scenarios pending | a harness run of the portal scenarios; the console class 1 scenarios |
+| 1 New rows | NetBird setup keys and service users pass. The portal's derived ids are built (schema version 5, §5.1); `portal-c1-topic-create-both-sides` passes, one row under one id. The console's class 1 scenarios (`console-c1-*`) pass; both in run 47869696945 | nothing in the harness |
 | 2 Owned records | Kratos owner-only edit and hub transfer pass, and the owner's re-assert after heal (island-mode-write-inventory.md §11) converges an owner's change that another site's later save crossed: the four `kratos-c2-*-at-b` scenarios pass across the cut and with `HARNESS_MODE=delay`. `console-c2-claim-both-runners` passes with the owner-filtered claim; without it, a runner at each site claims and mints the same proposal (two setup keys, two identities), as C7 predicts | the rest of §3.1 class 2 (the owner check on decisions and edits, `owner_site` on the other console records and the portal's, slot ranges, `ownership_takeovers`); the other class 2 scenarios |
 | 3 Revocations | NetBird key revoke and peer delete, Kratos deactivate and delete pass with the ADR 1193 guard; a NetBird role demotion passes as a role cap, ledger kinds `netbird.user.role*`, re-granted only by an explicit reinstatement (inventory rule X6) | P1 rolled out; the portal and console ledgers (§3.1 class 3) |
 | 4 Unique by value | Kratos same email at both sites passes, resolved by a hub directive | the `value_collisions` view and the console's resolution queue (§4) |

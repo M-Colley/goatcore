@@ -16,7 +16,7 @@ Production cutover to Spock-multi-master puts replication-correctness in the loa
 2. **Alert** — silent divergence is the worst class of failure; the alert taxonomy must catch it before an operator notices via secondary symptoms (failed enrollments, silently-lost identity column writes, conflict-log accumulation).
 3. **RCA** — when something breaks, the operator has a deterministic path from "alert fired" → "root cause identified" → "remediation applied" → "convergence verified."
 
-The hardest case is **post-island-mode rejoin**: a site partitioned for hours/days, conflict resolutions accumulate, slot WAL retention drifts, divergence-by-LWW becomes possible, and the operator has to know whether to declare convergence or remain in incident state. Today this case has no operator-facing runbook and no advisory-mode reconciler.
+The hardest case is **post-island-mode rejoin**: a site partitioned for hours/days, conflict resolutions accumulate, slot WAL retention drifts, divergence-by-LWW becomes possible, and the operator has to know whether to declare convergence or remain in incident state. Its operator-facing runbook is [`../operations/post-partition-convergence-runbook.md`](../operations/post-partition-convergence-runbook.md) (§5); the advisory-mode reconciler (ADR 0823) is designed, not built (52D, below).
 
 ## 2. Three-layer time-horizon model
 
