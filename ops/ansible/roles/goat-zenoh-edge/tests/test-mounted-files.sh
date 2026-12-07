@@ -2,13 +2,16 @@
 # test-mounted-files.sh — with goat_zenoh_edge_install_certs off, the edge container
 # mounts the peering's files by path, and phase 8 replaces them by rename, so a
 # running container keeps reading the files it started with. The role restarts the
-# edge once when a mounted file is newer than the container's start, and never
-# otherwise.
+# edge once when a mounted file is newer than the container's start and its bytes
+# differ from what the running container holds, and never otherwise.
 #
 # Runs tests/mounted-files.yml (tasks/mounted-files-restart.yml) on localhost with a
-# stand-in docker whose `inspect` prints the start time the test sets:
+# stand-in docker whose `inspect` prints the start time the test sets, and the
+# container's view of its files (/proc/<pid>/root) as a folder the test keeps
+# (_zem_view_root, given as an extra var, outranks the role's own):
 #   - mounted files older than the start: no restart;
 #   - one mounted file replaced after the start: one restart, naming the file;
+#   - one written again after the start with the same bytes: no restart;
 #   - several replaced: still one restart;
 #   - install mode (the role installs and restarts the files itself): no restart and
 #     no docker call from this task file;
@@ -43,7 +46,7 @@ echo "docker $*" >> "$DOCKER_LOG"
 case "$1" in
   inspect)
     [ -s "$DOCKER_STARTED" ] || { echo "Error: No such container" >&2; exit 1; }
-    cat "$DOCKER_STARTED" ;;
+    case "$*" in *State.Pid*) echo 4242 ;; *) cat "$DOCKER_STARTED" ;; esac ;;
   *) exit 1 ;;
 esac
 STUB
@@ -61,7 +64,16 @@ started() {
 }
 # replace <file>: a new file renamed over it, as phase 8 replaces a leaf.
 replace() { echo "new $1" > "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/$1"; }
-all_old() { local f; for f in "$T"/pki/*.pem; do set_mtime "$f" -3600; done; }
+# all_old: every file older than the start, and the container's view of each (what it
+# read at its start) the same bytes.
+all_old() {
+  local f
+  rm -rf "$T/view"; mkdir -p "$T/view$T/pki"
+  for f in "$T"/pki/*.pem; do set_mtime "$f" -3600; cp -p "$f" "$T/view$f"; done
+}
+# rewrite <file>: the same bytes written again by a new file renamed over it, as
+# `install` places a partner's unchanged CA.
+rewrite() { cp "$T/pki/$1" "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/$1"; }
 
 LOG="$T/play.log"; RESTARTS="$T/restarts"
 play() { # extra ansible-playbook arguments
@@ -74,7 +86,7 @@ play() { # extra ansible-playbook arguments
     -e "goat_zenoh_edge_partner_ca_path=$T/pki/partner-ca.pem" -e "goat_zenoh_edge_our_ca_path=$T/pki/our-ca.pem" \
     -e "goat_zenoh_edge_outward_cert=$T/pki/peering-outward.pem" -e "goat_zenoh_edge_outward_key=$T/pki/peering-outward-key.pem" \
     -e "goat_zenoh_edge_inward_cert=$T/pki/peering-inward.pem" -e "goat_zenoh_edge_inward_key=$T/pki/peering-inward-key.pem" \
-    -e "restart_log=$RESTARTS" "$@" > "$LOG" 2>&1
+    -e "_zem_view_root=$T/view" -e "restart_log=$RESTARTS" "$@" > "$LOG" 2>&1
 }
 restarts() { wc -l < "$RESTARTS" | tr -d ' '; }
 
@@ -92,6 +104,20 @@ if play && [ "$(restarts)" = 1 ] && grep -qF "$T/pki/our-ca.pem" "$LOG"; then
   pass "a mounted file replaced after the container started: one restart, the file named"
 else
   fail "one replaced file: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+all_old; started -60; rewrite partner-ca.pem; rewrite peering-inward.pem
+if play && [ "$(restarts)" = 0 ]; then
+  pass "mounted files written again after the start with the same bytes: no restart"
+else
+  fail "same bytes rewritten: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+all_old; started -60; rewrite partner-ca.pem; replace peering-inward.pem
+if play && [ "$(restarts)" = 1 ] && grep -qF "$T/pki/peering-inward.pem" "$LOG" && ! grep -F "changed after the edge container" "$LOG" | grep -qF "$T/pki/partner-ca.pem"; then
+  pass "one file the same bytes, one replaced: one restart, naming only the replaced file"
+else
+  fail "mixed rewrite and replace: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
 # A CA only ADDED to our CA file still restarts the edge: the edge mounts the file on its

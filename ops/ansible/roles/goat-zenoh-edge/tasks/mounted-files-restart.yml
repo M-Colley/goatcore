@@ -5,10 +5,16 @@
 # those files by rename, and a running container keeps reading the files it started
 # with, so the edge would go on presenting the old leaves and trusting the old CA set.
 # Here, once the container is up, each mounted file's modification time is compared
-# with the container's start time (docker inspect State.StartedAt), and the restart is
-# notified when any is newer. Files no newer than the start restart nothing; without a
-# container there is nothing to restart. In install mode certificates-install.yml
-# copies the files and notifies the restart itself, and nothing here runs.
+# with the container's start time (docker inspect State.StartedAt). A file newer than
+# the start is then compared by content with the file the running container holds at
+# the same path (the container mounts each file at its own path; /proc/<pid>/root is
+# the container's view), and the restart is notified only when the bytes differ or the
+# container's file cannot be read. A file written again with the same bytes (an
+# admission or a partner step that places the partner's unchanged CA) restarts
+# nothing, so a rotation that changes none of these files keeps the flow running.
+# Files no newer than the start restart nothing; without a container there is nothing
+# to restart. In install mode certificates-install.yml copies the files and notifies
+# the restart itself, and nothing here runs.
 - name: edge | mounted files | restart for a file replaced after the edge started
   when: not (goat_zenoh_edge_install_certs | bool)
   block:
@@ -53,13 +59,57 @@
              | map(attribute='item') | list }}
       when: _zem_started.rc == 0 and (_zem_started.stdout | trim | length) >= 19
 
+    - name: edge | mounted files | the running edge container's process
+      ansible.builtin.command:
+        argv: [docker, inspect, --type, container, --format, "{{ '{{' }}.State.Pid{{ '}}' }}", "{{ goat_zenoh_edge_stack }}"]
+      register: _zem_pid
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: (_zem_newer | default([])) | length > 0
+
+    - name: edge | mounted files | where the running container's files are seen from the host
+      ansible.builtin.set_fact:
+        _zem_view_root: "/proc/{{ _zem_pid.stdout | default('') | trim }}/root"
+      when: (_zem_newer | default([])) | length > 0
+
+    - name: edge | mounted files | each newer file's content on the host
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: true
+        checksum_algorithm: sha256
+      loop: "{{ _zem_newer | default([]) }}"
+      register: _zem_host
+
+    - name: edge | mounted files | the same file as the running container holds it
+      ansible.builtin.stat:
+        path: "{{ _zem_view_root }}{{ item }}"
+        get_checksum: true
+        checksum_algorithm: sha256
+      loop: "{{ _zem_newer | default([]) }}"
+      register: _zem_held
+      failed_when: false
+
+    - name: edge | mounted files | the newer files whose content the container does not hold
+      ansible.builtin.set_fact:
+        _zem_stale: >-
+          {%- set out = [] -%}
+          {%- for h in _zem_host.results | default([]) -%}
+            {%- set c = (_zem_held.results | default([]))[loop.index0] | default({}) -%}
+            {%- set held = (c.stat | default({})).checksum | default('') if (c.stat | default({})).exists | default(false) else '' -%}
+            {%- if held == '' or held != (h.stat | default({})).checksum | default('') -%}
+              {%- set _ = out.append(h.item) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
     - name: edge | mounted files | restart the edge for the files replaced since it started
       ansible.builtin.debug:
         msg: >-
-          {{ _zem_newer | join(', ') }} changed after the edge container
+          {{ _zem_stale | join(', ') }} changed after the edge container
           {{ goat_zenoh_edge_stack }} started ({{ _zem_started.stdout | trim }}). The
           container reads the files it mounted at its start, so the edge restarts once to
           read these.
       changed_when: true
       notify: Restart goat zenoh edge
-      when: (_zem_newer | default([])) | length > 0
+      when: (_zem_stale | default([])) | length > 0
