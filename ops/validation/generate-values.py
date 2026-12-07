@@ -51,6 +51,8 @@ SCALAR_KEYS = {
     "has_simple_boundary": "false",
     # Nor does a goat-processors machine (ADR 1275 2d): its group's machine is one.
     "has_goat_processors": "false",
+    # Nor does a scapegoat machine: its group's machine is one.
+    "has_scapegoat": "false",
     "intra_site_pair": "false",
     "rosenpass_enabled": "false",  # gates the PQ-negotiated acceptance row
     # Federation axis (ADR 1084). participates_in_spock = this node runs
@@ -426,6 +428,12 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         if sb:
             values["simple_boundary_host"] = sorted(sb.values())[0]
             values["has_simple_boundary"] = "true"
+        # scapegoat_host: the scapegoat machine's own SSH target. The type has no
+        # site key, so the group's machine is the declaration.
+        sg = _inventory_hosts(inv_path, group[: -len("_hosts")] + "_scapegoat_hosts")
+        if sg:
+            values["scapegoat_host"] = sorted(sg.values())[0]
+            values["has_scapegoat"] = "true"
         # goat_processors_mesh_ip: the goat-processors machine's mesh address (ADR
         # 1275 2d, gate J11), from the mesh inventory phase 10 writes, for the row
         # that asks whether INFRA reaches it on tcp 22. Only an IPv4 address is

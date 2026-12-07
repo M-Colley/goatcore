@@ -3156,7 +3156,7 @@ export RP_LEDGER=""
 # ops/e2e/system.sh
 export RUNNER_ENVIRONMENT=""
 
-# ops/e2e/vm/run.sh, ops/e2e/vm/types/small-computer.sh
+# ops/e2e/vm/run.sh, ops/e2e/vm/types/scapegoat.sh …
 export RUN_HOST=""
 
 # ops/e2e/vm/run.sh

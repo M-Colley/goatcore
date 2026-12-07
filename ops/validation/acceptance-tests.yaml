@@ -1189,6 +1189,39 @@ tests:
       mesh address only), or does not answer at all, so the one page that shows
       every boundary is dark.
 
+  # ---- the scapegoat machine (docs/design/goatbuilder-build-targets.md, the scapegoat type) ----
+  # scapegoat plays the C2 side of a sensor link for a sensor that sends nothing
+  # until it is spoken to. A site with no machine in its <site>_scapegoat_hosts
+  # group reads N/A. The rows ask the service and its own status, on the machine.
+  - id: scapegoat-service-runs
+    aspect: edge/scapegoat
+    probe: cmd-assert
+    applies_when: has_scapegoat
+    params: {host: "{{ scapegoat_host }}", cmd: "systemctl is-active scapegoat", expect: "active", timeout: 30}
+    requires: [scapegoat]
+    caught_would_have: >-
+      a machine installed and left with its service stopped: the sensor it
+      should speak to first hears nothing and sends nothing.
+  # Every enabled session's link is established: the sensor answered the
+  # keepalives. "no enabled session" fails too: a scapegoat that speaks to no
+  # sensor is the default file left in place. The command exits 1 unless every
+  # enabled session's state is exactly "established", so a session's id or
+  # state that holds the word never reads as a pass.
+  - id: scapegoat-sensor-links-established
+    aspect: edge/scapegoat
+    probe: cmd-assert
+    applies_when: has_scapegoat
+    params:
+      host: "{{ scapegoat_host }}"
+      cmd: "scapegoat status --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin)[\"sessions\"] if x.get(\"enabled\")]; d=[x[\"id\"] + \" \" + str(x.get(\"state\")) for x in s if x.get(\"state\") != \"established\"]; print(\"no enabled session\" if not s else \", \".join(d) or \"established\"); sys.exit(0 if s and not d else 1)'"
+      expect: "established"
+      timeout: 30
+    requires: [scapegoat]
+    caught_would_have: >-
+      a service that runs and keeps sending keepalives to a sensor that never
+      answers (a wrong address or port, a cable on the wrong interface), so no
+      data comes from it.
+
   # ---- the goat-processors machine (ADR 1275 2d, gate J11) ----
   # A machine of the goat-processors type (ops/goatbuilder/targets/goat-processors.yaml)
   # sits in the site's FUSION group and keeps `reach: mesh`: the site's management
