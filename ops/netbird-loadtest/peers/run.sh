@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# ops/netbird-loadtest/peers/run.sh — the peer side of one NetBird load-test run.
+#
+# N NetBird clients, each in its own network namespace on a bridge NATed out
+# of this host, each its own `netbird service run` (a systemd unit, so its log
+# goes to the size-capped journal) with its own state directory and daemon
+# socket, kernel WireGuard. Every namespace's uplink is shaped with tc (the
+# production failure was offers saturating client uplinks). The run has three
+# phases: warm (all peers up, no churn), churn (seeded random down/up, roam to
+# a new address, daemon restart), quiet (no churn). A sampler records each
+# peer's state every SAMPLE_S seconds. When the run ends, /state on
+# PEERS_ADDR:8099/<run id>/state says done, which ends the stack side.
+#
+# Usage: run.sh --stack-addr <ip> --peers-addr <ip> --out <dir>
+#          [--peers 50] [--rosenpass off|on|permissive] [--uplink 2mbit]
+#          [--warm-s 300] [--churn-s 900] [--quiet-s 300] [--churn-every-s 10]
+#          [--seed 1] [--sample-s 30] [--client-version X.Y.Z] [--run-id run]
+# Exit:  0 run completed (whatever the metrics show) · 1 harness failure · 2 usage
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+STACK_ADDR="" PEERS_ADDR="" OUT="" N=50 RP=off UPLINK=2mbit WARM_S=300 CHURN_S=900 QUIET_S=300
+CHURN_EVERY_S=10 SEED=1 SAMPLE_S=30 VER="" KEY_PORT=8099 RUN_ID=run
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stack-addr) STACK_ADDR="$2"; shift 2 ;;
+    --peers-addr) PEERS_ADDR="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    --peers) N="$2"; shift 2 ;;
+    --rosenpass) RP="$2"; shift 2 ;;
+    --uplink) UPLINK="$2"; shift 2 ;;
+    --warm-s) WARM_S="$2"; shift 2 ;;
+    --churn-s) CHURN_S="$2"; shift 2 ;;
+    --quiet-s) QUIET_S="$2"; shift 2 ;;
+    --churn-every-s) CHURN_EVERY_S="$2"; shift 2 ;;
+    --seed) SEED="$2"; shift 2 ;;
+    --sample-s) SAMPLE_S="$2"; shift 2 ;;
+    --client-version) VER="$2"; shift 2 ;;
+    --run-id) RUN_ID="$2"; shift 2 ;;
+    *) sed -n '/^# Usage/,/^# Exit/p' "$0" >&2; exit 2 ;;
+  esac
+done
+[ -n "$STACK_ADDR" ] && [ -n "$PEERS_ADDR" ] && [ -n "$OUT" ] || { echo "run.sh: --stack-addr, --peers-addr and --out are required" >&2; exit 2; }
+case "$RP" in off|on|permissive) ;; *) echo "run.sh: --rosenpass off|on|permissive" >&2; exit 2 ;; esac
+# shellcheck source=../pins.sh
+. "$here/../pins.sh"
+[ -n "$VER" ] || VER="$NB_CLIENT_VERSION"
+mkdir -p "$OUT"
+NB="/opt/nb/$VER/netbird"
+SRV=/srv/pqc RUNS=/run/pqc
+serve="$(mktemp -d)"
+mkdir -p "$serve/$RUN_ID"
+step() { echo "peers: $(date -u +%FT%TZ) $*"; }
+setstate() { echo "$1" > "$serve/$RUN_ID/state"; }
+ns_addr() { echo "10.200.$(( $1 / 200 + ${2:-0} )).$(( $1 % 200 + 10 ))"; }  # <peer> [roam generation]
+
+teardown() {
+  step "teardown"
+  [ -n "${sampler_pid:-}" ] && kill "$sampler_pid" 2>/dev/null || true
+  for i in $(seq 1 "$N"); do sudo -n systemctl stop "pqc-nb-$i" 2>/dev/null || true; done
+  for i in $(seq 1 "$N"); do sudo -n ip netns del "pqc$i" 2>/dev/null || true; sudo -n ip link del "pqcv$i" 2>/dev/null || true; done
+  sudo -n iptables -t nat -D POSTROUTING -s 10.200.0.0/16 ! -o pqcbr0 -j MASQUERADE 2>/dev/null || true
+  sudo -n ip link del pqcbr0 2>/dev/null || true
+  sudo -n rm -rf "$SRV" "$RUNS"
+  [ -n "${serve_pid:-}" ] && { sleep 30; kill "$serve_pid" 2>/dev/null || true; }
+  rm -rf "$serve"
+}
+fail() { step "FAILED: $*"; setstate "failed: $*"; teardown; exit 1; }
+trap 'fail "interrupted"' INT TERM
+
+setstate "starting"
+python3 -m http.server "$KEY_PORT" --bind "$PEERS_ADDR" --directory "$serve" > /dev/null 2>&1 &
+serve_pid=$!
+
+step "client $VER"
+# The tarball is checked against client-sha256.txt before anything is
+# extracted, on every run, so a cached binary is always the verified one.
+asset="netbird_${VER}_linux_amd64.tar.gz"
+sumline="$(grep -E "^[0-9a-f]{64}  ${asset//./\\.}\$" "$here/../client-sha256.txt" || true)"
+[ -n "$sumline" ] || fail "no sha256 for $asset in client-sha256.txt"
+sudo -n mkdir -p "/opt/nb/$VER"
+if ! (cd "/opt/nb/$VER" && echo "$sumline" | sha256sum -c --status > /dev/null 2>&1); then
+  dl="$(mktemp)"
+  curl -sSfL -o "$dl" "https://github.com/netbirdio/netbird/releases/download/v$VER/$asset" || { rm -f "$dl"; fail "download of $asset"; }
+  sudo -n install -m 0644 "$dl" "/opt/nb/$VER/$asset"; rm -f "$dl"
+  (cd "/opt/nb/$VER" && echo "$sumline" | sha256sum -c --status) || { sudo -n rm -f "/opt/nb/$VER/$asset"; fail "sha256 mismatch for $asset"; }
+fi
+sudo -n tar xzf "/opt/nb/$VER/$asset" -C "/opt/nb/$VER" netbird || fail "extract of $asset"
+"$NB" version | grep -qx "$VER" || fail "netbird binary is not $VER"
+sudo -n modprobe wireguard
+sudo -n sysctl -qw net.ipv4.ip_forward=1 fs.inotify.max_user_instances=4096 fs.inotify.max_user_watches=1048576
+
+step "setup key from the stack host"
+key=""
+for _ in $(seq 1 120); do key="$(curl -sf -m 3 "http://$STACK_ADDR:$KEY_PORT/$RUN_ID/setup-key" || true)"; [ -n "$key" ] && break; sleep 5; done
+[ -n "$key" ] || fail "no setup key from $STACK_ADDR:$KEY_PORT in 10 min"
+sudo -n mkdir -p "$SRV" "$RUNS"; sudo -n chmod 700 "$RUNS"
+echo "$key" | sudo -n tee "$RUNS/setup-key" > /dev/null; sudo -n chmod 600 "$RUNS/setup-key"
+curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$STACK_ADDR:8080/" > /dev/null || fail "management $STACK_ADDR:8080 unreachable"
+
+step "bridge and $N namespaces, uplink $UPLINK each"
+sudo -n ip link add pqcbr0 type bridge
+sudo -n ip addr add 10.200.0.1/16 dev pqcbr0
+sudo -n ip link set pqcbr0 up
+sudo -n iptables -t nat -A POSTROUTING -s 10.200.0.0/16 ! -o pqcbr0 -j MASQUERADE
+for i in $(seq 1 "$N"); do
+  sudo -n ip netns add "pqc$i"
+  sudo -n ip link add "pqcv$i" type veth peer name "pqcp$i"
+  sudo -n ip link set "pqcv$i" master pqcbr0 up
+  sudo -n ip link set "pqcp$i" netns "pqc$i"
+  sudo -n ip -n "pqc$i" link set lo up
+  sudo -n ip -n "pqc$i" addr add "$(ns_addr "$i")/16" dev "pqcp$i"
+  sudo -n ip -n "pqc$i" link set "pqcp$i" up
+  sudo -n ip -n "pqc$i" route add default via 10.200.0.1
+  sudo -n ip netns exec "pqc$i" tc qdisc replace dev "pqcp$i" root tbf rate "$UPLINK" burst 64kb latency 500ms
+  sudo -n mkdir -p "$SRV/nb$i/lib" "$SRV/nb$i/log"
+done
+
+up_flags=(--disable-dns)
+case "$RP" in on) up_flags+=(--enable-rosenpass) ;; permissive) up_flags+=(--enable-rosenpass --rosenpass-permissive) ;; esac
+nb_up() {  # <peer>
+  sudo -n timeout 180 "$NB" up --daemon-addr "unix://$RUNS/nb$1.sock" -m "http://$STACK_ADDR:8080" \
+    --setup-key-file "$RUNS/setup-key" -n "pqc-peer-$1" "${up_flags[@]}" > /dev/null 2>&1
+}
+start_daemon() {  # <peer>
+  sudo -n systemd-run --quiet --unit "pqc-nb-$1" --collect \
+    -p "NetworkNamespacePath=/run/netns/pqc$1" \
+    -p "BindPaths=$SRV/nb$1/lib:/var/lib/netbird" -p "BindPaths=$SRV/nb$1/log:/var/log/netbird" \
+    -p LimitNOFILE=65536 \
+    "$NB" service run --daemon-addr "unix://$RUNS/nb$1.sock" --log-file console --log-level info
+}
+
+{
+  echo "client_version	$VER"
+  echo "peers	$N"
+  echo "rosenpass	$RP"
+  echo "uplink	$UPLINK"
+  echo "phases_s	warm=$WARM_S churn=$CHURN_S quiet=$QUIET_S"
+  echo "churn_every_s	$CHURN_EVERY_S"
+  echo "seed	$SEED"
+  echo "sample_s	$SAMPLE_S"
+} > "$OUT/peers-config.tsv"
+
+step "start $N daemons and bring each up"
+echo -e "t\tpeer\tevent" > "$OUT/events.tsv"
+t0=$(date +%s); echo "$t0" > "$OUT/t0"
+for i in $(seq 1 "$N"); do
+  start_daemon "$i"
+  for _ in $(seq 1 50); do [ -S "$RUNS/nb$i.sock" ] && break; sleep 0.1; done
+  echo -e "$(date +%s)\t$i\tup" >> "$OUT/events.tsv"
+  nb_up "$i" &
+  sleep 0.5
+done
+setstate "running"
+
+bash "$here/sample.sh" "$OUT" "$N" "$SAMPLE_S" "$NB" "$RUNS" &
+sampler_pid=$!
+
+step "warm ${WARM_S}s"
+sleep "$WARM_S"
+echo "$(date +%s)" > "$OUT/t_churn"
+step "churn ${CHURN_S}s, one event every ${CHURN_EVERY_S}s, seed $SEED"
+RANDOM="$SEED"
+gen=()
+end=$(( $(date +%s) + CHURN_S ))
+while [ "$(date +%s)" -lt "$end" ]; do
+  i=$(( RANDOM % N + 1 )); a=$(( RANDOM % 3 ))
+  case "$a" in
+    0) echo -e "$(date +%s)\t$i\tdown-up" >> "$OUT/events.tsv"
+       ( sudo -n "$NB" down --daemon-addr "unix://$RUNS/nb$i.sock" > /dev/null 2>&1; sleep $(( 5 + RANDOM % 25 )); nb_up "$i" ) & ;;
+    1) g=$(( ${gen[$i]:-0} + 1 )); gen[$i]=$g
+       echo -e "$(date +%s)\t$i\troam" >> "$OUT/events.tsv"
+       sudo -n ip -n "pqc$i" addr flush dev "pqcp$i"
+       sudo -n ip -n "pqc$i" addr add "$(ns_addr "$i" $(( g % 20 * 3 )))/16" dev "pqcp$i"
+       sudo -n ip -n "pqc$i" route replace default via 10.200.0.1 ;;
+    2) echo -e "$(date +%s)\t$i\trestart" >> "$OUT/events.tsv"
+       sudo -n systemctl restart "pqc-nb-$i" ;;
+  esac
+  sleep "$CHURN_EVERY_S"
+done
+echo "$(date +%s)" > "$OUT/t_quiet"
+step "quiet ${QUIET_S}s"
+sleep "$QUIET_S"
+echo "$(date +%s)" > "$OUT/t_end"
+kill "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" 2>/dev/null || true; sampler_pid=""
+
+step "journal summary"
+since="@$t0"
+# shellcheck disable=SC2024  # the record is ours; only journalctl needs root
+sudo -n journalctl --since "$since" -u 'pqc-nb-*' -o short-unix --no-pager 2>/dev/null > "$serve/j.txt" || true
+# Signal messages the clients sent, per 10 s: the signal-server has no message
+# counter, so the report divides its bytes by these.
+awk 'BEGIN{OFS="\t"; print "t","offers","answers"}
+     /sending offer with serial/{o[int($1/10)*10]++; k[int($1/10)*10]=1}
+     /sending answer with serial/{a[int($1/10)*10]++; k[int($1/10)*10]=1}
+     END{for (t in k) print t, o[t]+0, a[t]+0}' "$serve/j.txt" | sort -n > "$OUT/signal-messages.tsv"
+{
+  echo -e "pattern\tlines"
+  for p in rosenpass "sending offer" "sending answer" "OnRemoteOffer" "context deadline exceeded" "ICE" "connection timeout" "failed to send" "ResourceExhausted" "message larger than max"; do
+    echo -e "$p\t$(grep -ci -- "$p" "$serve/j.txt" || true)"
+  done
+  echo -e "all\t$(wc -l < "$serve/j.txt")"
+} > "$OUT/journal-counts.tsv"
+sudo -n journalctl --since "$since" -u pqc-nb-1 -o short-iso --no-pager 2>/dev/null | tail -500 > "$OUT/peer-1-journal.txt" || true
+rm -f "$serve/j.txt"
+setstate "done"
+teardown
+step "done"

@@ -362,6 +362,9 @@ export PAGERDUTY_INTEGRATION_KEY=""  # SECRET
 # ops/ansible/roles/deadman-watch/defaults/main.yml
 export PAGERDUTY_INTEGRATION_KEY_EU=""  # SECRET
 
+# ops/netbird-loadtest/stack/compose.yml
+export PG_SCRATCH_PASS=""  # SECRET
+
 # crates/goatbuilder/src/joinnode.rs, ops/ansible/group_vars/all.yml …
 # source: the platform administrators' SSH public keys, one per line: the
 # source: people who SSH into the hosts. goatbuilder secrets init writes
@@ -2349,10 +2352,10 @@ export LOCAL_REGISTRY_TEST_PORT=""
 # ops/ansible/roles/luks-unlock/files/tpm2-enroll-helper.sh
 export LUKS_DEV=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.yml, ops/netbird-loadtest/stack/compose.yml
 export MANAGEMENT_A_CPUS=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.yml, ops/netbird-loadtest/stack/compose.yml
 export MANAGEMENT_A_MEMORY=""
 
 # ops/compose/mgmt-host/docker-compose.yml
@@ -2418,7 +2421,7 @@ export MGMT_CONTAINER_HOST_PORT=""
 # ops/scripts/create-assay-probe-identity.sh, ops/scripts/create-decode-health-identity.sh …
 export MGMT_HOST=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.yml, ops/netbird-loadtest/stack/compose.yml
 export MGMT_HOST_BOOTSTRAP_IMAGE=""
 
 # ops/ansible/roles/mgmt-host-bootstrap-wrapper/files/mgmt-host-bootstrap, ops/ansible/roles/mgmt-host-compose-watch/files/mgmt-host-compose-watch.sh
@@ -2507,6 +2510,9 @@ export NETBIRD_MGMT_URL=""
 
 # ops/netbird/entrypoint.sh
 export NETBIRD_MIGRATION_MARKER=""
+
+# ops/netbird-loadtest/stack/compose.yml
+export NETBIRD_RELAY_IMAGE=""
 
 # ops/netbird/entrypoint.sh
 export NETBIRD_RUN_MIGRATIONS=""
@@ -2880,7 +2886,7 @@ export POSTGRES_EXPORTER_SPOCK_DATABASES=""
 # ops/ansible/roles/postgres-encoding-migrate/tasks/preflight.yml, ops/compose/mgmt-host/docker-compose.yml
 export POSTGRES_INITDB_ARGS=""
 
-# ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml …
 export POSTGRES_SPOCK_IMAGE=""
 
 # ops/relay/relay-nameserver-group.sh
@@ -2975,6 +2981,9 @@ export REINVITE=""
 
 # ops/scripts/rosenpass_revoke_and_reinvite.py
 export REISSUE_MIN_DEVICES=""
+
+# ops/netbird-loadtest/stack/run.sh
+export RELAY_AUTH=""
 
 # ops/relay/deploy-relay.sh, ops/smoke-test.sh
 export RELAY_AWS_PROFILE=""
@@ -3071,6 +3080,9 @@ export RELAY_PEER_NAMES_PORTAL_URL=""
 
 # ops/relay/health/relay-peer-names.py
 export RELAY_PEER_NAMES_REMOTE_MAX_BYTES=""
+
+# ops/netbird-loadtest/stack/compose.yml
+export RELAY_SCRATCH_AUTH=""
 
 # ops/relay/relay-nameserver-group.sh
 export RELAY_SITE_GROUP=""
@@ -3177,6 +3189,9 @@ export RUN_HOST=""
 # ops/e2e/vm/run.sh
 export RUN_HOST_KNOWN_HOSTS=""
 
+# ops/netbird-loadtest/stack/run.sh
+export RUN_SCRATCH=""
+
 # ops/grant-crypto/transport-proof/run.sh
 export RUST_LOG=""
 
@@ -3219,10 +3234,10 @@ export SESSIONS=""
 # ops/federation-e2e/units/shapes.sh
 export SH_CROSS_WAIT=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.yml, ops/netbird-loadtest/stack/compose.yml
 export SIGNAL_A_CPUS=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.yml, ops/netbird-loadtest/stack/compose.yml
 export SIGNAL_A_MEMORY=""
 
 # ops/compose/mgmt-host/docker-compose.yml
@@ -3249,7 +3264,7 @@ export SIGNAL_SENDER_RATE_BURST=""
 # ops/compose/mgmt-host/docker-compose.yml
 export SIGNAL_SENDER_RATE_LIMIT=""
 
-# ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml
+# ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml …
 export SIGNAL_SERVER_IMAGE=""
 
 # ops/bootstrap/publish-containers.sh, ops/bootstrap/publish-image.sh …
@@ -3369,6 +3384,9 @@ export SSH_CONNECTION=""
 # ops/ansible/goat-relay-deploy.yml
 export SSM_BUCKET=""
 
+# ops/netbird-loadtest/stack/compose.yml, ops/netbird-loadtest/stack/run.sh
+export STACK_ADDR=""
+
 # ops/ansible/roles/topic-decode-health-guard/files/topic-decode-health-guard.sh
 export STALE_AFTER=""
 
@@ -3395,6 +3413,9 @@ export STUB_START_SLEEP=""
 
 # ops/relay/update-stun-config.sh
 export STUN_IPS=""
+
+# ops/netbird-loadtest/submit.sh
+export SUBMIT=""
 
 # ops/scripts/small-computer-endstate.py
 export SUDO_USER=""

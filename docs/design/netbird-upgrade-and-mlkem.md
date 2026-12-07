@@ -23,7 +23,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | # | Step | Gate to finish | State |
 |---|---|---|---|
 | 1 | Tracking: watch row 5, #2699 owning the whole effort, ADR 1303, this document | Merged on green main | designed (this pull request) |
-| 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | not built |
+| 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; `docs/measurements/netbird-load-test-2026-12/`) |
 | 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | not built |
 | 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test with the canary, then the first stable release with #7098, permissive and strict, mixed client versions, measured against the Rosenpass run | not built |
 | 5 | Rollout up the ladder after goatbuilder 1.0 closes, the first development goatnet first | The probe passes on each goatnet before the next | not built |
@@ -33,8 +33,8 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | Item | Design |
 |---|---|
 | Hosts | A dedicated EC2 host set with owner and retire-after tags and least-privilege access, separate from the relay capacity goatbuilder 1.0 uses; the smallest count that runs 50 peers and the stack under test; retired when this work ends |
-| Stack under test | goat management, signal and relay at the version being tested |
-| Peers | about 50 NetBird clients in containers or network namespaces |
+| Stack under test | goat management (patched netbird-mgmt), signal-server, NetBird relay and postgres-spock at the pins of record, with the fleet's 1 CPU / 512 MiB limits on signal and management; scratch account, group, policy and setup key made per run (built: `ops/netbird-loadtest/stack/`) |
+| Peers | about 50 NetBird clients, one network namespace and one systemd unit each, kernel WireGuard, uplink shaped with `tc` (built: `ops/netbird-loadtest/peers/`) |
 | Churn | scripted: peers up and down, roaming between addresses, client restarts |
 | Metrics | Signal message size and rate; management and signal CPU and memory; time to first WireGuard handshake; rekey success; packet loss |
 | Runs | 1. pinned version, Rosenpass on (must show saturation); 2. upgraded version, no post-quantum; 3. canary with ML-KEM, permissive; 4. canary, strict; 5. mixed client versions; 6. first stable with #7098, permissive and strict |
