@@ -290,7 +290,7 @@ Four changes to goatbuilder's command line must be on `main` before step 6, so t
 
 ## Release plan
 
-Twenty-three releases are tagged, `goatbuilder/v0.4.1` to `goatbuilder/v0.16.0`. 0.16.0 was released on 5 Dec 2026. What each release changed is in the [changelog](../../crates/goatbuilder/CHANGELOG.md). What remains is further 0.x releases, the next of them 0.17.0. The gate closes on a 0.x release, with no release candidate and no 1.0 tag ("Order of work"). The release that closes it is cut only when every code row is built (decided 26 Nov 2026), and the next 0.x release follows if a round of the drill finds stops. No dates are set; a release is cut when its rows pass.
+Twenty-three releases are tagged, `goatbuilder/v0.4.1` to `goatbuilder/v0.16.0`. 0.16.0 was released on 5 Dec 2026. What each release changed is in the [changelog](../../crates/goatbuilder/CHANGELOG.md). 0.17.0 was withdrawn before its tag; its changes ship in 0.18.0. What remains is further 0.x releases, the next of them 0.18.0. The gate closes on a 0.x release, with no release candidate and no 1.0 tag ("Order of work"). The release that closes it is cut only when every code row is built (decided 26 Nov 2026), and the next 0.x release follows if a round of the drill finds stops. No dates are set; a release is cut when its rows pass.
 
 | Release | What it is | Rows it closes |
 |---|---|---|
