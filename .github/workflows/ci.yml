@@ -6,8 +6,9 @@ on:
     branches: [main]
   pull_request:
   # The merge queue's commit for each queued pull request (main plus the
-  # entries ahead of it) runs the whole build: `changes` runs everything for
-  # any event but pull_request. docs/design/ci-discipline.md, "Merge queue".
+  # entries ahead of it) runs the whole build unless that entry changes only
+  # documents; a push to main of that commit does not run it again (`changes`).
+  # docs/design/ci-discipline.md, "Merge queue".
   merge_group:
   workflow_dispatch:
 
@@ -19,94 +20,175 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # Decides whether a pull request changes anything the build jobs read. A
-  # pull request whose every file is documentation (Markdown or an image under
-  # docs/, or a Markdown file at the repository root) skips rust, go and
-  # python-and-ansible; a job skipped by its `if:` reports success, so its
-  # check name still appears. docs/reference/ and docs/operators/ are read by
-  # tests and always count as code. Pushes to main, merge groups,
-  # workflow_dispatch, a workflow change, any other path, or a diff that
-  # cannot be computed run everything.
+  # Decides which build jobs a run needs, from the event and the changed files.
+  #
+  # Documents: a Markdown file anywhere, or an image under docs/. Not
+  # documents, because a test or a build reads them: docs/reference/,
+  # docs/operators/, docs/tutorials/ (the rust job runs their rehearsals, and
+  # Rust and Python tests read them), ops/federation/ (the conformance
+  # bundle's digest covers its vectors' notes), anything under a tests/,
+  # testdata/, fixtures/, templates/ or files/ directory,
+  # crates/goatbuilder/CHANGELOG.md (tests/upgrade.rs) and ops/e2e/vm/README.md
+  # (tests/test_vm_type_example_overlay_tag.py).
+  #
+  # pull_request: a change of documents only skips rust, go,
+  # python-and-ansible and the other build jobs; a job skipped by its `if:`
+  # reports success, so its check name still appears. go, rpi and portal are
+  # narrower and decided per file (below).
+  #
+  # merge_group: the entry's own diff, from the merge group's base to its
+  # head. An entry of documents only runs no build job; any other entry runs
+  # everything.
+  #
+  # push to main: a commit the merge queue built (a merge_group run of this
+  # workflow exists for the same commit) has its build result from that run,
+  # reported on the same commit, so the build jobs do not run again. Two run
+  # only to save a cache that pull requests restore, since a cache saved in
+  # the merge queue is visible to that queue branch alone: rust (build and
+  # compile the tests, run none) when a Cargo manifest, lock file, toolchain
+  # file or this workflow changed, and bats-bash32 when ops/ci/build-bash32.sh
+  # or this workflow changed. The jobs with no `if:` run as before. A push the
+  # queue did not build, workflow_dispatch, or a diff or API read that fails,
+  # runs everything. docs/design/ci-discipline.md, "Merge queue".
   #
   # `rpi` is narrower: the Pi flash lint and scratch-disk flash steps in
   # python-and-ansible run only when a pull request changes
-  # ops/rpi-base-image/, their test scripts or this workflow. Pushes to main,
-  # workflow_dispatch and a diff that cannot be computed run them.
+  # ops/rpi-base-image/, their test scripts or this workflow.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # One read of this workflow's runs: did the merge queue build this commit?
+      actions: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      rust: ${{ steps.classify.outputs.rust }}
+      bats: ${{ steps.classify.outputs.bats }}
       rpi: ${{ steps.classify.outputs.rpi }}
       go: ${{ steps.classify.outputs.go }}
       portal: ${{ steps.classify.outputs.portal }}
     steps:
       # A pull_request checkout is the test merge commit; its first parent is
       # the base, so depth 2 is enough to diff the pull request's own changes.
+      # Another base (the merge group's, a push's previous head) is fetched
+      # when it is not here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - id: classify
         env:
           EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          code=false
-          rpi=false
-          go=false
-          portal=false
           # The go job's inputs: every Go module, plus the paths outside them
           # that Go code reads (ops/ci/go-job-inputs.txt, kept complete by
           # ops/ci/check-go-job-inputs.py).
           go_inputs="$(git ls-files '*go.mod' | sed -n 's|/go.mod$||p') $(grep -v '^#' ops/ci/go-job-inputs.txt)"
-          if [ "$EVENT" != pull_request ]; then
-            code=true
-            rpi=true
-            go=true
-            portal=true
-          elif ! files=$(git diff --name-only HEAD^1 HEAD); then
-            echo "cannot diff against the base: running everything"
-            code=true
-            rpi=true
-            go=true
-            portal=true
-          else
+          everything() {
+            echo "running everything: $1"
+            code=true; rust=full; bats=true; rpi=true; go=true; portal=true
+          }
+          # The files changed between a base commit and HEAD.
+          changed_since() {
+            git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$1" || return 1
+            git diff --name-only "$1" HEAD
+          }
+          # Whether one path is a document (yes) or read by a build job (no).
+          # ops/ci/doc-test-inputs.txt lists the Markdown files tests read
+          # (kept complete by ops/ci/check-doc-test-inputs.py).
+          is_doc() {
+            if grep -qxF -- "$1" ops/ci/doc-test-inputs.txt; then echo no; return; fi
+            case "$1" in
+              docs/reference/*|docs/operators/*|docs/tutorials/*|ops/federation/*) echo no ;;
+              tests/*|*/tests/*|*/testdata/*|*/fixtures/*|*/templates/*|*/files/*) echo no ;;
+              crates/goatbuilder/CHANGELOG.md|ops/e2e/vm/README.md) echo no ;;
+              *.md) echo yes ;;
+              docs/*.png|docs/*.jpg|docs/*.jpeg|docs/*.gif|docs/*.svg|docs/*.webp) echo yes ;;
+              *) echo no ;;
+            esac
+          }
+          # code=true unless every path is a document; prints each path's answer.
+          by_kind() {
+            local f d
+            code=false
             while IFS= read -r f; do
               [ -z "$f" ] && continue
-              case "$f" in
-                # docs/tutorials/: the rust job runs their rehearsals as written.
-                docs/reference/*|docs/operators/*|docs/tutorials/*) is_doc=no ;;
-                docs/*.md|docs/*.png|docs/*.jpg|docs/*.jpeg|docs/*.gif|docs/*.svg|docs/*.webp) is_doc=yes ;;
-                */*) is_doc=no ;;
-                *.md) is_doc=yes ;;
-                *) is_doc=no ;;
-              esac
-              echo "$is_doc  $f"
-              [ "$is_doc" = no ] && code=true
-              case "$f" in
-                ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
-              esac
-              case "$f" in
-                ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
-              esac
-              for d in $go_inputs; do
-                case "$f" in "$d"|"$d"/*) go=true ;; esac
-              done
-            done <<< "$files"
-          fi
-          echo "code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "rpi=$rpi"
-          echo "rpi=$rpi" >> "$GITHUB_OUTPUT"
-          echo "go=$go"
-          echo "go=$go" >> "$GITHUB_OUTPUT"
-          echo "portal=$portal"
-          echo "portal=$portal" >> "$GITHUB_OUTPUT"
+              d=$(is_doc "$f")
+              echo "$d  $f"
+              [ "$d" = no ] && code=true
+            done <<< "$1"
+            if [ "$code" = true ]; then rust=full; else rust=none; fi
+          }
+          code=false; rust=none; bats=false; rpi=false; go=false; portal=false
+          case "$EVENT" in
+            pull_request)
+              if ! files=$(git diff --name-only HEAD^1 HEAD); then
+                everything "cannot diff against the base"
+              else
+                by_kind "$files"
+                bats=$code
+                while IFS= read -r f; do
+                  [ -z "$f" ] && continue
+                  case "$f" in
+                    ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
+                  esac
+                  case "$f" in
+                    ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
+                  esac
+                  for d in $go_inputs; do
+                    case "$f" in "$d"|"$d"/*) go=true ;; esac
+                  done
+                done <<< "$files"
+              fi
+              ;;
+            merge_group)
+              if [ -z "$MERGE_GROUP_BASE" ] || ! files=$(changed_since "$MERGE_GROUP_BASE"); then
+                everything "cannot diff against the merge group's base"
+              else
+                by_kind "$files"
+                [ "$code" = true ] && everything "the entry changes more than documents"
+              fi
+              ;;
+            push)
+              queued=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=merge_group&per_page=1" --jq .total_count) || queued=""
+              if [ -z "$queued" ] || [ "$queued" = 0 ]; then
+                everything "the merge queue did not build $SHA (merge_group runs: ${queued:-unread})"
+              else
+                echo "the merge queue built $SHA: its merge_group run carries the build result"
+                if ! files=$(changed_since "$PUSH_BEFORE"); then
+                  echo "cannot diff against $PUSH_BEFORE: saving both caches"
+                  rust=cache; bats=true
+                else
+                  while IFS= read -r f; do
+                    case "$f" in
+                      Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain*|*/rust-toolchain*|.cargo/*|*/.cargo/*|.github/workflows/ci.yml) rust=cache ;;
+                    esac
+                    case "$f" in
+                      ops/ci/build-bash32.sh|.github/workflows/ci.yml) bats=true ;;
+                    esac
+                  done <<< "$files"
+                fi
+              fi
+              ;;
+            *) everything "event $EVENT" ;;
+          esac
+          printf '%s\n' "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # full: build and test both workspaces, then the tutorials' rehearsals.
+    # cache: build and compile the tests of both workspaces and run none, so
+    # the cache this job saves on main holds what a full run needs.
+    if: needs.changes.outputs.rust != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      MODE: ${{ needs.changes.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Rust every workflow pins (ADR 0707): a floating `stable` can turn this
@@ -123,17 +205,26 @@ jobs:
         run: |
           # formatting is checked per component by its own workflow
           cargo build --workspace --locked
-          # the source-IP steering test needs kernel features GitHub-hosted runners lack; goat-relay.yml skips it the same way
-          cargo test --workspace --locked -- --skip end_to_end_steering_pins_same_src_to_same_socket
+          if [ "$MODE" = cache ]; then
+            cargo test --workspace --locked --no-run
+          else
+            # the source-IP steering test needs kernel features GitHub-hosted runners lack; goat-relay.yml skips it the same way
+            cargo test --workspace --locked -- --skip end_to_end_steering_pins_same_src_to_same_socket
+          fi
       - name: tools workspace (goat, goatbuilder, goat-errors, panoscope-core)
         working-directory: crates
         run: |
           cargo build --workspace --locked
-          cargo test --workspace --locked
+          if [ "$MODE" = cache ]; then
+            cargo test --workspace --locked --no-run
+          else
+            cargo test --workspace --locked
+          fi
       # With the goatbuilder the step above built (docs/design/goatnet-tutorials.md).
       # Here, so ci-result carries it on every pull request and on the merge
       # queue's commit (docs/design/ci-discipline.md, "Merge queue").
       - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
+        if: env.MODE != 'cache'
         run: ops/tutorials/check.sh crates/target/debug/goatbuilder
 
   go:
@@ -547,7 +638,9 @@ jobs:
     # Tests whose subject this tree does not carry (a goatnet's own scripts)
     # skip themselves by name and run wherever that subject is present.
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    # On a push to main of a commit the merge queue built, only when the
+    # Bash build's cache key changed (see `changes`).
+    if: needs.changes.outputs.bats == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -750,6 +843,10 @@ jobs:
         run: python3 ops/ci/check-go-job-inputs.py --self-test
       - name: every path Go code reads is an input of the go job
         run: python3 ops/ci/check-go-job-inputs.py
+      - name: check-doc-test-inputs --self-test
+        run: python3 ops/ci/check-doc-test-inputs.py --self-test
+      - name: every Markdown file a test reads classifies as code in the merge queue
+        run: python3 ops/ci/check-doc-test-inputs.py
       - name: check-no-quoted-chat --self-test
         run: python3 ops/ci/check-no-quoted-chat.py --self-test
       - name: check-table-header-alignment finds a misaligned header (tests)

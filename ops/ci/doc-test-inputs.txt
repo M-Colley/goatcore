@@ -1,0 +1,25 @@
+# Markdown files that tests read. ci.yml's is_doc answers "no" (code) for each,
+# so a merge-queue entry that changes one runs the tests. Kept complete by
+# ops/ci/check-doc-test-inputs.py; one repository path per line.
+docs/adr/1018-augmented-design-driven-development.md
+docs/adr/1296-admin-stores-share-one-database-one-schema-each.md
+docs/design/cgnat-validation-env.md
+docs/design/env-doors.md
+docs/design/environment-parity.md
+docs/design/federation-two-drivers.md
+docs/design/goatbuilder-build-targets.md
+docs/design/goatbuilder-v1-gate.md
+docs/design/goatbuilder.md
+docs/design/goatlite-growth.md
+docs/design/goatlite.md
+docs/design/isitup-status-page.md
+docs/design/island-mode-write-inventory.md
+docs/design/netbird-relay-wire-protocol.md
+docs/design/phone-node.md
+docs/goat-cli-book/src/reference.md
+docs/operations/audit-replay-cutover.md
+docs/operations/cgnat-validation-runbook.md
+docs/operations/goat-cli-install.md
+docs/operations/goatnet-standup.md
+docs/operations/host-site-node-credentialing.md
+docs/operations/sovereign-federation-runbook.md

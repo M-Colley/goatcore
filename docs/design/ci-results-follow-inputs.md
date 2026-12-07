@@ -148,8 +148,10 @@ earlier on another branch.
 Status: built. On a pull request, the `go` job runs only when the change
 touches a Go module (a directory with a `go.mod`) or a path in
 `ops/ci/go-job-inputs.txt`: files outside the modules that Go code reads, such
-as the permission matrix and the federation test vectors. On `main` and in the
-merge queue it always runs, so a wrong skip is caught before the change merges.
+as the permission matrix and the federation test vectors. In the merge queue
+it runs for every entry that changes more than documents, so a
+wrong skip is caught before the change merges. A push to `main` of a commit
+the queue built does not run it again (ci-discipline.md, "Merge queue").
 
 `ops/ci/check-go-job-inputs.py` keeps the list complete. It resolves every
 relative path in Go code (`"../"` strings and `filepath.Join("..", ...)`) and
