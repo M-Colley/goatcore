@@ -2497,9 +2497,41 @@ def distrust_recovery_moves_site_ca_checks():
           "ca.sh: the distrust recovery does not move the core's roots and the site's CA as goatbuilder reads it to ca-after-distrust before its gap")
     i_setup = ca.find('rot_ca_mint_after_distrust "$s"'); i_gap = ca.find('rot-ca-distrust-recovery-gap-$s')
     check(0 <= i_setup < i_gap, "ca.sh: the distrust recovery's setup does not run before its gap stage")
+    # The recovery's gap moves both sides at once, as the ca-gap key's does: the partner's
+    # phases 11-13 are left to rot_ca_both_from_11, which runs them beside ours.
+    rec_body = ca[ca.find('rot_ca_mint_after_distrust "$s"'):ca.find('rot-ca-distrust-recovered-$s')]
+    check('ROT_CA_PARTNER_FROM_11=0 rot_ca_partner_takes "$s" "$them" after-distrust' in rec_body
+          and 'rot_ca_both_from_11 "$s" "$them" after-distrust' in rec_body and "rot_ca_ours_on" not in rec_body,
+          "ca.sh: the distrust recovery runs the partner's phases 11-13, our admission and ours one after the other")
     cat = read_text(os.path.join(ROOT, "scenarios", "catalog.yaml"))
     check('step: "rot-ca-distrust-recovery-profile-{A}"' in cat and 'step: "rot-ca-distrust-recovery-profile-{B}"' in cat,
           "catalog.yaml: no row for the distrust recovery's profile move on each side")
+
+
+def ca_gap_both_sides_move_together_checks():
+    """A gap rotation stops the data from the partner's edge restart (its phases 11-13 drop our
+    old CA) until our edge restarts with leaves under the new CA (our phase 12). Run one after
+    the other, the partner's phases 11-13, our admission and our phases 11-13 make that gap
+    their sum (about 100 s). The ca-gap key runs the partner's phases 11-13 while our admission
+    and our phases 11-13 run, and records both afterwards, from the unit's own shell."""
+    ca = read_text(os.path.join(ROOT, "units", "rotation-keys.d", "ca.sh"))
+    step = ca.split("rot_partner_step_ca-gap() {", 1)[-1].split("\n}\n", 1)[0] if "rot_partner_step_ca-gap() {" in ca else ""
+    check("ROT_CA_PARTNER_FROM_11=0 rot_ca_partner_takes" in step and "rot_ca_both_from_11" in step and "rot_ca_ours_on" not in step,
+          "ca.sh: the ca-gap key runs the partner's phases 11-13 before our admission instead of beside it")
+    takes = ca.split("rot_ca_partner_takes() {", 1)[-1].split("\n}\n", 1)[0]
+    check('"${ROT_CA_PARTNER_FROM_11:-1}"' in takes, "ca.sh: rot_ca_partner_takes cannot leave its phases 11-13 to the caller")
+    both = ca.split("rot_ca_both_from_11() {", 1)[-1].split("\n}\n", 1)[0] if "rot_ca_both_from_11() {" in ca else ""
+    bg = both.split(") &", 1)[0] if ") &" in both else ""
+    i_admit = both.find('rot_admit "rot-ca-admit-$t-$s"'); i_bg = both.find(") &"); i_wait = both.find("wait ")
+    check(bool(bg) and 'drive "$them" "$s" "$AVENUE" 11 13' in bg and "rec " not in bg
+          and 0 <= i_admit < i_bg < i_wait
+          and 'rec "rot-ca-partner-from-11-$t-$s"' in both and 'rec "rot-ca-from-11-$t-$s"' in both,
+          "ca.sh: rot_ca_both_from_11 does not run our admission first and then the partner's phases 11-13 in the background beside ours, recording both after the wait")
+    # Between the background start and the wait, nothing may stop the unit (rot_die, exit, or
+    # rot_admit, whose failure stops it): the partner's run would be left behind.
+    between = both[i_bg:i_wait] if 0 <= i_bg < i_wait else ""
+    check(i_bg >= 0 and not any(w in between for w in ("rot_die", "exit ", "rot_admit", "rot_ca_stage")),
+          "ca.sh: rot_ca_both_from_11 can stop the unit while the partner's phases 11-13 run in the background")
 
 
 def driver_pull_meets_staged_copy_checks():
@@ -3028,6 +3060,7 @@ rotation_ca_checks()
 rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
 distrust_recovery_moves_site_ca_checks()
+ca_gap_both_sides_move_together_checks()
 probe_leaves_from_agreed_issuer_checks()
 rotation_cores_admitted_before_flows_checks()
 readmit_core_may_be_unchanged_checks()

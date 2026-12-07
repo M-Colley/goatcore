@@ -3117,6 +3117,9 @@ export ROOT_PART=""
 # ops/observability/wide-events/spike/run-spike.sh
 export ROTATION_WAIT_SEC=""
 
+# ops/federation-e2e/units/rotation-keys.d/ca.sh
+export ROT_CA_PARTNER_FROM_11=""
+
 # ops/federation-e2e/units/rotation.sh
 export ROT_NA=""
 
