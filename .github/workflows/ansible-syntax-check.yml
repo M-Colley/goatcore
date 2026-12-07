@@ -186,7 +186,10 @@ jobs:
   # neither job comes near its time limit. Same set-up as per-role-syntax-check.
   peering-role-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Two steps take about 8 minutes each (the edge certificate test and the
+    # peering back-out tests), and the job took 19.5 minutes against a
+    # 20-minute limit. 35 leaves room for a slow runner in the merge queue.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
