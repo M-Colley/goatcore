@@ -10,6 +10,63 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.3 — 2026-12-07
+
+### For someone deploying
+
+#### Fixed: a new goatnet's portal installs its registry into goat_admin at phase 12
+
+A new goatnet keeps its admin stores in one database, `goat_admin`. The portal image it pinned
+could not install the registry into a schema of that database, so phase 12 stopped at the portal
+on every new goatnet that deploys it; this is the case for a goatnet built from 0.18.2. The portal
+and identity console pins move to images that install into `goat_admin`: the portal at registry
+schema version 27, the console at onboarding schema version 10. A CI check now refuses a portal pin
+that cannot. (#2700)
+
+#### Fixed: a scaffold does not copy federate's peering values
+
+A scaffold built from a reference site skips any file whose first six lines say `GENERATED`, so the
+`peering-values.yml` that `goatbuilder federate allocate` writes is no longer copied into the new
+site. (#2568)
+
+#### Fixed: GB-551 names a missing C compiler, pkg-config or PC/SC headers, not the go version
+
+`mint-site-certs.sh` builds cert-sign and ca-init when they are not on PATH; both link piv-go, which
+is C code. On a machine with go and no C compiler, the build failed and GB-551 said it needed a newer
+go. It now checks for a C compiler and, on Linux, pkg-config and the PC/SC headers before building,
+names each one missing, and gives the packages: `sudo apt install -y build-essential pkg-config
+libpcsclite-dev`. First shipped in the 0.18.2 build, whose changelog does not name it. (#2687)
+
+### For someone contributing
+
+#### Added: Kratos and Hydra images built on the Go FIPS 140-3 module
+
+`ops/ory-fips/Dockerfile` builds Kratos v1.3.1 and Hydra v2.3.0 from their upstream release commits
+with the Go Cryptographic Module (`GOFIPS140`), without cgo, and `ory-fips-image.yml` builds them with
+a runtime probe (`ops/ory-fips/tests/probe.sh`). No pin changes. (#2691)
+
+#### Fixed: the federation harness stages a role core's whole peering entry
+
+`admit_by_role` (`ops/federation-e2e/lib/engine.sh`) renders each partner's whole
+`zenoh_sovereign_peerings` entry from its reviewed fragment, as goatbuilder's phase 10 stages it.
+(#2694)
+
+#### Changed: design documents read as main does
+
+The grant-crypto wire format says suite `v2-x25519-mlkem768` hashes the X-Wing label first, so it
+is not byte-identical to X-Wing (#2695); island mode, row I1, the spock mesh limits and the rejoin
+runbook match main (#2697); ADR 1303 (Proposed) and its design doc plan the NetBird upgrade and a
+hybrid ML-KEM key in place of Rosenpass (#2705).
+
+#### Changed: gate row J31 measured on main, Ubuntu 24.04
+
+Row J31's cells are measured on main on Ubuntu 24.04; the core and obs cells on the cloud family
+follow 1.0. (#2693)
+
+### To be removed
+
+Nothing.
+
 ## 0.18.2 — 2026-12-07
 
 ### For someone deploying

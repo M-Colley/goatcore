@@ -1749,6 +1749,8 @@
   "flags": {
    "--dry-run": false,
    "--from": true,
+   "--graph": true,
+   "--mode": true,
    "--profile": true,
    "--services": false,
    "--site": true,
