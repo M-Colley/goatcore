@@ -241,6 +241,36 @@
             state: present
             update_cache: true
 
+        # RELOAD ON RENEWAL. netbird-relay reads its certificate once, when it
+        # starts. certbot renews the files 30 days before they expire, but a
+        # relay that is never restarted keeps serving the old certificate from
+        # memory until it expires, and then every client refuses the relay.
+        # certbot runs each file in renewal-hooks/deploy after it renews a
+        # certificate, so this hook moves the relay onto the renewed files.
+        # It does not end in `|| true`: a restart that fails fails the hook,
+        # and certbot records the failure instead of hiding it.
+        - name: Ensure certbot's deploy-hook directory exists
+          ansible.builtin.file:
+            path: /etc/letsencrypt/renewal-hooks/deploy
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Restart the relay after every certificate renewal (certbot deploy hook)
+          ansible.builtin.copy:
+            dest: /etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh
+            owner: root
+            group: root
+            mode: "0755"
+            content: |
+              #!/bin/sh
+              # Installed by relay-server.yml. netbird-relay reads its TLS
+              # certificate only when it starts, so certbot restarts it onto
+              # each renewed certificate.
+              set -eu
+              docker restart netbird-relay
+
         - name: Check if relay TLS cert exists
           ansible.builtin.stat:
             path: "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem"
@@ -408,6 +438,62 @@
           register: relay_tls_check
           changed_when: false
           failed_when: relay_tls_check.rc != 0
+
+        # PROVE THE RENEWAL HOOK RESTARTS THE RELAY. The container task above
+        # recreates netbird-relay, so on its own the certificate check below
+        # would pass whether or not a renewal can ever reach the relay. This
+        # runs the installed hook the way certbot does after a renewal and
+        # fails the deploy unless the container's start time moved: a missing
+        # hook, a hook that is not executable and a hook that exits 0 without
+        # restarting the relay all fail here. The check below then proves the
+        # restarted relay serves the certificate on disk. The cost is one
+        # extra relay restart per deploy.
+        - name: Prove the renewal hook restarts the relay
+          ansible.builtin.shell: |
+            set -euo pipefail
+            hook=/etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh
+            if [ ! -x "$hook" ]; then
+              echo "no executable deploy hook at $hook: a renewed certificate never reaches the relay" >&2
+              exit 1
+            fi
+            before=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' netbird-relay)
+            "$hook"
+            after=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' netbird-relay)
+            if [ "$before" = "$after" ]; then
+              echo "$hook exited 0 but did not restart netbird-relay (started $before)" >&2
+              exit 1
+            fi
+          args:
+            executable: /bin/bash
+          register: relay_hook_proof
+          changed_when: true
+
+        # PROVE THE RELAY SERVES THE CERTIFICATE ON DISK. The renewal dry-run
+        # proves certbot can renew; it says nothing about the certificate the
+        # running relay holds in memory. A relay with a renewed certificate on
+        # disk and an expired one in memory passes every other check here and
+        # still refuses every client. This compares the two by fingerprint and
+        # fails the deploy when they differ, or when nothing answers on 33073.
+        - name: Prove the relay serves the certificate on disk
+          ansible.builtin.shell: |
+            set -euo pipefail
+            disk=$(openssl x509 -noout -fingerprint -sha256 \
+              -in "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem")
+            served=$(timeout 10 openssl s_client -connect 127.0.0.1:33073 \
+              -servername "{{ relay_dns_name }}" </dev/null 2>/dev/null \
+              | openssl x509 -noout -fingerprint -sha256) || served='no certificate'
+            if [ "$disk" != "$served" ]; then
+              echo "the relay on 33073 serves: $served" >&2
+              echo "the certificate on disk is: $disk" >&2
+              exit 1
+            fi
+          args:
+            executable: /bin/bash
+          register: relay_served_cert
+          changed_when: false
+          retries: 5
+          delay: 3
+          until: relay_served_cert.rc == 0
 
     # ==================================================================
     # dnsmasq — redundant mesh DNS (see deploy_dnsmasq)
