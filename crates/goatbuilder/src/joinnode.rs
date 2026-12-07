@@ -2107,6 +2107,13 @@ impl Converge<'_> {
         // subscription+reconcile (which copies history both ways).
         ev.push(p13("A", "[core, joiner] pass 3 — bootstrap with Spock: netbird subscriptions on both sides, polled to replicating; Ory node + repset only", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {bs} {ev_secrets} -e ory_spock_wire_subscriptions=false --skip-tags stack")));
         ev.push(p13("A", &format!("[core, joiner] the founder-side mirror on {founder_group}, peer={site} only (the same change, not a follow-up): netbird + Ory node, repset, subscription"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(founder_group))));
+        // In island mode the joiner's wiring next checks the reverse
+        // subscription on every peer its inter_site_spock_peers names, so each
+        // peer besides the founder gets the same mirror first.
+        for peer in crate::standup::spock_mirror_peers(gv, site, founder_site) {
+            let pg = format!("{}_hosts", peer.replace('-', "_"));
+            ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(&pg))));
+        }
         ev.push(p13("A", "[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile", format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}")));
         // And once the joiner's subscriptions from the founder have caught
         // up: a write made before they existed never arrives (GB-367).
@@ -5619,6 +5626,32 @@ mod tests {
         let p13 =
             goat_errors::phases::explain_phase("join-node", "converge").expect("phase 13 by id");
         assert_eq!(p13.phase.to_string(), "13");
+    }
+
+    /// In island mode (`inter_site_spock_topology: explicit`) a joiner's own
+    /// Spock wiring checks a reverse subscription on every peer
+    /// its `inter_site_spock_peers` names, but phase 13 mirrored only on the
+    /// founder, so the wiring failed at the first other peer. Each other peer
+    /// it names now gets the same mirror, after the founder's and before the
+    /// joiner's wiring runs again; a joiner that names no other peer gets none.
+    #[test]
+    fn in_island_mode_every_peer_a_joiner_names_gets_the_mirror() {
+        let t = joiner_checkout();
+        let vars = t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml");
+        let base = std::fs::read_to_string(&vars).unwrap();
+        std::fs::write(&vars, format!("{base}inter_site_spock_topology: explicit\ninter_site_spock_peers:\n  - zagros\n  - zagros-b\n  - gamma-c\n")).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let at = |needle: &str| ph.iter().position(|p| p.n == 13 && p.label.contains(needle));
+        let founder = at("the founder-side mirror on zagros_hosts").expect("the founder's mirror");
+        let peer = at("the peer-side mirror on gamma_c_hosts").expect("the other peer's mirror");
+        let again = at("the joiner's Spock wiring again").expect("the joiner's wiring");
+        assert!(founder < peer && peer < again, "both mirrors come before the joiner's wiring asserts them");
+        assert!(ph[peer].cmd.contains("spock-mesh-wire.yml --limit gamma_c_hosts -e '{\"inter_site_spock_peers\":[\"zagros-b\"],\"ory_spock_reconcile_history\":false}'"), "{}", ph[peer].cmd);
+        assert_eq!(ph.iter().filter(|p| p.label.contains("peer-side mirror")).count(), 1, "the founder and the joiner itself are not mirrored again");
+
+        std::fs::write(&vars, &base).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(!ph.iter().any(|p| p.label.contains("peer-side mirror")), "no explicit topology: the founder's mirror alone");
     }
 
     /// A checkout with one founder and one joiner site, for the plan tests
