@@ -14,4 +14,6 @@ echo "[goat-zenoh-portal-store/syntax-check] ansible-playbook --syntax-check (cu
     portal-postgres-cutover.yml portal-postgres-rollback.yml )
 echo "[goat-zenoh-portal-store/syntax-check] render (sqlite unchanged, postgres DSN, password encoding)"
 ANSIBLE_ROLES_PATH="$A/roles" ansible-playbook -i 'localhost,' -c local render-test.yml
+echo "[goat-zenoh-portal-store/syntax-check] a new goatnet is born on goat_admin (example site DSNs, postgres-a .env)"
+ANSIBLE_ROLES_PATH="$A/roles" ansible-playbook -i 'localhost,' -c local born-shared.yml
 echo "[goat-zenoh-portal-store/syntax-check] PASS"

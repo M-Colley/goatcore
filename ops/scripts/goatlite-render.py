@@ -751,6 +751,10 @@ zenoh_founder_cn: goat-founder-trial-peer
 # (a role default computes the name, which the scanners cannot read).
 portal_store: postgres
 portal_db_password: "{{{{ lookup('env', '{up}_PORTAL_DB_PASS') }}}}"
+# goat's admin stores share one database, goat_admin, one schema each (ADR
+# 1296). A new goatnet is born there: its host's first boot makes goat_admin
+# and none of the stores' own databases, so nothing is ever migrated.
+admin_stores_shared_database: true
 # No one has been admitted to a new goatnet yet, so there is no roster to
 # serve. An empty path is the role's documented way to say that; the
 # data-access panel reports the gap instead of failing. When this goatnet

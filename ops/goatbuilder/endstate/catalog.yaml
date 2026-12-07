@@ -233,8 +233,11 @@ services:
       # its registry (design, version 6), and goat-zenoh-portal-store refuses
       # a replicated registry until ADR 1165 step 6.
       opens: island_write_classes
+      # With admin_stores_shared_database true the registry is a schema of
+      # goat_admin (ADR 1296), so that database is the one that replicates.
       waits_on_replication:
         database: portal_registry
+        shared_database: goat_admin
         row: I4
         why: the portal at a joining site starts only once the hub's slot ranges reach its registry, and the registry joins a Spock replication set only at ADR 1165 step 6 (goat-zenoh-portal-store refuses one before then)
     containers: [goat-zenoh-portal]

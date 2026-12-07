@@ -1656,6 +1656,9 @@ export GOATSTUFF_REPO=""
 # Makefile, ops/scripts/daily-review.sh
 export GOAT_ACK=""
 
+# ops/compose/mgmt-host/docker-compose.yml, ops/postgres/spock/init/01b-admin-store-databases.sh
+export GOAT_ADMIN_STORES_SHARED=""
+
 # ops/enrollment/cmd/wg-cp0/bundle_create_invoke.go
 export GOAT_AGE_IDENTITY=""
 

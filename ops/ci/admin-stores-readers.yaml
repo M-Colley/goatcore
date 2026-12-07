@@ -41,11 +41,17 @@ files:
     class: follows-flag
     why: installed into the registry's database, goat_admin when the flag is true; finds the re-seed table in schema portal_registry there, in public otherwise
   - path: ops/ansible/roles/goat-zenoh-portal/templates/portal.env.j2
-    class: pending
-    why: the portal's env file comments the database its DSN opens
-  - path: ops/postgres/spock/init/01-databases.sql
-    class: pending
-    why: a new site's first boot creates the three old databases
+    class: follows-flag
+    why: the env file's comment names the old database only while the flag is false, the registry's schema of goat_admin otherwise
+  - path: ops/postgres/spock/tests/init-admin-stores/run.sh
+    class: follows-flag
+    why: boots the init scripts with the flag unset, false and true; a throwaway container
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/born-shared.yml
+    class: follows-flag
+    why: the example new goatnet's DSNs and postgres-a .env with the flag true, and with it false
+  - path: ops/postgres/spock/init/01b-admin-store-databases.sh
+    class: follows-flag
+    why: a new host's first boot creates the three old databases only when it is born with the flag false (GOAT_ADMIN_STORES_SHARED unset or false)
   - path: ops/postgres/spock/conf/pg_hba.conf
     class: follows-flag
     why: admits each login to its old database and to goat_admin; opens nothing itself
@@ -118,8 +124,8 @@ files:
     class: schema
     why: keys each store by its name, its schema in goat_admin; reads source files and opens no database
   - path: ops/goatbuilder/endstate/catalog.yaml
-    class: pending
-    why: a joining site's portal stays a gap until spock_mesh_databases names the portal's old database, so with the flag on it would never close
+    class: follows-flag
+    why: a joining site's portal gap waits on the old database replicating only while the flag is false, on goat_admin (shared_database) otherwise
   - path: docs/design/island-mode-multi-writer.md
     class: follows-flag
     why: names the three databases as the layout while the flag is false, and goat_admin's schemas while it is true

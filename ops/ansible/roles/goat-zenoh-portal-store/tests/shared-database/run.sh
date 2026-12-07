@@ -15,7 +15,10 @@
 #     database, the role refuses with GB-593, naming drive.sh, and writes
 #     nothing (no goat_admin), also when goat_admin's schema lacks a table the
 #     old database holds;
-#   - an old database with no tables does not stop it;
+#   - a site born with the flag true on a postgres-spock image whose first boot
+#     still made the old database (empty, postgres's) and no goat_admin: the
+#     role makes goat_admin, installs the registry there, and leaves the old
+#     database as the first boot made it;
 #   - after ops/postgres/admin-stores-merge/merge.sh moved the registry, the
 #     role installs over the copy: the rows are there, every function reads
 #     schema portal_registry, the hub is recorded in goat_admin, the login
@@ -126,10 +129,17 @@ sql postgres "CREATE DATABASE goat_admin_y" >/dev/null
 on goat_admin_y portal_registry; refused "a schema with every table but no rows, beside an old database with rows, is refused" "holds rows" "${ON[@]}"
 check "the old database is unchanged" "$BEFORE" "$(counts portal_registry)"
 
-echo "an old database with no tables"
+echo "born with the flag true on an image whose first boot made the old database"
 sql postgres "CREATE DATABASE empty_old" >/dev/null
+check "no goat_admin_e yet" "0" "$(exists goat_admin_e)"
 on goat_admin_e empty_old; ok_play "${ON[@]}"
-check "passes, and the registry is installed in the shared database" "$WANT" "$(sql goat_admin_e 'SELECT max(version) FROM portal_registry.schema_migrations')"
+check "the role makes goat_admin_e, the bootstrap role's" "postgres" "$(owner_of goat_admin_e)"
+check "the registry is installed there" "$WANT" "$(sql goat_admin_e 'SELECT max(version) FROM portal_registry.schema_migrations')"
+check "the login works there through search_path" "site_a" "$(sql goat_admin_e 'SELECT portal_hub_site()' portal portal_registry)"
+check "the old database is left as the first boot made it: postgres's, empty" "postgres|0" \
+  "$(owner_of empty_old)|$(sql empty_old "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace")"
+on goat_admin_e empty_old; ok_play "${ON[@]}"
+check "a second run changes nothing" "changed=0" "$(changed)"
 
 echo "the flag true after merge.sh moved the registry"
 DOCKER="$DOCKER" PG_CONTAINER="$PG" STATE_DIR="$WORK/merge-state" bash "$MERGE" portal_registry portal_registry --target goat_admin_m > "$WORK/merge.log" 2>&1 ||

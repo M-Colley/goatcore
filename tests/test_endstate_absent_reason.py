@@ -94,6 +94,28 @@ class AbsentReason(unittest.TestCase):
         self.assertIsNone(ENDSTATE.gap_at(spec, [], True, on))
         self.assertEqual(ENDSTATE.gap_at(spec, [], True, dict(on, spock_mesh_databases="db")), {"row": "I4", "why": "r"}, "not a list")
 
+    def test_a_store_in_the_shared_database_waits_on_that_database(self):
+        # ADR 1296: with admin_stores_shared_database true the portal's store
+        # is a schema of goat_admin, so goat_admin replicating closes the gap
+        # and portal_registry, which such a goatnet never has, does not.
+        w = {"database": "portal_registry", "shared_database": "goat_admin", "row": "I4", "why": "r"}
+        spec = {"gap": {"row": "I1, I4", "why": "w", "opens": "island_write_classes", "waits_on_replication": w}}
+        shared = {"island_write_classes": [1], "admin_stores_shared_database": True}
+        self.assertIsNone(ENDSTATE.gap_at(spec, [], True, dict(shared, spock_mesh_databases=[{"name": "goat_admin"}])))
+        self.assertEqual(ENDSTATE.gap_at(spec, [], True, dict(shared, spock_mesh_databases=[{"name": "portal_registry"}])),
+                         {"row": "I4", "why": "r"}, "the old database replicating does not close it")
+        old = {"island_write_classes": [1], "spock_mesh_databases": [{"name": "portal_registry"}]}
+        self.assertIsNone(ENDSTATE.gap_at(spec, [], True, old), "flag unset: the old database, as before")
+        self.assertEqual(ENDSTATE.gap_at(spec, [], True, dict(old, admin_stores_shared_database=False,
+                                                              spock_mesh_databases=[{"name": "goat_admin"}])),
+                         {"row": "I4", "why": "r"}, "flag false: goat_admin replicating does not close it")
+
+    def test_the_catalog_portal_gap_follows_the_shared_database(self):
+        joiner = JOINER + "site_id: zagros-b\nisland_write_classes: [1]\nadmin_stores_shared_database: true\n"
+        self.assertIsNotNone(model(joiner)["services"]["portal"]["gap"])
+        s = model(joiner + "spock_mesh_databases: [{name: goat_admin}]\n")["services"]["portal"]
+        self.assertIsNone(s["gap"])
+
     def test_a_gap_opens_only_with_the_write_class_switch(self):
         spec = {"gap": {"row": "I1, I4", "why": "w", "opens": "island_write_classes"}}
         self.assertIsNone(ENDSTATE.gap_at(spec, [], True, {"island_write_classes": [3]}))

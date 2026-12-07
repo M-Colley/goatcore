@@ -93,6 +93,11 @@ services:
       # docs/operations/postgres-utf8-migration.md
       # (ops/ansible/postgres-encoding-migrate.yml).
       POSTGRES_INITDB_ARGS: "${POSTGRES_INITDB_ARGS:---locale=C --encoding=UTF8}"
+      # ADR 1296: true on a host born with admin_stores_shared_database (a new
+      # goatnet), whose first boot then makes goat_admin and none of the admin
+      # stores' own databases (ops/postgres/spock/init/01b-admin-store-databases.sh).
+      # Read only on an empty PGDATA, like POSTGRES_INITDB_ARGS.
+      GOAT_ADMIN_STORES_SHARED: "${GOAT_ADMIN_STORES_SHARED:-false}"
     ports:
       # Bound to 0.0.0.0 so peer sites reach us via the Netbird mesh
       # interface for Spock logical replication. EC2/Orin SG rules

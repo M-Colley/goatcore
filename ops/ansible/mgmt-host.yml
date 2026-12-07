@@ -460,6 +460,12 @@
               {% if postgres_initdb_encoding is defined and postgres_initdb_encoding %}
               POSTGRES_INITDB_ARGS="--locale=C --encoding={{ postgres_initdb_encoding }}"
               {% endif %}
+              {# ADR 1296: a host born with admin_stores_shared_database makes #}
+              {# goat_admin and none of the admin stores' own databases       #}
+              {# (ops/postgres/spock/init/01b-admin-store-databases.sh).       #}
+              {% if admin_stores_shared_database | default(false) | bool %}
+              GOAT_ADMIN_STORES_SHARED=true
+              {% endif %}
               {# F-102 closure — SITE_FQDN feeds docker-compose.yml's          #}
               {# `extra_hosts: ["oauth2.${SITE_FQDN}:host-gateway", ...]`     #}
               {# block. management-a's JWKS-fetch needs `oauth2.<site>...`    #}

@@ -17,27 +17,15 @@ CREATE DATABASE netbird_events;
 -- identity-search-index migration) are installed in 02-spock-extension.sql.
 CREATE DATABASE kratos;
 CREATE DATABASE hydra;
--- ADR 1165 step A — the id console's onboarding store and org registry, one
--- database per store. Created here so a new host has them; owned by postgres
--- until the id-admin-console role (tasks/postgres-db.yml) creates the
--- `id_console` login role and hands both to it, which it also does on existing
--- hosts. Per-site: no spock extension, no replication set (island-mode program
--- step 6 is where they would join one).
-CREATE DATABASE id_console_onboard;
-CREATE DATABASE id_console_orgs;
--- ADR 1165 step A — the goat-zenoh-portal registry. Created here so a new host
--- has it; owned by postgres until the goat-zenoh-portal-store role
--- (tasks/schema.yml) hands it to the role that owns the registry schema, which
--- cannot log in, and installs the schema. Per-site: no spock extension, no
--- replication set (island-mode program step 6 is where it would join one).
-CREATE DATABASE portal_registry;
--- ADR 1296 D1 — goat's admin stores (the three above) in one database, one
--- schema each, where admin_stores_shared_database is true. Made here so a new
--- host has it, the bootstrap role's, closed to PUBLIC; the store roles
--- (goat-zenoh-portal-store, id-admin-console-store) make each schema in it
--- and let each login connect, and make it on an existing host. Unused while
--- the flag is false. Per-site: no spock extension, no replication set (ADR
--- 1296 rollout step 5 is where it would join one).
+-- ADR 1296 D1 — goat's admin stores (the portal registry, the ID console's
+-- onboarding store and org registry) in one database, one schema each, where
+-- admin_stores_shared_database is true. Made here so a new host has it, the
+-- bootstrap role's, closed to PUBLIC; the store roles (goat-zenoh-portal-store,
+-- id-admin-console-store) make each schema in it and let each login connect,
+-- and make it on an existing host. Unused while the flag is false. A host born
+-- with the flag false also gets each store's own database, from
+-- 01b-admin-store-databases.sh. Per-site: no spock extension, no replication
+-- set (ADR 1296 rollout step 5 is where it would join one).
 CREATE DATABASE goat_admin TEMPLATE template0;
 REVOKE ALL ON DATABASE goat_admin FROM PUBLIC;
 \connect goat_admin

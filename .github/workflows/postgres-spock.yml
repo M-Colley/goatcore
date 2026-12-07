@@ -70,6 +70,10 @@ jobs:
         run: ops/postgres/spock/tests/ci-image/test.sh
       - name: The build job takes ensure for a conf/ or init/ change, the source build otherwise
         run: python3 ops/postgres/spock/tests/ci-image/test_build_path.py
+      # ADR 1296: a host born with admin_stores_shared_database makes goat_admin
+      # and none of the admin stores' own databases; any other host, all four.
+      - name: A first boot makes the admin stores' own databases only when born with the flag false
+        run: ops/postgres/spock/tests/init-admin-stores/run.sh
 
   reproducible:
     # Build the image twice from this commit with the settings
