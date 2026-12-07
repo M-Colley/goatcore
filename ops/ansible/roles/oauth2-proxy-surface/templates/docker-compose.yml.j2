@@ -31,11 +31,20 @@ services:
       - "{{ oauth2_proxy_surface_oidc_host_entry }}"
     env_file:
       - "oauth2-proxy-{{ oauth2_proxy_surface_name }}.env"
-{% if oauth2_proxy_surface_request_log_file | length > 0 %}
+{% set _provider_ca = (oauth2_proxy_provider_ca_src | default('')) | length > 0 %}
+{% if oauth2_proxy_surface_request_log_file | length > 0 or _provider_ca %}
     volumes:
+{% endif %}
+{% if oauth2_proxy_surface_request_log_file | length > 0 %}
       # This door's own request log, read by the visit emitter. Scoped to one
       # directory per door on purpose — see the role defaults.
       - "{{ oauth2_proxy_surface_log_dir }}/{{ oauth2_proxy_surface_name }}:{{ oauth2_proxy_surface_request_log_file | dirname }}"
+{% endif %}
+{% if _provider_ca %}
+      # The goatnet's root, named in OAUTH2_PROXY_PROVIDER_CA_FILES (the env
+      # file), where the site's Traefik serves the issuer with a certificate
+      # from the goatnet's own CA (oauth2-proxy-provider-ca role).
+      - "{{ oauth2_proxy_provider_ca_host_path }}:{{ oauth2_proxy_provider_ca_container_path }}:ro"
 {% endif %}
     labels:
       # Routed by the fenced surface's own Traefik file, never by a label here.

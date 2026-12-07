@@ -5,6 +5,7 @@
       docker compose
       -f /opt/mgmt-host/docker-compose.yml
       -f {{ dashboard_oauth2_proxy_compose_file }}
+      {{ ('-f ' ~ dashboard_oauth2_proxy_provider_ca_overlay) if (oauth2_proxy_provider_ca_src | default('') | length) > 0 else '' }}
       up -d --force-recreate {{ dashboard_oauth2_proxy_service }}
     chdir: /opt/mgmt-host
   changed_when: true

@@ -18,6 +18,9 @@
 
 id_admin_console_oauth2_proxy_compose_file: /opt/mgmt-host/docker-compose.oauth2-proxy-id-console.yml
 id_admin_console_oauth2_proxy_envfile: /opt/mgmt-host/oauth2-proxy-id-console.env
+# Compose overlay with the read-only mount of the site CA, rendered by the
+# oauth2-proxy-provider-ca role only where the site declares its own CA.
+id_admin_console_oauth2_proxy_provider_ca_overlay: /opt/mgmt-host/docker-compose.oauth2-proxy-id-console.provider-ca.yml
 
 # Image — same upstream pin as oauth2-proxy-dashboard (we're running the
 # same oauth2-proxy across both gates). Per-service env var so the two

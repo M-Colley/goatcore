@@ -38,6 +38,19 @@
                                                 base64-encoded; env-sourced)
         - site_id, site_dns_zone
 
+# Where the site's Traefik serves the issuer with a certificate from the
+# goatnet's own CA, place its root and render the read-only mount overlay; the
+# env file below then names it in OAUTH2_PROXY_PROVIDER_CA_FILES. public: true
+# exposes oauth2_proxy_provider_ca_* to the templates and commands below.
+- name: Place the site CA for the OIDC provider connection
+  ansible.builtin.include_role:
+    name: oauth2-proxy-provider-ca
+    public: true
+  vars:
+    oauth2_proxy_provider_ca_service: "{{ dashboard_oauth2_proxy_service }}"
+    oauth2_proxy_provider_ca_overlay: "{{ dashboard_oauth2_proxy_provider_ca_overlay }}"
+    oauth2_proxy_provider_ca_notify: reload oauth2-proxy-dashboard compose
+
 - name: Render oauth2-proxy-dashboard.env (mode 0600)
   diff: false
   ansible.builtin.template:
@@ -99,6 +112,7 @@
       docker compose
       -f /opt/mgmt-host/docker-compose.yml
       -f {{ dashboard_oauth2_proxy_compose_file }}
+      {{ ('-f ' ~ dashboard_oauth2_proxy_provider_ca_overlay) if (oauth2_proxy_provider_ca_src | length) > 0 else '' }}
       up -d {{ dashboard_oauth2_proxy_service }}
     chdir: /opt/mgmt-host
   register: dashboard_proxy_compose_up

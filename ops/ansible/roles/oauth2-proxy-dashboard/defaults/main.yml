@@ -45,6 +45,10 @@ dashboard_oauth2_proxy_host_port: 4181
 
 dashboard_oauth2_proxy_compose_file: /opt/mgmt-host/docker-compose.oauth2-proxy-dashboard.yml
 dashboard_oauth2_proxy_envfile: /opt/mgmt-host/oauth2-proxy-dashboard.env
+# Compose overlay with the read-only mount of the site CA, rendered by the
+# oauth2-proxy-provider-ca role only where the site declares its own CA. Named
+# after the service, so the admin instance gets its own.
+dashboard_oauth2_proxy_provider_ca_overlay: "/opt/mgmt-host/docker-compose.{{ dashboard_oauth2_proxy_service }}.provider-ca.yml"
 
 # Image — digest-pinned per ADR 0859 (easy rollback). Compose-time
 # substitution via /opt/mgmt-host/.env — the role writes

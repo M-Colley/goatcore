@@ -1,0 +1,46 @@
+---
+# oauth2-proxy-provider-ca — the CA an oauth2-proxy sidecar trusts for its OIDC
+# provider (the site Hydra at https://oauth2.<site>.<zone>/).
+#
+# A LAN goatnet's Traefik serves the Hydra issuer with a certificate from the
+# goatnet's own CA (dashboard_cert_delivery_mode file). The oauth2-proxy image
+# trusts only the public roots it ships, so OIDC discovery fails with
+# "x509: certificate signed by unknown authority" and the sidecar restarts in a
+# loop. Where that is the case this role places the goatnet's root on the host,
+# and the calling role mounts it read-only and names it in
+# OAUTH2_PROXY_PROVIDER_CA_FILES.
+#
+# Used by oauth2-proxy-dashboard, oauth2-proxy-id-console and
+# oauth2-proxy-surface through include_role (public: true), so these defaults
+# are visible to the calling role's templates.
+
+# The goatnet's root on the controller, or '' where Traefik serves a publicly
+# trusted certificate. Same rule as onboard_runner_goatnet_root and the NetBird
+# API playbooks: the goatnet's own CA is in use unless the site serves ACME
+# certificates (dashboard_cert_delivery_mode other than file) or declares
+# netbird_api_ca: public. The goatnet's CA is its founder's, so a joining site
+# uses the root of join_founder_site. When set, the file must exist in the
+# checkout: the role refuses the host otherwise.
+oauth2_proxy_provider_ca_src: >-
+  {{ '' if ((netbird_api_ca | default('auto')) == 'public'
+            or (dashboard_cert_delivery_mode | default('file')) != 'file')
+     else (playbook_dir ~ '/../enrollment/ca/' ~ (join_founder_site | default(site_id, true)) ~ '/root-cert.pem') }}
+
+# Where the root is placed on the host. One file shared by every oauth2-proxy
+# sidecar on the host. It is not removed when the site stops declaring a CA: a
+# container still holding the bind mount would, on its next recreate, get an
+# empty directory in its place.
+oauth2_proxy_provider_ca_host_path: /opt/mgmt-host/oauth2-proxy-provider-ca.pem
+
+# Where the container reads it (OAUTH2_PROXY_PROVIDER_CA_FILES).
+oauth2_proxy_provider_ca_container_path: /etc/oauth2-proxy/provider-ca.pem
+
+# ----- Per-call inputs (set by the calling role in include_role vars) -------
+# The compose service the mount is for.
+oauth2_proxy_provider_ca_service: ""
+# Path of a compose overlay this role renders with the read-only mount, for a
+# caller whose own compose file is static. '' = the caller renders the mount in
+# its own compose template. With no CA declared the overlay is removed.
+oauth2_proxy_provider_ca_overlay: ""
+# Handler notified when the placed root or the overlay changes.
+oauth2_proxy_provider_ca_notify: ""

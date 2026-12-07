@@ -324,6 +324,27 @@ unknown authority`, and every dashboard call answers 401. So:
 | a management-a recreated without it anyway | `lan-traefik-routes.yml` reads the running container and re-ups it when `SSL_CERT_FILE` is absent, not only when the files changed |
 | a new call | `ops/ci/check-compose-overlay-safety.sh` refuses an explicit `-f` set that can recreate traefik or management-a without the ACME and lan-tls overlays |
 
+### 6.5 oauth2-proxy sidecars' trust on a LAN site
+
+Status: built.
+
+Each oauth2-proxy sidecar runs OIDC discovery against the site Hydra at
+`https://oauth2.<site>.<zone>/`. On a LAN site Traefik serves that name with
+an internal-CA certificate, which the oauth2-proxy image does not trust. The
+`oauth2-proxy-provider-ca` role takes the goatnet's root by the rule the
+onboard runner uses (`ops/enrollment/ca/<join_founder_site or site_id>/root-cert.pem`
+when `dashboard_cert_delivery_mode` is `file` and `netbird_api_ca` is not
+`public`) and places it at `/opt/mgmt-host/oauth2-proxy-provider-ca.pem`. The
+sidecar mounts it read-only at `/etc/oauth2-proxy/provider-ca.pem` and its env
+file sets `OAUTH2_PROXY_PROVIDER_CA_FILES` to it, with
+`OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE=true` so the public roots stay trusted
+alongside it. Where no CA is declared the sidecar gets neither.
+
+| Role | How the mount is rendered |
+|---|---|
+| `oauth2-proxy-dashboard` (and its admin instance), `oauth2-proxy-id-console` | an overlay `/opt/mgmt-host/docker-compose.<service>.provider-ca.yml` from the shared role, named in the role's `docker compose` calls and in `mgmt-host-compose-watch`'s file list; removed where no CA is declared |
+| `oauth2-proxy-surface` | its own compose template |
+
 ## 7. Operator workflow
 
 ### 7.1 First-time CA setup (one-time per environment)
