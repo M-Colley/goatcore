@@ -76,7 +76,8 @@ gate_spock() { # gate_spock <phase> <rollback>
     bad=$(q "$db" "SELECT string_agg(subscription_name || '=' || status, ', ') FROM spock.sub_show_status() WHERE status <> 'replicating'") \
       || stop "$1" "cannot read Spock subscriptions in $db" "$2"
     [[ -z "$bad" ]] || stop "$1" "Spock subscriptions in $db not replicating: $bad" "$2"
-    bad=$(q "$db" "SELECT string_agg(coalesce(sync_nspname || '.' || sync_relname, '(subscription)') || '=' || sync_status, ', ') FROM spock.local_sync_status WHERE sync_status <> 'r'") \
+    # sync_status is type "char": text || "char" has no single operator, so it is cast to text.
+    bad=$(q "$db" "SELECT string_agg(coalesce(sync_nspname || '.' || sync_relname, '(subscription)') || '=' || sync_status::text, ', ') FROM spock.local_sync_status WHERE sync_status <> 'r'") \
       || stop "$1" "cannot read Spock table sync in $db" "$2"
     [[ -z "$bad" ]] || stop "$1" "Spock table sync in $db not ready: $bad" "$2"
   done

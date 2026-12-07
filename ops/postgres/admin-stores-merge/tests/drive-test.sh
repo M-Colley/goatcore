@@ -13,6 +13,7 @@
 #   D1  preflight with no drill record                 -> stopped, exit 5, nothing changed
 #   D2  preflight with an incomplete drill record      -> stopped, exit 5
 #   D3  merge before any backup                        -> stopped, exit 5, rollback printed
+#   D3c preflight with a Spock node in a database: the table-sync gate reads sync_status, type "char" -> passes
 #   D4  drill preflight, then backup: pgBackRest label and three verified off-host dumps recorded
 #   D5  an off-host dump that differs from the one taken -> stopped, exit 5
 #   D6  a backup older than the limit                  -> merge stopped, exit 5
@@ -83,6 +84,13 @@ expect "D3a --drill on a goatnet the record does not name -> stopped" 5 prefligh
 expect "D3 preflight --drill on the drill goatnet" 0 preflight --drill --goatnet dev --drill-record "$WORK/drill.json"
 expect "D3 merge before any backup -> stopped" 5 merge
 grep -q "rollback: none needed" "$WORK/out" && ok "D3b the stop prints the rollback" || bad "D3b no rollback printed"
+
+# D3c  a database with Spock and a local node: gate_spock reads spock.local_sync_status, whose sync_status is "char"
+q postgres "CREATE DATABASE spock_gate" >/dev/null
+q spock_gate "CREATE EXTENSION spock" >/dev/null
+q spock_gate "SELECT spock.node_create(node_name := 'gate', dsn := 'dbname=spock_gate')" >/dev/null
+expect "D3c preflight with a Spock node: the table-sync gate reads sync_status (\"char\")" 0 preflight --drill --goatnet dev --drill-record "$WORK/drill.json"
+q postgres "DROP DATABASE spock_gate WITH (FORCE)" >/dev/null
 
 # D4
 expect "D4 backup" 0 backup --stanza t --offhost "local:$OFF"
