@@ -1,0 +1,15 @@
+---
+# Runs tasks/goat-admin-sites.yml at site `here`, whose one peer is `peer`
+# (run.sh writes each case's inventory, with each site's
+# admin_stores_shared_database, and passes spock_mesh_databases).
+- name: spock-mesh-peering | goat_admin sites (GB-622)
+  hosts: here
+  connection: local
+  gather_facts: false
+  vars:
+    spock_mesh_target_peers:
+      - inventory_hostname: peer
+        site_id: peer
+  tasks:
+    - name: The check
+      ansible.builtin.include_tasks: ../../tasks/goat-admin-sites.yml

@@ -143,6 +143,12 @@ files:
   - path: docs/reference/errors/GB-593.md
     class: old-layout
     why: the page generated from GB-593.yaml
+  - path: ops/errors/catalog.d/GB-622.yaml
+    class: old-layout
+    why: the refusal names the old databases a site on the old layout keeps the stores in; opens nothing
+  - path: docs/reference/errors/GB-622.md
+    class: old-layout
+    why: the page generated from GB-622.yaml
   - path: ops/goat-zenoh-portal/internal/registry/shared_database_test.go
     class: schema
     why: installs the registry into schema portal_registry of a test database

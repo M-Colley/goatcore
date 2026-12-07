@@ -259,6 +259,9 @@ jobs:
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
 
+      - name: Spock mesh refuses goat_admin while a site keeps the admin stores in their own databases (GB-622, localhost only)
+        run: bash ops/ansible/roles/spock-mesh-peering/tests/goat-admin-sites/run.sh
+
       - name: The forward-origins check goes on past a peer that does not answer, and names it as owed
         run: bash ops/ansible/roles/spock-forward-origins-check/tests/unreachable-peer/run.sh
 

@@ -1,0 +1,40 @@
+---
+# spock-mesh-peering / goat-admin-sites.yml: refuse (GB-622) a goatnet whose
+# spock_mesh_databases names the admin stores' shared database (goat_admin)
+# while a site of it keeps the admin stores in their own databases
+# (admin_stores_shared_database false, the store roles' default). ADR 1296
+# rollout step 5: island mode's replication sets name goat_admin, and a goatnet
+# with a site on the old databases is refused. Such a site has no goat_admin to
+# subscribe to, and its stores' own databases refuse spock (GB-538).
+#
+# The sites are this host and every peer this role wires
+# (spock_mesh_target_peers). This host's flag is read as the play has it (its
+# group_vars, or the store role's default through location.yml); a peer's from
+# its inventory variables (hostvars), unset meaning false.
+
+- name: "spock-mesh | goat_admin replicates only when every site keeps the admin stores there (ADR 1296 step 5, GB-622)"
+  vars:
+    smga_db: "{{ admin_stores_database | default('goat_admin') }}"
+    smga_old: >-
+      {%- set ns = namespace(old=[]) -%}
+      {%- if not (admin_stores_shared_database | default(false) | bool) -%}
+      {%- set ns.old = ns.old + [inventory_hostname] -%}
+      {%- endif -%}
+      {%- for p in spock_mesh_target_peers | default([]) | map(attribute='inventory_hostname') | unique | reject('equalto', inventory_hostname) -%}
+      {%- if not ((hostvars[p] | default({})).admin_stores_shared_database | default(false) | bool) -%}
+      {%- set ns.old = ns.old + [p] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.old | to_json }}
+  ansible.builtin.assert:
+    that: (smga_old | from_json) | length == 0
+    fail_msg: >-
+      GB-622: spock_mesh_databases names {{ smga_db }}, and these sites keep the admin stores in
+      their own databases (admin_stores_shared_database false or unset): {{ smga_old | from_json | join(', ') }}.
+      The admin stores replicate in {{ smga_db }} only on a goatnet whose every site keeps them
+      there (ADR 1296 rollout step 5). Either move each of those sites to {{ smga_db }}
+      (ops/postgres/admin-stores-merge/drive.sh, ADR 1296), then set
+      admin_stores_shared_database: true in its group_vars; or take {{ smga_db }} out of
+      spock_mesh_databases until every site has moved. Nothing was wired.
+    quiet: true
+  when: smga_db in (spock_mesh_databases | default([]) | map(attribute='name') | list)

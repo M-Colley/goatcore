@@ -99,6 +99,12 @@ without renaming any subscription.
   which refuses a non-empty `spock_mesh_forward_origins` and any existing
   subscription with forwarding set (GB-351); an alert fires if one has it
   set ([`docs/design/spock-mesh-peering.md`](../../../../docs/design/spock-mesh-peering.md)).
+- **`goat_admin` only on a goatnet wholly on it.** When `spock_mesh_databases`
+  names the admin stores' shared database (`admin_stores_database`,
+  `goat_admin`), the role refuses (GB-622) before wiring anything if this
+  site or any peer it wires has `admin_stores_shared_database` false or
+  unset (ADR 1296 rollout step 5; `tasks/goat-admin-sites.yml`, tested by
+  `tests/goat-admin-sites/run.sh`).
 
 ## Inputs
 

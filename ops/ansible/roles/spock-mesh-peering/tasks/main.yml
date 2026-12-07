@@ -221,6 +221,9 @@
       other sites reach this site's Postgres at (its mesh IP, ADR 1084). Nothing was wired.
     quiet: true
 
+- name: "spock-mesh | goat_admin only on a goatnet whose every site keeps the admin stores there (GB-622)"
+  ansible.builtin.include_tasks: goat-admin-sites.yml
+
 - name: "spock-mesh | summary of computed mesh wiring"
   ansible.builtin.debug:
     msg: |
