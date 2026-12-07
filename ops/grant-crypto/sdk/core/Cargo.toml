@@ -22,10 +22,12 @@ sha2 = "0.10"
 rand_core = { version = "0.6", features = ["getrandom"] }
 # v2 post-quantum hybrid KEM (suite v2-x25519-mlkem768): the X-Wing construction
 # (draft-connolly-cfrg-xwing-kem) — the reviewed hybrid-KEM standard — implemented
-# directly over ML-KEM-768 + X25519 with X-Wing's fixed SHA3-256 combiner. (The
+# directly over ML-KEM-768 + X25519 with X-Wing's SHA3-256 combiner. (The
 # `x-wing` crate requires rand_core 0.10, which conflicts with the aes-gcm/p256
-# stack here on rand_core 0.6; swap to it once that settles — construction is
-# byte-identical.)
+# stack here on rand_core 0.6.) The combiner hashes the label first, as revision
+# -04 of the draft did; from -05 on the draft hashes it last, so this is not the
+# current draft's X-Wing output and the `x-wing` crate would derive a different
+# KEK. Moving to the current order is a wire-format change and takes a new suite id.
 ml-kem = "0.2"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 sha3 = "0.10"

@@ -61,7 +61,7 @@
         <pre><code>xwing_ss = SHA3-256(label ‖ ss_M ‖ ss_X ‖ ct_X ‖ pk_X)   <span class="cmt"># label = the 6 bytes \.//^\</span>
 KEK      = HKDF-SHA256(xwing_ss, info = "grant-crypto/dek-wrap/v2")</code></pre>
       </figure>
-      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> (the <code>x-wing</code> crate needs a rand_core version that conflicts with the AES-GCM/P-256 stack; the construction is byte-identical, with a later migration to the crate). It is inert and round-trip-tested only. See <a href="security.html#pqc">Security &rarr; FIPS + PQC</a> for the gates that would move it to live.</p>
+      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> (the <code>x-wing</code> crate needs a rand_core version that conflicts with the AES-GCM/P-256 stack). The combiner hashes the label <strong>first</strong>, as revision -04 of the draft did; from revision -05 on, the draft hashes it <strong>last</strong> (<code>SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)</code>). So <code>xwing_ss</code> here is not the current draft&rsquo;s X-Wing shared secret, and an implementation of the current draft, the <code>x-wing</code> crate included, derives a different KEK from the same inputs. Moving v2 to the current draft&rsquo;s order is a wire-format change and takes a new suite id. It is inert and round-trip-tested only. See <a href="security.html#pqc">Security &rarr; FIPS + PQC</a> for the gates that would move it to live.</p>
 
       <h2>Structures</h2>
       <p>JSON; byte fields are base64-std. <code>len8</code> is an 8-byte big-endian length prefix; <code>be64</code> is 8-byte big-endian. Length-prefixing makes each concatenation unambiguous.</p>

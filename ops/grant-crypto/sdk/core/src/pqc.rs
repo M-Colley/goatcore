@@ -3,15 +3,20 @@
 //! The DEK wrap is a **hybrid KEM** following **X-Wing**
 //! (`draft-connolly-cfrg-xwing-kem`, the reviewed standard shipped by Apple):
 //! an X25519 ephemeral-static exchange **and** an ML-KEM-768 encapsulation, whose
-//! shared secrets are combined by X-Wing's fixed **SHA3-256 combiner** (with the
-//! X-Wing label and the exact input ordering `ss_M ‖ ss_X ‖ ct_X ‖ pk_X`).
+//! shared secrets are combined by X-Wing's **SHA3-256 combiner** over the X-Wing
+//! label followed by `ss_M ‖ ss_X ‖ ct_X ‖ pk_X`.
 //! Confidentiality holds if *either* KEM is unbroken — the harvest-now,
 //! decrypt-later defence. Adopted per external cryptographic review.
 //!
 //! Implemented directly over the `ml-kem` + `x25519-dalek` crates because the
 //! `x-wing` crate requires rand_core 0.10, which conflicts with the aes-gcm/p256
-//! stack here (rand_core 0.6); the construction is byte-identical to X-Wing, and
-//! we migrate to the crate once that dependency settles.
+//! stack here (rand_core 0.6).
+//!
+//! The label is hashed **first**, as in revision -04 of the draft; from revision
+//! -05 on, the draft hashes it **last**. The shared secret here is therefore not
+//! the current draft's X-Wing output, and the `x-wing` crate would derive a
+//! different KEK from the same inputs: moving to the current order is a
+//! wire-format change and takes a new suite id.
 //!
 //! Status: inert. Needs a hybrid-recipient PKI extension (a KeyPackage directory
 //! of X25519 + ML-KEM keys, SVID-signed) to bind to real identities.
