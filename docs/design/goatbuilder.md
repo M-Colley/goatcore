@@ -815,6 +815,7 @@ What exists today is the doctrine, not the hour. [goatnet-standup.md](../operati
 
 - **One declaration for the whole site.** The config declares every component for every class; `standup` declares them all at once (C1), so the site's shape is reviewed in one file rather than discovered phase by phase.
 - **Every precondition up front.** `doctor` checks credentials, DNS, registry reach, transports and the checkout before phase 1, so the hour is not spent finding what phase 7 needed.
+- **A founder's CA id is one value (GB-617, built).** `mint-site-certs.sh` makes the CA the site's cert manifest names (`ca.ca_id`), and phase 12 signs the portal's certificate under `goat_ca_id` in the site's group_vars. When the two differ, `standup`, its dry run included, refuses before phase 1, naming both files and values (`check_ca_id` in `crates/goatbuilder/src/standup.rs`, `crates/goatbuilder/tests/standup_ca_id.rs`).
 - **Resumable by phase, observed per machine.** A phase that fails re-runs from where it stopped (C5), and progress is a per-machine stream (C7, `-o ndjson`) rather than a log read afterwards.
 - **Rehearsed before hardware.** The same config runs under `--mock` in minutes against the conformance fixture ([goatbuilder-conformance.md](goatbuilder-conformance.md)), so the first real run is in effect the second run.
 

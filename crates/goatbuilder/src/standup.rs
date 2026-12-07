@@ -2185,6 +2185,47 @@ fn phase_env(s: &Site) -> Vec<(&'static str, String)> {
 /// Before any phase: each of the site's machines that declares a platform
 /// family is one its type accepts (GB-376), and, for a run, every play the
 /// site's optional machines converge with is in this tree (GB-377).
+/// A founder's CA id is one value (GB-617): `mint-site-certs.sh` makes the CA
+/// the site's cert manifest names (`ca.ca_id`), and phase 12 signs the portal's
+/// certificate under `goat_ca_id` in the site's group_vars
+/// (`portal_cert_sign_ca_id`). When both are set and differ, refuse before the
+/// first phase, naming both files and values. A goatlite renders its own
+/// group_vars and a joiner trusts its founder's CA, so neither is judged here;
+/// a missing manifest is phase 4's to refuse.
+fn check_ca_id(repo: &Path, s: &Site) -> Result<()> {
+    if s.joiner || s.lite {
+        return Ok(());
+    }
+    let manifest_rel = format!("ops/enrollment/manifests/{}-certs.yaml", s.site);
+    let Some(ca_id) = std::fs::read_to_string(repo.join(&manifest_rel))
+        .ok()
+        .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+        .and_then(|m| m.get("ca")?.get("ca_id")?.as_str().map(|v| v.trim().to_string()))
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(());
+    };
+    let dir = format!("ops/ansible/group_vars/{}", s.group);
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(repo.join(&dir))
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml")).collect())
+        .unwrap_or_default();
+    files.sort();
+    for f in files {
+        // A templated value is Ansible's to resolve, not a CA id to compare.
+        let Some(v) = gv_value(&f, "goat_ca_id").filter(|v| !v.contains("{{")) else { continue };
+        if v != ca_id {
+            let vars_rel = format!("{dir}/{}", f.file_name().unwrap_or_default().to_string_lossy());
+            return Err(goat_errors::coded(
+                "GB-617",
+                format!("{vars_rel} sets goat_ca_id: {v}, and {manifest_rel} names the site's CA ca.ca_id: {ca_id}. Phase 12 signs the portal's certificate under goat_ca_id, so both must name the CA mint-site-certs.sh made: set goat_ca_id in {vars_rel} to {ca_id}"),
+            )
+            .into());
+        }
+        return Ok(());
+    }
+    Ok(())
+}
+
 fn check_targets(repo: &Path, s: &Site, o: &Options) -> Result<()> {
     let gv = repo.join("ops/ansible/group_vars").join(&s.group).join("vars.yml");
     let declared: Vec<_> = s.targets.phase_14().filter(|(_, k)| matches!(gv_value(&gv, &k.declared_by).as_deref(), Some("True" | "true"))).map(|(t, _)| t).collect();
@@ -2286,6 +2327,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     let (from, to) = if o.obs_only { (1, 14) } else { (o.from, o.to) };
     let o = &Options { from, to, ..*o };
     check_targets(repo, &s, o)?;
+    check_ca_id(repo, &s)?;
     let planned = plan(repo, &s, o, &resume);
     let events = if o.parallel { planned } else { sequential(planned) };
     if let Some(b) = o.bundle {

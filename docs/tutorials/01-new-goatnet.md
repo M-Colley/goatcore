@@ -276,8 +276,11 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    `GOAT_AWS_MODE=none` it is not used.
 6. **The goatnet's CA.** A new goatnet creates its own certificate authority.
    The site's cert manifest, `ops/enrollment/manifests/<founder-site>-certs.yaml`,
-   is the one item 2 copied from the example; set its `ca.ca_id` for this
-   goatnet, then create the CA:
+   is the one item 2 copied from the example. Its `ca.ca_id` names the CA, and
+   `goat_ca_id` in `ops/ansible/group_vars/<founder-site>_hosts/vars.yml` must
+   name the same CA: phase 12 signs the portal's certificate under it. Set both
+   to the same id for this goatnet (for example `dev-meadow-ca-ecdsa-2026-12-07`),
+   then create the CA:
 
    ```text
    ops/scripts/mint-site-certs.sh <founder-site> --mint-ca-only
@@ -286,6 +289,8 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    It writes the root certificate at the manifest's `ca.root_cert` and the root key,
    encrypted to your age identity (`~/.config/age/keys.txt`, created if absent), at
    `ca.root_key`. Back that identity up: it is the only way to decrypt the CA key.
+   When the two ids differ, `goatbuilder standup`, its dry run included, stops
+   before phase 1 and names both ([GB-617](../reference/errors/GB-617.md)).
 7. **The values only you have.** Phase 1 refuses the run without `OWNER_EMAIL`, the
    first administrator's email address, and `PLATFORM_ADMIN_SSH_PUBKEYS`, the SSH
    public key of each person who will SSH into the hosts, one per line.
