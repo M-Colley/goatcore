@@ -644,9 +644,31 @@ def _pin_tables():
     return {"goatnets": dict(t.goatnets or {}), "components": t.components}
 
 
-def _portal_renders(v):
-    """Whether the portal renders into this group: the same parsed keys the
-    cert-identity check below reads (F-394)."""
+def _portal_declared_absent(group):
+    """Whether ops/pins/fleet-pins.yaml declares the portal absent for this
+    group or its goatnet: such a site runs no portal play (standup plans it as a
+    SKIPPED line), so it owes none of the portal's keys. A goatlite's goatnet is
+    in the sidecar, which marks components absent for other reasons; it is not
+    read here, as standup does not read it for this."""
+    def load(p):
+        try:
+            return (yaml.safe_load(p.read_text()) or {}) if p.is_file() else {}
+        except (OSError, yaml.YAMLError):
+            return {}
+    fleet = load(REPO / "ops/pins/fleet-pins.yaml")
+    goatnets = dict(fleet.get("goatnets") or {})
+    devs = dict(((fleet.get("components") or {}).get("portal") or {}).get("deviations") or {})
+    goatnet = next((n for n, g in goatnets.items() if group in ((g or {}).get("members") or [])), None)
+    dev = next((devs[s] for s in (group, goatnet) if s and s in devs), None)
+    return isinstance(dev, dict) and dev.get("absent") is True
+
+
+def _portal_renders(v, group):
+    """Whether the portal renders into this group: not where the pins declare
+    it absent; elsewhere, the same parsed keys the cert-identity check below
+    reads (F-394)."""
+    if _portal_declared_absent(group):
+        return False
     return any(k == "portal_image" or k.startswith("portal_cert_sign_")
                or k == "portal_identity_model" for k in v)
 
@@ -659,7 +681,7 @@ def check_portal_release_sets(group, v):
     release-sets-guard.yml. The role's default takes the example only on the
     example goatnet (site_id zagros or zagros-*), and portal_release_sets_path ""
     turns the release reveal off."""
-    if not _portal_renders(v):
+    if not _portal_renders(v, group):
         return
     if str(v.get("portal_release_sets_path", "x") or "") == "":
         return
@@ -1265,7 +1287,7 @@ def main():
     # Same signal set as ops/ci/check-portal-cert-identity-override.sh, and the
     # Keeping the two in step is the point — the preflight exists to fail before
     # CI does, never to disagree with it.
-    portal_renders_here = _portal_renders(v)
+    portal_renders_here = _portal_renders(v, args.group)
     # A named LAN site is a standalone LAN instance that keeps the legacy identity; same
     # allowlist as ops/ci/check-portal-cert-identity-override.sh.
     nova_lan = args.group == "nova_lan_hosts"

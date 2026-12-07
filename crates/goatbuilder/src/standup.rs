@@ -1053,7 +1053,22 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
             (None, _) => ev.push(p(12, "A", "[internet] mesh CoreDNS (only if this site has a mesh zone)".into(), format!("cd '{r}' && python3 ops/dns/generate-mesh-hosts.py && {{ if [ -f ops/dns/{site}/mesh-hosts ]; then cd ops/ansible && {pre} {inv} goat-coredns.yml --limit {g}; else echo '    no ops/dns/{site}/mesh-hosts — this site declares no mesh zone; skipping mesh CoreDNS'; fi; }}"))),
         }
     }
-    ev.push(p(12, "A", "portal (registry, certificate minting, grant rows)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} portal-deploy.yml -e target={g} -l '{lim}' -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
+    // The admin surfaces through the pins, as phase 14 plans a type's services:
+    // a component the site's member of a fleet-pins.yaml goatnet declares absent
+    // runs no play here. A goatlite's sidecar marks a component with no fleet
+    // value absent while its group_vars pin the image, so it is not read here.
+    let pins = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml")).ok();
+    let absent = |c: &str| pins.as_ref().and_then(|t| crate::pins::declared_absent(t, c, g).filter(|gn| !t.lite.contains(gn))).map(|_| format!("SKIPPED — ops/pins/fleet-pins.yaml declares {c} absent on {g}"));
+    let portal_absent = absent("portal");
+    let row12 = |ev: &mut Vec<Event>, label: &str, skip: Option<String>, cmd: String| match skip {
+        Some(why) => {
+            if in_range(12, o) {
+                ev.push(Event::Skip { n: 12, kind: "A", label: label.to_string(), lines: vec![why] });
+            }
+        }
+        None => ev.push(p(12, "A", label.to_string(), cmd)),
+    };
+    row12(&mut ev, "portal (registry, certificate minting, grant rows)", portal_absent.clone(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} portal-deploy.yml -e target={g} -l '{lim}' -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'"));
     if s.obs && o.to >= 12 {
         ev.push(Event::LegJoin { leg: "host", at: 12 });
     }
@@ -1071,9 +1086,9 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     }
     ev.push(p(12, "GATE", "every input the phases after the manual step will reach is set (the NetBird service token phase 11 issues)".into(), format!("python3 '{r}/ops/scripts/standup-required-inputs.py' {site} --profile {} --from 12", s.profile)));
     ev.push(p(12, "A", "pubsub-state Repl mirror (Block 86)".into(), format!("cd '{r}/ops/ansible' && if ls group_vars/{g}/pubsub-state.yml >/dev/null 2>&1; then {pre} {inv} pubsub-state-mirror-deploy.yml -e target={g}; else echo 'no group_vars/{g}/pubsub-state.yml — the pub/sub state mirror is not configured for this goatnet; skipping. It needs a Forgejo you run for this goatnet (goatcore ships no Forgejo role): see ops/ansible/roles/pubsub-state-repo/README.md, then re-run --from 12'; fi")));
-    ev.push(p(12, "A", "onboarding intake front desk (public, ADR 1062 stage 1)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-intake-deploy.yml -e target={g} -e site_id={site}")));
-    ev.push(p(12, "A", "onboard-runner (auto-mint on approval, ADR 1062 stage 3)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-runner-deploy.yml -e target={g} -e site_id={site}")));
-    ev.push(p(12, "A", "grant-keyd (encryption key distribution)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} grant-keyd-deploy.yml -e target={g} -l '{lim}'")));
+    row12(&mut ev, "onboarding intake front desk (public, ADR 1062 stage 1)", portal_absent.map(|w| format!("{w}, and the intake forwards to that portal")), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-intake-deploy.yml -e target={g} -e site_id={site}"));
+    row12(&mut ev, "onboard-runner (auto-mint on approval, ADR 1062 stage 3)", absent("onboard-runner"), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-runner-deploy.yml -e target={g} -e site_id={site}"));
+    row12(&mut ev, "grant-keyd (encryption key distribution)", absent("grant-keyd"), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} grant-keyd-deploy.yml -e target={g} -l '{lim}'"));
     ev.push(p(12, "A", "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)".into(), format!("cd '{r}/ops/ansible' && {{ [ ! -e group_vars/{g}/synth-vendors.yml ] || [ -r group_vars/{g}/synth-vendors.yml ] || {{ echo 'cannot read group_vars/{g}/synth-vendors.yml' >&2; false; }}; }} && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/synth-vendors.yml 2>/dev/null; then {pre} {inv} zenoh-synth-vendors-slot-pool-deploy.yml -e target={g}; else echo 'synth_vendors_enabled not true for {g} — notional pub/sub not requested, skipping'; fi")));
     if internet && !s.joiner {
         ev.push(p(12, "A", "[internet] dead-man watcher on the goatnet's relay-health box (only where its group declares deadman_watch_enabled)".into(), format!("cd '{r}/ops/ansible' && if [ -f inventory/{site}-relay-health.ini ]; then {pre} -i inventory/{site}-relay-health.ini deadman-watch-deploy.yml -e target={rh}; else echo 'no inventory/{site}-relay-health.ini — this goatnet declares no relay-health box; skipping'; fi")));
@@ -4225,6 +4240,46 @@ mod tests {
         let mut dashed = test_site(true);
         dashed.join_founder_site = "zagros-a".into();
         assert_eq!(dashed.founder_var("NB_ENCKEY").as_deref(), Some("ZAGROS_A_NB_ENCKEY"));
+    }
+
+    /// Phase 12 plans the portal, its public intake, onboard-runner and
+    /// grant-keyd through the pins, as phase 14 plans a type's services: a
+    /// component ops/pins/fleet-pins.yaml declares absent for the site's group
+    /// is a SKIPPED line naming the deviation, and runs no play.
+    #[test]
+    fn phase_12_skips_the_admin_surfaces_the_pins_declare_absent() {
+        let o = Options { ack: "", env: "zagros", site: "zagros", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false };
+        let tree = tempfile::tempdir().unwrap();
+        let pins = tree.path().join("ops/pins");
+        std::fs::create_dir_all(&pins).unwrap();
+        let comp = |name: &str, var: &str| format!("  {name}:\n    var: {var}\n    fleet: \"x@sha256:1\"\n    deviations:\n      zagros_hosts:\n        absent: true\n        reason: this site runs no admin surfaces\n");
+        std::fs::write(pins.join("fleet-pins.yaml"), format!("goatnets:\n  zagros:\n    members: [alpha_hosts, zagros_hosts]\ncomponents:\n{}{}{}", comp("portal", "portal_image"), comp("onboard-runner", "onboard_runner_image"), comp("grant-keyd", "grant_keyd_image"))).unwrap();
+        let plays = ["portal-deploy.yml", "onboard-intake-deploy.yml", "onboard-runner-deploy.yml", "grant-keyd-deploy.yml"];
+        let ev = plan(tree.path(), &test_site(false), &o, "RESUME");
+        let ran = |ev: &[Event], play: &str| ev.iter().any(|e| matches!(e, Event::Phase(p) if p.cmd.contains(play)));
+        for play in plays {
+            assert!(!ran(&ev, play), "{play} is not planned at a site whose pins declare it absent");
+        }
+        let skip = |label: &str| ev.iter().find_map(|e| match e { Event::Skip { n: 12, label: l, lines, .. } if l.starts_with(label) => Some(lines.join(" ")), _ => None });
+        assert_eq!(skip("portal (registry").as_deref(), Some("SKIPPED — ops/pins/fleet-pins.yaml declares portal absent on zagros_hosts"));
+        assert_eq!(skip("onboarding intake").as_deref(), Some("SKIPPED — ops/pins/fleet-pins.yaml declares portal absent on zagros_hosts, and the intake forwards to that portal"));
+        assert_eq!(skip("onboard-runner").as_deref(), Some("SKIPPED — ops/pins/fleet-pins.yaml declares onboard-runner absent on zagros_hosts"));
+        assert_eq!(skip("grant-keyd").as_deref(), Some("SKIPPED — ops/pins/fleet-pins.yaml declares grant-keyd absent on zagros_hosts"));
+        // A member of the same goatnet that declares nothing absent keeps every row.
+        let mut other = test_site(false);
+        other.group = "alpha_hosts".into();
+        let oev = plan(tree.path(), &other, &o, "RESUME");
+        for play in plays {
+            assert!(ran(&oev, play), "{play} at a site that runs it");
+        }
+        // A goatlite's sidecar (ops/pins/lite-pins.yaml, rendered) marks a
+        // component with no fleet value absent although its group_vars pin the
+        // image and phase 12 deploys it: that is not a deviation the site
+        // declared, so the row stays.
+        std::fs::write(pins.join("lite-pins.yaml"), "goatnets:\n  meadow:\n    members: [meadow_hosts]\ncomponents:\n  grant-keyd:\n    deviations:\n      meadow:\n        absent: true\n").unwrap();
+        let mut lite = test_site(false);
+        lite.group = "meadow_hosts".into();
+        assert!(ran(&plan(tree.path(), &lite, &o, "RESUME"), "grant-keyd-deploy.yml"), "grant-keyd at a goatlite");
     }
 
     fn phase_lines(s: &Site, o: &Options) -> Vec<(u32, String, String)> {

@@ -675,6 +675,45 @@ phase_in_subshell() {
   return 1
 }
 
+# pins_absent <component>: the SKIPPED reason when ops/pins/fleet-pins.yaml
+# declares the component absent for this site's group or its goatnet, as
+# goatbuilder reads it (crate::pins::declared_absent, for the components phase 12
+# asks about, none of them opt-in); nothing when the group runs it, its goatnet
+# is a goatlite's (the sidecar marks a component with no fleet value absent while
+# its group_vars pin the image), or the table cannot be read.
+pins_absent() {
+  python3 - "$REPO" "$1" "$GROUP" <<'PY' 2>/dev/null || true
+import sys, yaml
+from pathlib import Path
+repo, comp, group = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+def load(p):
+    return (yaml.safe_load(p.read_text()) or {}) if p.is_file() else {}
+fleet = load(repo / "ops/pins/fleet-pins.yaml")
+goatnets = dict(fleet.get("goatnets") or {})
+spec = dict((fleet.get("components") or {}).get(comp) or {})
+if not spec:
+    sys.exit(0)
+devs = dict(spec.get("deviations") or {})
+gn = next((n for n, g in goatnets.items() if group in ((g or {}).get("members") or [])), None)
+if gn is None:
+    sys.exit(0)
+dev = next((devs[s] for s in (group, gn) if s in devs), None)
+if isinstance(dev, dict) and dev.get("absent") is True:
+    print(f"SKIPPED — ops/pins/fleet-pins.yaml declares {comp} absent on {group}")
+PY
+}
+# step12_unless_absent <skip reason or empty> <label> <command>: the phase-12 row,
+# or its SKIPPED line when the pins declare the component absent here.
+step12_unless_absent() {
+  if [ -n "$1" ]; then
+    if [ 12 -ge "$FROM" ] && [ 12 -le "$TO" ]; then
+      printf '\n=== Phase 12 [A] %s ===\n    %s\n' "$2" "$1"
+    fi
+  else
+    step 12 A "$2" "$3"
+  fi
+}
+
 step() {   # step <n> <kind> <label> <command...>
   local n="$1" kind="$2" label="$3"; shift 3
   [ "$n" -lt "$FROM" ] && return 0
@@ -1768,7 +1807,10 @@ fi
 #      the rest of phase 12 depends on (onboarding intake + runner, grant-keyd).
 #      It was reached only by a hand-run portal-deploy.yml, so a
 #      standup that followed this script got a goatnet with no portal.
-step 12 A "portal (registry, certificate minting, grant rows)" \
+#      A component ops/pins/fleet-pins.yaml declares absent for the site's
+#      group or goatnet is a SKIPPED line here, as in goatbuilder.
+PORTAL_ABSENT="$(pins_absent portal)"
+step12_unless_absent "$PORTAL_ABSENT" "portal (registry, certificate minting, grant rows)" \
   "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} portal-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT' -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # Phase 12. pub/sub state-of-record Repl (Block 86) — mirror the portal registry to
@@ -1818,13 +1860,13 @@ step 12 A "pubsub-state Repl mirror (Block 86)" \
 #      onboarding a whole cohort. Respects
 #      onboard_intake_enabled; needs intake.<public> DNS — an A round-robin over
 #      the relay EIPs (Cloudflare), NOT a CNAME onto the netbird apex (GH #151).
-step 12 A "onboarding intake front desk (public, ADR 1062 stage 1)" \
+step12_unless_absent "${PORTAL_ABSENT:+$PORTAL_ABSENT, and the intake forwards to that portal}" "onboarding intake front desk (public, ADR 1062 stage 1)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} onboard-intake-deploy.yml -e target=$GROUP -e site_id=$SITE"
 
 # Phase 12. onboard-runner (ADR 1062 stage 3) — the daemon that turns an admin
 #      approval into an automatic mint + welcome email. Respects
 #      onboard_runner_enabled. Without it, stage-3 approvals never mint.
-step 12 A "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
+step12_unless_absent "$(pins_absent onboard-runner)" "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} onboard-runner-deploy.yml -e target=$GROUP -e site_id=$SITE"
 
 # Phase 12. grant-keyd — grant-keyed encryption key distribution (ADRs 1094/1106).
@@ -1832,7 +1874,7 @@ step 12 A "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
 #      Needs the portal (above) and SPIRE (phase 9). Its token is resolved on the
 #      host and registered in the portal's key directory; the play fails unless
 #      the portal accepts it. Single-homed on the founder.
-step 12 A "grant-keyd (encryption key distribution)" \
+step12_unless_absent "$(pins_absent grant-keyd)" "grant-keyd (encryption key distribution)" \
   "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} grant-keyd-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT'"
 
 # Phase 12. notional publishers/subscribers (synthetic demo traffic) — OPTIONAL per
