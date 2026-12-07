@@ -39,8 +39,10 @@ SG_ARCHIVE="scapegoat-0.1.0.tar.gz"
 SG_PORT=47000
 SG_SENSOR_PORT=47001
 SG_FORWARD_PORT=47100
-SG_FAMILY="platform_family: host-class"
-[ "$VM_ARCH" != arm64 ] || [ -n "${RUN_HOST:-}" ] || SG_FAMILY="platform_family: small-computer"
+# The platform family: run.sh --family names it; otherwise small-computer on an arm64 VM
+# and host-class elsewhere, a real host included.
+VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && [ -z "${RUN_HOST:-}" ] && echo small-computer || echo host-class)}"
+SG_FAMILY="platform_family: $VM_FAMILY"
 SG_LOCAL="198.51.100.1"; SG_PEER="198.51.100.2"; SG_EXPECT="expected_local_address = \"198.51.100.1/24\""
 [ -z "${RUN_HOST:-}" ] || { SG_LOCAL="127.0.0.1"; SG_PEER="127.0.0.1"; SG_EXPECT="# the session is on the host's loopback"; }
 # The site file: one session to the sensor on the wired link, every message it sends
