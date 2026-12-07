@@ -154,12 +154,12 @@ class DocAsTest(unittest.TestCase):
         self.assertEqual(len(self.ran()), 5)
         self.assertIn("5 command(s), 1 failed", r.stdout)
 
-    def test_tutorial_2_hardware_section_reads_as_its_five_commands(self):
+    def test_tutorial_2_hardware_section_reads_as_its_four_commands(self):
         r = self.run_page("--fence", "text", "--only-dry-run",
                           page=os.path.join(ROOT, "docs", "tutorials", "02-first-federated-node.md"),
                           maps=MAPS + ("<its LAN address>=192.0.2.10",))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual([c.split()[0] for c in self.ran()], ["doctor", "standup", "join-node"])
+        self.assertEqual([c.split()[0] for c in self.ran()], ["doctor", "join-node"])
 
 
 if __name__ == "__main__":

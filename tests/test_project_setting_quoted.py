@@ -97,8 +97,8 @@ class Quoted(unittest.TestCase):
 
 
 class JoinFounderSite(unittest.TestCase):
-    """The ACL site names an environment variable (<SITE>_NB_API_TOKEN), so
-    goat-standup.sh refuses a join_founder_site that cannot make one, as goatbuilder does."""
+    """goat-standup.sh refuses a joining site before it reads join_founder_site
+    (GB-611), and a founder whose site cannot make a variable name by that name."""
 
     def plan(self, jfs: str, cwd=None):
         root = tree("~/.goat/state")
@@ -110,21 +110,17 @@ class JoinFounderSite(unittest.TestCase):
                               capture_output=True, text=True, timeout=120, cwd=cwd,
                               env={"PATH": os.environ["PATH"], "HOME": tempfile.mkdtemp()})
 
-    def test_one_that_cannot_name_a_variable_is_refused(self):
-        for jfs in ["a$(x)", "a;b", "a`b`"]:
-            r = self.plan(jfs)
-            self.assertEqual(r.returncode, 2, r.stdout[-300:])
-            self.assertIn("join_founder_site", r.stderr)
-
-    def test_the_founders_token_name_is_checked_before_it_is_read(self):
-        # The joiner reads the founder's <FOUNDER>_NB_API_TOKEN by name (ADR 1274); a
-        # name that is not one is refused before any read, so nothing in it runs.
-        work = Path(tempfile.mkdtemp())
-        r = self.plan("x[$(>M)]", cwd=work)
-        self.assertEqual(r.returncode, 2, r.stdout[-300:] + r.stderr[-300:])
-        self.assertIn("join_founder_site 'x[$(>M)]'", r.stderr)
-        self.assertIn("is not a site id", r.stderr)
-        self.assertFalse((work / "M").exists())
+    def test_a_joiner_is_refused_before_its_founder_is_read(self):
+        # A joining site's machines are join-node's (GB-611), so the driver stops
+        # before it reads join_founder_site at all: nothing in the value runs.
+        for jfs in ["bravo-1", "a$(x)", "a;b", "x[$(>M)]"]:
+            work = Path(tempfile.mkdtemp())
+            r = self.plan(jfs, cwd=work)
+            self.assertEqual(r.returncode, 2, r.stdout[-300:] + r.stderr[-300:])
+            self.assertIn("GB-611", r.stderr)
+            self.assertIn("goatbuilder join-node <env> --site alpha", r.stderr)
+            self.assertNotIn("NB_API_TOKEN", r.stdout)
+            self.assertFalse((work / "M").exists())
 
     def test_a_founder_site_that_cannot_name_one_is_refused_naming_the_site(self):
         root = tree("~/.goat/state")
@@ -135,12 +131,6 @@ class JoinFounderSite(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout[-300:])
         self.assertIn("the site 'a;b'", r.stderr)
         self.assertNotIn("join_founder_site", r.stderr)
-
-    def test_an_ordinary_one_plans(self):
-        r = self.plan("bravo-1")
-        self.assertNotIn("join_founder_site", r.stderr)
-        self.assertIn("BRAVO_1_NB_API_TOKEN", r.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

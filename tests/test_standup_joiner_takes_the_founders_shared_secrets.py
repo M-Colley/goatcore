@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""A joining site's standup takes the values every site shares from its founder
-(docs/design/join-node-site-secrets.md): phase 3 at a joiner runs join-node's step,
-join-site-secrets.py <site> --founder <founder>, and never newsite-secrets.sh alone,
-which would mint new values for NetBird's datastore key, the replicator, the Kratos
-cipher and Ory's network id. A founder's phase 3 stays newsite-secrets.sh. Both
-drivers plan the same: ops/scripts/goat-standup.sh here, and, with GOATBUILDER_BIN set
-to a built goatbuilder, the binary's rows for the same tree (the standup parity gate).
-A joiner that names no join_founder_site is refused before any phase (GB-250)."""
+"""A founder's phase 3 is newsite-secrets.sh, in both drivers: ops/scripts/goat-standup.sh
+here and, with GOATBUILDER_BIN set to a built goatbuilder, the binary (the standup parity
+gate). A joining site takes the values every site shares from its founder with
+join-node's step (docs/design/join-node-site-secrets.md); standup refuses a joiner
+(GB-611, test_goat_standup_joiner_signal_federation.py)."""
 import json
 import os
 import subprocess
@@ -19,13 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_goat_standup_joiner_signal_federation import tree  # noqa: E402
 
 SCRIPT = "goat-" + "standup.sh"
-JOINER_LABEL = ("the site's secrets: the values every site shares (newsite-secrets.sh --cluster-json: NetBird's "
-                "datastore key, the replicator, the relay secret, the relays' metrics bearer, Ory's network id, the "
-                "Kratos cipher, the Hydra system secret) are taken from alpha's, as references or under a value "
-                "store; newsite-secrets.sh mints the site's own; each shared value is compared with the founder's, "
-                "by digest. Nothing is overwritten: a joiner value that differs is refused (GB-353)")
-
-
 def env():
     return {"PATH": os.environ["PATH"], "HOME": tempfile.mkdtemp(), "GOAT_SECRET_STORE": "env"}
 
@@ -73,31 +63,12 @@ class JoinerTakesTheFoundersSharedSecrets(unittest.TestCase):
     def setUp(self):
         self.root = tree()
 
-    def test_a_joiners_phase_3_is_join_nodes_step(self):
-        want = [("T", JOINER_LABEL, f"python3 '{self.root}/ops/scripts/join-site-secrets.py' beta --founder alpha")]
-        got = script_phase3(self.root, "beta")
-        self.assertEqual(got, want)
-        self.assertFalse(any("newsite-secrets.sh'" in c for _, _, c in got), "a joiner mints no shared value")
-        b = binary_phase3(self.root, "beta")
-        if b is not None:
-            self.assertEqual(norm(self.root, b), norm(self.root, want), "the binary plans the same phase 3")
-
     def test_a_founders_phase_3_is_newsite_secrets(self):
         want = [("T", "generate per-instance secrets", f"'{self.root}/ops/scripts/newsite-secrets.sh' alpha")]
         self.assertEqual(script_phase3(self.root, "alpha"), want)
         b = binary_phase3(self.root, "alpha")
         if b is not None:
             self.assertEqual(norm(self.root, b), norm(self.root, want), "the binary plans the same phase 3")
-
-    def test_a_joiner_that_names_no_founder_is_refused_with_gb_250(self):
-        gv = self.root / "ops/ansible/group_vars/beta_hosts/vars.yml"
-        gv.write_text("".join(l + "\n" for l in gv.read_text().splitlines() if not l.startswith("join_founder_site:")))
-        r = script_plan(self.root, "beta")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("GB-250", r.stderr)
-        self.assertIn("join_founder_site", r.stderr)
-        self.assertNotIn("=== Phase", r.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

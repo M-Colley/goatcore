@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""ops/scripts/goat-standup.sh plans a joiner's signal federation in phase 9 with the
-rows `goatbuilder standup` plans (joinnode.rs signal_federation_rows; the standup
-parity gate, ADR 1201): the gate first, the token and proxy on the joiner then the
-founder, the federation routers, the joiner's relay tunnel and pin, the delivery
-proof, all before the data router. A joiner that declares
-signal_federation_absent_reason gets the gate and a SKIP line; a founder gets none.
-
-The parity gate itself runs in each overlay's CI against its goatnets; this holds
-the script's rows here, on a synthetic joiner. With GOATBUILDER_BIN set to a built
-goatbuilder, the binary's phase-9 rows for the same tree are compared too."""
+"""A joining site's machines are join-node's, signal federation included
+(joinnode.rs signal_federation_rows, phase 13): ops/scripts/goat-standup.sh refuses
+a site that declares goatnet_founder: false before any phase (GB-611) and names the
+join-node command, and a founder plans no federation row. With GOATBUILDER_BIN set to
+a built goatbuilder, the binary is held to the same refusal (the standup parity gate).
+The synthetic tree here is shared with the other standup tests."""
 import json
 import os
 import shutil
@@ -86,77 +82,28 @@ def script_rows(root: Path, site: str):
     return rows
 
 
-def want_rows(root: Path, pre: str, inv: str, skip: bool):
-    """The rows joinnode.rs signal_federation_rows writes for beta joining alpha."""
-    r = str(root)
-    a = f"cd '{r}/ops/ansible' && "
-    need = ("{ [ -f inventory/hosts-alpha.ini ] || { echo 'alpha relay inventory inventory/hosts-alpha.ini "
-            "missing — generate it: inventory/generate-relays.sh alpha terraform-alpha'; exit 1; }; }")
-    gate = (9, "GATE", "[signal federation] the repo declares it on both sides: beta_hosts and alpha_hosts crossed "
-            "and complete, alpha's relay inventory pins each federation hostname to its own node, the names "
-            "resolve to the relays, the shared token is in the environment",
-            f"python3 '{r}/ops/scripts/signal-federation-check.py' beta --peer alpha --resolve --require-env")
-    if skip:
-        return [gate, (9, "SKIP", "[signal federation] declared off at beta (signal_federation_absent_reason in "
-                       "group_vars/beta_hosts); the gate above proved no side expects it: alpha is off too, or "
-                       "federates with another site",
-                       "echo '>> signal federation: declared off for beta (signal_federation_absent_reason); nothing to converge'")]
-    return [
-        gate,
-        (9, "A", "[signal federation] token + dual-path proxy on the joiner beta first (the token is enforced "
-         "before any public path reaches it)", f"{a}{pre} {inv} signal-federation-transport.yml -e federation_site=beta"),
-        (9, "A", "[signal federation] token + dual-path proxy on the founder alpha (the same change, not a "
-         "follow-up: one direction alone leaves offers undeliverable)",
-         f"{a}{pre} {inv} signal-federation-transport.yml -e federation_site=alpha"),
-        (9, "A", "[signal federation] each node's federation router and its certificate (Traefik, DNS-01)",
-         f"{a}{pre} {inv} traefik-acme.yml -e target=beta_hosts && {pre} {inv} traefik-acme.yml -e target=alpha_hosts"),
-        (9, "A", "[signal federation] the joiner's tunnel to every alpha relay (site-rathole-client.yml, service "
-         "rathole_client_service_name)",
-         f"{a}{need} && {pre} -i inventory/hosts-alpha.ini {inv} site-rathole-client.yml -e rathole_client_target=beta_hosts"),
-        (9, "A", "[signal federation] alpha's relays: the beta backend and its federation-hostname pin, "
-         "re-rendered and post-checked (relay-ingress-add-site.yml)",
-         f"{a}{need} && {pre} -i inventory/hosts-alpha.ini -i inventory/alpha-goat-relay-alias.ini {inv} "
-         "relay-ingress-add-site.yml -e target=goat_relay_hosts -e founder_site=alpha -e join_site=beta"),
-        (9, "GATE", "[signal federation] proven from both nodes: transport up both ways, an offer forwarded and "
-         "delivered", f"{a}{pre} {inv} signal-federation-verify.yml -e federation_site=beta -e federation_peer_site=alpha"),
-    ]
-
-
-def pre_inv(root: Path, rows):
-    """The script's ansible prefix and inventories, read from its data-router row."""
-    router = next(c for n, k, l, c in rows if l == "zenoh router")
-    body = router[len(f"cd '{root}/ops/ansible' && "):router.index(" zenoh-deploy.yml")]
-    pre, inv = body.split(" -i inventory/mgmt-hosts.ini", 1)
-    return pre, "-i inventory/mgmt-hosts.ini" + inv
-
-
 class JoinerSignalFederation(unittest.TestCase):
-    def check(self, skip: bool):
-        root = tree("signal_federation_absent_reason: one node holds every peer\n" if skip else "")
+    def test_a_joiner_is_refused_and_named_join_node(self):
+        root = tree()
         try:
-            rows = script_rows(root, "beta")
-            fed = [r for r in rows if r[2].startswith("[signal federation]")]
-            pre, inv = pre_inv(root, rows)
-            self.assertEqual(fed, want_rows(root, pre, inv, skip))
-            at = [r[2] for r in rows]
-            self.assertLess(at.index(fed[-1][2]), at.index("zenoh router"), "before the data router")
+            r = subprocess.run(["bash", str(root / "ops/scripts/goat-standup.sh"), "beta", "--plan"],
+                               capture_output=True, text=True, timeout=180,
+                               env={"PATH": os.environ["PATH"], "HOME": tempfile.mkdtemp()})
+            self.assertEqual(r.returncode, 2, r.stdout[-300:] + r.stderr[-300:])
+            self.assertIn("GB-611", r.stderr)
+            self.assertIn("goatbuilder join-node <env> --site beta --node <first core> --class core", r.stderr)
+            self.assertNotIn("=== Phase", r.stdout)
             bin_ = os.environ.get("GOATBUILDER_BIN")
             if bin_:
                 out = subprocess.run([bin_, "-C", str(root), "-o", "json", "standup", "zagros", "--site", "beta", "--dry-run"],
                                      capture_output=True, text=True, timeout=180,
                                      env={"PATH": os.environ["PATH"], "HOME": tempfile.mkdtemp(), "GOAT_MESH_PROBE": "0"})
-                self.assertEqual(out.returncode, 0, out.stderr)
-                checks = json.loads(out.stdout)["checks"]
-                heads = [c["detail"] for c in checks if c["name"] == "phase" and "[signal federation]" in c["detail"]]
-                self.assertEqual(heads, [f"=== Phase {n} [{k}] {l} ===" for n, k, l, _ in fed])
+                self.assertNotEqual(out.returncode, 0, out.stdout[-300:])
+                doc = json.loads(out.stdout)
+                self.assertEqual(doc.get("code"), "GB-611", out.stdout[-500:])
+                self.assertIn("goatbuilder join-node zagros --site beta --node <first core> --class core", doc.get("error", ""))
         finally:
             shutil.rmtree(root)
-
-    def test_a_joiner_plans_the_federation_rows_before_its_router(self):
-        self.check(skip=False)
-
-    def test_a_joiner_that_declares_it_off_gets_the_gate_and_a_skip(self):
-        self.check(skip=True)
 
     def test_a_founder_plans_no_federation_row(self):
         root = tree()

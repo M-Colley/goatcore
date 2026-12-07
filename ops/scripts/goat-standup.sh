@@ -409,30 +409,17 @@ AWS_MODE_STANDUP=""
 [[ "${LITE}" == 1 && "$PROFILE" == lan ]] && AWS_MODE_STANDUP="GOAT_AWS_MODE=none "
 ANSIBLE_PRE="OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ${AWS_MODE_STANDUP}../scripts/with-aws $(sh_word "$AWS_PROFILE_STANDUP") -- ../scripts/ansible-preflight.sh"
 
-# Founder or joiner (ADR 1084). goatnet_founder:false in the site's group_vars
-# makes site-bootstrap auto-skip the account seed (the account arrives by Spock
-# replication instead); this driver then adds the three-pass join + founder-side
-# mirror below. Read it from config, never the command line — setting it wrong on
-# a joiner seeds a second account into a replicated schema. join_founder_site is
-# the founder's site-id (the goatnet being joined) — the peer to seed
-# from and to mirror onto.
+# Founder or joiner (ADR 1084), read from config, never the command line: this
+# driver builds a founder site, and a site whose group_vars say
+# goatnet_founder: false is join-node's.
 JOINER=0; JOIN_FOUNDER_SITE=""; JOIN_FOUNDER_GROUP=""
 GV_FILE="$REPO/ops/ansible/group_vars/$GROUP/vars.yml"
 if grep -qE '^[[:space:]]*goatnet_founder:[[:space:]]*false' "$GV_FILE" 2>/dev/null; then
-  JOINER=1
-  # `|| true` is not decoration. Under `set -e` a command substitution whose
-  # pipeline exits non-zero kills the script, so a joiner site that declares
-  # goatnet_founder:false and no join_founder_site made this driver EXIT
-  # silently, printing no phases and returning success. A driver that does nothing must never look like a
-  # driver that did everything.
-  JOIN_FOUNDER_SITE="$(grep -E '^[[:space:]]*join_founder_site:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d '"'\''' || true)"
-  [ -n "$JOIN_FOUNDER_SITE" ] && JOIN_FOUNDER_GROUP="${JOIN_FOUNDER_SITE//-/_}_hosts"
-  # A joiner takes the values every site shares from its founder (phase 3), so
-  # one that names none is refused before any phase, as the binary does.
-  if [ -z "$JOIN_FOUNDER_SITE" ]; then
-    echo "GB-250: group_vars/$GROUP/vars.yml declares goatnet_founder: false and no join_founder_site — a joiner must name the founder it takes its shared values from" >&2
-    exit 1
-  fi
+  # A joining site's first machine, and every later one, is join-node's
+  # (phases 1 to 15); this driver builds a founder site only. Refused before any
+  # phase, as the binary does.
+  echo "GB-611: group_vars/$GROUP/vars.yml declares goatnet_founder: false, so $SITE joins a goatnet that has a founder: join-node builds its first machine and every later one, and standup builds only a founder site. Run: goatbuilder join-node <env> --site $SITE --node <first core> --class core --dry-run, then the same without --dry-run (docs/tutorials/02-first-federated-node.md)" >&2
+  exit 2
 fi
 
 # Phase 11 automated (ADR 1274): a founder that declares goatnet_founder: true,

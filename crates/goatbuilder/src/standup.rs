@@ -2246,6 +2246,24 @@ fn check_targets(repo: &Path, s: &Site, o: &Options) -> Result<()> {
     Ok(())
 }
 
+/// A site that declares `goatnet_founder: false` joins a goatnet that already
+/// has a founder, and its first machine is join-node's (phases 1 to 15), as is
+/// every further machine there; standup builds a founder site only. Refused
+/// before phase 1, so nothing is planned or run, and the refusal names the
+/// command to run instead.
+fn refuse_a_joiner(repo: &Path, env: &str, site: &str) -> Result<()> {
+    let group = format!("{}_hosts", site.replace('-', "_"));
+    let gv = repo.join("ops/ansible/group_vars").join(&group).join("vars.yml");
+    if !gv_matches(&gv, "goatnet_founder", "false") {
+        return Ok(());
+    }
+    Err(goat_errors::coded(
+        "GB-611",
+        format!("group_vars/{group}/vars.yml declares goatnet_founder: false, so {site} joins a goatnet that has a founder: join-node builds its first machine and every later one, and standup builds only a founder site. Run: goatbuilder join-node {env} --site {site} --node <first core> --class core --dry-run, then the same without --dry-run (docs/tutorials/02-first-federated-node.md)"),
+    )
+    .into())
+}
+
 pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     // A goatlite run (ADR 1213) declares its one environment in <repo>/goatlite.yaml,
     // not in this repository's own config; either file may declare the environment,
@@ -2262,6 +2280,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     if !env.sites.is_empty() && !env.sites.iter().any(|s| s.name == o.site) {
         return Err(goat_errors::coded("GB-247", format!("site '{}' is not declared for environment '{}' (declared: {})", o.site, o.env, env.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "))).into());
     }
+    refuse_a_joiner(repo, o.env, o.site)?;
     let s = read_site(repo, o)?;
     let resume = format!("goatbuilder standup {} --site {}", o.env, s.site);
     let (from, to) = if o.obs_only { (1, 14) } else { (o.from, o.to) };
@@ -5558,6 +5577,25 @@ mod tests {
                 (r, _) => panic!("{jfs}: {:?}", r.map(|s| s.acl_site)),
             }
         }
+    }
+
+    /// A joining site's first machine is join-node's (phases 1 to 15), so standup
+    /// refuses a site that declares goatnet_founder: false before phase 1 and
+    /// names the join-node command; a founder, and a site with no group_vars yet,
+    /// go on to the plan.
+    #[test]
+    fn standup_refuses_a_joining_site_and_names_join_node() {
+        let repo = crate::testdir::path("gb-joiner-refused-");
+        let gv = repo.join("ops/ansible/group_vars/pasture_b_hosts");
+        std::fs::create_dir_all(&gv).unwrap();
+        assert!(refuse_a_joiner(&repo, "pasture", "pasture-b").is_ok(), "no group_vars yet");
+        std::fs::write(gv.join("vars.yml"), "goatnet_founder: true\n").unwrap();
+        assert!(refuse_a_joiner(&repo, "pasture", "pasture-b").is_ok(), "a founder");
+        std::fs::write(gv.join("vars.yml"), "goatnet_founder: false\njoin_founder_site: pasture\n").unwrap();
+        let e = refuse_a_joiner(&repo, "pasture", "pasture-b").expect_err("a joiner is refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-611"), "{e}");
+        assert!(e.to_string().contains("goatbuilder join-node pasture --site pasture-b --node <first core> --class core"), "{e}");
+        std::fs::remove_dir_all(&repo).ok();
     }
 
     /// A joiner that names no founder has no one to take the shared values

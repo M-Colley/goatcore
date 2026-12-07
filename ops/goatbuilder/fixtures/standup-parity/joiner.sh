@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # joiner.sh — declare, in a scratch tree of the fixture, a joining internet site
-# beside the fixture's founder, so the standup parity gate compares a joiner's
-# plan too: its mesh DNS replica and nameserver group (ADR 1235), written
-# through the founder's management, or at the goatnet's hub when one is named
-# (class 5, GB-560).
+# beside the fixture's founder, so the standup parity gate checks that both
+# drivers refuse it (GB-611): a joining site's machines are join-node's.
 #
 # usage: joiner.sh <scratch tree> [hub|no-hub]
 #   hub     the joining site names the founder as the goatnet's hub (the default)
 #   no-hub  it names none
-# Then: parity-standup.sh <goatbuilder> zagros_dev:beta
+# Then: goatbuilder -C <scratch tree> standup zagros_dev --site beta --dry-run,
+# and ops/scripts/goat-standup.sh beta --plan in the scratch tree; both refuse.
 set -euo pipefail
 T="${1:?scratch tree}"; MODE="${2:-hub}"
 case "$MODE" in hub|no-hub) ;; *) echo "joiner.sh: mode is hub or no-hub, not '$MODE'" >&2; exit 2 ;; esac

@@ -1,0 +1,13 @@
+code: GB-611
+tool: goatbuilder
+title: standup refuses a joining site, whose machines join-node builds
+what: "A site whose group_vars say goatnet_founder: false joins a goatnet that already has a founder. join-node builds that site's first machine (phases 1 to 15) and every later one; standup builds a founder site only. standup refused before phase 1, so nothing was planned or run."
+causes:
+- "goatbuilder standup was run for a joining site"
+fixes:
+- "run goatbuilder join-node <env> --site <site> --node <first core> --class core --dry-run, then the same without --dry-run"
+- "if the site is the goatnet's first, set goatnet_founder: true in group_vars/<site>_hosts/vars.yml and run standup again"
+read: docs/tutorials/02-first-federated-node.md
+exit: 2
+matches:
+- 'GB-611: '

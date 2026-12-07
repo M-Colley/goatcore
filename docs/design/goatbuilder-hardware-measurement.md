@@ -228,8 +228,8 @@ release binary and the goatnet's checkout at the commit it deploys from.
 ```text
 goatbuilder --version
 goatbuilder doctor --env <env> --credentials
-goatbuilder standup <env> --site <joiner-site> --dry-run
-ops/scripts/with-secrets goatbuilder standup <env> --site <joiner-site> --ack "<your name>" --yes
+goatbuilder join-node <env> --site <joiner-site> --node <first core> --class core --dry-run
+goatbuilder join-node <env> --site <joiner-site> --node <first core> --class core --address <LAN address> --yes
 goatbuilder assay <joiner-site>
 goatbuilder assay <founder-site>
 goatbuilder status --env <env>

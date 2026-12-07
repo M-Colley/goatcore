@@ -4,7 +4,8 @@
 //! `join-node --dry-run -o json` for every type, at a founder site and at
 //! joining sites of each shape, over the mesh, through the env door and over
 //! USB; and `standup --dry-run -o json` for a site that declares an obs host
-//! and both rescue nodes, and for one that declares none.
+//! and both rescue nodes, and for one that declares none; and the refusal
+//! of `standup` at a joining site.
 //!
 //! The same runs with a private overlay beside them (a type and a family of its
 //! own, and the overlay's play) give the same bytes: an overlay adds, and no
@@ -225,9 +226,10 @@ fn plans_with(add: &dyn Fn(&Path)) -> serde_json::Map<String, serde_json::Value>
 fn every_type_keeps_the_plans_it_had_before_its_file() {
     let now = plans();
     let refused: Vec<&String> = now.iter().filter(|(_, v)| v.get("refused").is_some()).map(|(k, _)| k).collect();
-    // A phone node joins a goatnet (GB-301), and a founder's obs node needs
-    // the utility play (GB-248); every other run is a plan.
-    assert_eq!(refused, ["join-node zagros/zagros phone usb", "join-node zagros/zagros obs mesh, no utility play"], "{:?}", refused.iter().map(|k| &now[*k]).collect::<Vec<_>>());
+    // A phone node joins a goatnet (GB-301), a founder's obs node needs the
+    // utility play (GB-248), and standup builds only a founder site, so it
+    // sends a joining site to join-node (GB-611); every other run is a plan.
+    assert_eq!(refused, ["join-node zagros/zagros phone usb", "join-node zagros/zagros obs mesh, no utility play", "standup zagros-b lan"], "{:?}", refused.iter().map(|k| &now[*k]).collect::<Vec<_>>());
     if std::env::var("GOATBUILDER_GOLDEN").as_deref() == Ok("overwrite") {
         std::fs::write(golden_path(), serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
         return;

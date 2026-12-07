@@ -107,8 +107,8 @@ worked example, rehearsable end to end, is the repository
 ## G. Add a joiner site, then a node
 
 ```bash
-goatbuilder standup <goatnet> --site <joiner site> --dry-run   # a joiner applies no ACL and seeds from the founder
-goatbuilder standup <goatnet> --site <joiner site> --ack "<your name>" --yes
+goatbuilder join-node <goatnet> --site <joiner site> --node <first core> --class core --dry-run   # the joining site's first machine; standup refuses a joiner (GB-611)
+goatbuilder join-node <goatnet> --site <joiner site> --node <first core> --class core --address <LAN address> --yes
 goatbuilder join-node <goatnet> --site <site> --node <name> --class obs --dry-run
 goatbuilder join-node <goatnet> --site <site> --node <name> --class obs --address <LAN address> --yes
 ```
