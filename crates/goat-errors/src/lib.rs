@@ -46,6 +46,11 @@ pub struct Entry {
     pub causes: Vec<String>,
     #[serde(default)]
     pub fixes: Vec<String>,
+    /// The fixes for a step that ran before the goatnet existed (standup's
+    /// phases 1 to 12), where `fixes` names something only a goatnet has.
+    /// Empty: `fixes` hold whenever the error comes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes_before_goatnet: Vec<String>,
     #[serde(default)]
     pub read: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,6 +507,12 @@ pub fn render_entry_with(e: &Entry, indent: &str, b: Option<&Bundle>) -> String 
     }
     for (i, f) in e.fixes.iter().enumerate() {
         s.push_str(&format!("{indent}  {} {}\n", if i == 0 { "fix: " } else { "     " }, f));
+    }
+    if !e.fixes_before_goatnet.is_empty() {
+        s.push_str(&format!("{indent}  before the goatnet exists (standup phases 1 to 12):\n"));
+        for f in &e.fixes_before_goatnet {
+            s.push_str(&format!("{indent}        {f}\n"));
+        }
     }
     if !e.read.is_empty() {
         s.push_str(&format!("{indent}  read: {}\n", e.read));

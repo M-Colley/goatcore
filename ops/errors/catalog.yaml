@@ -5641,6 +5641,14 @@ entries:
     fixes:
       - "ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering\\|denied'"
       - "goat admin ssh-key …   (register the key through the goatnet)"
+    # A standup step before the goatnet is made (phases 1 to 12) has no goatnet
+    # to register a key through: the key is the one on this laptop, loaded and
+    # on the box's user, as tutorial 0 section 1 sets it up.
+    fixes_before_goatnet:
+      - "ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering\\|denied'"
+      - "ssh-add <your key>   (load it into the agent; on macOS: ssh-add --apple-use-keychain <your key>)"
+      - "IdentityFile <your key> under the host's entry in ~/.ssh/config   (a key that is not ssh's default)"
+      - "ssh-copy-id <ssh user>@<host>   (or add the .pub line to that user's .ssh/authorized_keys through the provider's console)"
     read: docs/design/ssh-key-self-service.md
     matches:
       - "Permission denied \\(publickey"

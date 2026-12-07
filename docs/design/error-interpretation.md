@@ -66,6 +66,7 @@ One entry per error. The fields:
 | `what` | what happened |
 | `causes` | likely reasons, most likely first |
 | `fixes` | what to do; commands where a command exists |
+| `fixes_before_goatnet` | optional: what to do instead when the step ran before the goatnet existed (standup's phases 1 to 12 and its background steps), for an entry whose `fixes` need a goatnet. A failed phase's interpreted row offers these there (`explain_phase::before_goatnet`), and `explain` prints them under their own label |
 | `read` | a path in this repository to read more; the gate checks it exists. It never names a document that only a deployment's overlay or a sibling repository holds, because the catalog ships in one build for every deployment |
 | `exit` | the exit code the binary returns (goat and goatbuilder codes only) |
 | `matches` | regular expressions over the whole text of an error, for errors that arrive as text; any one matching is a hit |
