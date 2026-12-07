@@ -12,6 +12,8 @@
 //!     apt/            with `--ubuntu`: a partial mirror of that Ubuntu release, and of
 //!                     each other source under apt/sources/<name>/ with its signing key
 //!     bin/<sha256>    each file the roles download, named by its declared digest
+//!     manifest.json.sigstore.json
+//!                     with `--sign`: the builder's keyless signature over manifest.json
 //!
 //! Built here: the images (copied by digest with `crane`, so a pinned digest is
 //! the digest in the layout), the package mirror (resolved by
@@ -25,6 +27,14 @@
 //! learned only at run time, or it has no declared digest; and each package no
 //! source carries. `--dry-run` prints what would be copied and writes
 //! nothing.
+//!
+//! The bundle's own signature is optional (ADR 1279 decision 4): nothing in a
+//! bundle is trusted because it is signed, since each item is checked against
+//! the checkout where it is used. `--sign` signs manifest.json keylessly with
+//! cosign, as the operator, so a person receiving the bundle can see who built
+//! it; the manifest names every item by its digest. A run with `--bundle`
+//! checks a signature that is there and names the signer, refuses one that does
+//! not verify (GB-621), and says so when there is none.
 
 use std::path::{Path, PathBuf};
 
@@ -42,8 +52,13 @@ pub struct Options<'a> {
     /// The Ubuntu release whose packages the bundle mirrors (a key of
     /// ops/goatbuilder/bundle-ubuntu.yaml); none, and the bundle holds no packages.
     pub ubuntu: Option<&'a str>,
+    /// Sign manifest.json keylessly with cosign, as the operator (ADR 1279 decision 4).
+    pub sign: bool,
     pub dry_run: bool,
 }
+
+/// The builder's signature over manifest.json, a Sigstore bundle, beside it.
+pub const SIGNATURE: &str = "manifest.json.sigstore.json";
 
 /// The release's codename and pinned container, from ops/goatbuilder/bundle-ubuntu.yaml.
 fn ubuntu_container(repo: &Path, release: &str) -> std::result::Result<(String, String), String> {
@@ -237,14 +252,23 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     for n in &plan.not_carried {
         checks.push(row("note", format!("not in the bundle: {} ({}): {}", n["task"].as_str().unwrap_or("?"), n["file"].as_str().unwrap_or("?"), n["why"].as_str().unwrap_or("?"))));
     }
+    if o.sign {
+        checks.push(row("cmd", format!("cosign {}", sign_args(&out).join(" "))));
+    }
     if o.dry_run {
         return Ok(Report::new("bundle", checks, EXIT_REFUSED));
     }
     // A manifest.json in --out says the bundle is finished. An earlier build's
-    // goes before anything is written, so a build that stops leaves none.
-    let stale = out.join("manifest.json");
-    if stale.exists() {
-        std::fs::remove_file(&stale).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", stale.display())))?;
+    // goes before anything is written, so a build that stops leaves none, and
+    // so does its signature, which is over that manifest.
+    for stale in [out.join("manifest.json"), out.join(SIGNATURE)] {
+        if stale.exists() {
+            std::fs::remove_file(&stale).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", stale.display())))?;
+        }
+    }
+    if o.sign && !on_path("cosign") {
+        checks.push(Check { name: "failed".into(), ok: false, detail: "GB-620: goatbuilder bundle --sign signs the manifest with cosign, and cosign is not on PATH. Nothing was written.".into(), fix: Some("install cosign, or build without --sign: a run does not need the bundle's signature (ADR 1279)".into()) });
+        return Ok(Report::new("bundle", checks, EXIT_REFUSED));
     }
     if !on_path("crane") {
         checks.push(Check { name: "failed".into(), ok: false, detail: "GB-455: goatbuilder bundle copies each image by its digest with crane, and crane is not on PATH. Nothing was written.".into(), fix: Some("install crane (go-containerregistry), then run again".into()) });
@@ -352,6 +376,15 @@ pub fn bundle(repo: &Path, o: &Options) -> Result<Report> {
     std::fs::write(out.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap_or_default() + "\n").map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", out.join("manifest.json").display())))?;
     let packages = items.iter().filter(|i| i["kind"] == "package").count();
     checks.push(row("written", format!("{} ({} images, {} binaries, {packages} packages)", out.join("manifest.json").display(), refs.len(), plan.fetch.len())));
+    if o.sign {
+        match sign(&out) {
+            Ok(by) => checks.push(row("signed", format!("{}: {by}", out.join(SIGNATURE).display()))),
+            Err(why) => {
+                checks.push(Check { name: "failed".into(), ok: false, detail: why, fix: Some("read cosign's message above, then run again with --sign; the bundle itself is complete, and a run does not need its signature (ADR 1279)".into()) });
+                return Ok(Report::new("bundle", checks, EXIT_REFUSED));
+            }
+        }
+    }
     let mut r = Report::new("bundle", checks, EXIT_REFUSED);
     r.exit = EXIT_OK;
     Ok(r)
@@ -496,10 +529,49 @@ impl<W: std::io::Write> std::io::Write for HashingWriter<'_, W> {
     }
 }
 
+/// cosign's arguments for the builder's keyless signature over `out`'s manifest.
+fn sign_args(out: &Path) -> Vec<String> {
+    vec!["sign-blob".into(), "--yes".into(), "--bundle".into(), out.join(SIGNATURE).display().to_string(), out.join("manifest.json").display().to_string()]
+}
+
+/// Sign `out`'s manifest with cosign, then check the signature as a run will.
+/// Returns who signed; on any failure no signature is left beside the manifest.
+fn sign(out: &Path) -> std::result::Result<String, String> {
+    let status = Cmd::new("cosign").args(sign_args(out)).status().map_err(|e| format!("GB-620: could not start cosign: {e}. The bundle is written, unsigned."))?;
+    let drop_sig = || {
+        let _ = std::fs::remove_file(out.join(SIGNATURE));
+    };
+    if !status.success() {
+        drop_sig();
+        return Err(format!("GB-620: cosign sign-blob exited {}: the manifest is not signed. The bundle is written, unsigned.", status.code().unwrap_or(1)));
+    }
+    signed_by(out).unwrap_or_else(|| Err("GB-620: cosign wrote no signature".into())).map_err(|why| {
+        drop_sig();
+        format!("{why}. The bundle is written, unsigned.")
+    })
+}
+
+/// Who signed `dir`'s manifest, checked against the Sigstore trusted root
+/// (the public instance's, and GOATBUILDER_UPDATE_TRUSTED_ROOT's): None when
+/// there is no signature, Err (GB-621) when one is there and does not verify.
+pub(crate) fn signed_by(dir: &Path) -> Option<std::result::Result<String, String>> {
+    let sig = std::fs::read_to_string(dir.join(SIGNATURE)).ok()?;
+    let refused = |why: String| format!("GB-621: {}: the bundle's signature does not verify: {why}", dir.join(SIGNATURE).display());
+    Some((|| {
+        let manifest = std::fs::read(dir.join("manifest.json")).map_err(|e| refused(format!("manifest.json cannot be read ({e})")))?;
+        let root = crate::update::signature::TrustRoot::resolve().map_err(|e| refused(format!("the trusted root cannot be read ({e})")))?;
+        let s = crate::update::signature::verify_signer(&manifest, &sig, &root).map_err(|r| refused(r.to_string()))?;
+        let at = chrono::DateTime::from_timestamp(s.integrated_time, 0).map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default();
+        Ok(format!("signed by {} (issuer {}), logged {at}, Rekor log index {}", s.identity, s.issuer, s.log_index))
+    })())
+}
+
 /// A run's `--bundle DIR` is this run's site bundle, or the run is refused before
 /// phase 1 (GB-458): its manifest is read, it is a site bundle, and it is for
-/// this goatnet and site.
-pub(crate) fn check_for(dir: &Path, env: &str, site: &str) -> Result<()> {
+/// this goatnet and site. A signature beside the manifest is checked, and one
+/// that does not verify refuses the run (GB-621); none is needed. Returns the
+/// line that says which.
+pub(crate) fn check_for(dir: &Path, env: &str, site: &str) -> Result<String> {
     let refuse = |why: String| -> anyhow::Error { goat_errors::coded("GB-458", format!("GB-458: --bundle {}: {why}. Nothing was changed.", dir.display())).into() };
     let text = std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| refuse(format!("its manifest.json cannot be read ({e})")))?;
     let m: serde_json::Value = serde_json::from_str(&text).map_err(|_| refuse("its manifest.json is not JSON".into()))?;
@@ -512,5 +584,9 @@ pub(crate) fn check_for(dir: &Path, env: &str, site: &str) -> Result<()> {
     if !dir.join("images/index.json").is_file() {
         return Err(refuse("it holds no image layout (images/index.json)".into()));
     }
-    Ok(())
+    match signed_by(dir) {
+        None => Ok(format!("--bundle {}: unsigned. A run does not need the bundle's signature: each item is checked against this checkout where it is used (ADR 1279)", dir.display())),
+        Some(Ok(by)) => Ok(format!("--bundle {}: {by}. Each item is still checked against this checkout where it is used (ADR 1279)", dir.display())),
+        Some(Err(why)) => Err(goat_errors::coded("GB-621", format!("{why}. Nothing was changed.")).into()),
+    }
 }

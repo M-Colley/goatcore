@@ -3510,11 +3510,17 @@ fn node_luks(repo: &Path, targets: &Targets, t: &TargetType, site: &str, node: &
 }
 
 pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
-    if let Some(b) = o.bundle {
-        crate::bundle::check_for(b, o.env, o.site)?;
-    }
+    let bundle_line = match o.bundle {
+        Some(b) => Some(crate::bundle::check_for(b, o.env, o.site)?),
+        None => None,
+    };
     declared(repo, o)?;
-    execute(repo, o)
+    let mut r = execute(repo, o)?;
+    if let Some(line) = bundle_line {
+        let at = r.checks.iter().position(|c| c.name == "banner").map_or(0, |i| i + 1);
+        r.checks.insert(at, row("note", line));
+    }
+    Ok(r)
 }
 
 /// The run's graph as plain ASCII, drawn before its first step

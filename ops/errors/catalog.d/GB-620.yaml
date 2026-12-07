@@ -1,0 +1,14 @@
+code: GB-620
+tool: goatbuilder
+title: goatbuilder bundle --sign could not sign the bundle's manifest
+what: "goatbuilder bundle --sign signs manifest.json keylessly with cosign, as the operator, and writes the signature beside it as manifest.json.sigstore.json (ADR 1279 decision 4; docs/design/site-bundle.md section 3). Here it could not: cosign is not on PATH, in which case nothing was written, or cosign did not sign, or wrote a signature goatbuilder could not read. When the build had already finished, the bundle is complete and unsigned, and no signature is left beside its manifest. A run does not need the bundle's signature: each item is checked against the run's checkout where it is used."
+causes:
+  - "cosign is not installed, or not on PATH"
+  - "the keyless sign-in was cancelled or failed, or the Sigstore services could not be reached"
+fixes:
+  - "install cosign and run goatbuilder bundle --sign again"
+  - "or use the bundle unsigned: a run does not need its signature (ADR 1279)"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-620: "

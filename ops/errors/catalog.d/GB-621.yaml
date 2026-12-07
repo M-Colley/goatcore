@@ -1,0 +1,15 @@
+code: GB-621
+tool: goatbuilder
+title: the site bundle's signature does not verify
+what: "A site bundle may carry its builder's keyless signature over manifest.json, as manifest.json.sigstore.json (goatbuilder bundle --sign; ADR 1279 decision 4). A bundle with no signature is accepted, since each item is checked against the run's checkout where it is used. A signature that is there is checked against the Sigstore trusted root (the public instance's, and the file GOATBUILDER_UPDATE_TRUSTED_ROOT names): its certificate chain, the transparency log's entry and inclusion proof, and the signature over this manifest. Here it does not verify, so the manifest was changed after it was signed, or the signature is not a Sigstore bundle over it. The message names the check that failed. goatbuilder bundle --sign leaves no such signature behind; a run with --bundle refuses before phase 1, and nothing was changed."
+causes:
+  - "manifest.json was edited after the bundle was signed"
+  - "the signature file belongs to another bundle, or was damaged in the copy"
+  - "the signature was made against a Sigstore instance this run's trusted root does not name"
+fixes:
+  - "rebuild the bundle with goatbuilder bundle --sign, or take a fresh copy from its builder"
+  - "or remove manifest.json.sigstore.json to use the bundle unsigned: each item is still checked against this checkout (ADR 1279)"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-621: "

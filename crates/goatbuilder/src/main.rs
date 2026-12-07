@@ -1472,6 +1472,11 @@ pub struct BundleArgs {
     /// from that release's archive, resolved in its container with docker.
     #[arg(long)]
     pub ubuntu: Option<String>,
+    /// Sign the manifest keylessly with cosign, as you, so whoever receives the
+    /// bundle can see who built it. Optional: a run checks each item against its
+    /// checkout and does not need this signature; it checks one that is there.
+    #[arg(long)]
+    pub sign: bool,
     /// Print what would be copied; write nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -2217,7 +2222,7 @@ fn main() {
                 joinnode::join_node(&repo, &o)
             }
         }
-        Cmd::Bundle(BundleArgs { env, site, arch, out, ubuntu, dry_run }) => bundle::bundle(&repo, &bundle::Options { env, site, arch, out: out.as_deref(), ubuntu: ubuntu.as_deref(), dry_run: *dry_run }),
+        Cmd::Bundle(BundleArgs { env, site, arch, out, ubuntu, sign, dry_run }) => bundle::bundle(&repo, &bundle::Options { env, site, arch, out: out.as_deref(), ubuntu: ubuntu.as_deref(), sign: *sign, dry_run: *dry_run }),
         Cmd::Grow { dry_run } => {
             if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 Err(goat_errors::coded("GB-008", "grow is a mutation: pass --yes without a terminal (C10)").into())

@@ -2330,8 +2330,11 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
     check_ca_id(repo, &s)?;
     let planned = plan(repo, &s, o, &resume);
     let events = if o.parallel { planned } else { sequential(planned) };
+    let bundle_line = match o.bundle {
+        Some(b) => Some(crate::bundle::check_for(b, o.env, o.site)?),
+        None => None,
+    };
     if let Some(b) = o.bundle {
-        crate::bundle::check_for(b, o.env, o.site)?;
         // An offline run fetches nothing: the bundle covers it, or the run stops
         // here, before phase 1, naming each item it lacks (GB-548).
         if std::env::var("GOAT_DEPLOY_OFFLINE").is_ok_and(|v| v == "1") {
@@ -2349,6 +2352,8 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         if s.obs { format!("{} (parallel leg)", s.obs_group) } else { format!("none — {}", s.obs_why) },
         if o.dry_run { "(DRY RUN — nothing executes)" } else { "" }
     ))];
+    // The bundle's signature, or that it has none (ADR 1279 decision 4).
+    checks.extend(bundle_line.map(|l| row("note", l)));
     // A goatlite's surface is not authored: phase 1 renders it from goatlite.yaml.
     if !o.obs_only && !s.group_vars_exists && !s.lite {
         checks.push(Check { name: "banner".into(), ok: true, detail: format!("!! ops/ansible/group_vars/{} does not exist. This goatnet has no config surface yet, so nothing below can run. Author it first — it is a FILE INVENTORY (~30 files), not a single vars.yml: ops/scripts/standup-config-preflight.py {} --scaffold-plan; an inventory group [{}]; a cert manifest ops/enrollment/manifests/{}-certs.yaml (copy TEMPLATE-certs.yaml). Full pre-phase list: docs/operations/goatnet-standup.md §\"Before phase 1\".", s.group, s.group, s.group, s.site), fix: None });

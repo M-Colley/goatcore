@@ -449,22 +449,72 @@ fn logged(
     signed: Signed,
     root: &TrustRoot,
 ) -> Result<(Identity, i64, i64), Refusal> {
-    // What Rekor's signed entry timestamp is over, in the older bundle's shape.
-    let canon = set_payload(&serde_json::json!({
+    let canon = canon_v03(e)?;
+    let got = e.check(signed, &canon, root)?;
+    included(e, proof, root)?;
+    Ok(got)
+}
+
+/// What Rekor's signed entry timestamp of a Sigstore bundle v0.3's entry is
+/// over, in the older bundle's shape.
+fn canon_v03(e: &Entry) -> Result<Vec<u8>, Refusal> {
+    set_payload(&serde_json::json!({
         "body": base64::engine::general_purpose::STANDARD.encode(&e.body),
         "integratedTime": e.time,
         "logID": e.log_id,
         "logIndex": e.index,
-    }))?;
-    let got = e.check(signed, &canon, root)?;
+    }))
+}
+
+/// The entry's inclusion proof checks against a checkpoint of its log, under
+/// a log key of the trusted root.
+fn included(e: &Entry, proof: &sigstore_bundle::Inclusion, root: &TrustRoot) -> Result<(), Refusal> {
     let mut refused = refuse("inclusion", "the entry's log key is in no trusted root");
     for key in root.log_keys(&e.log_id, e.time) {
         match proof.check(&e.body, key) {
-            Ok(()) => return Ok(got),
+            Ok(()) => return Ok(()),
             Err(r) => refused = r,
         }
     }
     Err(refused)
+}
+
+/// Who signed a file keylessly, whoever it was: an operator's own signature,
+/// such as a site bundle's (`goatbuilder bundle --sign`, ADR 1279 decision 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signer {
+    /// The certificate's subject alternative name: an email address or a URI.
+    pub identity: String,
+    /// The OIDC issuer that vouched for it.
+    pub issuer: String,
+    pub log_index: i64,
+    pub integrated_time: i64,
+}
+
+/// A Sigstore bundle v0.3 over `msg`: checks 1 to 5 and 7 of the module's
+/// list and the log's inclusion proof, against `root`. Check 6 is not made:
+/// nothing is expected of the signer, who is returned for a person to read.
+pub fn verify_signer(msg: &[u8], bundle: &str, root: &TrustRoot) -> Result<Signer, Refusal> {
+    let (e, proof) = sigstore_bundle::read(msg, bundle)?;
+    let canon = canon_v03(&e)?;
+    let cert = e.checked(Signed::Message(msg), &canon, root)?;
+    included(&e, &proof, root)?;
+    let ext = |oid: &str, der: bool| -> Option<String> {
+        cert.extensions().iter().find(|x| x.oid.to_id_string() == oid).and_then(|x| if der { der_utf8(x.value) } else { String::from_utf8(x.value.to_vec()).ok() })
+    };
+    let issuer = ext("1.3.6.1.4.1.57264.1.8", true)
+        .or_else(|| ext("1.3.6.1.4.1.57264.1.1", false))
+        .ok_or_else(|| refuse("identity", "the signing certificate carries no OIDC issuer (1.3.6.1.4.1.57264.1.8)"))?;
+    let identity = match cert.subject_alternative_name() {
+        Ok(Some(s)) => s.value.general_names.iter().find_map(|g| match g {
+            GeneralName::RFC822Name(m) => Some(m.to_string()),
+            GeneralName::URI(u) => Some(u.to_string()),
+            _ => None,
+        }),
+        _ => None,
+    }
+    .ok_or_else(|| refuse("identity", "the signing certificate names no email address or URI"))?;
+    Ok(Signer { identity, issuer, log_index: e.index, integrated_time: e.time })
 }
 
 /// What a signature is over: a file, or a DSSE envelope's payload of a type.
@@ -530,15 +580,29 @@ struct Entry {
 }
 
 impl Entry {
-    /// Checks 1 to 5 and 7; `canon` is what the SET must be over.
+    /// Checks 1 to 5 and 7; `canon` is what the SET must be over. Returns the
+    /// leaf's identity fields for check 6, which the caller makes.
     fn check(
         &self,
         signed: Signed,
         canon: &[u8],
         root: &TrustRoot,
     ) -> Result<(Identity, i64, i64), Refusal> {
-        let Entry { sig, leaf, time, index, .. } = self;
-        let (time, index) = (*time, *index);
+        let cert = self.checked(signed, canon, root)?;
+        // 6. Who signed: the caller checks these fields.
+        let ids = identity_of(&cert)?;
+        Ok((ids, self.index, self.time))
+    }
+
+    /// Checks 1 to 5 and 7, whoever signed; returns the parsed leaf.
+    fn checked(
+        &self,
+        signed: Signed,
+        canon: &[u8],
+        root: &TrustRoot,
+    ) -> Result<X509Certificate<'_>, Refusal> {
+        let Entry { sig, leaf, time, .. } = self;
+        let time = *time;
         // 4. Rekor's promise: the SET over the canonical payload, under a log key
         //    of the trusted root valid at the entry's time.
         check_set(canon, &self.set, &self.log_id, time, root)?;
@@ -584,10 +648,7 @@ impl Entry {
                 format!("the signature does not verify over {what} with the signing certificate's key"),
             ));
         }
-
-        // 6. Who signed: the caller checks these fields.
-        let ids = identity_of(&cert)?;
-        Ok((ids, index, time))
+        Ok(cert)
     }
 }
 
@@ -1923,5 +1984,23 @@ mod tests {
         // Another file under the same bundle is refused before any identity.
         let e = verify_component(b"not the published SHA256SUMS\n", BUNDLE_0_7_3, Format::Cosign, &good, &root()).unwrap_err();
         assert_ne!(e.check, "identity", "{e}");
+    }
+
+    /// An operator's keyless signature (a site bundle's, ADR 1279 decision 4)
+    /// is checked as a release's is, and whoever signed is returned, not
+    /// held to a release workflow; another file under it is refused.
+    #[test]
+    fn verify_signer_returns_whoever_signed_and_refuses_another_file() {
+        let s = stand_in::Sigstore::new();
+        let root = TrustRoot::parse(&s.trusted_root(), "stand-in").unwrap();
+        let w = stand_in::Workflow { repo: "example-org/site-ops".into(), workflow: "bundle.yml".into(), tag: "v1".into() };
+        let leaf = stand_in::Leaf { issuer: Some("https://accounts.example.org"), ..Default::default() };
+        let b = s.bundle_v03_with(b"manifest\n", &w, leaf, stand_in::Checkpoint::Good);
+        let got = verify_signer(b"manifest\n", &b, &root).unwrap();
+        assert!(got.identity.starts_with("https://github.com/example-org/site-ops/"), "{got:?}");
+        assert_eq!(got.issuer, "https://accounts.example.org");
+        assert!(verify_signer(b"another manifest\n", &b, &root).is_err());
+        let other = TrustRoot::parse(&stand_in::Sigstore::new().trusted_root(), "another").unwrap();
+        assert!(verify_signer(b"manifest\n", &b, &other).is_err());
     }
 }

@@ -325,6 +325,7 @@ Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the si
 | `--arch <ARCH>` | The architecture of the site's machines | `amd64` |
 | `--out <OUT>` | Where to write the bundle (default: the state directory, site-bundle-<env>-<site>-<arch>) |  |
 | `--ubuntu <UBUNTU>` | The Ubuntu release of the site's machines, as ops/goatbuilder/bundle-ubuntu.yaml names it (for example 24.04): the bundle mirrors the site's packages from that release's archive, resolved in its container with docker |  |
+| `--sign` | Sign the manifest keylessly with cosign, as you, so whoever receives the bundle can see who built it. Optional: a run checks each item against its checkout and does not need this signature; it checks one that is there |  |
 | `--dry-run` | Print what would be copied; write nothing |  |
 
 ## `goatbuilder grow`
