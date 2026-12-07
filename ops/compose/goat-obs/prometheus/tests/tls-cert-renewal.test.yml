@@ -269,3 +269,222 @@ tests:
       - eval_time: 20m
         alertname: TlsCertRenewalCritical
         exp_alerts: []
+
+
+  # ── relay tier ───────────────────────────────────────────────────────────
+  # The relay rules read blackbox-relay-tls. Pinned here: each of the three
+  # tiers (25, 14 and 7 days) fires alone in its own band; a relay renewed on
+  # schedule is silent; and RelayTlsExpiryUnobserved fires when relay targets
+  # are probed and no expiry series exists, which a `count(...) == 0`
+  # expression never matches: count() over no series is no series, not 0.
+
+  # ── R1. Renewed on schedule, 28 days left: inside certbot's 30-day window, above the 25-day warning. All four relay rules silent.
+  - interval: 1m
+    input_series:
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 2419200+0x420
+      - series: probe_success{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 1+0x420
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: RelayTlsCertRenewalOverdue
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: RelayTlsCertRenewalFailing
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: RelayTlsCertExpiringCritical
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
+
+  # ── R2. 24 days left: the 25-day warning only. Under the old 21-day threshold this was silent.
+  - interval: 1m
+    input_series:
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 2073600+0x420
+      - series: probe_success{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 1+0x420
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: RelayTlsCertRenewalOverdue
+        exp_alerts: []
+      - eval_time: 6h30m
+        alertname: RelayTlsCertRenewalOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: tls
+              job: blackbox-relay-tls
+              instance: relay-a.zagros.example.org:33073
+            exp_annotations:
+              summary: Relay TLS renewal overdue — relay-a.zagros.example.org:33073 serves a certificate past the 30-day mark
+              description: |
+                relay-a.zagros.example.org:33073 serves a certificate with 23d 17h 30m 0s
+                of life left. certbot renews at 30 days, so for at least 5 days
+                either renewal has failed or the renewed certificate is on disk and
+                the relay was never restarted onto it. Nothing is broken yet. When this expires, netbird clients refuse the relay, the
+                rels:// tier goes unavailable, and every peer pair that cannot form
+                direct P2P loses its only fallback — which on a goatnet whose mesh
+                DNS lives behind one of those pairs takes every name with it.
+
+                On the relay host, over SSM (relays are not mesh peers):
+
+                  # 1. what is certbot actually saying? It fails on a schedule and
+                  #    reports to nobody.
+                  tail -40 /var/log/letsencrypt/letsencrypt.log
+
+                  # 2. the usual cause: credentials present but not usable.
+                  awk -F= '/api_token/{print length($2)}' /etc/letsencrypt/cloudflare.ini
+
+                  # 3. prove renewal end to end rather than inspecting parts.
+                  certbot renew --dry-run
+
+                  # 4. renewed but not loaded? compare the dates on disk with what
+                  #    the relay serves on 33073.
+                  openssl x509 -noout -enddate -in /etc/letsencrypt/live/<name>/fullchain.pem
+                  echo | openssl s_client -connect 127.0.0.1:33073 -servername <name> 2>/dev/null \
+                    | openssl x509 -noout -enddate
+
+                A wrong token is not an empty token: the file exists, is 0600, and
+                the timer fires on time. Only the dry-run discriminates. If the
+                file on disk is newer than what the relay serves, renewal works and
+                the reload does not: see RelayTlsCertRenewalFailing for the hook.
+      - eval_time: 6h30m
+        alertname: RelayTlsCertRenewalFailing
+        exp_alerts: []
+      - eval_time: 6h30m
+        alertname: RelayTlsCertExpiringCritical
+        exp_alerts: []
+      - eval_time: 6h30m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
+
+  # ── R3. 10 days left: the 14-day tier only, critical.
+  - interval: 1m
+    input_series:
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 864000+0x120
+      - series: probe_success{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 1+0x120
+    alert_rule_test:
+      - eval_time: 1h30m
+        alertname: RelayTlsCertRenewalFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: tls
+              job: blackbox-relay-tls
+              instance: relay-a.zagros.example.org:33073
+            exp_annotations:
+              summary: Relay TLS certificate expires in under 14 days — relay-a.zagros.example.org:33073
+              description: |
+                relay-a.zagros.example.org:33073 serves a certificate that expires in
+                9d 22h 30m 0s, 16 days past the renewal point.
+                When it lapses the whole relay tier stops being usable at once:
+                the relays of a goatnet share an issuance batch and expire within
+                seconds of each other.
+
+                A renewal reaches the relay only through a certbot deploy hook that
+                restarts it; the relay reads its certificate once, at start. Which
+                hook a relay has depends on the play that built it:
+
+                  ls /etc/letsencrypt/renewal-hooks/deploy/
+                  #   goat-relay-restage.sh       goat-relay-deploy.yml: restages
+                  #                               the certificate and restarts goat-relay
+                  #   netbird-relay-restart.sh    relay-server.yml: restarts netbird-relay
+                  #   (none)                      nothing restarts the relay after a
+                  #                               renewal; rerun the play that built it
+
+                If the certificate on disk is already the renewed one, restart the
+                relay onto it (`docker restart netbird-relay` or `docker restart
+                goat-relay`) and compare again (RelayTlsCertRenewalOverdue, step 4).
+                If it is not, the renewal itself fails: RelayTlsCertRenewalOverdue,
+                steps 1 to 3.
+      - eval_time: 1h30m
+        alertname: RelayTlsCertRenewalOverdue
+        exp_alerts: []
+      - eval_time: 1h30m
+        alertname: RelayTlsCertExpiringCritical
+        exp_alerts: []
+      - eval_time: 1h30m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
+
+  # ── R4. 5 days left: the 7-day tier only, critical.
+  - interval: 1m
+    input_series:
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 432000+0x120
+      - series: probe_success{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 1+0x120
+    alert_rule_test:
+      - eval_time: 1h30m
+        alertname: RelayTlsCertExpiringCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: tls
+              job: blackbox-relay-tls
+              instance: relay-a.zagros.example.org:33073
+            exp_annotations:
+              summary: Relay TLS certificate expires in under 7 days — relay-a.zagros.example.org:33073
+              description: |
+                relay-a.zagros.example.org:33073 serves a certificate that expires in
+                4d 22h 30m 0s. Neither renewal nor the reload has
+                moved it for three weeks. When it lapses the whole relay tier stops
+                being usable at once.
+
+                Fix now, on the relay host: `certbot renew --dry-run` to see the
+                real error; correct /etc/letsencrypt/cloudflare.ini if that is it;
+                `certbot renew --force-renewal`. Then make sure the relay serves the
+                new certificate: a deploy hook restarts it only where the play that
+                built the relay installed one (RelayTlsCertRenewalFailing lists
+                them). Where there is none, restart it yourself
+                (`docker restart netbird-relay` or `docker restart goat-relay`) and
+                compare the served certificate with the one on disk
+                (RelayTlsCertRenewalOverdue, step 4).
+      - eval_time: 1h30m
+        alertname: RelayTlsCertRenewalOverdue
+        exp_alerts: []
+      - eval_time: 1h30m
+        alertname: RelayTlsCertRenewalFailing
+        exp_alerts: []
+      - eval_time: 1h30m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
+
+  # ── R5. Relay targets are probed and no expiry series exists: RelayTlsExpiryUnobserved fires after 30m.
+  - interval: 1m
+    input_series:
+      - series: probe_success{job="blackbox-relay-tls", instance="relay-a.zagros.example.org:33073"}
+        values: 0+0x60
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: tls
+              job: blackbox-relay-tls
+            exp_annotations:
+              summary: No relay TLS expiry is being observed, though relay targets are configured
+              description: |
+                The blackbox-relay-tls job has targets but is producing no
+                certificate-expiry series at all. Either every relay is failing its
+                TLS handshake, or the probe is misconfigured. Both mean the relay
+                tier is now unwatched, which is the state that preceded F-500.
+
+  # ── R6. A goatnet that probes no relay: the relay guard stays silent.
+  - interval: 1m
+    input_series:
+      - series: probe_success{job="blackbox-https", instance="https://mgmt.zagros.example.org"}
+        values: 1+0x60
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RelayTlsExpiryUnobserved
+        exp_alerts: []
