@@ -209,8 +209,9 @@ impl Proc {
 /// command whose arguments contain `GB_REC_SAY_WHEN` then exits
 /// `GB_REC_SAY_EXIT`, when set, as a command that fails would. When the program
 /// and its first argument are `GB_REC_ANSWER_FOR`, it prints `GB_REC_ANSWER`
-/// (a second program's answer in the same run). Its own tools come from
-/// `GB_REC_PATH`, since the tool's PATH holds only recorders.
+/// (a second program's answer in the same run). A stub whose arguments contain
+/// `GB_REC_PASS_WHEN` runs the real program, as a `pass` would. Its own tools
+/// come from `GB_REC_PATH`, since the tool's PATH holds only recorders.
 const RECORDER: &str = r#"#!/bin/sh
 # goatbuilder C11 recorder (crates/goatbuilder/tests/legibility.rs)
 PATH="${GB_REC_PATH:?}"; export PATH
@@ -244,7 +245,11 @@ if [ -n "${GB_REC_SAY_WHEN:-}" ]; then
     if [ -n "${GB_REC_SAY_EXIT:-}" ]; then exit "$GB_REC_SAY_EXIT"; fi ;;
   esac
 fi
-if [ "${GB_REC_MODE:-stub}" = pass ]; then
+mode=${GB_REC_MODE:-stub}
+if [ -n "${GB_REC_PASS_WHEN:-}" ]; then
+  case " $* " in *"$GB_REC_PASS_WHEN"*) mode=pass ;; esac
+fi
+if [ "$mode" = pass ]; then
   ifs=$IFS; IFS=:
   for dir in $GB_REC_PATH; do
     if [ "$dir" != "${GB_REC_SHIMS:-}" ] && [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
@@ -2258,4 +2263,294 @@ fn c1_the_operator_step_is_recorded_open_and_closed_and_summarized() {
     assert!(s.contains(&format!("phase 11 {}s", close[3])), "{s}");
     assert!(s.contains("without phase 11 "), "{s}");
     assert!(s.contains("1 stop (the operator step)") || s.contains("stops: 1"), "{s}");
+}
+
+// --- release (gate row F3) ------------------------------------------------------
+
+/// The hollow world as a release ladder: every live rung names its one goatnet
+/// (`dev`), portal names the image workflow a candidate tag builds, and every
+/// `git -C` read answers `main`, as a main checkout's would.
+fn release_world() -> Hollow {
+    let h = hollow();
+    let pins = h.repo.join("ops/pins/fleet-pins.yaml");
+    let t = std::fs::read_to_string(&pins).unwrap();
+    let t = t.replace(
+        "    var: portal_image\n",
+        "    var: portal_image\n    image_workflow: .github/workflows/portal-image.yml\n",
+    );
+    assert!(t.contains("image_workflow"), "{t}");
+    std::fs::write(&pins, t).unwrap();
+    exe(
+        &h.repo.join("ops/release/ladder.yaml"),
+        "rungs:\n  - {name: dev, goatnet: dev, status: live}\n  - {name: preprod, goatnet: dev, status: live}\n  - {name: prod, goatnet: dev, status: live}\nhops: []\n",
+    );
+    // The goatnet's runner settings: the live rows' name for it.
+    exe(
+        &h.repo.join("ops/validation/goatnet-runners.yaml"),
+        "goatnets:\n  dev:\n    name: dev\n",
+    );
+    // The pin table changed: the goatnet's intent is signed again over it.
+    signed_intent::sign(&h.repo);
+    h
+}
+
+/// The release arguments every run here uses: a candidate already tagged, from dev.
+const RELEASE: [&str; 8] = [
+    "release",
+    "portal",
+    "--tag",
+    "portal/v1.4.0-rc.1",
+    "--from",
+    "dev",
+    "--ack",
+    "A Person",
+];
+
+fn release_cmd(h: &Hollow, pre: &[&str], extra: &[&str]) -> Command {
+    let mut args: Vec<&str> = pre.to_vec();
+    args.extend(["-C", h.repo()]);
+    args.extend(RELEASE);
+    args.extend(extra);
+    let mut c = h.command(&args);
+    c.env("GOAT_RC_ROLE_CHECK", "0")
+        .env("GB_REC_ANSWER_FOR", "git -C")
+        .env("GB_REC_ANSWER", "main");
+    c
+}
+
+/// A key file where the goatnet's CA key is looked for, so both runs reach
+/// the re-sign: the dry run prints the signing command, the real run starts
+/// it (the recorder stands in for `go`, so nothing is signed).
+fn with_ca_key(h: &Hollow) {
+    exe(
+        &h.root.path().join("home/.goat/state/fixture-ca/ca.key.age"),
+        "stand-in\n",
+    );
+}
+
+/// The hollow checkout as a git repository whose `origin/main` is its one
+/// commit, so a real `git worktree add` (let through the recorder) makes the
+/// worktree the run edits.
+fn as_git_checkout(h: &Hollow) {
+    let git = |args: &[&str]| {
+        let o = Command::new(real("git"))
+            .arg("-C")
+            .arg(&h.repo)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "hollow"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// A line with what names a run by when and as which process it started
+/// taken out: the worktree's `-wt-rc-<hhmmss>`, the branch's
+/// `rc-<image>-<date>-<hhmmss>` and the body file's `goatbuilder-pr-body-<pid>`.
+fn unstamped(s: &str) -> String {
+    let re =
+        regex::Regex::new(r"wt-rc-[0-9]{6}|rc-portal-[0-9]{8}-[0-9]{6}|goatbuilder-pr-body-[0-9]+")
+            .unwrap();
+    re.replace_all(s, "STAMP").into_owned()
+}
+
+/// What release reads to plan (its probes: `git` and `gh` reads, the Python
+/// dependency check, the mesh status its secrets check reads, the affected
+/// rows, the image digest). A probe prints nothing when it succeeds
+/// (docs/design/goatbuilder-legibility.md). `openssl` is started by `pins
+/// --check`, a step the run does in its own process, whose printed goatbuilder
+/// line starts it too. Every other process a real run starts is a command its
+/// dry run must print.
+fn is_release_read(p: &Proc) -> bool {
+    const GIT_READS: [&str; 12] = [
+        "remote",
+        "symbolic-ref",
+        "fetch",
+        "rev-parse",
+        "ls-remote",
+        "log",
+        "diff",
+        "ls-files",
+        "describe",
+        "rev-list",
+        "show",
+        "diff-index",
+    ];
+    let sub = || {
+        let mut a = p.args.iter();
+        while let Some(w) = a.next() {
+            if w == "-C" || w == "-c" {
+                a.next();
+            } else if !w.starts_with('-') {
+                return Some(w.clone());
+            }
+        }
+        None
+    };
+    match p.program.as_str() {
+        "git" => sub().is_some_and(|s| GIT_READS.contains(&s.as_str())),
+        "python3" | "gh" | "image-digest" | "env-door.sh" | "netbird" | "openssl" => true,
+        _ => false,
+    }
+}
+
+/// F3 for release: every command a real run starts is printed by the terminal
+/// dry run, whole and in the order it runs (check (c)), each built by the code
+/// that starts it. The world lets `git worktree add` through, so the real run
+/// makes its worktree, edits the pin, starts the intent's signing and stops at
+/// the pins check (nothing was signed): those commands are held to the page.
+#[test]
+fn c11_release() {
+    let h = release_world();
+    with_ca_key(&h);
+    as_git_checkout(&h);
+    // The dry run first: it makes nothing, while the real run makes a worktree
+    // named by the second it started, which a dry run in that same second would
+    // take for one already made.
+    let page =
+        at_a_terminal(&release_cmd(&h, &[], &["--dry-run"])).unwrap_or_else(|e| panic!("{e}"));
+    let mut real = release_cmd(&h, &[], &["--yes"]);
+    real.env("GB_REC_PASS_WHEN", " worktree add ");
+    let (out, procs) = run_recorded(real, &h.root.path().join("rec/real"));
+    let acts: Vec<Proc> = procs
+        .iter()
+        .filter(|p| !is_release_read(p))
+        .cloned()
+        .collect();
+    let lines: Vec<String> = acts.iter().map(|p| p.line()).collect();
+    // The real run reached the signing: both builders' commands ran.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("git -C") && l.contains(" worktree add ")),
+        "{lines:?}\n{}",
+        text(&out)
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("go run ./cmd/intent-sign")),
+        "{lines:?}\n{}",
+        text(&out)
+    );
+    let acts: Vec<Proc> = acts
+        .into_iter()
+        .map(|p| Proc {
+            args: p.args.iter().map(|a| unstamped(a)).collect(),
+            ..p
+        })
+        .collect();
+    judge(
+        "release",
+        vec![('c', check_c(&acts, &unstamped(&page), &BTreeSet::new()))],
+    );
+}
+
+/// The programs release starts by name: `git` (worktree, tag, push), `go` (the
+/// intent's signing) and `env` (the live rows).
+const RELEASE_PROGRAMS: [&str; 3] = ["git", "go", "env"];
+
+/// Each command row of release's plan is on the terminal page whole, on one
+/// line and in order, and parses as the argv of a program that exists; a step
+/// it does in its own process is marked `#`. No row is the plan's own words
+/// for a command (a `DRY:` line that is not a statement about a real run).
+#[test]
+fn a_release_dry_run_prints_each_command_whole() {
+    let h = release_world();
+    with_ca_key(&h);
+    let plan = ok(
+        "release plan",
+        release_cmd(&h, &["-o", "json"], &["--dry-run"])
+            .output()
+            .unwrap(),
+    );
+    let page =
+        at_a_terminal(&release_cmd(&h, &[], &["--dry-run"])).unwrap_or_else(|e| panic!("{e}"));
+    let rows: Vec<(String, String)> = json(&plan)["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "cmd" || c["name"] == "edit")
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["detail"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert!(
+        rows.iter().filter(|(n, _)| n == "cmd").count() >= 4,
+        "{rows:?}"
+    );
+    // The two runs start a second apart: their worktree and branch names differ.
+    let page = unstamped(&page);
+    let mut at = 0;
+    for (name, line) in &rows {
+        let line = &unstamped(line);
+        let shown = match name.as_str() {
+            "edit" if line.starts_with("goatbuilder ") => {
+                format!("    {line}  # in its own process\n")
+            }
+            "edit" => format!("    # {line}\n"),
+            _ => format!("    {line}\n"),
+        };
+        match page[at..].find(&shown) {
+            Some(i) => at += i + shown.len(),
+            None => panic!("not on the page whole, or not in order: {shown}\n{page}"),
+        }
+        if name == "cmd" {
+            // `(cd <dir> && <line>)` runs <line> in <dir>.
+            let inner = line
+                .strip_prefix("(cd ")
+                .and_then(|r| r.split_once(" && "))
+                .map(|(_, l)| l.trim_end_matches(')'))
+                .unwrap_or(line);
+            let argv = shlex::split(inner)
+                .unwrap_or_else(|| panic!("does not parse as a command: {line}"));
+            let prog = &argv[0];
+            // A program by path is the checkout's own script; one by name is a
+            // program release starts by name, whether or not this machine has it.
+            let found = if prog.contains('/') {
+                Path::new(prog).is_file()
+            } else {
+                RELEASE_PROGRAMS.contains(&prog.as_str())
+            };
+            assert!(found, "{prog} is no program: {line}");
+        } else if let Some(rest) = line.strip_prefix("goatbuilder ") {
+            assert!(shlex::split(rest).is_some(), "does not parse: {line}");
+        }
+    }
+    for c in json(&plan)["checks"].as_array().unwrap() {
+        let d = c["detail"].as_str().unwrap_or("");
+        let statement = [
+            "DRY: would",
+            "DRY: CA key",
+            "DRY: nothing was read",
+            "DRY: a real run",
+            "DRY: deploying ",
+        ]
+        .iter()
+        .any(|w| d.contains(w));
+        assert!(
+            !d.contains("DRY:") || statement,
+            "the plan's own words for a command: {d}"
+        );
+    }
 }

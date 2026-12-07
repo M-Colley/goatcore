@@ -427,7 +427,8 @@ fn plain(text: &str) -> String {
 fn release_page(report: &Report, color: bool) -> Option<String> {
     use crate::tutor::{fill, shell_wrap};
     let is_dry = |d: &str| d.starts_with("DRY:") || d.contains(": DRY: nothing was read");
-    if !report.checks.iter().all(|c| c.ok) || !report.checks.iter().any(|c| is_dry(&c.detail)) {
+    let is_plan = |c: &Check| c.name == "cmd" || c.name == "edit" || is_dry(&c.detail);
+    if !report.checks.iter().all(|c| c.ok) || !report.checks.iter().any(is_plan) {
         return None;
     }
     #[derive(Default)]
@@ -444,10 +445,17 @@ fn release_page(report: &Report, color: bool) -> Option<String> {
     let mut section = String::new();
     let mut finally = String::new();
     let mut said = std::collections::HashSet::new();
+    // Each step's commands, verbatim and unwrapped, as the code that runs them
+    // builds them: (step, what a real run does in order, what this dry run ran
+    // itself). A step done in goatbuilder's own process is marked with `#`: a
+    // typed edit is a comment, a goatbuilder line that does the same step ends
+    // with one, so every line still pastes as what it says.
+    let mut steps: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     for c in &report.checks {
         let flat = c.detail.split_whitespace().collect::<Vec<_>>().join(" ");
         if c.name == "step" {
             section = flat.trim_start_matches("==> ").to_string();
+            steps.push((plain_step(&section), Vec::new(), Vec::new()));
             if let Some((stage, _)) = section.split_once(" rung:") {
                 stages.push(Stage { name: stage.to_string(), ..Default::default() });
             } else if section.starts_with("every rung") {
@@ -459,6 +467,38 @@ fn release_page(report: &Report, color: bool) -> Option<String> {
             continue;
         }
         let goatnet = c.name.split('/').next().unwrap_or("").replace('-', "_");
+        if c.name == "cmd" || c.name == "edit" || c.name == "probe" || c.name == "probe-ran" {
+            if steps.is_empty() {
+                steps.push((String::new(), Vec::new(), Vec::new()));
+            }
+            let line = c.detail.trim().to_string();
+            if let Some(s) = steps.last_mut() {
+                match c.name.as_str() {
+                    "edit" if line.starts_with("goatbuilder ") => s.1.push(format!("{line}  # in its own process")),
+                    "edit" => s.1.push(format!("# {line}")),
+                    "probe-ran" => s.2.push(line),
+                    _ => s.1.push(line),
+                }
+            }
+            if c.name != "probe-ran" {
+                if let Some(s) = stages.last_mut() {
+                    s.commands += 1;
+                }
+            }
+            continue;
+        }
+        // A deploy's play: the line it runs, after `DRY: deploying <ref>: `.
+        if c.name.ends_with("/deploy") {
+            if let Some(line) = c.detail.trim().strip_prefix("DRY: deploying ").and_then(|r| r.split_once(": ")).map(|(_, l)| l.to_string()) {
+                if let Some(s) = steps.last_mut() {
+                    s.1.push(line);
+                }
+                if let Some(s) = stages.last_mut() {
+                    s.commands += 1;
+                }
+                continue;
+            }
+        }
         if let Some((_, rest)) = flat.split_once("NOT SET: ") {
             let on = flat.split(" on ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or("").replace('-', "_");
             for n in rest.split_whitespace().map(|w| w.trim_end_matches(';')).take_while(|w| w.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_' || ch == '|')) {
@@ -542,6 +582,33 @@ fn release_page(report: &Report, color: bool) -> Option<String> {
         .map(|s| vec![s.name.clone(), s.goatnets.join(" "), s.hosts.join(" "), s.reach.join(" "), s.commands.to_string(), if s.live.is_empty() { "-".to_string() } else { s.live.clone() }])
         .collect();
     out.push_str(&format!("\n{}\n", columns(&["STAGE", "GOATNET", "HOSTS", "REACH", "COMMANDS", "LIVE TESTS"], &rows, color)));
+    // Every command, whole and on one line, so each pastes as what it runs.
+    let listed: Vec<_> = steps.iter().filter(|s| !(s.1.is_empty() && s.2.is_empty())).collect();
+    if !listed.is_empty() {
+        out.push_str(&format!("\n{}\n", bold("Commands, step by step:")));
+        out.push_str(fill("Each line is the command as a real run starts it. A line marked # is a step goatbuilder does in its own process.", "", "").trim_end());
+        out.push('\n');
+        for (title, runs, ran) in listed {
+            let mut chars = title.chars();
+            let title: String = chars.next().map_or(String::new(), |f| f.to_uppercase().chain(chars).collect());
+            out.push_str(&format!("\n{title}\n"));
+            if !ran.is_empty() {
+                out.push_str("  This dry run ran (its answers shaped the plan):\n");
+                for l in ran {
+                    out.push_str(&format!("    {l}\n"));
+                }
+            }
+            if !runs.is_empty() {
+                out.push_str("  A real run runs, in order:\n");
+                for l in runs {
+                    out.push_str(&format!("    {l}\n"));
+                }
+            }
+        }
+        out.push('\n');
+        out.push_str(fill("A real run names its worktree, branch and pull-request body file when it starts, and reads the image digest then: the names and the digest above stand in for those.", "", "").trim_end());
+        out.push('\n');
+    }
     if !skipped.is_empty() {
         out.push_str(&format!("\n{}\n", bold("Skipped on purpose:")));
         for s in &skipped {
@@ -583,7 +650,7 @@ fn release_page(report: &Report, color: bool) -> Option<String> {
         out.push_str(fill(&real_run_line(&finally), "", "").trim_end());
         out.push('\n');
     }
-    out.push_str("\nCOMMANDS is how many commands each stage runs. Add -o json to list them.\n");
+    out.push_str("\nCOMMANDS is how many commands each stage runs; each is listed above.\n");
     // Passing a dry run says nothing about a real run these would stop.
     let end = if !stops.is_empty() {
         "Dry run finished. Nothing changed. Fix what is listed above before a real run."
@@ -1143,10 +1210,14 @@ fn narrative_body(report: &Report, color: bool) -> String {
             // Right under a heading it is the first thing the step does.
             let under_heading = out.lines().last().is_some_and(|l| !l.starts_with(' ') && !l.starts_with('\u{2713}') && !l.starts_with('!'));
             let then = if under_heading { "A real run runs" } else { "Then a real run runs" };
-            // These lines are the plan's own words for each command, not the
-            // argv that runs: they are labelled so, until each verb builds them
-            // from the command it runs (docs/design/goatbuilder-legibility.md, step 3).
-            out.push_str(&format!("  {then}, as the plan describes it:\n"));
+            // release builds each line from the argv that runs (`cmd` rows). Any
+            // other verb's lines are the plan's own words for each command, and
+            // are labelled so (docs/design/goatbuilder-legibility.md, step 3).
+            if report.verb == "release" {
+                out.push_str(&format!("  {then}:\n"));
+            } else {
+                out.push_str(&format!("  {then}, as the plan describes it:\n"));
+            }
             for d in dry.drain(..) {
                 out.push_str(&format!("    {d}\n"));
             }
@@ -1178,6 +1249,16 @@ fn narrative_body(report: &Report, color: bool) -> String {
         }
         if c.ok && flat.starts_with("DRY:") && !flat.starts_with("DRY: would") {
             dry.push(c.detail.trim().trim_start_matches("DRY:").trim().to_string());
+            continue;
+        }
+        // release's commands, verbatim, and the work it does in its own process.
+        if c.ok && c.name == "cmd" {
+            dry.push(c.detail.trim().to_string());
+            continue;
+        }
+        if c.ok && c.name == "edit" {
+            flush(&mut dry, &mut out);
+            out.push_str(&format!("  A real run does in its own process: {}\n", c.detail.trim()));
             continue;
         }
         // `Prep` already says these three, and `goatbuilder doctor` names this fix.
@@ -2085,9 +2166,14 @@ mod tests {
     #[test]
     fn a_dry_runs_commands_are_listed_as_they_run() {
         let row = |n: &str, d: &str| Check { name: n.into(), ok: true, detail: d.into(), fix: None };
-        let r = Report::new("release", vec![row("step", "==> dev rung"), row("note", "DRY: git worktree add"), row("note", "DRY: go run")], EXIT_OK);
+        let r = Report::new("fastlane", vec![row("step", "==> dev rung"), row("note", "DRY: git worktree add"), row("note", "DRY: go run")], EXIT_OK);
         let page = table(&r, false, true);
         assert!(page.contains("A real run runs, as the plan describes it:\n    git worktree add\n    go run\n"), "{page}");
+        // release's lines are the argv that runs (`cmd` rows), and a step it does
+        // in its own process is said as such, in order.
+        let r = Report::new("release", vec![row("step", "==> dev rung"), row("cmd", "git -C /r worktree add -q /w -b b origin/main"), row("edit", "goatbuilder -C /w pins"), row("cmd", "/r/ops/scripts/pr-land.sh --worktree /w")], EXIT_OK);
+        let page = table(&r, false, true);
+        assert!(page.contains("A real run runs:\n    git -C /r worktree add -q /w -b b origin/main\n  A real run does in its own process: goatbuilder -C /w pins\n  Then a real run runs:\n    /r/ops/scripts/pr-land.sh --worktree /w\n"), "{page}");
     }
 
     #[test]

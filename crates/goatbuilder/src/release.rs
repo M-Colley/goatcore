@@ -113,6 +113,10 @@ struct Run<'a> {
     rcn: u32,
     reference: String,
     wt: PathBuf,
+    /// The worktree's branch: named by mkwt, renamed after each landing.
+    branch: String,
+    /// A dry run's stand-in for "the worktree exists": mkwt has printed it.
+    wt_made: bool,
     rec: String,
     evid: String,
     dev_evid: String,
@@ -225,6 +229,49 @@ fn utc_date() -> String {
     format!("{}-{}-{}", &stamp[0..4], &stamp[4..6], &stamp[6..8])
 }
 
+/// The `promote` subcommand's argv for a driver step, as `goatbuilder promote`
+/// parses it back to the same step (`promote::call` and the subcommand run the
+/// same code).
+fn promote_argv(cmd: &promote::Sub) -> Vec<String> {
+    let mut v: Vec<String> = vec!["promote".into()];
+    match cmd {
+        promote::Sub::Open { component, reference, reason } => {
+            v.extend(["open".into(), component.clone(), "--ref".into(), reference.clone(), "--reason".into(), reason.clone()]);
+        }
+        promote::Sub::Graduate { component, ack, override_runtime_health } => {
+            v.extend(["graduate".into(), component.clone()]);
+            if let Some(a) = ack {
+                v.extend(["--ack".into(), a.clone()]);
+            }
+            if let Some(r) = override_runtime_health {
+                v.extend(["--override-runtime-health".into(), r.clone()]);
+            }
+        }
+        promote::Sub::Abandon { record, reason, superseded_by } => {
+            v.extend(["abandon".into(), record.clone(), "--reason".into(), reason.clone()]);
+            if let Some(s) = superseded_by {
+                v.extend(["--superseded-by".into(), s.clone()]);
+            }
+        }
+        promote::Sub::Check => v.push("check".into()),
+        other => v.push(format!("{other:?}")),
+    }
+    v
+}
+
+/// `goatbuilder -C <tree> <args>`, verbatim: the command that does in its own
+/// process what the run does in this one, on the same tree.
+fn goatbuilder_line(tree: &Path, args: &[String]) -> String {
+    let mut words = vec!["goatbuilder".to_string(), "-C".into(), tree.display().to_string()];
+    words.extend(args.iter().cloned());
+    crate::runner::line_of(&words)
+}
+
+/// The file a landing's pull-request body is written to, one per process.
+fn body_file() -> PathBuf {
+    std::env::temp_dir().join(format!("goatbuilder-pr-body-{}", std::process::id()))
+}
+
 fn push_stamp() -> String {
     // yyyymmddThhmmssZ, shared with push.rs's log names.
     crate::push::stamp_pub()
@@ -237,32 +284,56 @@ impl<'a> Run<'a> {
     fn note(&mut self, s: String) {
         self.checks.borrow_mut().push(Check { name: "note".into(), ok: true, detail: s, fix: None });
     }
-    /// `run`: in a dry run, print the command; otherwise execute it (a failure is an error).
-    fn run(&mut self, cmd: &str, args: &[String]) -> Result<()> {
+    /// A command the real run starts, as a `cmd` row: its line, built from the
+    /// argv that runs, verbatim (`runner::line_of`), so it pastes as that command.
+    fn cmd_row(&mut self, c: &Cmd) {
+        self.cmd_line(c.line());
+    }
+    fn cmd_line(&mut self, line: String) {
+        self.checks.borrow_mut().push(Check { name: "cmd".into(), ok: true, detail: line, fix: None });
+    }
+    /// Work the run does in this process, as an `edit` row: a typed edit by
+    /// kind and arguments, or the goatbuilder command that does the same.
+    fn edit_row(&mut self, line: String) {
+        self.checks.borrow_mut().push(Check { name: "edit".into(), ok: true, detail: line, fix: None });
+    }
+    /// `start`: in a dry run, print the command `c` is; otherwise run that same
+    /// command (a failure is an error). One `Cmd` for both, so the line a dry
+    /// run prints is the argv a real run starts.
+    fn start(&mut self, mut c: Cmd) -> Result<()> {
         if self.o.dry_run {
-            self.note(format!("DRY: {cmd} {}", args.join(" ")));
+            self.cmd_row(&c);
             return Ok(());
         }
-        let mut c = Cmd::new(cmd);
-        c.args(args);
-        let st = c.status().map_err(|e| goat_errors::coded("GB-320", format!("could not start {cmd}: {e}")))?;
+        let line = c.line();
+        let st = c.status().map_err(|e| goat_errors::coded("GB-320", format!("could not start {line}: {e}")))?;
         if !st.success() {
-            return Err(goat_errors::coded("GB-028", format!("{cmd} {} failed", args.join(" "))).into());
+            return Err(goat_errors::coded("GB-028", format!("{line} failed")).into());
         }
         Ok(())
+    }
+    /// `run`: `start` for a program and its arguments.
+    fn run(&mut self, cmd: &str, args: &[String]) -> Result<()> {
+        let mut c = Cmd::new(cmd);
+        c.args(args);
+        self.start(c)
     }
     /// A typed edit: in a dry run, say which and with what; otherwise do it.
     fn edit(&mut self, kind: &str, args: &[String], f: impl FnOnce() -> Result<()>) -> Result<()> {
         if self.o.dry_run {
-            self.note(format!("DRY: edit {kind} {}", args.join(" ")));
+            let mut words = vec!["edit".to_string(), kind.to_string()];
+            words.extend(args.iter().cloned());
+            self.edit_row(crate::runner::line_of(&words));
             return Ok(());
         }
         f()
     }
     /// A `promote` step on the worktree's tree: the script's lines become notes; a refusal is an error.
-    fn promote(&mut self, dry_line: &str, cmd: &promote::Sub) -> Result<Vec<String>> {
+    /// A dry run prints the `goatbuilder promote` command that does the same step.
+    fn promote(&mut self, cmd: &promote::Sub) -> Result<Vec<String>> {
         if self.o.dry_run {
-            self.note(format!("DRY: goatbuilder promote {dry_line}"));
+            let line = goatbuilder_line(&self.wt, &promote_argv(cmd));
+            self.edit_row(line);
             return Ok(Vec::new());
         }
         let (lines, code) = promote::call(&self.wt, cmd);
@@ -272,17 +343,30 @@ impl<'a> Run<'a> {
         Ok(lines)
     }
 
+    /// A branch for the worktree, named by the time it is made: a real run's
+    /// name is its own, known only when it runs.
+    fn new_branch(&self) -> String {
+        format!("chore/rc-{}-{}", self.image, push_stamp().replace('T', "-").trim_end_matches('Z'))
+    }
+
     fn mkwt(&mut self) -> Result<()> {
-        if self.wt.is_dir() {
+        // A dry run makes no worktree: it remembers the one a real run makes
+        // here, so it prints the worktree's commands once, as a real run runs them.
+        if self.wt.is_dir() || self.wt_made {
             return Ok(());
         }
-        let branch = format!("chore/rc-{}-{}", self.image, push_stamp().replace('T', "-").trim_end_matches('Z'));
+        self.wt_made = self.o.dry_run;
+        let branch = self.new_branch();
+        self.branch = branch.clone();
         if let Some(ov) = &self.overlay {
             let (ovp, owt) = (ov.path.display().to_string(), ov.owt.display().to_string());
             self.run("git", &["-C".into(), ovp.clone(), "fetch".into(), "-q".into(), "origin".into(), "main".into()])?;
             self.run("git", &["-C".into(), ovp, "worktree".into(), "add".into(), "-q".into(), owt.clone(), "-b".into(), branch, "origin/main".into()])?;
             if self.o.dry_run {
-                self.note(format!("DRY: {owt}/assemble.sh {}  (the scratch tree: goatcore + goatstuff + the overlay worktree)", self.wt.display()));
+                let mut c = Cmd::new(Path::new(&owt).join("assemble.sh"));
+                c.arg(&self.wt);
+                self.cmd_row(&c);
+                self.note("the scratch tree: goatcore + goatstuff + the overlay worktree".into());
                 return Ok(());
             }
             return self.assemble_wt();
@@ -299,7 +383,9 @@ impl<'a> Run<'a> {
         let Some(ov) = self.overlay.as_mut() else { return Ok(()) };
         let wt = self.wt.clone();
         let _ = std::fs::remove_dir_all(&wt);
-        let out = Cmd::new(ov.owt.join("assemble.sh")).arg(&wt).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start {}/assemble.sh: {e}", ov.owt.display())))?;
+        let mut c = Cmd::new(ov.owt.join("assemble.sh"));
+        c.arg(&wt);
+        let out = c.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start {}/assemble.sh: {e}", ov.owt.display())))?;
         if !out.status.success() {
             crate::progress::human(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim_end());
             return Err(goat_errors::coded("GB-028", format!("{}/assemble.sh could not build the scratch tree {}", ov.owt.display(), wt.display())).into());
@@ -345,16 +431,17 @@ impl<'a> Run<'a> {
             }
             self.note(format!("lands {st} {p}"));
         }
-        let b = std::env::temp_dir().join(format!("goatbuilder-pr-body-{}", std::process::id()));
+        let b = body_file();
         std::fs::write(&b, format!("{body}\n")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&b)).display())))?;
         let branch = sh("git", &["-C", &owt_s, "rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "rc".into());
-        let land = self.repo.join("ops/scripts/pr-land.sh").display().to_string();
-        self.run(&land, &["--worktree".into(), owt_s.clone(), "--branch".into(), branch, "--title".into(), title.into(), "--body-file".into(), b.display().to_string()])?;
+        let c = self.land_cmd(&owt_s, branch, title);
+        self.start(c)?;
         // The overlay's main now carries the edit: build the next scratch tree
         // from it, so the deploy that follows reads a current overlay.
         let _ = sh("git", &["-C", &owt_s, "fetch", "-q", "origin", "main"]);
-        let nb = format!("chore/rc-{}-{}", self.image, push_stamp().replace('T', "-").trim_end_matches('Z'));
+        let nb = self.new_branch();
         sh("git", &["-C", &owt_s, "checkout", "-q", "-B", &nb, "origin/main"])?;
+        self.branch = nb;
         self.assemble_wt()
     }
 
@@ -376,7 +463,7 @@ impl<'a> Run<'a> {
         for (old, hotfix) in promote::stale_candidates_c6(&base, self.o.component) {
             let by = hotfix.unwrap_or_else(|| self.reference.clone());
             let reason = format!("Superseded on {rung}: the rung no longer runs this candidate (check C6); overtaken by {by} before release candidate {} (ADR 1173), nominated by {}", self.tag, self.o.ack);
-            self.promote(&format!("abandon {old} --reason {reason} --superseded-by {by}"), &promote::Sub::Abandon { record: old.clone(), reason, superseded_by: Some(by) })?;
+            self.promote(&promote::Sub::Abandon { record: old.clone(), reason, superseded_by: Some(by) })?;
         }
         Ok(())
     }
@@ -386,7 +473,8 @@ impl<'a> Run<'a> {
     /// that lands a PR of nothing but .sig files); then the two gates.
     fn regen_sign_check(&mut self) -> Result<()> {
         let changed: Vec<String> = if self.o.dry_run {
-            self.note(format!("DRY: goatbuilder pins {}", self.wt.display()));
+            let line = goatbuilder_line(&self.wt, &["pins".into()]);
+            self.edit_row(line);
             // nothing is regenerated in a dry run, so every intent is named below
             let intents = self.root.join("ops/consistency/intent");
             let mut dirs: Vec<PathBuf> = std::fs::read_dir(&intents).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
@@ -412,18 +500,18 @@ impl<'a> Run<'a> {
                 }
                 return Err(goat_errors::coded("GB-019", format!("CA key for {g} not at {key}")).into());
             }
-            let home = std::env::var("HOME").unwrap_or_default();
-            let audit = crate::settings::ca_audit_log_abs_global();
-            let cmd = format!("cd '{}' && go run ./cmd/intent-sign --intent '{}' --root-key '{}' --age-identity '{home}/.config/age/keys.txt' --audit-log '{audit}' >/dev/null", self.wt.join("ops/enrollment").display(), i.display(), key);
             if self.o.dry_run {
-                self.note(format!("DRY: bash -c {cmd}"));
+                // The command pins::sign_intent runs, from the checkout it runs in.
+                let line = pins::sign_intent_cmd(&self.wt, &i, &key).line_from(&self.wt);
+                self.cmd_line(line);
             } else {
                 pins::sign_intent(&self.wt, &i, &key)?;
             }
         }
-        self.promote("check", &promote::Sub::Check)?;
+        self.promote(&promote::Sub::Check)?;
         if self.o.dry_run {
-            self.note(format!("DRY: goatbuilder pins --check {}", self.wt.display()));
+            let line = goatbuilder_line(&self.wt, &["pins".into(), "--check".into()]);
+            self.edit_row(line);
         } else {
             let r = pins::run(&self.wt, true)?;
             if !r.ok {
@@ -436,8 +524,12 @@ impl<'a> Run<'a> {
     fn land(&mut self, title: &str, body: &str) -> Result<()> {
         if let Some(ov) = &self.overlay {
             if self.o.dry_run {
-                let line = format!("DRY: the step's edits in {} land as a PR on {} via {}/pr-land.sh --worktree {}: {title}", self.wt.display(), ov.slug, self.repo.join("ops/scripts").display(), ov.owt.display());
-                self.note(line);
+                // Which files land is known only when the step has made its edits.
+                let owt_s = ov.owt.display().to_string();
+                self.note(format!("the step's edits in {} land as a PR on {}; which files is known when the step has made them", self.wt.display(), ov.slug));
+                let c = self.land_cmd(&owt_s, self.branch.clone(), title);
+                self.cmd_row(&c);
+                self.branch = self.new_branch();
                 return Ok(());
             }
             return self.land_overlay(title, body);
@@ -454,17 +546,17 @@ impl<'a> Run<'a> {
                 return Ok(());
             }
         }
-        let b = std::env::temp_dir().join(format!("goatbuilder-pr-body-{}", std::process::id()));
-        std::fs::write(&b, format!("{body}\n")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&b)).display())))?;
-        let branch = sh("git", &["-C", self.wt.to_str().unwrap_or("."), "rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "rc".into());
-        let mut args: Vec<String> = vec![
-            "--worktree".into(), self.wt.display().to_string(), "--branch".into(), branch, "--title".into(), title.into(), "--body-file".into(), b.display().to_string(),
-        ];
-        if self.o.dry_run {
-            args.push("--dry-run".into());
-        }
-        let land = self.repo.join("ops/scripts/pr-land.sh").display().to_string();
-        self.run(&land, &args)?;
+        let branch = if self.o.dry_run {
+            // The worktree is made by the real run, on the branch mkwt names.
+            self.branch.clone()
+        } else {
+            let b = body_file();
+            std::fs::write(&b, format!("{body}\n")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&b)).display())))?;
+            sh("git", &["-C", self.wt.to_str().unwrap_or("."), "rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|_| "rc".into())
+        };
+        let wt_s = self.wt.display().to_string();
+        let c = self.land_cmd(&wt_s, branch, title);
+        self.start(c)?;
         if !self.o.dry_run {
             // The pin PR just merged advanced the trunk; the deploy that follows runs
             // from THIS checkout, which ansible-preflight requires to be current.
@@ -480,10 +572,22 @@ impl<'a> Run<'a> {
             if !ok {
                 return Err(goat_errors::coded("GB-015", format!("could not fast-forward {} to origin/{rbr} after landing the PR — {rbr} has diverged; resolve it, then re-run the same command (re-running is safe — the pin PR already landed and release resumes)", self.repo.display())).into());
             }
-            let nb = format!("chore/rc-{}-{}", self.image, push_stamp().replace('T', "-").trim_end_matches('Z'));
+            let nb = self.new_branch();
             let _ = sh("git", &["-C", self.wt.to_str().unwrap_or("."), "checkout", "-q", "-B", &nb, "origin/main"]);
+            self.branch = nb;
+        } else {
+            // A real run moves the worktree to a new branch after each landing.
+            self.branch = self.new_branch();
         }
         Ok(())
+    }
+
+    /// The pull request a step lands: `pr-land.sh` on `worktree`, with the body
+    /// in this process's body file (written before a real run starts it).
+    fn land_cmd(&self, worktree: &str, branch: String, title: &str) -> Cmd {
+        let mut c = Cmd::new(self.repo.join("ops/scripts/pr-land.sh"));
+        c.args(["--worktree", worktree, "--branch", &branch, "--title", title, "--body-file", &body_file().display().to_string()]);
+        c
     }
 
     fn runner_var(&self, goatnet: &str, key: &str) -> Result<String> {
@@ -561,12 +665,14 @@ impl<'a> Run<'a> {
         // never the destination: it is a tunnel port whose host key churns.
         if let Some(env) = via.strip_prefix("door:") {
             let env = env.to_string();
-            let door_open = self.repo.join("ops/scripts/door-open.sh");
+            let mut door = Cmd::new(self.repo.join("ops/scripts/door-open.sh"));
+            door.arg(&env);
             if self.o.dry_run {
                 // rc.sh prints this step in a dry run; the parity gate compares it.
-                self.note(format!("DRY: {} {env}  (the rows run goat on {name}'s management host through the door)", door_open.display()));
+                self.cmd_row(&door);
+                self.note(format!("the rows run goat on {name}'s management host through the door"));
             }
-            if !self.o.dry_run && !sh_ok(door_open.to_str().unwrap_or(""), &[&env]) {
+            if !self.o.dry_run && !door.stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false) {
                 return Err(goat_errors::coded("GB-043", format!("door to {env} did not open for the rows on {name}")).into());
             }
             let env_door = self.repo.join("ops/scripts/env-door.sh");
@@ -586,11 +692,13 @@ impl<'a> Run<'a> {
             "--var".into(), format!("goat_via={via}"), "--var".into(), format!("env={name}"),
             "--json".into(), self.evid.clone(), "--require-pass".into(),
         ];
+        let mut rows_cmd = Cmd::new("env");
+        rows_cmd.args(&args);
         if self.o.dry_run {
-            self.note(format!("DRY: env {}", args.join(" ")));
+            self.cmd_row(&rows_cmd);
             return Ok(true);
         }
-        let st = Cmd::new("env").args(&args).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start env {}: {e}", args.join(" "))))?;
+        let st = rows_cmd.status().map_err(|e| goat_errors::coded("GB-320", format!("could not start env {}: {e}", args.join(" "))))?;
         // exit 2 from the runner is an environment problem (a tool missing, a
         // context not configured): the rows did not run. UNTESTED, never FAIL.
         if st.code() == Some(2) {
@@ -721,6 +829,8 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         tag: o.tag.unwrap_or("").to_string(),
         rcn: o.rc.unwrap_or(0),
         reference: String::new(),
+        branch: String::new(),
+        wt_made: false,
         wt: repo.parent().unwrap_or(repo).join(format!("{}-wt-rc-{}", repo.file_name().unwrap_or_default().to_string_lossy(), &push_stamp()[9..15])),
         rec: String::new(),
         evid: String::new(),
@@ -958,7 +1068,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         run.mkwt()?;
         let (line, changes) = run.changes();
         let reason = format!("RC {} (ADR 1173), nominated by {}; {line}; validated on {dev} by the affected live acceptance rows", run.tag, o.ack);
-        let out = run.promote(&format!("open {} --ref {} --reason {reason}", o.component, run.reference), &promote::Sub::Open { component: o.component.into(), reference: run.reference.clone(), reason: reason.clone() })?;
+        let out = run.promote(&promote::Sub::Open { component: o.component.into(), reference: run.reference.clone(), reason: reason.clone() })?;
         if o.dry_run {
             run.rec = format!("ops/release/records/{}/<date>-<ref12>.yaml", o.component);
         } else {
@@ -983,7 +1093,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         let recs_base = if run.wt.join("ops/release").is_dir() { run.wt.clone() } else { run.root.clone() };
         for old in promote::stale_ladder_candidates(&recs_base, o.component, &rec_base) {
             let reason = format!("Superseded by release candidate {} on {pre} (ADR 1173), nominated by {}", run.tag, o.ack);
-            run.promote(&format!("abandon {old} --reason {reason} --superseded-by {rec_base}"), &promote::Sub::Abandon { record: old.clone(), reason, superseded_by: Some(rec_base.clone()) })?;
+            run.promote(&promote::Sub::Abandon { record: old.clone(), reason, superseded_by: Some(rec_base.clone()) })?;
         }
         let reason = format!("RC {} ({}, ADR 1173), validated on {dev} by the affected live acceptance rows — record {rec_base}", run.tag, utc_date());
         run.set_deviation(&pre, &reason)?;
@@ -1010,7 +1120,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
                 promote::record_set_evidence(&rp, "preprod_convergence", &ev)
             })?;
         }
-        run.promote("check", &promote::Sub::Check)?;
+        run.promote(&promote::Sub::Check)?;
         run.land(
             &format!("chore(release): {} converged on {pre} with the live rows PASS (ADR 1173)", run.tag),
             &format!("Preprod convergence and validation evidence for {} recorded on {rec_base}.", run.tag),
@@ -1028,7 +1138,10 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         let (dev, pre, prod) = (run.dev.clone(), run.pre.clone(), run.prod.clone());
         run.step(&format!("prod rung: graduate {} and fold it into fleet:", run.tag));
         run.mkwt()?;
-        let out = run.promote(&format!("graduate {} --ack '{}'  (refuses until the soak gate is met)", o.component, o.ack), &promote::Sub::Graduate { component: o.component.into(), ack: Some(o.ack.into()), override_runtime_health: None })?;
+        if o.dry_run {
+            run.note("the graduate step refuses until the soak gate is met".into());
+        }
+        let out = run.promote(&promote::Sub::Graduate { component: o.component.into(), ack: Some(o.ack.into()), override_runtime_health: None })?;
         if o.dry_run {
             run.rec = format!("ops/release/records/{}/<the open candidate record>.yaml", o.component);
         } else {
@@ -1063,7 +1176,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         for h in hot {
             run.note(format!("hotfix record {h} carried the fleet value {} replaces; abandoning as superseded", run.tag));
             let reason = format!("superseded: its ref was the fleet value until {} graduated ({rec_base}); the backfill it owed is this graduation", run.tag);
-            run.promote(&format!("abandon {h} --reason {reason} --superseded-by {rec_base}"), &promote::Sub::Abandon { record: h.clone(), reason, superseded_by: Some(rec_base.clone()) })?;
+            run.promote(&promote::Sub::Abandon { record: h.clone(), reason, superseded_by: Some(rec_base.clone()) })?;
         }
         run.regen_sign_check()?;
         run.land(
@@ -1103,6 +1216,49 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `goatbuilder promote` line a dry run prints for a step parses back to
+    /// that same step, so running the line does what the run does in-process.
+    #[test]
+    fn each_promote_line_parses_back_to_the_step_it_prints() {
+        use clap::Parser;
+        let reason = "RC portal/v1.4.0-rc.1 (ADR 1173), nominated by A Person; it's 'quoted' $HOME"
+            .to_string();
+        let steps = [
+            promote::Sub::Open {
+                component: "portal".into(),
+                reference: "ghcr.io/{{ ghcr_org }}/portal:v1@sha256:<digest of portal:v1>".into(),
+                reason: reason.clone(),
+            },
+            promote::Sub::Graduate {
+                component: "portal".into(),
+                ack: Some("A Person".into()),
+                override_runtime_health: None,
+            },
+            promote::Sub::Abandon {
+                record: "2026-12-07-aaaaaaaaaaaa.yaml".into(),
+                reason: reason.clone(),
+                superseded_by: Some("2026-12-07-bbbbbbbbbbbb.yaml".into()),
+            },
+            promote::Sub::Check,
+        ];
+        for step in steps {
+            let line = goatbuilder_line(Path::new("/tmp/a tree"), &promote_argv(&step));
+            let argv = shlex::split(&line).unwrap_or_else(|| panic!("does not parse: {line}"));
+            let cli = crate::Cli::try_parse_from(&argv).unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(
+                cli.repo.as_deref(),
+                Some(Path::new("/tmp/a tree")),
+                "{line}"
+            );
+            match cli.cmd {
+                crate::Cmd::Promote { cmd } => {
+                    assert_eq!(format!("{cmd:?}"), format!("{step:?}"), "{line}")
+                }
+                _ => panic!("not a promote line: {line}"),
+            }
+        }
+    }
 
     /// Every step line release prints, by the format string it prints with,
     /// and the numbered step of the module doc (and of the phase catalog) it

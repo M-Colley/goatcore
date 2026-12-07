@@ -2749,17 +2749,24 @@ pub fn ca_key_for(intent: &Path, goatnet: &str) -> Result<(String, String, Strin
 /// The audit log is the project's (`settings::ca_audit_log_abs_global`), named
 /// on the call, so the entry lands in one file whatever the tool was built from.
 pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let audit = crate::settings::ca_audit_log_abs_global();
-    let out = Cmd::new("go")
-        .current_dir(repo.join("ops/enrollment"))
-        .args(["run", "./cmd/intent-sign", "--intent", intent.to_str().unwrap_or(""), "--root-key", key, "--age-identity", &format!("{home}/.config/age/keys.txt"), "--audit-log", &audit])
+    let out = sign_intent_cmd(repo, intent, key)
         .output()
         .map_err(|e| goat_errors::coded("GB-320", format!("could not start go run ./cmd/intent-sign: {e}")))?;
     if !out.status.success() {
         return Err(goat_errors::coded("GB-022", format!("intent-sign for {} failed: {}", intent.display(), String::from_utf8_lossy(&out.stderr).trim())).into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect())
+}
+
+/// The command that signs one goatnet's intent with its CA key: what
+/// [`sign_intent`] runs, and what a dry run prints for it.
+pub fn sign_intent_cmd(repo: &Path, intent: &Path, key: &str) -> Cmd {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let audit = crate::settings::ca_audit_log_abs_global();
+    let mut c = Cmd::new("go");
+    c.current_dir(repo.join("ops/enrollment"))
+        .args(["run", "./cmd/intent-sign", "--intent", intent.to_str().unwrap_or(""), "--root-key", key, "--age-identity", &format!("{home}/.config/age/keys.txt"), "--audit-log", &audit]);
+    c
 }
 
 /// A regenerated tree whose only difference from main is detached signatures
