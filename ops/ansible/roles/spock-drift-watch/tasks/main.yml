@@ -34,6 +34,15 @@
     tasks_from: location.yml
     public: true
 
+- name: The peers drift-watch reads (tasks/peers.yml)
+  ansible.builtin.include_tasks: peers.yml
+
+- name: The login it reads as may read what drift-watch reads here
+  ansible.builtin.include_tasks: peer-grants.yml
+  when:
+    - spock_drift_watch_peers | length == 0
+    - spock_mesh_target_peers is defined
+
 - name: Render env file (peer list + credentials)
   diff: false
   ansible.builtin.template:

@@ -6,7 +6,7 @@ Interim L2a drift detection per [ADR 1010 §D5](../../../../docs/adr/1010-ory-on
 
 ## Scope
 
-- **Per-site**, with N≥2 Spock peers reachable from the running host. Peer list is config (`spock_drift_watch_peers`); one entry per postgres instance.
+- **Per-site**, with N≥2 Spock peers reachable from the running host. Peer list is config (`spock_drift_watch_peers`); one entry per postgres instance. Left empty (the default), it is derived (built): this site and every peer site its Spock node wires, `spock_mesh_target_peers` from spock-mesh-peering's own inventory walk (`roles/spock-mesh-peering/tasks/peer-sites.yml`), each at its publisher host, port 5432, as the replicator login (`spock_drift_watch_peer_user`), with the cluster-wide password read under the founder's name (`spock_drift_watch_password_env`). The derived list exists once the play has run the walk: `ops/ansible/spock-drift-watch.yml`, which `goatbuilder join-node` (phase 13) and a joiner's `goatbuilder standup` (phase 6) run at the founder, each mirrored peer and the joining site once they replicate, and site-bootstrap after Phase 7B. At each site `tasks/peer-grants.yml` gives that login `SELECT` on each watched table there and on `goat_ceiling_refused` in `kratos`, nothing to write.
 - **Pair-wise comparison**: every unordered pair of peers compared on every cycle.
 - **Per-table hash + count diff**: caught by `spock_ace_drift_rows{db,table_pair,site_pair}` > 0 → alert.
 - **Heartbeat**: `spock_ace_drift_watch_last_run_seconds{site}` updated on every successful run; staleness alert fires at 2× cadence.

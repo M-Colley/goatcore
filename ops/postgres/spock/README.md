@@ -101,9 +101,9 @@ The bits of `postgresql.conf` that matter for replication correctness
 | Setting | Value | Why |
 |---|---|---|
 | `wal_level` | `logical` | Required for any logical replication |
-| `max_worker_processes` | `48` | Spock's apply workers and managers, and parallel queries. See "Slot and sender capacity" |
-| `max_replication_slots` | `32` | One slot per remote subscriber per DB, and one for a streaming standby. See "Slot and sender capacity" |
-| `max_wal_senders` | `32` | Same — one per outbound replication stream |
+| `max_worker_processes` | `96` | Spock's apply workers and managers, and parallel queries. See "Slot and sender capacity" |
+| `max_replication_slots` | `64` | One slot per remote subscriber per DB, and one for a streaming standby. See "Slot and sender capacity" |
+| `max_wal_senders` | `64` | Same — one per outbound replication stream |
 | `max_slot_wal_keep_size` | set here, and raised on a pair's primary (both values below) | Safety valve — invalidates a slow slot before disk fills. **Critical for island-mode scenarios.** See "The slot WAL cap" |
 | `track_commit_timestamp` | `on` | Required for LWW conflict resolution |
 | `shared_preload_libraries` | `spock` | Loads the Spock extension at startup |

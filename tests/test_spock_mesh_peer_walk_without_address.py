@@ -6,7 +6,7 @@ import unittest
 import jinja2
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ROLE = ROOT / "ops/ansible/roles/spock-mesh-peering/tasks/main.yml"
+ROLE = ROOT / "ops/ansible/roles/spock-mesh-peering/tasks/peer-sites.yml"
 EXPR = "hostvars[item].spock_mesh_publisher_host | default((hostvars[item].signal_uri | default((hostvars[item].ansible_host | default(item)) ~ ':10000')).split(':')[0], true)"
 
 

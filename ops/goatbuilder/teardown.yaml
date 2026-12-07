@@ -159,6 +159,9 @@ steps:
   - label: "re-run site-bootstrap"
     action: refused
     why: "the mgmt stack holds the database: NetBird account, Ory identities, Spock replication"
+  - label: "drift-watch on"
+    action: keep
+    why: "it renders drift-watch's peer list and grants the replicator SELECT on what drift-watch reads; drift-watch itself is site-bootstrap's, whose database the mgmt stack's refused teardown keeps"
   - label: "mgmt-stack (site-bootstrap"
     action: refused
     why: "the mgmt stack holds the database: NetBird account, Ory identities, Spock replication"

@@ -2169,6 +2169,16 @@ impl Converge<'_> {
         // And once the joiner's subscriptions from the founder have caught
         // up: a write made before they existed never arrives (GB-367).
         ev.push(p13("GATE", "[core, joiner] the seed reached the wire: once the subscriptions from the founder have caught up, every seed table equals the founder's (GB-367 names each table that differs)", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} spock-seed-current-check.yml -e site_id={site} -e seed_check_phase=after")));
+        // Drift-watch at every site this join wired, each reading itself and
+        // every peer site its own group_vars wire (no peer override, unlike
+        // the mirrors): the count of each site's goat_ceiling_refused that
+        // SpockCeilingRefused alerts on (ADR 1205 D10).
+        let mut watched = vec![founder_group.to_string()];
+        watched.extend(crate::standup::spock_mirror_peers(gv, site, founder_site).iter().map(|p| format!("{}_hosts", p.replace('-', "_"))));
+        watched.push(node.to_string());
+        for w in &watched {
+            ev.push(p13("A", &format!("[core, joiner] drift-watch on {w}, reading its own site and every peer site it wires (spock-drift-watch.yml)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-drift-watch.yml --limit {}", sh_word(w))));
+        }
         Ok(())
     }
 
@@ -5708,7 +5718,8 @@ mod tests {
             assert!(gate.contains("standup-config-preflight.py' zagros_b_hosts --class phone"), "phase {n}: {gate}");
         }
         // A core joiner's converge, in the site's core group.
-        assert_eq!(ph.iter().filter(|p| p.label.contains("[core, joiner]") && p.kind != "GATE").count(), 6);
+        assert_eq!(ph.iter().filter(|p| p.label.contains("[core, joiner]") && p.kind != "GATE" && !p.cmd.contains("spock-drift-watch.yml")).count(), 6);
+        assert_eq!(ph.iter().filter(|p| p.cmd.contains("spock-drift-watch.yml")).count(), 2, "drift-watch at the founder and the node");
         assert_eq!(ph.iter().filter(|p| p.cmd.contains("spock-seed-current-check.yml")).count(), 2, "a phone joiner's seed is checked too");
         assert_eq!(targets::load(t.path()).unwrap().require("phone").unwrap().group("zagros-b"), "zagros_b_hosts");
         let ssh = format!("ssh -F '{base}.ssh' <deploy.ssh_user>@node-x ");
@@ -7243,8 +7254,18 @@ mod tests {
         let o = opts("zagros-b", "core", "zagros");
         let ph = plan(t.path(), &o).unwrap();
         // The bootstrap passes and Ory's staging; the seed checks between them are tested on their own.
-        let core: Vec<&Phase> = ph.iter().filter(|p| p.label.contains("[core, joiner]") && !p.cmd.contains("spock-seed-current-check.yml") && !p.cmd.contains("spock-join-replication-declared.yml")).collect();
+        let core: Vec<&Phase> = ph.iter().filter(|p| p.label.contains("[core, joiner]") && !p.cmd.contains("spock-seed-current-check.yml") && !p.cmd.contains("spock-join-replication-declared.yml") && !p.cmd.contains("spock-drift-watch.yml")).collect();
         assert_eq!(core.len(), 6, "{:?}", core.iter().map(|p| &p.label).collect::<Vec<_>>());
+        // Once the seed has reached the wire: drift-watch at the founder, then
+        // at the node, each without a peer override, so each reads every peer
+        // site its own group_vars wire (ADR 1205 D10's alert counts each one).
+        let after = ph.iter().position(|p| p.cmd.contains("seed_check_phase=after")).unwrap();
+        let drift: Vec<&Phase> = ph.iter().filter(|p| p.cmd.contains("spock-drift-watch.yml")).collect();
+        assert_eq!(drift.len(), 2, "{:?}", drift.iter().map(|p| &p.cmd).collect::<Vec<_>>());
+        assert!(drift[0].cmd.ends_with("spock-drift-watch.yml --limit zagros_hosts"), "{}", drift[0].cmd);
+        assert!(drift[1].cmd.ends_with("spock-drift-watch.yml --limit node-x"), "{}", drift[1].cmd);
+        assert!(drift.iter().all(|p| !p.cmd.contains("inter_site_spock_peers") && p.kind == "A" && p.n == 13));
+        assert!(ph[after + 1].cmd.contains("spock-drift-watch.yml --limit zagros_hosts"), "{}", ph[after + 1].label);
         for i in [0, 3] {
             assert!(core[i].cmd.contains("-l node-x site-bootstrap-for.yml -e bootstrap_site=zagros-b "), "{}", core[i].cmd);
             assert!(!core[i].cmd.contains("-e site_id="), "{}", core[i].cmd);
@@ -8403,7 +8424,9 @@ mod tests {
         assert_eq!(fed.len(), 7, "{:?}", fed.iter().map(|p| &p.label).collect::<Vec<_>>());
         let first = ph.iter().position(|p| p.label.starts_with("[signal federation]")).unwrap();
         assert!(ph[rewire + 1].cmd.contains("seed_check_phase=after"), "the seed check follows the Spock wiring: {}", ph[rewire + 1].label);
-        assert_eq!(first, rewire + 2, "federation follows the Spock wiring and its seed check directly");
+        let drift = ph.iter().filter(|p| p.cmd.contains("spock-drift-watch.yml")).count();
+        assert!(ph[rewire + 2..rewire + 2 + drift].iter().all(|p| p.cmd.contains("spock-drift-watch.yml")), "drift-watch follows the seed check");
+        assert_eq!(first, rewire + 2 + drift, "federation follows the Spock wiring, its seed check and drift-watch directly");
         assert!(fed.iter().all(|p| p.n == 13));
         assert_eq!(fed[0].kind, "GATE");
         assert!(fed[0].cmd.ends_with("signal-federation-check.py' zagros-b --peer zagros --resolve --require-env"), "{}", fed[0].cmd);

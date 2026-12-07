@@ -22,7 +22,18 @@ spock_drift_watch_jitter_sec: 120
 # already exists.
 spock_drift_watch_textfile_dir: /var/lib/node_exporter/textfile
 
-# Peers. A first site has a single postgres-a entry; phase2 gains
+# Peers. Left empty (the default), the role reads this site and every peer
+# site its Spock node wires: spock_mesh_target_peers, from the inventory walk
+# of spock-mesh-peering's tasks/peer-sites.yml, which spock-drift-watch.yml,
+# site-bootstrap's Phase 7B and spock-mesh-peering itself run first. There is
+# no second list. Each is read at its publisher host, port 5432, as the
+# goatnet's replicator login (spock_drift_watch_peer_user), whose password is
+# the one cluster-wide value read under the founder's name
+# (spock_drift_watch_password_env); tasks/peer-grants.yml gives that login
+# SELECT on what drift-watch reads at this site. A list set here is used as it
+# stands, in the form below.
+#
+# A first site has a single postgres-a entry; phase2 gains
 # postgres-b; a multi-site deployment adds peer-site entries.
 # Each peer needs `name`, `host`, `port`, `dbname`, `user`,
 # `password_env` (env var name holding the password). Credentials
@@ -33,6 +44,19 @@ spock_drift_watch_textfile_dir: /var/lib/node_exporter/textfile
 # A peer user that is a member of a superuser role has every entry of its
 # database skipped with GB-544.
 spock_drift_watch_peers: []
+
+# The login drift-watch reads every site as, when it derives the peers: the
+# replicator (spock-mesh-peering), neither a superuser nor a member of one.
+spock_drift_watch_peer_user: "{{ spock_mesh_replicator_user | default('replicator') }}"
+# The variable that holds its password where the play runs, named as
+# spock-mesh-peering reads it: <FOUNDER>_REPLICATOR_PASS first, this site's
+# own <SITE>_REPLICATOR_PASS when that is empty.
+spock_drift_watch_password_env: >-
+  {{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS'
+     if lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+     else (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }}
+# This site's Postgres container, where tasks/peer-grants.yml grants.
+spock_drift_watch_postgres_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
 
 # Watched tables. Default reconcile-list matches §5 of
 # docs/design/daily-state-reconciliation.md.

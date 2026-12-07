@@ -712,6 +712,7 @@ phases:
     ops/ansible/site-bootstrap.yml,
     ops/ansible/site-bootstrap-for.yml,
     ops/ansible/spock-mesh-wire.yml,
+    ops/ansible/spock-drift-watch.yml,
     ops/ansible/site-seed-from-peer.yml
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 6 --to 6 --dry-run prints this phase's commands exactly as the run
@@ -1912,6 +1913,7 @@ phases:
     ops/ansible/site-seed-from-peer.yml,
     ops/ansible/spock-seed-current-check.yml,
     ops/ansible/spock-mesh-wire.yml,
+    ops/ansible/spock-drift-watch.yml,
     ops/scripts/signal-federation-check.py,
     ops/ansible/signal-federation-transport.yml,
     ops/ansible/traefik-acme.yml,

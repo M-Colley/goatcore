@@ -1,0 +1,32 @@
+---
+# spock-drift-watch.yml: drift-watch at each host, reading this site and every
+# peer site its Spock node wires. The peers are spock_mesh_target_peers from
+# spock-mesh-peering's own inventory walk (roles/spock-mesh-peering/tasks/
+# peer-sites.yml), read here with each site's own group_vars, so a run limited
+# to the founder after a join reads the founder's whole list, not the one peer a
+# mirror wired. join-node runs it at the founder, every peer that names the
+# joining site and the joining node once they replicate; site-bootstrap applies
+# the role after Phase 7B the same way.
+#
+#   ansible-playbook -i inventory/mgmt-hosts.ini spock-drift-watch.yml --limit <hosts>
+- name: "spock-drift-watch — the peers drift-watch reads, from the sites this site's Spock node wires"
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: The peer sites (spock-mesh-peering's tasks/peer-sites.yml)
+      ansible.builtin.include_role:
+        name: spock-mesh-peering
+        tasks_from: peer-sites.yml
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+        - (router_role | default('A')) == 'A'
+
+    - name: Apply spock-drift-watch role
+      ansible.builtin.include_role:
+        name: spock-drift-watch
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+        - (router_role | default('A')) == 'A'

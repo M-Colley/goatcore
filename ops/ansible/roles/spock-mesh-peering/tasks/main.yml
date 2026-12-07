@@ -109,58 +109,8 @@
 # Discovery — local node identity + peer-site set
 # ----------------------------------------------------------------------
 
-- name: "spock-mesh | derive local Spock node name from site shape"
-  # Publisher host precedence: explicit `spock_mesh_publisher_host`
-  # (host/group var) > signal_uri host > ansible_host. The explicit
-  # override exists because signal_uri is NOT always a valid replication
-  # endpoint — on some goatnets it is the PUBLIC enrollment DNS
-  # (relay round-robin → rathole, forwards :443 only); postgres :5432
-  # must ride the goatnet's own mesh IP instead (ADR 1084 §transport).
-  ansible.builtin.set_fact:
-    spock_mesh_local_node_name: >-
-      {{ (site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}
-    spock_mesh_local_publisher_host: >-
-      {{ spock_mesh_publisher_host | default((signal_uri | default(ansible_host ~ ':10000')).split(':')[0], true) }}
-
-- name: "spock-mesh | walk inventory and capture each peer site's primary host"
-  # A host reached without an address of its own (a cloud session-manager
-  # line has no ansible_host) is entered under its inventory name: the walk
-  # reads every management host of the tree, and one such line must not stop
-  # the wiring of sites that never peer with it.
-  # For each host in mgmt_hosts: keep only those (a) participating in Spock,
-  # (b) not the local site, (c) the primary side per site (router_role=A or
-  # absent → single-Orin). Reduces by site_id so an A/B pair contributes
-  # exactly one peer entry (Orin-A, per ADR 0833).
-  ansible.builtin.set_fact:
-    spock_mesh_peer_registry: >-
-      {{ spock_mesh_peer_registry | default({}) | combine({
-           hostvars[item].site_id: {
-             'inventory_hostname': item,
-             'site_id': hostvars[item].site_id,
-             'intra_site_pair': hostvars[item].intra_site_pair | default(false) | bool,
-             'publisher_host': hostvars[item].spock_mesh_publisher_host | default((hostvars[item].signal_uri | default((hostvars[item].ansible_host | default(item)) ~ ':10000')).split(':')[0], true),
-             'node_name': (hostvars[item].site_id | replace('-', '_')) ~ ('_a' if (hostvars[item].intra_site_pair | default(false) | bool) else '')
-           }
-         }) }}
-  loop: "{{ groups['mgmt_hosts'] | default([]) }}"
-  loop_control:
-    label: "{{ hostvars[item].site_id | default(item) }} ({{ item }})"
-  when:
-    - hostvars[item].participates_in_spock | default(false) | bool
-    - hostvars[item].site_id is defined
-    - hostvars[item].site_id != site_id
-    - (hostvars[item].router_role | default('A')) == 'A'
-
-- name: "spock-mesh | filter peer registry by topology mode"
-  ansible.builtin.set_fact:
-    spock_mesh_target_peers: >-
-      {%- if spock_mesh_topology == 'full_mesh' -%}
-      {{ (spock_mesh_peer_registry | default({})).values() | list }}
-      {%- else -%}
-      {{ (spock_mesh_peer_registry | default({})).values()
-         | selectattr('site_id', 'in', spock_mesh_explicit_peers)
-         | list }}
-      {%- endif -%}
+- name: "spock-mesh | the peer sites (tasks/peer-sites.yml)"
+  ansible.builtin.include_tasks: peer-sites.yml
 
 # A joiner exists to replicate with the goatnet it joined: wiring no peer leaves
 # it an island that still reports PASS. The founder may legitimately have no

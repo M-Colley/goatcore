@@ -875,6 +875,15 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
             ev.push(p(6, "A", format!("[joiner] peer-side mirror (spock-mesh-wire on {pg}, peer={site} only — both-direction subscriptions; inter_site_spock_peers in group_vars/{g}/vars.yml names it)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(&pg))));
         }
         ev.push(p(6, "A", "[joiner] the joiner's Spock wiring again, now that the founder's half exists (Ory subscription + history reconcile)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {g}")));
+        // Drift-watch at each site wired here, each reading itself and every
+        // peer site its own group_vars wire: the count SpockCeilingRefused
+        // alerts on (ADR 1205 D10). As join-node phase 13.
+        let mut watched = vec![jfg.to_string()];
+        watched.extend(s.spock_peers.iter().map(|p| format!("{}_hosts", p.replace('-', "_"))));
+        watched.push(g.to_string());
+        for w in &watched {
+            ev.push(p(6, "A", format!("[joiner] drift-watch on {w}, reading its own site and every peer site it wires (spock-drift-watch.yml)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-drift-watch.yml --limit {}", sh_word(w))));
+        }
     }
     if internet {
         // A joiner's certificate is under its founder's zone: the token is the
@@ -4339,6 +4348,12 @@ mod tests {
         assert!(lines[founder].2.contains("spock-mesh-wire.yml --limit alpha_hosts -e '{\"inter_site_spock_peers\":[\"zagros\"]"), "{}", lines[founder].2);
         assert!(lines[peer].1.contains("gamma_c_hosts"), "{}", lines[peer].1);
         assert!(lines[peer].2.contains("spock-mesh-wire.yml --limit gamma_c_hosts -e '{\"inter_site_spock_peers\":[\"zagros\"],\"ory_spock_reconcile_history\":false}'"), "{}", lines[peer].2);
+        // Then drift-watch at the founder, the peer and the joiner, each with no
+        // peer override, so each reads every peer site its own group_vars wire.
+        let drift: Vec<&(u32, String, String)> = lines.iter().filter(|l| l.2.contains("spock-drift-watch.yml")).collect();
+        assert_eq!(drift.iter().map(|l| l.2.rsplit(' ').next().unwrap()).collect::<Vec<_>>(), vec!["alpha_hosts", "gamma_c_hosts", "zagros_hosts"]);
+        assert!(drift.iter().all(|l| l.0 == 6 && !l.2.contains("inter_site_spock_peers")));
+        assert!(lines.iter().position(|l| l.2.contains("spock-drift-watch.yml")).unwrap() > again);
         // Each mirror is its own node of the graph.
         let dag = load_graph(&repo_root());
         assert_eq!(graph_node(&dag, 6, &lines[peer].1).map(|d| d.id.as_str()), Some("peer-mirror"));

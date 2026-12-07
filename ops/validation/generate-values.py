@@ -155,7 +155,7 @@ def _router_cn(env, manifests_dir=None):
 
 
 def _spock_node_name(site_id, intra_pair):
-    """The Spock node name for a site — spock-mesh-peering/tasks/main.yml:105-106:
+    """The Spock node name for a site — spock-mesh-peering/tasks/peer-sites.yml:
     <site_id underscored>, plus '_a' when the site is an intra-site A/B pair."""
     return site_id.replace("-", "_") + ("_a" if intra_pair else "")
 

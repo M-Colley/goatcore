@@ -2816,6 +2816,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on zagros_hosts, reading it..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on node-x, reading its own ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [signal federation] the repo declares it on both sides..."
     },
     {
@@ -3222,6 +3232,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x spock-seed-current-check.yml -e site_id=zagros-b -e seed_check_phase=after"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on zagros_hosts, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit zagros_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on node-x, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit node-x"
     },
     {
       "name": "phase",
@@ -6076,6 +6106,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on zagros_hosts, reading it..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on node-x, reading its own ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [signal federation] the repo declares it on both sides..."
     },
     {
@@ -6457,6 +6497,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x spock-seed-current-check.yml -e site_id=zagros-c -e seed_check_phase=after"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on zagros_hosts, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit zagros_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on node-x, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit node-x"
     },
     {
       "name": "phase",
@@ -11924,6 +11984,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on zagros_hosts, reading it..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on node-x, reading its own ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [signal federation] the repo declares it on both sides..."
     },
     {
@@ -12350,6 +12420,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x spock-seed-current-check.yml -e site_id=zagros-b -e seed_check_phase=after"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on zagros_hosts, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit zagros_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on node-x, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit node-x"
     },
     {
       "name": "phase",
@@ -14396,6 +14486,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on alpha_hosts, reading its..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on node-x, reading its own ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [signal federation] the repo declares it on both sides..."
     },
     {
@@ -14802,6 +14902,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x spock-seed-current-check.yml -e site_id=gamma -e seed_check_phase=after"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on alpha_hosts, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit alpha_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on node-x, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit node-x"
     },
     {
       "name": "phase",
@@ -15590,6 +15710,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on alpha_hosts, reading its..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] drift-watch on node-x, reading its own ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 13  [signal federation] the repo declares it on both sides..."
     },
     {
@@ -16001,6 +16131,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l node-x spock-seed-current-check.yml -e site_id=delta -e seed_check_phase=after"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on alpha_hosts, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit alpha_hosts"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] drift-watch on node-x, reading its own site and every peer site it wires (spock-drift-watch.yml) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-drift-watch.yml --limit node-x"
     },
     {
       "name": "phase",

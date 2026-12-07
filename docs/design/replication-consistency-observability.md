@@ -74,6 +74,8 @@ The three new alerts close known blind spots:
 
 ACE drift-watch is delivered as a Prometheus textfile-collector cron in the tactical pack — a small bash + SQL script run by systemd timer that writes `/var/lib/node_exporter/textfile/spock_ace_drift.prom`. No new daemon, no new container. Upgrades to a sidecar later iff the cron form proves insufficient (no current evidence it will).
 
+The peers it reads are derived on every goatnet that replicates (built): at each site, the site itself and every peer site its Spock node wires, `spock_mesh_target_peers` from spock-mesh-peering's inventory walk (`ops/ansible/roles/spock-mesh-peering/tasks/peer-sites.yml`), each read as the replicator login, which `tasks/peer-grants.yml` lets read each watched table and the platform-admin guard's log `goat_ceiling_refused` there. `ops/ansible/spock-drift-watch.yml` renders it at the founder, each mirrored peer and the joining site when `goatbuilder join-node` (phase 13) or a joiner's `goatbuilder standup` (phase 6) has wired them, and site-bootstrap renders it again after Phase 7B. Tested on a two-site inventory (`tests/test_drift_watch_peers.py`); not run on a goatnet.
+
 Mode is **advisory-only** at v1: drift-watch *reports*, never *corrects*. Per [ADR 0823](../adr/0823-daily-state-reconciliation.md) §7 the authoritative-merge mode lands separately and is gated on Block 17A.5 policy engine for approval.
 
 ### 3.4 Federation health (signal-server)

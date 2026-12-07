@@ -21,7 +21,10 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-TASKS = ROOT / "ops/ansible/roles/spock-mesh-peering/tasks/main.yml"
+ROLE = ROOT / "ops/ansible/roles/spock-mesh-peering/tasks"
+# The role derives the host in peer-sites.yml, which tasks/main.yml includes
+# before its refusal.
+TASKS = (ROLE / "peer-sites.yml", ROLE / "main.yml")
 NAMES = ("spock-mesh | derive local Spock node name from site shape",
          "spock-mesh | refuse a publisher host this site shares with a peer")
 
@@ -37,7 +40,7 @@ def require_ansible_playbook(case):
 class PublisherHostNotShared(unittest.TestCase):
     def run_tasks(self, hostvars):
         require_ansible_playbook(self)
-        tasks = [t for t in yaml.safe_load(TASKS.read_text()) if t.get("name") in NAMES]
+        tasks = [t for f in TASKS for t in yaml.safe_load(f.read_text()) if t.get("name") in NAMES]
         self.assertEqual([t["name"] for t in tasks], list(NAMES), "the role derives the host, then refuses a shared one")
         peers = [{"site_id": "zagros", "publisher_host": "netbird.zagros.example.org", "node_name": "zagros"}]
         play = [{"hosts": "here", "gather_facts": False,
