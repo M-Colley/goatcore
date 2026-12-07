@@ -63,6 +63,7 @@ pub mod declared;
 pub mod forwarder;
 pub mod hostalloc;
 pub mod edge_delivery;
+pub mod probe_env;
 pub mod hostfw;
 pub mod peering_files;
 mod admit;
@@ -1063,6 +1064,20 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         if ph.n == 12 && executes {
             if let Some(d) = edge_delivery::check(repo, &edge_group, &work) {
                 checks.push(Check { name: "failed".into(), ok: false, detail: d.clone(), fix: Some(format!("set goat_zenoh_edge_install_certs: true in ops/ansible/group_vars/{edge_group}/certs.yml (or under group_vars/peering_edges/ or group_vars/all/), run goatbuilder federate allocate when the deployment is rendered, then resume: {resume} --from 12")) });
+                if let Some(r) = run.as_mut() {
+                    r.end(ph, state::Outcome::Failed, &d);
+                }
+                exit = EXIT_REFUSED;
+                break;
+            }
+        }
+        // Phase 14 in a bilateral session: our own probe launcher and the values
+        // it reads, from what phases 6 to 12 wrote, or GB-623 before
+        // acceptance.sh starts (federate/probe_env.rs). Two drivers split phase
+        // 14 for a drill's probes, which acceptance.sh keeps apart from these.
+        if ph.n == 14 && executes && !two_drivers {
+            if let Some(d) = probe_env::before_phase_14(repo, peering, &work, &edge_group, o.r#as) {
+                checks.push(Check { name: "failed".into(), ok: false, detail: d.clone(), fix: Some(format!("set each value named, then resume: {resume} --from 14")) });
                 if let Some(r) = run.as_mut() {
                     r.end(ph, state::Outcome::Failed, &d);
                 }

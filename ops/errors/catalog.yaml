@@ -6206,7 +6206,7 @@ entries:
     what: "ops/federation/standup/probe-launcher.sh (phase 14's run-owned acceptance probes) refused before it touched the edge host: a setting it needs is not set, a value that goes into a command on the edge host is not of its form, or the call is not one of start, stop and alive with their arguments. The message names the setting."
     causes:
       - "FED_PL_SSH (user@address of the edge host) or FED_PL_LOCAL=1 is not set"
-      - "FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR, FED_PL_PORT or FED_PL_PINS is not set, or an address is not one IPv4 address"
+      - "FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR or FED_PL_PORT is not set, neither FED_PL_IMAGE nor FED_PL_PINS is, or an address is not one IPv4 address"
       - "FED_PL_REST_IP is 0.0.0.0: the probe's REST port writes as the probe's identity, so it binds to one address"
       - "FED_PL_DIR lacks <kind>-cert.pem, <kind>-key.pem or far-ca.pem for the kind asked"
       - "a stop or alive handle is not one this launcher gave (goat-probe-<kind>-<run>)"
@@ -6218,13 +6218,14 @@ entries:
   - code: X-PROBE-002
     tool: probe-launcher.sh
     title: "the edge host's pins carry no zenoh image pinned by digest"
-    what: "ops/federation/standup/probe-launcher.sh takes the probe's image from the edge host's group_vars pins.yml (FED_PL_PINS), its zenoh_router_image. The file cannot be read, or that value is not an image pinned by @sha256 digest, so no probe was started."
+    what: "ops/federation/standup/probe-launcher.sh takes the probe's image from FED_PL_IMAGE (goatbuilder gives our edge's goat_zenoh_edge_image), else from the edge host's group_vars pins.yml (FED_PL_PINS), its zenoh_router_image. FED_PL_IMAGE is not an image pinned by @sha256 digest, or the pins file cannot be read or its value is not, so no probe was started."
     causes:
+      - "FED_PL_IMAGE is a tag, or still carries a template expression such as {{ ghcr_org }}"
       - "FED_PL_PINS names another file than the edge host's group_vars/<group>/pins.yml"
       - "the pins are not rendered yet, or zenoh_router_image is a tag or a template expression"
     fixes:
       - "goatbuilder pins   (render every member's pins.yml from ops/pins/fleet-pins.yaml)"
-      - "point FED_PL_PINS at the edge host's group_vars/<group>/pins.yml"
+      - "point FED_PL_PINS at the edge host's group_vars/<group>/pins.yml, or give FED_PL_IMAGE as <image>@sha256:<digest>"
     read: ops/pins/fleet-pins.yaml
     matches:
       - "^probe-launcher: .*\\(X-PROBE-002\\)"

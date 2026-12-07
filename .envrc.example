@@ -1300,6 +1300,9 @@ export FED_PL_FAR_IP=""
 export FED_PL_FAR_PORT=""
 
 # ops/federation/standup/probe-launcher.sh
+export FED_PL_IMAGE=""
+
+# ops/federation/standup/probe-launcher.sh
 export FED_PL_LOCAL=""
 
 # ops/federation/standup/probe-launcher.sh

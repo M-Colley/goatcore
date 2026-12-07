@@ -333,7 +333,12 @@ Give your run your own probe launcher, `FED_PROBE_LAUNCHER_OURS`: its sessions r
 host with your own identities and dial the partner's edge, which the partner judges on its own
 trace. With `FED_SPIRE_OURS` your run also stages your bundle and one workload certificate for the
 partner to check. Only probe ids and certificates cross; never a key. Without your launcher the
-partner's refusal rows stay BLOCKED, naming you.
+partner's refusal rows stay BLOCKED, naming you. `goatbuilder federate test` gives it in a session
+(`--bilateral`, or `FED_ACCEPTANCE_SESSION`): `ops/federation/standup/probe-identities.sh`, with
+the values it and `probe-launcher.sh` read derived from your deployment, and the partner's core's
+name from `goat_federation_partner_core_cn` in the edge group's group_vars. A value it cannot derive
+stops phase 14 before it starts, with GB-623 naming it
+([the session, step 6](federation-between-two-standing-goatnets.md)).
 
 `combine` writes `<evidence>/bilateral/<session id>.json` and `.md`, with your rows and the
 partner's side by side, and exits 0 only when the required scope of both sides passed. `propose`

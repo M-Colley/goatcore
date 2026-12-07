@@ -228,7 +228,7 @@ pub fn core_names_sources(edge_group: &str, core_group: &str) -> String {
 /// (`plan::peering_inventory_text`: peering-edges.ini and the per-peering
 /// files): its `ansible_host` (else its name) and `ansible_user`. `None` when
 /// the group has no host or several: then nothing is guessed.
-fn group_host(repo: &Path, group: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn group_host(repo: &Path, group: &str) -> Option<(String, Option<String>)> {
     let text = super::plan::peering_inventory_text(repo);
     let mut inside = false;
     let mut hosts = Vec::new();

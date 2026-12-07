@@ -1,0 +1,18 @@
+code: GB-623
+tool: goatbuilder
+title: a bilateral session's phase 14 has no probe launcher of our own
+what: "In a bilateral acceptance session (federate test --bilateral, or FED_ACCEPTANCE_SESSION) each side starts its own three probe sessions against the partner's edge, and the partner judges them on its own edge's trace (docs/design/federation-acceptance.md §6.4). goatbuilder gives phase 14 our own launcher, FED_PROBE_LAUNCHER_OURS=ops/federation/standup/probe-identities.sh, and the values it and probe-launcher.sh read, each derived from the deployment, unless the operator gave a launcher or a probe. Here at least one value could not be derived, so phase 14 stopped before acceptance.sh started, rather than run with the partner's refusal rows certain to stay BLOCKED and the combined verdict open. The message names each value and where it is read. Nothing was started on either edge."
+causes:
+  - "the partner's core name is not declared: it crosses in neither the package nor the agreement, so it is never guessed (goat_federation_partner_core_cn, or FED_PROBE_PARTNER_CORE_CN)"
+  - "our edge host is named by a host name, so the probe's REST address is not known (goat_federation_probe_rest_ip, or FED_PL_REST_IP)"
+  - "the edge group has no host, or several, and goatbuilder.yaml declares no peerings[].hosts.edge, so the ssh target is not known (FED_PL_SSH, or FED_PL_LOCAL=1 on the edge host)"
+  - "a file an earlier phase writes is not there: the agreement (phase 6), our outward leaf (phase 8), the partner's CA certificate or the rendered link (phase 9)"
+  - "our edge's goat_zenoh_edge_image is not rendered, or not pinned by digest (goatbuilder federate allocate renders it; FED_PL_IMAGE gives it)"
+fixes:
+  - "set each value the message names, in the edge group's group_vars where it says or in the environment, then resume: goatbuilder federate <partner> --from 14"
+  - "the partner's core name is their FED_CORE_CN, which their goatbuilder federate <us> --dry-run lists"
+  - "a drill that owns both sides gives FED_PROBE_LAUNCHER instead"
+read: docs/design/federation-acceptance.md
+exit: 2
+matches:
+  - "GB-623: "

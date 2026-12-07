@@ -9,7 +9,7 @@ ops/federation/standup/probe-launcher.sh (phase 14's run-owned acceptance probes
 ## Why it happens
 
 - FED_PL_SSH (user@address of the edge host) or FED_PL_LOCAL=1 is not set
-- FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR, FED_PL_PORT or FED_PL_PINS is not set, or an address is not one IPv4 address
+- FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR or FED_PL_PORT is not set, neither FED_PL_IMAGE nor FED_PL_PINS is, or an address is not one IPv4 address
 - FED_PL_REST_IP is 0.0.0.0: the probe's REST port writes as the probe's identity, so it binds to one address
 - FED_PL_DIR lacks &lt;kind>-cert.pem, &lt;kind>-key.pem or far-ca.pem for the kind asked
 - a stop or alive handle is not one this launcher gave (goat-probe-&lt;kind>-&lt;run>)

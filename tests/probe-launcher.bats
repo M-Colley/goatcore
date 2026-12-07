@@ -51,7 +51,7 @@ EOF
   export STUB="$S" PATH="$S/bin:$PATH"
   export FED_PL_SSH=deploy@192.0.2.10 FED_PL_REST_IP=192.0.2.10 FED_PL_FAR_IP=169.254.10.1 \
     FED_PL_DIR="$S/ids" FED_PL_PORT=18600 FED_PL_PINS="$S/pins.yml" FED_PL_STATE="$S/state" FED_PL_WAIT_STEP=0
-  unset FED_PL_LOCAL FED_PL_FAR_PORT FED_PL_TEMPLATE
+  unset FED_PL_LOCAL FED_PL_FAR_PORT FED_PL_TEMPLATE FED_PL_IMAGE
 }
 
 teardown() {
@@ -104,6 +104,18 @@ later() { echo $(( $(date +%s) + ${1:-30} )); }
   run "$PL" start agreed run-5 "$(later)"
   [ "$status" -eq 0 ]
   grep -q "^run -d --name goat-probe-agreed-run-5 .* ghcr.io/example-org/zenoh-pqc@$DIGEST -c /probe/config.json5$" "$STUB/docker.log"
+}
+
+@test "probe-launcher: FED_PL_IMAGE is the image, with no pins file, and only pinned by digest (X-PROBE-002)" {
+  unset FED_PL_PINS
+  FED_PL_IMAGE="ghcr.io/example-org/zenoh-edge@$DIGEST" run "$PL" start agreed run-15 "$(later)"
+  [ "$status" -eq 0 ]
+  grep -q "^run -d --name goat-probe-agreed-run-15 .* ghcr.io/example-org/zenoh-edge@$DIGEST -c /probe/config.json5$" "$STUB/docker.log"
+  rm -f "$STUB/docker.log"
+  FED_PL_IMAGE="ghcr.io/{{ ghcr_org }}/zenoh-edge@$DIGEST" run "$PL" start agreed run-16 "$(later)"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"FED_PL_IMAGE is not an image pinned by digest"*"X-PROBE-002"* ]]
+  [ ! -e "$STUB/docker.log" ]
 }
 
 @test "probe-launcher: a pins file without a digest-pinned zenoh_router_image is refused (X-PROBE-002)" {

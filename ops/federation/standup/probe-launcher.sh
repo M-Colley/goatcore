@@ -37,6 +37,8 @@
 #                     and far-ca.pem (the far side's CA certificate, which the probe
 #                     trusts the far edge by)
 #   FED_PL_PORT       the first REST port; agreed, forged, impersonate take +0, +1, +2
+#   FED_PL_IMAGE      the probe's image, a reference pinned by digest (goatbuilder gives
+#                     the edge's own goat_zenoh_edge_image, its {{ ghcr_org }} filled); or
 #   FED_PL_PINS       the edge host's group_vars pins.yml: its zenoh_router_image, pinned
 #                     by digest, is the probe's image
 #   FED_PL_TEMPLATE   the probe's zenoh config (default: probe.json5 beside this script)
@@ -97,7 +99,7 @@ case "$verb" in
     need FED_PL_FAR_IP "${FED_PL_FAR_IP:-}" "the far edge's link address"
     need FED_PL_DIR "${FED_PL_DIR:-}" "the folder holding the probe identities"
     need FED_PL_PORT "${FED_PL_PORT:-}" "the first REST port"
-    need FED_PL_PINS "${FED_PL_PINS:-}" "the edge host's group_vars pins.yml"
+    [ -n "${FED_PL_IMAGE:-}" ] || need FED_PL_PINS "${FED_PL_PINS:-}" "the edge host's group_vars pins.yml (or FED_PL_IMAGE, the image itself)"
     safe FED_PL_REST_IP "$FED_PL_REST_IP" '[0-9]{1,3}(\.[0-9]{1,3}){3}'
     safe FED_PL_FAR_IP "$FED_PL_FAR_IP" '[0-9]{1,3}(\.[0-9]{1,3}){3}'
     [ "$FED_PL_REST_IP" != 0.0.0.0 ] || die "FED_PL_REST_IP must name one address, not every address: the probe's REST port writes as the probe's identity" X-PROBE-001
@@ -109,10 +111,16 @@ case "$verb" in
     for f in "$kind-cert.pem" "$kind-key.pem" far-ca.pem; do
       [ -r "$FED_PL_DIR/$f" ] || die "FED_PL_DIR has no readable $f" X-PROBE-001
     done
-    [ -r "$FED_PL_PINS" ] || die "FED_PL_PINS ($FED_PL_PINS) cannot be read" X-PROBE-002
-    image=$(sed -n 's/^zenoh_router_image:[[:space:]]*//p' "$FED_PL_PINS" | head -1 | sed 's/[[:space:]]*#.*$//; s/^["'\'']//; s/["'\'']$//')
-    printf '%s' "$image" | grep -Eqx '[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}' \
-      || die "$FED_PL_PINS has no zenoh_router_image pinned by digest (found '$image')" X-PROBE-002
+    if [ -n "${FED_PL_IMAGE:-}" ]; then
+      image="$FED_PL_IMAGE"
+      printf '%s' "$image" | grep -Eqx '[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}' \
+        || die "FED_PL_IMAGE is not an image pinned by digest (found '$image')" X-PROBE-002
+    else
+      [ -r "$FED_PL_PINS" ] || die "FED_PL_PINS ($FED_PL_PINS) cannot be read" X-PROBE-002
+      image=$(sed -n 's/^zenoh_router_image:[[:space:]]*//p' "$FED_PL_PINS" | head -1 | sed 's/[[:space:]]*#.*$//; s/^["'\'']//; s/["'\'']$//')
+      printf '%s' "$image" | grep -Eqx '[A-Za-z0-9./_:-]+@sha256:[0-9a-f]{64}' \
+        || die "$FED_PL_PINS has no zenoh_router_image pinned by digest (found '$image')" X-PROBE-002
+    fi
 
     port=$((FED_PL_PORT + off))
     name="goat-probe-$kind-$(printf '%s' "$run" | tr -c 'a-zA-Z0-9-' '-' | cut -c1-40)"
