@@ -1369,6 +1369,24 @@ EOF
     fi
   done
   [ -n "$STOPPED" ] || [ "$ANSWER11" = 0 ] || step doctor-target "goatbuilder -v --offline doctor --target $CLASS --site $NODE_SITE --node $NODE --all --live" || STOPPED="doctor --target $CLASS"
+  # --write-classes: the identity console at both sites, after the join, for the rows
+  # that measure it (I3, I4, I5). A goatlite leaves it off; admin-console-declare.py
+  # turns it on in a file of each site's own and lifts the goatlite's absent pin.
+  # `goatbuilder pins` renders its image and the goatnet's CA signs the intent again
+  # (GB-383); secrets init generates the values the declaration names; the founder's
+  # NetBird mints the enrollment watcher's identity, which the joining site shares.
+  # The console is deployed at the hub. Its deploy at the joining site stops at the
+  # hub-only OIDC client role (GB-562) until that site has a client path of its own.
+  if [ -z "$STOPPED" ] && [ -n "$WRITE_CLASSES" ] && [ -n "$JSITE" ]; then
+    on_laptop "cd ~/goatcore && python3 ops/e2e/vm/admin-console-declare.py $NET ${NET}_hosts $NET && python3 ops/e2e/vm/admin-console-declare.py $NET $JG $JSITE $NET" || STOPPED="declaring the identity console at $NET and $JSITE"
+    [ -n "$STOPPED" ] || sign_intent_script ac-sign-intent.py || STOPPED="the intent signer for $NET"
+    [ -n "$STOPPED" ] || step console-pins "goatbuilder -v --offline pins --yes && python3 ~/ac-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^id_admin_console_image: ops/ansible/group_vars/${NET}_hosts/pins.yml" || STOPPED="the pins and the signed intent with the identity console"
+    [ -n "$STOPPED" ] || step console-secrets "goatbuilder -v --offline secrets init --env $NET && goatbuilder -v --offline secrets init --env $JSITE" || STOPPED="the identity console's secrets"
+    [ -n "$STOPPED" ] || step console-enrollwatch "python3 ops/scripts/netbird-service-identities.py $NET --group ${NET}_hosts --mint --only console-enrollwatch" || STOPPED="the console's NetBird service identity"
+    [ -n "$STOPPED" ] || step console-hub "goatbuilder -v --offline --yes deploy --env $NET --component id-admin-console --group ${NET}_hosts --ack vm-admin-console" || STOPPED="the identity console at $NET"
+    DECLS+=("the identity console at $NET and $JSITE (group_vars/<site>_hosts/zz-vm-console.yml, ops/e2e/vm/admin-console-declare.py): on, its sign-in proxy on, its store postgres, each secret read from the deployer's environment by the name secrets init generates; the goatlite's absent pin for it removed from lite-pins.yaml, the pins rendered and the intent signed again; the enrollment watcher's NetBird identity minted at $NET; deployed at $NET")
+    NOT_RUN+=("the identity console's deploy at $JSITE: id-admin-console-deploy.yml writes its OIDC client only at the hub (GB-562) and has no joining-site client path")
+  fi
   # --then obs: an observability machine joins the site once its core has, declared as a
   # person adds one to an existing site: the site says it has one, its group (not a child
   # of [mgmt_hosts], as obs-host-bootstrap.yml requires) with its inventory line, and what
