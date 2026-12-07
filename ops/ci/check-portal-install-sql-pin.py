@@ -14,6 +14,12 @@ to follow the pin:
     --schema-version` prints a version, or the image prints its usage);
   - the role's default (defaults/main.yml) equals that digest's entry.
 
+  - that image's install-sql takes --schema (SCHEMA below, read from the
+    image: `install-sql -h` lists -schema). A new goatnet is born on goat_admin
+    (ADR 1296: goatlite-render writes admin_stores_shared_database: true), where
+    the registry installs into schema portal_registry, and the store role
+    refuses an image without --schema (tasks/schema-install.yml), so a pin
+    older than that image fails every fresh goatnet at standup phase 12.
 So moving the pin fails here until the new digest is recorded, and the
 default changes only with the pin. Offline: reads two files.
 
@@ -35,6 +41,14 @@ VAR = "portal_image"
 INSTALL_SQL = {
     "sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5": False,
     "sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367": True,
+    "sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88": True,
+}
+# The digests of INSTALL_SQL whose install-sql takes --schema: install into a
+# schema of a shared database. sha256:48e871d5... (built from ca953761) answers
+# "flag provided but not defined: -schema"; sha256:1360bfa7... (built from
+# bc991254, registry schema version 27) installs into "portal_registry".
+SCHEMA = {
+    "sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88",
 }
 
 
@@ -48,7 +62,7 @@ def pinned_digest(pins: dict) -> str:
     return m.group(1)
 
 
-def problems(pins: dict, defaults: dict, table: dict) -> list:
+def problems(pins: dict, defaults: dict, table: dict, schema: set = frozenset()) -> list:
     digest = pinned_digest(pins)
     if digest not in table:
         return [f"{PINS} pins {VAR} at {digest}, which ops/ci/check-portal-install-sql-pin.py does not "
@@ -61,35 +75,44 @@ def problems(pins: dict, defaults: dict, table: dict) -> list:
         return [f"{DEFAULTS} sets portal_store_install_sql: {str(got).lower()}, and the pinned portal "
                 f"image ({digest}) {'has' if want else 'has no'} install-sql: set it to "
                 f"{str(want).lower()}, or move the pin with it"]
+    if digest not in schema:
+        return [f"{PINS} pins {VAR} at {digest}, whose install-sql takes no --schema: a new goatnet is born "
+                "on goat_admin (ADR 1296), where goat-zenoh-portal-store installs the registry into schema "
+                "portal_registry and refuses this image, so every fresh goatnet fails standup phase 12. Pin "
+                "an image whose `install-sql -h` lists -schema and add its digest to SCHEMA"]
     return []
 
 
 def self_test() -> int:
     old = "sha256:" + "a" * 64
     new = "sha256:" + "b" * 64
-    table = {old: False, new: True}
+    newer = "sha256:" + "d" * 64
+    table = {old: False, new: True, newer: True}
+    schema = {newer}
 
     def pins(d):
         return {"components": {"goat-zenoh-portal": {"var": VAR, "fleet": f"ghcr.io/{{{{ ghcr_org }}}}/p@{d}"},
                                "other": {"var": "other_image", "fleet": "x@" + new}}}
 
     cases = [
-        ("the old image with the default off", pins(old), {"portal_store_install_sql": False}, None),
+        ("the old image with the default off", pins(old), {"portal_store_install_sql": False}, "takes no --schema"),
         ("the default turned on without the pin", pins(old), {"portal_store_install_sql": True}, "has no install-sql"),
         ("the pin moved to an unrecorded digest", pins("sha256:" + "c" * 64), {"portal_store_install_sql": False},
          "does not record"),
-        ("the pin moved with the default", pins(new), {"portal_store_install_sql": True}, None),
+        ("the pin moved with the default, to an image without --schema", pins(new), {"portal_store_install_sql": True},
+         "takes no --schema"),
         ("the pin moved without the default", pins(new), {"portal_store_install_sql": False}, "has install-sql"),
+        ("the pin at an image with --schema, the default on", pins(newer), {"portal_store_install_sql": True}, None),
         ("no default at all", pins(old), {}, "sets portal_store_install_sql: none"),
     ]
     bad = 0
     for name, p, d, want in cases:
-        got = problems(p, d, table)
+        got = problems(p, d, table, schema)
         ok = (not got) if want is None else (len(got) == 1 and want in got[0])
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": {got}"))
     try:
-        problems({"components": {}}, {}, table)
+        problems({"components": {}}, {}, table, schema)
         print("FAIL no portal row is refused: no error")
         bad += 1
     except ValueError:
@@ -103,14 +126,14 @@ def main() -> int:
     pins = yaml.safe_load((REPO / PINS).read_text())
     defaults = yaml.safe_load((REPO / DEFAULTS).read_text())
     try:
-        found = problems(pins, defaults, INSTALL_SQL)
+        found = problems(pins, defaults, INSTALL_SQL, SCHEMA)
     except ValueError as e:
         found = [str(e)]
     for p in found:
         print(f"check-portal-install-sql-pin: {p}")
     if found:
         return 1
-    print("check-portal-install-sql-pin: PASS, the pinned portal image and portal_store_install_sql agree")
+    print("check-portal-install-sql-pin: PASS, the pinned portal image and portal_store_install_sql agree, and its install-sql takes --schema")
     return 0
 
 

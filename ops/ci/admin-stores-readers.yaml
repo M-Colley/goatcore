@@ -120,6 +120,9 @@ files:
   - glob: ops/compose/mgmt-host/monitoring/tests/**
     class: follows-flag
     why: the Spock alert tests take a series of the old database and one of goat_admin with its schema label
+  - path: ops/ci/check-portal-install-sql-pin.py
+    class: schema
+    why: names portal_registry as the schema of goat_admin a pinned portal image must install into (install-sql --schema); reads two files and opens no database
   - path: ops/ci/check-admin-repset-tables.py
     class: schema
     why: keys each store by its name, its schema in goat_admin; reads source files and opens no database

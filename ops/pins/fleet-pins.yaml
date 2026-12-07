@@ -131,13 +131,15 @@ components:
     # Standup's phase-1 inputs gate reads it (issue #1555). This digest (main
     # build sha-ca95376) carries the label with the value required.
     storage_tls: required
-    # This digest has install-sql (schema version 22), so the store role's
-    # portal_store_install_sql is true. Moving the pin means recording the new
+    # This digest has install-sql with --schema (registry schema version 27),
+    # so the store role's portal_store_install_sql is true and the registry
+    # installs into goat_admin when admin_stores_shared_database is true, as a
+    # new goatnet is born (ADR 1296). Moving the pin means recording the new
     # digest in ops/ci/check-portal-install-sql-pin.py and setting that default
     # to match.
-    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367
-    # the commit its sha-ca95376 image was built from
-    source_commit: ca9537615014ee2619559e4a8791e2399cd02413
+    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88
+    # the commit its sha-bc99125 image was built from
+    source_commit: bc991254ce1ffc9a80c5e33d4ac5ed1063ee2152
   consistency-health:
     owns_state: false
     rollback: pin-revert
@@ -162,9 +164,12 @@ components:
     image_workflow: .github/workflows/goat-id-console-image.yml
     ledger_component: id-admin-console
     single_homed_role: A
-    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:2e94c8ed2c95e43ebda097669a327e0b031b91d832a1dc60f33bfb050d0af542
-    # the commit its sha-e5c3908 image was built from
-    source_commit: e5c390895ca4f7401cab8bfc12aec7b339eb23ff
+    # The onboarding store at schema version 10 and the orgs store at 5 (gate
+    # row I1), and its stores as schemas of goat_admin when
+    # admin_stores_shared_database is true (ADR 1296).
+    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6
+    # the commit its sha-569f086 image was built from
+    source_commit: 569f0862ebb331d9bbd0d628881cf692dd8d611f
   onboard-runner:
     owns_state: true
     rollback: pin-revert

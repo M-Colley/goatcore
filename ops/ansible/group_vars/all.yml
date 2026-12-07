@@ -469,13 +469,13 @@ portal_audit_subscriber_id: "{{ audit_subscriber_id | default('nova-a') }}"
 # deploy-history.yml (ADR 0859). A tree assembled from goatcore and the
 # overlay takes these, so those goatnets keep the same images (switch-over
 # plan rule T2).
-portal_image: "ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367"
+portal_image: "ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88"
 grant_keyd_image: "ghcr.io/{{ ghcr_org }}/grant-keyd@sha256:af6802b0ab6c1be45755abbf61652c84544f30792eefc719928ecf7c717a53bf"
-id_admin_console_image: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:2e94c8ed2c95e43ebda097669a327e0b031b91d832a1dc60f33bfb050d0af542"
+id_admin_console_image: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6"
 
 # id-admin-console: the image its compose overlay names when
 # ID_ADMIN_CONSOLE_IMAGE is absent from /opt/mgmt-host/.env.
-id_admin_console_image_compose_fallback: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:2e94c8ed2c95e43ebda097669a327e0b031b91d832a1dc60f33bfb050d0af542"
+id_admin_console_image_compose_fallback: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6"
 # END role values of this deployment: goat-get, goat-zenoh-portal, grant-keyd, id-admin-console
 
 # --- oss-generic roles-g3 ---------------------------------------------------
