@@ -454,6 +454,7 @@ issued to two subjects.
 | `portal-c2-restamp-arrives-from-non-hub` | P15 | A re-stamp row written at a site that is not the hub is not applied at the hub, which logs the refusal; the hub's own re-stamp reaches the owner and overrides its record |
 | `portal-c2-vendor-edit-owner-only` | P3-P5 | The non-owner edit is refused |
 | `portal-c2-collect-once-both-sides` | P7 | One collection; the second site refuses |
+| `portal-c2-bundle-token-site-local` | P7, P34 | The bundle download token minted at A is held only in A's `portal_bundle_tokens`; no other site's database holds it, and the link opens at A |
 | `portal-c2-machine-enroll-both-sides` | P9 | Two machines on two anchors |
 | `portal-c2-budget-edit-owner-only` | P17 | The non-owner edit is refused |
 | `portal-c2-decide-off-owner-refused` | P25, P32 | The non-owner decision is refused |

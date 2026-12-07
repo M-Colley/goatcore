@@ -570,16 +570,17 @@ func (r *Registry) SlotPoolCounts(ctx context.Context) (total, assigned int64, e
 // StampSlotCert records that the CN=<slot> cert + onboarding tarball were
 // minted for an already-allocated slot. A re-mint overwrites the bundle
 // pointer + minted timestamps; the assignment is left untouched. Errors if the
-// slot id is unknown.
-func (r *Registry) StampSlotCert(ctx context.Context, slotID, bundleToken, bundlePath string) error {
+// slot id is unknown. The slot row holds no download token (schema version
+// 27): the link is the org's (MarkBundle).
+func (r *Registry) StampSlotCert(ctx context.Context, slotID, bundlePath string) error {
 	now := time.Now().Unix()
 	// The self-join returns the slot's bundle_path as it was before this UPDATE.
 	var old []sql.NullString
 	err := r.db.SelectContext(ctx, &old,
-		`UPDATE slots AS s SET cert_minted_at = $1, bundle_token = $2, bundle_path = $3, bundle_minted_at = $4
-		   FROM slots AS o WHERE s.slot_id = $5 AND o.slot_id = s.slot_id
+		`UPDATE slots AS s SET cert_minted_at = $1, bundle_token = NULL, bundle_path = $2, bundle_minted_at = $1
+		   FROM slots AS o WHERE s.slot_id = $3 AND o.slot_id = s.slot_id
 		 RETURNING o.bundle_path`,
-		now, bundleToken, bundlePath, now, slotID)
+		now, bundlePath, slotID)
 	if err != nil {
 		return fmt.Errorf("stamp slot cert: %w", err)
 	}

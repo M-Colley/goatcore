@@ -363,7 +363,7 @@ func (s *Server) enrollOne(ctx context.Context, actor, custodian string, grant *
 	if err := s.reg.MarkBundle(ctx, anchor, res.BundleToken, res.TarballPath); err != nil {
 		return nil, &mintFailure{http.StatusInternalServerError, "mark_bundle", err.Error()}
 	}
-	if err := s.reg.StampSlotCertAt(ctx, anchor, res.BundleToken, res.TarballPath, slot.Generation, ""); err != nil {
+	if err := s.reg.StampSlotCertAt(ctx, anchor, res.TarballPath, slot.Generation, ""); err != nil {
 		return nil, &mintFailure{http.StatusInternalServerError, "stamp_slot", err.Error()}
 	}
 

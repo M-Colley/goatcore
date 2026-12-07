@@ -346,13 +346,13 @@ func (r *Registry) SlotByID(ctx context.Context, slotID string) (*Slot, error) {
 // that generation and linked to that identity, and returns ErrStaleGeneration
 // otherwise. A hand-over landing between a mint and its stamps would otherwise
 // be undone by them, locking the new identity out (GHSA-rr3p review r6 F3).
-func (r *Registry) StampSlotCertAt(ctx context.Context, slotID, bundleToken, bundlePath string, gen int64, identityID string) error {
+func (r *Registry) StampSlotCertAt(ctx context.Context, slotID, bundlePath string, gen int64, identityID string) error {
 	now := time.Now().Unix()
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE slots SET cert_minted_at = $1, bundle_token = $2, bundle_path = $3, bundle_minted_at = $1
-		  WHERE slot_id = $4 AND generation = $5 AND assigned_to IS NOT NULL
-		    AND lower(identity_id) IS NOT DISTINCT FROM lower($6::TEXT)`,
-		now, bundleToken, bundlePath, slotID, gen, nullIfEmpty(identityID))
+		`UPDATE slots SET cert_minted_at = $1, bundle_token = NULL, bundle_path = $2, bundle_minted_at = $1
+		  WHERE slot_id = $3 AND generation = $4 AND assigned_to IS NOT NULL
+		    AND lower(identity_id) IS NOT DISTINCT FROM lower($5::TEXT)`,
+		now, bundlePath, slotID, gen, nullIfEmpty(identityID))
 	if err != nil {
 		return fmt.Errorf("stamp slot cert: %w", err)
 	}

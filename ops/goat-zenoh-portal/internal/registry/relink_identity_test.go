@@ -242,7 +242,7 @@ func TestStampSlotAt_refusesAfterAHandOver(t *testing.T) {
 	if rl, err := r.RelinkSlotIdentity(ctx, s.SlotID, idB); err != nil || !rl.HandedOver {
 		t.Fatalf("expected a hand-over: %+v %v", rl, err)
 	}
-	if err := r.StampSlotCertAt(ctx, s.SlotID, "tokA", "/tmp/a.tgz", gen, idA); !errors.Is(err, registry.ErrStaleGeneration) {
+	if err := r.StampSlotCertAt(ctx, s.SlotID, "/tmp/a.tgz", gen, idA); !errors.Is(err, registry.ErrStaleGeneration) {
 		t.Fatalf("StampSlotCertAt after the hand-over: %v, want ErrStaleGeneration", err)
 	}
 	if err := r.StampSlotCollectedAt(ctx, s.SlotID, gen, idA); !errors.Is(err, registry.ErrStaleGeneration) {
@@ -253,7 +253,7 @@ func TestStampSlotAt_refusesAfterAHandOver(t *testing.T) {
 		t.Fatalf("B's slot after the stale stamps = %+v, %v; want collectable", b, err)
 	}
 	// The same calls for the current generation and identity succeed.
-	if err := r.StampSlotCertAt(ctx, s.SlotID, "tokB", "/tmp/b.tgz", b.Generation, idB); err != nil {
+	if err := r.StampSlotCertAt(ctx, s.SlotID, "/tmp/b.tgz", b.Generation, idB); err != nil {
 		t.Fatalf("StampSlotCertAt for B: %v", err)
 	}
 }

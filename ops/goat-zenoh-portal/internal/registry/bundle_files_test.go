@@ -140,10 +140,10 @@ func TestSlotCert_removesPreviousTarball(t *testing.T) {
 	}
 	p1 := bundleFile(t, dir, "goat-slot-1.tar.gz")
 	p2 := bundleFile(t, dir, "goat-slot-2.tar.gz")
-	if err := reg.StampSlotCert(ctx, s.SlotID, "s1", p1); err != nil {
+	if err := reg.StampSlotCert(ctx, s.SlotID, p1); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.StampSlotCert(ctx, s.SlotID, "s2", p2); err != nil {
+	if err := reg.StampSlotCert(ctx, s.SlotID, p2); err != nil {
 		t.Fatal(err)
 	}
 	requireGone(t, p1)
@@ -159,7 +159,7 @@ func TestSlotCert_removesPreviousTarball(t *testing.T) {
 
 	// Once no row names it, clearing removes it.
 	p3 := bundleFile(t, dir, "goat-slot-3.tar.gz")
-	if err := reg.StampSlotCert(ctx, s.SlotID, "s3", p3); err != nil {
+	if err := reg.StampSlotCert(ctx, s.SlotID, p3); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.ClearSlotCert(ctx, s.SlotID); err != nil {
@@ -169,7 +169,7 @@ func TestSlotCert_removesPreviousTarball(t *testing.T) {
 	if err := reg.ClearSlotCert(ctx, "no-such-slot"); err == nil {
 		t.Error("ClearSlotCert on an unknown slot: no error")
 	}
-	if err := reg.StampSlotCert(ctx, "no-such-slot", "x", p2); err == nil {
+	if err := reg.StampSlotCert(ctx, "no-such-slot", p2); err == nil {
 		t.Error("StampSlotCert on an unknown slot: no error")
 	}
 }

@@ -244,6 +244,16 @@ offboard's claim is a row at the site whose runner took it, the proposal reads a
 `offboarding` there, and only the result writes the replicated row. `console-x9-installer-report-vs-revoke` passes across a cut and inside the
 replication delay.
 
+Built in the portal registry (schema version 27,
+`migrations/0027_bundle_token_site_local.sql`): an org's bundle download token is a row
+of `portal_bundle_tokens` at the site that minted the bundle, listed in
+`registry.LocalTables` and `spock_mesh_admin_local_tables` and in no repset. The org row
+keeps the bundle's path and mint time and the slot row its cert and bundle stamps, with
+their `bundle_token` columns empty; the version moves a token an org row holds into the
+table. A link opens only at the minting site, which is the one site holding the tarball.
+`portal-c2-bundle-token-site-local` passes: the other site's database holds the token in
+no table, while cut off or after heal.
+
 ### 3.3 The hub's authority over the other sites
 
 **Plain:** every site writes, so one site broken into could otherwise reach every other.
@@ -481,7 +491,7 @@ requirements shape it:
 | One-time actions | A decision on an access request is a `data_access_decisions` row, unique per request; an approval mints its grant under an id derived from the request, in the same transaction. A credential collection is a `slot_collections` row, unique per slot assignment and collect round; a hand-over and a re-collect reissue start a new round. A collection is recorded only while the slot is at the generation and identity its leaf was minted for (SQLSTATE `GP003`) | P7, P25 |
 | Class 2, owner site | `portal_site` (local) holds the site's name and the hub, from `GOAT_SITE` and `GOAT_HUB_SITE`; a recorded site name is never cleared, and a portal with a site name and no slot ranges does not start. A request records the site that took it (`owner_site`) and is decided only there; `slot_ranges` cuts the pool per site (`PORTAL_SLOT_RANGES`, from `goatnet_slot_ranges`), a site claims only inside its own ranges, and a slot's credential is collected only at the site whose range holds it. A record with no owner site (a request made before version 5, a slot outside every range) belongs to the hub. The ranges are one list at every site: a start whose list differs from the stored rows is refused, and an overlapping range row written at a site is refused. Spock's apply does not run that check, so ranges written at two cut-off sites can overlap once both arrive: a slot that more than one site's range holds has no owner site, belongs to the hub, and no site claims it. A slot in the overlap that both sites claimed during the cut stays claimed at both until the hub settles it. While an overlap is stored no declared list matches, so every portal start is refused: the hub removes the stray range (`goat-zenoh-portal slot-range-remove <site>:<lo>-<hi>`, refused away from the hub or while the sites record different hubs) and the declared list starts again. The list is changed the same way: the hub removes the ranges, then the hub starts with the new list and the other sites start with the same one. From schema version 6 a site with a name claims nothing while no range is stored, so no running site takes a slot between the removal and the new list. Each site records the hub it was given in its own row of `portal_hub_views` (replicated); a portal does not start when the site it names as hub records a different hub, and while any two rows differ, a record with no owner belongs to no site. Two sites first started during a cut with different hubs, before either row has replicated, each own the records with no owner until the link returns; from then no site owns them until one site's hub is corrected. A retired or severed site keeps its last row, so after the hub moves away from it the hub removes that row (`goat-zenoh-portal hub-view-forget <site>`, refused at a site whose configured hub is another site; a site configured as its own hub, rightly or wrongly, may remove any other site's row). A refused write raises SQLSTATE `GP001` naming the owner site; the portal answers 409 `not_owner_site` | P1, P7, P25 |
 | X8, derived ids | The first multipub pool of an org has a handle derived from the org; a nomination the portal makes on its own has an id derived from the org and member | P28, P38 |
-| §3.2, local tables | `portal_site`, `vendor_api_key_digests`, `audit_events`, `audit_replay_cursor`, `vendor_progress` (its foreign key dropped), `trashgoat_specs` and `vendor_topic_activity` (no writer) are listed in `registry.LocalTables` and in no repset; `registry.ReplicatedTables` is what a repset carries | — |
+| §3.2, local tables | `portal_site`, `vendor_api_key_digests`, `audit_events`, `audit_replay_cursor`, `vendor_progress` (its foreign key dropped), `trashgoat_specs`, `vendor_topic_activity` (no writer) and, from version 27, `portal_bundle_tokens` (an org's bundle download token, §3.2) are listed in `registry.LocalTables` and in no repset; `registry.ReplicatedTables` is what a repset carries | — |
 | Resolution queue | `value_collisions`: every unique violation Spock logged for a registry table, with the value, and the orgs with more than one live API key; from version 26, a prefix that more than one org holds. The hub resolves an org collision by deleting the losing org by id; the delete replicates and takes that org's topics and envelopes with it. `portal_resave_vendor` re-issues a kept row that a site refused before version 26 | P2 |
 
 Every existing row gets ids derived from its own values, so every site that applies the
@@ -511,7 +521,7 @@ console's resolution queue page (§4); schema files and bundles in `bytea` (step
 Built, not measured on a goatnet. Each version below is a file in
 `ops/goat-zenoh-portal/internal/registry/migrations/`; every site reaches it before the
 registry joins a replication set, and `spock-mesh-peering` refuses to wire the registry
-while any site is below version 26 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row, version 22 the check at Spock's apply, version 23 a carriage pod's owner, version 24 an org's offboarding at every site, version 26 an org's id on its topics and envelopes).
+while any site is below version 27 (`spock_mesh_schema_floor`; version 19 is §5.3's `slot_leaves`, version 20 its `carriage_local_rules`, version 21 a schema's bytes in its row, version 22 the check at Spock's apply, version 23 a carriage pod's owner, version 24 an org's offboarding at every site, version 26 an org's id on its topics and envelopes, version 27 an org's bundle token in a local table).
 
 - **Version 6, slot ranges at the hub.** The hub is the site each site's installer
   records from `goatnet_hub_site` (version 11); a portal whose
@@ -850,6 +860,13 @@ while any site is below version 26 (`spock_mesh_schema_floor`; version 19 is §5
   the same error rather than either org. `vendor_topic_activity` is local and
   loses its foreign key. The DDL changes replicated tables, so every site reaches version
   26 in one coordinated upgrade, as for version 2, and the `spock-mesh-peering` floor is 26.
+- **Version 27, a bundle's download token at its minting site.** §3.2: the token is a
+  row of the local table `portal_bundle_tokens`, written by `MarkBundle` in the
+  transaction that stamps the org row's bundle path, read by `LookupBundle`, and removed
+  with the org by `DeleteVendor`. The `bundle_token` columns of `vendors` and `slots`
+  stay, empty; the version moves each org row's token into the table and empties both
+  columns. A site below it would fill the columns again and send the token to every
+  site, so the `spock-mesh-peering` floor is 27.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 

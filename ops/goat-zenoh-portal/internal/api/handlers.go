@@ -707,7 +707,7 @@ func (s *Server) onboardSlotSystem(w http.ResponseWriter, r *http.Request, req c
 		writeError(w, http.StatusInternalServerError, "mark_bundle", err.Error())
 		return
 	}
-	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.BundleToken, res.TarballPath, slot.Generation, identityID); err != nil {
+	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.TarballPath, slot.Generation, identityID); err != nil {
 		writeError(w, http.StatusConflict, "slot_changed_hands", err.Error())
 		return
 	}
@@ -876,7 +876,7 @@ func (s *Server) rotateAnchor(w http.ResponseWriter, r *http.Request, prefix str
 	// StampSlotCert is re-mint-aware: it overwrites the bundle pointer +
 	// minted timestamps and leaves the assignment intact.
 	if slotMode {
-		if err := s.reg.StampSlotCertAt(r.Context(), prefix, res.BundleToken, res.TarballPath, gen, rotIdentity); err != nil {
+		if err := s.reg.StampSlotCertAt(r.Context(), prefix, res.TarballPath, gen, rotIdentity); err != nil {
 			writeError(w, http.StatusConflict, "slot_changed_hands", err.Error()+"; the rotated bundle is not handed out")
 			return
 		}
