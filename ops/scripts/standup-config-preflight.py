@@ -800,14 +800,19 @@ _HARDWARE_KEY = re.compile(
 _HARDWARE_NOTE = "set from this site's own hardware"
 
 # The first lines of a file a generator writes. A scaffold does not copy one: its
-# generator writes it for the new site (GBI-9).
-_GENERATED_HEAD = re.compile(r"GENERATED\b.*?(?:by|via)[\s#]+(\S+\.py)", re.S)
+# generator writes it for the new site (GBI-9). The marker is the word GENERATED;
+# the generator is the script path or the backticked command after "by" or "via".
+_GENERATED_MARK = re.compile(r"GENERATED\b")
+_GENERATED_BY = re.compile(r"GENERATED\b.*?(?:by|via)[\s#]+(?:`([^`]+)`|(\S+\.py))", re.S)
 
 
 def _generator_of(text):
     """The generator a reference file names in its header, or None for a hand-kept file."""
-    m = _GENERATED_HEAD.search("\n".join(text.split("\n")[:6]))
-    return m.group(1) if m else None
+    head = "\n".join(text.split("\n")[:6])
+    if not _GENERATED_MARK.search(head):
+        return None
+    m = _GENERATED_BY.search(head)
+    return (m.group(1) or m.group(2)) if m else "the generator its header names"
 
 # A literal public IPv4 in the reference names one of ITS hosts (a relay, an
 # ingress) even though it names no environment, so a name check cannot see it.

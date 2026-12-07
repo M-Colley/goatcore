@@ -177,7 +177,7 @@ own hardware". A key ending `_site` is set to the new site, except
 `join_founder_site` and `goatnet_hub_site`, which name the goatnet's founder: the
 scaffold keeps the reference's value, which is right when the reference is a site
 of the same goatnet. A file a generator writes (one
-whose header says `GENERATED`, such as `pins.yml` and `cross-env.generated.yml`)
+whose header says `GENERATED`, such as `pins.yml`, `cross-env.generated.yml` and the `peering-values.yml` that `goatbuilder federate allocate` writes)
 is not copied: the scaffold names its generator to run once the site's inputs
 are filled.
 
