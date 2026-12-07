@@ -90,6 +90,37 @@ checkpoint 2 on hardware proves.
 
 ## Before the real run
 
+If a newer `goatbuilder` release has come out since tutorial 1, take it and
+move the checkout to its tag together (tutorial 1, step 1: the binary and the
+checkout are one release). Your edits to tracked files, such as
+`ops/pins/fleet-pins.yaml` and `netbird_acl_taxonomy.yml`, make a plain
+`git checkout` refuse when the release changed the same files. Set them aside,
+move, and put them back:
+
+```bash
+git fetch --tags origin
+git stash push -m "my site before <new tag>"
+git checkout <new tag>
+git stash pop
+```
+
+Files you created, such as your site's group_vars, are untracked and stay
+where they are. If `git stash pop` reports a conflict, the file holds both
+versions between `<<<<<<<` and `>>>>>>>`: keep your values on top of the
+release's, then `git stash drop`.
+
+A founder built by tutorial 1, whose `ops/goatbuilder/goatbuilder.yaml`
+`gen-config.py` wrote, then regenerates it from the new release's pins and
+ladder; without it, `doctor` refuses the file as edited by hand (GB-613,
+"`components:` differs from what its sources generate"):
+
+```bash
+python3 ops/goatbuilder/gen-config.py
+```
+
+A founder that started as a goatlite skips this: its ladder has no live rung,
+so `gen-config.py` writes nothing and `doctor` makes no such check.
+
 A founder that started as a goatlite has `goatlite.yaml` and no
 `ops/goatbuilder/goatbuilder.yaml`, so `join-node` stops with GB-244. Grow it first, then declare the joining site in the grown config,
 as the fixture's `02-first-federated-node/goatbuilder.yaml` does:
@@ -110,12 +141,20 @@ has the group `zagros_b_hosts`, and its group_vars directory has the same
 name. `<founder node>` and `<joiner node>` below are always written that way.
 
 ```yaml
+    sites:
+      - name: <founder-site>
+        role: founder
+        classes:
+          core: {}
       - name: <joiner-site>
         role: joiner
         joins: <founder-site>
         classes:
           core: {}
 ```
+
+The founder's entry lists the classes its site runs; a grown goatlite's config
+already has it, so add only the joiner's.
 
 1. **The joiner's declaration.** Nothing writes a joiner's group_vars for you:
    `ops/scripts/goatlite-render.py` and `ops/scripts/example-site.py` write a
@@ -198,8 +237,9 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
 
    `join-node` mints the joiner's key with the groups the founder's peer
    holds, so phase 10 fails unless the founder's box is on its own mesh. Check
-   on the founder's box: `netbird status` must show the management service
-   connected. A goatlite founder on a LAN may not be: its box may have no
+   on the founder's box: `sudo netbird status` must show the management
+   service connected. Phase 12 enrolled the box as root, so without `sudo` it
+   answers "the connection belongs to another user". A goatlite founder on a LAN may not be: its box may have no
    NetBird client, and its `vars.yml` may have no `mesh_enrollment_url`. Then,
    before the run, give the founder's `vars.yml` the same
    `mesh_enrollment_url` line, install the NetBird client on the founder's box
