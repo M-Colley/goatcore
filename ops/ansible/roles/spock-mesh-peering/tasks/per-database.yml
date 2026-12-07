@@ -16,6 +16,16 @@
 #                      (never repset_add_all_tables), always
 #                      synchronize_data := false (see defaults/main.yml
 #                      for the truncate-direction hazard rationale).
+#   repsets:           optional — a list of {name, tables}, for a database
+#                      whose tables go into more than one named repset (an
+#                      admin-store database, ADR 1296: the registry in a set
+#                      of its own, design island-mode-multi-writer.md 9.1 P3).
+#                      `repset` is the one-item form of it.
+#   A table is `schema.table`, or `table` for a table in public.
+#
+# The spock extension is installed in the database here and at each peer: the
+# postgres-spock image installs it only in netbird, and an admin-store
+# database has it from nothing else.
 #
 # The database is configuration and may be one a store's login owns, so every
 # psql here starts with search_path pg_catalog, pg_temp (PGOPTIONS) and names
@@ -26,6 +36,41 @@
 
 - name: "spock-mesh | [{{ spock_db.name }}] refuse a store's schema below its floor at any site"
   ansible.builtin.include_tasks: schema-floors.yml
+
+- name: "spock-mesh | [{{ spock_db.name }}] the named repsets and their schema-qualified tables"
+  ansible.builtin.set_fact:
+    spock_db_repsets: >-
+      {%- set sets = spock_db.repsets | default([spock_db.repset] if spock_db.repset is defined else []) -%}
+      {%- set out = [] -%}
+      {%- for r in sets -%}
+      {%- set _ = out.append({'name': r.name,
+                              'tables': (r.tables | default([])) | map('regex_replace', '^([^.]+)$', 'public.\\1') | list}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "spock-mesh | [{{ spock_db.name }}] install the spock extension"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';
+        CREATE EXTENSION IF NOT EXISTS spock;
+  register: spock_mesh_extension
+  changed_when: (spock_mesh_extension.stdout_lines | first | default('1') | trim) == '0'
 
 - name: "spock-mesh | [{{ spock_db.name }}] grant spock-schema permissions to replicator"
   ansible.builtin.command:
@@ -130,7 +175,7 @@
 # repset is created empty as a precondition for the local pull.
 # ----------------------------------------------------------------------
 
-- name: "spock-mesh | [{{ spock_db.name }}] ensure named repset {{ spock_db.repset.name | default('(none)') }} exists"
+- name: "spock-mesh | [{{ spock_db.name }}] ensure each named repset exists"
   ansible.builtin.command:
     argv:
       - docker
@@ -150,15 +195,17 @@
       - -c
       - >-
         DO $$ BEGIN
+          {% for r in spock_db_repsets %}
           IF NOT EXISTS (
             SELECT 1 FROM spock.replication_set
-            WHERE set_name = '{{ spock_db.repset.name }}'
+            WHERE set_name = '{{ r.name }}'
           ) THEN
-            PERFORM spock.repset_create('{{ spock_db.repset.name }}');
+            PERFORM spock.repset_create('{{ r.name }}');
           END IF;
+          {% endfor %}
         END $$;
   changed_when: true
-  when: spock_db.repset is defined
+  when: spock_db_repsets | length > 0
 
 - name: "spock-mesh | [{{ spock_db.name }}] the guard and the ledger go only into a database postgres owns"
   ansible.builtin.command:
@@ -307,27 +354,57 @@
             SELECT 1 FROM spock.replication_set_table r
             JOIN spock.replication_set s ON s.set_id = r.set_id
             JOIN spock.local_node n ON n.node_id = s.set_nodeid
-            WHERE s.set_name = '{{ spock_db.repset.name }}'
-              AND r.set_reloid = 'public.{{ item }}'::regclass
+            WHERE s.set_name = '{{ spock_repset_table.0.name }}'
+              AND r.set_reloid = '{{ spock_repset_table.1 }}'::regclass
           ) THEN
             PERFORM spock.repset_add_table(
-              set_name := '{{ spock_db.repset.name }}',
-              relation := 'public.{{ item }}'::regclass,
+              set_name := '{{ spock_repset_table.0.name }}',
+              relation := '{{ spock_repset_table.1 }}'::regclass,
               synchronize_data := false
             );
           END IF;
         END $$;
   changed_when: true
-  loop: "{{ spock_db.repset.tables | default([]) }}"
+  loop: "{{ spock_db_repsets | subelements('tables') }}"
   loop_control:
-    label: "{{ spock_db.repset.name | default('') }} += public.{{ item }}"
-  when: spock_db.repset is defined
+    loop_var: spock_repset_table
+    label: "{{ spock_repset_table.0.name }} += {{ spock_repset_table.1 }}"
 
 # Remote-side preconditions FIRST: sub_create validates the provider at
 # create time — it dials the provider DSN and resolves node + requested
 # replication sets, so the peer's node AND the named repset must exist
 # before the local subscription is created (caught by the harness
 # [default] always exists, a named 64R repset does not).
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: install the spock extension on each peer"
+  # Cold-start precondition, as the grants below: the peer's database may not
+  # have had its own role pass yet.
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';
+        CREATE EXTENSION IF NOT EXISTS spock;
+  register: spock_mesh_peer_extension
+  changed_when: (spock_mesh_peer_extension.stdout_lines | first | default('1') | trim) == '0'
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] spock extension on {{ item.inventory_hostname }}"
+
 - name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure spock-schema grants for replicator on each peer"
   # Cold-start precondition, same class as the peer node/repset tasks:
   # sub_create's provider-side spock.node_info() call runs as `replicator`
@@ -395,7 +472,7 @@
     label: "[{{ spock_db.name }}] {{ item.node_name }} on {{ item.inventory_hostname }}"
 
 
-- name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure named repset exists on each peer (precondition for local pull)"
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure each named repset exists on each peer (precondition for local pull)"
   # The local subscription below pulls the repset BY NAME from the peer's
   # postgres — on first wiring the peer may not have run its own role pass
   # yet, so the named repset wouldn't exist there. Create it empty
@@ -420,19 +497,21 @@
       - -c
       - >-
         DO $$ BEGIN
+          {% for r in spock_db_repsets %}
           IF NOT EXISTS (
             SELECT 1 FROM spock.replication_set
-            WHERE set_name = '{{ spock_db.repset.name }}'
+            WHERE set_name = '{{ r.name }}'
           ) THEN
-            PERFORM spock.repset_create('{{ spock_db.repset.name }}');
+            PERFORM spock.repset_create('{{ r.name }}');
           END IF;
+          {% endfor %}
         END $$;
   changed_when: true
   delegate_to: "{{ item.inventory_hostname }}"
   loop: "{{ spock_mesh_target_peers }}"
   loop_control:
-    label: "[{{ spock_db.name }}] repset {{ spock_db.repset.name | default('') }} on {{ item.inventory_hostname }}"
-  when: spock_db.repset is defined
+    label: "[{{ spock_db.name }}] repsets {{ spock_db_repsets | map(attribute='name') | join(', ') }} on {{ item.inventory_hostname }}"
+  when: spock_db_repsets | length > 0
 
 
 - name: "spock-mesh | [{{ spock_db.name }}] local-side: ensure subscription pulling FROM each peer"

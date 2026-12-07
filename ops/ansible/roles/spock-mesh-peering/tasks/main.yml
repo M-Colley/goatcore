@@ -288,9 +288,13 @@
     public: true
   when: (spock_mesh_schema_floor | default({})) | length > 0
 
+- name: "spock-mesh | the databases this run wires (spock_mesh_databases less spock_mesh_skip_databases)"
+  ansible.builtin.set_fact:
+    spock_mesh_wired_databases: "{{ spock_mesh_databases | rejectattr('name', 'in', spock_mesh_skip_databases) | list }}"
+
 - name: "spock-mesh | run the full peering pass for each federated database"
   ansible.builtin.include_tasks: per-database.yml
-  loop: "{{ spock_mesh_databases }}"
+  loop: "{{ spock_mesh_wired_databases }}"
   loop_control:
     loop_var: spock_db
     label: "{{ spock_db.name }} (repsets: {{ spock_db.replication_sets | join(',') }})"
@@ -303,6 +307,6 @@
     msg: |
       spock-mesh-peering for {{ site_id }}: PASS
         local node:    {{ spock_mesh_local_node_name }} ({{ spock_mesh_local_publisher_host }})
-        databases:     {{ spock_mesh_databases | map(attribute='name') | list | join(', ') }}
+        databases:     {{ spock_mesh_wired_databases | map(attribute='name') | list | join(', ') }}{{ (' (skipped: ' ~ (spock_mesh_skip_databases | join(', ')) ~ ')') if spock_mesh_skip_databases | length > 0 else '' }}
         peers wired:   {{ spock_mesh_target_peers | length }}
-        directional edges replicating: {{ spock_mesh_target_peers | length * 2 * (spock_mesh_databases | length) }}
+        directional edges replicating: {{ spock_mesh_target_peers | length * 2 * (spock_mesh_wired_databases | length) }}

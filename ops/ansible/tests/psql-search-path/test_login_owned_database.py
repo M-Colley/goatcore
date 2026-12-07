@@ -338,6 +338,8 @@ def g_spock():
              and t["ansible.builtin.command"]["argv"][t["ansible.builtin.command"]["argv"].index("-d") + 1] != "postgres"]
     ctx = {"hostvars": {"h": {}}, "item": "items", "spock_mesh_postgres_container": SP,
            "spock_db": {"name": db, "repset": {"name": "login_set"}, "replication_sets": ["login_set"]},
+           "spock_db_repsets": [{"name": "login_set", "tables": ["public.items"]}],
+           "spock_repset_table": [{"name": "login_set", "tables": ["public.items"]}, "public.items"],
            "spock_mesh_replicator_user": "replicator", "spock_mesh_replicator_password": PW,
            "spock_mesh_local_node_name": "n_here", "spock_mesh_local_publisher_host": "127.0.0.1",
            "spock_mesh_synchronize_data": False, "spock_mesh_forward_origins": []}
@@ -1280,6 +1282,8 @@ def g_login_objects_spock():
     path = "ops/ansible/roles/spock-mesh-peering/tasks/per-database.yml"
     ctx = {"hostvars": {"h": {}}, "item": "items", "spock_mesh_postgres_container": SP,
            "spock_db": {"name": db, "repset": {"name": "login_set"}, "replication_sets": ["login_set"]},
+           "spock_db_repsets": [{"name": "login_set", "tables": ["public.items"]}],
+           "spock_repset_table": [{"name": "login_set", "tables": ["public.items"]}, "public.items"],
            "spock_mesh_replicator_user": "replicator", "spock_mesh_replicator_password": PW,
            "spock_mesh_local_node_name": "n_here", "spock_mesh_local_publisher_host": "127.0.0.1",
            "spock_mesh_synchronize_data": False, "spock_mesh_forward_origins": []}

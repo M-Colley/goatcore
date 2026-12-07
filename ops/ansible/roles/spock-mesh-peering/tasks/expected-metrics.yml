@@ -1,7 +1,8 @@
 ---
 # What this site's subscriptions should be, for the SpockMeshSubscriptionsMissing
 # alert (ops/compose/mgmt-host/monitoring/rules/spock.yml): one
-# spock_mesh_expected_subscriptions{datname} per database this role wires, the
+# spock_mesh_expected_subscriptions{datname} per database this role wires (a
+# database in spock_mesh_skip_databases has none), the
 # number of peer sites it wires that database to. It is written from the
 # deployment's declared peers (the inventory walk above), so a subscription
 # that was never created, or never started, still counts against what
@@ -24,6 +25,6 @@
     content: |
       # HELP spock_mesh_expected_subscriptions Mesh subscriptions this site should hold in a replicated database: one per declared peer site.
       # TYPE spock_mesh_expected_subscriptions gauge
-      {% for db in spock_mesh_databases %}
+      {% for db in spock_mesh_databases | rejectattr('name', 'in', spock_mesh_skip_databases | default([])) %}
       spock_mesh_expected_subscriptions{datname="{{ db.name }}"} {{ spock_mesh_target_peers | length }}
       {% endfor %}

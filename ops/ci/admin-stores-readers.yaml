@@ -90,9 +90,15 @@ files:
   - path: ops/ansible/roles/spock-mesh-peering/defaults/main.yml
     class: follows-flag
     why: the schema floor is keyed by store and read where the store role puts it; the replication-set example is the old layout, which no goatnet replicates (rollout step 5 names goat_admin)
-  - glob: ops/ansible/roles/spock-mesh-peering/tests/**
+  - glob: ops/ansible/roles/spock-mesh-peering/tests/schema-floor/**
     class: follows-flag
     why: the schema-floor test reads the floor under both values of the flag
+  - glob: ops/ansible/roles/spock-mesh-peering/tests/group_vars/**
+    class: schema
+    why: the 2-node test's goat_admin entry names each store's schema in goat_admin (portal_registry.vendors and the console's two)
+  - path: ops/ansible/roles/spock-mesh-peering/tests/run-test.sh
+    class: schema
+    why: makes goat_admin with the three store schemas in a throwaway container and checks a row of each replicates
   - path: ops/scripts/portal_registry_pg.py
     class: follows-flag
     why: reads the registry where the goatnet's group_vars and the store role's defaults put it; portal_registry is the default when the caller names no goatnet

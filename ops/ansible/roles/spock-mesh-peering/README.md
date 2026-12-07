@@ -128,6 +128,11 @@ Tunables (defaults in `defaults/main.yml`):
 - `spock_mesh_databases` — Block 64R (ADR 1084) multi-database list; default
   is one entry built from the two legacy vars above, preserving pre-64R
   behavior exactly.
+- `spock_mesh_skip_databases` (default `[]`) — names of entries in
+  `spock_mesh_databases` this run leaves alone (no extension, repset, node,
+  subscription or expected-subscriptions line). join-node passes
+  `[goat_admin]` while it seeds and wires the mesh, then wires `goat_admin`
+  once the admin stores' schemas exist.
 
 ## Multi-database + curated repsets (Block 64R, ADR 1084)
 
@@ -150,6 +155,14 @@ spock_mesh_databases:
       name: netbird_mgmt
       tables: "{{ spock_mesh_netbird_mgmt_tables }}"   # ADR 1084 curated 20
 ```
+
+An entry's `repsets` key is a list of `{name, tables}`, for a database whose
+tables go into more than one named repset. A table is `schema.table`, or
+`table` for one in `public`. The pass installs the spock extension in each
+database, here and at each peer. The admin stores in `goat_admin`
+(`admin_stores_shared_database: true`, ADR 1296) are the entry
+`spock_mesh_goat_admin_database` in `defaults/main.yml`: the registry in its
+own set, the console's two stores in `id_console`.
 
 Do NOT add kratos/hydra entries here — the `ory-narrow-repset` role (Phase
 7D, `ory_spock_enabled`) owns Ory federation end-to-end, including its own

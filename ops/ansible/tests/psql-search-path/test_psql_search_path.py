@@ -229,6 +229,8 @@ def main() -> int:
                                      "site_id": "s", "db": DB, "table": "vendors"},
             "spock_mesh_postgres_container": CONTAINER,
             "spock_db": {"name": DB, "repset": {"name": "r"}, "replication_sets": ["r"]},
+            "spock_db_repsets": [{"name": "r", "tables": ["public.vendors"]}],
+            "spock_repset_table": [{"name": "r", "tables": ["public.vendors"]}, "public.vendors"],
             # schema-floor.yml reads one store's schema_migrations, here in public
             "spock_floor": {"store": "a_store", "version": 1, "schema": "public"},
             "spock_mesh_replicator_user": "r", "spock_mesh_local_node_name": "n",
@@ -239,14 +241,16 @@ def main() -> int:
     print("SHOW search_path through each command's real argv, in a database its login owns")
     show = []
     for name in [
+        'spock-mesh | [{{ spock_db.name }}] install the spock extension',
         'spock-mesh | [{{ spock_db.name }}] grant spock-schema permissions to replicator',
         'spock-mesh | [{{ spock_db.name }}] ensure local Spock node {{ spock_mesh_local_node_name }} exists',
         'spock-mesh | [{{ spock_db.name }}] self-heal local node interface host if it drifted from {{ spock_mesh_local_publisher_host }}',
-        "spock-mesh | [{{ spock_db.name }}] ensure named repset {{ spock_db.repset.name | default('(none)') }} exists",
+        'spock-mesh | [{{ spock_db.name }}] ensure each named repset exists',
         'spock-mesh | [{{ spock_db.name }}] curate repset membership per-table',
+        'spock-mesh | [{{ spock_db.name }}] remote-side: install the spock extension on each peer',
         'spock-mesh | [{{ spock_db.name }}] remote-side: ensure spock-schema grants for replicator on each peer',
         'spock-mesh | [{{ spock_db.name }}] remote-side: ensure peer node exists (idempotent precondition)',
-        'spock-mesh | [{{ spock_db.name }}] remote-side: ensure named repset exists on each peer (precondition for local pull)',
+        'spock-mesh | [{{ spock_db.name }}] remote-side: ensure each named repset exists on each peer (precondition for local pull)',
         'spock-mesh | [{{ spock_db.name }}] local-side: ensure subscription pulling FROM each peer',
         'spock-mesh | [{{ spock_db.name }}] remote-side: ensure subscription pulling FROM local site',
         'spock-mesh | [{{ spock_db.name }}] wait for local subs to report `replicating`',

@@ -15,6 +15,17 @@ spock_mesh_databases:
     repset:
       name: test_mgmt
       tables: [spock_repset_smoke]
+  # An admin-store database (ADR 1296): one database, goat_admin, with each
+  # store's tables in its own schema and the registry in a replication set of
+  # its own (design island-mode-multi-writer.md 9.1 P3). run-test.sh creates
+  # the database and the tables, and no spock extension: the role installs it.
+  - name: goat_admin
+    replication_sets: [portal_registry, id_console]
+    repsets:
+      - name: portal_registry
+        tables: [portal_registry.vendors]
+      - name: id_console
+        tables: [id_console_onboard.onboard_proposals, id_console_orgs.orgs]
 
 # The fixture has no NetBird tables for the revocation guard to attach to;
 # the guard is covered by ops/postgres/spock/tests/partition-revoke.

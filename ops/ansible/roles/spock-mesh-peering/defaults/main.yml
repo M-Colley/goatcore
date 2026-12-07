@@ -95,6 +95,13 @@ spock_mesh_databases:
   - name: "{{ spock_mesh_database }}"
     replication_sets: "{{ spock_mesh_replication_sets }}"
 
+# Databases of spock_mesh_databases this run leaves alone, by name: no spock
+# extension, repset, node or subscription in them, and no expected
+# subscriptions for them. join-node passes [goat_admin] while it seeds and
+# wires the mesh, before the admin stores' schemas exist there, and wires
+# goat_admin in a later run without it.
+spock_mesh_skip_databases: []
+
 # The lowest version a store's own schema (its schema_migrations table) must
 # be at, here and at every peer, before this role wires the database the
 # store is in into replication (tasks/schema-floor.yml). Keyed by store: an
@@ -258,6 +265,26 @@ spock_mesh_netbird_mgmt_tables:
 #
 # Rows are seeded by site-seed-from-peer.yml before the subscription, as for
 # netbird: membership is added with synchronize_data false.
+#
+# With admin_stores_shared_database true the three stores are schemas of
+# goat_admin (ADR 1296 D1), and a goatnet born on goat_admin replicates it as
+# the one entry below: the registry's set and the console's set, each table
+# named with its store's schema (tasks/per-database.yml installs the spock
+# extension there and adds each table by its qualified name):
+#
+#   spock_mesh_databases:
+#     - "{{ spock_mesh_goat_admin_database }}"
+spock_mesh_goat_admin_database:
+  name: "{{ admin_stores_database }}"
+  replication_sets: [portal_registry, id_console]
+  repsets:
+    - name: portal_registry
+      tables: "{{ spock_mesh_portal_registry_tables | map('regex_replace', '^', portal_db_schema ~ '.') | list }}"
+    - name: id_console
+      tables: >-
+        {{ (spock_mesh_id_console_onboard_tables | map('regex_replace', '^', id_admin_console_onboard_db_schema ~ '.') | list)
+           + (spock_mesh_id_console_orgs_tables | map('regex_replace', '^', id_admin_console_org_db_schema ~ '.') | list) }}
+
 spock_mesh_portal_registry_tables:
   - vendors
   - topics
