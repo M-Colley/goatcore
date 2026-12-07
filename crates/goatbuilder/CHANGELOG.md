@@ -10,6 +10,138 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.1 — 2026-12-07
+
+### For someone deploying
+
+#### Added: a scapegoat machine joins SCAPEGOAT alone, a class never delegable (ADR 1300)
+
+`join-node --class scapegoat` now mints the machine's setup key with its account's
+`SCAPEGOAT` group alone, where before the run was refused at its first phase (GB-430).
+The class has the vendor gateway's shape (ADR 1300): its rules, which each deployment's
+intents carry, let it reach the core router's fabric port and the mesh nameserver, and
+let only `PLATFORM-ADMIN` reach it, on tcp 22. Only the scapegoat
+type may declare it. A site whose taxonomy lacks the group, or whose rule intents give
+`PLATFORM-ADMIN` no one-way SSH rule to it, refuses the run before the machine changes
+(GB-431). The public `zagros` taxonomy lists the class with no rules. (#2485)
+
+#### Fixed: the partner's SPIRE bundle refresh reaches our bundle endpoint
+
+The edge's inbound SPIRE forward (phase 13) sent the partner's bundle fetch to
+port 8443 on our core, the link's bundle port, where nothing listens: roles/spire
+publishes the bundle endpoint on `spire_federation_bundle_host_port` (8444). The
+fetch ended in EOF and phase 14's SPIRE rows failed. The forward now targets
+`peering_spire_server_bundle_port`, which defaults to
+`spire_federation_bundle_host_port`, and the core's host firewall rule
+`spire-bundle` admits that port (#2634).
+
+#### Fixed: join-node mirrors on every peer an island-mode joiner names, not only its founder
+
+In island mode (`inter_site_spock_topology: explicit`), a joining site's Spock wiring checks the
+reverse subscription on every peer its `inter_site_spock_peers` names. `goatbuilder join-node`
+phase 13 now runs the mirror (`spock-mesh-wire.yml` limited to the peer, with
+`inter_site_spock_peers` set to the joiner) on each of those peers after the founder's, before
+the joiner's second Spock wiring; it ran on the founder only, so that wiring stopped at the
+first other peer. A joiner with no explicit topology runs what it did before (#2547).
+
+#### Fixed: phase 14 starts our round-trip responder on our core
+
+Nothing on a goatnet stood up with goatbuilder acknowledged the partner's
+round-trip nonce, so phase 14's round trip failed with no acknowledgement.
+Phase 14 now starts `responder.py` on our core for the partner, over the same
+ssh it runs the round trip over, and leaves it running for the partner's own
+phase 14; a later run keeps it, or replaces it when `responder.py` changed. Set
+`FED_ACCEPTANCE_RESPONDER=0` to start your own instead (#2635).
+
+#### Changed: goatbuilder release --dry-run prints each command the real run starts
+
+The dry run of `goatbuilder release` lists, under its table, every command the real
+run starts, whole and in order: the worktree, tag and push, `pr-land.sh`, the intent
+signing, `assemble.sh`, `door-open.sh` and the acceptance run. A step goatbuilder does
+in its own process is printed as the `goatbuilder -C <tree> promote …` or `pins` line
+that does the same step, marked `#`. Worktree, branch and body-file names and the image
+digest are known only when a real run starts, and the page says so (#2629).
+
+#### Added: phase 13 installs scapegoat on a scapegoat machine, where the goatnet opts in
+
+The public pins carry an opt-in row `scapegoat` at scapegoat-v0.1.0, whose SHA256SUMS
+is keyless-signed by scapegoat's release workflow. A goatnet that lists it under
+`opt_in:` gets it on its scapegoat machines' groups, and join-node phase 13 runs
+`ops/ansible/scapegoat-deploy.yml` there: it writes the machine's host_vars
+`scapegoat_toml` to `/etc/scapegoat/scapegoat.toml` and runs the verified archive's own
+`deploy/install.sh`. A second run with nothing changed restarts nothing; a changed
+`scapegoat_toml` restarts the service. A machine with no `scapegoat_toml` is refused
+before anything is installed (GB-604). (#2449)
+
+#### Fixed: a joining site gets its identity admin console; the hub writes its client id-console-<site_id>
+
+`id-admin-console-deploy.yml` wrote the console's Hydra client itself, a write only the
+hub may make, so at a joining site it stopped with GB-562. When the joining site runs
+id-admin-console, `join-node` now checks the hub in phase 3, has the hub write the client
+`id-console-<site_id>` in phase 13 just before the console play, and runs that play with
+`id_admin_console_oidc_client_at_hub=true`. A goatnet with no hub play or no
+`goatnet_hub_site` is refused before any phase with GB-513 (#2643).
+
+#### Fixed: a joining site's obs machine passes phase 15 when Grafana runs on it
+
+At a site with an obs machine of its own, phase 15 of that machine's `join-node` failed the
+acceptance row `fenced-surface-oidc-client-exists`: the end-state model expected Grafana's
+sign-in client of the site's issuer, and Grafana on an obs machine signs in only at the
+operator IdP, when `operator_idp_enabled` is on. The model no longer expects that client there
+(#2648).
+
+#### Fixed: serde_json 1.0.157, past RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+
+goatbuilder and the other Rust components build with serde_json 1.0.157. Before it,
+parsing a JSON value from untrusted input could overflow the stack (RUSTSEC-2026-0650),
+and deserializing a `RawValue` from a map skipped JSON validation (RUSTSEC-2026-0649).
+Every lockfile the cargo-audit workflow scans moves to 1.0.157: the root, `crates`,
+`ops/grant-crypto/sdk`, `ops/grant-crypto/keyd`, `ops/federation/republisher` and
+`ops/provenance`.
+
+#### Fixed: standup refuses a founder whose goat_ca_id names a different CA from its cert manifest
+
+A founder site's CA id is one value: `mint-site-certs.sh` makes the CA the site's cert manifest
+names (`ca.ca_id` in `ops/enrollment/manifests/<site>-certs.yaml`), and phase 12 signs the portal's
+certificate under `goat_ca_id` in the site's group_vars. When the two differ, `goatbuilder standup`,
+its dry run included, now stops before phase 1 and names both files and both values (GB-617), where
+before the run went on to fail at phase 12. Tutorial 1 item 6 says to set both to the same id. (#2650)
+
+#### Added: goatbuilder bundle --sign, and a run names who signed its bundle
+
+`goatbuilder bundle --sign` signs the bundle's `manifest.json` keylessly with
+cosign, as you, and writes `manifest.json.sigstore.json` beside it, so whoever
+receives the bundle can see who built it. The signature is optional: a run
+checks each item against its own checkout and does not need it. `standup
+--bundle` and `join-node --bundle` name the signer of a signature that
+verifies, refuse a bundle whose signature does not verify before phase 1
+(GB-621), and say a bundle with no signature is unsigned. A signing that fails
+leaves the bundle complete and unsigned (GB-620) (#2654).
+
+#### Fixed: an inline network tap's deploy no longer fails on a correct machine
+
+Network taps now run goatrope 0.4.2. On 0.4.1, an inline tap's `goatrope deploy` could check the
+machine before the recorder had brought the bridge up, read the bridge down and its ports not
+forwarding, and fail phase 13. 0.4.2 waits, up to 30 seconds, for the bridge to be up and every
+port to forward before it checks (#2646).
+
+#### Added: a running line for each step that runs at the same time as others
+
+The observability legs, the image pull, phase 12's waves and the relay renewal
+proof each print their own running line while they run, named by the step and
+showing the task its log last named. On a terminal the running steps are one
+block, one line each in the order they started, redrawn in place; in a pipe or
+a log each prints its own `running` line every 30 seconds; with `--progress
+json` each is a `step-running` event whose `node` names the step (#2655).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
 ## 0.18.0 — 2026-12-07
 
 0.18.0 carries 0.17.0, which was withdrawn before its tag: this section is everything merged since 0.16.0.

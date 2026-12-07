@@ -216,7 +216,8 @@
   ],
   "flags": {
    "--all": false,
-   "--env": true
+   "--env": true,
+   "--group": true
   },
   "values": {
    "--color": [
@@ -874,6 +875,7 @@
    }
   ],
   "flags": {
+   "--and-retire": false,
    "--as": true,
    "--back": false,
    "--compromised": false,
