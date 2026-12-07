@@ -30,6 +30,7 @@ updates:
       - /ops/federation-e2e/host
       - /ops/netbird
       - /ops/onboard-runner
+      - /ops/ory-fips
       - /ops/postgres/spock
       - /ops/secwatch
       - /ops/smoketest

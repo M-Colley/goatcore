@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# Probe for the Ory images built on the Go Cryptographic Module (row 1 of
+# docs/design/validated-encryption-every-hop.md, probe spec in its section 2).
+#
+# Usage: ops/ory-fips/tests/probe.sh <kratos-image> <hydra-image>
+#
+# It proves, against the running containers:
+#   1. The module. Each binary was built with GOFIPS140=v1.0.0-c2097c7c (the
+#      snapshot CMVP certificate 5247 covers), and the serving process runs
+#      the module in approved mode, read from the process's own environment:
+#      Kratos with GODEBUG=fips140=only, Hydra with GODEBUG=fips140=on (Hydra
+#      v2.3.0 stops under `only`; see the Dockerfile).
+#   2. The hop accepts an approved handshake. Kratos and Hydra serve TLS on
+#      their public and admin ports; TLS 1.3 with TLS_AES_256_GCM_SHA384 and
+#      ECDHE P-256 connects, and the server certificate verifies.
+#   3. The hop refuses what it must. TLS 1.3 offering only
+#      TLS_CHACHA20_POLY1305_SHA256, TLS 1.2 offering only
+#      ECDHE-ECDSA-CHACHA20-POLY1305, and key exchange offering only X25519
+#      are each refused. A Go TLS server outside approved mode accepts all
+#      three, so the refusal is the module enforcing approved mode at runtime.
+#   4. Sign-in still works end to end in those modes: a Kratos password
+#      login, then a Hydra authorization-code flow for that identity, the ID
+#      token's RS256 signature verified against Hydra's published keys, and
+#      the access token introspected as active.
+#
+# Kratos and Hydra cannot require a client certificate on their own ports;
+# the mutual half of the hop into them is the front door's (row 7). The probe's
+# database connection is local to the probe and plain; database TLS is row 5.
+#
+# Needs: docker, openssl, curl, python3. Runs on bash 3.2.
+set -euo pipefail
+
+KRATOS_IMAGE="${1:?usage: probe.sh <kratos-image> <hydra-image>}"
+HYDRA_IMAGE="${2:?usage: probe.sh <kratos-image> <hydra-image>}"
+PG_IMAGE="${PG_IMAGE:-postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412}"
+MODULE="v1.0.0-c2097c7c"
+
+KP="${KRATOS_PUBLIC_PORT:-24633}"
+KA="${KRATOS_ADMIN_PORT:-24634}"
+HP="${HYDRA_PUBLIC_PORT:-24644}"
+HA="${HYDRA_ADMIN_PORT:-24645}"
+
+TAG="ory-fips-probe-$$"
+WORK="$(mktemp -d)"
+NET="$TAG"
+FAILS=0
+
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
+die() { printf 'FATAL %s\n' "$*"; exit 1; }
+
+cleanup() {
+    rc=$?
+    if [ "$rc" -ne 0 ] || [ "$FAILS" -ne 0 ]; then
+        for c in kratos hydra; do
+            echo "--- last log lines: $c"
+            docker logs --tail 40 "$TAG-$c" 2>&1 || true
+        done
+    fi
+    docker rm -f "$TAG-kratos" "$TAG-hydra" "$TAG-pg" >/dev/null 2>&1 || true
+    docker network rm "$NET" >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+rand() { openssl rand -hex 16; }
+
+# --- certificates: a throwaway CA and one ec-p256 server certificate -------
+cd "$WORK"
+mkdir -p ory
+openssl ecparam -name prime256v1 -genkey -noout -out ca.key 2>/dev/null
+openssl req -x509 -new -key ca.key -sha256 -days 1 -subj "/CN=ory-fips-probe CA" -out ca.pem 2>/dev/null
+openssl ecparam -name prime256v1 -genkey -noout -out ory/tls.key 2>/dev/null
+openssl req -new -key ory/tls.key -subj "/CN=ory-fips-probe" -out tls.csr 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1,DNS:kratos,DNS:hydra\nextendedKeyUsage=serverAuth\n' > ext.cnf
+openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -sha256 \
+    -extfile ext.cnf -out ory/tls.crt 2>/dev/null
+chmod 0644 ory/tls.key ory/tls.crt
+
+# --- configuration ----------------------------------------------------------
+cat > ory/identity.schema.json <<'EOF'
+{"$id":"probe","$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"traits":{"type":"object","properties":{"email":{"type":"string","format":"email","ory.sh/kratos":{"credentials":{"password":{"identifier":true}}}}},"required":["email"],"additionalProperties":false}}}
+EOF
+
+cat > ory/kratos.yaml <<EOF
+version: v1.3.1
+serve:
+  public:
+    base_url: https://127.0.0.1:${KP}/
+    tls:
+      cert: { path: /etc/config/tls.crt }
+      key: { path: /etc/config/tls.key }
+  admin:
+    base_url: https://kratos:4434/
+    tls:
+      cert: { path: /etc/config/tls.crt }
+      key: { path: /etc/config/tls.key }
+selfservice:
+  default_browser_return_url: https://127.0.0.1:${KP}/
+  flows:
+    login: { ui_url: "https://127.0.0.1:${KP}/login" }
+    registration: { ui_url: "https://127.0.0.1:${KP}/registration" }
+    settings: { ui_url: "https://127.0.0.1:${KP}/settings" }
+    error: { ui_url: "https://127.0.0.1:${KP}/error" }
+  methods:
+    password:
+      enabled: true
+      config: { haveibeenpwned_enabled: false }
+identity:
+  default_schema_id: probe
+  schemas:
+    - { id: probe, url: "file:///etc/config/identity.schema.json" }
+hashers:
+  algorithm: bcrypt
+  bcrypt: { cost: 12 }
+courier:
+  smtp: { connection_uri: "smtp://127.0.0.1:1025/?disable_starttls=true" }
+log: { level: warning }
+EOF
+
+cat > ory/hydra.yaml <<EOF
+serve:
+  tls:
+    enabled: true
+    cert: { path: /etc/config/tls.crt }
+    key: { path: /etc/config/tls.key }
+urls:
+  self:
+    issuer: https://127.0.0.1:${HP}/
+  login: https://127.0.0.1:9/login
+  consent: https://127.0.0.1:9/consent
+oauth2:
+  hashers:
+    algorithm: pbkdf2
+log: { level: warn }
+EOF
+
+PGPW="$(rand)"
+SECRETS_COOKIE="$(rand)"
+SECRETS_CIPHER="$(rand)"
+SECRETS_SYSTEM="$(rand)$(rand)"
+export POSTGRES_PASSWORD="$PGPW" SECRETS_COOKIE SECRETS_CIPHER SECRETS_SYSTEM
+
+# --- bring-up ---------------------------------------------------------------
+docker network create "$NET" >/dev/null
+docker run -d --name "$TAG-pg" --network "$NET" --network-alias pg \
+    -e POSTGRES_PASSWORD "$PG_IMAGE" >/dev/null
+i=0
+until docker exec "$TAG-pg" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do
+    i=$((i + 1)); [ "$i" -lt 60 ] || die "postgres did not become ready"; sleep 1
+done
+for db in kratos hydra; do
+    docker exec -u postgres "$TAG-pg" psql -q -U postgres -c "CREATE DATABASE $db" >/dev/null
+done
+
+KRATOS_DSN="postgres://postgres:${PGPW}@pg:5432/kratos?sslmode=disable"
+HYDRA_DSN="postgres://postgres:${PGPW}@pg:5432/hydra?sslmode=disable"
+
+# The DSN reaches each container from this script's environment by name,
+# never on a command line.
+ory_run() { # <name> <image> <dsn> <extra docker args...> -- <command...>
+    name="$1"; image="$2"; dsn="$3"; shift 3
+    DSN="$dsn" docker run "$@" --network "$NET" -e DSN -e SECRETS_COOKIE -e SECRETS_CIPHER \
+        -e SECRETS_SYSTEM -v "$WORK/ory:/etc/config:ro" "$image" "${ORY_CMD[@]}"
+}
+
+ORY_CMD=(migrate -c /etc/config/kratos.yaml sql -e --yes)
+ory_run kratos-migrate "$KRATOS_IMAGE" "$KRATOS_DSN" --rm >/dev/null \
+    && pass "kratos migrations ran" || die "kratos migrate failed"
+ORY_CMD=(migrate -c /etc/config/hydra.yaml sql -e --yes)
+ory_run hydra-migrate "$HYDRA_IMAGE" "$HYDRA_DSN" --rm >/dev/null \
+    && pass "hydra migrations ran" || die "hydra migrate failed"
+
+ORY_CMD=(serve -c /etc/config/kratos.yaml)
+ory_run kratos "$KRATOS_IMAGE" "$KRATOS_DSN" -d --name "$TAG-kratos" --network-alias kratos \
+    -p "127.0.0.1:${KP}:4433" -p "127.0.0.1:${KA}:4434" >/dev/null
+ORY_CMD=(serve -c /etc/config/hydra.yaml all)
+ory_run hydra "$HYDRA_IMAGE" "$HYDRA_DSN" -d --name "$TAG-hydra" --network-alias hydra \
+    -p "127.0.0.1:${HP}:4444" -p "127.0.0.1:${HA}:4445" >/dev/null
+
+C=(curl -sS --fail-with-body --cacert "$WORK/ca.pem" --max-time 30)
+i=0
+until "${C[@]}" -o /dev/null "https://127.0.0.1:${KA}/admin/health/ready" 2>/dev/null \
+    && "${C[@]}" -o /dev/null "https://127.0.0.1:${HA}/health/ready" 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -ge 90 ]; then
+        "${C[@]}" -o /dev/null "https://127.0.0.1:${KA}/admin/health/ready" || true
+        "${C[@]}" -o /dev/null "https://127.0.0.1:${HA}/health/ready" || true
+        die "kratos and hydra did not become ready over TLS"
+    fi
+    sleep 1
+done
+pass "kratos and hydra ready over TLS"
+
+# --- 1. the module ----------------------------------------------------------
+for c in kratos hydra; do
+    case "$c" in kratos) mode=only ;; hydra) mode=on ;; esac
+    bin="$WORK/$c.bin"
+    docker cp -q "$TAG-$c:/usr/bin/$c" "$bin"
+    if grep -a -q -F "$(printf '\tGOFIPS140=%s' "$MODULE")" "$bin"; then
+        pass "$c binary built with GOFIPS140=$MODULE"
+    else
+        fail "$c binary does not carry GOFIPS140=$MODULE"
+    fi
+    if docker exec "$TAG-$c" cat /proc/1/environ | tr '\0' '\n' | grep -qx "GODEBUG=fips140=$mode"; then
+        pass "$c serving process runs with GODEBUG=fips140=$mode"
+    else
+        fail "$c serving process does not run with GODEBUG=fips140=$mode"
+    fi
+    rm -f "$bin"
+done
+
+# --- 2 and 3. the TLS hops --------------------------------------------------
+tls() { # <port> <openssl s_client args...>; prints the negotiated cipher or nothing
+    port="$1"; shift
+    out="$(openssl s_client -connect "127.0.0.1:${port}" -servername 127.0.0.1 \
+        -CAfile "$WORK/ca.pem" -verify_return_error "$@" </dev/null 2>&1 || true)"
+    if printf '%s\n' "$out" | grep -q 'Verify return code: 0 (ok)'; then
+        printf '%s\n' "$out" | sed -n 's/.*Cipher is \([A-Z0-9_-]*\).*/\1/p' | grep -v '^0000$' | head -1
+    fi
+}
+
+for hop in "kratos-public:$KP" "kratos-admin:$KA" "hydra-public:$HP" "hydra-admin:$HA"; do
+    name="${hop%%:*}"; port="${hop##*:}"
+    got="$(tls "$port" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256)"
+    [ "$got" = "TLS_AES_256_GCM_SHA384" ] \
+        && pass "$name accepts TLS 1.3 AES-256-GCM over P-256, certificate verified" \
+        || fail "$name did not complete TLS 1.3 AES-256-GCM over P-256 (got '${got}')"
+
+    got="$(tls "$port" -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups P-256)"
+    [ -z "$got" ] && pass "$name refuses TLS 1.3 ChaCha20-Poly1305" \
+        || fail "$name accepted TLS 1.3 ChaCha20-Poly1305 ($got)"
+
+    got="$(tls "$port" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305)"
+    [ -z "$got" ] && pass "$name refuses TLS 1.2 ChaCha20-Poly1305" \
+        || fail "$name accepted TLS 1.2 ChaCha20-Poly1305 ($got)"
+
+    got="$(tls "$port" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519)"
+    [ -z "$got" ] && pass "$name refuses X25519-only key exchange" \
+        || fail "$name accepted X25519-only key exchange ($got)"
+done
+
+# --- 4. sign-in end to end --------------------------------------------------
+json() { python3 -I -c 'import json,sys; d=json.load(sys.stdin)
+for k in sys.argv[1].split("."): d=d[k] if not k.isdigit() else d[int(k)]
+print(d)' "$1"; }
+location() { sed -n 's/^[Ll]ocation: *//p' | tr -d '\r' | head -1; }
+query() { python3 -I -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlsplit(sys.argv[1]).query)[sys.argv[2]][0])' "$1" "$2"; }
+
+EMAIL="probe-$(rand | cut -c1-8)@example.org"
+PASSWORD="Probe-$(rand)-pw"
+
+IDENT="$(printf '{"schema_id":"probe","traits":{"email":"%s"},"credentials":{"password":{"config":{"password":"%s"}}}}' "$EMAIL" "$PASSWORD" \
+    | "${C[@]}" -X POST -H 'Content-Type: application/json' --data-binary @- "https://127.0.0.1:${KA}/admin/identities")" \
+    || die "kratos identity create failed: $IDENT"
+IDENT_ID="$(printf '%s' "$IDENT" | json id)"
+
+FLOW="$("${C[@]}" "https://127.0.0.1:${KP}/self-service/login/api")" || die "kratos login flow failed: $FLOW"
+ACTION="$(printf '%s' "$FLOW" | json ui.action)"
+LOGIN="$(printf '{"method":"password","identifier":"%s","password":"%s"}' "$EMAIL" "$PASSWORD" \
+    | "${C[@]}" -X POST -H 'Content-Type: application/json' --data-binary @- "$ACTION")" \
+    || die "kratos password login failed: $LOGIN"
+SESSION="$(printf '%s' "$LOGIN" | json session_token)"
+WHO="$("${C[@]}" -H "X-Session-Token: $SESSION" "https://127.0.0.1:${KP}/sessions/whoami" | json identity.id)"
+[ "$WHO" = "$IDENT_ID" ] && pass "kratos password login returns a session for the identity" \
+    || fail "kratos whoami returned '$WHO', expected '$IDENT_ID'"
+
+REDIRECT="https://127.0.0.1:9/cb"
+CLIENT="$("${C[@]}" -X POST -H 'Content-Type: application/json' "https://127.0.0.1:${HA}/admin/clients" \
+    -d "{\"grant_types\":[\"authorization_code\"],\"response_types\":[\"code\"],\"scope\":\"openid\",\"redirect_uris\":[\"$REDIRECT\"],\"token_endpoint_auth_method\":\"client_secret_basic\"}")" \
+    || die "hydra client create failed: $CLIENT"
+CID="$(printf '%s' "$CLIENT" | json client_id)"
+CSECRET="$(printf '%s' "$CLIENT" | json client_secret)"
+
+JAR="$WORK/jar"
+STATE="$(rand)"; NONCE="$(rand)"
+B=("${C[@]}" -c "$JAR" -b "$JAR" -o /dev/null -D -)
+LOC="$("${B[@]}" "https://127.0.0.1:${HP}/oauth2/auth?client_id=${CID}&response_type=code&scope=openid&redirect_uri=${REDIRECT}&state=${STATE}&nonce=${NONCE}" | location)"
+LC="$(query "$LOC" login_challenge)"
+NEXT="$("${C[@]}" -X PUT -H 'Content-Type: application/json' -d "{\"subject\":\"$IDENT_ID\"}" \
+    "https://127.0.0.1:${HA}/admin/oauth2/auth/requests/login/accept?login_challenge=${LC}" | json redirect_to)"
+LOC="$("${B[@]}" "$NEXT" | location)"
+CC="$(query "$LOC" consent_challenge)"
+NEXT="$("${C[@]}" -X PUT -H 'Content-Type: application/json' -d '{"grant_scope":["openid"]}' \
+    "https://127.0.0.1:${HA}/admin/oauth2/auth/requests/consent/accept?consent_challenge=${CC}" | json redirect_to)"
+LOC="$("${B[@]}" "$NEXT" | location)"
+CODE="$(query "$LOC" code)"
+[ "$(query "$LOC" state)" = "$STATE" ] || fail "hydra returned a different state"
+
+TOKENS="$("${C[@]}" -u "${CID}:${CSECRET}" -d grant_type=authorization_code -d "code=${CODE}" \
+    --data-urlencode "redirect_uri=${REDIRECT}" "https://127.0.0.1:${HP}/oauth2/token")" \
+    || die "hydra token exchange failed: $TOKENS"
+pass "hydra authorization-code flow issued tokens for the kratos identity"
+
+JWKS="$("${C[@]}" "https://127.0.0.1:${HP}/.well-known/jwks.json")"
+printf '%s' "$TOKENS" > "$WORK/tokens.json"
+printf '%s' "$JWKS" > "$WORK/jwks.json"
+if python3 -I - "$WORK/tokens.json" "$WORK/jwks.json" "https://127.0.0.1:${HP}/" "$CID" "$IDENT_ID" "$NONCE" <<'PY'
+# RS256 (RSASSA-PKCS1-v1_5 with SHA-256) verified with the standard library only.
+import base64, hashlib, json, sys
+tokens, jwks, iss, aud, sub, nonce = sys.argv[1:7]
+idt = json.load(open(tokens))["id_token"]
+def b64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+h, p, s = idt.split(".")
+hdr, claims = json.loads(b64(h)), json.loads(b64(p))
+assert hdr["alg"] == "RS256", hdr
+key = next(k for k in json.load(open(jwks))["keys"] if k["kid"] == hdr["kid"])
+n = int.from_bytes(b64(key["n"]), "big"); e = int.from_bytes(b64(key["e"]), "big")
+k = (n.bit_length() + 7) // 8
+em = pow(int.from_bytes(b64(s), "big"), e, n).to_bytes(k, "big")
+di = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256((h + "." + p).encode()).digest()
+assert em == b"\x00\x01" + b"\xff" * (k - len(di) - 3) + b"\x00" + di, "signature does not verify"
+assert claims["iss"] == iss and aud in claims["aud"] and claims["sub"] == sub and claims["nonce"] == nonce, claims
+print("id_token RS256 signature verified; key %d bits; iss, aud, sub and nonce match" % n.bit_length())
+PY
+then pass "hydra ID token verifies against hydra's published keys"
+else fail "hydra ID token did not verify"
+fi
+
+ACCESS="$(printf '%s' "$TOKENS" | json access_token)"
+INTRO="$("${C[@]}" -d "token=${ACCESS}" "https://127.0.0.1:${HA}/admin/oauth2/introspect")"
+if [ "$(printf '%s' "$INTRO" | json active)" = "True" ] && [ "$(printf '%s' "$INTRO" | json sub)" = "$IDENT_ID" ]; then
+    pass "hydra introspects the access token as active for the identity"
+else
+    fail "hydra introspection: $INTRO"
+fi
+
+if [ "$FAILS" -ne 0 ]; then
+    echo "ory-fips probe: $FAILS check(s) failed"
+    exit 1
+fi
+echo "ory-fips probe: every check passed"

@@ -1,6 +1,6 @@
 # Validated encryption on every hop
 
-**Status:** designed, being built. No component in this document has changed yet. The only component on a validated module today is the data router's FIPS image (`ops/zenoh/pqc-image/Dockerfile.fips`). Decision record: [ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md), which also holds the inventory of all 96 hops and their protection today.
+**Status:** designed, being built. Row 1 is built and measured: Kratos and Hydra images on the Go Cryptographic Module, with a probe that passes in CI; goatnets still run the upstream images until the deployment row moves their pins. The only component on a validated module in a running goatnet today is the data router's FIPS image (`ops/zenoh/pqc-image/Dockerfile.fips`). Decision record: [ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md), which also holds the inventory of all 96 hops and their protection today.
 
 Every hop between two goat services will be TLS, with both ends authenticated, on a FIPS 140-3 validated module. This applies on one machine as well as between machines. Each component lands in its own pull request, together with a probe that proves at runtime both the module and the TLS hop. Building runs alongside goatbuilder 1.0 and never takes a 1.0 slot. Validation and deployment are the first rows after 1.0 in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md).
 
@@ -10,7 +10,7 @@ The components are built smallest first. Each row is one pull request. A row's s
 
 | # | Component | What changes | State |
 |---|---|---|---|
-| 1 | Sign-in: Ory Kratos and Hydra | Images built from the pinned upstream tags with Go's FIPS 140-3 module (`GOFIPS140`), run with `GODEBUG=fips140=on`, and `fips140=only` if sign-in still works end to end. These replace the mirrored upstream `oryd/kratos` and `oryd/hydra` images | designed |
+| 1 | Sign-in: Ory Kratos and Hydra | `ops/ory-fips/Dockerfile` builds Kratos v1.3.1 and Hydra v2.3.0 from their upstream release commits with `GOFIPS140=v1.0.0-c2097c7c`, without cgo, published as `goat-ory-kratos-fips` and `goat-ory-hydra-fips` by `ory-fips-image.yml`. Kratos runs with `GODEBUG=fips140=only`, Hydra with `fips140=on` (§5). `ops/ory-fips/tests/probe.sh` proves the module, TLS on all four ports, and sign-in end to end on amd64 and arm64; run against the upstream images it fails 16 checks. Not yet deployed: the role default, `canonical-set.yaml` and the compose fallbacks still name the upstream images, and move with the deployment row (§6) | built, measured |
 | 2 | Boundary host | Every TLS endpoint it serves runs on the same AWS-LC FIPS module as the data router. The boundary monitor serves TLS. strongSwan's `openssl` plugin runs against a validated OpenSSL FIPS provider ([ADR 1263](../adr/1263-simple-boundary-node-partner-ipsec-gateway-fails-closed-and-real-data-needs-a-validated-module.md) decision 8). WireGuard stays and is listed as not approved (§4) | designed |
 | 3 | grant-crypto | The Rust core, grant-keyd and the Go reference move to validated modules: Rust on `aws-lc-rs` with its `fips` feature, in place of RustCrypto and `ring`; Go built with `GOFIPS140`. ML-KEM for suite `v2-x25519-mlkem768` comes from the module only if ML-KEM is inside its validated boundary (§5) | designed |
 | 4 | One `aws-lc-fips-sys` pin | The data router image (0.13.11, `ops/zenoh/pqc-image/Dockerfile.fips:50`), fips-probe (0.13.13, `ops/zenoh/pqc-image/fips-probe/Cargo.toml:34`, which in fact links 0.14.4 through `aws-lc-rs` 1.19.0) and grant-crypto share one pin. A build check refuses any second version | designed |
@@ -37,7 +37,7 @@ A component counts as validated only when its probe passes and the CMVP certific
 | Module | Used by | CMVP certificate | State |
 |---|---|---|---|
 | AWS-LC FIPS 3.1.0 (`aws-lc-fips-sys` 0.13.x) | data router FIPS image | 5298 (dynamic), 5314 (static), as cited in `ops/zenoh/pqc-image/fips-probe/Cargo.toml:23-24` | in use |
-| Go Cryptographic Module (`GOFIPS140`) | rows 1, 3 (Go reference), 6, 8, 9 | recorded by row 1's pull request from the CMVP listing | designed |
+| Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0-c2097c7c`, shipped with Go 1.24.8, 1.25.2 and 1.26) | rows 1, 3 (Go reference), 6, 8, 9 | 5247, active, validated 2026-04-27, sunset 2031-04-26 | in use by row 1's images (built, not deployed) |
 | OpenSSL 3 FIPS provider at a validated version | rows 2 (strongSwan), 5 (Postgres), nginx | recorded by row 5's pull request | designed |
 
 ## 4. Hops not put on TLS, and what protects each
@@ -58,6 +58,9 @@ These hops are named so that no document counts them as validated encryption. Ea
 - **Does each module accept the site CA's Ed25519 chain in approved mode?** ADR 0407's root and many of its leaves are Ed25519 (`docs/design/internal-tls-ca.md:30-38`). Until a probe shows each verifying module accepts that chain in approved mode, hops use SPIFFE certificates (ec-p256) and the site CA issues none for them.
 - **Is ML-KEM inside the validated boundary of the AWS-LC module grant-crypto pins?** fips-probe asserts the key-exchange group `X25519MLKEM768(fips=true)` (`ops/zenoh/pqc-image/fips-probe/src/main.rs:99-103`), which covers the TLS key exchange. grant-crypto uses ML-KEM-768 as a standalone KEM inside X-Wing, combined with SHA3-256 (`ops/grant-crypto/WIRE-FORMAT.md:12-14`). Row 3 records whether the module's validated boundary includes that use, and if it does not, suite v2 is listed as not validated.
 - **Which upstream Go programs run under `fips140=only`?** Each Go row records `only` or `on`, and the reason when it is `on`.
+  - Kratos v1.3.1: `only`. Measured by row 1's probe: migrations, TLS, password login and session lookup all run.
+  - Hydra v2.3.0: `on`. Under `only` Hydra cannot create its signing keys: it encrypts stored keys with AES-GCM under a nonce it picks itself (`aead/aesgcm.go`), and `only` refuses GCM with a caller-chosen nonce. With `on`, TLS still negotiates only approved versions, suites and key exchanges, which the probe shows. Two parts of Hydra are outside approved use: that AES-GCM construction, and XChaCha20-Poly1305 from `golang.org/x/crypto` for login and consent flow state, which is outside the module. A patch to `NewGCMWithRandomNonce`, whose output has the same layout, and AES-GCM for flow state would let Hydra run under `only`; it is designed, not built.
+- **What computes the password hashes?** Kratos v1.3.1 hashes passwords with bcrypt (or Argon2), from `golang.org/x/crypto`. Neither is an approved algorithm, and both run outside the module; Kratos v1.3.1 offers no approved password hash (PBKDF2 it only verifies, for imported hashes). Moving password hashing into the module needs a Kratos release or patch that writes PBKDF2 hashes: designed, not built.
 - **What does TLS on every same-machine hop cost on a small host?** Row 11's pull request measures CPU and latency on the smallest supported host class.
 
 ## 6. Sequencing against goatbuilder 1.0
