@@ -1,0 +1,12 @@
+code: GB-604
+tool: goatbuilder
+title: a scapegoat machine declares no site configuration
+what: "scapegoat-deploy.yml (join-node phase 13 on a machine of the type scapegoat, or `goatbuilder deploy --component scapegoat`) writes the machine's /etc/scapegoat/scapegoat.toml from its host_vars `scapegoat_toml` before scapegoat's installer runs. The machine declares none, or an empty one, so the play stopped before it put anything in place: nothing was installed."
+causes:
+- "the machine's host_vars have no scapegoat_toml, or it is empty or not text"
+fixes:
+- "set scapegoat_toml in the machine's host_vars to the text of its scapegoat.toml (scapegoat's deploy/scapegoat.example.toml shows the keys: the profile, and the sensor session's local, peer and forward addresses), then run phase 13 again (join-node --from 13) or deploy the component"
+read: docs/design/goatbuilder-build-targets.md
+exit: 1
+matches:
+- "GB-604 scapegoat's site configuration is not declared"

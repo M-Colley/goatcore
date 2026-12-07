@@ -1,0 +1,284 @@
+---
+# scapegoat-deploy.yml: scapegoat from its pinned, signed release
+# (docs/design/goatbuilder-build-targets.md section 3.12, "The scapegoat type").
+#
+# The play of the release component `scapegoat`, found by its name. join-node
+# runs it in phase 13 of a machine of the type scapegoat, and `goatbuilder
+# deploy` and `rollback` run it on a group, after goatbuilder has fetched the
+# release's archive on the operator's machine and held it to the pin's
+# SHA256SUMS digest, that file's Sigstore bundle for scapegoat's release.yml at
+# the pin's tag, and the archive's listed SHA-256. Never run by hand with files
+# nothing verified.
+#
+# scapegoat's own repository installs it; this play calls its installer and
+# reimplements none of it:
+#   1. the machine declares its site configuration, scapegoat_toml (GB-604 when
+#      it does not; nothing is installed);
+#   2. the release-file role puts the verified archive in place and writes the
+#      deploy ledger row (rollback: it switches back to the archive before);
+#   3. the site configuration is written to /etc/scapegoat/scapegoat.toml, root's,
+#      before the installer runs, so the installer keeps it;
+#   4. when the release installed is not this archive (goatbuilder's record in
+#      /opt/scapegoat/goat-release), or the service is not active: the archive is
+#      unpacked into a directory of its own, named for its SHA-256, held by root,
+#      and its `deploy/install.sh` installs the program, the shipped profiles and
+#      the unit, and restarts the service; otherwise a changed configuration
+#      restarts it, and nothing changed restarts nothing;
+#   5. the service is active and has not restarted, and `scapegoat status`
+#      answers with the release's version.
+# When steps 3 to 5 fail, the play removes the component's `current` link
+# before it fails, so `goatbuilder verify` reports the host not converged. The
+# ledger row of the attempt stays.
+#
+# What a machine declares, in its host_vars (no default):
+#   scapegoat_toml   the site configuration, TOML text (scapegoat's
+#                    deploy/scapegoat.example.toml shows its keys): the profile,
+#                    and the sensor session's local, peer and forward addresses
+- name: scapegoat | install the verified release with scapegoat's own installer
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  become: true
+  vars:
+    # A play's vars outrank group_vars: what an installer run as root is
+    # unpacked from is root's alone.
+    release_file_root: /opt/goat/releases
+    release_file_owner: root
+    release_file_group: root
+    release_file_mode: "0644"
+    _sg_home: "{{ release_file_root }}/{{ release_file_component }}"
+    _sg_record: /opt/scapegoat/goat-release
+    _sg_conf: /etc/scapegoat/scapegoat.toml
+  pre_tasks:
+    - name: scapegoat | 1 the machine declares its site configuration
+      ansible.builtin.assert:
+        that:
+          - scapegoat_toml is defined
+          - scapegoat_toml is string
+          - scapegoat_toml | trim | length > 0
+        fail_msg: >-
+          GB-604 scapegoat's site configuration is not declared: set scapegoat_toml (the
+          text of /etc/scapegoat/scapegoat.toml: its profile and the sensor session's
+          addresses) in the host_vars of {{ inventory_hostname }}. Nothing was installed.
+        quiet: true
+  roles:
+    - role: release-file
+  tasks:
+    - name: scapegoat | install, configure and check, or leave no file current
+      block:
+        - name: scapegoat | 2 the archive the release-file role put in place
+          ansible.builtin.command:
+            argv: [readlink, -e, "{{ _sg_home }}/current"]
+          register: _sg_archive
+          changed_when: false
+
+        - name: scapegoat | 2 it is an archive of scapegoat, in its SHA-256's directory
+          ansible.builtin.assert:
+            that:
+              - "_sg_archive.stdout is match('^' ~ (_sg_home | regex_escape) ~ '/[0-9a-f]{64}/scapegoat-[0-9][0-9A-Za-z.+-]*[.]tar[.]gz$')"
+            fail_msg: "{{ _sg_archive.stdout }} is not a scapegoat archive under {{ _sg_home }}: the release's file must be scapegoat-<version>.tar.gz"
+            quiet: true
+
+        - name: scapegoat | 2 its SHA-256, where it is unpacked, and its version
+          ansible.builtin.set_fact:
+            _sg_sha: "{{ _sg_archive.stdout | dirname | basename }}"
+            _sg_unpacked: "{{ _sg_archive.stdout | dirname }}/unpacked"
+            _sg_top: "{{ _sg_archive.stdout | basename | regex_replace('[.]tar[.]gz$', '') }}"
+            _sg_version: "{{ _sg_archive.stdout | basename | regex_replace('^scapegoat-(.*)[.]tar[.]gz$', '\\1') }}"
+
+        - name: scapegoat | 3 its configuration directory
+          ansible.builtin.file:
+            path: /etc/scapegoat
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: scapegoat | 3 the site configuration
+          ansible.builtin.copy:
+            content: "{{ scapegoat_toml }}"
+            dest: "{{ _sg_conf }}"
+            owner: root
+            group: root
+            mode: "0640"
+          register: _sg_conf_written
+
+        - name: scapegoat | 4 the release installed before
+          ansible.builtin.slurp:
+            src: "{{ _sg_record }}"
+          register: _sg_before
+          failed_when: false
+
+        - name: scapegoat | 4 is the service active
+          ansible.builtin.command:
+            argv: [systemctl, is-active, scapegoat.service]
+          register: _sg_was_active
+          changed_when: false
+          failed_when: false
+
+        - name: scapegoat | 4 install it when this archive is not the one installed, or the service is down
+          ansible.builtin.set_fact:
+            _sg_install: >-
+              {{ ((_sg_before.content | default('') | b64decode | trim) != _sg_sha)
+                 or (_sg_was_active.stdout | trim) != 'active' }}
+
+        - name: scapegoat | 4 unpack and install
+          when: _sg_install | bool
+          block:
+            # Every member is a plain file or a directory, named under the archive's
+            # own top directory with no `..`: no link, device or path out of it.
+            - name: scapegoat | 4 the archive's members are files and directories under its own directory
+              ansible.builtin.shell:
+                cmd: >-
+                  set -o pipefail;
+                  tar -tzf {{ _sg_archive.stdout | quote }} |
+                  awk -v top={{ (_sg_top ~ '/') | quote }} 'index($0, top) != 1 || $0 ~ /(^|\/)\.\.(\/|$)/ { bad = 1; print }
+                  END { exit bad }' &&
+                  tar -tvzf {{ _sg_archive.stdout | quote }} |
+                  awk 'substr($1, 1, 1) != "-" && substr($1, 1, 1) != "d" { bad = 1; print }
+                  END { exit bad }'
+                executable: /bin/bash
+              changed_when: false
+
+            - name: scapegoat | 4 a fresh directory for it
+              ansible.builtin.file:
+                path: "{{ _sg_unpacked }}.new"
+                state: absent
+
+            - name: scapegoat | 4 unpack it, owned by root
+              ansible.builtin.command:
+                argv: [install, -d, -o, root, -g, root, -m, "0755", "{{ _sg_unpacked }}.new"]
+              changed_when: true
+
+            - name: scapegoat | 4 unpack it, owned by root (the files)
+              ansible.builtin.command:
+                argv: [tar, -xzf, "{{ _sg_archive.stdout }}", -C, "{{ _sg_unpacked }}.new", --no-same-owner, --no-same-permissions]
+              changed_when: true
+
+            - name: scapegoat | 4 the unpacked release takes its place
+              ansible.builtin.shell:
+                cmd: rm -rf -- {{ _sg_unpacked | quote }} && mv -T -- {{ (_sg_unpacked ~ '.new') | quote }} {{ _sg_unpacked | quote }}
+              changed_when: true
+
+            - name: scapegoat | 4 its installer is in it
+              ansible.builtin.stat:
+                path: "{{ _sg_unpacked }}/{{ _sg_top }}/deploy/install.sh"
+                follow: false
+              register: _sg_installer
+
+            - name: scapegoat | 4 it is there
+              ansible.builtin.assert:
+                that:
+                  - _sg_installer.stat.exists
+                  - not _sg_installer.stat.islnk
+                fail_msg: "the release has no deploy/install.sh where scapegoat's archive puts it; nothing was installed"
+                quiet: true
+
+            # A service that failed restarts until systemd's start limit refuses it,
+            # and that refusal outlives the cause put right: the installer's restart
+            # would be refused too. On a machine with no unit yet there is nothing to clear.
+            - name: scapegoat | 4 a start limit an earlier failure left is cleared
+              ansible.builtin.command:
+                argv: [systemctl, reset-failed, scapegoat.service]
+              changed_when: false
+              failed_when: false
+
+            - name: scapegoat | 4 the record of the release installed goes first
+              ansible.builtin.file:
+                path: "{{ _sg_record }}"
+                state: absent
+
+            - name: scapegoat | 4 scapegoat's own installer
+              ansible.builtin.command:
+                argv: ["{{ _sg_unpacked }}/{{ _sg_top }}/deploy/install.sh"]
+              changed_when: true
+
+        - name: scapegoat | 4 a changed configuration restarts it
+          ansible.builtin.systemd_service:
+            name: scapegoat.service
+            state: restarted
+          when:
+            - not (_sg_install | bool)
+            - _sg_conf_written is changed
+
+        # The installer or the restart has just started it; a service that exits at
+        # once is restarted by systemd and still reads active. After a settling time
+        # it must be active, in the same run it started, with no restart since.
+        - name: scapegoat | 5 the service settles
+          ansible.builtin.pause:
+            seconds: 8
+          when: (_sg_install | bool) or (_sg_conf_written is changed)
+
+        - name: scapegoat | 5 the service is active and has not restarted
+          ansible.builtin.command:
+            argv: [systemctl, show, scapegoat, "--property=ActiveState,SubState,NRestarts"]
+          register: _sg_active
+          changed_when: false
+          failed_when: >-
+            'ActiveState=active' not in _sg_active.stdout_lines or
+            'SubState=running' not in _sg_active.stdout_lines or
+            'NRestarts=0' not in _sg_active.stdout_lines
+
+        # Where the service listens is the configuration's `bind`, read by
+        # scapegoat's own loader (the profile's value unless the site sets one).
+        - name: scapegoat | 5 where its API listens
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -c
+              - >-
+                import sys; sys.path.insert(0, '/opt/scapegoat');
+                from scapegoat.core import config;
+                h, p = config.load(sys.argv[1]).bind_addr;
+                h = '127.0.0.1' if h in ('', '0.0.0.0') else ('[::1]' if h == '::' else ('[' + h + ']' if ':' in h else h));
+                print('http://%s:%d' % (h, p))
+              - "{{ _sg_conf }}"
+          register: _sg_api
+          changed_when: false
+
+        - name: scapegoat | 5 scapegoat status answers
+          ansible.builtin.command:
+            argv: [/usr/local/bin/scapegoat, --api, "{{ _sg_api.stdout | trim }}", --json, status]
+          register: _sg_status
+          changed_when: false
+          retries: 5
+          delay: 2
+          until: _sg_status.rc == 0
+
+        - name: scapegoat | 5 with the release's version
+          ansible.builtin.assert:
+            that:
+              - (_sg_status.stdout | from_json).health.version | default('') == _sg_version
+            fail_msg: >-
+              scapegoat status answers with version {{ (_sg_status.stdout | from_json).health.version | default('none') }},
+              not the release's {{ _sg_version }}
+            quiet: true
+
+        - name: scapegoat | 5 the record of the release installed
+          ansible.builtin.copy:
+            content: "{{ _sg_sha }}\n"
+            dest: "{{ _sg_record }}"
+            owner: root
+            group: root
+            mode: "0644"
+      rescue:
+        # A failed rollback names, as previous, the file it rolled back to, so that
+        # rolling back again goes there again and not forward.
+        - name: scapegoat | a failed rollback keeps the file it rolled back to as previous
+          ansible.builtin.file:
+            src: "{{ _sg_archive.stdout }}"
+            dest: "{{ _sg_home }}/previous"
+            state: link
+            force: true
+          when:
+            - release_file_rollback | default(false) | bool
+            - _sg_archive.stdout is defined
+            - _sg_archive.stdout | length > 0
+
+        - name: scapegoat | a scapegoat that did not install has no current file
+          ansible.builtin.file:
+            path: "{{ _sg_home }}/current"
+            state: absent
+
+        - name: scapegoat | it failed
+          ansible.builtin.fail:
+            msg: "scapegoat did not {{ 'roll back' if (release_file_rollback | default(false) | bool) else 'install at ' ~ release_file_ref }} ({{ ansible_failed_task.name | default('') }}): {{ ansible_failed_result.msg | default('') }}. {{ _sg_home }}/current is removed, so verify reports this host not converged; fix the cause and {{ 'roll back again' if (release_file_rollback | default(false) | bool) else 'deploy again' }}"

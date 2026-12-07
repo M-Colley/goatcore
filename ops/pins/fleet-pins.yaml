@@ -586,6 +586,25 @@ components:
       files: {amd64: goatrope-0.4.1.tar.gz, arm64: goatrope-0.4.1.tar.gz}
       signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
       play: deploy/ansible/goatrope-deploy.yml
+  # scapegoat, the C2 side of a sensor link: it keeps the sensor sending and
+  # forwards what it sends (docs/design/goatbuilder-build-targets.md section 3.12).
+  # One archive for both architectures (Python, standard library only); SHA256SUMS
+  # keyless-signed by scapegoat's release.yml (cosign's older bundle). Its play is
+  # ops/ansible/scapegoat-deploy.yml, found by the component's name, which calls the
+  # archive's own deploy/install.sh. Opt-in: only a goatnet whose row lists it under
+  # `opt_in:` runs it, and then only on its scapegoat machines' groups, where join-node
+  # phase 13 installs it.
+  scapegoat:
+    opt_in: true
+    owns_state: true             # a machine keeps /etc/scapegoat on a rollback
+    rollback: pin-revert
+    var: scapegoat_release
+    artifact_type: release
+    fleet: "USAREUR-AF/scapegoat@scapegoat-v0.1.0@sha256:068c47a46db4e75e2f604edc9188b582647f9e3dd7ba2a1963aa6d783eca5bc5"
+    release:
+      checksums: SHA256SUMS
+      files: {amd64: scapegoat-0.1.0.tar.gz, arm64: scapegoat-0.1.0.tar.gz}
+      signer: https://github.com/USAREUR-AF/scapegoat/.github/workflows/release.yml
   # first-bite (gate J20), the decoder: it decodes binary messages captured on a
   # network interface against a declarative dictionary (docs/design/
   # goatbuilder-build-targets.md section 3.2). first-bite signs no checksums file:
