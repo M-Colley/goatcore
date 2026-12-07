@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The schema floor refuses to wire a database while any site is below the
-# floor the play names, here version 8 for the portal registry and 9 for the
-# console's onboarding store (tasks/schema-floors.yml, tasks/schema-floor.yml). The floor is keyed by
+# floor the play names, here version 8 for the portal registry, 9 for the
+# console's onboarding store and 5 for its org registry (tasks/schema-floors.yml,
+# tasks/schema-floor.yml). The floor is keyed by
 # store; the registry is the portal_registry database (schema public) while
 # admin_stores_shared_database is false, and schema portal_registry of
 # goat_admin while it is true (ADR 1296). Localhost only, with a stand-in
@@ -75,6 +76,29 @@ case_ shared-console-peer-below nonzero true goat_admin missing missing goat_adm
   FAKE_SCHEMA_pg_here__portal_registry=26 FAKE_SCHEMA_pg_peer__portal_registry=26 \
   FAKE_SCHEMA_pg_here__id_console_onboard=9 FAKE_SCHEMA_pg_peer__id_console_onboard=8
 
+# The console's org registry (id_console_orgs): its own database and public
+# while the flag is false, schema id_console_orgs of goat_admin while it is true.
+o='{"id_console_orgs": 5}'
+case_ orgs-at-floor           0       false id_console_orgs 5 5       id_console_orgs:public "$o"
+case_ orgs-peer-below         nonzero false id_console_orgs 5 4       id_console_orgs:public "$o"
+case_ orgs-here-below         nonzero false id_console_orgs 4 5       id_console_orgs:public "$o"
+case_ orgs-shared-at-floor    0       true  goat_admin      5 5       goat_admin:id_console_orgs "$o"
+case_ orgs-shared-below       nonzero true  goat_admin      5 4       goat_admin:id_console_orgs "$o"
+case_ orgs-old-db-no-floor    0       true  id_console_orgs missing missing none "$o"
+# The three stores in goat_admin: the org registry below its floor is refused
+# while the other two are at theirs.
+t='{"portal_registry": 26, "id_console_onboard": 9, "id_console_orgs": 5}'
+case_ shared-three-orgs-peer-below nonzero true goat_admin missing missing \
+  goat_admin:portal_registry+goat_admin:id_console_onboard+goat_admin:id_console_orgs "$t" \
+  FAKE_SCHEMA_pg_here__portal_registry=26 FAKE_SCHEMA_pg_peer__portal_registry=26 \
+  FAKE_SCHEMA_pg_here__id_console_onboard=9 FAKE_SCHEMA_pg_peer__id_console_onboard=9 \
+  FAKE_SCHEMA_pg_here__id_console_orgs=5 FAKE_SCHEMA_pg_peer__id_console_orgs=4
+case_ shared-three-at-floor   0       true  goat_admin missing missing \
+  goat_admin:portal_registry+goat_admin:id_console_onboard+goat_admin:id_console_orgs "$t" \
+  FAKE_SCHEMA_pg_here__portal_registry=26 FAKE_SCHEMA_pg_peer__portal_registry=26 \
+  FAKE_SCHEMA_pg_here__id_console_onboard=9 FAKE_SCHEMA_pg_peer__id_console_onboard=9 \
+  FAKE_SCHEMA_pg_here__id_console_orgs=5 FAKE_SCHEMA_pg_peer__id_console_orgs=5
+
 # The role's own floor for the portal registry names one of its migrations,
 # so a goatnet whose sites all run the current portal is never refused.
 migrations=../../../../../goat-zenoh-portal/internal/registry/migrations
@@ -93,5 +117,14 @@ if awk '/^var Migrations = /{m=1} m && /^}/{m=0} m' "$store_go" | grep -q "{Vers
   echo "  ok   the role's id_console_onboard floor $floor is a migration"
 else
   echo "  FAIL the role's id_console_onboard floor $floor is no version in the Migrations list of $store_go"; fail=1
+fi
+
+# The same for the org registry, whose Migrations list is one line.
+store_go=../../../../../goat-id-console/internal/orgstore/store.go
+floor=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spock_mesh_schema_floor"]["id_console_orgs"])' ../../defaults/main.yml)
+if grep -E '^var Migrations = ' "$store_go" | grep -q "{Version: $floor,"; then
+  echo "  ok   the role's id_console_orgs floor $floor is a migration"
+else
+  echo "  FAIL the role's id_console_orgs floor $floor is no version in the Migrations list of $store_go"; fail=1
 fi
 exit "$fail"
