@@ -164,7 +164,8 @@
 
 - name: goat-zenoh-portal-store | schema — install the registry's schema in the shared database
   ansible.builtin.command:
-    argv: ['docker', 'exec', '-i', "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'shared-install',
+    argv: ['docker', 'exec', '-i', '-e', "REGISTRY_REPLICATED={{ 'yes' if (admin_stores_replicated | bool) else 'no' }}",
+           "{{ portal_db_container }}", 'sh', "{{ gzps_schema_sh }}", 'shared-install',
            "{{ admin_stores_database }}", "{{ portal_db_owner }}", "{{ portal_db_user }}", "{{ portal_db_schema }}"]
     stdin: "{{ gzps_install_sql_shared.stdout }}"
   register: gzps_schema_shared

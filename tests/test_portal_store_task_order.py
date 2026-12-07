@@ -32,6 +32,7 @@ OWNER = P + 'read the current owner of the database'
 HAND = P + 'create the database, or hand it to the portal role'
 FOR_OWNER = P + "create the database for the schema's owner role"
 SPOCK = P + 'the database does not carry the spock extension'
+SPOCK_REFUSE = P + 'refuse the spock extension where nothing replicates the database (GB-538)'
 LEDGER = P + "the portal role may record machines in NetBird's ledger"
 HUB = P + 'record the hub in the registry database'
 SITE = 'goat-zenoh-portal-store | this site\'s name, as the portal is given it'
@@ -40,7 +41,7 @@ REMOVE = P + 'remove the postgres env file'
 # The variable-off sequence from the owner read to the env file's removal: the
 # order the role ran before the installer path. HUB appears twice, once for the
 # include and once for the task inside tasks/hub-record.yml.
-OFF = [OWNER, HAND, SPOCK, LEDGER, HUB, SITE,
+OFF = [OWNER, HAND, SPOCK, SPOCK_REFUSE, LEDGER, HUB, SITE,
        'goat-zenoh-portal-store | the hub this record holds (none until this site is named)', HUB, REMOVE]
 
 
@@ -57,6 +58,7 @@ def sequence(install_sql):
                  portal_db_name='goat_portal', portal_db_host='postgres-a',
                  portal_db_password_env='ZAGROS_PORTAL_DB_PASS', portal_traefik_network='mgmt',
                  portal_db_owner='portal_registry_owner', portal_store_install_sql=install_sql,
+                 admin_stores_database='goat_admin', admin_stores_replicated=False,
                  portal_netbird_ledger_enabled=True, portal_netbird_db_name='netbird',
                  portal_hub_installer_sql=str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql'))
         play = [{'name': 'order', 'hosts': 'localhost', 'connection': 'local',

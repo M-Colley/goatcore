@@ -20,11 +20,12 @@
 #       schema while its data sits in the old database. A missing <old> passes:
 #       a new goatnet never has one, and a migrated site drops it at the end.
 #       Writes nothing.
-#   database <database>
+#   database <database> replicated|local
 #       creates <database> for the bootstrap role from template0 when it is
-#       absent (prints "created <database>"), refuses one another role owns or
-#       one carrying the spock extension, and takes CONNECT and TEMPORARY on it
-#       and every right on its public schema from PUBLIC.
+#       absent (prints "created <database>"), refuses one another role owns or,
+#       when local (spock_mesh_databases does not name it), one carrying the
+#       spock extension (GB-538), and takes CONNECT and TEMPORARY on it and
+#       every right on its public schema from PUBLIC.
 #   connect <database> <login> [temporary]
 #       lets <login> connect (and make temporary tables); prints "granted" when
 #       that changed anything.
@@ -108,8 +109,13 @@ case $mode in
       echo "created $db"
     fi
     [ "$o" = "$boot" ] || refuse "$db belongs to $o, not $boot; the admin stores' shared database is the bootstrap role's (ADR 1296 D1)"
-    n=$(q "$db" "SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock'")
-    [ "$n" = 0 ] || refuse "$db carries the spock extension; the admin stores are not replicated yet (ADR 1296 rollout step 5)"
+    case ${1:-} in
+      replicated) ;;
+      local)
+        n=$(q "$db" "SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock'")
+        [ "$n" = 0 ] || refuse "GB-538: $db carries the spock extension and spock_mesh_databases does not name it; the admin stores replicate only in a database it names" ;;
+      *) refuse "database takes replicated or local: '${1:-}'" ;;
+    esac
     q postgres "REVOKE ALL ON DATABASE $db FROM PUBLIC"
     q "$db" "REVOKE ALL ON SCHEMA public FROM PUBLIC"
     ;;

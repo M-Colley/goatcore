@@ -70,6 +70,11 @@ portal_db_name: portal_registry
 # then tasks/main.yml refuses it (GB-593).
 admin_stores_shared_database: false
 admin_stores_database: goat_admin
+# Whether the shared database replicates: spock_mesh_databases names it while
+# the flag is true, on a goatnet born on goat_admin (ADR 1296 step 5 names
+# goat_admin as island mode's replicated database). Only then may it carry the
+# spock extension; a store's own database never may (GB-538).
+admin_stores_replicated: "{{ (admin_stores_shared_database | bool) and (admin_stores_database in (spock_mesh_databases | default([]) | map(attribute='name') | list)) }}"
 # The registry's schema in the shared database (the old database's name, ADR
 # 1296 D1), and the database the portal connects to.
 portal_db_schema: portal_registry

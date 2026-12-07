@@ -21,6 +21,9 @@
 #   - a table the console makes empty on every start (admin_invites) that the
 #     old database has and goat_admin lacks does not stop the role, and the
 #     login makes it in its schema; rows in a table goat_admin lacks do;
+#   - goat_admin carrying the spock extension is refused (GB-538) unless
+#     spock_mesh_databases names it, and then both schemas are made; a store's
+#     own database carrying it stays refused, named or not;
 #   - a schema another role holds is refused.
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -145,6 +148,32 @@ on goat_admin_m old_onboard old_orgs; ok_play "${ON[@]}"
 check "a run after that changes nothing" "changed=0" "$(changed)"
 sql old_onboard "CREATE TABLE admin_notes (id int); INSERT INTO admin_notes VALUES (1)" id_console >/dev/null
 on goat_admin_m old_onboard old_orgs; refused "rows in a table goat_admin lacks are refused, naming it" "admin_notes" "${ON[@]}"
+
+echo "a database that carries the spock extension (GB-538)"
+# postgres:16 has no spock; a stand-in extension of that name is what the
+# check reads (pg_extension).
+"$DOCKER" exec -i -u root "$PG" sh -s <<'SH' || fail=1
+d=$(pg_config --sharedir)/extension
+printf "default_version = '1.0'\nschema = spock\n" > "$d/spock.control"
+: > "$d/spock--1.0.sql"
+SH
+REPL='{"spock_mesh_databases": [{"name": "goat_admin_r", "replication_sets": ["id_console"]}]}'
+sql postgres "CREATE DATABASE goat_admin_r" >/dev/null
+sql goat_admin_r "CREATE EXTENSION spock" >/dev/null
+on goat_admin_r r_onboard r_orgs; refused "goat_admin not named in spock_mesh_databases is refused" "GB-538: goat_admin_r carries the spock extension" "${SUPER[@]}" "${ON[@]}"
+check "and no schema is made there" "" "$(sql goat_admin_r "SELECT to_regnamespace('id_console_onboard')")"
+on goat_admin_r r_onboard r_orgs; ok_play "${SUPER[@]}" "${ON[@]}" -e "$REPL"
+check "goat_admin named there: the onboarding schema is the login's" "id_console" "$(schema_owner goat_admin_r id_console_onboard)"
+check "and the org schema" "id_console" "$(schema_owner goat_admin_r id_console_orgs)"
+on goat_admin_r r_onboard r_orgs; ok_play "${ON[@]}" -e "$REPL"
+check "a second, routine run changes nothing" "changed=0" "$(changed)"
+sql postgres "CREATE DATABASE own_r_onboard" >/dev/null
+sql own_r_onboard "CREATE EXTENSION spock" >/dev/null
+refused "the flag false: a store's own database carrying it stays refused" "GB-538: own_r_onboard carries the spock extension" \
+  "${SUPER[@]}" -e id_admin_console_onboard_db_name=own_r_onboard -e id_admin_console_org_db_name=own_r_orgs -e admin_stores_database=goat_admin_r -e "$REPL"
+refused "and named in spock_mesh_databases, too" "ADR 1165 step A" \
+  "${SUPER[@]}" -e id_admin_console_onboard_db_name=own_r_onboard -e id_admin_console_org_db_name=own_r_orgs \
+  -e '{"spock_mesh_databases": [{"name": "own_r_onboard", "replication_sets": ["id_console"]}]}'
 
 echo "a schema another role holds"
 sql postgres "CREATE DATABASE goat_admin_z" >/dev/null

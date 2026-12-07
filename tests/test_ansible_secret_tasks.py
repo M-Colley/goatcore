@@ -222,6 +222,7 @@ CASES = [
       'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
       # Role defaults; the case includes the task file without the role.
       'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': False,
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False,
       'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
      ['postgres_superuser_password', 'portal_db_password']),
     ('portal registry database, the installer path', 'roles/goat-zenoh-portal-store/tasks/postgres-db.yml', None,
@@ -230,12 +231,15 @@ CASES = [
       'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
       # Role defaults; the case includes the task file without the role.
       'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': True,
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False,
       'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
      ['postgres_superuser_password', 'portal_db_password']),
     ('id console databases', 'roles/id-admin-console-store/tasks/postgres-db.yml', None,
      {'id_admin_console_db_container': 'postgres-a', 'id_admin_console_db_user': 'id_console',
       'id_admin_console_onboard_db_name': 'id_onboard', 'id_admin_console_org_db_name': 'id_org',
-      'id_admin_console_db_password_env': 'ZAGROS_ID_CONSOLE_DB_PASS'},
+      'id_admin_console_db_password_env': 'ZAGROS_ID_CONSOLE_DB_PASS',
+      # Role defaults; the case includes the task file without the role.
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False},
      ['postgres_superuser_password', 'id_admin_console_db_password']),
     ('cgnat setup-key hash and seed SQL', 'cgnat-validation.yml',
      ['Hash the setup key (base64 of its sha256, as NetBird stores it)',

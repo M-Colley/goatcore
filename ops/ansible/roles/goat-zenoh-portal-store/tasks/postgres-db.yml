@@ -17,9 +17,11 @@
 # Inputs: postgres_superuser_password (-e, as every other playbook that touches
 # postgres-a takes it), portal_db_password (role default, env).
 #
-# Not replicated: the database may not appear in spock_mesh_databases, and may
-# not carry the spock extension. Both are asserted below, so a later group_vars
-# edit that names it fails here rather than wiring a repset.
+# Not replicated: the registry's own database may not appear in
+# spock_mesh_databases, and may not carry the spock extension. Both are
+# asserted below, so a later group_vars edit that names it fails here rather
+# than wiring a repset. The shared database (goat_admin) may carry it when
+# spock_mesh_databases names it (admin_stores_replicated).
 
 - name: goat-zenoh-portal-store | postgres — inputs present
   ansible.builtin.assert:
@@ -170,7 +172,16 @@
           - "SELECT count(*) FROM pg_extension WHERE extname = 'spock'"
       register: gzps_pg_spock
       changed_when: false
-      failed_when: gzps_pg_spock.rc != 0 or (gzps_pg_spock.stdout | trim) != '0'
+      failed_when: gzps_pg_spock.rc != 0
+
+    - name: goat-zenoh-portal-store | postgres — refuse the spock extension where nothing replicates the database (GB-538)
+      ansible.builtin.assert:
+        that: (gzps_pg_spock.stdout | trim) == '0' or (admin_stores_replicated | bool)
+        fail_msg: >-
+          GB-538: {{ portal_db_database | default(portal_db_name) }} carries the spock extension and
+          spock_mesh_databases does not name it; the registry replicates only in the shared
+          database ({{ admin_stores_database }}, admin_stores_shared_database true) that it names.
+        quiet: true
 
     # Rule X5: the portal's role may run the two NetBird ledger functions and
     # nothing else in NetBird's database. Refused where the guard lacks them.

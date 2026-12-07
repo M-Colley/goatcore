@@ -57,7 +57,9 @@
 #                create in it; then the schema is installed, <login> may
 #                connect and make temporary tables, and the same checks as
 #                install's hold in the schema, with every function's
-#                search_path naming it and none naming public
+#                search_path naming it and none naming public; <database>
+#                may carry the spock extension only when the environment sets
+#                REGISTRY_REPLICATED=yes (spock_mesh_databases names it)
 #   kept         lists the kept databases
 #   remove-kept  (<arg> = a kept database's exact name) removes it; a name
 #                already removed is a note
@@ -531,7 +533,7 @@ case $mode in
     [ -n "$o" ] || refuse "$db is missing; ops/ansible/tasks/admin-stores-shared-database.yml makes it before the schema is installed"
     [ "$o" = "$boot" ] || refuse "GB-538: $db belongs to $o, not $boot; the admin stores' shared database is the bootstrap role's (ADR 1296 D1)"
     as_boot "$db"
-    not_replicated
+    [ "${REGISTRY_REPLICATED:-}" = yes ] || not_replicated
     so=$(q "$db" "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_catalog.pg_namespace WHERE nspname = '$s'")
     case $so in
       '' | "$owner") ;;

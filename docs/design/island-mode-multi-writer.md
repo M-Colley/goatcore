@@ -1068,6 +1068,15 @@ admin surfaces stay single-homed (ADR 1084 §D3) until 9.2's switch names a clas
 The order of P1 to P5 across sites is hub first, then each other site. P3 must precede
 every class; replication with one writer is the state ADR 1084 §D3 already allows.
 
+For P3 the store roles take a spock database only where it replicates
+(`admin_stores_replicated`): the shared database `goat_admin`, with
+`admin_stores_shared_database` true and `spock_mesh_databases` naming it, on a goatnet
+born on `goat_admin`. There the registry's schema is installed and the console's two
+schemas made with the spock extension present; anywhere else, and in a store's own
+database whatever the list says, the roles refuse it (GB-538). Built;
+`tests/shared-database/run.sh` of `goat-zenoh-portal-store` and `id-admin-console-store`
+cover both.
+
 ### 9.2 The switch
 
 One goatnet-level list, `island_write_classes` (default `[]`), in the goatnet's

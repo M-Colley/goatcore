@@ -16,9 +16,11 @@
 # Inputs: postgres_superuser_password (-e, as every other playbook that touches
 # postgres-a takes it), id_admin_console_db_password (role default, env).
 #
-# Not replicated: neither database may appear in spock_mesh_databases, and
-# neither may carry the spock extension. Both are asserted below, so a later
-# group_vars edit that names one of them fails here rather than wiring a repset.
+# Not replicated: neither of the stores' own databases may appear in
+# spock_mesh_databases, and neither may carry the spock extension. Both are
+# asserted below, so a later group_vars edit that names one of them fails here
+# rather than wiring a repset. The shared database (goat_admin) may carry it
+# when spock_mesh_databases names it (admin_stores_replicated).
 
 - name: id-admin-console-store | postgres — inputs present
   ansible.builtin.assert:
@@ -197,7 +199,19 @@
       loop: "{{ [id_admin_console_onboard_db_database | default(id_admin_console_onboard_db_name), id_admin_console_org_db_database | default(id_admin_console_org_db_name)] | unique }}"
       register: idac_pg_spock
       changed_when: false
-      failed_when: idac_pg_spock.rc != 0 or (idac_pg_spock.stdout | trim) != '0'
+      failed_when: idac_pg_spock.rc != 0
+
+    - name: id-admin-console-store | postgres — refuse the spock extension where nothing replicates the database (GB-538)
+      ansible.builtin.assert:
+        that: (item.stdout | trim) == '0' or (admin_stores_replicated | bool)
+        fail_msg: >-
+          GB-538: {{ item.item }} carries the spock extension and spock_mesh_databases does not
+          name it; the console's stores replicate only in the shared database
+          ({{ admin_stores_database }}, admin_stores_shared_database true) that it names.
+        quiet: true
+      loop: "{{ idac_pg_spock.results }}"
+      loop_control:
+        label: "{{ item.item }}"
   always:
     - name: id-admin-console-store | postgres — remove the postgres env file
       ansible.builtin.file:
