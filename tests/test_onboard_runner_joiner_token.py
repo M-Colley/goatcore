@@ -147,10 +147,46 @@ class OtherReaders(unittest.TestCase):
         self.assertEqual(default_of("mesh-health", "mesh_health_registry_token", site_id="beta"), "joiner-token")
 
 
+TOKEN_LINE_PLAY = """- hosts: localhost
+  gather_facts: false
+  vars_files: [{defaults}]
+  tasks:
+    - ansible.builtin.copy:
+        dest: "{{{{ out }}}}"
+        content: "{{{{ lookup('template', '{line}') }}}}"
+"""
+
+
+def token_line(env, **extra):
+    """The env file's token line, rendered from the template with the role's defaults."""
+    line = [l for l in TEMPLATE.read_text().splitlines() if l.endswith("={{ onboard_runner_nb_api_token }}")]
+    assert len(line) == 1, line
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "line.j2").write_text(line[0] + "\n")
+        play = Path(d) / "play.yml"
+        out = Path(d) / "out.txt"
+        play.write_text(TOKEN_LINE_PLAY.format(defaults=DEFAULTS, line=Path(d) / "line.j2"))
+        args = ["ansible-playbook", "-i", "localhost,", "-c", "local", str(play), "-e", f"out={out}",
+                "-e", "public_mgmt_fqdn=netbird.zagros.example.org"]
+        for k, v in extra.items():
+            args += ["-e", f"{k}={v}"]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+        if r.returncode != 0:
+            raise AssertionError(r.stdout[-2000:] + r.stderr[-2000:])
+        return out.read_text().strip()
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "needs ansible-core (CI installs it)")
 class EnvFile(unittest.TestCase):
     def test_the_env_file_writes_the_token_under_the_name_the_profile_reads(self):
-        line = [l for l in TEMPLATE.read_text().splitlines() if l.endswith("={{ onboard_runner_nb_api_token }}")]
-        self.assertEqual(line, ["{{ onboard_runner_netbird_token_env }}={{ onboard_runner_nb_api_token }}"])
+        self.assertEqual(token_line(TOKENS, site_id="beta", join_founder_site="zagros"), "ZAGROS_NB_API_TOKEN=founder-token")
+
+    def test_an_empty_name_variable_still_names_the_founders_token(self):
+        # Empty leaves the profile's NETBIRD_TOKEN_ENV to goat's table; the token line keeps a name.
+        self.assertEqual(token_line(TOKENS, site_id="beta", join_founder_site="zagros", onboard_runner_netbird_token_env=""),
+                         "ZAGROS_NB_API_TOKEN=founder-token")
+        self.assertEqual(token_line(TOKENS, site_id="zagros-b", onboard_runner_netbird_token_env=""),
+                         "ZAGROS_B_NB_API_TOKEN=")
 
 
 def load_scan():
