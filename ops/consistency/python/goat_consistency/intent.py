@@ -114,10 +114,16 @@ def var_row(row, members, goatnet, scopes, all_scope, defaults, cap_devs):
     return out
 
 
+# The group_vars key a goatnet's row names for its CA id when it names none:
+# the key tutorial 1 has a founder set (pins.rs DEFAULT_CA_ID_VAR).
+DEFAULT_CA_ID_VAR = "goat_ca_id"
+
+
 def resolve_ca_id(spec, members, scopes, all_scope, defaults):
     """The goatnet's offline-CA id, resolved from the group_vars key the table
     NAMES (`ca_id_var:`) rather than one this code guesses — the two governed
-    goatnets hold it under different key names.
+    goatnets hold it under different key names. A row that names none reads
+    `goat_ca_id`, the key a founder sets by tutorial 1.
 
     A member that does not set it does not contradict one that does (zagros-b
     inherits zagros's CA). Two members resolving it to DIFFERENT values is a real
@@ -135,9 +141,7 @@ def resolve_ca_id(spec, members, scopes, all_scope, defaults):
     Role-default hits are therefore skipped. A default is the absence of a
     declaration, which is precisely the case this function already meant to
     ignore."""
-    var = (spec or {}).get("ca_id_var")
-    if not var:
-        return None
+    var = (spec or {}).get("ca_id_var") or DEFAULT_CA_ID_VAR
     values = set()
     for m in members:
         r = resolve_var_full(var, scopes[m], all_scope, defaults)

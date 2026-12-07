@@ -482,6 +482,19 @@ class ProjectValues(unittest.TestCase):
         self.assertEqual([s["environment"] for s in cfg["promotion"]["path"]], ["dev"])
         self.assertEqual(validate.errors_for(cfg), [])
 
+    def test_an_environment_s_sites_are_carried_from_the_committed_config_as_written(self):
+        sites = [{"name": "dev", "role": "founder", "classes": {"core": {}}},
+                 {"name": "dev-b", "role": "joiner", "joins": "dev", "classes": {"core": {}}}]
+        first = self.gen(self.none)
+        first["environments"][0]["sites"] = sites
+        committed = self._write("goatbuilder.yaml", gen_config.render(first))
+        cfg = gen_config.generate(self.pins, self.ladder, self.none, self.none, committed)
+        self.assertEqual(cfg["environments"][0]["sites"], sites)
+        self.assertEqual(list(cfg["environments"][0]), ["name", "converger", "groups", "sites"])
+        self.assertEqual(gen_config.render(cfg), gen_config.render(first), "--check passes on the file as written")
+        self.assertNotIn("sites", self.gen(self.none)["environments"][0], "nothing invents a site")
+        self.assertEqual(validate.errors_for(cfg), [])
+
     def test_no_project_file_names_no_one(self):
         cfg = self.gen(self.none)
         self.assertEqual(cfg["repo"], gen_config.DEFAULT_REPO)

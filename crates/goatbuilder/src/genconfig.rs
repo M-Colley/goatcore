@@ -178,6 +178,16 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
         }
         environments.push(json!({"name": name, "converger": "push-ansible", "groups": members}));
     }
+    // An environment's `sites:` is the deployment's own declaration (tutorial 2
+    // writes the founder and its joiners there), not a fact of these sources:
+    // kept as the committed config writes it (gen-config.py `carried_sites`).
+    let committed = read_yaml(&repo.join(CONFIG)).ok();
+    for env in environments.iter_mut() {
+        let name = get(env, "name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+        if let (Some(sites), Value::Object(env)) = (env_named(committed.as_ref().and_then(|c| get(c, "environments")), &name).and_then(|e| get(e, "sites")).cloned(), env) {
+            env.insert("sites".into(), sites);
+        }
+    }
 
     let mut gates_into: Map<String, Value> = Map::new();
     for hop in get(&ladder, "hops").and_then(|h| h.as_array()).into_iter().flatten().filter(|h| is_live(h)) {
@@ -346,6 +356,21 @@ mod tests {
         assert!(lines.len() == 1 && lines[0].contains("'bench'"), "{lines:?}");
         let d = tree("missing", None, LADDER_YAML);
         assert!(drift(&d).unwrap().unwrap()[0].contains("is missing"));
+    }
+
+    /// An environment's `sites:` is the deployment's own (tutorial 2 declares the
+    /// founder and the joiner there): gen-config.py keeps it as written, so it is
+    /// not drift, while a hand edit beside it still is.
+    #[test]
+    fn an_environment_s_sites_are_kept_as_written_and_not_drift() {
+        let sites = "  sites:\n  - name: zagros\n    role: founder\n    classes:\n      core: {}\n  - name: zagros-b\n    role: joiner\n    joins: zagros\n    classes:\n      core: {}\n";
+        let with_sites = GENERATED.replace("  - zagros_hosts\npromotion:", &format!("  - zagros_hosts\n{sites}promotion:"));
+        let d = tree("sites", Some(&with_sites), LADDER_YAML);
+        assert_eq!(drift(&d).unwrap(), Some(vec![]));
+        let edited = with_sites.replace("  - zagros_hosts\n  sites:", "  - zagros_hosts\n  - zagros_b_hosts\n  sites:");
+        let d = tree("sites-and-groups", Some(&edited), LADDER_YAML);
+        let lines = drift(&d).unwrap().unwrap();
+        assert!(lines.len() == 1 && lines[0].contains("zagros_b_hosts"), "{lines:?}");
     }
 
     /// The public tree and a goatlite generate no config: no row.

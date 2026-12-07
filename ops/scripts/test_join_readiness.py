@@ -298,6 +298,22 @@ class ReadinessTest(unittest.TestCase):
         self._peer_vars("gamma_hosts", 'fabric_health_identity_source: "static"\n')
         self.assertEqual(codes(self.repo.run()), [])
 
+    def test_gb509_names_the_file_that_sets_spire_when_a_later_file_wins(self):
+        # Tutorial 2's joiner: "static" in fabric-health.yml, and the founder's
+        # spire.yml copied beside it with "spire". spire.yml is read after
+        # fabric-health.yml, so it wins, and the refusal names spire.yml.
+        d = self.repo.dir / "ops/ansible/group_vars/gamma_hosts"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "fabric-health.yml").write_text('fabric_health_identity_source: "static"\n')
+        (d / "spire.yml").write_text('fabric_health_identity_source: "spire"\n')
+        res = self.repo.run()
+        self.assertEqual(codes(res), ["GB-509"])
+        text = res.findings[0].text
+        self.assertIn("group_vars/gamma_hosts/spire.yml", text)
+        self.assertNotIn("in group_vars/gamma_hosts/fabric-health.yml", text)
+        (d / "spire.yml").write_text("spire_trust_domain: gamma.lan\n")
+        self.assertEqual(codes(self.repo.run()), [])
+
     def test_a_member_group_without_rendered_pins_is_refused(self):
         # gamma_hosts is a member of a goatnet in the pins table, and generate-pins.py
         # never wrote its pins.yml: phase 5 would start the site's images with no pins.

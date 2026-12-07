@@ -99,7 +99,12 @@ goatbuilder grow --yes
 ```
 
 In `ops/goatbuilder/goatbuilder.yaml`, add `<joiner node>_hosts` to the
-environment's `groups`, and the site under its `sites`. A site's group name is
+environment's `groups`, and the site under its `sites`. A config that
+`gen-config.py` wrote (tutorial 1) has no `sites:` yet: add it under the
+environment, after `groups`, with the founder site first (`role: founder`,
+its classes) and then the joiner, as the fixture does. `sites:` is yours:
+`gen-config.py` keeps it as you write it when it regenerates the file, and
+`doctor` does not count it as a hand edit (GB-613). A site's group name is
 its `site_id` with `-` written as `_`, then `_hosts`: the joiner `zagros-b`
 has the group `zagros_b_hosts`, and its group_vars directory has the same
 name. `<founder node>` and `<joiner node>` below are always written that way.
@@ -185,7 +190,11 @@ name. `<founder node>` and `<joiner node>` below are always written that way.
    fabric_health_identity_source: "static"
    ```
 
-   Without it, phase 0 refuses with GB-509.
+   Without it, phase 0 refuses with GB-509. A founder rendered by a release
+   before 0.18.2 also sets `fabric_health_identity_source: "spire"` in its
+   `spire.yml`: delete that line from the joiner's copy, because `spire.yml`
+   is read after `fabric-health.yml` and its value wins. GB-509 names the file
+   whose value wins.
 
    `join-node` mints the joiner's key with the groups the founder's peer
    holds, so phase 10 fails unless the founder's box is on its own mesh. Check

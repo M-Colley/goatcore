@@ -4,8 +4,9 @@ title: a joining site takes fabric-health's identity from SPIRE
 what: 'fabric_health_identity_source: spire makes fabric-health read its identity from the SPIRE agent socket. A joining site has no SPIRE agent (a site''s own SPIRE is designed, not built), so fabric-health would crash-loop on /run/spire/sockets/agent.sock. Nothing was changed.'
 causes:
 - the site's group_vars copied the founder's fabric-health settings
+- 'the site''s spire.yml was copied from a founder rendered before fabric_health_identity_source moved to its own fabric-health.yml: spire.yml is read after fabric-health.yml, so its "spire" wins over a "static" there'
 fixes:
-- 'set fabric_health_identity_source: "static" in group_vars/<site>_hosts/fabric-health.yml (phase 13 stages its leaf from the site''s certificate manifest), then run join-node again'
+- 'set fabric_health_identity_source: "static" in the file the refusal names, the last file of group_vars/<site>_hosts/ that sets it (or delete the line there and keep "static" in fabric-health.yml); phase 13 stages the leaf from the site''s certificate manifest. Then run join-node again'
 read: docs/design/goatbuilder.md
 exit: 1
 matches:

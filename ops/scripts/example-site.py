@@ -165,6 +165,7 @@ def files(render) -> dict:
             render.runners_block(f)),
         "vars.yml": own(render.vars_yml(f)),
         "spire.yml": own(render.spire_yml(f)),
+        "fabric-health.yml": own(render.fabric_health_yml(f)),
         "minio.yml": own(render.minio_yml(f)),
         "audit-subscriber.yml": own(render.audit_subscriber_yml(f)),
         "grant-keyd.yml": own(render.grant_keyd_yml(f)),

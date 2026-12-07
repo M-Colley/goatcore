@@ -15,8 +15,6 @@ spire_trust_domain: "zagros.zagros.lan"
 goat_zenoh_extra_ca_paths:
   - "/opt/spire/data/server/spire-ca.pem"
 
-fabric_health_identity_source: "spire"
-
 # spire-trust-sync: the merged trust bundle the router loads, and
 # the container to bounce when a rotated SPIRE CA lands in it.
 spire_trust_sync_router_trust_file: "/etc/zagros-zenoh/tls/ca-root-cert.pem"

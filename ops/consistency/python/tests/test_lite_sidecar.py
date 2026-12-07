@@ -162,8 +162,21 @@ def the_slice_hash_matches_the_rust_renderer():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def a_row_without_ca_id_var_takes_its_ca_id_from_goat_ca_id():
+    """A goatnet's CA id: from the key its row names in `ca_id_var:`, else from
+    `goat_ca_id`, the key tutorial 1 has a founder set (pins.rs, the same rule)."""
+    src = "group_vars/zagros_a/vars.yml"
+    scopes = {"zagros_a": {"goat_ca_id": ("dev-zagros-ca-ecdsa-2026-12-07", src),
+                           "hub_ca_id": ("dev-zagros-hub-ca", src)}}
+    got = intent_mod.resolve_ca_id({"members": ["zagros_a"]}, ["zagros_a"], scopes, {}, {})
+    check("ca_id: a row naming no key reads goat_ca_id", got == "dev-zagros-ca-ecdsa-2026-12-07", repr(got))
+    got = intent_mod.resolve_ca_id({"members": ["zagros_a"], "ca_id_var": "hub_ca_id"}, ["zagros_a"], scopes, {}, {})
+    check("ca_id: a row naming a key reads that key", got == "dev-zagros-hub-ca", repr(got))
+
+
 def main():
     lite_only_checkout()
+    a_row_without_ca_id_var_takes_its_ca_id_from_goat_ca_id()
     another_goatnets_rows_leave_a_goatnets_sources()
     the_slice_hash_matches_the_rust_renderer()
     # 1. no sidecar / an empty sidecar: the fleet table alone, nothing declared lite

@@ -9,7 +9,9 @@ values in ops/goatbuilder/project.yml, the secrets posture in
 ops/goatbuilder/posture.yml — and a second copy of those facts would only
 drift. This script derives the config from them and emits only what they
 evidence; a field they do not carry (a transport, an inventory) is left out,
-and the schema keeps it optional.
+and the schema keeps it optional. One section is the deployment's own: an
+environment's `sites:` (the founder and its joiners, which tutorial 2 declares)
+is carried from the committed file as written.
 
 project.yml and posture.yml belong to the deployment. A deployment that keeps
 its own values in a private overlay carries both files there; the copies in
@@ -66,9 +68,24 @@ REPO_KEYS = ("source", "image_namespace", "release_source", "signing")
 DEPLOY_KEYS = ("aws_profile", "ssh_user", "state_dir")
 
 
+def carried_sites(existing_path: str | None) -> dict[str, object]:
+    """Each environment's `sites:` in the committed config, by environment name."""
+    if not existing_path:
+        return {}
+    try:
+        with open(existing_path, encoding="utf-8") as fh:
+            existing = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    envs = existing.get("environments") if isinstance(existing, dict) else None
+    return {e["name"]: e["sites"] for e in envs or []
+            if isinstance(e, dict) and e.get("name") and e.get("sites") is not None}
+
+
 def generate(pins_path: str = PINS, ladder_path: str = LADDER, project_path: str = PROJECT,
-             posture_path: str = POSTURE) -> dict:
-    """Return the config dict the sources of record evidence."""
+             posture_path: str = POSTURE, existing_path: str | None = None) -> dict:
+    """Return the config dict the sources of record evidence, with each
+    environment's `sites:` carried from the config at existing_path."""
     with open(pins_path) as fh:
         pins = yaml.safe_load(fh) or {}
     with open(ladder_path) as fh:
@@ -110,6 +127,10 @@ def generate(pins_path: str = PINS, ladder_path: str = LADDER, project_path: str
         if name in on_ladder or not members:
             continue
         environments.append({"name": name, "converger": "push-ansible", "groups": list(members)})
+    sites = carried_sites(existing_path)
+    for env in environments:
+        if env["name"] in sites:
+            env["sites"] = sites[env["name"]]
 
     gates_into: dict[str, list] = {}
     for hop in ladder.get("hops") or []:
@@ -214,7 +235,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="exit 1 if the committed config differs from the generated one")
     a = ap.parse_args()
-    text = render(generate())
+    text = render(generate(existing_path=OUT))
     if a.check:
         try:
             with open(OUT) as fh:

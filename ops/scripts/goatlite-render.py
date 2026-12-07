@@ -1053,8 +1053,6 @@ spire_trust_domain: "{n}.{zone}"
 goat_zenoh_extra_ca_paths:
   - "/opt/spire/data/server/spire-ca.pem"
 
-fabric_health_identity_source: "spire"
-
 # spire-trust-sync: the merged trust bundle the router loads, and
 # the container to bounce when a rotated SPIRE CA lands in it.
 spire_trust_sync_router_trust_file: "/etc/{n}-zenoh/tls/ca-root-cert.pem"
@@ -1072,6 +1070,18 @@ spire_federation_enabled: false
 # a value" about 5 minutes after the real cause. The name must be a literal
 # here: that scanner's regex captures a quoted constant, not an expression.
 spire_db_password: "{{{{ lookup('env', '{up}_SPIRE_DB_PASS') }}}}"
+"""
+
+
+def fabric_health_yml(f: dict) -> str:
+    return f"""{HEADER}
+---
+# fabric-health on {f['name']}: its identity is an SVID from the SPIRE agent
+# socket, because the founder is the goatnet's SPIRE server (spire.yml). It is
+# set here, not in spire.yml, so a joining site that copies spire.yml does not
+# take it: a joiner has no SPIRE agent and sets "static" in its own
+# fabric-health.yml (GB-509).
+fabric_health_identity_source: "spire"
 """
 
 
@@ -2189,6 +2199,7 @@ def render(f: dict, check: bool) -> Report:
     else:
         whole_file(lan_zone, zone_hosts(f), rep, check)
     whole_file(gv / "spire.yml", spire_yml(f), rep, check)
+    whole_file(gv / "fabric-health.yml", fabric_health_yml(f), rep, check)
     whole_file(gv / "grant-keyd.yml", grant_keyd_yml(f), rep, check)
     whole_file(gv / "minio.yml", minio_yml(f), rep, check)
     whole_file(gv / "audit-subscriber.yml", audit_subscriber_yml(f), rep, check)
@@ -2244,7 +2255,8 @@ def generated_remove(path: Path, rep: "Report", check: bool, status: str) -> Non
 def whole_files(f: dict) -> list:
     """Every whole file the render can write for this goatnet (LAN or internet)."""
     gv = REPO / "ops/ansible/group_vars" / f["group"]
-    return [gv / n for n in ("vars.yml", "spire.yml", "grant-keyd.yml", "minio.yml", "audit-subscriber.yml")] + \
+    return [gv / n for n in ("vars.yml", "spire.yml", "fabric-health.yml", "grant-keyd.yml", "minio.yml",
+                                   "audit-subscriber.yml")] + \
            [REPO / "ops/enrollment/manifests" / f"{f['name']}-certs.yaml",
             REPO / "ops/dns" / f["name"] / f"{f['zone']}.hosts",
             REPO / "ops/dns" / f["name"] / "mesh-hosts",

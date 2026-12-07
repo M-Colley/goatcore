@@ -302,11 +302,31 @@ def check_zenoh_both_ways(res: Result, repo: Path, site: str, target_vars: dict,
         res.ok.append(f"zenoh: every site {site}'s router dials declares router endpoints of its own ({', '.join(sorted(dialled))})")
 
 
-def check_identity_source(res: Result, site: str, target_vars: dict) -> None:
+def setting_file(repo: Path, group: str, key: str) -> str:
+    """The file of group_vars/<group>/ whose value of key wins (the last one read
+    that sets it, in group_vars()'s order), relative to the repository."""
+    d = repo / "ops/ansible/group_vars" / group
+    files = sorted(d.glob("*.yml")) if d.is_dir() else []
+    single = repo / "ops/ansible/group_vars" / f"{group}.yml"
+    if single.is_file():
+        files.append(single)
+    found = f"ops/ansible/group_vars/{group}/fabric-health.yml"
+    for f in files:
+        try:
+            data = yaml.safe_load(f.read_text()) or {}
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict) and key in data:
+            found = str(f.relative_to(repo))
+    return found
+
+
+def check_identity_source(res: Result, repo: Path, site: str, target_vars: dict) -> None:
     src = str(target_vars.get("fabric_health_identity_source") or "").strip().strip('"')
     joiner = not truthy(target_vars.get("goatnet_founder", False))
     if joiner and src == "spire":
-        res.fail("GB-509", f"{site} sets fabric_health_identity_source: spire, and a joining site has no SPIRE agent (a site's own SPIRE is designed, not built): fabric-health would crash-loop on /run/spire/sockets/agent.sock. Set fabric_health_identity_source: \"static\" in group_vars/{site_us(site)}_hosts/fabric-health.yml (phase 13 stages its leaf from the site's certificate manifest)")
+        where = setting_file(repo, f"{site_us(site)}_hosts", "fabric_health_identity_source")
+        res.fail("GB-509", f"{where} sets fabric_health_identity_source: spire for {site}, and a joining site has no SPIRE agent (a site's own SPIRE is designed, not built): fabric-health would crash-loop on /run/spire/sockets/agent.sock. Set it to \"static\" in {where}, the file whose value wins (a later file of the directory overrides an earlier one; phase 13 stages the leaf from the site's certificate manifest)")
 
 
 PIN_TABLES = ("ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml")
@@ -542,7 +562,7 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
     if core:
         check_declarations(res, repo, site, gvars)
         check_zenoh_both_ways(res, repo, site, gvars, groups)
-        check_identity_source(res, site, gvars)
+        check_identity_source(res, repo, site, gvars)
     check_pins_rendered(res, repo, site)
     check_disk(res, state_dir, usage)
     if lock is not None:

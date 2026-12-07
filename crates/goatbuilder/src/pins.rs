@@ -1529,10 +1529,14 @@ fn var_row(row: &Value, members: &[String], goatnet: &str, tree: &Tree, cap_devs
     Value::Object(out)
 }
 
+/// The group_vars key a goatnet's row names for its CA id when it names none:
+/// the key tutorial 1 has a founder set (intent.py `DEFAULT_CA_ID_VAR`).
+const DEFAULT_CA_ID_VAR: &str = "goat_ca_id";
+
 fn resolve_ca_id(spec: &Value, members: &[String], tree: &Tree) -> Value {
     let var = match get(spec, "ca_id_var") {
         Some(v) if truthy(Some(v)) => py_str(v),
-        _ => return Value::Null,
+        _ => DEFAULT_CA_ID_VAR.to_string(),
     };
     let mut values: BTreeSet<String> = BTreeSet::new();
     for m in members {
@@ -2925,6 +2929,30 @@ mod lite_tests {
         let body = build_body(&p, goatnet, &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
         let _ = std::fs::remove_dir_all(&d);
         (body["sources"].clone(), content_hash(&body))
+    }
+
+    /// A goatnet's CA id: from the key its row names in `ca_id_var:`, else from
+    /// `goat_ca_id`, the key tutorial 1 has a founder set, so a row written as the
+    /// tutorial shows it renders an intent that intent-sign can sign
+    /// (intent.py `resolve_ca_id`, the same rule).
+    #[test]
+    fn a_row_without_ca_id_var_takes_its_ca_id_from_goat_ca_id() {
+        let ca_id = |name: &str, row_extra: &str| -> Value {
+            let d = tree(name, None);
+            let fleet = fleet().replace("    members: [zagros_a]\n", &format!("    members: [zagros_a]\n{row_extra}"));
+            std::fs::write(d.join("ops/pins/fleet-pins.yaml"), fleet).unwrap();
+            std::fs::write(d.join("ops/pins/parity-capabilities.yaml"), "capabilities: []\n").unwrap();
+            let gv = d.join("ops/ansible/group_vars/zagros_a");
+            std::fs::create_dir_all(&gv).unwrap();
+            std::fs::write(gv.join("vars.yml"), "goat_ca_id: dev-zagros-ca-ecdsa-2026-12-07\nhub_ca_id: dev-zagros-hub-ca\n").unwrap();
+            let p = Paths::new(d.as_path());
+            let t = load_table(&p.table()).unwrap();
+            let body = build_body(&p, "zagros", &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+            body["ca_id"].clone()
+        };
+        assert_eq!(ca_id("ca-default", ""), json!("dev-zagros-ca-ecdsa-2026-12-07"));
+        assert_eq!(ca_id("ca-named", "    ca_id_var: hub_ca_id\n"), json!("dev-zagros-hub-ca"));
     }
 
     /// The slice hash is the same bytes the Python renderer hashes: a date stays

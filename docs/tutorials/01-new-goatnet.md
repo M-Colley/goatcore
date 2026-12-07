@@ -229,7 +229,9 @@ procedure behind it is the standup runbook (`docs/operations/goatnet-standup.md`
    ```
 
    in `ops/release/ladder.yaml`. Without the rung the generator stops with
-   `ladder.yaml has no live rungs`. Then `goatbuilder validate` checks the
+   `ladder.yaml has no live rungs`. The goatnet's signed intent names its CA
+   by the `goat_ca_id` its sites' group_vars set (item 6); a row whose CA id
+   lives under another key names that key with `ca_id_var:`. Then `goatbuilder validate` checks the
    generated file, and `python3 ops/pins/generate-pins.py` writes the site's
    `pins.yml`. A component of the fleet that this site does not run is declared
    absent for the goatnet, or the generator stops naming it
