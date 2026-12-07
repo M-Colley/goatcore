@@ -564,6 +564,19 @@ LIST
 LISTEN_RC=0; LISTENERS=$([ "$THEN" != network-jump ] || [ -z "$REAL" ] || real_node_listeners) || LISTEN_RC=$?
 [ "$LISTEN_RC" != 1 ] || die "the jump box $REAL already listens on TCP besides SSH, which phase 15's network-jump-accepts-only-ssh refuses at the run's end: $(printf '%s' "$LISTENERS" | paste -sd ';' -). Stop those services, or use a freshly installed machine, and run again; no VM was made"
 [ "$LISTEN_RC" = 0 ] || [ "$LISTEN_RC" = 1 ] || die "the jump box $REAL: its TCP listeners could not be read (sudo -n ss -Hltnp over SSH), so phase 15's network-jump-accepts-only-ssh cannot be checked before the run; no VM was made"
+# real_disk_blank: the real machine's FOUNDER_NODE_DATA_DISK is a whole disk (lsblk TYPE
+# disk: not a partition, an md array or a loop device), carries no signature (wipefs -n
+# lists, never erases: no filesystem, partition table or LUKS header from an earlier run),
+# and nothing is mounted from it. Phase 5 formats a disk that holds no LUKS header, so
+# only a blank disk is ever named. Prints what the machine said; 1 when it is not blank.
+real_disk_blank() {
+  local kind out
+  kind="$(on_real "lsblk -dno TYPE $REAL_DISK")" || { echo "lsblk could not read $REAL_DISK over SSH"; return 1; }
+  [ "$kind" = disk ] || { echo "$REAL_DISK is a $kind, not a whole disk"; return 1; }
+  out="$(on_real "sudo -n wipefs -n $REAL_DISK && lsblk -no MOUNTPOINT $REAL_DISK")" || { echo "wipefs or lsblk could not read $REAL_DISK over SSH"; return 1; }
+  echo "$out"; [ -z "$(printf '%s' "$out" | tr -d '[:space:]')" ]
+}
+[ -z "$REAL_DISK" ] || DISK_SAYS="$(real_disk_blank)" || die "FOUNDER_NODE_DATA_DISK $REAL_DISK on $REAL is not a blank whole disk, so phase 5 would format a disk in use: $(printf '%s' "$DISK_SAYS" | paste -sd ';' -). Name a blank whole disk, or wipe this one, and run again; no VM was made"
 REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class; BG_FAMILY=small-computer; FB_FAMILY=host-class
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2" "$R/laptop.qcow2"
 qemu-img create -q -f qcow2 -F qcow2 -b "$IMAGE" "$R/box.qcow2" ${BOX_DISK:+"$BOX_DISK"}

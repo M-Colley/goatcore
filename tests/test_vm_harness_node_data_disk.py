@@ -69,6 +69,32 @@ class NodeDataDisk(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertIn("FOUNDER_NODE_DATA_DISK", out)
 
+    def test_the_data_disk_must_be_a_whole_blank_unmounted_disk_on_the_machine(self):
+        # Phase 5 formats a disk that holds no LUKS header, so the machine is asked first.
+        # Its answers, stood in for: a partition, an md array and a loop device are refused
+        # by their lsblk TYPE; a disk with a signature (a filesystem, a partition table, a
+        # LUKS header from an earlier run) or with anything mounted from it is refused; a
+        # blank whole disk passes.
+        for kind, sig, mnt, ok in (("part", "", "", False), ("raid1", "", "", False), ("loop", "", "", False),
+                                   ("disk", "DEVICE OFFSET TYPE\nnvme1n1 0x438 ext4", "", False),
+                                   ("disk", "DEVICE OFFSET TYPE\nnvme1n1 0x0 crypto_LUKS", "", False),
+                                   ("disk", "", "/data", False), ("disk", "", "", True)):
+            stub = ('on_real() { case "$1" in "lsblk -dno TYPE"*) echo %s ;; *wipefs*) printf "%%s\\n%%s" %s %s ;; esac; }\n'
+                    % (kind, repr(sig), repr(mnt)))
+            p = sh(stub + "REAL_DISK=/dev/nvme1n1\n" + function(self.src, "real_disk_blank") + "real_disk_blank")
+            self.assertEqual(p.returncode == 0, ok, (kind, sig, mnt, p.stdout))
+
+    def test_the_data_disk_is_read_before_any_vm_and_a_disk_in_use_stops_the_run(self):
+        line = '[ -z "$REAL_DISK" ] || DISK_SAYS="$(real_disk_blank)" || die '
+        self.assertIn(line, self.src)
+        # Before any VM is made: after the jump box's listeners are read, before the first boot.
+        self.assertGreater(self.src.index(line), self.src.index("LISTEN_RC=0; LISTENERS="))
+        self.assertLess(self.src.index(line), self.src.index('qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/laptop.qcow2"'))
+        # Read only: wipefs lists (-n), it never erases.
+        body = function(self.src, "real_disk_blank")
+        self.assertIn("wipefs -n", body)
+        self.assertNotIn("wipefs -a", body)
+
     def test_the_declaration_is_a_tpm2_volume_whose_passphrase_is_made_on_the_laptop(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "ops/ansible").mkdir(parents=True)
