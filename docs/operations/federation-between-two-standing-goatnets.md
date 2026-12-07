@@ -133,6 +133,17 @@ two goatlites has not yet run to the end: treat it as a first run.
      `zenoh_sovereign_peerings` entry's `sovereign` written as a literal id, not a template.
      Admission finds a partner's existing entry by that literal value; an entry whose
      `sovereign` is templated is not found, and a second entry for the same partner is added.
+   - for a WireGuard transport, the link's FIPS statement, in `ops/ansible/group_vars/all.yml`.
+     WireGuard's primitives are not FIPS-approved, so phase 11 refuses to open the link
+     (`goat-peering-wg refuses: peering_wg_fips_required is true ...`) until one of these is
+     set. `plan` does not check it, so it reports READY without it:
+
+     ```yaml
+     # the link proceeds under waiver DBB-WVR-001, with the reason recorded:
+     peering_wg_fips_waived_reason: "<why this link proceeds without a FIPS claim>"
+     # or: this edge is outside the FIPS claim
+     # peering_wg_fips_required: false
+     ```
    - `ops/federation/<env>/federation.toml`, the environment's own file that `allocate` copies
      into each peering's. Besides `sovereign_id`, `term_days` and `cut_contact`:
 
