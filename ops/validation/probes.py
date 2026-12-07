@@ -1451,9 +1451,14 @@ def goat_cli(params) -> Verdict:
         if locus:
             return Verdict(UNKNOWN, f"{code or 'rc=' + str(out.returncode)}{where}: the probe cannot "
                            f"speak for the goatnet — {err.splitlines()[-1][:90] if err else ''}", "goat-cli")
-        last = next((l for l in reversed(err.splitlines()) if l.startswith("error")), err[-120:])
+        last = next((l for l in reversed(err.splitlines()) if l.startswith("error")), "")
+        # Without an error line, the verb's own first FAIL line says what failed
+        # (`goatbuilder diff` prints one per component), whole: the head of its
+        # output is often its passing rows.
+        failed = next((l.strip() for l in (out.stdout + "\n" + err).splitlines()
+                       if l.lstrip().startswith("FAIL")), "")
         return Verdict(FAIL, f"rc={out.returncode}{' ' + code if code else ''}{where}: "
-                       f"{last[:110] or out.stdout.strip()[:110]}", "goat-cli")
+                       f"{last[:110] or failed or err[-120:][:110] or out.stdout.strip()[:110]}", "goat-cli")
     stdout = out.stdout.strip()
     # unknown_jq: an answer that cannot tell the goatnet's state either way
     # (an empty presence set is an idle goatnet or a silently denied query,

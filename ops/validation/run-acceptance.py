@@ -629,8 +629,10 @@ def report(args, results):
     for vid, v, t in results:
         mark = {"PASS": "PASS ", "FAIL": "FAIL ", "UNKNOWN": "UNK  ",
                 "SKIPPED": "SKIP ", "N/A": "N/A  ", "WARN": "WARN "}.get(v.status, v.status)
-        # A declared reason is the site's own words: printed whole, never cut.
-        shown = v.evidence if t.get("declared_off_by") and v.status == "SKIPPED" else v.evidence[:90]
+        # A declared reason is the site's own words, and a failing row's text says
+        # what to do: both printed whole, never cut.
+        whole = (t.get("declared_off_by") and v.status == "SKIPPED") or v.status in ("FAIL", "WARN")
+        shown = v.evidence if whole else v.evidence[:90]
         line = f"  {mark} {vid:38s} {shown}"
         if v.status in ("FAIL", "WARN") and t.get("caught_would_have"):
             line += f"\n         ↳ would have caught: {t['caught_would_have']}"

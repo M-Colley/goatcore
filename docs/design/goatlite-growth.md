@@ -112,7 +112,7 @@ Three behaviors of a lite plan were decided by the preset rather than by a decla
 
 | Behavior | Declared by the grown configuration | Read at |
 |---|---|---|
-| No cloud account: on the LAN profile every play runs with `GOAT_AWS_MODE=none` (a goatlite on the internet profile reaches AWS) | `deploy.cloud: none` (`ops/goatbuilder/schema/goatbuilder-v1.schema.json:170`) | `crates/goatbuilder/src/settings.rs:46`, `crates/goatbuilder/src/standup.rs:324` |
+| No cloud account: on the LAN profile every play runs with `GOAT_AWS_MODE=none`, and so does every Ansible call the other verbs make (`assay`, `diff`, `release`), for a LAN goatlite and for `deploy.cloud: none`, unless the person set `GOAT_AWS_MODE` (a goatlite on the internet profile reaches AWS) | `deploy.cloud: none` (`ops/goatbuilder/schema/goatbuilder-v1.schema.json:170`) | `crates/goatbuilder/src/settings.rs:63`, `crates/goatbuilder/src/settings.rs:81`, `crates/goatbuilder/src/push.rs:640`, `crates/goatbuilder/src/standup.rs:512` |
 | The bootstrap owner is the declared administrator | `deploy.owner`, from `lite.admin` (`ops/goatbuilder/schema/goatbuilder-v1.schema.json:171`) | `crates/goatbuilder/src/settings.rs:53`, `crates/goatbuilder/src/standup.rs:267` |
 | Phase 14 does not reach other goatnets' relay-health boxes | `deploy.cross_goatnet: false` (`ops/goatbuilder/schema/goatbuilder-v1.schema.json:172`) | `crates/goatbuilder/src/settings.rs:60`, `crates/goatbuilder/src/standup.rs:627` |
 

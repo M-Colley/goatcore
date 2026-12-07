@@ -64,6 +64,30 @@ pub fn declares_no_cloud(repo: &Path) -> bool {
     declared(repo).and_then(|v| deploy_field(&v, "cloud")).as_deref() == Some("none")
 }
 
+/// Whether goatbuilder's Ansible calls set `GOAT_AWS_MODE=none` for this
+/// checkout: it needs no AWS and the person set no `GOAT_AWS_MODE` of their own
+/// (an empty one is unset). `env` is read instead of the process's, so a test
+/// can pass its own.
+pub fn sets_aws_mode_none_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env("GOAT_AWS_MODE").filter(|s| !s.is_empty()).is_none() && needs_no_aws(repo)
+}
+
+/// No play of this checkout needs AWS: it declares `deploy.cloud: none`, or it
+/// is a goatlite (`goatlite.yaml` with `preset: lite`) without a `lite.internet`
+/// block, so its one box is reached on the LAN. `ops/scripts/with-aws` picks
+/// aws-vault whenever aws-vault is installed (ADR 1204) unless `GOAT_AWS_MODE`
+/// says otherwise, so every Ansible call goatbuilder makes for such a checkout
+/// sets `GOAT_AWS_MODE=none`, as the standup's plays do.
+pub fn needs_no_aws(repo: &Path) -> bool {
+    if declares_no_cloud(repo) {
+        return true;
+    }
+    config::load_value(&repo.join("goatlite.yaml")).ok().is_some_and(|v| {
+        v.get("preset").and_then(|p| p.as_str()) == Some("lite")
+            && v.get("lite").is_some_and(|l| l.get("internet").is_none_or(|i| i.is_null()))
+    })
+}
+
 /// `deploy.owner`: the goatnet's first administrator, as `goatbuilder grow`
 /// carries it from `lite.admin`. `None` when undeclared (the standup then reads
 /// `$OWNER_EMAIL`, as before).
@@ -201,6 +225,29 @@ mod tests {
         assert_eq!(ca_audit_log(checkout("repo: {source: a/b}\n").path()), "~/.goat/ca-audit.jsonl");
         assert_eq!(beside_state("/srv/s/"), "/srv/ca-audit.jsonl");
         assert_eq!(beside_state("state"), "./ca-audit.jsonl");
+    }
+
+    /// A LAN goatlite, or a project that declares no cloud, needs no AWS; a
+    /// goatlite on the internet, or a project that declares nothing, may.
+    #[test]
+    fn a_lan_goatlite_or_a_project_without_cloud_needs_no_aws() {
+        let lite = |yaml: &str| {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::write(t.path().join("goatlite.yaml"), yaml).unwrap();
+            t
+        };
+        assert!(needs_no_aws(lite("schema: goatbuilder/v1\npreset: lite\nlite: {name: pasture, host: 192.0.2.10}\n").path()));
+        assert!(!needs_no_aws(lite("preset: lite\nlite: {name: pasture, internet: {domain: example.org}}\n").path()));
+        assert!(!needs_no_aws(lite("preset: full\nlite: {name: pasture}\n").path()));
+        assert!(needs_no_aws(checkout("deploy: {cloud: none}\n").path()));
+        assert!(!needs_no_aws(checkout("deploy: {aws_profile: acme}\n").path()));
+        assert!(!needs_no_aws(Path::new("/no/such/checkout")));
+        // The person's own GOAT_AWS_MODE is kept; an empty one is unset.
+        let t = checkout("deploy: {cloud: none}\n");
+        assert!(sets_aws_mode_none_with(t.path(), &|_| None));
+        assert!(sets_aws_mode_none_with(t.path(), &|_| Some(String::new())));
+        assert!(!sets_aws_mode_none_with(t.path(), &|_| Some("aws-vault".to_string())));
+        assert!(!sets_aws_mode_none_with(checkout("repo: {source: a/b}\n").path(), &|_| None));
     }
 
     // The environment is passed in, never set: other tests read the process's in parallel.

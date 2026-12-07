@@ -634,6 +634,12 @@ pub(crate) fn ansible_cmd(repo: &Path, tool: &str, args: &[String]) -> Cmd {
     let mut c = Cmd::new("../scripts/with-aws");
     c.current_dir(repo.join("ops/ansible"));
     c.env("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES");
+    // A checkout that needs no AWS (a LAN goatlite, or deploy.cloud: none) is
+    // never sent to aws-vault, as the standup's plays are not; a GOAT_AWS_MODE
+    // the person set is theirs and is kept.
+    if crate::settings::sets_aws_mode_none_with(repo, &|k| std::env::var(k).ok()) {
+        c.env("GOAT_AWS_MODE", "none");
+    }
     c.arg(crate::settings::aws_profile(repo)).arg("--");
     if tool == "preflight" {
         c.arg("../scripts/ansible-preflight.sh");
