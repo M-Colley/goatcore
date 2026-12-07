@@ -3036,12 +3036,154 @@ fn teardown_failure(log: Option<&str>) -> (String, Option<Check>) {
     }
 }
 
-/// `teardown <env> --site <s>`: the standup's applied steps in reverse, each
-/// coming down as ops/goatbuilder/teardown.yaml declares. Without `--services`
-/// it refuses (exit 3) when any reached step would destroy data, is not built,
-/// or is undeclared — a half-removed site is worse than a standing one. With
-/// `--services` it stops every compose-down service, volumes kept, proves each
-/// stop on the host, and lists what it left in place.
+/// One step a teardown takes down: a step the stand-up applied, with the steps
+/// it needed in the stand-up (indices into the list, always earlier ones).
+#[derive(Debug, Clone)]
+struct DownStep<'e> {
+    n: u32,
+    head: String,
+    label: &'e str,
+    /// The leg's name for an observability leg, as the drawing names it.
+    leg: Option<String>,
+    needs: Vec<usize>,
+}
+
+/// The applied steps of the plan, in plan order, each with what it needed
+/// (docs/design/goatbuilder-run-graph.md: teardown walks the stand-up's graph
+/// with every edge reversed). The phases are a chain; phase 12's wave steps
+/// need what the graph file says they need, and the step after the waves needs
+/// them all; a leg needs the step before it starts, and the first step at or
+/// after the phase it joins before needs the leg.
+fn down_steps<'e>(events: &'e [Event], decls: &[TeardownDecl], waves: &[DagStep], o: &Options) -> Vec<DownStep<'e>> {
+    let join_at = |want: &str| events.iter().find_map(|e| match e {
+        Event::LegJoin { leg, at } if *leg == want => Some(*at),
+        _ => None,
+    });
+    let mut steps: Vec<DownStep> = Vec::new();
+    let mut wave_ids: Vec<(usize, String)> = Vec::new();
+    let mut last: Option<usize> = None;
+    let mut joining: Vec<(usize, u32)> = Vec::new();
+    for e in events {
+        let (n, head, label, leg) = match e {
+            Event::Phase(p) if p.kind == "A" => (p.n, format!("phase {} [A]", p.n), p.label.as_str(), None),
+            Event::Phase(p) if p.kind == "T" && teardown_decl(decls, &p.label).is_some_and(|d| d.action == "forget-stale") => (p.n, format!("phase {} [T]", p.n), p.label.as_str(), None),
+            Event::LegStart { leg, label, .. } => (if *leg == "stack" { 9 } else { 2 }, format!("observability leg \"{leg}\" [A ∥]"), label.as_str(), Some(*leg)),
+            _ => continue,
+        };
+        if n < o.from || n > o.to {
+            continue;
+        }
+        let i = steps.len();
+        let mut needs: Vec<usize> = Vec::new();
+        match (leg, dag_lookup(waves, label).filter(|_| n == 12)) {
+            (Some(name), _) => {
+                needs.extend(last);
+                if let Some(at) = join_at(name) {
+                    joining.push((i, at));
+                }
+                steps.push(DownStep { n, head, label, leg: Some(format!("obs-{name}")), needs });
+                continue;
+            }
+            (None, Some(d)) => {
+                needs.extend(d.needs.iter().filter_map(|id| wave_ids.iter().find(|(_, w)| w == id).map(|(j, _)| *j)));
+                if needs.is_empty() {
+                    needs.extend(last);
+                }
+                // A leg joined before phase 12 is needed by every wave step.
+                needs.extend(joining.iter().filter(|(_, at)| *at <= n).map(|(j, _)| *j));
+                wave_ids.push((i, d.id.clone()));
+            }
+            (None, None) => {
+                if wave_ids.is_empty() {
+                    needs.extend(last);
+                } else {
+                    // The waves' last steps; an earlier wave step comes down after them.
+                    let needed: Vec<usize> = steps.iter().flat_map(|x| x.needs.iter().copied()).collect();
+                    needs.extend(wave_ids.drain(..).map(|(j, _)| j).filter(|j| !needed.contains(j)));
+                }
+                joining.retain(|(j, at)| {
+                    let joins = *at <= n;
+                    if joins {
+                        needs.push(*j);
+                    }
+                    !joins
+                });
+                last = Some(i);
+            }
+        }
+        steps.push(DownStep { n, head, label, leg: None, needs });
+    }
+    steps
+}
+
+/// Each step's layer in the reversed graph: a step comes down only after every
+/// step that needed it, so its layer is one more than the latest layer among
+/// the steps that needed it, and 0 when none did.
+fn down_layers(steps: &[DownStep]) -> Vec<usize> {
+    let mut layer = vec![0usize; steps.len()];
+    for i in (0..steps.len()).rev() {
+        for &j in &steps[i].needs {
+            layer[j] = layer[j].max(layer[i] + 1);
+        }
+    }
+    layer
+}
+
+/// The teardown's graph as plain ASCII within 80 columns, drawn before its
+/// first stop (goatbuilder-run-graph.md, "The drawing at the start of a run").
+/// Sequential draws the stops in their order; maximum speed draws the reversed
+/// graph's layers, the stops of a layer side by side.
+fn draw_teardown(steps: &[DownStep], layer: &[usize], o: &Options, site: &str) -> Vec<String> {
+    let mode = if o.parallel { "max-speed" } else { "sequential" };
+    let view = match o.graph {
+        GraphView::Main => "main stages",
+        GraphView::Detailed => "detailed",
+    };
+    let mut out = vec![format!("graph: teardown {site}, mode {mode}, {view}, the stand-up's graph reversed")];
+    let node = |d: &DownStep| d.leg.clone().unwrap_or_else(|| d.n.to_string());
+    let name = |d: &DownStep| match &d.leg {
+        Some(l) => format!("{l}: {}", untagged(d.label)),
+        None => format!("{} {}", d.n, untagged(d.label)),
+    };
+    let dedup = |v: Vec<String>| v.into_iter().fold(Vec::<String>::new(), |mut a, p| {
+        if a.last() != Some(&p) {
+            a.push(p);
+        }
+        a
+    });
+    match (o.graph, o.parallel) {
+        (GraphView::Main, false) => out.extend(graph_wrap(" ", 1, &dedup(steps.iter().rev().map(node).collect()), " > ")),
+        (GraphView::Detailed, false) => {
+            for d in steps.iter().rev() {
+                out.push(format!(" {}", graph_label(&name(d), GRAPH_WIDTH - 1)));
+            }
+        }
+        (view, true) => {
+            let top = layer.iter().copied().max().unwrap_or(0);
+            for k in 0..=top {
+                let at: Vec<&DownStep> = steps.iter().zip(layer).filter(|(_, l)| **l == k).map(|(d, _)| d).rev().collect();
+                if at.is_empty() {
+                    continue;
+                }
+                let head = format!(" {:>2}  ", k + 1);
+                let parts: Vec<String> = match view {
+                    GraphView::Main => dedup(at.iter().map(|d| node(d)).collect()),
+                    GraphView::Detailed => at.iter().map(|d| graph_label(&name(d), GRAPH_WIDTH - head.chars().count())).collect(),
+                };
+                out.extend(graph_wrap(&head, head.chars().count() - 2, &parts, " | "));
+            }
+        }
+    }
+    out
+}
+
+/// `teardown <env> --site <s>`: the standup's applied steps on the stand-up's
+/// graph with every edge reversed, each coming down as
+/// ops/goatbuilder/teardown.yaml declares, its graph drawn before the first
+/// stop. Without `--services` it refuses (exit 3) when any reached step would
+/// destroy data, is not built, or is undeclared — a half-removed site is worse
+/// than a standing one. With `--services` it stops every compose-down service,
+/// volumes kept, proves each stop on the host, and lists what it left in place.
 pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
     let s = read_site(repo, o)?;
     let resume = format!("goatbuilder teardown {} --site {}", o.env, s.site);
@@ -3050,16 +3192,14 @@ pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
     let mut checks = vec![row("banner", format!("teardown: site={}  group={}  {}", s.site, s.group, if o.dry_run { "(DRY RUN — nothing executes)" } else { "" }))];
     // The applied phases ([A], and a [T] step declared forget-stale: a tool
     // step leaves nothing on a host) and the observability legs, in plan
-    // order; a leg counts as the phase it starts with (host 2, stack 9).
-    let applied: Vec<(u32, String, &str)> = events.iter().filter_map(|e| match e {
-        Event::Phase(p) if p.kind == "A" => Some((p.n, format!("phase {} [A]", p.n), p.label.as_str())),
-        Event::Phase(p) if p.kind == "T" && teardown_decl(&decls, &p.label).is_some_and(|d| d.action == "forget-stale") => Some((p.n, format!("phase {} [T]", p.n), p.label.as_str())),
-        Event::LegStart { leg, label, .. } => { let n = if *leg == "stack" { 9 } else { 2 }; Some((n, format!("observability leg \"{leg}\" [A ∥]"), label.as_str())) }
-        _ => None,
-    }).filter(|(n, _, _)| *n >= o.from && *n <= o.to).collect();
-    let mut cmds: Vec<(u32, String, String, String)> = Vec::new();
+    // order, each with what it needed in the stand-up; a leg counts as the
+    // phase it starts with (host 2, stack 9).
+    let down = down_steps(&events, &decls, &load_dag(repo), o);
+    let layer = down_layers(&down);
+    checks.extend(draw_teardown(&down, &layer, o, &s.site).into_iter().map(|l| row("graph", l)));
+    let mut cmds: Vec<(usize, (u32, String, String, String))> = Vec::new();
     let mut blocking: Vec<String> = Vec::new();
-    for (n, head, label) in applied.iter().rev() {
+    for (i, DownStep { n, head, label, .. }) in down.iter().enumerate().rev() {
         checks.push(row("phase", format!("=== Teardown of {head} {label} ===")));
         let Some(d) = teardown_decl(&decls, label) else {
             checks.push(row("note", "undeclared: no line in ops/goatbuilder/teardown.yaml says how this step comes down".into()));
@@ -3071,7 +3211,7 @@ pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
             checks.push(row("note", format!("{}: {}{why}", d.action, teardown_what(&d.action, &d.component))));
             checks.push(row("cmd", cmd.clone()));
             if SERVICE_ACTIONS.contains(&d.action.as_str()) || !services {
-                cmds.push((*n, label.to_string(), d.component.clone(), cmd));
+                cmds.push((i, (*n, label.to_string(), d.component.clone(), cmd)));
             } else {
                 blocking.push(format!("{n} {label} ({})", d.action));
             }
@@ -3097,7 +3237,15 @@ pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
     if o.dry_run {
         return Ok(Report::new("teardown", checks, EXIT_OK));
     }
-    let (ran, ok) = run_teardown_steps(repo, &s.state_dir, &s.site, &resume, &cmds)?;
+    // Sequential: one stop at a time, in the reverse of the stand-up's order.
+    // Maximum speed: the reversed graph's layers, each one's stops side by side.
+    let layers: Vec<Vec<(u32, String, String, String)>> = if o.parallel {
+        let top = cmds.iter().map(|(i, _)| layer[*i]).max().unwrap_or(0);
+        (0..=top).map(|k| cmds.iter().filter(|(i, _)| layer[*i] == k).map(|(_, c)| c.clone()).collect::<Vec<_>>()).filter(|l| !l.is_empty()).collect()
+    } else {
+        cmds.iter().map(|(_, c)| vec![c.clone()]).collect()
+    };
+    let (ran, ok) = run_teardown_steps(repo, &s.state_dir, &s.site, &resume, &layers)?;
     checks.extend(ran);
     if !ok {
         let mut r = Report::new("teardown", checks, EXIT_REFUSED);
@@ -3132,10 +3280,14 @@ fn teardown_outcome(stopped: usize, absent: usize, unreported: usize) -> String 
     s
 }
 
-/// Run teardown's stops in order (phase, step label, component, command), each
-/// timed into `<state_dir>/teardown-<site>-timings.tsv` as standup times its
-/// phases; stop at the first that fails. The rows, and whether every stop passed.
-fn run_teardown_steps(repo: &Path, state_dir: &str, site: &str, resume: &str, steps: &[(u32, String, String, String)]) -> Result<(Vec<Check>, bool)> {
+/// Run teardown's stops (phase, step label, component, command) layer by
+/// layer: a layer of one stop runs it in the foreground; a layer of several
+/// runs them side by side, each with its own log and result file, and waits
+/// for all of them. Each stop is timed into `<state_dir>/teardown-<site>-timings.tsv`
+/// as standup times its phases. A layer with a failed stop is the last: its
+/// other stops finish, and no later layer starts. The rows, and whether every
+/// stop passed.
+fn run_teardown_steps(repo: &Path, state_dir: &str, site: &str, resume: &str, layers: &[Vec<(u32, String, String, String)>]) -> Result<(Vec<Check>, bool)> {
     let file = format!("teardown-{site}-timings.tsv");
     let started = std::time::Instant::now();
     let mut checks = Vec::new();
@@ -3146,34 +3298,86 @@ fn run_teardown_steps(repo: &Path, state_dir: &str, site: &str, resume: &str, st
     // for a component that was never deployed there.
     let result = Path::new(state_dir).join(format!(".teardown-{site}-result"));
     let (mut stopped, mut absent, mut unreported) = (0, 0, 0);
-    for (n, label, component, cmd) in steps {
-        let t0 = std::time::Instant::now();
-        let _ = std::fs::remove_file(&result);
-        // Each stop is a phase of the run, so the runner keeps its output in
-        // a log of its own and the failure below can read it.
-        let key = format!("teardown-{n}");
-        crate::runner::phase(&key, &format!("teardown of {component}"), "");
-        let status = Cmd::new("bash").args(["-euo", "pipefail", "-c", cmd]).current_dir(repo).env("GOAT_TEARDOWN_RESULT", &result).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?;
-        let rc = status.code().unwrap_or(1);
-        let secs = t0.elapsed().as_secs();
-        checks.push(row("time", format!("teardown {component} took {secs}s (exit {rc})")));
-        timings.push((*n, label.clone(), secs));
-        let (cause, interpreted) = if status.success() { ("ok".to_string(), None) } else { teardown_failure(crate::explain_phase::runner_log(&key).as_deref()) };
-        record_timing(state_dir, &file, *n, label, secs, rc, &cause);
-        if !status.success() {
-            let named = if cause == "uncatalogued" { String::new() } else { format!("; its output names {cause}") };
-            checks.push(Check { name: "failed".into(), ok: false, detail: format!("teardown of {component} FAILED — exit {rc} (GB-335{named}); the services before it are down, nothing after it ran"), fix: Some(format!("fix the cause, then re-run — every stop is idempotent: {resume} --services")) });
-            checks.extend(interpreted);
+    let mut found = |checks: &mut Vec<Check>, component: &str, result: &Path| match teardown_found(result) {
+        Some(true) => stopped += 1,
+        Some(false) => {
+            absent += 1;
+            checks.push(row("note", format!("{component}: nothing of it is on the host (never deployed there); nothing stopped, no teardown.jsonl row")));
+        }
+        None => unreported += 1,
+    };
+    let fix = format!("fix the cause, then re-run — every stop is idempotent: {resume} --services");
+    for layer in layers {
+        if let [(n, label, component, cmd)] = layer.as_slice() {
+            let t0 = std::time::Instant::now();
+            let _ = std::fs::remove_file(&result);
+            // Each stop is a phase of the run, so the runner keeps its output in
+            // a log of its own and the failure below can read it.
+            let key = format!("teardown-{n}");
+            crate::runner::phase(&key, &format!("teardown of {component}"), "");
+            let status = Cmd::new("bash").args(["-euo", "pipefail", "-c", cmd]).current_dir(repo).env("GOAT_TEARDOWN_RESULT", &result).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?;
+            let rc = status.code().unwrap_or(1);
+            let secs = t0.elapsed().as_secs();
+            checks.push(row("time", format!("teardown {component} took {secs}s (exit {rc})")));
+            timings.push((*n, label.clone(), secs));
+            let (cause, interpreted) = if status.success() { ("ok".to_string(), None) } else { teardown_failure(crate::explain_phase::runner_log(&key).as_deref()) };
+            record_timing(state_dir, &file, *n, label, secs, rc, &cause);
+            if !status.success() {
+                let named = if cause == "uncatalogued" { String::new() } else { format!("; its output names {cause}") };
+                checks.push(Check { name: "failed".into(), ok: false, detail: format!("teardown of {component} FAILED — exit {rc} (GB-335{named}); the services before it are down, nothing after it ran"), fix: Some(fix.clone()) });
+                checks.extend(interpreted);
+                ok = false;
+                break;
+            }
+            found(&mut checks, component, &result);
+            continue;
+        }
+        // Side by side: each stop with its own log and result file.
+        let names: Vec<&str> = layer.iter().map(|(_, _, c, _)| c.as_str()).collect();
+        checks.push(row("phase", format!("=== Teardown side by side: {} ===", names.join(" | "))));
+        let mut running = Vec::new();
+        for (n, label, component, cmd) in layer {
+            let log = format!("{state_dir}/teardown-{site}-{n}-{component}.log");
+            let res = Path::new(state_dir).join(format!(".teardown-{site}-{component}-result"));
+            let _ = std::fs::remove_file(&res);
+            if let Some(d) = Path::new(&log).parent() {
+                std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", d.display())))?;
+            }
+            let f = std::fs::File::create(&log).map_err(|e| goat_errors::coded("GB-254", format!("{log}: {e}")))?;
+            crate::runner::phase_node(&format!("teardown-{n}"), &format!("teardown of {component}"), "", component);
+            let child = Cmd::new("bash").args(["-euo", "pipefail", "-c", cmd]).current_dir(repo).env("GOAT_TEARDOWN_RESULT", &res).stdin(Stdio::null()).stdout(Stdio::from(f.try_clone().map_err(|e| goat_errors::coded("GB-254", format!("{log}: {e}")))?)).stderr(Stdio::from(f)).logged_at(&log).spawn().map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?;
+            running.push((*n, label, component, log, res, std::time::Instant::now(), child, None::<(i32, u64)>));
+        }
+        // Every stop of the layer runs to its end, each timed when it ends.
+        while running.iter().any(|r| r.7.is_none()) {
+            for r in running.iter_mut().filter(|r| r.7.is_none()) {
+                if let Some(st) = r.6.try_wait().map_err(|e| goat_errors::coded("GB-322", format!("could not wait for bash: {e}")))? {
+                    crate::runner::background_done(&r.3, st.code());
+                    r.7 = Some((st.code().unwrap_or(1), r.5.elapsed().as_secs()));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let mut failed = Vec::new();
+        for (n, label, component, log, res, _, _, done) in &running {
+            let (rc, secs) = done.unwrap_or((1, 0));
+            checks.push(row("time", format!("teardown {component} took {secs}s (exit {rc})")));
+            timings.push((*n, label.to_string(), secs));
+            let (cause, interpreted) = if rc == 0 { ("ok".to_string(), None) } else { teardown_failure(Some(log)) };
+            record_timing(state_dir, &file, *n, label, secs, rc, &cause);
+            if rc != 0 {
+                let named = if cause == "uncatalogued" { String::new() } else { format!("; its output names {cause}") };
+                checks.push(Check { name: "failed".into(), ok: false, detail: format!("teardown of {component} FAILED — exit {rc} (GB-335{named}; log: {log}); the other stops beside it ran to their end, no later stop ran"), fix: Some(fix.clone()) });
+                checks.extend(interpreted);
+                failed.push(component);
+            } else {
+                found(&mut checks, component, res);
+            }
+            let _ = std::fs::remove_file(res);
+        }
+        if !failed.is_empty() {
             ok = false;
             break;
-        }
-        match teardown_found(&result) {
-            Some(true) => stopped += 1,
-            Some(false) => {
-                absent += 1;
-                checks.push(row("note", format!("{component}: nothing of it is on the host (never deployed there); nothing stopped, no teardown.jsonl row")));
-            }
-            None => unreported += 1,
         }
     }
     let _ = std::fs::remove_file(&result);
@@ -3197,8 +3401,8 @@ mod tests {
     fn a_failed_teardown_stop_prints_its_code() {
         let t = crate::testdir::path("gb-teardown-fail-");
         std::fs::create_dir_all(&t).unwrap();
-        let steps = vec![(7, "goat-zenoh".to_string(), "goat-zenoh".to_string(), "exit 3".to_string())];
-        let (rows, ok) = run_teardown_steps(&t, &t.display().to_string(), "zagros", "goatbuilder teardown zagros --site zagros", &steps).unwrap();
+        let steps = [(7, "goat-zenoh".to_string(), "goat-zenoh".to_string(), "exit 3".to_string())];
+        let (rows, ok) = run_teardown_steps(&t, &t.display().to_string(), "zagros", "goatbuilder teardown zagros --site zagros", &steps.iter().cloned().map(|s| vec![s]).collect::<Vec<_>>()).unwrap();
         assert!(!ok);
         let failed: Vec<&Check> = rows.iter().filter(|c| c.name == "failed").collect();
         assert_eq!(failed.len(), 1, "{rows:?}");
@@ -3585,6 +3789,103 @@ mod tests {
     /// Each stop teardown runs is a row in <state_dir>/teardown-<site>-timings.tsv,
     /// with standup's columns; a failed stop is the last row, with its exit code,
     /// and the run's summary carries the timing line.
+    /// A synthetic plan: phase 2, the host leg after it (joining before 12),
+    /// phase 5, phase 12's waves (w2 needs w1; w3 needs nothing), phase 14.
+    fn down_fixture() -> (Vec<Event>, Vec<DagStep>) {
+        let ph = |n: u32, label: &str| Event::Phase(Phase { n, kind: "A", label: label.into(), cmd: "true".into(), stop_after: false });
+        let ev = vec![
+            ph(2, "host baseline"),
+            Event::LegStart { leg: "host", label: "observability host".into(), cmd: "true".into(), log: "l".into() },
+            ph(5, "mgmt-stack"),
+            ph(12, "first wave step"),
+            ph(12, "second wave step"),
+            ph(12, "third wave step"),
+            Event::LegJoin { leg: "host", at: 12 },
+            ph(14, "cross-goatnet surfaces"),
+        ];
+        let d = |id: &str, label: &str, needs: &[&str]| DagStep { id: id.into(), phase: 12, label: label.into(), needs: needs.iter().map(|x| x.to_string()).collect(), leg: None, serial: None };
+        (ev, vec![d("w1", "first wave", &[]), d("w2", "second wave", &["w1"]), d("w3", "third wave", &[])])
+    }
+
+    fn down_options(parallel: bool, graph: GraphView) -> Options<'static> {
+        Options { ack: "", env: "e", site: "zagros", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel, graph, bundle: None, check: false }
+    }
+
+    /// Teardown walks the stand-up's graph with every edge reversed: a step
+    /// comes down only after every step that needed it. Phase 14 first; then
+    /// the wave steps nothing else in phase 12 needed, side by side; the wave
+    /// step they needed; then the host leg, which every wave step needed, beside
+    /// phase 5; then phase 2.
+    #[test]
+    fn teardown_walks_the_standups_graph_with_every_edge_reversed() {
+        let (ev, dag) = down_fixture();
+        let o = down_options(true, GraphView::Detailed);
+        let down = down_steps(&ev, &[], &dag, &o);
+        let names: Vec<String> = down.iter().map(|d| d.leg.clone().unwrap_or_else(|| d.label.to_string())).collect();
+        assert_eq!(names, ["host baseline", "obs-host", "mgmt-stack", "first wave step", "second wave step", "third wave step", "cross-goatnet surfaces"]);
+        let layer = down_layers(&down);
+        assert_eq!(layer, vec![4, 3, 3, 2, 1, 1, 0]);
+        let drawn = draw_teardown(&down, &layer, &o, "zagros");
+        assert_eq!(drawn[0], "graph: teardown zagros, mode max-speed, detailed, the stand-up's graph reversed");
+        assert_eq!(drawn[1], "  1  14 cross-goatnet surfaces");
+        assert_eq!(drawn[2], "  2  12 third wave step | 12 second wave step");
+        assert_eq!(drawn[3], "  3  12 first wave step");
+        assert_eq!(drawn[4], "  4  5 mgmt-stack | obs-host: observability host");
+        assert_eq!(drawn[5], "  5  2 host baseline");
+        let main = draw_teardown(&down, &layer, &down_options(true, GraphView::Main), "zagros");
+        assert_eq!(&main[1..], ["  1  14", "  2  12", "  3  12", "  4  5 | obs-host", "  5  2"]);
+        // Sequential keeps the reverse of the stand-up's order, as before.
+        let seq = draw_teardown(&down, &layer, &down_options(false, GraphView::Main), "zagros");
+        assert_eq!(seq[1], " 14 > 12 > 5 > obs-host > 2");
+        let seq = draw_teardown(&down, &layer, &down_options(false, GraphView::Detailed), "zagros");
+        assert_eq!(seq.len(), 8);
+        assert_eq!(seq[7], " 2 host baseline");
+        // A range cuts the graph: --from 5 leaves phase 2 and the leg it starts with.
+        let cut = down_steps(&ev, &[], &dag, &Options { from: 5, ..o });
+        assert_eq!(cut.len(), 5);
+        assert!(cut.iter().all(|d| d.leg.is_none()));
+    }
+
+    /// Maximum speed runs a layer's stops side by side, each with its own log,
+    /// and lets each run to its end; a failed stop ends the teardown after its
+    /// layer, naming its log, and no later layer starts.
+    #[test]
+    fn a_layer_of_stops_runs_side_by_side_and_a_failure_ends_the_teardown_after_it() {
+        let t = tempfile::tempdir().unwrap();
+        let state = t.path().join("state");
+        let stop = |n: u32, c: &str, cmd: &str| (n, format!("{c} step"), c.to_string(), cmd.to_string());
+        let layers = vec![
+            vec![stop(12, "portal", "sleep 1; echo 'portal stopped'; exit 4"), stop(12, "grant-keyd", "sleep 1; printf stopped > \"$GOAT_TEARDOWN_RESULT\"")],
+            vec![stop(9, "zenoh", "touch later-ran")],
+        ];
+        let t0 = std::time::Instant::now();
+        let (checks, ok) = run_teardown_steps(t.path(), state.to_str().unwrap(), "zagros", "RESUME", &layers).unwrap();
+        assert!(!ok);
+        assert!(t0.elapsed().as_secs_f64() < 1.9, "the two stops ran side by side: {:?}", t0.elapsed());
+        assert!(!t.path().join("later-ran").exists(), "no later layer starts after a failure");
+        let failed: Vec<&Check> = checks.iter().filter(|c| c.name == "failed").collect();
+        assert_eq!(failed.len(), 1, "{checks:?}");
+        let log = format!("{}/teardown-zagros-12-portal.log", state.display());
+        assert!(failed[0].detail.contains("teardown of portal FAILED — exit 4") && failed[0].detail.contains(&log), "{}", failed[0].detail);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "portal stopped\n");
+        assert!(checks.iter().any(|c| c.name == "outcome" && c.detail.starts_with("1 stop(s) took a component down")), "{checks:?}");
+        let rows = std::fs::read_to_string(state.join("teardown-zagros-timings.tsv")).unwrap();
+        assert_eq!(rows.lines().count(), 2, "{rows}");
+    }
+
+    /// `teardown --mode max-speed` on a real plan draws the reversed graph before
+    /// its first stop and keeps the verdict it had.
+    #[test]
+    fn teardown_draws_its_graph_before_the_first_stop() {
+        let o = Options { ack: "", env: "zagros_dev", site: "zagros-dev", profile: None, from: 12, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel: true, graph: GraphView::Detailed, bundle: None, check: false };
+        let r = teardown(&repo_root(), &o, true).unwrap();
+        let first_graph = r.checks.iter().position(|c| c.name == "graph").unwrap();
+        let first_stop = r.checks.iter().position(|c| c.detail.starts_with("=== Teardown of ")).unwrap();
+        assert!(first_graph < first_stop, "{:?}", r.checks);
+        assert!(r.checks[first_graph].detail.starts_with("graph: teardown zagros-dev, mode max-speed, detailed"));
+        assert!(r.checks.iter().any(|c| c.name == "graph" && c.detail.contains(" | ")), "phase 12's independent stops share a layer: {:?}", r.checks);
+    }
+
     #[test]
     fn teardown_records_each_stop_it_ran_in_its_timings_file() {
         let t = tempfile::tempdir().unwrap();
@@ -3594,7 +3895,8 @@ mod tests {
             (12, "portal".to_string(), "goat-zenoh-portal".to_string(), "exit 3".to_string()),
             (12, "grant-keyd".to_string(), "grant-keyd".to_string(), "true".to_string()),
         ];
-        let (checks, ok) = run_teardown_steps(t.path(), state.to_str().unwrap(), "zagros", "RESUME", &steps).unwrap();
+        let layers: Vec<Vec<_>> = steps.into_iter().map(|s| vec![s]).collect();
+        let (checks, ok) = run_teardown_steps(t.path(), state.to_str().unwrap(), "zagros", "RESUME", &layers).unwrap();
         assert!(!ok);
         let text = std::fs::read_to_string(state.join("teardown-zagros-timings.tsv")).unwrap();
         let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();

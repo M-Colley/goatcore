@@ -273,6 +273,8 @@ A site from verified to nothing — standup's mirror, records kept (a burn-down 
 | `--services` | Stop the services only (compose-down steps, volumes kept) and leave every step that holds data, or is not built, in place |  |
 | `--from <FROM>` | First standup phase to take down, 1..14 | `1` |
 | `--to <TO>` | Last standup phase to take down, 1..14 | `14` |
+| `--mode <MODE>` | How the stops run, on the stand-up's graph with every edge reversed: sequential (the default), one stop at a time in the reverse of the stand-up's order; or max-speed, every stop nothing still needs side by side, layer by layer |  |
+| `--graph <GRAPH>` | The view of the teardown's graph drawn before its first stop: main (a run's default) or detailed (every stop; --dry-run's default) |  |
 
 ## `goatbuilder join-node`
 

@@ -10,52 +10,116 @@ hosts it prints the order and refuses to execute until each phase declares its t
 Usage: goatbuilder teardown [OPTIONS] --site <SITE> <ENV>
 
 Arguments:
-  <ENV>  The environment (goatnet) the site belongs to
+  <ENV>
+          The environment (goatnet) the site belongs to
 
 Options:
-  -o, --output <OUTPUT>      Output format: a table for a person; JSON or YAML for a program
-                             [default: table] [possible values: table, json, yaml]
-      --site <SITE>          The site id
-  -C, --repo <DIR>           The repository root. Defaults to the checkout this binary is run in
-      --profile <PROFILE>    Topology profile, lan|internet; default read from the site's config
-      --dry-run              Print the burn-down order; run nothing
-      --yes                  Confirm a declarative verb without prompting (for automation)
-      --frozen               Refuse any run that would need to fast-forward the checkout (strict C3)
-      --services             Stop the services only (compose-down steps, volumes kept) and leave
-                             every step that holds data, or is not built, in place
-      --from <FROM>          First standup phase to take down, 1..14 [default: 1]
-      --offline              An islanded site: do not fetch the trunk; judge the checkout against
-                             the cached one, and record the run as offline (C3;
-                             ops/scripts/fresh-source.sh)
-      --mock <DIR>           Run against a fixture directory instead of hosts: no registry, no
-                             transport, deterministic (goatbuilder-conformance.md §"The fixture")
-      --to <TO>              Last standup phase to take down, 1..14 [default: 14]
-      --lang <TAG>           Language for help and error explanations (a tag such as fr, uk, de);
-                             output a pipeline reads stays English. Default: the OS locale [env:
-                             GOAT_LANG=]
-      --color <COLOR>        Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto`
-                             colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and
-                             YAML are never colored [default: auto] [possible values: auto, always,
-                             never]
-  -v, --verbose...           Show more while a command runs, on stderr: -v adds the full output of
-                             the tools underneath (ansible, the scripts), -vv also every command run
-                             and the name and source of each setting and input it reads, never a
-                             value. The default shows one line per step. The whole output always
-                             goes to the run's log, output.log, whose path prints at the start of a
-                             run with steps and on any failure. -o json|yaml stays a clean document
-                             at every level. RUST_LOG still sets the trace filter
-  -q, --quiet                Show only failures on stderr, and only the verdict and the problems in
-                             the table. Each failure prints in full, as at every level
-      --progress <PROGRESS>  How progress reaches stderr: text for a person, or json, one event per
-                             line (goatbuilder.progress/v1: run-start, graph, step-start,
-                             step-running, step-finish, run-finish) for a program, with the tools'
-                             output in the run's log only. Results stay on stdout either way
-                             [default: text] [possible values: text, json]
-      --timeout <SECS>       Seconds to bound the connect/reach phase before failing fast — the one
-                             phase that can block on an unreachable host (`update`'s fetch of the
-                             served version). Does NOT cap a play's own run or the binary download
-                             (stall-bounded). Also reads GOATBUILDER_TIMEOUT [env:
-                             GOATBUILDER_TIMEOUT=]
-  -h, --help                 Print help
+  -o, --output <OUTPUT>
+          Output format: a table for a person; JSON or YAML for a program
+          
+          [default: table]
+          [possible values: table, json, yaml]
+
+      --site <SITE>
+          The site id
+
+  -C, --repo <DIR>
+          The repository root. Defaults to the checkout this binary is run in
+
+      --profile <PROFILE>
+          Topology profile, lan|internet; default read from the site's config
+
+      --dry-run
+          Print the burn-down order; run nothing
+
+      --yes
+          Confirm a declarative verb without prompting (for automation)
+
+      --frozen
+          Refuse any run that would need to fast-forward the checkout (strict C3)
+
+      --services
+          Stop the services only (compose-down steps, volumes kept) and leave every step that holds
+          data, or is not built, in place
+
+      --from <FROM>
+          First standup phase to take down, 1..14
+          
+          [default: 1]
+
+      --offline
+          An islanded site: do not fetch the trunk; judge the checkout against the cached one, and
+          record the run as offline (C3; ops/scripts/fresh-source.sh)
+
+      --mock <DIR>
+          Run against a fixture directory instead of hosts: no registry, no transport, deterministic
+          (goatbuilder-conformance.md §"The fixture")
+
+      --to <TO>
+          Last standup phase to take down, 1..14
+          
+          [default: 14]
+
+      --lang <TAG>
+          Language for help and error explanations (a tag such as fr, uk, de); output a pipeline
+          reads stays English. Default: the OS locale
+          
+          [env: GOAT_LANG=]
+
+      --mode <MODE>
+          How the stops run, on the stand-up's graph with every edge reversed: sequential (the
+          default), one stop at a time in the reverse of the stand-up's order; or max-speed, every
+          stop nothing still needs side by side, layer by layer
+
+          Possible values:
+          - sequential: One step at a time, the observability legs and the image pull included
+          - max-speed:  Everything the graph allows side by side: the legs and the image pull beside
+            the phases, and phase 12 in waves
+
+      --color <COLOR>
+          Color the table's ok/FAIL glyph and verdict (auto|always|never). `auto` colors only a
+          terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML are never colored
+          
+          [default: auto]
+          [possible values: auto, always, never]
+
+      --graph <GRAPH>
+          The view of the teardown's graph drawn before its first stop: main (a run's default) or
+          detailed (every stop; --dry-run's default)
+
+          Possible values:
+          - main:     One node per phase, with the legs and where they join
+          - detailed: Every step inside every phase, and which may run together
+
+  -v, --verbose...
+          Show more while a command runs, on stderr: -v adds the full output of the tools underneath
+          (ansible, the scripts), -vv also every command run and the name and source of each setting
+          and input it reads, never a value. The default shows one line per step. The whole output
+          always goes to the run's log, output.log, whose path prints at the start of a run with
+          steps and on any failure. -o json|yaml stays a clean document at every level. RUST_LOG
+          still sets the trace filter
+
+  -q, --quiet
+          Show only failures on stderr, and only the verdict and the problems in the table. Each
+          failure prints in full, as at every level
+
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, graph, step-start, step-running, step-finish,
+          run-finish) for a program, with the tools' output in the run's log only. Results stay on
+          stdout either way
+          
+          [default: text]
+          [possible values: text, json]
+
+      --timeout <SECS>
+          Seconds to bound the connect/reach phase before failing fast — the one phase that can
+          block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a
+          play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
+          
+          [env: GOATBUILDER_TIMEOUT=]
+
+  -h, --help
+          Print help (see a summary with '-h')
 """
 stderr = ""

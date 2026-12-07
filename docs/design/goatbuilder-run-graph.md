@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness; the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`); the same drawing in the scripts avenue, printed by `goat-standup.sh` before phase 1 and drawn by `standup-dag.py --draw` from the script's own `--plan` pass, compared with `goatbuilder standup`'s by the standup parity gate. Not built: the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `teardown` |
+| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness; the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`); the same drawing in the scripts avenue, printed by `goat-standup.sh` before phase 1 and drawn by `standup-dag.py --draw` from the script's own `--plan` pass, compared with `goatbuilder standup`'s by the standup parity gate; `goatbuilder teardown` on the stand-up's graph with every edge reversed: `--mode sequential\|max-speed` (sequential the default, the reverse of the stand-up's order) and `--graph main\|detailed`, its drawing before the first stop and in its `--dry-run`, and maximum speed running the reversed graph's layers, each layer's stops side by side with their own logs (`down_steps`, `down_layers`, `draw_teardown` and `run_teardown_steps` in `crates/goatbuilder/src/standup.rs`). Not built: the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `--mode` on `goat-teardown.sh` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -127,7 +127,14 @@ the graph is.
   own proof. A type's phase-13 services may then overlap where each declares
   `writes:`.
 - `teardown` walks the stand-up's graph with every edge reversed: a step comes
-  down only after every step that needed it has come down.
+  down only after every step that needed it has come down. **Built** in
+  `goatbuilder teardown`: the phases are a chain, phase 12's wave steps keep
+  their needs from the graph file, and a leg is needed by every step from the
+  phase it joins before. Sequential, its default, runs the reverse of the
+  stand-up's order, as before. Maximum speed runs the reversed graph's layers
+  one after another, the stops of a layer side by side, each with its own log
+  `<state dir>/teardown-<site>-<phase>-<component>.log`; a failed stop lets the
+  others of its layer finish, and no later layer starts.
 
 ## Failure and resume
 
@@ -303,6 +310,7 @@ Each step is one revertible pull request, with a test that fails without it:
    the workload-identity server (2 min 00 s). The relay tier is the leg of
    #1563, which converts to graph nodes in step 2.
 5. `join-node` and `teardown` modes: the chain file, then the reversed walk.
+   Built for `join-node`'s chain and `goatbuilder teardown`'s reversed walk.
 6. The change of default, once three founder VM runs in a row pass in maximum
    speed. Built for `standup`.
 
