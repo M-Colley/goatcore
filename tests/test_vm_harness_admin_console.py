@@ -3,10 +3,10 @@
 
 Gate rows I3, I4 and I5 measure the identity console at the hub and at the joining
 site. A goatlite leaves it off (LITE_ABSENT in ops/scripts/goatlite-render.py), so
-with a write class open the harness turns it on after the join:
+with a write class open the harness turns it on before the join:
 ops/e2e/vm/admin-console-declare.py writes group_vars/<site>_hosts/zz-vm-console.yml
 for each site and lifts the goatlite's absent pin; then pins, secrets init, the
-enrollment watcher's NetBird identity and the console's deploy at the hub.
+enrollment watcher's NetBird identity and the console's deploy at the hub; join-node phase 13 builds it at the joining site.
 
 Each value the declaration names is checked against what the console's play
 asserts, and each secret's name against the name its role or secrets init uses."""
@@ -163,9 +163,14 @@ class TheHarness(unittest.TestCase):
         self.assertIn("secrets init --env $NET && goatbuilder -v --offline secrets init --env $JSITE", body)
         self.assertIn("--mint --only console-enrollwatch", body)
 
-    def test_it_runs_after_the_join(self):
+    def test_it_runs_before_the_join_so_join_node_builds_the_joiners_console(self):
+        # Declared at both sites before join-node's phases, so phase 13 builds the
+        # joining site's console, with its client written at the hub (#2599).
         text = SCRIPT.read_text()
-        self.assertLess(text.index("step doctor-target "), text.index("admin-console-declare.py $NET ${NET}_hosts $NET"))
+        declare = text.index("admin-console-declare.py $NET ${NET}_hosts $NET")
+        self.assertLess(declare, text.index("step host-goat "))
+        self.assertLess(declare, text.index('step "join-$n" '))
+        self.assertNotIn("the identity console's deploy at $JSITE", text)
 
 
 if __name__ == "__main__":
