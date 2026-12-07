@@ -32,6 +32,7 @@ fn recipient(id: &str) -> Recipient {
     let member = Member {
         id: id.into(),
         key: secret.public_key(),
+        hybrid: None,
     };
     Recipient { secret, member }
 }

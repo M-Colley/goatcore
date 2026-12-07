@@ -6,7 +6,7 @@
 //! first sight). This is the honest poll-based realization of the design's
 //! "rotate on access-rule change" trigger: no change-feed yet, so we diff.
 //!
-//! The audience fingerprint covers each member's id and public key, order-
+//! The audience fingerprint covers each member's id, public key and hybrid key, order-
 //! independent — so a reorder does not trigger a needless rotation, but an add,
 //! remove, or key change does.
 
@@ -53,9 +53,23 @@ pub enum SweepOutcome {
 /// taken over the same recipient map the bundle wraps to.
 fn fingerprint(members: &[Member]) -> u64 {
     // A BTreeMap iterates in id order, so the entries are already sorted.
-    let entries: Vec<(String, Vec<u8>)> = recipients(members)
+    // Same last-wins-per-id rule as the recipient map the bundle wraps to; the
+    // hybrid key is covered too, so publishing a new one triggers a rotation.
+    let hybrid: BTreeMap<&str, Vec<u8>> = members
+        .iter()
+        .map(|m| {
+            (
+                m.id.as_str(),
+                m.hybrid.as_ref().map(|h| h.to_bytes()).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let entries: Vec<(String, Vec<u8>, Vec<u8>)> = recipients(members)
         .into_iter()
-        .map(|(id, key)| (id, key.to_sec1_point(true).as_bytes().to_vec()))
+        .map(|(id, key)| {
+            let h = hybrid.get(id.as_str()).cloned().unwrap_or_default();
+            (id, key.to_sec1_point(true).as_bytes().to_vec(), h)
+        })
         .collect();
     let mut h = DefaultHasher::new();
     entries.hash(&mut h);
@@ -246,7 +260,22 @@ mod tests {
         Member {
             id: id.into(),
             key: SecretKey::generate().public_key(),
+            hybrid: None,
         }
+    }
+
+    #[test]
+    fn fingerprint_covers_the_hybrid_key() {
+        use grant_crypto::pqc::HybridSecret;
+        let mut m = member("a");
+        let none = fingerprint(std::slice::from_ref(&m));
+        m.hybrid = Some(HybridSecret::generate().public());
+        let one = fingerprint(std::slice::from_ref(&m));
+        m.hybrid = Some(HybridSecret::generate().public());
+        let two = fingerprint(std::slice::from_ref(&m));
+        assert_ne!(none, one);
+        assert_ne!(one, two);
+        assert_eq!(two, fingerprint(std::slice::from_ref(&m)));
     }
 
     // A resolver whose audience is swappable, to drive change-detection.

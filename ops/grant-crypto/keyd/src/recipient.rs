@@ -24,12 +24,20 @@ use p256::PublicKey;
 use x509_cert::der::{DecodePem, Encode};
 use x509_cert::Certificate;
 
+use grant_crypto::pqc::HybridPublic;
 use grant_crypto::service::ServiceError;
 
 /// Resolves a member id to its recipient public key. A failure is fail-closed —
 /// the member is dropped from the rotation rather than wrapped to a wrong key.
 pub trait RecipientKeys {
     fn key(&self, member_id: &str) -> Result<PublicKey, ServiceError>;
+
+    /// The member's suite `v2` hybrid public key. `Ok(None)` means this source
+    /// publishes no hybrid keys; a source that does fails closed on a member whose
+    /// package is missing or does not verify.
+    fn hybrid(&self, _member_id: &str) -> Result<Option<HybridPublic>, ServiceError> {
+        Ok(None)
+    }
 }
 
 /// So the daemon can hold whichever source it selected at startup (validated SVID
@@ -37,6 +45,9 @@ pub trait RecipientKeys {
 impl RecipientKeys for Box<dyn RecipientKeys> {
     fn key(&self, member_id: &str) -> Result<PublicKey, ServiceError> {
         (**self).key(member_id)
+    }
+    fn hybrid(&self, member_id: &str) -> Result<Option<HybridPublic>, ServiceError> {
+        (**self).hybrid(member_id)
     }
 }
 

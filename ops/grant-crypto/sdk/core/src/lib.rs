@@ -38,6 +38,9 @@ pub mod rotate;
 /// Suite `v2-x25519-mlkem768` — the post-quantum hybrid wrap (design §8, X-Wing).
 pub mod pqc;
 
+/// The member hybrid key package: a member's signed suite `v2` public key.
+pub mod keypackage;
+
 /// E1 — the key-distribution service core (state machine + assembly; design §3).
 pub mod service;
 

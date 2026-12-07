@@ -57,6 +57,9 @@ x509-cert = { version = "0.2", features = ["pem"] }
 # crypto backend). x509-cert extracts the SPIFFE-ID URI-SAN + P-256 key.
 rustls-webpki = { version = "0.103", features = ["ring", "std"] }
 rustls-pki-types = "1"
+# Wipes the SVID private key PEM read by `grant-keyd keypackage`; already in the
+# tree through the core.
+zeroize = "1"
 
 [dev-dependencies]
 # Building recipient key material for the transport proof + recipient tests.

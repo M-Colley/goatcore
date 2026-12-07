@@ -31,6 +31,7 @@ pub mod daemon;
 /// `grant_keyd::datapath::…` paths keep resolving.
 pub use grant_crypto::datapath;
 pub mod directory;
+pub mod hybrid;
 /// The Prometheus `/metrics` + `/healthz` surface (dependency-free, std TCP).
 pub mod metrics;
 pub mod portal;

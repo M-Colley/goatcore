@@ -17,6 +17,7 @@ use grant_crypto::service::{AudienceResolver, KeyService};
 use grant_keyd::config::Config;
 use grant_keyd::daemon::Daemon;
 use grant_keyd::directory::AudienceClient;
+use grant_keyd::hybrid;
 use grant_keyd::metrics::{AudienceSource, KeySourceMode, Metrics};
 use grant_keyd::portal::{PortalCertRecipientKeys, PortalCertValidator, PortalSyncedRecipientKeys};
 use grant_keyd::publisher::ZenohBundlePublisher;
@@ -40,6 +41,9 @@ fn main() -> Result<(), BoxErr> {
         .any(|a| a == "--healthcheck" || a == "healthcheck")
     {
         std::process::exit(healthcheck(&args));
+    }
+    if args.first().map(String::as_str) == Some("keypackage") {
+        return keypackage(&args[1..]);
     }
     let once = args.iter().any(|a| a == "--once");
     let config_path = args
@@ -373,6 +377,33 @@ fn healthcheck(args: &[String]) -> i32 {
 /// they chain (first validated success wins); with neither, the unvalidated
 /// cert-dir stopgap runs with a loud warning. All read PEMs from `cert_dir`.
 fn recipient_source(cfg: &Config) -> Result<Box<dyn RecipientKeys>, BoxErr> {
+    let base = recipient_key_source(cfg)?;
+    if !cfg.member_hybrid_keys {
+        return Ok(base);
+    }
+    // Config::validate guarantees the SPIRE pair is set when member_hybrid_keys is.
+    let (Some(bundle_path), Some(domain)) = (&cfg.trust_bundle, &cfg.trust_domain) else {
+        return Err("member_hybrid_keys needs trust_bundle and trust_domain".into());
+    };
+    let validator = SvidValidator::new(domain.clone(), TrustBundle::load(bundle_path)?)
+        .with_federated_trust_domains(cfg.federated_trust_domains.clone());
+    let max = cfg
+        .member_hybrid_key_max_lifetime_secs
+        .unwrap_or(hybrid::DEFAULT_MAX_LIFETIME_SECS);
+    let Some(state) = &cfg.member_hybrid_key_state else {
+        return Err("member_hybrid_keys needs member_hybrid_key_state".into());
+    };
+    eprintln!(
+        "grant-keyd: member hybrid key packages required (max lifetime {max} s, state {})",
+        state.display()
+    );
+    Ok(Box::new(hybrid::WithHybridKeys::new(
+        base,
+        hybrid::SvidHybridKeys::new(&cfg.cert_dir, validator, max, state)?,
+    )))
+}
+
+fn recipient_key_source(cfg: &Config) -> Result<Box<dyn RecipientKeys>, BoxErr> {
     let mut sources: Vec<Box<dyn RecipientKeys>> = Vec::new();
     if let (Some(bundle_path), Some(prefix)) = (&cfg.portal_ca_bundle, &cfg.portal_uri_prefix) {
         let bundle = TrustBundle::load(bundle_path)?;
@@ -471,4 +502,75 @@ fn zenoh_config(cfg: &Config) -> zenoh::Config {
         let _ = c.insert_json5("transport/link/tls/enable_mtls", "true");
     }
     c
+}
+
+/// `grant-keyd keypackage --member <spiffe-id> --svid <leaf.pem> --svid-key <key.pem>
+/// --out <package.xwing.json> --seed-out <seed file> [--lifetime-days <n>]`
+///
+/// Generates a member's suite `v2` hybrid key: writes the 32-byte secret seed
+/// (mode 0600, never over an existing file) and the package signed with the
+/// member's SVID key, ready to place at `<cert_dir>/<member-id>.xwing.json`.
+/// Rotation is the same command with a new seed file; the old seed stays with the
+/// member until no generation it can open is still needed.
+fn keypackage(args: &[String]) -> Result<(), BoxErr> {
+    use grant_crypto::keypackage::HybridKeyPackage;
+    use grant_crypto::pqc::HybridSecret;
+    use p256::pkcs8::DecodePrivateKey;
+    use std::io::Write;
+
+    const USAGE: &str = "usage: grant-keyd keypackage --member <spiffe-id> --svid <leaf.pem> \
+                         --svid-key <key.pem> --out <package.xwing.json> --seed-out <seed> \
+                         [--lifetime-days <n>]";
+    let opt = |name: &str| -> Option<&String> {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+    };
+    let need = |name: &str| opt(name).ok_or_else(|| format!("{name} missing; {USAGE}"));
+    let member = need("--member")?;
+    if !member.starts_with("spiffe://") {
+        return Err(format!("--member must be a full SPIFFE ID; {USAGE}").into());
+    }
+    let svid = std::fs::read_to_string(need("--svid")?)?;
+    let key_pem = zeroize::Zeroizing::new(std::fs::read_to_string(need("--svid-key")?)?);
+    let svid_key = p256::ecdsa::SigningKey::from_pkcs8_pem(&key_pem)
+        .map_err(|e| format!("--svid-key: not a PKCS#8 P-256 key: {e}"))?;
+    let days: u64 = match opt("--lifetime-days") {
+        Some(d) => d
+            .parse()
+            .map_err(|_| format!("--lifetime-days: not a number; {USAGE}"))?,
+        None => 7,
+    };
+    if days == 0 || days * 86_400 > hybrid::DEFAULT_MAX_LIFETIME_SECS {
+        return Err("--lifetime-days must be 1 to 30".into());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let secret = HybridSecret::generate();
+    let pkg = HybridKeyPackage::sign(
+        member,
+        &secret.public(),
+        now,
+        now + days * 86_400,
+        &svid,
+        &svid_key,
+    )
+    .map_err(|e| format!("sign package: {e:?}"))?;
+
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let seed_out = need("--seed-out")?;
+    open.open(seed_out)
+        .map_err(|e| format!("--seed-out {seed_out}: {e}"))?
+        .write_all(secret.seed())?;
+    let out = need("--out")?;
+    std::fs::write(out, pkg.to_json().map_err(|e| format!("encode: {e:?}"))?)?;
+    eprintln!("grant-keyd: wrote {out} (expires in {days} days) and seed {seed_out}");
+    Ok(())
 }

@@ -57,6 +57,31 @@ Design: `grant-keyed-encryption.md`
   for the member whose identity it carries. Supersedes `CertDirRecipientKeys`, which
   remains the explicit break-glass/offline path. Grounded in the live ZAGROS SPIRE
   (trust domain `spiffe://zagros.zagros.example`).
+- **`hybrid::SvidHybridKeys` / `WithHybridKeys`** — member suite `v2` (X-Wing)
+  public keys. With `member_hybrid_keys: true` (needs `trust_bundle` +
+  `trust_domain`), every member must have `<cert_dir>/<member-id>.xwing.json`, a
+  hybrid key package signed by the member's SVID (format in
+  [WIRE-FORMAT.md](../WIRE-FORMAT.md#member-hybrid-key-package--a-members-suite-v2-public-key)).
+  The SVID is validated against the SPIRE root for exactly that member at the
+  package's issue time, and at receipt for a package grant-keyd has not accepted
+  before; the package must be unexpired and live no longer than
+  `member_hybrid_key_max_lifetime_secs` (30 days unless set). grant-keyd records the
+  last accepted package per member (`issued_at` and key) in
+  `member_hybrid_key_state` (required, outside `cert_dir`, e.g.
+  `/var/lib/grant-keyd/hybrid-accepted.json`, mode 0600) and refuses any other
+  package whose `issued_at` is not higher, so an older package put back cannot undo
+  a rotation. A missing or invalid package, or a malformed state file, fails the
+  audience. The audience fingerprint covers the hybrid key, so a
+  new package rotates the release-set. Bundles still wrap with suite `v1`.
+  Members identified by the portal CA have no package path yet.
+- **`grant-keyd keypackage`** — generates a member's hybrid key and its package:
+  `grant-keyd keypackage --member spiffe://<trust-domain>/<id> --svid <leaf.pem>
+  --svid-key <key.pem> --out <id>.xwing.json --seed-out <seed> [--lifetime-days 7]`.
+  The seed (32 bytes, mode 0600, never written over an existing file) is the
+  member's secret; the package goes into `cert_dir`. **Rotation:** run it again with
+  a new seed file and replace the package while the SVID that signed it is still
+  valid (grant-keyd reads it on its next sweep); keep the old seed while any
+  generation wrapped to it is still needed.
 - **`metrics`** — the daemon's observability surface (see [Metrics](#metrics) below):
   a dependency-free `/metrics` + `/healthz` HTTP listener on `std::net::TcpListener`,
   started before anything that can block. No new crates — this tree's aws-lc/rustls
@@ -223,7 +248,7 @@ Self-contained: the test creates both peer sessions in-process, so no external
   identity, the `keys/**` write-ACL carve to it, the member-key source (cert dir at
   launch → the member-key directory durably, [F-267]), and daemon placement on the
   Thor host.
-- **The member-key directory** (v1 EC + v2 hybrid KeyPackage, F-267) + E2 rotation
-  hygiene.
+- **Suite `v2` writes** — wrap each member's slot with its hybrid key behind one
+  setting (designed; the hybrid keys above are what it wraps to).
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md

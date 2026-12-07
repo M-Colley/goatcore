@@ -167,6 +167,28 @@ impl SvidValidator {
         )
     }
 
+    /// As [`validate`], checked at a given Unix time. A member hybrid key package
+    /// ([`crate::hybrid`]) validates the SVID that signed it at the package's
+    /// issue time, and at receipt the first time it is seen: SVIDs live for hours,
+    /// the package for days.
+    pub(crate) fn validate_at_unix(
+        &self,
+        leaf_pem: &str,
+        expected_spiffe_id: &str,
+        unix_secs: u64,
+    ) -> Result<PublicKey, ServiceError> {
+        self.validate_at(
+            leaf_pem,
+            expected_spiffe_id,
+            UnixTime::since_unix_epoch(std::time::Duration::from_secs(unix_secs)),
+        )
+    }
+
+    /// The trust domain bare member ids belong to.
+    pub(crate) fn trust_domain(&self) -> &str {
+        &self.trust_domain
+    }
+
     /// As [`validate`], with the validation time injected (for tests).
     fn validate_at(
         &self,

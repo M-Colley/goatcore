@@ -1047,6 +1047,7 @@ dependencies = [
  "ureq",
  "x509-cert",
  "zenoh",
+ "zeroize",
 ]
 
 [[package]]

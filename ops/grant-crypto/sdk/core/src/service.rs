@@ -23,12 +23,17 @@ use zeroize::Zeroize;
 
 use crate::{new_bundle, new_dek, sign_bundle, KeyBundle};
 
-/// One authorized member of a release-set: its stable id and its recipient
-/// public key (its SVID's EC key for the classical `v1` suite).
+/// One authorized member of a release-set: its stable id, its recipient
+/// public key (its SVID's EC key for the classical `v1` suite), and its suite `v2`
+/// hybrid public key when the key source publishes one
+/// ([`crate::keypackage::HybridKeyPackage`]). Bundles wrap with `key` (suite `v1`);
+/// `hybrid` is carried so the audience fingerprint covers it and suite `v2` writers
+/// can wrap to it.
 #[derive(Clone)]
 pub struct Member {
     pub id: String,
     pub key: PublicKey,
+    pub hybrid: Option<crate::pqc::HybridPublic>,
 }
 
 /// Resolves a release-set to its current authorized audience (member set +
@@ -259,6 +264,7 @@ mod tests {
         let member = Member {
             id: id.into(),
             key: secret.public_key(),
+            hybrid: None,
         };
         TestMember { secret, member }
     }

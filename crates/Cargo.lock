@@ -1897,6 +1897,7 @@ dependencies = [
  "serde_json",
  "ureq",
  "x509-cert",
+ "zeroize",
 ]
 
 [[package]]

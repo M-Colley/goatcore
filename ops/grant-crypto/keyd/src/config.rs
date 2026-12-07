@@ -74,6 +74,22 @@ pub struct Config {
     /// `urn:goat:<site>:org=`). Set together with `portal_ca_bundle`.
     #[serde(default)]
     pub portal_uri_prefix: Option<String>,
+    /// Require every member to have a suite `v2` hybrid key package
+    /// (`<cert_dir>/<member-id>.xwing.json`, signed by the member's SVID; see
+    /// `src/hybrid.rs`). Needs `trust_bundle` + `trust_domain`. A member without a
+    /// valid package fails its audience, as a missing recipient key does. Off by
+    /// default; bundles still wrap with suite `v1` either way.
+    #[serde(default)]
+    pub member_hybrid_keys: bool,
+    /// The longest hybrid key package lifetime accepted (seconds). Unset = 30 days.
+    #[serde(default)]
+    pub member_hybrid_key_max_lifetime_secs: Option<u64>,
+    /// File where grant-keyd records, per member, the hybrid key package it last
+    /// accepted, so an older package put back in `cert_dir` is refused across
+    /// restarts. Required with `member_hybrid_keys`; must lie outside `cert_dir`
+    /// (e.g. `/var/lib/grant-keyd/hybrid-accepted.json`).
+    #[serde(default)]
+    pub member_hybrid_key_state: Option<PathBuf>,
     /// Release-set → its member ids (the operator-declared audience). Each id must
     /// resolve to a key under `cert_dir`.
     pub release_sets: BTreeMap<String, Vec<String>>,
@@ -149,6 +165,35 @@ impl Config {
     pub fn validate(&self) -> Result<(), ServiceError> {
         if self.signer_id.trim().is_empty() {
             return Err(ServiceError::Resolve("config: signer_id is empty".into()));
+        }
+        if self.member_hybrid_keys && (self.trust_bundle.is_none() || self.trust_domain.is_none()) {
+            return Err(ServiceError::Resolve(
+                "config: member_hybrid_keys needs trust_bundle and trust_domain (packages are \
+                 verified against the SPIRE trust root)"
+                    .into(),
+            ));
+        }
+        if self.member_hybrid_keys {
+            match &self.member_hybrid_key_state {
+                None => {
+                    return Err(ServiceError::Resolve(
+                        "config: member_hybrid_keys needs member_hybrid_key_state (the last \
+                         accepted package per member, kept outside cert_dir)"
+                            .into(),
+                    ))
+                }
+                Some(p) if p.starts_with(&self.cert_dir) => {
+                    return Err(ServiceError::Resolve(
+                        "config: member_hybrid_key_state must lie outside cert_dir".into(),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        if self.member_hybrid_key_max_lifetime_secs == Some(0) {
+            return Err(ServiceError::Resolve(
+                "config: member_hybrid_key_max_lifetime_secs must be above 0".into(),
+            ));
         }
         // In grant-row mode (portal_url set) the sweep list + audiences are
         // derived from the portal, so operator-declared release_sets are
@@ -266,6 +311,33 @@ mod tests {
             Config::load(&p).is_err(),
             "without standby an empty audience is still refused"
         );
+    }
+
+    #[test]
+    fn member_hybrid_keys_needs_the_spire_pair() {
+        let without = write(
+            r#"{"signer_id":"h1","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true}"#,
+        );
+        assert!(Config::load(&without).is_err());
+        let with = write(
+            r#"{"signer_id":"h2","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        let cfg = Config::load(&with).unwrap();
+        assert!(cfg.member_hybrid_keys);
+        assert_eq!(cfg.member_hybrid_key_max_lifetime_secs, None);
+        let zero = write(
+            r#"{"signer_id":"h3","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json","member_hybrid_key_max_lifetime_secs":0}"#,
+        );
+        assert!(Config::load(&zero).is_err());
+        // The accepted-package state is required, and not under cert_dir.
+        let p = write(
+            r#"{"signer_id":"h4","signing_key_pem":"k","cert_dir":"/etc/keyd/members","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example"}"#,
+        );
+        assert!(Config::load(&p).is_err());
+        let p = write(
+            r#"{"signer_id":"h5","signing_key_pem":"k","cert_dir":"/etc/keyd/members","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/etc/keyd/members/state.json"}"#,
+        );
+        assert!(Config::load(&p).is_err());
     }
 
     #[test]
