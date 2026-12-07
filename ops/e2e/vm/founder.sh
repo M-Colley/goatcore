@@ -969,6 +969,20 @@ if [ "$PRESET" = full ]; then
   on_laptop "cd ~/goatcore/ops/ansible && echo 'luks_volumes_mgmt_host: []' >> group_vars/${NET}_hosts/zz-vm-founder.yml"
   DECLS+=("group_vars/${NET}_hosts/zz-vm-founder.yml: luks_volumes_mgmt_host: [], the full founder's disk as $ORIGIN declares its own: not encrypted (GB-481)")
 fi
+# --write-classes: the goatnet is born on goat_admin (ADR 1296 D1). Its admin stores
+# are schemas of that one database from the founder's first deploy, and the joining
+# site's stores are too, so goat_admin is the database the two sites replicate (named
+# in spock_mesh_databases below; a goatnet on the stores' own databases does not
+# replicate them). Written before the standup: turning the flag on after a store has
+# rows in its own database is refused (GB-593). The joining site takes this file with
+# the founder's group_vars copy.
+if [ -n "$WRITE_CLASSES" ]; then
+  on_laptop "cat > ~/goatcore/ops/ansible/group_vars/${NET}_hosts/zz-vm-goat-admin.yml" <<'EOF'
+# Born on goat_admin: the admin stores are schemas of one database (ADR 1296 D1).
+admin_stores_shared_database: true
+EOF
+  DECLS+=("admin_stores_shared_database: true at $NET before its standup (group_vars/${NET}_hosts/zz-vm-goat-admin.yml), and at a joining site by the copy of the founder's group_vars: the goatnet is born on goat_admin, its admin stores schemas of that one database (ADR 1296 D1)")
+fi
 # With --then network-jump the jump box's SPIRE agent attests to the founder's SPIRE server
 # over the LAN they share (ADR 1164; join-node refuses otherwise, GB-490), so the server
 # publishes its attestation port on the founder's LAN address. The founder's host_vars
@@ -1071,6 +1085,17 @@ EOF
     # The router trust file and restart container that spire-trust-sync keeps current
     # follow the site's zenoh_stack, which its vars.yml takes from the founder's: they
     # are copied as they are, the names join-node requires for that stack (GB-465).
+    # With --write-classes both sites replicate goat_admin, where their admin stores
+    # are (zz-vm-goat-admin.yml above): the registry in its own set and the console's
+    # two stores in id_console, each table named with its store's schema, as
+    # spock-mesh-peering's spock_mesh_goat_admin_database lists them. The database and
+    # its sets are spelled out: the store roles read the names, and they have no
+    # spock-mesh-peering defaults to resolve that variable with.
+    GOAT_ADMIN_REPL=""
+    [ -z "$WRITE_CLASSES" ] || GOAT_ADMIN_REPL='
+  - name: goat_admin
+    replication_sets: [portal_registry, id_console]
+    repsets: "{{ spock_mesh_goat_admin_database.repsets }}"'
     on_laptop "cd ~/goatcore/ops/ansible/group_vars && mkdir -p $JG && for f in ${NET}_hosts/*.yml; do [ \"\${f##*/}\" = vars.yml ] || cp \"\$f\" $JG/; done && sed -i -e '/^spire_trust_domain:/d' -e 's/[A-Z0-9_]*_SPIRE_DB_PASS/${JUP}_SPIRE_DB_PASS/' $JG/*.yml && cat > /tmp/joiner.yml" <<EOF
 goatnet_founder: false
 join_founder_site: $NET
@@ -1112,7 +1137,7 @@ spock_mesh_databases:
     replication_sets: [netbird_mgmt]
     repset:
       name: netbird_mgmt
-      tables: "{{ spock_mesh_netbird_mgmt_tables }}"
+      tables: "{{ spock_mesh_netbird_mgmt_tables }}"${GOAT_ADMIN_REPL}
 # Its data router dials the founder router's mesh address, and the founder's dials it
 # back (below), as tutorial 2 has an operator declare both (join-node refuses a joiner
 # with none, GB-602).
@@ -1216,14 +1241,15 @@ EOF
     # other's server. Files of their own, after spire.yml, which sets federation off.
     on_laptop "cd ~/goatcore/ops/ansible/group_vars && printf 'spire_federation_enabled: true\nspire_federation_publish_bundle_endpoint: true\nspire_federation_bundle_host_bind: \"{{ mesh_ip_a }}\"\nspire_federates_with:\n  - trust_domain: $NET.$zone\n    endpoint_spiffe_id: \"spiffe://$NET.$zone/spire/server\"\n    bundle_endpoint_url: \"https://{{ hostvars[%s].mesh_ip_a }}:8444\"\n    bootstrap_from: mgmt-$NET-01\n' \"'mgmt-$NET-01'\" > $JG/zz-vm-spire-federation.yml && printf 'spire_federation_enabled: true\nspire_federation_publish_bundle_endpoint: true\nspire_federation_bundle_host_bind: \"{{ mesh_ip_a }}\"\nspire_federates_with:\n  - trust_domain: $JSITE.$zone\n    endpoint_spiffe_id: \"spiffe://$JSITE.$zone/spire/server\"\n    bundle_endpoint_url: \"https://{{ hostvars[%s].mesh_ip_a }}:8444\"\n    bootstrap_from: $NODE\n' \"'$NODE'\" > ${NET}_hosts/zz-vm-spire-federation.yml"
     DECLS+=("SPIRE federation between the two sites in each site's group_vars (ADR 1164 D2)")
-    on_laptop "cd ~/goatcore && cat >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml" <<'EOF'
+    on_laptop "cd ~/goatcore && cat >> ops/ansible/group_vars/${NET}_hosts/zz-vm-founder.yml" <<EOF
 spock_mesh_databases:
   - name: netbird
     replication_sets: [netbird_mgmt]
     repset:
       name: netbird_mgmt
-      tables: "{{ spock_mesh_netbird_mgmt_tables }}"
+      tables: "{{ spock_mesh_netbird_mgmt_tables }}"${GOAT_ADMIN_REPL}
 EOF
+    [ -z "$WRITE_CLASSES" ] || DECLS+=("goat_admin replicates between $NET and $JSITE: spock_mesh_databases at both sites names it, the registry in set portal_registry and the console's two stores in set id_console (spock-mesh-peering's spock_mesh_goat_admin_database), so the hub's slot ranges reach $JSITE's registry and its portal starts")
     DECLS+=("the founder's replication with the joining site (goatlite-growth.md section 5): participates_in_spock, an explicit topology naming $JSITE, ory_spock_enabled, and the NetBird tables in the netbird_mgmt replication set (spock_mesh_databases, ADR 1084 D1), on both sites")
     DECLS+=("the joining site's Spock publisher host, its own address $NODE_ADDR (spock_mesh_publisher_host): its signal_uri names the founder")
     # The joining site's group is a member of the goatnet in the goatlite's pin

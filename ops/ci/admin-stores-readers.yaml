@@ -123,6 +123,12 @@ files:
   - path: ops/ci/check-admin-repset-tables.py
     class: schema
     why: keys each store by its name, its schema in goat_admin; reads source files and opens no database
+  - path: ops/e2e/vm/README.md
+    class: schema
+    why: describes the harness's goat_admin entry, where portal_registry is the name of the registry schema's replication set; opens nothing
+  - path: ops/e2e/vm/founder.sh
+    class: schema
+    why: with --write-classes the lab goatnet is born on goat_admin; portal_registry is the name of the replication set that carries the registry's schema there (spock-mesh-peering's spock_mesh_goat_admin_database); it opens no database by that name
   - path: ops/goatbuilder/endstate/catalog.yaml
     class: follows-flag
     why: a joining site's portal gap waits on the old database replicating only while the flag is false, on goat_admin (shared_database) otherwise
@@ -176,6 +182,9 @@ files:
   - path: docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md
     class: old-layout
     why: a decision record states the layout as it was decided
+  - path: tests/test_vm_harness_goat_admin.py
+    class: schema
+    why: checks the harness's goat_admin entry, where portal_registry is the name of the registry schema's replication set; reads source files and opens no database
   - path: tests/test_endstate_absent_reason.py
     class: old-layout
     why: tests the catalog's gap rule with spock_mesh_databases values in the old layout; no database is opened

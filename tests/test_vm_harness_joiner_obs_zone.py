@@ -17,20 +17,28 @@ SCRIPT = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
 
 
 class JoinerObsZone(unittest.TestCase):
-    def joiner_vars(self):
+    def joiner_vars(self, write_classes):
+        """The heredoc as the shell expands it: ${GOAT_ADMIN_REPL} is empty
+        without --write-classes and founder.sh's goat_admin entry with it."""
         text = SCRIPT.read_text()
         m = re.search(r'cat > /tmp/joiner\.yml" <<EOF\n(.*?)\nEOF\n', text, re.S)
         self.assertIsNotNone(m, "the joining site's vars.yml heredoc")
-        body = m.group(1)
+        repl = re.search(r"\|\| GOAT_ADMIN_REPL='(.*?)'", text, re.S)
+        self.assertIsNotNone(repl, "founder.sh's GOAT_ADMIN_REPL with --write-classes")
+        body = m.group(1).replace("${GOAT_ADMIN_REPL}", repl.group(1) if write_classes else "")
         for k, v in (("$JSITE", "beta"), ("$JUP", "BETA"), ("$UPN", "ZAGROS"), ("$NET", "zagros"),
                      ("$NODE_ADDR", "192.0.2.3"), ("$zone", "zagros.example.org")):
             body = body.replace(k, v)
         return yaml.safe_load(body)
 
     def test_the_joiner_maps_its_site_id_to_its_zone(self):
-        v = self.joiner_vars()
-        self.assertEqual(v.get("obs_colocated_site_zones"), {"beta": "zagros.example.org"}, v)
-        self.assertEqual(v["obs_colocated_site_zones"][v["site_id"]], v["site_dns_zone"])
+        for write_classes in (False, True):
+            with self.subTest(write_classes=write_classes):
+                v = self.joiner_vars(write_classes)
+                self.assertEqual(v.get("obs_colocated_site_zones"), {"beta": "zagros.example.org"}, v)
+                self.assertEqual(v["obs_colocated_site_zones"][v["site_id"]], v["site_dns_zone"])
+                names = [d["name"] for d in v["spock_mesh_databases"]]
+                self.assertEqual(names, ["netbird", "goat_admin"] if write_classes else ["netbird"], names)
 
 
 if __name__ == "__main__":
