@@ -818,6 +818,10 @@ python3 ops/federation/roundtrip/responder.py from/<you> release/<one of their s
 ops/federation/roundtrip/fedcheck.sh release/<one of your sets> from/<them>
 ```
 
+Phase 14 starts the responder on each side's own core before its checks
+(`ops/federation/roundtrip/responder-start.sh`) and leaves it running; the first command is for
+a round trip made by hand.
+
 A pass means the sample crossed, **their own router delivered it to a process on their side**, the
 payload arrived with the digest you sent, and the answer came back over the same agreement. It uses
 no access the agreement does not already grant — the probe goes out on your wire name and the ack

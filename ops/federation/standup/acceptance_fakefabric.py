@@ -395,6 +395,9 @@ class Fabric:
             "FED_EDGE_LOG_OURS": "cat '%s'" % self.trace_path,
             "FED_PROBE_FORGED_ZID": self.zids["forged"],
             "FED_PROBE_IMPERSONATE_ZID": self.zids["impersonate"],
+            # The fabric answers round trips itself (respond()); a real responder.py
+            # started by the run would outlive it.
+            "FED_ACCEPTANCE_RESPONDER": "0",
         }
         for which, var in (("agreed", "FED_PROBE_THEIRS_REST"), ("forged", "FED_PROBE_FORGED_REST"),
                            ("impersonate", "FED_PROBE_IMPERSONATE_REST")):
@@ -431,6 +434,7 @@ class Fabric:
             "FED_PROBE_IMPERSONATE_ZID": self.zids["impersonate"],
             "FED_SPIRE_OURS": os.path.join(d, "spire-" + side),
             "FED_SPIRE_THEIRS": os.path.join(d, "spire-" + self.other(side)),
+            "FED_ACCEPTANCE_RESPONDER": "0",
         }
 
     def own_env(self, side):
@@ -465,6 +469,7 @@ class Fabric:
             "FED_EDGE_LOG_OURS": "cat '%s'" % self.trace_paths[side],
             "FED_PROBE_LAUNCHER_OURS": path,
             "FED_SPIRE_OURS": os.path.join(d, "spire-" + side),
+            "FED_ACCEPTANCE_RESPONDER": "0",
         }
 
     def stop(self):

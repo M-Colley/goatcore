@@ -158,7 +158,7 @@ PY
 td_accept_args() { # $1 us, $2 them; sets TD_ACC
   local s="$1" them="$2" ssh="ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -i /etc/fed-e2e/id_ed25519"
   TD_ACC=(
-    -e "FED_ACCEPTANCE_STRICT=1"
+    -e "FED_ACCEPTANCE_STRICT=1" -e "FED_ACCEPTANCE_RESPONDER=0"
     -e "FED_OURS_REST=http://$(core_ip "$s"):8000" -e "FED_THEIRS_REST=http://$(core_ip "$them"):8000"
     -e "FED_PROBE_THEIRS_REST=http://$(edge_ip "$them"):$(probe_port "$them" "$s" 8101)" -e "FED_PROBE_THEIRS_ZID=$(probe_zid "$them-$s" agreed)"
     -e "FED_PROBE_FORGED_REST=http://$(edge_ip "$them"):$(probe_port "$them" "$s" 8102)" -e "FED_PROBE_FORGED_ZID=$(probe_zid "$them-$s" forged)"

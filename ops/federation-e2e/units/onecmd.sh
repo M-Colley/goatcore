@@ -42,7 +42,7 @@ oc_env() { # $1 us, $2 them
     -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem
     -e "FED_DIRECTORY_URL=https://$DIRECTORY_IP:8443"
     -e FED_SLOT_CHECK=skip
-    -e "FED_OURS_REST=http://$(core_ip "$s"):8000"
+    -e "FED_OURS_REST=http://$(core_ip "$s"):8000" -e "FED_ACCEPTANCE_RESPONDER=0"
     -e "FED_EDGE_LOG_OURS=docker logs goat-zenoh-edge-$them"
     -e "FED_SPIRE_OURS=ssh goat@$(core_ip "$s") docker exec spire-server /opt/spire/bin/spire-server"
   )

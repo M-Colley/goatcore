@@ -639,7 +639,7 @@ export BAO_ADDR=""
 # ops/secrets/posture.py
 export BAO_CACERT=""
 
-# ops/federation/roundtrip/fedcheck.sh, ops/federation/roundtrip/responder.py
+# ops/federation/roundtrip/fedcheck.sh, ops/federation/roundtrip/responder-start.sh …
 export BASE=""
 
 # ops/ansible/roles/topic-decode-health-guard/files/topic-decode-health-guard.sh
@@ -1169,6 +1169,9 @@ export FED_ACCEPTANCE_ATTEMPT=""
 
 # ops/federation/standup/acceptance.sh
 export FED_ACCEPTANCE_GAP=""
+
+# ops/federation/standup/acceptance.sh
+export FED_ACCEPTANCE_RESPONDER=""
 
 # ops/federation/standup/acceptance.sh
 export FED_ACCEPTANCE_RT_TIMEOUT=""

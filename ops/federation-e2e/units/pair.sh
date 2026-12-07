@@ -239,7 +239,7 @@ pair_acceptance_exit() {
   s="$first"; them="$second"; w="$WORK/$s/fedwork-exit"
   mkdir -p "$w"; cp "$WORK/$s/agreement-$them.json" "$w/agreement.json"
   rec "s$n-acceptance-with-a-skipped-check-does-not-exit-0" -- bash -c \
-    "cd '$WORK/$s/clone' && env FED_WORK='$w' GOAT_AWS_MODE=none FED_OURS_REST=http://$(core_ip "$s"):8000 FED_THEIRS_REST=http://$(core_ip "$them"):8000 \
+    "cd '$WORK/$s/clone' && env FED_WORK='$w' GOAT_AWS_MODE=none FED_ACCEPTANCE_RESPONDER=0 FED_OURS_REST=http://$(core_ip "$s"):8000 FED_THEIRS_REST=http://$(core_ip "$them"):8000 \
        '$WORK/$s/clone/ops/federation/standup/acceptance.sh' '$w/agreement.json' --as '$s' > '$RECORD/s$n-acceptance-nonstrict.out' 2>&1; rc=\$?; tail -5 '$RECORD/s$n-acceptance-nonstrict.out'; echo exit=\$rc;
        c=\$(grep -o 'acceptance-counts: pass=[0-9]* fail=[0-9]* skip=[0-9]*' '$RECORD/s$n-acceptance-nonstrict.out' | tail -1); echo \"\$c\";
        case \"\$c\" in *' fail=0 skip=0') echo 'no check was skipped: this run cannot show the rule'; exit 1 ;; *' fail=0 skip='*) ;; *) echo 'a check failed: the exit status would not come from the skip'; exit 1 ;; esac;

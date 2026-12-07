@@ -1138,6 +1138,29 @@ if [ "$BEFORE" = 1 ]; then
   finish "$BEFORE_DIR"
 fi
 
+# ---- OUR RESPONDER. The partner's round trip is acknowledged by responder.py on our
+#      core: it reads their probes under their wire prefix and stages each ack under
+#      one of our release sets, which our republisher lifts to them. This run starts
+#      it on our core (over FED_SSH_OURS when set, as fedcheck.sh runs), streamed with
+#      ../roundtrip/responder-start.sh, which keeps one already running for this
+#      partner and leaves it running after the run, for their phase 14 whenever it
+#      runs. It needs both directions. FED_ACCEPTANCE_RESPONDER=0 leaves it to the
+#      operator (a drill that starts its own). Deciding from the edge's file fires
+#      nothing, so it starts nothing.
+RESPONDER="$HERE/../roundtrip/responder.py"
+RESPONDER_START="$HERE/../roundtrip/responder-start.sh"
+if [ "${FED_ACCEPTANCE_RESPONDER:-1}" != 0 ] && [ "$TRACE_MODE" != file ] \
+   && [ "$HAVE_IN" = 1 ] && [ "$HAVE_OUT" = 1 ] && [ "$OUR_SETS" != "-" ]; then
+  for _rs in $(list "$OUR_SETS"); do break; done
+  if [ -f "$RESPONDER" ] && [ -f "$RESPONDER_START" ]; then
+    _ro=$(cat "$RESPONDER_START" "$RESPONDER" \
+      | ours "BASE=$(printf %q "$FED_OURS_REST") bash -s -- $(printf '%q %q' "$THEIR_WIRE" "$_rs")" 2>&1)
+    echo "  ${_ro:-responder: not started: our core did not answer}"
+  else
+    echo "  responder: not started: expected $RESPONDER and $RESPONDER_START"
+  fi
+fi
+
 # ---- RUN-OWNED PROBES (FED_PROBE_LAUNCHER, opt-in). The refusal rows need client
 #      sessions across the link holding the partner's agreed identity, a name nobody
 #      agreed, and our core's name. A drill used to start them by hand and leave

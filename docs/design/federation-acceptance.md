@@ -80,8 +80,13 @@ Rules that keep the checks honest:
   round-trip script is streamed over that ssh with `bash -s`; nothing is copied to a host.
   With `FED_SSH_KNOWN_HOSTS` (a known_hosts file holding the cores' host keys) ssh verifies
   each host's identity and refuses an unknown or changed key; unset, it runs without checking,
-  as before, and the bundle records which (`inputs.ssh_host_keys_verified`). The responders are
-  started by whoever runs the drill. The probe sessions are too, unless a launcher is named
+  as before, and the bundle records which (`inputs.ssh_host_keys_verified`). Each run starts
+  our responder (`roundtrip/responder.py`, answering the partner's probes) on our core, over the
+  same ssh, streamed with `roundtrip/responder-start.sh`: one process per partner, kept when one
+  started from the same `responder.py` is running, replaced when not, and left running for the
+  partner's phase 14 (built; tests `test_roundtrip.py`, `test_acceptance.py`). It needs both
+  directions; `FED_ACCEPTANCE_RESPONDER=0` leaves it to a drill that starts its own, as the
+  federation e2e harness does. The probe sessions are too, unless a launcher is named
   (§2.4).
 
 Tier 1 (each phase's own end state) belongs to the phases.

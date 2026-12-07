@@ -59,6 +59,21 @@ class AcceptanceRun(unittest.TestCase):
         line = [x for x in out.splitlines() if x.startswith("acceptance-counts:")][-1]
         return dict(kv.split("=", 1) for kv in line.split()[1:])
 
+    def test_the_run_starts_our_responder_for_the_partner_and_leaves_it_running(self):
+        # Phase 14 starts responder.py on our core (here, with no FED_SSH_OURS) for the
+        # partner's round trip, through responder-start.sh, and it outlives the run.
+        name = "^goat-fed-responder.py:from/xab:"
+        subprocess.run(["pkill", "-f", name])
+        self.addCleanup(lambda: subprocess.run(["pkill", "-f", name]))
+        _, out = self.run_acceptance(extra={"FED_ACCEPTANCE_RESPONDER": "1"})
+        self.assertIn("responder: started for from/xab, acknowledging under release/", out)
+        left = subprocess.run(["pgrep", "-f", name], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(left), 1, out)
+
+    def test_fed_acceptance_responder_0_starts_no_responder(self):
+        _, out = self.run_acceptance()
+        self.assertNotIn("responder:", out)
+
     def test_everything_works_and_passes(self):
         rc, out = self.run_acceptance()
         c = self.counts(out)
@@ -542,6 +557,7 @@ class AcceptanceRun(unittest.TestCase):
         if full:
             env.update(self.fabric.env_for(side))
         env.update({"FED_OURS_REST": fab["FED_OURS_REST"] if side == "xaa" else fab["FED_THEIRS_REST"],
+                    "FED_ACCEPTANCE_RESPONDER": "0",
                     "FED_ACCEPTANCE_SESSION": manifest, "FED_EVIDENCE_DIR": evidence, "FED_SESSION_WAIT": "2",
                     "FED_ACCEPTANCE_WAIT": "0.3", "FED_ACCEPTANCE_GAP": "0", "FED_ACCEPTANCE_RT_TIMEOUT": "3"})
         p = subprocess.run(["bash", str(SCRIPT), path, "--as", side], env=env, capture_output=True, text=True,
@@ -656,6 +672,7 @@ class AcceptanceRun(unittest.TestCase):
         keys = Path(HERE).parents[1] / "federation/vectors/testkeys"
         double = "python3 %s" % (HERE / "acceptance_sig_double.py")
         env.update({"FED_OURS_REST": fab["FED_OURS_REST"] if side == "xaa" else fab["FED_THEIRS_REST"],
+                    "FED_ACCEPTANCE_RESPONDER": "0",
                     "FED_ACCEPTANCE_ATTEMPT": "1", "FED_EVIDENCE_DIR": evidence, "FED_SESSION_WAIT": wait,
                     "FED_ACCEPTANCE_WAIT": "0.3", "FED_ACCEPTANCE_GAP": "0", "FED_ACCEPTANCE_RT_TIMEOUT": "3",
                     "FED_ACCEPTANCE_SIGNER": double + " sign", "FED_ACCEPTANCE_VERIFIER": double + " verify",
