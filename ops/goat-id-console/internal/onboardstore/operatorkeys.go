@@ -485,12 +485,24 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	// above is kept, and reported as the state found.
 	// With a ledger (ledger.go) a key revoked there is not approved, and
 	// another key counts as active only if the ledger has not revoked it.
-	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, secret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
+	// With operator_key_secrets (version 9) the replicated row's secret stays
+	// empty and the secret waits at this site, written in the same
+	// transaction as the decision (operatorkey_secret.go).
+	rowSecret := secret
+	if s.localSecrets {
+		rowSecret = ""
+	}
+	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, rowSecret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
 	notRevoked := ""
 	if s.hasLedger() {
 		notRevoked = ` AND NOT goat_revoked('console.operator_key', operator_keys.id)`
 	}
-	res, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("approve operator key: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = $2, fingerprint = $3, decided_by = $4, decided_at = $5
 		 WHERE id = $6 AND status = $7
@@ -506,6 +518,14 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	}
 	if err := s.operatorKeyDecisionLanded(ctx, id, res); err != nil {
 		return nil, err
+	}
+	if s.localSecrets {
+		if err := holdOperatorKeySecret(ctx, tx, id, secret); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("approve operator key: commit: %w", err)
 	}
 	return s.OperatorKey(ctx, id)
 }
@@ -587,6 +607,11 @@ func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note strin
 	}
 	if s.hasLedger() {
 		if err := s.writeRevocation(ctx, tx, LedgerOperatorKey, id, revokedBy); err != nil {
+			return nil, err
+		}
+	}
+	if s.localSecrets {
+		if err := dropOperatorKeySecret(ctx, tx, id); err != nil {
 			return nil, err
 		}
 	}

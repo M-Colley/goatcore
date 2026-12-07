@@ -36,7 +36,8 @@ var schemaSQL string
 // version 4 the value_collisions view (valuecollisions.go), version 5 the
 // revocation ledger goat_revocations (ledger.go), version 6 the release
 // outcomes onboard_action_outcomes (outcomes.go), versions 7 and 8 this site's
-// own tables (local.go); they are applied
+// own tables (local.go), version 9 the operator keys' secrets held at the
+// approving site (operatorkey_secret.go); they are applied
 // only by a store opened with a site (WithSite): a single-site
 // console stays at version 1, which is the schema cmd/store-migrate copies.
 var Migrations = []pgstore.Migration{
@@ -48,6 +49,7 @@ var Migrations = []pgstore.Migration{
 	{Version: 6, SQL: actionOutcomesSQL},
 	{Version: 7, SQL: localTablesSQL},
 	{Version: 8, SQL: offboardClaimsSQL},
+	{Version: 9, SQL: operatorKeySecretsSQL},
 }
 
 // Tables are the store's tables in version 1, in foreign-key order (a table
@@ -78,6 +80,9 @@ type Store struct {
 	// outcomes is whether the database holds onboard_action_outcomes
 	// (outcomes.go).
 	outcomes bool
+	// localSecrets is whether the database holds operator_key_secrets
+	// (operatorkey_secret.go).
+	localSecrets bool
 }
 
 // Option configures Open.
@@ -254,6 +259,10 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		return nil, err
 	}
 	if st.outcomes, err = openActionOutcomes(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if st.localSecrets, err = openLocalSecrets(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

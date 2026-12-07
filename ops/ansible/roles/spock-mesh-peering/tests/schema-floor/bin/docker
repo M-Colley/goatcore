@@ -10,8 +10,15 @@ args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
   if [[ "${args[$i]}" == psql ]]; then container="${args[$((i - 1))]}"; break; fi
 done
+# A store's own answer, FAKE_SCHEMA_<container>__<schema>, wins over the
+# container's, so two stores in one database can stand at different versions.
+schema=""
+for a in "${args[@]}"; do
+  if [[ "$a" =~ ^COPY\ ([a-z_][a-z0-9_]*)\.schema_migrations ]]; then schema="${BASH_REMATCH[1]}"; fi
+done
 var="FAKE_SCHEMA_${container//-/_}"
-val="${!var:-missing}"
+own="${var}__${schema}"
+val="${!own:-${!var:-missing}}"
 if [[ "$val" == missing ]]; then
   echo 'ERROR:  relation "schema_migrations" does not exist' >&2
   exit 1

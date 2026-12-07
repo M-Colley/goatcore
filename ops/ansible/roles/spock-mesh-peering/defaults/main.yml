@@ -137,19 +137,32 @@ spock_mesh_databases:
 # site. The floor names a migration in
 # ops/goat-zenoh-portal/internal/registry/migrations/
 # (tests/schema-floor/run.sh).
+#
+# id_console_onboard, version 9 (design island-mode-multi-writer.md section
+# 3.2): version 9 moves an approved operator key's secret out of the
+# replicated operator_keys row into operator_key_secrets, a table each site
+# keeps to itself; a console below it would still write the secret into the
+# replicated row, and every site would hold it. The floor names a version in
+# the Migrations list of ops/goat-id-console/internal/onboardstore/store.go
+# (tests/schema-floor/run.sh).
 spock_mesh_schema_floor:
   portal_registry: 27
+  id_console_onboard: 9
 
 # Where each admin store with a floor is: its database and the schema its
 # tables are in. Both come from the store role's own defaults, which
-# tasks/main.yml loads (goat-zenoh-portal-store, tasks/location.yml) before the
-# floor is read: the portal_registry database and public while
-# admin_stores_shared_database is false, goat_admin and schema portal_registry
-# while it is true (ADR 1296 D1).
+# tasks/main.yml loads (goat-zenoh-portal-store and id-admin-console-store,
+# tasks/location.yml) before the floor is read: the store's own database and
+# public while admin_stores_shared_database is false, goat_admin and the
+# store's schema (portal_registry, id_console_onboard) while it is true (ADR
+# 1296 D1).
 spock_mesh_admin_store_location:
   portal_registry:
     database: "{{ portal_db_database }}"
     schema: "{{ portal_db_tables_schema }}"
+  id_console_onboard:
+    database: "{{ id_admin_console_onboard_db_database }}"
+    schema: "{{ id_admin_console_onboard_db_tables_schema }}"
 
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
@@ -329,10 +342,12 @@ spock_mesh_admin_local_tables:
     - vendor_topic_activity
   # onboardstore.LocalTables: an installer's reports on an ssh key, at the
   # site the host reached (inventory C24, rule X9); an offboard's claim, at
-  # the site whose runner took it (C11).
+  # the site whose runner took it (C11); an approved operator key's secret, at
+  # the site that approved it, until its one collection (C27, schema version 9).
   id_console_onboard:
     - ssh_key_installs
     - offboard_claims
+    - operator_key_secrets
   id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary

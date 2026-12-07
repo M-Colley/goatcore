@@ -1,0 +1,16 @@
+---
+# Where the console's onboarding store is, for roles that read it (ADR 1296):
+# included with `public: true` so this role's defaults
+# (id_admin_console_onboard_db_database, id_admin_console_onboard_db_tables_schema,
+# which follow admin_stores_shared_database) are the one place they come from.
+# Runs nothing else; needs no site_id.
+- name: id-admin-console-store | the onboarding store's database and schema are plain names
+  ansible.builtin.assert:
+    that:
+      - id_admin_console_onboard_db_database is match('^[a-z_][a-z0-9_]*$')
+      - id_admin_console_onboard_db_tables_schema is match('^[a-z_][a-z0-9_]*$')
+    fail_msg: >-
+      id_admin_console_onboard_db_database ({{ id_admin_console_onboard_db_database }}) and
+      id_admin_console_onboard_db_tables_schema ({{ id_admin_console_onboard_db_tables_schema }})
+      are lowercase names of letters, digits and _.
+    quiet: true

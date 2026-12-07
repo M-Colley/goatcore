@@ -281,6 +281,13 @@
     public: true
   when: (spock_mesh_schema_floor | default({})) | length > 0
 
+- name: "spock-mesh | where the console's onboarding store is (the store role's own defaults)"
+  ansible.builtin.include_role:
+    name: id-admin-console-store
+    tasks_from: location.yml
+    public: true
+  when: (spock_mesh_schema_floor | default({})) | length > 0
+
 - name: "spock-mesh | run the full peering pass for each federated database"
   ansible.builtin.include_tasks: per-database.yml
   loop: "{{ spock_mesh_databases }}"

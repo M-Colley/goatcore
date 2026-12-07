@@ -79,19 +79,19 @@ func TestOpenRefusesANewerSchema(t *testing.T) {
 func TestSingleSiteOpenAcceptsTheHighestVersion(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	a := openAt(t, dsn, siteHub)
-	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 8 {
-		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 8", v, want)
+	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 9 {
+		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 9", v, want)
 	}
 	s, err := Open(dsn)
 	if err != nil {
-		t.Fatalf("single-site Open of a version 8 database: %v", err)
+		t.Fatalf("single-site Open of a version 9 database: %v", err)
 	}
 	_ = s.Close()
 }
 
 // A store that an earlier image with a site left at version 2 is brought to
-// version 8 by a console with a site, and the log says which versions it applied.
-func TestOpenWithASiteAppliesVersions3To8OnAVersion2Store(t *testing.T) {
+// version 9 by a console with a site, and the log says which versions it applied.
+func TestOpenWithASiteAppliesVersions3To9OnAVersion2Store(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -109,11 +109,11 @@ func TestOpenWithASiteAppliesVersions3To8OnAVersion2Store(t *testing.T) {
 	pgtest.StampSchemaVersion(t, dsn, 2)
 	buf.Reset()
 	a := openAt(t, dsn, siteHub)
-	if v := schemaVersion(t, a); v != 8 {
-		t.Fatalf("schema version = %d, want 8", v)
+	if v := schemaVersion(t, a); v != 9 {
+		t.Fatalf("schema version = %d, want 9", v)
 	}
-	if out := buf.String(); !strings.Contains(out, "applied schema versions 3 to 8 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims)") {
-		t.Fatalf("log = %q, want the versions 3 to 8 line", out)
+	if out := buf.String(); !strings.Contains(out, "applied schema versions 3 to 9 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets)") {
+		t.Fatalf("log = %q, want the versions 3 to 9 line", out)
 	}
 }
 
@@ -137,23 +137,24 @@ func TestOpenLogsWhatItDidAboutOwnerSiteVersions(t *testing.T) {
 		_ = s.Close()
 		return buf.String()
 	}
-	if out := open(); !strings.Contains(out, "schema versions 2 to 8 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims) not applied: no site is set") {
+	if out := open(); !strings.Contains(out, "schema versions 2 to 9 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets) not applied: no site is set") {
 		t.Fatalf("single-site Open on a version 1 store logged %q", out)
 	}
-	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 to 8 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims): this console has a site") || !strings.Contains(out, "site=site_a") {
+	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 to 9 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets): this console has a site") || !strings.Contains(out, "site=site_a") {
 		t.Fatalf("first Open with a site logged %q", out)
 	}
 	if out := open(WithSite(siteHub)); strings.Contains(out, "schema version") {
 		t.Fatalf("second Open with a site logged a migration line: %q", out)
 	}
-	if out := open(); !strings.Contains(out, "the schema is at version 8 and no site is set") {
+	if out := open(); !strings.Contains(out, "the schema is at version 9 and no site is set") {
 		t.Fatalf("single-site Open on a version 2 store logged %q", out)
 	}
 }
 
 // The log line names only the site versions an Open applied: a store already
 // at version 7 (local tables) that takes version 8 names offboard claims
-// alone, and one at version 6 names only versions 7 and 8.
+// alone, one at version 6 names only versions 7 and 8, and one at version 8
+// names only the operator key secrets.
 func TestSiteVersionsNamesOnlyTheVersionsApplied(t *testing.T) {
 	for _, c := range []struct {
 		from, last int
@@ -163,6 +164,8 @@ func TestSiteVersionsNamesOnlyTheVersionsApplied(t *testing.T) {
 		{6, 8, "versions 6 to 8 (onboard_action_outcomes, local tables, offboard claims)"},
 		{7, 8, "versions 7 to 8 (local tables, offboard claims)"},
 		{8, 8, "version 8 (offboard claims)"},
+		{2, 9, "versions 2 to 9 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets)"},
+		{9, 9, "version 9 (operator key secrets)"},
 	} {
 		if got := siteVersions(c.from, c.last); got != c.want {
 			t.Errorf("siteVersions(%d, %d) = %q, want %q", c.from, c.last, got, c.want)

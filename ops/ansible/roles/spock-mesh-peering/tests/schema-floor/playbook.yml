@@ -2,9 +2,10 @@
 # Runs the floor check (tasks/schema-floors.yml) on localhost against the
 # stand-in docker in bin/: this site's container is pg-here, the one peer's is
 # pg-peer (FAKE_SCHEMA_pg_here, FAKE_SCHEMA_pg_peer set by run.sh). The
-# portal registry's database and schema come from goat-zenoh-portal-store's
-# own defaults, as in tasks/main.yml, so admin_stores_shared_database (-e)
-# decides them.
+# portal registry's and the console onboarding store's database and schema
+# come from goat-zenoh-portal-store's and id-admin-console-store's own
+# defaults, as in tasks/main.yml, so admin_stores_shared_database (-e) decides
+# them.
 - name: spock-mesh-peering | schema floor
   hosts: localhost
   connection: local
@@ -12,8 +13,9 @@
   vars:
     spock_mesh_postgres_container: pg-here
     spock_mesh_local_node_name: site_here
-    spock_mesh_schema_floor:
-      portal_registry: 8
+    # The floors the case names (-e floors, JSON); the portal registry's alone
+    # when it names none.
+    spock_mesh_schema_floor: "{{ floors | default({'portal_registry': 8}) }}"
     spock_db:
       name: "{{ floor_db }}"
     spock_mesh_target_peers:
@@ -23,6 +25,11 @@
     - name: The store role's defaults
       ansible.builtin.include_role:
         name: goat-zenoh-portal-store
+        tasks_from: location.yml
+        public: true
+    - name: The console store role's defaults
+      ansible.builtin.include_role:
+        name: id-admin-console-store
         tasks_from: location.yml
         public: true
     - name: The floor check

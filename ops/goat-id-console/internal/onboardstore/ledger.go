@@ -102,11 +102,14 @@ $$;
 // column a table gained since the last Open is in its view.
 const ledgerViewsSQL = `
 -- The invites and operator keys as every reader sees them: a subject with a
--- revoke in the ledger is revoked, and a revoked key holds no secret. Every
--- other column is the table's, in its order.
+-- revoke in the ledger is revoked, and a revoked key holds no secret. With
+-- operator_key_secrets (version 9) a key's secret is the one this site holds.
+-- Every other column is the table's, in its order.
 DO $$
 DECLARE
   cols text;
+  secret_expr text := CASE WHEN to_regclass('operator_key_secrets') IS NULL THEN 'k.secret'
+    ELSE 'coalesce((SELECT ks.secret FROM operator_key_secrets ks WHERE ks.key_id = k.id), k.secret)' END;
 BEGIN
   SELECT string_agg(CASE a.attname
            WHEN 'status' THEN 'CASE WHEN goat_revoked(''console.invite'', i.id) THEN ''revoked''::text COLLATE "C" ELSE i.status END AS status'
@@ -120,7 +123,7 @@ BEGIN
 
   SELECT string_agg(CASE a.attname
            WHEN 'status' THEN 'CASE WHEN goat_revoked(''console.operator_key'', k.id) THEN ''revoked''::text COLLATE "C" ELSE k.status END AS status'
-           WHEN 'secret' THEN 'CASE WHEN goat_revoked(''console.operator_key'', k.id) THEN ''''::text COLLATE "C" ELSE k.secret END AS secret'
+           WHEN 'secret' THEN 'CASE WHEN goat_revoked(''console.operator_key'', k.id) THEN ''''::text COLLATE "C" ELSE ' || secret_expr || ' END AS secret'
            WHEN 'revoked_at' THEN 'CASE WHEN goat_revoked(''console.operator_key'', k.id) AND k.revoked_at = 0 THEN coalesce(goat_revoked_at(''console.operator_key'', k.id), 0) ELSE k.revoked_at END AS revoked_at'
            WHEN 'revoked_by' THEN 'CASE WHEN goat_revoked(''console.operator_key'', k.id) AND k.revoked_by = '''' THEN coalesce(goat_revoked_by(''console.operator_key'', k.id), '''')::text COLLATE "C" ELSE k.revoked_by END AS revoked_by'
            ELSE format('k.%I', a.attname) END, ', ' ORDER BY a.attnum)

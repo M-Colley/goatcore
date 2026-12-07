@@ -498,6 +498,7 @@ issued to two subjects.
 | `console-c2-claim-both-runners` | C7, C8, C18 | One runner claims; one setup key and one identity minted |
 | `console-c2-invite-edit-owner-only` | C13 | The non-owner edit is refused |
 | `console-c2-operator-key-approve-owner-only` | C27 | One secret issued |
+| `console-c2-operator-key-secret-site-local` | C27 | The approved key's secret is held only at the approving site, in `operator_key_secrets`; no other site's database holds it |
 | `console-c2-org-edit-owner-only` | C32 | The non-owner edit is refused |
 | `console-c3-offboard-runs-at-both-sites` | C11 | Both sites' runners finish; no error from the second |
 | `console-c3-offboard-decision-at-a-cut-at-b` | C10 | The offboard recorded at A and the cut queued at B, which B's runner runs, are both accepted; the person is offboarded, their setup key revoked and their identity inactive at both sites |
