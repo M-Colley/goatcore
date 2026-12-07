@@ -531,6 +531,43 @@ phase 3 writes, so the run that resumes at phase 13 reads them afresh:
 ops/scripts/with-secrets goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core \
   --address <its LAN address> --yes --to 12
 (cd ops/ansible && ../scripts/with-secrets ansible-playbook -i inventory/mgmt-hosts.ini zenoh-deploy.yml -e target=<founder node>_hosts -l <founder host>)
+```
+
+Before you resume, give the machine that runs `join-node` a goat context for
+each site and each site's operator. Phase 15's cross-site round trip runs as
+each site's operator, through each site's router; a context missing there reads
+`UNKNOWN`, which is never a pass, and phase 15 fails. On a goatlite, install all
+four from the goatnet's certificate authority, on your laptop:
+
+```text
+ops/scripts/create-founder-identity.sh <founder-site>
+ops/scripts/create-founder-identity.sh <founder-site> --operator
+ops/scripts/create-founder-identity.sh <joiner-site>
+ops/scripts/create-founder-identity.sh <joiner-site> --operator
+```
+
+The first is the context tutorial 0 installed, and running it again changes
+nothing. The joiner's two read the joiner's `vars.yml` and its certificate manifest,
+`ops/enrollment/manifests/<joiner-site>-certs.yaml`, and point each context at
+the router on the joiner's `goatlite_host` (port 7447), or, at a joining site
+that declares no `goatlite_host` (a full preset), on the `mesh_ip_a` that
+`join-node` recorded at phase 10, which is why they are made now and not
+before the run. If the joiner's
+`vars.yml` still holds the founder's address there, the contexts reach the
+founder's router, their `verified` lines still print, and the cross-site row
+proves only one router: set it as in step 1 of "Before the real run".
+
+The founder's two end `verified: goat --context <founder-site> status opens an
+mTLS session to the router`. The joiner's two end `installed, not yet
+verified` and exit 3: the joiner's router is deployed at phase 13, so nothing
+answers there yet. The contexts are installed all the same, so go on: phase 15
+uses them once phase 13 has deployed the router. After the run, check the
+joiner's with `goat --context <joiner-site> status`, or run its two commands
+again, which now end `verified`. The joiner's portal row reads N/A, naming
+the gap: the joining site runs no portal yet, and the command records that in
+the context. Resume the run:
+
+```text
 ops/scripts/with-secrets goatbuilder join-node <env> --site <joiner-site> --node <node-name> --class core \
   --address <its LAN address> --yes --from 13
 ```
@@ -657,32 +694,13 @@ goatnet carry each other's samples only under `ops/**` and `attest/schema/**`
 (ADR 1020), and the operator is who writes `ops/**`. It uses each site's
 operator context, `<joiner-site>-operator` and `<founder-site>-operator`,
 beside the contexts named after the two sites, `<joiner-site>` and
-`<founder-site>`. Without them its row is `UNKNOWN`, which is never a pass, and
-the assay exits 3 (GB-048). On a goatlite, install all four on that machine,
-your laptop, from the goatnet's certificate authority:
-
-```text
-ops/scripts/create-founder-identity.sh <founder-site>
-ops/scripts/create-founder-identity.sh <founder-site> --operator
-ops/scripts/create-founder-identity.sh <joiner-site>
-ops/scripts/create-founder-identity.sh <joiner-site> --operator
-```
-
-The first is the context tutorial 0 installed, and running it again changes
-nothing. The joiner's two read the joiner's `vars.yml` and its certificate manifest,
-`ops/enrollment/manifests/<joiner-site>-certs.yaml`, and point each context at
-the router on the joiner's `goatlite_host` (port 7447), or, at a joining site
-that declares no `goatlite_host` (a full preset), on the `mesh_ip_a` that
-`join-node` records at phase 10. If the joiner's
-`vars.yml` still holds the founder's address there, the contexts reach the
-founder's router, their `verified` lines still print, and the cross-site row
-proves only one router: set it as in step 1 of "Before the real run". Each ends `verified: goat --context <site> status opens an
-mTLS session to the router`; check the joiner's with
-`goat --context <joiner-site> status`. Its portal row reads N/A, naming the gap: the
-joining site runs no portal yet, and the command records that in the context. On a goatnet whose identity console
+`<founder-site>`: the four you made before resuming the run at phase 13
+("Run it on your hardware"). Without them its row is `UNKNOWN`, which is never
+a pass, and the assay exits 3 (GB-048). Run the assay where they are installed.
+On a goatnet whose identity console
 issues welcome packages, each site's context can come from the package; a
 joining site runs no portal until the goatnet opens a write class (gate row I4),
-so until then its two contexts come from the commands above, on the machine
+so until then its two contexts come from those commands, on the machine
 that holds the goatnet's certificate authority. A context missing on the machine
 that runs the row reads `UNKNOWN`, naming the context and the command that
 installs it, never a failed link.

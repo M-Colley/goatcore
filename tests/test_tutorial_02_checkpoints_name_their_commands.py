@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Tutorial 2's checkpoints give the commands a cold reader needs to meet them.
 
-  * Checkpoint 2's cross-site row (goat-xsite-roundtrip in
-    ops/validation/acceptance-tests.yaml) runs goat with one context per site,
-    named after the sites, on the machine that runs the assay. Without them the
-    row is UNKNOWN and the assay exits 3 (GB-048). A goatlite founder installs
-    its context with ops/scripts/create-founder-identity.sh <site>; the section
-    gives that command for both sites.
+  * The cross-site row (goat-xsite-roundtrip in
+    ops/validation/acceptance-tests.yaml) runs goat with one context per site
+    and per site's operator. join-node's phase 15 runs it, and so does
+    checkpoint 2's assay. Without the contexts the row is UNKNOWN: phase 15
+    fails and the assay exits 3 (GB-048). A goatlite installs them with
+    ops/scripts/create-founder-identity.sh <site> [--operator]; the hardware
+    section gives the four commands before the run resumes at phase 13, after
+    phase 10 has recorded the joiner's mesh address, and checkpoint 2 refers
+    back to them.
   * identity-roundtrip.sh takes each site's Kratos admin API. The management
     host publishes it on 127.0.0.1:4434 only
     (ops/compose/mgmt-host/docker-compose.ory.yml), so the reader needs one
@@ -36,19 +39,27 @@ class Checkpoints(unittest.TestCase):
         cls.hardware = section(text, "Run it on your hardware")
         assert cls.done and cls.hardware, "tutorial 2 lacks a section this test reads"
 
-    def test_checkpoint_2_gives_the_command_for_each_site_context(self):
+    def test_the_site_contexts_are_made_before_phase_15_runs(self):
+        resume = self.hardware.find("--yes --from 13")
+        self.assertGreater(resume, 0, "the hardware section no longer resumes the run at phase 13")
+        before_resume = self.hardware[:resume]
         for site in ("<founder-site>", "<joiner-site>"):
-            self.assertIn(f"ops/scripts/create-founder-identity.sh {site}\n", self.done,
-                          f"checkpoint 2 does not give the context command for {site}")
+            self.assertIn(f"ops/scripts/create-founder-identity.sh {site}\n", before_resume,
+                          f"the context command for {site} does not come before phase 13 resumes")
             # The cross-site row runs as each site's operator (ops/** crosses, hello/** does not).
-            self.assertIn(f"ops/scripts/create-founder-identity.sh {site} --operator", self.done,
-                          f"checkpoint 2 does not give the operator context command for {site}")
-        for needed in ("goat --context <joiner-site> status", "UNKNOWN", "GB-048"):
-            self.assertIn(needed, self.done, f"checkpoint 2 does not name {needed}")
+            self.assertIn(f"ops/scripts/create-founder-identity.sh {site} --operator", before_resume,
+                          f"the operator context command for {site} does not come before phase 13 resumes")
+        # The joiner's router comes up at phase 13: before it, the joiner's two
+        # runs install their contexts and exit 3, and the reader goes on.
+        for needed in ("goat --context <joiner-site> status", "UNKNOWN", "phase 15",
+                       "installed, not yet\nverified", "exit 3"):
+            self.assertIn(needed, before_resume, f"the step before phase 13 resumes does not name {needed}")
         # The script's router is tls/<goatlite_host>:7447 from the site's vars.yml.
         # A joiner copy that keeps the founder's address gives a <joiner-site>
         # context on the founder's router, and the cross-site row then proves one router.
-        self.assertIn("`goatlite_host`", self.done, "checkpoint 2 does not say where the context's router comes from")
+        self.assertIn("`goatlite_host`", before_resume, "the step does not say where the context's router comes from")
+        for needed in ("UNKNOWN", "GB-048", "before resuming the run at phase 13"):
+            self.assertIn(needed, self.done, f"checkpoint 2 does not name {needed}")
         before = section(PAGE.read_text(), "Before the real run")
         self.assertIn("`goatlite_host: <joiner host address>`", before,
                       "the joiner's copy of vars.yml is not told to take the joiner's goatlite_host")
