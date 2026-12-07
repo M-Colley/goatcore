@@ -1540,6 +1540,37 @@ fn declare(w: &World, peerings: &str) {
     federate_world::write(&w.repo.join("ops/ansible/group_vars/core_router/peerings.yml"), peerings);
 }
 
+/// The fragment `goat federate apply` renders for xab when the agreement
+/// offers it `release` (our wire names) and our republisher `rp_cn` reads
+/// `rp_release` (crates/goat-federation render.rs, the same ids and shape).
+fn full_fragment(release: &[&str], rp_cn: &str, rp_release: &[&str]) -> String {
+    let rule = |id: &str, keys: &[&str]| {
+        let k: String = keys.iter().map(|k| format!("          \"{k}\",\n")).collect();
+        format!("      {{\n        id: \"{id}\",\n        messages: [\"put\", \"delete\"],\n        flows: [\"egress\"],\n        permission: \"allow\",\n        key_exprs: [\n{k}        ],\n      }},\n")
+    };
+    format!(
+        "// GENERATED\n##ACL-ORG-REGION storages\n##ACL-ORG-REGION write-rules\n{}{}{}{}{}{}{}{}##ACL-ORG-REGION subjects\n      {{\n        id: \"fed-xab\",\n        cert_common_names: [\"fed.xab.xaa.01\"],\n      }},\n      {{\n        id: \"fed-rp-xab\",\n        cert_common_names: [\"{rp_cn}\"],\n      }},\n##ACL-ORG-REGION policies\n",
+        rule("fed-w-xab", &["from/xab/**"]),
+        rule("fed-w-interest-xab", &["from/xab/**"]),
+        rule("fed-r-xab", release),
+        rule("fed-r-interest-xab", &["from/xaa/**"]),
+        rule("fed-rp-r-xab", rp_release),
+        rule("fed-rp-r-interest-xab", rp_release),
+        rule("fed-rp-w-xab", release),
+        rule("fed-rp-w-interest-xab", &["from/xaa/**"]),
+    )
+}
+
+/// Phase 9 again with `fragment` as apply's output, and a new plan.
+fn refragment(w: &World, fragment: &str) -> String {
+    federate_world::write(&w.root.path().join("fake/fragment.json5"), fragment);
+    let (out, _) = w.run(&["hello-ally", "--from", "9", "--to", "9"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    plan_hash(w)
+}
+
 fn role_run(w: &World, bin: &Path, extra: &[&str]) -> (std::process::Output, serde_json::Value) {
     role_run_env(w, bin, extra, &[])
 }
@@ -1752,10 +1783,12 @@ fn a_partners_release_set_is_bound_wherever_its_lines_are() {
     let w = world();
     let (bin, _) = slot_pool_core(&w);
     seed_live(&w, Some("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n  release_key_exprs: [from/xaa/rel-old/**]\n"));
-    let plan = ready(&w, true);
+    ready(&w, true);
     let mut digests = Vec::new();
+    let mut plan = String::new();
     for rel in ["rel-a", "rel-b"] {
-        declare(&w, &format!("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n  release_key_exprs: [from/xaa/{rel}/**]\n"));
+        let wire = format!("from/xaa/{rel}/**");
+        plan = refragment(&w, &full_fragment(&[&wire], "fed.xaa.xab.republisher.01", &["release/all/**"]));
         let (out, text) = review(&w, &bin, &plan);
         assert!(out.status.success(), "{rel}: {}", says(&out));
         assert!(text.contains("rule sovereign-xab-r (changed)") && text.contains(&format!("from/xaa/{rel}/**")), "{rel}: {text}");
@@ -1773,16 +1806,59 @@ fn a_partners_republisher_cn_is_bound() {
     let w = world();
     let (bin, _) = slot_pool_core(&w);
     seed_live(&w, Some("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n  republisher_cn: fed.xaa.xab.republisher.01\n"));
-    let plan = ready(&w, true);
+    ready(&w, true);
     let mut digests = Vec::new();
     for n in ["02", "03"] {
-        declare(&w, &format!("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n  republisher_cn: fed.xaa.xab.republisher.{n}\n"));
+        let plan = refragment(&w, &full_fragment(&["from/xaa/all/**"], &format!("fed.xaa.xab.republisher.{n}"), &["release/all/**"]));
         let (out, text) = review(&w, &bin, &plan);
         assert!(out.status.success(), "{n}: {}", says(&out));
         assert!(text.contains("subject sovereign-xab-republisher (changed)"), "{n}: {text}");
         digests.push(digest_of(&w));
     }
     assert_ne!(digests[0], digests[1], "the republisher CN is bound");
+}
+
+/// Phase 10 writes this partner's whole entry from the agreement's fragment,
+/// starting from what phases 9 and 10 really leave (no entry, or the entry
+/// with only sovereign and cn): the partner's read rules, where its interest
+/// may reach, and our outbound republisher's subject and read rule. Without
+/// them the role renders only the partner's write rules and nothing crosses
+/// towards it.
+#[test]
+fn admission_writes_the_whole_entry_from_the_fragment() {
+    for before in [None, Some("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n")] {
+        let w = world();
+        let (bin, _) = slot_pool_core(&w);
+        federate_world::write(
+            &w.root.path().join("fake/fragment.json5"),
+            &full_fragment(&["from/xaa/all/**", "from/xaa/xab/**"], "fed.xaa.xab.republisher.01", &["release/all/**", "release/xab/**"]),
+        );
+        if let Some(b) = before {
+            declare(&w, b);
+        }
+        let plan = ready(&w, true);
+        let (out, text) = review(&w, &bin, &plan);
+        assert!(out.status.success(), "{before:?}: {}", says(&out));
+        for shown in ["rule sovereign-xab-r", "from/xaa/xab/**"] {
+            assert!(text.contains(shown), "{before:?}: the review shows {shown}: {text}");
+        }
+        let digest = digest_of(&w);
+        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        assert!(out.status.success(), "{before:?}: {}", says(&out));
+        let peerings = std::fs::read_to_string(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml")).unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&peerings).unwrap();
+        let l = doc["zenoh_sovereign_peerings"].as_sequence().unwrap();
+        assert_eq!(l.len(), 1, "{peerings}");
+        let e = &l[0];
+        let strs = |k: &str| -> Vec<String> {
+            e[k].as_sequence().map(|s| s.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+        };
+        assert_eq!((e["sovereign"].as_str(), e["cn"].as_str()), (Some("xab"), Some("fed.xab.xaa.01")), "{peerings}");
+        assert_eq!(strs("release_key_exprs"), ["from/xaa/all/**", "from/xaa/xab/**"], "{peerings}");
+        assert_eq!(strs("release_interest_key_exprs"), ["from/xaa/**"], "{peerings}");
+        assert_eq!(e["republisher_cn"].as_str(), Some("fed.xaa.xab.republisher.01"), "{peerings}");
+        assert_eq!(strs("republisher_release_key_exprs"), ["release/all/**", "release/xab/**"], "{peerings}");
+    }
 }
 
 /// Another sovereign's entries that differ between the live configuration

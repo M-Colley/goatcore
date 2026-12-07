@@ -1524,7 +1524,10 @@ pub fn admit(
         let agreed = party.get("peering_cn").and_then(|x| x.as_str());
         let entry = super::admit_role::fragment_cn(&fragment, agreed)
             .map_err(|e| format!("{e} (GB-237)"))
-            .and_then(|cn| super::admit_role::merge_peerings(repo, &r.group, &them, &cn));
+            .and_then(|cn| {
+                super::admit_role::fragment_entry(&fragment, &them, &cn).map_err(|e| format!("{e} (GB-237)"))
+            })
+            .and_then(|entry| super::admit_role::merge_peerings(repo, &r.group, &them, &entry));
         match entry {
             Ok(text) => plan.push(("peerings.yml".into(), text.into_bytes(), super::admit_role::peerings_file(repo, &r.group))),
             Err(e) => return fail("GB-237", e, "fix what it names, make a new plan, and deploy again"),

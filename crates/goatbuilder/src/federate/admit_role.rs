@@ -2293,13 +2293,127 @@ fn is_templated(v: &str) -> bool {
     ["{{", "{%", "{#"].iter().any(|m| v.contains(m))
 }
 
-/// `zenoh_sovereign_peerings` with this partner's entry (`sovereign`, `cn`)
-/// merged into what `group_vars/<group>/peerings.yml` holds: another
-/// partner's entry is kept as it is, and this partner's other keys are kept.
+/// This partner's `zenoh_sovereign_peerings` entry as the fragment `goat
+/// federate apply` rendered from the agreement declares it: the partner's
+/// edge CN, and the fields the goat-zenoh role renders the partner's read
+/// rules and our outbound republisher's subject from (roles/goat-zenoh
+/// defaults, "Sovereign peerings (ADR 1157 P2)"). A field the fragment does
+/// not grant is `None`: the agreement offers the partner nothing to read, or
+/// we republish nothing to it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Entry {
+    pub cn: String,
+    /// `fed-r-<them>`: our wire names the partner may read.
+    pub release_key_exprs: Option<Vec<String>>,
+    /// `fed-r-interest-<them>`: where the partner's interest may reach.
+    pub release_interest_key_exprs: Option<Vec<String>>,
+    /// The CN of subject `fed-rp-<them>`, our outbound republisher.
+    pub republisher_cn: Option<String>,
+    /// `fed-rp-r-<them>`: the offered release sets the republisher reads.
+    pub republisher_release_key_exprs: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+impl Entry {
+    /// An entry that grants the partner nothing beyond writing its own namespace.
+    pub fn cn(cn: &str) -> Self {
+        Entry {
+            cn: cn.to_string(),
+            ..Default::default()
+        }
+    }
+}
+
+/// The fields of [`Entry`] admission owns, in the order it writes them.
+const ENTRY_FIELDS: &[&str] = &[
+    "release_key_exprs",
+    "release_interest_key_exprs",
+    "republisher_cn",
+    "republisher_release_key_exprs",
+];
+
+/// This partner's [`Entry`] from the fragment: `cn` is the partner's edge CN
+/// ([`fragment_cn`]); the rest is read from the fragment's rules and subjects
+/// by the ids `goat federate apply` gives them (crates/goat-federation
+/// render.rs). Refused when a key expression or CN would not render into the
+/// role's template unchanged, and when the republisher's subject and its read
+/// rule are not both there.
+pub fn fragment_entry(fragment: &str, them: &str, cn: &str) -> Result<Entry, String> {
+    let ids = regex::Regex::new(r#"(?s)\{\s*id\s*:\s*"([^"]+)"\s*,([^{}]*?)\}"#).expect("regex");
+    let list = |field: &str, body: &str| -> Option<Vec<String>> {
+        let re = regex::Regex::new(&format!(r#"{field}\s*:\s*\[([^\]]*)\]"#)).expect("regex");
+        let q = regex::Regex::new(r#""([^"]*)""#).expect("regex");
+        re.captures(body)
+            .map(|c| q.captures_iter(&c[1]).map(|n| n[1].to_string()).collect())
+    };
+    let mut rules: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut subjects: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for c in ids.captures_iter(fragment) {
+        if let Some(k) = list("key_exprs", &c[2]) {
+            rules.insert(c[1].to_string(), k);
+        } else if let Some(n) = list("cert_common_names", &c[2]) {
+            subjects.insert(c[1].to_string(), n);
+        }
+    }
+    let rule = |id: String| -> Result<Option<Vec<String>>, String> {
+        match rules.get(&id) {
+            None => Ok(None),
+            Some(k) if k.is_empty() => Ok(None),
+            Some(k) => match k.iter().find(|x| !super::acl_entries::valid_key_expr(x)) {
+                Some(bad) => Err(format!(
+                    "the fragment's rule {id} holds the key expression {bad:?}, which the role cannot render unchanged"
+                )),
+                None => Ok(Some(k.clone())),
+            },
+        }
+    };
+    let republisher_cn = match subjects.get(&format!("fed-rp-{them}")).map(Vec::as_slice) {
+        None | Some([]) => None,
+        Some([one]) if super::acl_entries::valid_cn(one) => Some(one.clone()),
+        Some([one]) => {
+            return Err(format!(
+                "the fragment's subject fed-rp-{them} names the CN {one:?}, which the role cannot render unchanged"
+            ))
+        }
+        Some(many) => {
+            return Err(format!(
+                "the fragment's subject fed-rp-{them} names several CNs: {}",
+                many.join(", ")
+            ))
+        }
+    };
+    let entry = Entry {
+        cn: cn.to_string(),
+        release_key_exprs: rule(format!("fed-r-{them}"))?,
+        release_interest_key_exprs: rule(format!("fed-r-interest-{them}"))?,
+        republisher_cn,
+        republisher_release_key_exprs: rule(format!("fed-rp-r-{them}"))?,
+    };
+    if entry.republisher_cn.is_some() != entry.republisher_release_key_exprs.is_some() {
+        return Err(format!(
+            "the fragment has {} of our republisher for {them} without {}: the role renders its subject and its rules together",
+            if entry.republisher_cn.is_some() { format!("subject fed-rp-{them}") } else { format!("rule fed-rp-r-{them}") },
+            if entry.republisher_cn.is_some() { format!("rule fed-rp-r-{them}") } else { format!("subject fed-rp-{them}") },
+        ));
+    }
+    if entry.republisher_cn.is_some() && entry.release_key_exprs.is_none() {
+        return Err(format!(
+            "the fragment has our republisher for {them} but no rule fed-r-{them}: the republisher writes the wire names that rule releases"
+        ));
+    }
+    Ok(entry)
+}
+
+/// `zenoh_sovereign_peerings` with this partner's entry merged into what
+/// `group_vars/<group>/peerings.yml` holds: another partner's entry is kept
+/// as it is. In this partner's entry, `cn` and the fields of [`Entry`] are
+/// set from the agreement's fragment, a field the fragment does not grant is
+/// removed (the agreement no longer offers it), and every other key is kept.
 /// Refused (GB-237) when another of the group's files sets the variable,
 /// because it would then have two owners, and when an entry's `sovereign` is
 /// a template, which no literal id matches.
-pub fn merge_peerings(repo: &Path, group: &str, them: &str, cn: &str) -> Result<String, String> {
+pub fn merge_peerings(repo: &Path, group: &str, them: &str, entry: &Entry) -> Result<String, String> {
+    let cn = entry.cn.as_str();
     let file = peerings_file(repo, group);
     one_owner(repo, group, &file)?;
     // The text is kept: everything but the list's own block is written back as read.
@@ -2367,19 +2481,39 @@ pub fn merge_peerings(repo: &Path, group: &str, them: &str, cn: &str) -> Result<
         }
     }
     let key = |k: &str| serde_yaml::Value::String(k.into());
+    let strings = |l: &[String]| serde_yaml::Value::Sequence(l.iter().map(|k| key(k)).collect());
+    let set = |m: &mut serde_yaml::Mapping| {
+        m.insert(key("cn"), key(cn));
+        for field in ENTRY_FIELDS {
+            let v = match *field {
+                "release_key_exprs" => entry.release_key_exprs.as_deref().map(strings),
+                "release_interest_key_exprs" => entry.release_interest_key_exprs.as_deref().map(strings),
+                "republisher_cn" => entry.republisher_cn.as_deref().map(key),
+                _ => entry.republisher_release_key_exprs.as_deref().map(strings),
+            };
+            match v {
+                Some(v) => {
+                    m.insert(key(field), v);
+                }
+                None => {
+                    m.remove(key(field));
+                }
+            }
+        }
+    };
     match list
         .iter_mut()
         .find(|e| e.get("sovereign").and_then(|v| v.as_str()) == Some(them))
     {
         Some(e) => {
             if let Some(m) = e.as_mapping_mut() {
-                m.insert(key("cn"), key(cn));
+                set(m);
             }
         }
         None => {
             let mut m = serde_yaml::Mapping::new();
             m.insert(key("sovereign"), key(them));
-            m.insert(key("cn"), key(cn));
+            set(&mut m);
             list.push(serde_yaml::Value::Mapping(m));
         }
     }
@@ -2985,6 +3119,43 @@ mod tests {
             .contains("fed.xac.xaa.01"));
     }
 
+    /// The whole entry, read from a fragment as `goat federate apply` renders
+    /// it (tests/fixtures/backout-role-core/org-admitted.json5), merged into
+    /// an entry holding only sovereign and cn, as phases 9 and 10 leave it.
+    #[test]
+    fn the_whole_entry_is_read_from_the_fragment() {
+        let frag = include_str!("../../tests/fixtures/backout-role-core/org-admitted.json5");
+        let e = fragment_entry(frag, "xab", "fed.xab.xaa.01").unwrap();
+        let v = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            e,
+            Entry {
+                cn: "fed.xab.xaa.01".into(),
+                release_key_exprs: v(&["from/xaa/all/**", "from/xaa/xab/**"]),
+                release_interest_key_exprs: v(&["from/xaa/**"]),
+                republisher_cn: Some("fed.xaa.xab.republisher.01".into()),
+                republisher_release_key_exprs: v(&["release/all/**", "release/xab/**"]),
+            }
+        );
+        let r = checkout(&[INV, GV, ("ops/ansible/group_vars/core_router/peerings.yml",
+            "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n")]);
+        let text = merge_peerings(r.path(), "core_router", "xab", &e).unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+        let got = &doc["zenoh_sovereign_peerings"][0];
+        assert_eq!(got["release_key_exprs"][1], "from/xaa/xab/**", "{text}");
+        assert_eq!(got["release_interest_key_exprs"][0], "from/xaa/**", "{text}");
+        assert_eq!(got["republisher_cn"], "fed.xaa.xab.republisher.01", "{text}");
+        assert_eq!(got["republisher_release_key_exprs"][0], "release/all/**", "{text}");
+        // A receive-only fragment grants nothing to read and no republisher.
+        assert_eq!(fragment_entry(FRAG, "xab", "fed.xab.zagros.01").unwrap(), Entry::cn("fed.xab.zagros.01"));
+        // The republisher's subject without its read rule is refused.
+        let half = frag.replace("id: \"fed-rp-r-xab\"", "id: \"other\"");
+        assert!(fragment_entry(&half, "xab", "fed.xab.xaa.01").unwrap_err().contains("without rule fed-rp-r-xab"));
+        // A key expression the template cannot render unchanged is refused.
+        let bad = frag.replace("\"from/xaa/xab/**\"", "\"from/xaa/x b/**\"");
+        assert!(fragment_entry(&bad, "xab", "fed.xab.xaa.01").unwrap_err().contains("fed-r-xab"));
+    }
+
     #[test]
     fn the_partner_entry_is_merged_from_the_fragments_subject() {
         assert_eq!(fragment_cn(FRAG, None).unwrap(), "fed.xab.zagros.01");
@@ -2998,24 +3169,26 @@ mod tests {
             .contains("several"));
         // A new file: this partner's entry alone.
         let r = checkout(&[INV, GV]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         assert_eq!(v["zenoh_sovereign_peerings"][0]["sovereign"], "xab");
         assert_eq!(v["zenoh_sovereign_peerings"][0]["cn"], "fed.xab.zagros.01");
-        // Another partner kept, this partner's other keys kept, its CN replaced.
+        // Another partner kept, this partner's other keys kept, its CN replaced,
+        // and a grant the fragment no longer makes taken out.
         let r = checkout(&[INV, GV, ("ops/ansible/group_vars/core_router/peerings.yml",
-            "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: fed.xac.zagros.01\n- sovereign: xab\n  cn: old\n  release_key_exprs: [from/zagros/REL-ALL/**]\n")]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+            "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: fed.xac.zagros.01\n- sovereign: xab\n  cn: old\n  note: kept\n  release_key_exprs: [from/zagros/REL-ALL/**]\n")]);
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let l = v["zenoh_sovereign_peerings"].as_sequence().unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(l[0]["sovereign"], "xac");
         assert_eq!(
-            (l[1]["cn"].as_str(), l[1]["release_key_exprs"][0].as_str()),
-            (Some("fed.xab.zagros.01"), Some("from/zagros/REL-ALL/**"))
+            (l[1]["cn"].as_str(), l[1]["note"].as_str()),
+            (Some("fed.xab.zagros.01"), Some("kept"))
         );
+        assert!(l[1].get("release_key_exprs").is_none(), "{text}");
         assert_eq!(
-            merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01")
+            merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01"))
                 .unwrap()
                 .matches("sovereign: xab")
                 .count(),
@@ -3029,7 +3202,7 @@ mod tests {
                 "zenoh_router_image: x\nsite_id: zagros\nzenoh_sovereign_peerings: []\n",
             ),
         ]);
-        assert!(merge_peerings(r.path(), "core_router", "xab", "c")
+        assert!(merge_peerings(r.path(), "core_router", "xab", &Entry::cn("c"))
             .unwrap_err()
             .contains("(GB-237)"));
     }
@@ -3052,7 +3225,7 @@ mod tests {
                 ),
             ]);
             let e =
-                merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap_err();
+                merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
             assert!(
                 e.contains("(GB-237)") && e.contains("literal sovereign id"),
                 "{templated}: {e}"
@@ -3079,7 +3252,7 @@ mod tests {
             )
             .unwrap();
             let e =
-                merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap_err();
+                merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
             assert!(
                 e.contains("(GB-237)") && e.contains(said) && e.contains("Nothing was written"),
                 "{value}: {e}"
@@ -3102,7 +3275,7 @@ mod tests {
                 "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: c\n- sovereign: \"{{ other }}\"\n  cn: d\n",
             ),
         ]);
-        let e = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap_err();
+        let e = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
         assert!(
             e.contains("entry 2") && !e.contains("sovereign: xab"),
             "{e}"
@@ -3116,7 +3289,7 @@ mod tests {
                 "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: old\n",
             ),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         assert_eq!(text.matches("sovereign: xab").count(), 1, "{text}");
     }
 
@@ -3231,7 +3404,7 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         let before: serde_yaml::Value = serde_yaml::from_str(body).unwrap();
         let after: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let (b, a) = (before.as_mapping().unwrap(), after.as_mapping().unwrap());
@@ -3254,7 +3427,7 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", &text),
         ]);
-        let again = merge_peerings(r2.path(), "core_router", "xad", "fed.xad.zagros.01").unwrap();
+        let again = merge_peerings(r2.path(), "core_router", "xad", &Entry::cn("fed.xad.zagros.01")).unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&again).unwrap();
         assert_eq!(
             v["zenoh_peering_limits"], before["zenoh_peering_limits"],
@@ -3283,7 +3456,7 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", &body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         assert!(
             text.starts_with(head),
             "everything before the list, byte for byte:\n{text}"
@@ -3310,7 +3483,7 @@ mod tests {
             ("ops/ansible/group_vars/core_router/peerings.yml", &text),
         ]);
         assert_eq!(
-            merge_peerings(r2.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap(),
+            merge_peerings(r2.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap(),
             text
         );
         // No list yet: it is added after the file's last line, which stays as it was.
@@ -3322,7 +3495,7 @@ mod tests {
                 "zenoh_mode: 0644  # octal\n",
             ),
         ]);
-        let t3 = merge_peerings(r3.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let t3 = merge_peerings(r3.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         assert!(
             t3.starts_with("zenoh_mode: 0644  # octal\n") && t3.contains("- sovereign: xab"),
             "{t3}"
@@ -3340,7 +3513,7 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap();
+        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
         assert!(
             text.starts_with("zenoh_a: 1\n") && text.ends_with("\n...\n"),
             "`...` kept: {text}"
@@ -3355,7 +3528,7 @@ mod tests {
         let file = r
             .path()
             .join("ops/ansible/group_vars/core_router/peerings.yml");
-        let e = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01").unwrap_err();
+        let e = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
         assert!(
             e.contains("(GB-237)") && e.contains("Nothing was written"),
             "{e}"
@@ -3377,7 +3550,7 @@ mod tests {
         ] {
             let r = checkout(&[INV, GV, ("ops/ansible/group_vars/core_router/peerings.yml", body)]);
             let file = r.path().join("ops/ansible/group_vars/core_router/peerings.yml");
-            let e = merge_peerings(r.path(), "core_router", "xab", "fed.xab.zagros.01")
+            let e = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01"))
                 .expect_err(&format!("{why} is refused"));
             assert!(e.contains("(GB-237)") && e.contains("Nothing was written"), "{why}: {e}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), body, "{why}: unchanged");
