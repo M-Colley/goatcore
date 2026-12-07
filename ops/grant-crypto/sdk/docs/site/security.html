@@ -103,11 +103,11 @@
           <thead><tr><th>Suite</th><th>Status</th><th>FIPS</th></tr></thead>
           <tbody>
             <tr><td><code>v1-ecdh-p256</code></td><td>implemented</td><td class="wrap"><strong>FIPS-capable</strong> (under the <code>fips</code> feature): AES-256-GCM payloads; DEK wrapped by ephemeral-static ECDH P-256 &rarr; HKDF-SHA256; bundle signed ECDSA-P256/SHA-256.</td></tr>
-            <tr><td><code>v2-x25519-mlkem768</code></td><td>built; the Rust core and the Go reference open it; writers do not emit it yet</td><td class="wrap"><strong>Beyond-FIPS defense-in-depth &mdash; never a FIPS-mode tier</strong> (X25519 is not a FIPS-approved algorithm). An X-Wing hybrid (X25519 + ML-KEM-768) for harvest-now-decrypt-later defence.</td></tr>
+            <tr><td><code>v2-x25519-mlkem768</code></td><td>built; every reader opens it (Rust core, C ABI, bindings, Go reference); writers do not emit it yet</td><td class="wrap"><strong>Beyond-FIPS defense-in-depth &mdash; never a FIPS-mode tier</strong> (X25519 is not a FIPS-approved algorithm). An X-Wing hybrid (X25519 + ML-KEM-768) for harvest-now-decrypt-later defence.</td></tr>
           </tbody>
         </table>
       </div>
-      <p>The three conditions for opening v2 are met: the revision is pinned in the wire spec (<code>draft-ietf-hpke-pq</code>, KEM <code>0x647a</code>), the spec&rsquo;s own test vectors gate it in both the Rust core and the Go reference, and any later change to the combiner takes a <em>new</em> suite id. Readers in the Rust core and the Go reference open v2; the C ABI and the bindings do not yet (designed). Writers emit v1 until the write suite is switched to v2. See the <a href="wire.html#suites">wire format</a> for the suite table.</p>
+      <p>The three conditions for opening v2 are met: the revision is pinned in the wire spec (<code>draft-ietf-hpke-pq</code>, KEM <code>0x647a</code>), the spec&rsquo;s own test vectors gate it in both the Rust core and the Go reference, and any later change to the combiner takes a <em>new</em> suite id. Every reader opens v2: the Rust core, the C ABI, the Go, Python and TypeScript bindings, and the Go reference. Writers emit v1 until the write suite is switched to v2. See the <a href="wire.html#suites">wire format</a> for the suite table.</p>
 
       <h2>WASM stance</h2>
       <p>WASM is deferred, and it is <strong>never key custody</strong>. WASM cannot honor the zeroize and forward-secrecy defaults the rest of the SDK provides, so if it is ever shipped it will be an explicitly-named, reduced-assurance interop tier &mdash; not a place keys live. It is not part of v1.</p>

@@ -28,13 +28,14 @@ use std::ffi::{c_char, CStr};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use grant_crypto::datapath::{
-    acquire_stream_key, Context, KeyStore as CoreKeyStore, StreamKey as CoreStreamKey,
+    acquire_stream_key_with, Context, KeyStore as CoreKeyStore, StreamKey as CoreStreamKey,
     DEFAULT_SEAL_CAP,
 };
+use grant_crypto::pqc::HybridSecret;
 use grant_crypto::rotate::{rotate, Identity, RotationPolicy};
 use grant_crypto::{
     secret_from_scalar, verify_bundle, verifying_key_from_spki, Envelope, Error as CoreError,
-    KeyBundle,
+    KeyBundle, MemberKeys,
 };
 use zeroize::Zeroize;
 
@@ -129,15 +130,47 @@ enum Entry {
     Buffer(BufferEnt),
 }
 
-/// A member's id + private scalar. The scalar is stored raw and re-derived into a
-/// `SecretKey` at each unwrap (so capi names no `p256` type); zeroized on dispose.
+/// A member's id + private scalar, and its hybrid (X-Wing) seed once one is set. Both
+/// are stored raw and re-derived into keys at each unwrap (so capi names no `p256` or
+/// ML-KEM type); zeroized on dispose.
 struct IdentityEnt {
     member_id: String,
     scalar: [u8; 32],
+    hybrid_seed: Option<[u8; 32]>,
 }
 impl Drop for IdentityEnt {
     fn drop(&mut self) {
         self.scalar.zeroize();
+        if let Some(seed) = self.hybrid_seed.as_mut() {
+            seed.zeroize();
+        }
+    }
+}
+
+/// The identity's material, copied out of the registry so the shared borrow ends before
+/// a mutable one; zeroized on drop.
+struct IdentityCopy {
+    member_id: String,
+    scalar: [u8; 32],
+    hybrid_seed: Option<[u8; 32]>,
+}
+impl Drop for IdentityCopy {
+    fn drop(&mut self) {
+        self.scalar.zeroize();
+        if let Some(seed) = self.hybrid_seed.as_mut() {
+            seed.zeroize();
+        }
+    }
+}
+
+fn identity_copy(reg: &Registry, id: u64) -> Result<IdentityCopy, i32> {
+    match reg.entries.get(&id) {
+        Some(Entry::Identity(e)) => Ok(IdentityCopy {
+            member_id: e.member_id.clone(),
+            scalar: e.scalar,
+            hybrid_seed: e.hybrid_seed,
+        }),
+        _ => Err(GC_ERR_DISPOSED_HANDLE),
     }
 }
 
@@ -241,9 +274,45 @@ pub unsafe extern "C" fn gc_identity_new(
     let handle = registry().alloc(Entry::Identity(IdentityEnt {
         member_id: id,
         scalar,
+        hybrid_seed: None,
     }));
     *out = handle;
     GC_OK
+}
+
+/// Give an identity its hybrid (X-Wing, suite `v2-x25519-mlkem768`) private key, as its
+/// 32-byte seed, so admit and acquire open the member's v2 slots as well as its v1
+/// slots. Setting it again replaces the earlier seed (zeroized).
+/// **`seed32` is read as exactly 32 bytes — there is no length parameter; bindings MUST
+/// length-check before calling.** `GC_ERR_DISPOSED_HANDLE` for a bad handle.
+#[no_mangle]
+pub unsafe extern "C" fn gc_identity_set_hybrid(id: u64, seed32: *const u8) -> i32 {
+    let sd = match slice(seed32, 32) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let mut seed = [0u8; 32];
+    seed.copy_from_slice(sd);
+    // Validate now, as gc_identity_new does for the scalar.
+    if HybridSecret::from_seed(&seed).is_err() {
+        seed.zeroize();
+        return GC_ERR_MALFORMED;
+    }
+    let mut reg = registry();
+    match reg.entries.get_mut(&id) {
+        Some(Entry::Identity(e)) => {
+            if let Some(old) = e.hybrid_seed.as_mut() {
+                old.zeroize();
+            }
+            e.hybrid_seed = Some(seed);
+            seed.zeroize();
+            GC_OK
+        }
+        _ => {
+            seed.zeroize();
+            GC_ERR_DISPOSED_HANDLE
+        }
+    }
 }
 
 /// Dispose an identity handle (zeroizes the scalar). Double-dispose / wrong-type is
@@ -299,21 +368,34 @@ pub unsafe extern "C" fn gc_keystore_admit(
 
     let mut reg = registry();
     // Copy the identity's material out first (releases the shared borrow before the
-    // mutable keystore borrow); the local scalar is zeroized after use.
-    let (member_id, mut scalar) = match reg.entries.get(&id) {
-        Some(Entry::Identity(e)) => (e.member_id.clone(), e.scalar),
-        _ => return GC_ERR_DISPOSED_HANDLE,
+    // mutable keystore borrow); the copy is zeroized on drop.
+    let ident = match identity_copy(&reg, id) {
+        Ok(c) => c,
+        Err(code) => return code,
     };
 
     let result = (|| {
-        let secret = match secret_from_scalar(&scalar) {
+        let secret = match secret_from_scalar(&ident.scalar) {
             Ok(s) => s,
             Err(e) => return map_core_err(e),
+        };
+        let hybrid = match ident
+            .hybrid_seed
+            .as_ref()
+            .map(|s| HybridSecret::from_seed(s))
+        {
+            None => None,
+            Some(Ok(h)) => Some(h),
+            Some(Err(e)) => return map_core_err(e),
+        };
+        let keys = MemberKeys {
+            p256: &secret,
+            hybrid: hybrid.as_ref(),
         };
         // Delegate to the core KeyStore: it does the no-slot (Ok(false)) / unwrap / retain
         // decision and owns the zeroize-on-drop of every held DEK.
         match reg.entries.get_mut(&ks) {
-            Some(Entry::KeyStore(k)) => match k.0.admit(&bundle, &member_id, &secret) {
+            Some(Entry::KeyStore(k)) => match k.0.admit_with(&bundle, &ident.member_id, keys) {
                 Ok(had_slot) => {
                     *out_had_slot = had_slot;
                     GC_OK
@@ -323,7 +405,7 @@ pub unsafe extern "C" fn gc_keystore_admit(
             _ => GC_ERR_DISPOSED_HANDLE,
         }
     })();
-    scalar.zeroize();
+    drop(ident);
     result
 }
 
@@ -402,17 +484,30 @@ pub unsafe extern "C" fn gc_streamkey_acquire(
     };
 
     let mut reg = registry();
-    let (member_id, mut scalar) = match reg.entries.get(&id) {
-        Some(Entry::Identity(e)) => (e.member_id.clone(), e.scalar),
-        _ => return GC_ERR_DISPOSED_HANDLE,
+    let ident = match identity_copy(&reg, id) {
+        Ok(c) => c,
+        Err(code) => return code,
     };
 
     let result = (|| {
-        let secret = match secret_from_scalar(&scalar) {
+        let secret = match secret_from_scalar(&ident.scalar) {
             Ok(s) => s,
             Err(e) => return map_core_err(e),
         };
-        let sk = match acquire_stream_key(rs, &bundles, &member_id, &secret) {
+        let hybrid = match ident
+            .hybrid_seed
+            .as_ref()
+            .map(|s| HybridSecret::from_seed(s))
+        {
+            None => None,
+            Some(Ok(h)) => Some(h),
+            Some(Err(e)) => return map_core_err(e),
+        };
+        let keys = MemberKeys {
+            p256: &secret,
+            hybrid: hybrid.as_ref(),
+        };
+        let sk = match acquire_stream_key_with(rs, &bundles, &ident.member_id, keys) {
             Ok(s) => s,
             Err(e) => return map_core_err(e),
         };
@@ -420,7 +515,7 @@ pub unsafe extern "C" fn gc_streamkey_acquire(
         *out = handle;
         GC_OK
     })();
-    scalar.zeroize();
+    drop(ident);
     result
 }
 

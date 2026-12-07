@@ -47,7 +47,7 @@ const plaintext = ks.open("data/example-set/status", envelope);
 sk.close(); ks.close(); id.close();
 ```
 
-`bundleJson` / `bundlesJson` / `envelope` are `Uint8Array` of the wire JSON; `Identity` scalars are raw 32-byte P-256 scalars from the member's enrollment credential.
+`bundleJson` / `bundlesJson` / `envelope` are `Uint8Array` of the wire JSON; `Identity` scalars are raw 32-byte P-256 scalars from the member's enrollment credential. A member that also holds a hybrid (X-Wing, suite `v2-x25519-mlkem768`) key gives it to its identity with `id.setHybrid(seed32)`; admit and acquire then open its v2 slots as well as its v1 slots.
 
 ### `using` (explicit resource management)
 

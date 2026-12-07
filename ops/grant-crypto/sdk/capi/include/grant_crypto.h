@@ -108,6 +108,15 @@ const char *gc_error_message(int32_t code);
 int32_t gc_identity_new(const char *member_id, const uint8_t *scalar32, uint64_t *out);
 
 /**
+ * Give an identity its hybrid (X-Wing, suite `v2-x25519-mlkem768`) private key, as its
+ * 32-byte seed, so admit and acquire open the member's v2 slots as well as its v1
+ * slots. Setting it again replaces the earlier seed (zeroized).
+ * **`seed32` is read as exactly 32 bytes — there is no length parameter; bindings MUST
+ * length-check before calling.** `GC_ERR_DISPOSED_HANDLE` for a bad handle.
+ */
+int32_t gc_identity_set_hybrid(uint64_t id, const uint8_t *seed32);
+
+/**
  * Dispose an identity handle (zeroizes the scalar). Double-dispose / wrong-type is
  * `GC_ERR_DISPOSED_HANDLE`.
  */

@@ -255,6 +255,30 @@ pub fn unwrap_dek(w: &WrappedDek, member: &SecretKey) -> Result<[u8; KEY_LEN], E
     Ok(dek)
 }
 
+/// The keys one member holds for its slot: its P-256 key, which opens a v1 slot, and,
+/// once the member has one, its hybrid (X-Wing) key, which opens a v2 slot. The P-256
+/// key stays required while v1 is a valid write suite: a writer set back to v1 wraps to
+/// it.
+#[derive(Clone, Copy)]
+pub struct MemberKeys<'a> {
+    pub p256: &'a SecretKey,
+    pub hybrid: Option<&'a pqc::HybridSecret>,
+}
+
+/// Recover the DEK from a member's slot of either suite: a v2 slot with the member's
+/// hybrid key ([`pqc::unwrap_dek_v2`]), a v1 slot with its P-256 key ([`unwrap_dek`]).
+/// A v2 slot for a member that holds no hybrid key is [`Error::Unwrap`].
+pub fn unwrap_slot(w: &WrappedDek, keys: MemberKeys<'_>) -> Result<[u8; KEY_LEN], Error> {
+    if w.suite == SUITE_V2 {
+        match keys.hybrid {
+            Some(h) => pqc::unwrap_dek_v2(w, h),
+            None => Err(Error::Unwrap),
+        }
+    } else {
+        unwrap_dek(w, keys.p256)
+    }
+}
+
 /// Open a sealed payload with the DEK, binding `additional` (the data topic).
 #[allow(deprecated)] // see unwrap_dek: transitive generic-array deprecation only
 pub fn open_envelope(

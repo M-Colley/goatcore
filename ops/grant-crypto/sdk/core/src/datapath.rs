@@ -41,7 +41,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use p256::SecretKey;
 use zeroize::Zeroize;
 
-use crate::{open_envelope, seal_envelope, unwrap_dek, Envelope, Error, KeyBundle};
+use crate::{open_envelope, seal_envelope, unwrap_slot, Envelope, Error, KeyBundle, MemberKeys};
 
 /// Process-global cumulative seal counts, keyed by `(release-set, generation)`. This is
 /// the anti-reset guarantee: because the count lives here — not in the [`StreamKey`] —
@@ -304,12 +304,32 @@ pub fn acquire_stream_key(
     member_id: &str,
     member_secret: &SecretKey,
 ) -> Result<StreamKey, Error> {
+    acquire_stream_key_with(
+        rs,
+        bundles,
+        member_id,
+        MemberKeys {
+            p256: member_secret,
+            hybrid: None,
+        },
+    )
+}
+
+/// [`acquire_stream_key`] for a member that may hold a hybrid key as well: the chosen
+/// generation's slot opens with whichever of the member's keys its suite names
+/// ([`unwrap_slot`]).
+pub fn acquire_stream_key_with(
+    rs: &str,
+    bundles: &[KeyBundle],
+    member_id: &str,
+    keys: MemberKeys<'_>,
+) -> Result<StreamKey, Error> {
     let chosen = bundles
         .iter()
         .filter(|b| b.rs == rs && b.members.contains_key(member_id))
         .max_by_key(|b| b.gen)
         .ok_or(Error::NoSlot)?;
-    let dek = unwrap_dek(&chosen.members[member_id], member_secret)?;
+    let dek = unwrap_slot(&chosen.members[member_id], keys)?;
     let seals = seal_counts()
         .get(&(rs.to_string(), chosen.gen))
         .copied()
@@ -360,10 +380,28 @@ impl KeyStore {
         member_id: &str,
         member_secret: &SecretKey,
     ) -> Result<bool, Error> {
+        self.admit_with(
+            bundle,
+            member_id,
+            MemberKeys {
+                p256: member_secret,
+                hybrid: None,
+            },
+        )
+    }
+
+    /// [`KeyStore::admit`] for a member that may hold a hybrid key as well: the slot
+    /// opens with whichever of the member's keys its suite names ([`unwrap_slot`]).
+    pub fn admit_with(
+        &mut self,
+        bundle: &KeyBundle,
+        member_id: &str,
+        keys: MemberKeys<'_>,
+    ) -> Result<bool, Error> {
         match bundle.members.get(member_id) {
             None => Ok(false),
             Some(w) => {
-                let dek = unwrap_dek(w, member_secret)?;
+                let dek = unwrap_slot(w, keys)?;
                 self.deks.insert((bundle.rs.clone(), bundle.gen), dek);
                 Ok(true)
             }

@@ -175,6 +175,21 @@ class Identity(_Managed):
         )
         super().__init__(out.value)
 
+    def set_hybrid(self, seed32) -> None:
+        """Give this identity its hybrid (X-Wing, suite ``v2-x25519-mlkem768``)
+        private key, as its 32-byte seed, so :meth:`KeyStore.admit` and
+        :meth:`StreamKey.acquire` open the member's v2 slots as well as its v1
+        slots. Setting it again replaces the earlier seed. The seed is handed
+        straight to the native layer and never retained in Python.
+        """
+        h = self._live()
+        b = _as_bytes(seed32, "seed")
+        if len(b) != _SCALAR_LEN:
+            raise MalformedError(
+                f"seed must be exactly {_SCALAR_LEN} bytes, got {len(b)}", -6
+            )
+        check(lib.gc_identity_set_hybrid(h, b), "set_hybrid")
+
     def rotate(self, new_scalar32, keep_access: bool = False, bundles_json=b"[]") -> dict:
         """Rotate this identity's leaf key to ``new_scalar32`` (raw 32-byte P-256
         scalar), returning the parsed rotation receipt.
