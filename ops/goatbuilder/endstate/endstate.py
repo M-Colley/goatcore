@@ -543,6 +543,10 @@ def model(site, root=REPO):
         if spec.get("oidc_clients_when") and switch_says(root, v, spec["oidc_clients_when"], group) is False:
             spec = dict(spec, oidc_clients=[])
         cls = spec.get("class", "mgmt")
+        # An obs-class service at a site with an obs host of its own runs from the obs-host
+        # role there, with the clients of the site's issuer that role gives it.
+        if cls == "obs" and obs and "obs_host_oidc_clients" in spec:
+            spec = dict(spec, oidc_clients=spec["obs_host_oidc_clients"])
         row = {
             "present": present,
             "contradiction": contradiction,
@@ -1308,6 +1312,11 @@ def check(root=REPO):
         jc = spec.get("joiner_oidc_clients")
         if jc is not None and not (isinstance(jc, list) and jc and all(isinstance(c, str) and "{site}" in c for c in jc)):
             errs.append(f"catalog: {name}'s joiner_oidc_clients must be a list of client ids, each naming the site ({{site}})")
+        oc = spec.get("obs_host_oidc_clients")
+        if oc is not None and not (isinstance(oc, list) and all(isinstance(c, str) and c for c in oc)):
+            errs.append(f"catalog: {name}'s obs_host_oidc_clients must be a list of client ids")
+        if oc is not None and spec.get("class", "mgmt") != "obs":
+            errs.append(f"catalog: {name} names obs_host_oidc_clients and is not of the obs class, which alone runs on an obs host")
         if isinstance(g, dict) and ({"containers", "surfaces", "oidc_clients"} & set(g)) and "closes_with" not in g:
             errs.append(f"catalog: {name}'s gap names what a site runs once it closes, and no closes_with switch closes it")
         if p.get("pin") and p["pin"] not in comps:

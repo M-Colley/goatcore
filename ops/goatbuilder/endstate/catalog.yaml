@@ -58,6 +58,10 @@
 #                                        # of oidc_clients: the client join-node writes at
 #                                        # the hub for the site (site-oidc-client-at-hub.yml),
 #                                        # `<service>-{site}`
+#       obs_host_oidc_clients: [<id>]    # an obs-class service at a site with an obs host
+#                                        # of its own (has_obs_host), in place of
+#                                        # oidc_clients: the clients of the site's issuer
+#                                        # it has there, where the obs-host role runs it
 #       spiffe: [<path>]                 # a SPIRE registration entry for spiffe://<td><path>
 #       assay: [<token>]                 # acceptance rows whose `requires` names a
 #                                        # token here are this service's functional checks
@@ -581,6 +585,10 @@ services:
     ledger: null
     surfaces: [grafana]
     oidc_clients: [grafana]
+    # On an obs host the obs-host role runs Grafana and signs it in only with
+    # operator_idp_enabled, at the operator IdP (oauth2.ops.<site>), never the site's Hydra
+    # (roles/obs-host/templates/docker-compose.yml.j2).
+    obs_host_oidc_clients: []
   obs-exporters:
     class: obs
     play: obs.yml
