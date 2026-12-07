@@ -173,6 +173,9 @@ pub const ADMIT_TAG: &str = "zenoh-admit";
 /// The play the subset is listed for: the fleet pins' deploy play for the
 /// router. Admission refuses a core whose pins name another.
 pub const ADMIT_PLAY: &str = "zenoh-deploy.yml";
+/// A door's inventory: the door's group variables over the site's groups,
+/// with no machine of its own ([`RoleCore::inventory_args`]).
+const DOOR_INVENTORY: &str = "inventory/doors-groupvars.ini";
 
 /// What a task of the subset may do to the core host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1806,10 +1809,10 @@ impl RoleCore {
     fn play_cmd_with(&self, repo: &Path, check: bool, vars: Option<&Path>, admit: bool) -> String {
         let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
         format!(
-            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ../scripts/ansible-preflight.sh -i {} -e target={} -e site_id={} {}{}{}{}",
+            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ../scripts/ansible-preflight.sh {} -e target={} -e site_id={} {}{}{}{}",
             q(&repo.join("ops/ansible").display().to_string()),
             q(&crate::settings::aws_profile(repo)),
-            q(&self.inventory),
+            self.inventory_args(repo),
             q(&self.group),
             q(&self.site_id),
             vars.map(|v| format!("-e {} ", q(&format!("@{}", v.display()))))
@@ -1886,10 +1889,10 @@ impl RoleCore {
     fn inventory(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
         let cmd = format!(
-            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ansible-inventory -i {} --playbook-dir . {}",
+            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ansible-inventory {} --playbook-dir . {}",
             q(&repo.join("ops/ansible").display().to_string()),
             q(&crate::settings::aws_profile(repo)),
-            q(&self.inventory),
+            self.inventory_args(repo),
             args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" ")
         );
         let what = format!("ansible-inventory {}", args.join(" "));
@@ -2154,17 +2157,35 @@ impl RoleCore {
         Ok(v)
     }
 
+    /// The `-i` arguments of every ansible call admission makes. A door
+    /// inventory (`inventory/doors-groupvars.ini`) holds only the door's group
+    /// variables over the site's groups, so it is read after
+    /// `inventory/mgmt-hosts.ini`, as every door play reads it (join-node,
+    /// docs/design/env-doors.md): the core group's variables may name another
+    /// machine of the goatnet by `hostvars`, such as a joining site's router in
+    /// `goat_zenoh_connect_endpoints` (tutorial 2), and only mgmt-hosts.ini
+    /// lists it.
+    fn inventory_args(&self, repo: &Path) -> String {
+        let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+        let base = "inventory/mgmt-hosts.ini";
+        if self.inventory == DOOR_INVENTORY && repo.join("ops/ansible").join(base).is_file() {
+            format!("-i {} -i {}", q(base), q(&self.inventory))
+        } else {
+            format!("-i {}", q(&self.inventory))
+        }
+    }
+
     /// One Ansible module call on the group's machine, as the play reaches
     /// it. Its arguments go as JSON, so no value can add or repeat a key (in
     /// Ansible's `key=value` form a later key wins).
     fn module_cmd(&self, repo: &Path, module: &str, args: serde_json::Value) -> String {
         let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
         format!(
-            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ansible {} -i {} -b -m {} -a {}",
+            "cd {} && {ANSIBLE_ENV} ../scripts/with-aws {} -- ansible {} {} -b -m {} -a {}",
             q(&repo.join("ops/ansible").display().to_string()),
             q(&crate::settings::aws_profile(repo)),
             q(&self.group),
-            q(&self.inventory),
+            self.inventory_args(repo),
             module,
             q(&args.to_string())
         )
@@ -2824,6 +2845,49 @@ mod tests {
         let cmd = c.play_cmd(r.path(), true);
         assert!(cmd.contains("-i 'inventory/core-router.ini' -e target='core_router' -e site_id='zagros' 'zenoh-deploy.yml' --check --diff"), "{cmd}");
         assert!(!c.play_cmd(r.path(), false).contains("--check"));
+    }
+
+    /// A core configured through a door inventory, as a goatlite's is: every
+    /// ansible call reads inventory/mgmt-hosts.ini first, so the core group's
+    /// variables can name another machine of the goatnet by hostvars (a
+    /// joining site's router, tutorial 2). With the door inventory alone that
+    /// lookup failed and the dry run before approval stopped (GB-195).
+    #[test]
+    fn a_door_inventory_is_read_after_the_site_inventory() {
+        let core = RoleCore {
+            group: "zagros_hosts".into(),
+            inventory: DOOR_INVENTORY.into(),
+            site_id: "zagros".into(),
+            play: ADMIT_PLAY.into(),
+            machines: 1,
+        };
+        let r = checkout(&[("ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01 ansible_host=192.0.2.10\n[beta_hosts]\nbeta-core-1 ansible_host=192.0.2.11\n")]);
+        let both = "-i 'inventory/mgmt-hosts.ini' -i 'inventory/doors-groupvars.ini' ";
+        let play = core.play_cmd(r.path(), true);
+        assert!(
+            play.contains(&format!(
+                "ansible-preflight.sh {both}-e target='zagros_hosts'"
+            )),
+            "{play}"
+        );
+        let fetch = core.fetch_cmd(r.path(), "/etc/x", Path::new("/w/x"));
+        assert!(
+            fetch.contains(&format!("ansible 'zagros_hosts' {both}-b ")),
+            "{fetch}"
+        );
+        // No mgmt-hosts.ini in the checkout: the door inventory alone, as before.
+        let bare = checkout(&[]);
+        assert!(core
+            .play_cmd(bare.path(), true)
+            .contains("ansible-preflight.sh -i 'inventory/doors-groupvars.ini' -e "));
+        // Any other inventory is read alone.
+        let other = RoleCore {
+            inventory: "inventory/core-router.ini".into(),
+            ..core
+        };
+        assert!(other
+            .play_cmd(r.path(), true)
+            .contains("ansible-preflight.sh -i 'inventory/core-router.ini' -e "));
     }
 
     /// A core whose fleet pins deploy the router with another play is
