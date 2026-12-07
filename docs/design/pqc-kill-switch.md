@@ -5,7 +5,7 @@ basis: M-088 (PQ costs ~1.2 KB
 extra per handshake; larger flights retransmit more under loss) +
 M-081 (PQ
 loss-sensitivity is tail-only). Relates to [ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md)
-(zenoh PQ triggers/rollback) and rosenpass-intra-mesh-pqc.md.
+(zenoh PQ triggers/rollback) and [ADR 0602](../adr/0602-rosenpass-hybrid-rekey.md) (Rosenpass).
 
 ## The requirement
 

@@ -26,7 +26,7 @@ ghcr_org: "{{ lookup('env', 'GHCR_ORG') or 'usareur-af' }}"
 # overrides it.
 source_repo: "{{ lookup('env', 'GOAT_SOURCE_REPO') or 'USAREUR-AF/goatcore' }}"
 
-# Intra-mesh PQC (Rosenpass, ADR 0602 / docs/design/rosenpass-intra-mesh-pqc.md).
+# Intra-mesh PQC (Rosenpass, ADR 0602).
 # The single per-goatnet knob that makes EVERY enrollment surface (bridge,
 # operator-laptop, mgmt-host, operator bundle, bootstrap examples, and the
 # onboarding console — see id_admin_console_notify_rosenpass) hand new peers

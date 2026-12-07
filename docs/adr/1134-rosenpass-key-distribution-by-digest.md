@@ -8,7 +8,7 @@
   layers miss this), F-105
   (the silent-drop contract that blinds the breaker), ADR 0709 (Rust relay),
   ADR 1085 (relay ingress dispatch — why these bytes are metered),
-  rosenpass-intra-mesh-pqc.md
+  [ADR 0602](0602-rosenpass-hybrid-rekey.md) (Rosenpass)
 
 ## Context
 

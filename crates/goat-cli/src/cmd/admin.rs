@@ -486,7 +486,7 @@ pub enum AdminCmd {
     /// per-peer plan for the whole mesh (each peer holds its OWN setting, so a
     /// fleet flip is a per-peer re-up, not an instant switch; the durable path
     /// is the `rosenpass_enabled` ansible group_var + re-onboard). See
-    /// docs/design/rosenpass-intra-mesh-pqc.md.
+    /// docs/adr/0602-rosenpass-hybrid-rekey.md.
     Pqc {
         /// `on` (enable Rosenpass) or `off` (revert to classical WireGuard).
         state: PqcState,
@@ -3633,7 +3633,7 @@ async fn pqc_fleet_plan(ctx: &super::Ctx, args: &PqcArgs<'_>) -> anyhow::Result<
          processes latch it; restart long-running surfaces) and rosenpass. \
          Durable fleet path: set `rosenpass_enabled: true` in the goatnet's ansible group_var \
          and re-onboard (every new peer is then PQC by construction). \
-         See docs/design/rosenpass-intra-mesh-pqc.md + docs/design/pqc-kill-switch.md."
+         See docs/adr/0602-rosenpass-hybrid-rekey.md + docs/design/pqc-kill-switch.md."
     );
     Ok(())
 }

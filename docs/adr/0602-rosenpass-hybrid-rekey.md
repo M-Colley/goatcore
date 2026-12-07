@@ -75,8 +75,7 @@ peer:
   separate Rosenpass binary** to ship, sign, or pin. Enablement
   is the `--enable-rosenpass` client flag (persisted by
   `netbird up`); the NetBird image pin is the only artifact. See
-  the correction note below and
-  `../design/rosenpass-intra-mesh-pqc.md`.
+  the correction note below.
 - **Tracked as Block 19** in
   `../project/implementation-plan.md`.
 - **Not a FIPS claim.** Rosenpass is not a FIPS-validated
@@ -106,8 +105,7 @@ peer:
 > `RosenpassEnabled`; the network map carries the RP flags). The
 > feature is **off in our deployment** (`grep -rn rosenpass ops/`
 > is empty). Block 19 is therefore *enable + validate + roll out
-> an existing feature*, not *build + package a binary*. Full plan:
-> `../design/rosenpass-intra-mesh-pqc.md`.
+> an existing feature*, not *build + package a binary*.
 
 ## Alternatives considered
 
