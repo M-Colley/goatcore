@@ -233,7 +233,7 @@
         mode: "0644"
       loop:
         - { src: forward.socket.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_local_link_ip }}:{{ peering_spire_bundle_port }}" }
-        - { src: forward.service.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_server_addr }}:{{ peering_spire_bundle_port }}" }
+        - { src: forward.service.j2, name: "goat-peering-bundle-in-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_server_addr }}:{{ peering_spire_server_bundle_port }}" }
         - { src: forward.socket.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.socket", listen: "{{ peering_spire_outbound_listen }}:{{ peering_spire_outbound_port }}" }
         - { src: forward.service.j2, name: "goat-peering-bundle-out-{{ peering_spire_partner_id }}.service", target: "{{ peering_spire_remote_link_ip }}:{{ peering_spire_bundle_port }}" }
       loop_control:

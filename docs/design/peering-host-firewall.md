@@ -72,7 +72,7 @@ Outbound is unchanged: ADR 1219's outbound limits are the mesh ACL's.
 | `fabric-tls` | core | the core router's fabric TLS port, any source (mutual TLS decides) | `goat_zenoh_listen_port` | yes |
 | `fabric-quic` | core | the QUIC listener, when `goat_zenoh_quic_enabled` | `goat_zenoh_quic_port` | yes |
 | `mesh-dns` | core | the mesh nameserver, on the mesh interface only (ADR 1219 decision 4) | `goat_host_firewall_mesh_dns_port`, `goat_host_firewall_mesh_interface` (`goat_zenoh_mesh_iface`) | yes; drop it on a core that does not serve it. A port other than 5353 needs `mesh-dns: {reason: ...}` (GB-212). A mesh interface that is the uplink is refused (GB-210) |
-| `spire-bundle` | core, when `peering_spire_enabled` and this host is `peering_spire_server_host` | our SPIRE server's bundle endpoint, reached by the edge's inbound forward (goat-peering-spire), on the mesh interface only (the edge's inventory address may be an underlay address) | `peering_spire_bundle_port`, `peering_spire_server_host` | yes |
+| `spire-bundle` | core, when `peering_spire_enabled` and this host is `peering_spire_server_host` | our SPIRE server's bundle endpoint, reached by the edge's inbound forward (goat-peering-spire), on the mesh interface only (the edge's inventory address may be an underlay address); the port is the one that forward targets, where roles/spire publishes the endpoint | `peering_spire_server_bundle_port` (else `spire_federation_bundle_host_port`, else 8444), `peering_spire_server_host` | yes |
 | `other-tcp`, `other-udp` | both | nothing in the baseline | — | the named rules a host that serves more loosens, with a reason |
 
 `<if>` is the peering's tunnel interface (`wg-fed0`, `ipsec-<name>`). On the edge, ADR 1219

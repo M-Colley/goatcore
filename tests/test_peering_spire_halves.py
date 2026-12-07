@@ -161,7 +161,7 @@ esac""")
             "outbound_listen": "192.0.2.10",
             "forwards": {
                 "in": {"unit": "goat-peering-bundle-in-xab.socket", "listen": f"169.254.20.0:{port}",
-                       "target": f"198.51.100.5:{port}", "active": True},
+                       "target": "198.51.100.5:8444", "active": True},
                 "out": {"unit": "goat-peering-bundle-out-xab.socket", "listen": "192.0.2.10:18443",
                         "target": f"169.254.20.1:{port}", "active": True},
             },

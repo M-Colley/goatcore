@@ -110,7 +110,7 @@ class SpireValues(unittest.TestCase):
                 "in_listen": "169.254.10.0:8443",
                 "outbound_listen": "",
                 "outbound_port": "18443",
-                "in_target": "198.51.100.5:8443",
+                "in_target": "198.51.100.5:8444",
                 "out_target": "169.254.10.1:8443",
             }},
         })
@@ -137,7 +137,15 @@ class SpireValues(unittest.TestCase):
         self.write("host_vars/edge-1.yml", "peering_spire_server_addr: 198.51.100.6\n"
                    "peering_spire_remote_link_ip: 169.254.10.3\n")
         e = self.values()["hosts"]["edge-1"]
-        self.assertEqual((e["in_target"], e["out_target"]), ("198.51.100.6:8443", "169.254.10.3:8443"))
+        self.assertEqual((e["in_target"], e["out_target"]), ("198.51.100.6:8444", "169.254.10.3:8443"))
+
+    def test_the_inbound_target_follows_the_port_spire_publishes_its_bundle_endpoint_on(self):
+        # The inbound forward carries the partner's fetch to the host port roles/spire
+        # publishes the bundle endpoint on (spire_federation_bundle_host_port), not to
+        # the link's bundle port: the listen side stays on peering_spire_bundle_port.
+        self.write("group_vars/all.yml", 'spire_federation_bundle_host_port: "9444"\n')
+        e = self.values()["hosts"]["edge-1"]
+        self.assertEqual((e["in_listen"], e["in_target"]), ("169.254.10.0:8443", "198.51.100.5:9444"))
 
     def test_spire_off_is_written_as_off(self):
         self.write("group_vars/hello-ally_edge.yml", "peering_spire_enabled: false\n")

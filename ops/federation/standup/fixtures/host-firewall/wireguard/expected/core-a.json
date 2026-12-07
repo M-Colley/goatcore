@@ -17,7 +17,7 @@
       "ipv4": 24,
       "ipv6": 64
     },
-    "spire_bundle_port": 8443,
+    "spire_bundle_port": 8444,
     "spire_bundle_sources": []
   },
   "peerings": [],

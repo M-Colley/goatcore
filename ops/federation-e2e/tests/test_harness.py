@@ -1918,6 +1918,20 @@ def twodriver_phase_14_checks():
     ran = [x for x in f.splitlines() if "$HP-$s-edrv $cl -o json" in x]
     check(len(ran) == 1 and "${TD_ACCEPT:+-e FED_SSH_KNOWN_HOSTS=/root/fed-edge-known-hosts}" in ran[0],
           "twodrivers.sh: phase 14's edge run is not given FED_SSH_KNOWN_HOSTS")
+    # The harness's SPIRE servers serve the bundle endpoint on the host port roles/spire
+    # publishes it on, which goat-peering-spire's inbound forward targets.
+    spd = read_text(os.path.join(ROOT, "..", "ansible", "roles", "spire", "defaults", "main.yml"))
+    hp = re.search(r'^spire_federation_bundle_host_port:\s*"?(\d+)"?\s*$', spd, re.M)
+    ss = re.search(r"^start_spire\(\) \{.*?^\}$", eng, re.S | re.M)
+    check(hp is not None and ss is not None and f"-p {hp.group(1)}:8443 " in ss.group(0),
+          "engine.sh: start_spire does not publish the bundle endpoint on roles/spire's spire_federation_bundle_host_port")
+    lh = read_text(os.path.join(ROOT, "live-host.sh"))
+    check(hp is not None and re.search(r'render-spire\.py .*\n.*/opt/spire/config/server\.conf "\$core" %s\n' % hp.group(1), lh) is not None,
+          "live-host.sh: spire-server on the host network does not listen on roles/spire's spire_federation_bundle_host_port")
+    ns = read_text(os.path.join(ROOT, "units", "nodesec.sh"))
+    nm = re.search(r"""^    core:mgmt\) echo '\{"tcp": \[8000, (\d+)\], "udp": \[\]\}' ;;$""", ns, re.M)
+    check(hp is not None and nm is not None and nm.group(1) == hp.group(1),
+          "nodesec.sh: the drill list declares the core's SPIRE server on another port than roles/spire's spire_federation_bundle_host_port")
     sp = re.search(r"^start_probe\(\) \{.*?^\}$", eng, re.S | re.M)
     check(sp is not None and 'far_ca="${7:-$w/pki/partner-ca.pem}"' in sp.group(0) and '"far-ca.pem:$far_ca"' in sp.group(0),
           "engine.sh: start_probe takes no partner CA path (its 7th argument, default <work>/pki/partner-ca.pem)")

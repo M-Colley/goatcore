@@ -1130,7 +1130,7 @@ fn values_key(field: &str) -> &'static str {
         "partner" => "peering_spire_partner_id",
         "outbound_listen" => "peering_spire_outbound_listen",
         "outbound_port" => "peering_spire_outbound_port",
-        "in_target" => "peering_spire_server_addr and peering_spire_bundle_port",
+        "in_target" => "peering_spire_server_addr and peering_spire_server_bundle_port",
         "out_target" => "peering_spire_remote_link_ip and peering_spire_bundle_port",
         _ => "peering_spire_local_link_ip and peering_spire_bundle_port",
     }
@@ -1150,14 +1150,15 @@ fn in_listen_keys(a: &str, b: &str) -> String {
 
 /// The keys behind two forward targets that differ: the address (`host`,
 /// the SPIRE server address inbound or the remote link address outbound),
-/// the bundle port, or both.
-fn target_keys(host: &str, a: &str, b: &str) -> String {
+/// the port (`port`: the SPIRE server's bundle port inbound, the link's bundle
+/// port outbound), or both.
+fn target_keys(host: &str, port: &str, a: &str, b: &str) -> String {
     let split = |s: &str| s.rsplit_once(':').map(|(h, p)| (h.to_string(), p.to_string())).unwrap_or((s.to_string(), String::new()));
     let ((ha, pa), (hb, pb)) = (split(a), split(b));
     match (ha != hb, pa != pb) {
         (true, false) => host.into(),
-        (false, true) => "peering_spire_bundle_port".into(),
-        _ => format!("{host} and peering_spire_bundle_port"),
+        (false, true) => port.into(),
+        _ => format!("{host} and {port}"),
     }
 }
 
@@ -1166,8 +1167,8 @@ fn target_keys(host: &str, a: &str, b: &str) -> String {
 fn values_field_key(f: &str, a: &str, b: &str) -> String {
     match f {
         "in_listen" => in_listen_keys(a, b),
-        "in_target" => target_keys("peering_spire_server_addr", a, b),
-        "out_target" => target_keys("peering_spire_remote_link_ip", a, b),
+        "in_target" => target_keys("peering_spire_server_addr", "peering_spire_server_bundle_port", a, b),
+        "out_target" => target_keys("peering_spire_remote_link_ip", "peering_spire_bundle_port", a, b),
         _ => values_key(f).to_string(),
     }
 }
@@ -1198,7 +1199,10 @@ fn values_entry(host: &str, e: &serde_json::Value) -> Result<serde_json::Map<Str
     if !decimal(e["outbound_port"].as_str().unwrap_or_default()) {
         return Err(format!("peering_spire_outbound_port for {host} is not a decimal port number ({})", e["outbound_port"]));
     }
-    for (f, host_key) in [("in_target", "peering_spire_server_addr"), ("out_target", "peering_spire_remote_link_ip")] {
+    for (f, host_key, port_key) in [
+        ("in_target", "peering_spire_server_addr", "peering_spire_server_bundle_port"),
+        ("out_target", "peering_spire_remote_link_ip", "peering_spire_bundle_port"),
+    ] {
         let t = e[f].as_str().unwrap_or_default();
         match t.rsplit_once(':') {
             Some((h, port)) if decimal(port) => {
@@ -1206,7 +1210,7 @@ fn values_entry(host: &str, e: &serde_json::Value) -> Result<serde_json::Map<Str
                     return Err(format!("{host_key} is empty for {host}"));
                 }
             }
-            _ => return Err(format!("peering_spire_bundle_port for {host} is not a decimal port number (the forward to {host_key} reads {t})")),
+            _ => return Err(format!("{port_key} for {host} is not a decimal port number (the forward to {host_key} reads {t})")),
         }
     }
     if e["partner"].as_str().unwrap_or_default().is_empty() {
@@ -1223,8 +1227,8 @@ fn edge_entry_key(path: &str, a: &serde_json::Value, b: &serde_json::Value) -> S
         "partner" | "forwards.in.unit" | "forwards.out.unit" => "peering_spire_partner_id".into(),
         "outbound_listen" => "peering_spire_outbound_listen".into(),
         "forwards.in.listen" => in_listen_keys(a, b),
-        "forwards.in.target" => target_keys("peering_spire_server_addr", a, b),
-        "forwards.out.target" => target_keys("peering_spire_remote_link_ip", a, b),
+        "forwards.in.target" => target_keys("peering_spire_server_addr", "peering_spire_server_bundle_port", a, b),
+        "forwards.out.target" => target_keys("peering_spire_remote_link_ip", "peering_spire_bundle_port", a, b),
         "forwards.out.listen" => match (a.rsplit_once(':'), b.rsplit_once(':')) {
             (Some((ha, _)), Some((hb, _))) if ha == hb => "peering_spire_outbound_port".into(),
             _ => "peering_spire_outbound_listen and peering_spire_outbound_port".into(),

@@ -15,8 +15,14 @@ peering_spire_server_host: ""
 peering_spire_container: spire-server
 peering_spire_bin: /opt/spire/bin/spire-server
 
-# Where this edge host reaches our own bundle endpoint (spire_federation_bundle_endpoint_port).
+# Where this edge host reaches our own bundle endpoint: the address of our SPIRE server's
+# host, and the host port roles/spire publishes the endpoint on
+# (spire_federation_bundle_host_port, which carries container port
+# spire_federation_bundle_endpoint_port). The inbound forward targets these two.
 peering_spire_server_addr: ""
+peering_spire_server_bundle_port: "{{ spire_federation_bundle_host_port | default('8444') }}"
+# The bundle port on the link, inside the tunnel: the inbound forward listens on it at our
+# link address, and the outbound forward dials it at theirs.
 peering_spire_bundle_port: 8443
 
 # The bundle endpoint has to be reachable between domains, inside the tunnel

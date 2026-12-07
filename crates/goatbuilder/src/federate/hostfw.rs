@@ -581,7 +581,10 @@ fn host_input(s: &Scope, profile: &str) -> Result<Value, String> {
         _ => Value::Null,
     };
     // The core play sets these itself (peering-republisher.yml): the SPIRE
-    // bundle port only on the SPIRE server's host, and never any sources.
+    // bundle port only on the SPIRE server's host, and never any sources. The
+    // port is the host port the edge's inbound forward targets
+    // (peering_spire_server_bundle_port: roles/spire's
+    // spire_federation_bundle_host_port), not the link's bundle port.
     let (spire_port, spire_sources) = if profile == "core" {
         let on = truthy(&s.get("peering_spire_enabled", None, Y::Bool(false))?)
             && scalar(&s.get("peering_spire_server_host", None, Y::String(String::new()))?)
@@ -589,8 +592,13 @@ fn host_input(s: &Scope, profile: &str) -> Result<Value, String> {
                 == Some(s.host.as_str());
         let port = if on {
             Value::from(
-                int_of(&s.get("peering_spire_bundle_port", None, Y::Number(8443.into()))?)
-                    .ok_or("peering_spire_bundle_port is not a number")?,
+                int_of(&s.get(
+                    "peering_spire_server_bundle_port",
+                    Some("goat-peering-spire"),
+                    // The core play's own fallback (peering-republisher.yml).
+                    Y::String("{{ spire_federation_bundle_host_port | default('8444') }}".into()),
+                )?)
+                .ok_or("peering_spire_server_bundle_port is not a number")?,
             )
         } else {
             json!("")
@@ -1347,9 +1355,23 @@ mod tests {
         );
         assert_eq!(ours["peer_addr"], "203.0.113.7");
         let core = input(&c, "core-a", "core").unwrap();
-        assert_eq!(core["host"]["spire_bundle_port"], 8443);
+        assert_eq!(core["host"]["spire_bundle_port"], 8444);
         assert_eq!(core["host"]["spire_bundle_sources"], json!([]));
         assert_eq!(core["peerings"], json!([]));
+    }
+
+    /// The core admits the edge's inbound SPIRE forward on the host port the
+    /// forward targets: roles/spire's spire_federation_bundle_host_port when
+    /// the site sets it, not the link's bundle port.
+    #[test]
+    fn the_spire_bundle_rule_follows_the_bundle_host_port() {
+        let f = fixture();
+        write(
+            f.repo.path().join("ops/ansible/host_vars/core-a.yml"),
+            "spire_federation_bundle_host_port: \"9444\"\npeering_spire_bundle_port: 7443\n",
+        );
+        let core = input(&ctx(&f), "core-a", "core").unwrap();
+        assert_eq!(core["host"]["spire_bundle_port"], 9444);
     }
 
     /// Baseline off: NOT APPLICABLE, and the renderer is not called.

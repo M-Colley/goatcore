@@ -172,8 +172,11 @@ UNIT
     -e RUST_LOG=zenoh=info,zenoh::net::routing::interceptor::access_control=trace \
     -v /etc/goat-core:/etc/goat-core:ro "$FED_ZENOH_IMAGE" -c /etc/goat-core/config.json5 >/dev/null
   install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server
+  # On the host network the server listens on the host port roles/spire publishes the
+  # bundle endpoint on (spire_federation_bundle_host_port, 8444), which the edge's
+  # inbound forward reaches.
   "$PY" /opt/goat/ops/federation-e2e/render-spire.py /opt/goat/ops/ansible/roles/spire/templates/server.conf.j2 \
-    "$(td "$us")" /opt/spire/config/server.conf "$core"
+    "$(td "$us")" /opt/spire/config/server.conf "$core" 8444
   docker rm -f spire-server >/dev/null 2>&1 || true
   docker run -d --name spire-server --restart unless-stopped --network host \
     -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \

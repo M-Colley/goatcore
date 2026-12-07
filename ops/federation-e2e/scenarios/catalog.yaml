@@ -302,7 +302,7 @@ scenarios:
       carries one, else the operator's baseline: core internal, TCP 7447 and TCP 22 from the
       management source (ADR 1219); core from the partner, nothing. The SPIRE federation
       forwards the peering roles open and the drill's own surfaces (core REST 8000 and SPIRE
-      server 8443 on the internal network, probe REST ports on the edge's internal side) are
+      server 8444 on the internal network, probe REST ports on the edge's internal side) are
       allowed at those exact ports and sides only, and each scan lists them separately. Every
       scan's full record is in RECORD/<step>.json.
     checks:

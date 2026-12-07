@@ -500,8 +500,10 @@ start_spire() { # $1 sovereign: the SPIRE server on its core host
   python3 "$HERE/render-spire.py" "$SRC/ops/ansible/roles/spire/templates/server.conf.j2" "$(td "$s")" "$WORK/$s/server.conf"
   host_exec "$h" sh -c 'install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server'
   docker cp -q "$WORK/$s/server.conf" "$h:/opt/spire/config/server.conf"
+  # The bundle endpoint (container 8443) on host port 8444, where roles/spire publishes
+  # it (spire_federation_bundle_host_port) and the edge's inbound forward reaches it.
   host_exec "$h" docker run -d --name spire-server --restart unless-stopped \
-    -p 8443:8443 -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
+    -p 8444:8443 -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
     "$SPIRE_IMAGE" -config /opt/spire/config/server.conf >/dev/null
   for _ in $(seq 1 30); do
     host_exec "$h" docker exec spire-server /opt/spire/bin/spire-server healthcheck >/dev/null 2>&1 && return 0

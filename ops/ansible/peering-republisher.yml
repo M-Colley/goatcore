@@ -39,8 +39,10 @@
         # The edge's inbound SPIRE forward reaches our bundle endpoint (phase 13), on the
         # host that runs the SPIRE server only, and on the mesh interface: the edge's
         # inventory address may be an underlay address, not the one it arrives from.
+        # The port is the one the forward targets (goat-peering-spire's
+        # peering_spire_server_bundle_port), where roles/spire publishes the endpoint.
         goat_host_firewall_spire_bundle_port: >-
-          {{ (peering_spire_bundle_port | default(8443) | int)
+          {{ (peering_spire_server_bundle_port | default(spire_federation_bundle_host_port | default(8444)) | int)
              if ((peering_spire_enabled | default(false) | bool)
                  and inventory_hostname == (peering_spire_server_host | default(''))) else '' }}
         goat_host_firewall_spire_bundle_sources: []

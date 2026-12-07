@@ -610,7 +610,8 @@ alone, `values` changes nothing and writes what the edge half will read on each 
   result naming exactly the edge hosts the answer names, each port a decimal port number, and the
   result agreeing with it on whether SPIRE is
   on, the partner, the inbound forward's address and port, each forward's target (naming
-  `peering_spire_server_addr` or `peering_spire_remote_link_ip` when the address differs), the
+  `peering_spire_server_addr` or `peering_spire_remote_link_ip` when the address differs, and
+  `peering_spire_server_bundle_port` or `peering_spire_bundle_port` when the port differs), the
   outbound port and, when one is
   declared for the edge, the outbound listen address (the core half is given the edge's, and an
   extra variable outranks a declared one). Both sides are Ansible's own reading of the same commit
