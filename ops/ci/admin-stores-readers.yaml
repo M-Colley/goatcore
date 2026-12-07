@@ -185,3 +185,6 @@ files:
   - path: docs/design/goatbuilder.md
     class: old-layout
     why: states that a joining site's portal waits on the old database joining replication (ADR 1165 step 6); opens nothing
+  - path: docs/design/goatbuilder-v1-gate.md
+    class: old-layout
+    why: row I1 records the stores' schema versions read in their own databases on a founder run; opens nothing
