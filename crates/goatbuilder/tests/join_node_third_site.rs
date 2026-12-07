@@ -2283,6 +2283,7 @@ fn declare_everything_at_gamma(checkout: &Path) {
         "grafana-oidc-client-at-hub.yml",
         "dashboard-oidc-client-at-hub.yml",
         "dashboard-deploy.yml",
+        "site-oidc-client-at-hub.yml",
         "portal-deploy.yml",
         "id-admin-console-deploy.yml",
         "onboard-runner-deploy.yml",
@@ -2393,6 +2394,7 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
     for (hub_play, site_play) in [
         ("grafana-oidc-client-at-hub.yml", "obs.yml"),
         ("dashboard-oidc-client-at-hub.yml", "dashboard-deploy.yml"),
+        ("site-oidc-client-at-hub.yml", "id-admin-console-deploy.yml"),
     ] {
         let hub = plays
             .iter()
@@ -2401,6 +2403,10 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
         let site = at(site_play, "gamma-core-1").unwrap();
         assert!(hub < site, "{hub_play} runs before {site_play}:\n{log}");
     }
+    // The id console's client is id-console-gamma, and its play signs in with it.
+    assert!(plays.iter().any(|l| l.contains("site-oidc-client-at-hub.yml -e target=alpha_hosts -e joining_site_group=gamma_hosts -e site_oidc_surface=id-console -e site_oidc_client_check_only=false")), "{log}");
+    let console = plays[at("id-admin-console-deploy.yml", "gamma-core-1").unwrap()];
+    assert!(console.contains("-e id_admin_console_oidc_client_at_hub=true -e id_admin_console_oauth2_proxy_oidc_client_id=id-console-{{ site_id }}"), "{console}");
     assert_no_secret_in_any_record(&s, &says(&out));
     open.sort();
     assert!(open.is_empty(), "declared at gamma-core-1 and not built: {open:?}");

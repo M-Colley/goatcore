@@ -1,6 +1,6 @@
 """site-oidc-client-at-hub.yml: a joining site's OAuth2 client for one of its
 OIDC-gated surfaces (isitup, the consistency console, relay-health, the
-compliance proxy) is written only at the goatnet's hub, under the id
+compliance proxy, the id console) is written only at the goatnet's hub, under the id
 `<surface>-<site_id>`, with an https redirect URI on the joining site's own
 names (write inventory K15).
 
@@ -40,6 +40,7 @@ SURFACES = {
     "consistency-console": ("consistency_console_oauth2_proxy_client_secret", f"consistency.zagros-b.{ZONE}"),
     "relay-health": ("relay_health_oauth2_proxy_client_secret", f"relay-health.zagros-b.{ZONE}"),
     "compliance-proxy": (None, f"compliance.zagros-b.{ZONE}"),
+    "id-console": ("id_admin_console_oauth2_proxy_client_secret", f"admin.auth.zagros-b.{ZONE}"),
 }
 
 
@@ -249,6 +250,21 @@ class SiteOidcClientAtHub(unittest.TestCase):
                 self.assertIn("redirect URI", out)
                 self.assertEqual(Hydra.seen, [])
 
+    def test_the_id_consoles_client_takes_the_host_its_sign_in_proxy_redirects_to(self):
+        # id_admin_console_oauth2_proxy_fqdn is the host in the proxy's
+        # OAUTH2_PROXY_REDIRECT_URL (roles/oauth2-proxy-id-console).
+        host = f"console.zagros-b.{ZONE}"
+        rc, out = self.run_play(surface="id-console", joining={"id_admin_console_oauth2_proxy_fqdn": host})
+        self.assertEqual(rc, 0, out)
+        (_, _, body), = writes()
+        self.assertEqual(body["client_id"], "id-console-zagros-b")
+        self.assertEqual(body["redirect_uris"], [f"https://{host}/oauth2/callback"])
+        Hydra.seen, Hydra.clients = [], {}
+        rc, out = self.run_play(surface="id-console", joining={"id_admin_console_oauth2_proxy_fqdn": f"admin.auth.zagros.{ZONE}"})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("redirect URI", out)
+        self.assertEqual(Hydra.seen, [], out)
+
     def test_relay_health_on_a_management_name_outside_the_sites_names_is_refused(self):
         rc, out = self.run_play(surface="relay-health", joining={"public_mgmt_fqdn": "netbird.example.net"})
         self.assertNotEqual(rc, 0, out)
@@ -290,7 +306,7 @@ class SiteOidcClientAtHub(unittest.TestCase):
                 self.assertFalse([s for s in Hydra.seen if s[0] == "TOKEN"], out)
 
     def test_a_client_id_other_than_the_sites_own_is_refused_before_any_call(self):
-        for cid in ("isitup", "isitup-zagros-c", "oauth2-proxy-relay-health", "grafana"):
+        for cid in ("isitup", "isitup-zagros-c", "oauth2-proxy-relay-health", "oauth2-proxy-id-console", "grafana"):
             with self.subTest(cid=cid):
                 Hydra.seen = []
                 rc, out = self.run_play(extra=("-e", f"site_oidc_client_id={cid}"))

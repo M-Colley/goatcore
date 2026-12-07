@@ -7,19 +7,21 @@
 # A Hydra client is a class 5 write that only the hub makes
 # (docs/design/island-mode-write-inventory.md, K15): it is declared once, at
 # the hub. A joining site that runs
-# isitup, the consistency console, relay-health or the compliance proxy
-# therefore gets that surface's client here, under the site's own id,
+# isitup, the consistency console, relay-health, the compliance proxy or the
+# id console therefore gets that surface's client here, under the site's own id,
 # `<surface>-<site_id>`, with an https redirect URI on the site's own names
 # and the secret the surface's own play reads at that site.
 #
 # `goatbuilder join-node` runs this play in phase 13, once per surface, before
 # the surface's play runs on the joining site's node with its client at the
-# hub (<surface>_oidc_client_at_hub=true, the id <surface>-<site_id>):
+# hub (<surface>_oidc_client_at_hub=true, the id <surface>-<site_id>; for the
+# id console, id_admin_console_oidc_client_at_hub=true and
+# id_admin_console_oauth2_proxy_oidc_client_id=id-console-<site_id>):
 #
 #   cd ops/ansible
 #   ansible-playbook -i <inventory> site-oidc-client-at-hub.yml \
 #     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts \
-#     -e site_oidc_surface=<isitup|consistency-console|relay-health|compliance-proxy> \
+#     -e site_oidc_surface=<isitup|consistency-console|relay-health|compliance-proxy|id-console> \
 #     -e joining_site_id=<the joining group's site_id> \
 #     -e expected_goatnet_hub=<the goatnet's hub, as join-node reads it>
 #

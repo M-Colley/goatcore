@@ -2305,31 +2305,55 @@ impl Converge<'_> {
             }
         };
         self.require_credentials(ev, &present, &oidc_ledger, &adjust, ("GB-513", "the site's OIDC-gated surfaces", "[OIDC surfaces]"))?;
-        let hub_args = |name: &str| format!("{OIDC_HUB_PLAY} -e target={hub_at} -e joining_site_group={site_group} -e site_oidc_surface={name}");
-        // The site_id the joining group's own group_vars declare: the hub play
-        // refuses a host of the group that resolves another.
-        let joining_id = format!(" -e joining_site_id={} -e expected_goatnet_hub={}", sh_word(&crate::federate::preflight::group_var(repo, site_group, "site_id").unwrap_or_else(|| site.to_string())), sh_word(&hub));
         // The hub play's own checks, read-only, after the credential gates
         // and before the node changes: the surface, the redirect URI, the
         // secret, the hub and its one admin writer. The play ends before any
         // call to Hydra; only this invocation sets the switch true.
         let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
         for (i, (name, ..)) in surfaces.iter().enumerate() {
-            let refused = sh_quote(&format!("GB-513: the hub refused the checks for the {name} client of {site} (above), or did not answer. Nothing on the node was changed"));
-            ev.insert(at + i, Phase {
-                n: 3,
-                kind: "GATE",
-                label: format!("[OIDC surfaces, hub checks] {site}'s {name} client, read-only, before the node changes ({OIDC_HUB_PLAY}, check only): the hub ({hub}, {hub_at}) answers and has one admin writer, the redirect URI is https on {site}'s own names, and the client secret is resolved. Nothing is written"),
-                cmd: format!("cd '{r}/ops/ansible' && {{ {pre} {inv} {} -e site_oidc_client_check_only=true{joining_id} || {{ echo {refused}; exit 1; }}; }}", hub_args(name)),
-                writes: Vec::new(),
-            });
+            ev.insert(at + i, self.oidc_hub_check(&hub, &hub_at, name, "[OIDC surfaces, hub checks]"));
         }
         for (name, play, switch, id) in surfaces {
-            ev.push(p13("A", &format!("[OIDC surfaces] {site}'s {name} OAuth2 client, {name}-<site_id>, written at the goatnet's hub ({hub}, {hub_at}'s Hydra; {OIDC_HUB_PLAY})"), format!("cd '{r}/ops/ansible' && {pre} {inv} {} -e site_oidc_client_check_only=false{joining_id}", hub_args(name))));
+            ev.push(self.oidc_hub_write(&hub, &hub_at, name, "[OIDC surfaces]"));
             let switch = if switch.is_empty() { String::new() } else { format!(" -e {switch}=true") };
             ev.push(p13("A", &format!("[OIDC surfaces] {name} ({play}), limited to the node: the end-state model marks it present at {site}; it signs in with the client the hub holds, and the play writes none"), format!("cd '{r}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{switch} -e '{id}={name}-{{{{ site_id }}}}'")));
         }
         Ok(())
+    }
+
+    /// The hub play's arguments for `surface`'s client of this site at the
+    /// goatnet's hub (`hub`, the group `hub_at`), check only or the write.
+    /// join-node passes the joining group's own `site_id` (the hub play
+    /// refuses a host of the group that resolves another) and the hub it read.
+    fn oidc_hub_args(&self, hub: &str, hub_at: &str, surface: &str, check_only: bool) -> String {
+        let Converge { repo, site_group, pre, inv, .. } = *self;
+        let site_id = crate::federate::preflight::group_var(repo, site_group, "site_id").unwrap_or_else(|| self.o.site.to_string());
+        format!(
+            "{pre} {inv} {OIDC_HUB_PLAY} -e target={hub_at} -e joining_site_group={site_group} -e site_oidc_surface={surface} -e site_oidc_client_check_only={check_only} -e joining_site_id={} -e expected_goatnet_hub={}",
+            sh_word(&site_id),
+            sh_word(hub)
+        )
+    }
+
+    /// Phase 3: the hub play's own checks for `surface`'s client, check only,
+    /// before the node changes. A refusal stops the run (GB-513).
+    fn oidc_hub_check(&self, hub: &str, hub_at: &str, surface: &str, tag: &str) -> Phase {
+        let site = self.o.site;
+        let refused = sh_quote(&format!("GB-513: the hub refused the checks for the {surface} client of {site} (above), or did not answer. Nothing on the node was changed"));
+        Phase {
+            n: 3,
+            kind: "GATE",
+            label: format!("{tag} {site}'s {surface} client, read-only, before the node changes ({OIDC_HUB_PLAY}, check only): the hub ({hub}, {hub_at}) answers and has one admin writer, the redirect URI is https on {site}'s own names, and the client secret is resolved. Nothing is written"),
+            cmd: format!("cd '{}/ops/ansible' && {{ {} || {{ echo {refused}; exit 1; }}; }}", self.r, self.oidc_hub_args(hub, hub_at, surface, true)),
+            writes: Vec::new(),
+        }
+    }
+
+    /// Phase 13: `surface`'s client of this site, `<surface>-<site_id>`,
+    /// written at the goatnet's hub.
+    fn oidc_hub_write(&self, hub: &str, hub_at: &str, surface: &str, tag: &str) -> Phase {
+        let site = self.o.site;
+        p13("A", &format!("{tag} {site}'s {surface} OAuth2 client, {surface}-<site_id>, written at the goatnet's hub ({hub}, {hub_at}'s Hydra; {OIDC_HUB_PLAY})"), format!("cd '{}/ops/ansible' && {}", self.r, self.oidc_hub_args(hub, hub_at, surface, false)))
     }
 
     /// The site's own object store and audit writer (gate row I3, #725), after
@@ -2384,6 +2408,15 @@ impl Converge<'_> {
     /// `goatnet_hub_site`: the guard would skip or refuse the node, and the
     /// surface would not be built. Each credential their plays read is
     /// required in phase 3 (GB-480).
+    ///
+    /// The id console's OAuth2 client is a Hydra client, a write only the
+    /// goatnet's hub makes (write inventory K15). As for the OIDC-gated
+    /// surfaces, it is written first at the hub's Hydra under
+    /// `id-console-<site_id>` (`site-oidc-client-at-hub.yml`), its checks run
+    /// check only in phase 3, and the console's play then runs on the node
+    /// with its client at the hub and that id (`ID_CONSOLE_AT_HUB`). The run
+    /// is refused before any phase (GB-513) when the checkout has no hub play
+    /// or the inventory disagrees on the hub.
     fn admin_surfaces(&self, ev: &mut Vec<Phase>) -> Result<()> {
         let Converge { repo, site_group, pre, inv, .. } = *self;
         let (site, node) = (self.o.site, self.o.node);
@@ -2421,6 +2454,18 @@ impl Converge<'_> {
         if !absent.is_empty() {
             return Err(goat_errors::coded("GB-463", format!("the end-state model marks {} present at {site}, and this checkout has no play for {}: join-node deploys each site service the site declares. Bring the play into the checkout, or declare the service absent at {site} in ops/pins/fleet-pins.yaml (or turn its switch off in group_vars/{site_group}/) with its reason", absent.join(", "), if absent.len() == 1 { "it" } else { "them" })).into());
         }
+        let (console_surface, console_switch, console_id) = ID_CONSOLE_AT_HUB;
+        let console_hub = if present.iter().any(|(name, _)| *name == "id-admin-console") {
+            if !repo.join("ops/ansible").join(OIDC_HUB_PLAY).is_file() {
+                return Err(goat_errors::coded("GB-513", format!("the end-state model marks id-admin-console present at {site}, and its OAuth2 client is written at the goatnet's hub: this checkout has no hub client step (ops/ansible/{OIDC_HUB_PLAY}). Bring the play into the checkout, or turn the console's switch off in group_vars/{site_group}/ with its reason. Nothing on the node was changed")).into());
+            }
+            let Some(h) = goatnet_hub(self, "the id console's OAuth2 client")? else {
+                return Err(goat_errors::coded("GB-513", format!("the end-state model marks id-admin-console present at {site}, and its OAuth2 client is written at the goatnet's hub: {node} lacks the goatnet's hub (goatnet_hub_site, in group_vars/all or the founder's group). Declare it, or turn the console's switch off in group_vars/{site_group}/ with its reason. Nothing on the node was changed")).into());
+            };
+            Some(h)
+        } else {
+            None
+        };
         // The portal's and the console's stores provision their databases as
         // the Postgres superuser (goat-zenoh-portal-store, id-admin-console-store):
         // their plays take the site's password as the spire, ory and obs steps
@@ -2434,9 +2479,19 @@ impl Converge<'_> {
             }
         };
         self.require_credentials(ev, &present, &admin_ledger, &adjust, ("GB-480", "the site's admin surfaces", "[admin surfaces]"))?;
+        if let Some((hub, hub_at)) = &console_hub {
+            let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+            ev.insert(at, self.oidc_hub_check(hub, hub_at, console_surface, "[admin surfaces, hub checks]"));
+        }
         for (name, play) in present {
             let pg = if reads_pg(name) { format!(" -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{pg_env}\") }}}}'") } else { String::new() };
-            ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{pg}", self.r)));
+            let mut client = String::new();
+            if let (Some((hub, hub_at)), "id-admin-console") = (&console_hub, name) {
+                ev.push(self.oidc_hub_write(hub, hub_at, console_surface, "[admin surfaces]"));
+                client = format!(" -e {console_switch}=true -e '{console_id}={console_surface}-{{{{ site_id }}}}'");
+            }
+            let signs_in = if client.is_empty() { "" } else { "; it signs in with the client the hub holds, and the play writes none" };
+            ev.push(p13("A", &format!("[admin surfaces] {name} ({play}), limited to the node: the goatnet opens a write class, and {node} declares its site; away from the hub it refuses every write whose class is not open{signs_in}"), format!("cd '{}/ops/ansible' && {pre} {inv} {play} -e target={site_group} -l {node}{client}{pg}", self.r)));
         }
         Ok(())
     }
@@ -3661,6 +3716,12 @@ const OIDC_SURFACES: [(&str, &str, &str, &str); 4] = [
 
 /// The play that writes an OIDC-gated surface's client at the goatnet's hub.
 const OIDC_HUB_PLAY: &str = "site-oidc-client-at-hub.yml";
+
+/// The id console's client at the hub (an admin surface, `ADMIN_SURFACES`):
+/// its surface name in the hub play's table, the switch that leaves
+/// id-admin-console-deploy.yml's client step to the hub, and the variable the
+/// console's sign-in proxy takes the client id from.
+const ID_CONSOLE_AT_HUB: (&str, &str, &str) = ("id-console", "id_admin_console_oidc_client_at_hub", "id_admin_console_oauth2_proxy_oidc_client_id");
 
 /// What compliance-proxy-deploy.yml reads from the environment by fixed name.
 const COMPLIANCE_PROXY_ENV: [&str; 6] = [
@@ -7157,16 +7218,22 @@ mod tests {
     /// goatnet opens no class, the node declares no site or the goatnet no
     /// hub, since the admin-write guard would then skip or refuse the node; a
     /// missing play is GB-463. While the model names them as gaps, no step.
+    /// The id console's OAuth2 client, `id-console-<site_id>`, is written at
+    /// the goatnet's hub (the founder, zagros) before its play, which runs
+    /// with its client at the hub; the hub play's checks run check only in
+    /// phase 3. A checkout with no hub play is refused before any phase
+    /// (GB-513).
     #[test]
     fn a_joiners_core_node_runs_its_admin_surfaces_once_a_write_class_opens() {
         let t = joiner_checkout();
         let a = t.path().join("ops/ansible");
+        console_hub_at_founder(t.path());
         for play in ["portal-deploy.yml", "id-admin-console-deploy.yml", "onboard-runner-deploy.yml"] {
             std::fs::write(a.join(play), "---\n").unwrap();
         }
         std::fs::write(a.join("id-admin-console-deploy.yml"), "---\n# id_admin_console_kratos_admin_token\n").unwrap();
         let gv = a.join("group_vars/zagros_b_hosts/island.yml");
-        let island = "island_write_classes: [1]\ngoatnet_hub_site: zagros_a\nid_admin_console_kratos_admin_token: \"{{ lookup('env', 'ZAGROS_B_KRATOS_ADMIN_TOKEN') }}\"\n";
+        let island = "island_write_classes: [1]\ngoatnet_hub_site: zagros\nid_admin_console_kratos_admin_token: \"{{ lookup('env', 'ZAGROS_B_KRATOS_ADMIN_TOKEN') }}\"\n";
         std::fs::write(&gv, island).unwrap();
         std::fs::create_dir_all(a.join("host_vars")).unwrap();
         std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
@@ -7192,6 +7259,21 @@ mod tests {
         assert!(portal < console && console < runner, "portal, then the console, then the runner");
         assert_eq!(ph[console].kind, "A");
         assert!(ph[console].label.starts_with("[admin surfaces] id-admin-console (id-admin-console-deploy.yml)"), "{}", ph[console].label);
+        // The console's client at the hub: checked in phase 3, written in
+        // phase 13 between the portal and the console, which signs in with it.
+        let hub_args = "site-oidc-client-at-hub.yml -e target=zagros_hosts -e joining_site_group=zagros_b_hosts -e site_oidc_surface=id-console";
+        let hub_tail = "-e joining_site_id=zagros-b -e expected_goatnet_hub=zagros";
+        let check = ph.iter().position(|p| p.cmd.contains(&format!("{hub_args} -e site_oidc_client_check_only=true {hub_tail}"))).unwrap_or_else(|| panic!("no hub check: {:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>()));
+        assert_eq!((ph[check].n, ph[check].kind), (3, "GATE"));
+        assert!(ph[check].cmd.contains("GB-513: the hub refused the checks for the id-console client of zagros-b"), "{}", ph[check].cmd);
+        let write = ph.iter().position(|p| p.cmd.contains(&format!("{hub_args} -e site_oidc_client_check_only=false {hub_tail}"))).unwrap_or_else(|| panic!("no hub write: {:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>()));
+        assert_eq!((ph[write].n, ph[write].kind), (13, "A"));
+        assert!(portal < write && write + 1 == console, "the client is written at the hub just before the console's play");
+        assert!(ph[console].cmd.contains(" -e target=zagros_b_hosts -l node-x -e id_admin_console_oidc_client_at_hub=true -e 'id_admin_console_oauth2_proxy_oidc_client_id=id-console-{{ site_id }}' "), "{}", ph[console].cmd);
+        for other in [portal, runner] {
+            assert!(!ph[other].cmd.contains("oidc_client_at_hub") && !ph[other].cmd.contains("site-oidc-client-at-hub.yml"), "{}", ph[other].cmd);
+        }
+        assert_eq!(ph.iter().filter(|p| p.cmd.contains("site-oidc-client-at-hub.yml")).count(), 2, "one check and one write");
         let g = ph.iter().find(|p| p.kind == "GATE" && p.cmd.contains("require-secret.sh' GB-480 ZAGROS_B_KRATOS_ADMIN_TOKEN ")).unwrap_or_else(|| panic!("no GB-480 gate: {:#?}", ph.iter().filter(|p| p.kind == "GATE").map(|p| &p.cmd).collect::<Vec<_>>()));
         assert_eq!(g.n, 3);
         assert!(g.label.starts_with("[admin surfaces] ZAGROS_B_KRATOS_ADMIN_TOKEN"), "{}", g.label);
@@ -7208,14 +7290,35 @@ mod tests {
         std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
         std::fs::write(&gv, island.replace("island_write_classes: [1]", "island_write_classes: []")).unwrap();
         assert!(refused("no class").contains("island_write_classes"));
-        std::fs::write(&gv, island.replace("goatnet_hub_site: zagros_a\n", "")).unwrap();
+        std::fs::write(&gv, island.replace("goatnet_hub_site: zagros\n", "")).unwrap();
         assert!(refused("no hub").contains("goatnet_hub_site"));
         std::fs::write(&gv, island).unwrap();
+        // No hub play in the checkout: GB-513, before any phase.
+        std::fs::remove_file(a.join("site-oidc-client-at-hub.yml")).unwrap();
+        let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
+        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-513"), "{e}");
+        assert!(e.to_string().contains("ops/ansible/site-oidc-client-at-hub.yml"), "{e}");
+        // Without the id console, no hub play is needed and none runs.
+        fake_model(t.path(), r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        assert!(!ph.iter().any(|p| p.cmd.contains("site-oidc-client-at-hub.yml")), "{:#?}", ph.iter().map(|p| &p.cmd).collect::<Vec<_>>());
+        std::fs::write(a.join("site-oidc-client-at-hub.yml"), "---\n").unwrap();
+        fake_model(t.path(), surfaces);
         // Declared, and no play in the checkout: GB-463.
         std::fs::remove_file(a.join("onboard-runner-deploy.yml")).unwrap();
         let e = plan(t.path(), &opts("zagros-b", "core", "zagros")).err().expect("refused");
         assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-463"), "{e}");
         assert!(e.to_string().contains("onboard-runner (ops/ansible/onboard-runner-deploy.yml)"), "{e}");
+    }
+
+    /// The goatnet's hub is the founder, zagros: its group declares its
+    /// site_id and names itself the hub, and the checkout has the play that
+    /// writes a joining site's id console client there.
+    fn console_hub_at_founder(repo: &Path) {
+        let a = repo.join("ops/ansible");
+        std::fs::write(a.join("group_vars/zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        std::fs::write(a.join("group_vars/zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        std::fs::write(a.join("site-oidc-client-at-hub.yml"), "---\n").unwrap();
     }
 
     /// The gate G3 record the admin-write guard reads
@@ -7237,10 +7340,11 @@ mod tests {
     fn a_listed_class_whose_g3_has_not_passed_is_refused_before_any_phase() {
         let t = joiner_checkout();
         let a = t.path().join("ops/ansible");
+        console_hub_at_founder(t.path());
         for play in ["portal-deploy.yml", "id-admin-console-deploy.yml", "onboard-runner-deploy.yml"] {
             std::fs::write(a.join(play), "---\n").unwrap();
         }
-        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros\n").unwrap();
         std::fs::create_dir_all(a.join("host_vars")).unwrap();
         std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
         fake_model(t.path(), r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#);
@@ -7259,11 +7363,11 @@ mod tests {
         std::fs::write(a.join("files/island-write-class-g3.json"), r#"{"passed": {"1": true, "3": "true"}}"#).unwrap();
         assert!(refused("a string").contains("class 3"));
         // A class listed twice, not side by side, is named once.
-        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [3, 2, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [3, 2, 3]\ngoatnet_hub_site: zagros\n").unwrap();
         g3_record(t.path(), &["1"]);
         let e = refused("3 listed twice");
         assert!(e.contains("has not passed for class 2, class 3 (") && e.matches("class 3").count() == 1, "{e}");
-        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros_a\n").unwrap();
+        std::fs::write(a.join("group_vars/zagros_b_hosts/island.yml"), "island_write_classes: [1, 3]\ngoatnet_hub_site: zagros\n").unwrap();
         g3_record(t.path(), &["1", "3"]);
         let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         assert!(ph.iter().any(|p| p.label.starts_with("[admin surfaces] portal")), "{:#?}", ph.iter().map(|p| &p.label).collect::<Vec<_>>());

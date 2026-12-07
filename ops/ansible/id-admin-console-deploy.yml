@@ -34,6 +34,8 @@
 #      Note: the Hydra OIDC client_secret is the SAME value as the
 #      oauth2-proxy CLIENT_SECRET — the apply playbook threads it through
 #      the oauth2-proxy-id-console-oidc-client role.
+#      At a joining site the hub writes the client (id-console-<site_id>)
+#      from the same variable; see the roles: section below.
 #   4. Re-apply traefik-acme.yml AFTER this playbook so the id-admin-console
 #      router lands. The Traefik template gates router rendering on
 #      `id_admin_console_enabled`.
@@ -148,8 +150,16 @@
           source-of-truth for the /permissions page. Re-run from a clean repo checkout.
 
   roles:
+    # The console's OAuth2 client is a Hydra client, a write only the goatnet's
+    # hub makes (write inventory K15). At the hub this play writes it here. A
+    # joining site's client is written at the hub (site-oidc-client-at-hub.yml,
+    # site_oidc_surface=id-console): `goatbuilder join-node` runs this play with
+    # id_admin_console_oidc_client_at_hub=true and
+    # id_admin_console_oauth2_proxy_oidc_client_id=id-console-<site_id>, and the
+    # play writes no client. Unset, it writes it here as before.
     - role: oauth2-proxy-id-console-oidc-client
       vars:
         oauth2_proxy_id_console_oidc_client_secret: "{{ id_admin_console_oauth2_proxy_client_secret }}"
+      when: not (id_admin_console_oidc_client_at_hub | default(false) | bool)
     - role: id-admin-console
     - role: oauth2-proxy-id-console

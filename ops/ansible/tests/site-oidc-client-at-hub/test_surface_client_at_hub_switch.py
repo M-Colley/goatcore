@@ -1,5 +1,6 @@
 """The OIDC-gated surfaces' own plays (isitup-deploy.yml,
-consistency-console-deploy.yml, relay-health-deploy.yml) write their OAuth2
+consistency-console-deploy.yml, relay-health-deploy.yml,
+id-admin-console-deploy.yml) write their OAuth2
 client at the site's Hydra, under the id they always have, unless
 `<surface>_oidc_client_at_hub` is true: then they write none, and the
 client is the one site-oidc-client-at-hub.yml wrote at the goatnet's hub.
@@ -46,6 +47,9 @@ PLAYS = {
     "relay-health": ("relay-health-deploy.yml", "relay-health | only at the hub (GB-562, GB-563, GB-564)",
                      {"relay_health_enabled": True, "relay_health_oauth2_proxy_client_secret": SECRET},
                      "relay_health_oidc_client_at_hub", "oauth2-proxy-relay-health"),
+    "id-console": ("id-admin-console-deploy.yml", "oauth2-proxy-id-console-oidc-client | only at the hub (GB-562, GB-563, GB-564)",
+                   {"id_admin_console_oauth2_proxy_client_secret": SECRET},
+                   "id_admin_console_oidc_client_at_hub", "oauth2-proxy-id-console"),
 }
 
 

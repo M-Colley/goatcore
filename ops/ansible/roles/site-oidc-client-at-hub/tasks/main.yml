@@ -169,7 +169,7 @@
     that:
       - site_oidc_client_id == site_oidc_surface ~ '-' ~ _site_oidc_site
       - site_oidc_client_id is match('[a-z0-9-]+\\Z')
-      - site_oidc_client_id not in ['isitup', 'consistency-console', 'oauth2-proxy-relay-health', 'oauth2-proxy-compliance', 'grafana']
+      - site_oidc_client_id not in ['isitup', 'consistency-console', 'oauth2-proxy-relay-health', 'oauth2-proxy-compliance', 'oauth2-proxy-id-console', 'grafana']
     fail_msg: >-
       The client id {{ site_oidc_client_id }} is not
       {{ site_oidc_surface }}-{{ _site_oidc_site }}, or is a surface's own

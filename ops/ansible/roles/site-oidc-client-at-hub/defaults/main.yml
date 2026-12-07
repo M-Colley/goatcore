@@ -23,8 +23,9 @@
 # Every client: grant types authorization_code and refresh_token, response
 # type code, the scopes below, client_secret_post, skip_consent, JWT access
 # tokens and its own id as audience: isitup-oidc-client,
-# consistency-console-oidc-client, roles/relay-health (step 3) and the
-# compliance proxy's oauth2-proxy (OAUTH2_PROXY_SCOPE) all use these.
+# consistency-console-oidc-client, roles/relay-health (step 3), the
+# compliance proxy's oauth2-proxy (OAUTH2_PROXY_SCOPE) and
+# oauth2-proxy-id-console-oidc-client all use these.
 site_oidc_client_surfaces:
   isitup:
     host_var: isitup_fqdn
@@ -47,6 +48,14 @@ site_oidc_client_surfaces:
     host_prefix: compliance
     # compliance-proxy-deploy.yml reads it from the environment in its own vars.
     secret_env: COMPLIANCE_PROXY_OIDC_CLIENT_SECRET
+  # The id console's sign-in proxy (oauth2-proxy-id-console), whose
+  # OAUTH2_PROXY_REDIRECT_URL is https://<id_admin_console_oauth2_proxy_fqdn>/oauth2/callback.
+  # id-admin-console-deploy.yml threads the same secret into its client step.
+  id-console:
+    host_var: id_admin_console_oauth2_proxy_fqdn
+    host_prefix: admin.auth
+    redirect_var: oauth2_proxy_id_console_oidc_redirect_uri
+    secret_var: id_admin_console_oauth2_proxy_client_secret
 
 site_oidc_client_scopes: [openid, profile, email, groups, offline_access]
 
