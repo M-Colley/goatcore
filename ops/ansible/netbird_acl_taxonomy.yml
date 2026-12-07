@@ -357,6 +357,14 @@ netbird_acl_taxonomy:
         \ reach, NEVER P2P. It is NOT delegable: a machine whose purpose is to send data out of the\
         \ goatnet is operator-enrolled (join-node). The rules are each deployment's own intents; none is\
         \ declared here, so a site without them refuses the join (GB-431)."
+    - suffix: SCAPEGOAT
+      description: "Node-class (ADR 1300): a scapegoat machine, which plays the C2 side of a sensor's\
+        \ link for a sensor outside NetBird that sends nothing until it is spoken to first. VENDOR-GATEWAY's\
+        \ shape: it initiates only to the core router's fabric port (tcp 7447) and the mesh nameserver\
+        \ (udp 5353), and PLATFORM-ADMIN reaches it on tcp 22. No lateral reach, NEVER P2P.\
+        \ It is NOT delegable: a machine that talks to a system outside the goatnet is operator-enrolled\
+        \ (join-node). The rules are each deployment's own intents; none is declared here, so a site\
+        \ without them refuses the join (GB-431)."
     - suffix: PEERING-EDGE
       description: "Node-class (ADR 1219): a federation edge router, a peer of its own goatnet's mesh,\
         \ held alone. It initiates only toward FABRIC-CORE on tcp 7447 and INFRA on udp 5353 (the mesh\

@@ -510,7 +510,7 @@ fn a_first_bite_node_joins_first_bite_alone() {
         "schema: goatbuilder-target/v1\ntype: acme\nfamilies: [rack]\nmesh_groups: [FIRST-BITE]\nphases:\n  - label: the acme appliance at {site}\n    plays:\n      - {play: acme-deploy.yml, args: \"-e target={group}\", from: overlay}\n",
     );
     let (_, out) = run(t.path(), &join("acme", "acme-1", &["--dry-run"]));
-    assert!(out.contains("GB-431") && out.contains("FIRST-BITE is one of goatcore") && out.contains("reserved tiers (INFRA, BREAKGLASS, NETWORK-JUMP, FUSION, SIMPLE-BOUNDARY, TAP, FIRST-BITE, VENDOR-GATEWAY, PEERING-EDGE)") && !minted(&out), "{out}");
+    assert!(out.contains("GB-431") && out.contains("FIRST-BITE is one of goatcore") && out.contains("reserved tiers (INFRA, BREAKGLASS, NETWORK-JUMP, FUSION, SIMPLE-BOUNDARY, TAP, FIRST-BITE, VENDOR-GATEWAY, SCAPEGOAT, PEERING-EDGE)") && !minted(&out), "{out}");
 
     // The first-bite type declares FIRST-BITE and nothing else: not the substrate tier.
     let own = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets/first-bite.yaml")).unwrap();
@@ -564,6 +564,26 @@ fn the_public_zagros_taxonomy_lists_first_bite_with_no_rules() {
     for r in &rules {
         let named = ["sources", "destinations"].iter().flat_map(|k| r[*k].as_sequence().cloned().unwrap_or_default()).any(|g| g.as_str().map(|s| s == "FIRST-BITE" || s.ends_with(":FIRST-BITE")).unwrap_or(false));
         assert!(!named, "a zagros rule names FIRST-BITE: {r:?}");
+    }
+}
+
+/// The public `zagros` taxonomy lists SCAPEGOAT, and its rule intents give it
+/// no rule (ADR 1300 decision 4): the class's reach is each deployment's own
+/// intents, so a site that has not written them refuses the join (GB-431).
+#[test]
+fn the_public_zagros_taxonomy_lists_scapegoat_with_no_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |f: &str, key: &str| -> serde_yaml::Value {
+        let d: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(root.join("ops/ansible").join(f)).unwrap()).unwrap();
+        d[key]["zagros"].clone()
+    };
+    let groups = read("netbird_acl_taxonomy.yml", "netbird_acl_taxonomy")["groups"].as_sequence().cloned().unwrap_or_default();
+    assert_eq!(groups.iter().filter(|g| g["suffix"].as_str() == Some("SCAPEGOAT")).count(), 1, "zagros lists SCAPEGOAT once");
+    let rules = read("netbird_acl_matrix.yml", "netbird_acl_matrix")["rules"].as_sequence().cloned().unwrap_or_default();
+    assert!(!rules.is_empty(), "the zagros matrix has its substrate rules");
+    for r in &rules {
+        let named = ["sources", "destinations"].iter().flat_map(|k| r[*k].as_sequence().cloned().unwrap_or_default()).any(|g| g.as_str().map(|s| s == "SCAPEGOAT" || s.ends_with(":SCAPEGOAT")).unwrap_or(false));
+        assert!(!named, "a zagros rule names SCAPEGOAT: {r:?}");
     }
 }
 

@@ -7,13 +7,17 @@
 # release component scapegoat of ops/pins/fleet-pins.yaml, opt-in. Phase 13
 # installs it where the pins have a pin for the machine's group, and is a
 # declared skip that says why where they have none, and then a machine joined
-# as this type speaks to no sensor. Its root is encrypted. It declares no NetBird
-# group yet, so join-node refuses to enrol it (GB-430). No site declares one
+# as this type speaks to no sensor. Its root is encrypted. No site declares one
 # yet, so standup builds none.
 schema: goatbuilder-target/v1
 type: scapegoat
 families: [small-computer, host-class]
 encryption: root
+# Its NetBird group (ADR 1300): SCAPEGOAT, never delegable, with VENDOR-GATEWAY's
+# shape: it initiates only to the core router's fabric port and the mesh
+# nameserver, and PLATFORM-ADMIN alone reaches it, on tcp 22. The site's rule
+# intents carry those rules.
+mesh_groups: [SCAPEGOAT]
 phases:
   - label: "scapegoat (its archive at the pinned, signed release, installed by its own install.sh)"
     component: scapegoat

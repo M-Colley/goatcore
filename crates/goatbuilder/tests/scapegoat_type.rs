@@ -2,9 +2,9 @@
 //! through the built binary on a checkout of goatnet `zagros`: the type loads,
 //! the families it accepts are held, its root is encrypted, and phase 13 names
 //! the release component scapegoat, a declared skip that says why where the
-//! checkout has no pin for it. The type declares no NetBird group yet, so a
-//! run that reaches enrolment is refused at its first phase (GB-430). Nothing
-//! here reaches a host.
+//! checkout has no pin for it. A machine of it joins SCAPEGOAT alone (ADR
+//! 1300), and a site whose taxonomy or rule intents lack that class refuses
+//! the run at its first phase (GB-431). Nothing here reaches a host.
 
 use std::path::Path;
 use std::process::Command;
@@ -78,13 +78,15 @@ fn with_no_pin_phase_13_is_the_declared_skip_that_names_the_missing_pin() {
 }
 
 #[test]
-fn with_no_mesh_group_declared_a_run_that_enrols_is_refused_at_its_first_phase() {
+fn it_joins_scapegoat_and_a_site_whose_rules_lack_the_class_is_refused_at_its_first_phase() {
     let (rc, out) = run(checkout("small-computer").path(), &JOIN);
     assert_eq!(rc, 0, "{out}");
+    assert!(!out.contains("GB-430"), "the type declares its group: {out}");
     let p = phases(&out);
-    let gate = p.iter().position(|x| x.starts_with("=== Phase 1 [GATE] --class scapegoat: its enrolment's NetBird groups are not declared") && x.contains("(GB-430)")).unwrap_or_else(|| panic!("{p:?}"));
+    let gate = p.iter().position(|x| x.starts_with("=== Phase 1 [GATE]") && x.contains("(GB-431)")).unwrap_or_else(|| panic!("{p:?}"));
     let two = p.iter().position(|x| x.starts_with("=== Phase 2")).unwrap_or_else(|| panic!("{p:?}"));
     assert!(gate < two, "refused before the node changes: {p:?}");
+    assert!(out.contains("GB-431: --class scapegoat declares the NetBird groups SCAPEGOAT"), "{out}");
 }
 
 #[test]
