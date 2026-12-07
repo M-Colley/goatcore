@@ -2004,15 +2004,15 @@ fn aws_ssm_rows(need: &SsmNeed, py: &str, has: Option<Result<bool>>, plugin: boo
         let pip = format!("{py} -m pip install -r ops/ansible/requirements.txt");
         rows.push(match has {
             Ok(true) => ok("python:aws-ssm", format!("boto3 + botocore present in {py} ({reason})")),
-            Ok(false) => refused("python:aws-ssm", format!("boto3 or botocore missing from {py}, the Python ansible runs on: {reason}, and that connection imports both"), &pip),
-            Err(e) => refused("python:aws-ssm", format!("{py} not runnable: {e:#}"), &pip),
+            Ok(false) => refused("python:aws-ssm", format!("GB-616 boto3 or botocore missing from {py}, the Python ansible runs on: {reason}, and that connection imports both"), &pip),
+            Err(e) => refused("python:aws-ssm", format!("GB-616 {py} not runnable: {e:#}"), &pip),
         });
     }
     if let Some(reason) = need.connection.as_deref().or(need.door.as_deref()) {
         rows.push(if plugin {
             ok("tool:session-manager-plugin", format!("on PATH ({reason})"))
         } else {
-            refused("tool:session-manager-plugin", format!("session-manager-plugin is not on PATH: {reason}, and that runs it"), "install the AWS Session Manager plugin (macOS: brew install --cask session-manager-plugin)")
+            refused("tool:session-manager-plugin", format!("GB-616 session-manager-plugin is not on PATH: {reason}, and that runs it"), "install the AWS Session Manager plugin (macOS: brew install --cask session-manager-plugin)")
         });
     }
     rows
@@ -3767,6 +3767,25 @@ mod tests {
         assert!(rows[0].fix.as_deref().unwrap_or("").starts_with("/venv/bin/python3 -m pip install -r ops/ansible/requirements.txt"));
         assert!(rows[1].name == "tool:session-manager-plugin");
         assert!(aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(true)), true).iter().all(|r| r.ok));
+    }
+
+    /// A refused aws_ssm row carries GB-616, and the catalog entry names what to
+    /// install: the modules from ops/ansible/requirements.txt into ansible's
+    /// Python, and the Session Manager plugin.
+    #[test]
+    fn a_refused_aws_ssm_row_cites_a_catalogued_code_naming_what_to_install() {
+        let need = SsmNeed { connection: Some("site zagros is an internet site".into()), door: None };
+        let mut rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), false);
+        rows.extend(aws_ssm_rows(&need, "/nowhere/python3", Some(Err(anyhow::anyhow!("no such file"))), true));
+        for r in rows.iter().filter(|r| !r.ok) {
+            assert!(r.detail.starts_with("GB-616 "), "{}: {}", r.name, r.detail);
+        }
+        assert_eq!(rows.iter().filter(|r| !r.ok).count(), 3);
+        let e = goat_errors::explain("GB-616").expect("GB-616 is catalogued");
+        let fixes = e.fixes.join("\n");
+        for needle in ["-m pip install -r ops/ansible/requirements.txt", "boto3", "botocore", "session-manager-plugin"] {
+            assert!(fixes.contains(needle) || e.what.contains(needle), "GB-616 does not name {needle}: {fixes}");
+        }
     }
 
     fn env_with_site(name: &str, transport: Option<&str>, site: &str, site_transport: Option<&str>) -> config::Environment {
