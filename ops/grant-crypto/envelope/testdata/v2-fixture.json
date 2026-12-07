@@ -1,0 +1,43 @@
+{
+  "note": "suite v2 interop fixture written by the Go reference (envelope/v2_fixture_test.go); synthetic throwaway keys",
+  "hybrid_seed": "K+OMglGSKUqHPKnDqQ1zsc4D7z9gayAAeBVQWKrOOws=",
+  "classic_p256_scalar": "3SUzHdCyLAgHAKjL57N73kuJIbT4t8nFH+7Z6/vkk9g=",
+  "signer_spki_der": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAErgi0yb3ls/1foVJ/DCcBEmjdZVFeEdcs2l1DAvzEi9hORhbIeAeGu70VP7c232R1oxT1wZuI6vJLqd62hSbJRg==",
+  "keyexpr": "data/fixture-rs/topic",
+  "plaintext": "v2 fixture payload",
+  "bundle": {
+    "suite": "v2-x25519-mlkem768",
+    "rs": "fixture-rs",
+    "gen": 9,
+    "members": {
+      "classic": {
+        "suite": "v1-ecdh-p256",
+        "epk": "BC5tH3sDcX0oIzLaN1ddrh6bAYCdMze/xO9eMmsiCkp/kt8TEHLxhuJMopI5NBdIL9EONRHLW26p4IIe3jYudpo=",
+        "nonce": "Weyv1uhK1tQ1MVMQ",
+        "wct": "4E59G/DZ5oa0vu8rBZNlKY0OcyVqAFa0Mj76KeIWkqhziYKJX7KYh2UDQDwuYd3T"
+      },
+      "hybrid": {
+        "suite": "v2-x25519-mlkem768",
+        "epk": "JTTFdBEXVKqzVp7R7A4alH74BAiXdDwF62WtdOUHVe1Wb7Q2vxL4BlionwAVhzE9fRKDLcp3eBDIARqU/ZwMm20KceZpFkkt++g9By8wIpJQbhw34jPqKeyXtWUMRa04UC2iTditz6d0Sy4iMHhRP9OBBDjZJlQEnBodWyh+fV0YEGjeLmEB8dJtvcBYel5U61dyyp7NxYF2Qz0yPkiQ3OIXAF93EFYmHhzn+QKgUqpyCb9o2ldQmgFByUdbRDYAZhIGuPHvs4KvkE9J735oNFPVxF4ndrygQiV7qtiVUI3fdO5kYM6pGEhiJK9wNdEVyE5PpqDnQiBZ9q0bsqt9U/MGGezQ+8U4I+0q8QeY4yBvwXQ0VZMEyVF38PM1DNbQu9ewBQQY/c9qF4t9UEuuQ4D9wQCdmcDejZJ7gp+KGPNCmySTSu+T3LAXHYIawGjU+od/Whda74T7QPCkdLxGsFAU5Yal3a2RN/Uz4NoBd+oICPuSmUI9Nmr53JCm9ntnCOaL71WVfboSVA/MB/XYEsNY5lQkswP/vB+oVkbl8dbfWYCRXUpEoTY1GBKR06SG9TAYC00ma860kpm3OoT2mohmOH61cTuwGx38fhRTir05+rUZJ1obO2GfEGqVZc/frENQMfWt34TYuJM31ZT1bAp/z+8YU4StHRcWVZU39+TBiO5YGckrAbC4hznFMnwrXegaee55NGO8Cju383Ljuy9fNKXlJ2Wrw0LZTcr7sUwEbZrP0nvSGO8lcsjDdA9geEsorUa7uQukjInqVQZtsdrTvIKbHGonQfMRWnLBeMWszq0VNDnrQEbiUx5mPx/hb+AbvKUF192piPSe/pAy9oNZXk604llTeVFTYrlzgbLlBBPZelMHEHhqW3GVHc5aoTQ2UG+R0OepQ3qION0VtkGFiuUZt/mVjYfOw8KDXXgCwPdmdEwBif80nxhUDH8+ReIi/ZLti1Klp378Htj940mMChoWicd2hnkhRaf6n8CFUOXVQrwBVuYWjjjkgSGIYftHp7Mqak1PQ4Yzovh+cMf3qtMR9XIt66H5mkJxEZjtoXZiL3lhhEDHxl2KRKxIaPMOQLwDPxFuNYaECWgPPQhufN0WEVQD6VrJ5+t2Y+F8qLtKA+OiZGMjEMbajRUWr/KI3Np6qziZg8jJssm9PaApTeif8QTqg77TRudI119TONrzW/PuE/pK7UOJ6R4q7uBUv79tbdRgVPQ8WMyLXPyAXxrMOKwhcwfKzwbvvLXE/b9XnUvSW4UeSETc0/WYaMN6sOAi5ND5ZsUVgI6svTpOYN8tfI6BVWS+pMzpECY6HHNGXzqWB17L772VXCCnQcX6cER/zYdJMcZrR5XInUICvpI3MGf29bKsTzGPEki3PDKT/WUcgTuR2jK7nnHvo9DgllF3/UPZ7/UxHIUP9HrwEXD2hjwXACXuIxkOoTYr+0R+JmwtyQ+53/GzdEV8IgW/n0d/B1heZ3WpRw/sKA==",
+        "nonce": "FTJNK8tBD8hY/2HC",
+        "wct": "fMT2N9o0E7mJvCiI6rSCGXCprdrH+wCMpi0X1vfcktTnje1TPjZVNzxOUOEV7BhE"
+      }
+    },
+    "signer": "key-service",
+    "sig": "MEQCIE6fykXHfo9NE1uNfbpyy+vAaPxTzbvDJnYIblo9JI12AiB+BctPI2Sce+PrROSfrujxh1mbiNgR2BeMGs8xemmJCQ=="
+  },
+  "envelope_v1": {
+    "suite": "v1-ecdh-p256",
+    "rs": "fixture-rs",
+    "gen": 9,
+    "nonce": "GIsrXZMSsqnklkXH",
+    "ct": "lt3q2hJoATtHanMHBqZAy+NELpRFEpDBmb68qHdZufwIIg=="
+  },
+  "envelope_v2": {
+    "suite": "v2-x25519-mlkem768",
+    "rs": "fixture-rs",
+    "gen": 9,
+    "nonce": "abQ/U69mgX2szehM",
+    "ct": "Ye3UgYd3WtYEQaiq795BX9MAylxk5d/bZ+I3WaiK9J6DgQ=="
+  }
+}

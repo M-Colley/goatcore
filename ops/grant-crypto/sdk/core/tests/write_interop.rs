@@ -18,6 +18,12 @@ fn export_go_fixture() {
     let dek = [3u8; 32];
     let recipients = BTreeMap::from([("fixture-member".to_string(), member.public_key())]);
     let mut bundle = new_bundle("fixture-rs", 7, &dek, &recipients).unwrap();
+    // A v2 (X-Wing) slot beside the v1 one: the mixed bundle of the v1→v2 transition.
+    let hybrid = grant_crypto::pqc::HybridSecret::from_seed(&[5u8; 32]).unwrap();
+    bundle.members.insert(
+        "fixture-hybrid-member".to_string(),
+        grant_crypto::pqc::wrap_dek_v2(&dek, &hybrid.public()).unwrap(),
+    );
     sign_bundle(&mut bundle, "fixture-signer", &signer).unwrap();
     let envelope = seal_envelope(
         &dek,

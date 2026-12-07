@@ -16,6 +16,10 @@ import (
 // the same ECDH shared secret. Bump the version suffix if the construction changes.
 const dekWrapInfo = "grant-crypto/dek-wrap/v1"
 
+// dekWrapInfoV2 is the HKDF info for suite v2: the X-Wing shared secret is
+// expanded to the key-encryption key under a label distinct from v1's.
+const dekWrapInfoV2 = "grant-crypto/dek-wrap/v2"
+
 // WrappedDEK is a DEK sealed to one recipient EC public key by ephemeral-static
 // ECDH: a per-wrap ephemeral key agrees with the recipient's static SVID key, the
 // shared secret is HKDF-expanded to a key-encryption key, and the DEK is
@@ -25,8 +29,10 @@ const dekWrapInfo = "grant-crypto/dek-wrap/v1"
 // This is the per-recipient entry the key-distribution service (E1) publishes on
 // keys/<release-set>/<generation>; E0 wraps to a single hand-cut member.
 type WrappedDEK struct {
-	Suite        Suite  `json:"suite"` // the wrap suite; bound as AAD, fails closed if unknown
-	EphemeralPub []byte `json:"epk"`   // recipient-curve public point (uncompressed)
+	Suite Suite `json:"suite"` // the wrap suite; bound as AAD, fails closed if unknown
+	// EphemeralPub is, for v1, the ephemeral P-256 point (uncompressed); for v2,
+	// the X-Wing ciphertext (ML-KEM-768 ciphertext ‖ X25519 ephemeral, 1120 bytes).
+	EphemeralPub []byte `json:"epk"`
 	Nonce        []byte `json:"nonce"` // AES-GCM nonce for the wrap
 	Ciphertext   []byte `json:"wct"`   // AES-256-GCM(KEK): wrapped DEK || tag
 }
@@ -51,8 +57,10 @@ func wrapAAD(suite Suite, ephemeralPub, recipientPub []byte) []byte {
 	return b
 }
 
-func kek(shared []byte) (DEK, error) {
-	k, err := hkdf.Key(sha256.New, shared, nil, dekWrapInfo, KeyLen)
+func kek(shared []byte) (DEK, error) { return kekInfo(shared, dekWrapInfo) }
+
+func kekInfo(shared []byte, info string) (DEK, error) {
+	k, err := hkdf.Key(sha256.New, shared, nil, info, KeyLen)
 	if err != nil {
 		return DEK{}, err
 	}
@@ -100,6 +108,9 @@ func UnwrapDEK(w WrappedDEK, recipient *ecdh.PrivateKey) (DEK, error) {
 	if !w.Suite.supported() {
 		return DEK{}, ErrUnsupportedSuite
 	}
+	if w.Suite != SuiteV1ECDHP256 {
+		return DEK{}, ErrUnwrap // a v2 wrap opens only with a hybrid key (UnwrapDEKHybrid)
+	}
 	if len(w.Nonce) != nonceLen {
 		return DEK{}, ErrUnwrap
 	}
@@ -112,6 +123,69 @@ func UnwrapDEK(w WrappedDEK, recipient *ecdh.PrivateKey) (DEK, error) {
 		return DEK{}, ErrUnwrap
 	}
 	kk, err := kek(shared)
+	if err != nil {
+		return DEK{}, err
+	}
+	aead, err := gcm(kk)
+	if err != nil {
+		return DEK{}, err
+	}
+	pt, err := aead.Open(nil, w.Nonce, w.Ciphertext, wrapAAD(w.Suite, w.EphemeralPub, recipient.PublicKey().Bytes()))
+	if err != nil || len(pt) != KeyLen {
+		return DEK{}, ErrUnwrap
+	}
+	var dek DEK
+	copy(dek[:], pt)
+	return dek, nil
+}
+
+// WrapDEKHybrid seals dek to a hybrid (X-Wing) recipient under suite v2: the
+// X-Wing shared secret is HKDF-expanded to a key-encryption key and the DEK is
+// AES-256-GCM-sealed under it, with the suite, the X-Wing ciphertext and the
+// recipient's public key bound as AAD (the same binding as v1).
+func WrapDEKHybrid(dek DEK, recipient *HybridPublicKey) (WrappedDEK, error) {
+	if recipient == nil {
+		return WrappedDEK{}, errors.New("envelope: nil recipient key")
+	}
+	ss, ct, err := xwingEncapsulate(recipient)
+	if err != nil {
+		return WrappedDEK{}, err
+	}
+	kk, err := kekInfo(ss, dekWrapInfoV2)
+	if err != nil {
+		return WrappedDEK{}, err
+	}
+	aead, err := gcm(kk)
+	if err != nil {
+		return WrappedDEK{}, err
+	}
+	nonce := make([]byte, nonceLen)
+	if _, err := rand.Read(nonce); err != nil {
+		return WrappedDEK{}, fmt.Errorf("envelope: nonce: %w", err)
+	}
+	suite := SuiteV2X25519MLKEM768
+	wct := aead.Seal(nil, nonce, dek[:], wrapAAD(suite, ct, recipient.Bytes()))
+	return WrappedDEK{Suite: suite, EphemeralPub: ct, Nonce: nonce, Ciphertext: wct}, nil
+}
+
+// UnwrapDEKHybrid recovers the DEK from a v2 wrap using the recipient's hybrid
+// (X-Wing) private key. A v1 wrap returns ErrUnwrap: it opens only with the
+// recipient's P-256 key (UnwrapDEK).
+func UnwrapDEKHybrid(w WrappedDEK, recipient *HybridPrivateKey) (DEK, error) {
+	if recipient == nil {
+		return DEK{}, errors.New("envelope: nil recipient key")
+	}
+	if !w.Suite.supported() {
+		return DEK{}, ErrUnsupportedSuite
+	}
+	if w.Suite != SuiteV2X25519MLKEM768 || len(w.Nonce) != nonceLen {
+		return DEK{}, ErrUnwrap
+	}
+	ss, err := xwingDecapsulate(recipient, w.EphemeralPub)
+	if err != nil {
+		return DEK{}, ErrUnwrap
+	}
+	kk, err := kekInfo(ss, dekWrapInfoV2)
 	if err != nil {
 		return DEK{}, err
 	}

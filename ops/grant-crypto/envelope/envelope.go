@@ -43,17 +43,18 @@ type Suite string
 
 const (
 	// SuiteV1ECDHP256 is the classical suite: AES-256-GCM payloads; the DEK wrapped
-	// by ephemeral-static ECDH on P-256 → HKDF-SHA256 → AES-256-GCM. The only suite
-	// implemented today.
+	// by ephemeral-static ECDH on P-256 → HKDF-SHA256 → AES-256-GCM. Writers emit
+	// this suite.
 	SuiteV1ECDHP256 Suite = "v1-ecdh-p256"
-	// SuiteV2X25519MLKEM768 is the reserved post-quantum suite (a hybrid X25519 +
-	// ML-KEM-768 wrap). The identifier is fixed here so the format is stable; the
-	// suite is NOT yet implemented.
+	// SuiteV2X25519MLKEM768 is the hybrid post-quantum suite: AES-256-GCM payloads
+	// as in v1; the DEK wrapped by X-Wing (ML-KEM-768 + X25519, xwing.go) →
+	// HKDF-SHA256 → AES-256-GCM. Readers open it (WrapDEKHybrid, UnwrapDEKHybrid);
+	// writers do not emit it yet.
 	SuiteV2X25519MLKEM768 Suite = "v2-x25519-mlkem768"
 )
 
 // supported reports whether this build implements the suite.
-func (s Suite) supported() bool { return s == SuiteV1ECDHP256 }
+func (s Suite) supported() bool { return s == SuiteV1ECDHP256 || s == SuiteV2X25519MLKEM768 }
 
 // Generation numbers a release-set's DEK. It increments on every key change
 // (rotation / revoke). Bound into every envelope so cross-generation reuse is

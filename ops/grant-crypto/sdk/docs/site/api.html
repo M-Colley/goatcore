@@ -151,7 +151,7 @@
       </div>
       <div class="note">
         <span class="callout-label">Suite constants</span>
-        <p><code>SUITE_V1 = "v1-ecdh-p256"</code> (the only implemented suite) and <code>SUITE_V2 = "v2-x25519-mlkem768"</code> (reserved, inert). The <code>service</code> and <code>pqc</code> modules are the key-distribution state machine and the reserved post-quantum hybrid wrap respectively &mdash; see <a href="wire.html">Wire format</a> and <a href="security.html#pqc">Security &rarr; FIPS + PQC</a>.</p>
+        <p><code>SUITE_V1 = "v1-ecdh-p256"</code> (what writers emit today) and <code>SUITE_V2 = "v2-x25519-mlkem768"</code> (X-Wing; the Rust core opens it, writers do not emit it yet). The <code>service</code> and <code>pqc</code> modules are the key-distribution state machine and the post-quantum hybrid (X-Wing) wrap respectively &mdash; see <a href="wire.html">Wire format</a> and <a href="security.html#pqc">Security &rarr; FIPS + PQC</a>.</p>
       </div>
 
       <hr>

@@ -36,15 +36,15 @@ func TestSuiteStamped(t *testing.T) {
 }
 
 // TestOpenRejectsUnsupportedSuite proves the envelope fails closed on a suite this
-// build does not implement — a reserved future suite or an empty/absent one — and
-// that it is reported as a capability error, not a decryption failure.
+// build does not implement — an unknown or empty/absent one — and that it is
+// reported as a capability error, not a decryption failure.
 func TestOpenRejectsUnsupportedSuite(t *testing.T) {
 	dek := mustDEK(t)
 	env, err := Seal(dek, "rs", 1, []byte("hello"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []Suite{SuiteV2X25519MLKEM768, "", "v9-made-up"} {
+	for _, s := range []Suite{"", "v9-made-up"} {
 		e := env
 		e.Suite = s
 		if _, err := Open(dek, e, nil); !errors.Is(err, ErrUnsupportedSuite) {
@@ -61,14 +61,40 @@ func TestUnwrapRejectsUnsupportedSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.Suite = SuiteV2X25519MLKEM768
+	w.Suite = "v9-made-up"
 	if _, err := UnwrapDEK(w, rk); !errors.Is(err, ErrUnsupportedSuite) {
-		t.Fatalf("Unwrap with reserved suite: want ErrUnsupportedSuite, got %v", err)
+		t.Fatalf("Unwrap with unknown suite: want ErrUnsupportedSuite, got %v", err)
 	}
 }
 
-// Note: the suite is bound into the AEAD's additional authenticated data (see
-// aad / wrapAAD), so once a *second* supported suite exists, relabelling a
-// ciphertext from one supported suite to another will fail authentication with
-// ErrDecrypt. That direct binding test is added with the second suite; today only
-// the fail-closed guard above is reachable, since exactly one suite is supported.
+// TestSuiteRelabelFailsAuthentication: the suite is bound into the AEAD's
+// additional data, so relabeling a v1 artifact as v2 (both supported) fails
+// authentication rather than being read under the other suite.
+func TestSuiteRelabelFailsAuthentication(t *testing.T) {
+	dek := mustDEK(t)
+	env, err := Seal(dek, "rs", 1, []byte("hello"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.Suite = SuiteV2X25519MLKEM768
+	if _, err := Open(dek, env, nil); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("Open of a v1 envelope relabeled v2: want ErrDecrypt, got %v", err)
+	}
+
+	rk := echKey(t)
+	w, err := WrapDEK(dek, rk.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Suite = SuiteV2X25519MLKEM768
+	if _, err := UnwrapDEK(w, rk); !errors.Is(err, ErrUnwrap) {
+		t.Fatalf("UnwrapDEK of a v1 wrap relabeled v2: want ErrUnwrap, got %v", err)
+	}
+	hk, err := GenerateHybridKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnwrapDEKHybrid(w, hk); !errors.Is(err, ErrUnwrap) {
+		t.Fatalf("UnwrapDEKHybrid of a v1 wrap relabeled v2: want ErrUnwrap, got %v", err)
+	}
+}

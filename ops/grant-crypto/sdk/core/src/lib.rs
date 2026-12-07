@@ -41,9 +41,10 @@ pub mod pqc;
 /// E1 — the key-distribution service core (state machine + assembly; design §3).
 pub mod service;
 
-/// The only implemented suite.
+/// The classical suite (P-256 ECDH wrap). Writers emit this suite.
 pub const SUITE_V1: &str = "v1-ecdh-p256";
-/// Reserved post-quantum suite (not implemented here).
+/// The hybrid post-quantum suite (X-Wing wrap, [`pqc`]). Readers open it; writers
+/// do not emit it yet.
 pub const SUITE_V2: &str = "v2-x25519-mlkem768";
 
 const DEK_WRAP_INFO: &[u8] = b"grant-crypto/dek-wrap/v1";
@@ -86,8 +87,8 @@ pub enum Error {
     AudienceNotApplied,
 }
 
-fn supported(suite: &str) -> bool {
-    suite == SUITE_V1
+pub(crate) fn supported(suite: &str) -> bool {
+    suite == SUITE_V1 || suite == SUITE_V2
 }
 
 // ---- wire structures (base64 byte fields decoded on access) ----
@@ -209,6 +210,10 @@ pub fn unwrap_dek(w: &WrappedDek, member: &SecretKey) -> Result<[u8; KEY_LEN], E
     if !supported(&w.suite) {
         return Err(Error::UnsupportedSuite);
     }
+    if w.suite != SUITE_V1 {
+        // A v2 wrap opens only with the member's hybrid key (pqc::unwrap_dek_v2).
+        return Err(Error::Unwrap);
+    }
     let epk = b64(&w.epk_b64)?;
     let nonce = b64(&w.nonce_b64)?;
     let wct = b64(&w.wct_b64)?;
@@ -294,6 +299,26 @@ pub fn consume(
     let w = bundle.members.get(member_id).ok_or(Error::NoSlot)?;
     let dek = unwrap_dek(w, member)?;
     open_envelope(&dek, env, keyexpr.as_bytes())
+}
+
+/// [`consume`] for a member holding a hybrid (X-Wing) key: the member's slot must
+/// be a v2 wrap; the envelope may carry either suite label.
+pub fn consume_hybrid(
+    bundle: &KeyBundle,
+    env: &Envelope,
+    member_id: &str,
+    member: &pqc::HybridSecret,
+    verify: Option<&VerifyingKey>,
+    keyexpr: &str,
+) -> Result<Vec<u8>, Error> {
+    if let Some(vk) = verify {
+        verify_bundle(bundle, vk)?;
+    }
+    let w = bundle.members.get(member_id).ok_or(Error::NoSlot)?;
+    let mut dek = pqc::unwrap_dek_v2(w, member)?;
+    let out = open_envelope(&dek, env, keyexpr.as_bytes());
+    dek.zeroize();
+    out
 }
 
 // ---- write side (producer + key-service) ----

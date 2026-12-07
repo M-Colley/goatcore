@@ -68,6 +68,17 @@ func main() {
 	if !bytes.Equal(dek[:], bytes.Repeat([]byte{3}, 32)) {
 		panic("Go recovered a different DEK")
 	}
+	hybrid, err := envelope.NewHybridPrivateKey(bytes.Repeat([]byte{5}, 32))
+	must(err)
+	hybridWrap, ok := fixture.Bundle.Members["fixture-hybrid-member"]
+	if !ok || hybridWrap.Suite != envelope.SuiteV2X25519MLKEM768 {
+		panic("Rust writer omitted the v2 member")
+	}
+	hybridDEK, err := envelope.UnwrapDEKHybrid(hybridWrap, hybrid)
+	must(err)
+	if hybridDEK != dek {
+		panic("Go recovered a different DEK from the v2 wrap")
+	}
 	plaintext, err := envelope.Open(dek, fixture.Envelope, []byte("data/fixture/topic"))
 	must(err)
 	if string(plaintext) != "RustCrypto wire fixture" {
@@ -92,5 +103,5 @@ func main() {
 	if _, err = envelope.Open(dek, tagged, []byte("data/fixture/topic")); err == nil {
 		panic("Go accepted a changed generation")
 	}
-	fmt.Println("PASS: independent Go reads Rust PKCS8/SPKI, verifies the signature, unwraps the DEK, opens the payload, and rejects changed context/outsider/signature")
+	fmt.Println("PASS: independent Go reads Rust PKCS8/SPKI, verifies the signature, unwraps the DEK from the v1 and the v2 (X-Wing) slot, opens the payload, and rejects changed context/outsider/signature")
 }

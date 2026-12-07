@@ -48,20 +48,20 @@
           <thead><tr><th>Suite id</th><th>Status</th><th>Payload AEAD</th><th>DEK wrap</th></tr></thead>
           <tbody>
             <tr><td><code>v1-ecdh-p256</code></td><td><strong>implemented</strong></td><td>AES-256-GCM</td><td class="wrap">ephemeral-static ECDH P-256 &rarr; HKDF-SHA256 &rarr; AES-256-GCM</td></tr>
-            <tr><td><code>v2-x25519-mlkem768</code></td><td>provisional (Rust, inert)</td><td>AES-256-GCM</td><td class="wrap">hybrid X25519 + ML-KEM-768 &rarr; KDF &rarr; AES-256-GCM</td></tr>
+            <tr><td><code>v2-x25519-mlkem768</code></td><td><strong>built; readers open it</strong> (Rust core, Go reference); writers do not emit it yet</td><td>AES-256-GCM</td><td class="wrap">X-Wing (ML-KEM-768 + X25519) &rarr; HKDF-SHA256 &rarr; AES-256-GCM</td></tr>
           </tbody>
         </table>
       </div>
       <p>An unknown or absent suite is a hard, fail-closed error (<code>UnsupportedSuite</code>) &mdash; distinct from a decryption failure, and returned before any key operation, so it leaks nothing about keys.</p>
 
-      <h3>v2 hybrid wrap (inert)</h3>
-      <p>The v2 DEK wrap runs <em>both</em> a classical X25519 ephemeral-static exchange and an ML-KEM-768 encapsulation, combining the two shared secrets so confidentiality holds if either KEM is unbroken (harvest-now-decrypt-later defence). The v2 wrapped entry carries <code>{ epk_x25519 (32B), mlkem_ct (1088B), nonce, wct }</code> and needs a hybrid recipient key (an X25519 point plus an ML-KEM encapsulation key) &mdash; a PKI extension over today&rsquo;s EC SVIDs. The combiner is <strong>X-Wing</strong> (<code>draft-connolly-cfrg-xwing-kem</code>, external review 2026-07-29):</p>
+      <h3>v2 hybrid wrap</h3>
+      <p>The v2 DEK wrap runs <em>both</em> a classical X25519 ephemeral-static exchange and an ML-KEM-768 encapsulation, combining the two shared secrets so confidentiality holds if either KEM is unbroken (harvest-now-decrypt-later defence). The KEM is <strong>X-Wing</strong>, the hybrid MLKEM768-X25519 of <code>draft-ietf-hpke-pq</code> (KEM id <code>0x647a</code>; the construction of <code>draft-connolly-cfrg-xwing-kem</code> with the label hashed last). A v2 wrapped entry is the same <code>WrappedDEK</code> object as v1: <code>suite</code> = <code>v2-x25519-mlkem768</code>, <code>epk</code> = the 1120-byte X-Wing ciphertext (<code>ct_M</code> 1088 B &Vert; <code>ct_X</code> 32 B), <code>nonce</code>, <code>wct</code>. It opens only with the member&rsquo;s hybrid key: a 32-byte seed, whose public key is <code>pk_M</code> (1184 B) &Vert; <code>pk_X</code> (32 B) = 1216 B. A bundle may mix v1 and v2 entries, one per member by the member&rsquo;s key type.</p>
       <figure class="codeblock">
-        <figcaption>v2 KEK derivation (X-Wing) — inert, round-trip-tested only</figcaption>
-        <pre><code>xwing_ss = SHA3-256(label ‖ ss_M ‖ ss_X ‖ ct_X ‖ pk_X)   <span class="cmt"># label = the 6 bytes \.//^\</span>
+        <figcaption>v2 KEK derivation (X-Wing)</figcaption>
+        <pre><code>xwing_ss = SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)   <span class="cmt"># label = the 6 bytes \.//^\ (5c2e2f2f5e5c)</span>
 KEK      = HKDF-SHA256(xwing_ss, info = "grant-crypto/dek-wrap/v2")</code></pre>
       </figure>
-      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> (the <code>x-wing</code> crate needs a rand_core version that conflicts with the AES-GCM/P-256 stack). The combiner hashes the label <strong>first</strong>, as revision -04 of the draft did; from revision -05 on, the draft hashes it <strong>last</strong> (<code>SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)</code>). So <code>xwing_ss</code> here is not the current draft&rsquo;s X-Wing shared secret, and an implementation of the current draft, the <code>x-wing</code> crate included, derives a different KEK from the same inputs. Moving v2 to the current draft&rsquo;s order is a wire-format change and takes a new suite id. It is inert and round-trip-tested only. See <a href="security.html#pqc">Security &rarr; FIPS + PQC</a> for the gates that would move it to live.</p>
+      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> in Rust and in the Go reference (<code>envelope/xwing.go</code>). Both are checked against the <code>draft-ietf-hpke-pq</code> test vectors for KEM <code>0x647a</code> (<code>envelope/testdata/xwing-kat.json</code>), and against each other: the Go reference writes a mixed bundle the Rust core opens (<code>envelope/testdata/v2-fixture.json</code>), and the Rust core writes one the Go reference opens. The C ABI and the Go, Python and TypeScript bindings do not open v2 yet (designed). Writers emit v1 until the write suite is switched to v2.</p>
 
       <h2>Structures</h2>
       <p>JSON; byte fields are base64-std. <code>len8</code> is an 8-byte big-endian length prefix; <code>be64</code> is 8-byte big-endian. Length-prefixing makes each concatenation unambiguous.</p>
