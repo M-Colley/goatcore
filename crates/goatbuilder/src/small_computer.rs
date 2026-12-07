@@ -439,12 +439,12 @@ pub(crate) fn judge(model: &str, d: &Delivers, f: &Value) -> Vec<Row> {
         }
     }
     // Whether the default properties hold programs to the provider: reported,
-    // not required. The builder activates the FIPS provider beside the default
-    // one and sets no default properties, so a program that asks for no
-    // provider may still use a non-approved algorithm.
+    // not required. 05-enable-fips.sh enforces them (the default provider not
+    // loaded, fips=yes the default property); a machine it has not enforced
+    // still computes MD5, and the row says so.
     let defaults = match &f["openssl_md5"] {
         Value::String(v) if v == "refused" => "its default properties hold programs to it (MD5 is refused)".to_string(),
-        Value::String(v) if v == "computes" => "its default properties do not hold programs to it (MD5 still computes; the builder sets none)".to_string(),
+        Value::String(v) if v == "computes" => "its default properties do not hold programs to it (MD5 still computes; 05-enable-fips.sh has not enforced them here)".to_string(),
         v => format!("whether its default properties hold programs to it is not read ({})", error(v).unwrap_or_else(|| "no answer".into())),
     };
     if let Some(c) = x.known("/proc/cmdline", &f["cmdline"]) {
@@ -690,7 +690,7 @@ mod tests {
         assert_eq!(detail("primitives"), "aes-xts-plain64 with a 512-bit key; 2 keyslots, every one pbkdf2-sha256");
         assert!(detail("unlock").starts_with("yubikey-hmac; 2 keyslots"), "{}", detail("unlock"));
         assert!(detail("fips").contains("this kernel has no FIPS mode"), "{}", detail("fips"));
-        assert!(detail("fips").contains("do not hold programs to it (MD5 still computes; the builder sets none)"), "{}", detail("fips"));
+        assert!(detail("fips").contains("do not hold programs to it (MD5 still computes; 05-enable-fips.sh has not enforced them here)"), "{}", detail("fips"));
         // Reported, never required: enforced, or not read, the row still holds.
         for (v, says) in [(json!("refused"), "hold programs to it (MD5 is refused)"), (json!({"error": "openssl: cannot load config"}), "not read (openssl: cannot load config)")] {
             let mut f = good();

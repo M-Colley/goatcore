@@ -91,7 +91,22 @@ class PiStepsOnAGrubMachine(unittest.TestCase):
                 self.assertIn(w, status, (printed, w))
 
     def test_the_fips_step_reads_the_scripts_own_last_words(self):
-        self.assertIn('step enable-fips 0 "This image is FIPS-MODE"', TYPE.read_text())
+        src = (RPI / "05-enable-fips.sh").read_text()
+        self.assertIn('step enable-fips 0 "This image is FIPS-ENFORCED"', TYPE.read_text())
+        self.assertIn('This image is FIPS-ENFORCED', src)
+
+    def test_the_rebooted_machine_is_held_to_goat_fips_check(self):
+        src = (RPI / "05-enable-fips.sh").read_text()
+        line = next(l for l in TYPE.read_text().splitlines() if l.strip().startswith("step fips-enforced "))
+        self.assertIn("sc_fips_check", line)
+        for word in re.findall(r'"([^"!][^"]*)"', line.split(" -- ")[0]):
+            if word.startswith("goat FIPS: "):
+                # the check's last line, with the release and certificate the script pins
+                self.assertIn('OSSL_FIPS_VERSION="3.1.2"', src)
+                self.assertIn('OSSL_FIPS_CMVP_CERTIFICATE="4985"', src)
+            else:
+                # a check goat-fips-check prints as PASS <name>
+                self.assertIn('"%s' % word.removeprefix("PASS "), src, word)
 
 
 def judge(doctor_output):

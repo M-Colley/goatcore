@@ -14,8 +14,9 @@
 #     AES-256-XTS, PBKDF2-SHA256 with 600000 iterations, its key from a .lek file;
 #   - 04-bind-tang.sh: Clevis bound to a tangd on this machine, trusted by thumbprint,
 #     and the machine then unlocks at boot with no one there;
-#   - 05-enable-fips.sh: the OpenSSL FIPS provider built and active, fips=1 set, SSH
-#     held to FIPS-approved algorithms.
+#   - 05-enable-fips.sh: the OpenSSL FIPS Provider 3.1.2 (CMVP 4985) built and enforced
+#     (the default provider not loaded, fips=yes the default property), fips=1 set, SSH
+#     held to FIPS-approved algorithms; after the reboot goat-fips-check proves it.
 # The one thing added for the VM: an initramfs script that, while `goat.hold` is on the
 # kernel command line, waits for /run/goat-continue, so the harness can do over SSH what
 # a person does at the Pi's initramfs prompt. It is taken away before Tang is bound.
@@ -228,6 +229,12 @@ sc_fips() {
   vm_ssh 'sudo DEBIAN_FRONTEND=noninteractive bash /usr/local/share/goat/05-enable-fips.sh 2>&1 | tail -40'
 }
 
+# goat-fips-check, as 05 installs it, on the rebooted machine: the module loaded and
+# enforced, and a TLS handshake through it.
+sc_fips_check() {
+  vm_ssh 'sudo /usr/local/sbin/goat-fips-check 2>&1'
+}
+
 type_cases() {
   step tang-server 0 "signing key thumbprint" -- sc_tang
   step prepared-as-03 0 "sbin/cryptsetup" "sbin/encrypt-rootfs.sh" "bin/dropbear" "goat-vm-hold" -- sc_prepare
@@ -236,8 +243,9 @@ type_cases() {
   step root-opened 0 "the root is open" "/dev/mapper/rootfs" "LUKS2" "aes-xts-plain64" "keysize: 512" -- sc_open
   step bind-tang 0 "keyslot" "pbkdf2-sha256, 600000 iterations" "the Tang binding opens" "holds clevis" -- sc_bind_tang
   step unlocked-unattended 0 "the system answers" "/dev/mapper/rootfs" "!goat.hold" -- sc_reboot_unattended
-  step enable-fips 0 "This image is FIPS-MODE" "!FIPS provider still not active" -- sc_fips
+  step enable-fips 0 "This image is FIPS-ENFORCED" "goat-fips-check passes" "!FIPS provider still not active" -- sc_fips
   step unlocked-unattended-fips 0 "the system answers" "/dev/mapper/rootfs" "fips=1" -- sc_reboot_unattended
+  step fips-enforced 0 "PASS the default provider is not loaded" "PASS MD5 is refused" "goat FIPS: OpenSSL FIPS Provider 3.1.2 enforced, CMVP certificate 4985" "!FAIL" -- sc_fips_check
   # Every row but the board: a VM is not a Raspberry Pi 5.
   step doctor-live 0 "the one refused row: small-computer $NODE board" -- sc_doctor_live
   type_cleanup

@@ -9,7 +9,7 @@ Builds an encrypted, NVMe-bootable, FIPS-mode-hardened Ubuntu Server 24.04 golde
 - **YubiKey HMAC tap-to-boot** unlock (script `04-enroll-yubikey.sh`). Touch YubiKey at boot → Pi unlocks. Original passphrase remains in LUKS slot 0 as recovery.
 - NVMe boot support (SD → NVMe clone)
 - SSH hardened (key-only, no root login, FIPS-restricted ciphers)
-- OpenSSL FIPS provider built from OpenSSL's FIPS-validated release (3.5.9, held to the sha256 in `05-enable-fips.sh`) + activated; the system's OpenSSL loads it
+- OpenSSL FIPS Provider 3.1.2 (CMVP certificate 4985), built from OpenSSL's release (held to the sha256 in `05-enable-fips.sh`) and enforced: the system's OpenSSL loads only it and the base provider, with `fips=yes` the default property; `goat-fips-check` proves it at runtime
 - Cloud-init disabled after first boot (prevents re-run on clones, prevents netplan regeneration)
 - Skip `04-enroll-yubikey.sh` if you'd rather just type the LUKS passphrase at every boot — the rest of the build still works.
 
@@ -25,13 +25,20 @@ These are layered on per-deployment by application-specific Ansible playbooks.
 
 ---
 
-## How this image is FIPS-mode
+## How this image uses a validated module
 
-> **Compliance scope:** this image is **FIPS-MODE** (uses FIPS-approved
-> algorithms only) — it is **NOT** NIST CMVP-validated. There is no
-> certificate number for this build. For a CMVP-stamped image you need
-> Ubuntu Pro (`pro enable fips-updates`). The free path here gives you
-> the same algorithmic posture without the audit paperwork.
+> **Compliance scope:** the system's OpenSSL runs on the **OpenSSL FIPS
+> Provider 3.1.2, CMVP certificate 4985**, enforced: the default provider
+> is not loaded and `fips=yes` is the default property, so a program on
+> the system's libcrypto gets approved algorithms from the module or none.
+> The certificate is recorded in `/etc/goat/fips-module`, and
+> `sudo goat-fips-check` proves the module, the enforcement and a TLS
+> handshake through it. CMVP 4985's tested environments are x86-64 and
+> Apple M1 platforms; on a Pi the unmodified module runs on a platform
+> the certificate does not list. Outside the module: the kernel's crypto
+> (LUKS), dropbear in the initramfs, OpenSSH's own ed25519 code, and any
+> program that carries its own crypto (Python's built-in hashes, Go
+> binaries) rather than calling the system's libcrypto.
 >
 > **One caveat — kernel layer:** Ubuntu's `linux-raspi` kernel ships
 > without `CONFIG_CRYPTO_FIPS=y`, so `fips=1` on the cmdline is silently
@@ -58,9 +65,9 @@ graph TB
     end
 
     subgraph L2["Layer 2 — OpenSSL 3 FIPS provider"]
-        FIPS[fips.so · OpenSSL 3.5.9 validated release, built by its security policy]
+        FIPS[fips.so · OpenSSL FIPS Provider 3.1.2 · CMVP 4985 · built by its security policy]
         CNF[fipsmodule.cnf · integrity HMAC · self-tests run at each load]
-        OSSL[openssl.cnf · FIPS provider activated beside the default · no default_properties]
+        OSSL[openssl.cnf · fips + base providers only · default_properties = fips=yes]
     end
 
     subgraph L3["Layer 3 — Disk encryption · LUKS2"]
@@ -100,7 +107,8 @@ graph TB
 | 1 | Kernel | `fips=1` boot param activates FIPS-mode crypto API + POST self-tests | `/boot/firmware/cmdline.txt` |
 | 2a | OpenSSL provider | FIPS module binary (`fips.so`) | `/usr/lib/aarch64-linux-gnu/ossl-modules/fips.so` |
 | 2b | OpenSSL self-tests | The module's integrity HMAC, written by the release's `make install_fips`; the provider runs its self-tests each time it loads | `/usr/lib/ssl/fipsmodule.cnf` |
-| 2c | OpenSSL activation | `fips_sect` provider loaded and activated beside the default provider; no `default_properties` are set, so a program that asks for no provider can still use a non-approved algorithm (`openssl dgst -md5` works) | `/usr/lib/ssl/openssl.cnf` |
+| 2c | OpenSSL enforcement | `fips` and `base` providers loaded, the default provider not loaded, `default_properties = fips=yes`: a program that asks for no provider gets the module's approved algorithms or fails (`openssl dgst -md5` is refused) | `/usr/lib/ssl/openssl.cnf` |
+| 2d | Record and runtime proof | The module, its version and CMVP certificate (4985); `goat-fips-check` reads it and proves the module is loaded, enforced and serves a TLS 1.3 handshake | `/etc/goat/fips-module`, `/usr/local/sbin/goat-fips-check` |
 | 3 | Disk encryption | AES-256-XTS · PBKDF2 (NOT argon2id) · SHA-256 | LUKS2 header on `/dev/nvme0n1p2` |
 | 4 | SSH | Ciphers / MACs / KEX / HostKeyAlgs / PubkeyAcceptedAlgs all restricted | `/etc/ssh/sshd_config.d/10-fips.conf` |
 | 5 | dropbear-initramfs | Default: kept (uses FIPS-approved algos but bundles libtomcrypt instead of validated OpenSSL FIPS provider). For strict mode: `FIPS_PURGE_DROPBEAR=1 bash 05-enable-fips.sh` | `/etc/dropbear/initramfs/` |
@@ -127,8 +135,9 @@ Notably **excluded** (and would break if used): MD5, SHA-1 (signatures), 3DES, R
 After `05-enable-fips.sh` finishes and you reboot:
 
 ```bash
-# 1. OpenSSL FIPS provider is active (THIS IS THE ONE THAT MATTERS)
-openssl list -providers                                  # → fips ... status: active
+# 1. OpenSSL runs on the FIPS module, enforced (THIS IS THE ONE THAT MATTERS)
+sudo goat-fips-check                                     # → every line PASS, then
+                                                         #   goat FIPS: OpenSSL FIPS Provider 3.1.2 enforced, CMVP certificate 4985
 
 # 2. SSH is restricted to FIPS-approved suites
 sshd -T | grep -E '^(ciphers|macs|kexalgorithms) '
