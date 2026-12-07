@@ -17,4 +17,4 @@ works; the hook fails when the restart fails.
 A step before it writes `inventory/<site>-goat-relay-alias.ini` when the
 overlay keeps none. On a goatnet whose relays run the NetBird relay container,
 `goatbuilder standup <env> --site <site> --from 7 --to 7` replaces it on the
-same certificate. `goat-standup.sh` runs the same rows (#2692).
+same certificate. `goat-standup.sh` runs the same rows. First shipped in 0.18.3. (#2692)
