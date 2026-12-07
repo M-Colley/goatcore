@@ -57,7 +57,11 @@ goatbuilder doctor --browser-tests         # also require the live rows' browser
 
 `--site` runs the static required-input scan over every play the site's
 standup reaches and lists each missing input at once, before any host is
-touched. It takes 6 to 13 seconds per site.
+touched. It takes 6 to 13 seconds per site. At a joining site
+(`goatnet_founder: false`), whose machines `join-node` builds, the scan reads
+`join-node`'s plan for the site's first core, the first host of its core group
+in the inventory, instead of standup's. A refusal `join-node` would make for
+that machine is the row's `FAIL`.
 
 **Success:** every row `ok`, exit 0. Each `FAIL` row carries a `fix:` line.
 

@@ -3417,6 +3417,22 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     Ok(ev)
 }
 
+/// The plan of a joining site's first core machine, printed as `join-node
+/// --dry-run` prints its phases (`=== Phase <n> [<kind>] <label> ===`, then the
+/// command): what the input scan behind `doctor --site` reads at a joining
+/// site, whose machines are join-node's (standup refuses it, GB-611). `node` is
+/// the first host of the site's core group in the inventory, and the
+/// environment the one goatbuilder.yaml declares the site in. A refusal
+/// join-node would make for that machine is returned as the error.
+pub(crate) fn first_core_plan_text(repo: &Path, site: &str, node: &str) -> Result<String> {
+    let cfg = config::load(&repo.join("ops/goatbuilder/goatbuilder.yaml"))?;
+    let Some(env) = cfg.environments.iter().find(|e| e.sites.iter().any(|s| s.name == site)) else {
+        return Err(goat_errors::coded("GB-247", format!("site '{site}' is not declared for any environment in ops/goatbuilder/goatbuilder.yaml, so join-node has no plan for it")).into());
+    };
+    let o = Options { ack: "", env: &env.name, site, node, class: "core", address: None, pass_var: None, via: "mesh", from: 0, to: 99, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main, bundle: None };
+    Ok(plan(repo, &o)?.into_iter().map(|p| format!("=== Phase {} [{}] {} ===\n    {}\n", p.n, p.kind, p.label, p.cmd)).collect())
+}
+
 /// Every command the plan runs, in order: the door when `--via door`, then
 /// each phase that is not a manual step (whose text is for a person). What
 /// `goatbuilder inputs join-node` must give a source for.

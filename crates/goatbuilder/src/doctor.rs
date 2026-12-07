@@ -2436,9 +2436,31 @@ fn chromium_installed() -> bool {
 /// Every input a standup of `site` will reach, from one static scan
 /// (ops/scripts/standup-required-inputs.py, the same check goat-standup.sh runs as a
 /// phase-0 gate): one FAIL row per missing input or unset secret, all at once.
+/// A joining site's machines are join-node's (standup refuses it, GB-611), so
+/// there the scan reads join-node's plan for the site's first core instead.
 pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
     let script = repo.join("ops/scripts/standup-required-inputs.py");
-    let out = Cmd::new("python3").arg(&script).arg(site).arg("--json").current_dir(repo).output();
+    let mut cmd = Cmd::new("python3");
+    cmd.arg(&script).arg(site).arg("--json").current_dir(repo);
+    // Kept until the scan has read it; removed when dropped.
+    let mut _plan_file = None;
+    if crate::joinnode::site_is_joiner(repo, site) {
+        let group = format!("{}_hosts", site.replace('-', "_"));
+        let Some(node) = crate::standup::inventory_hosts(repo, &[&group], false).into_iter().next() else {
+            return vec![refused("inputs", format!("{site} joins a goatnet, so the input scan reads join-node's plan for its first core, the first host of {group}, and the inventory names no host of {group}"), &format!("declare the site's first core under [{group}] in ops/ansible/inventory/mgmt-hosts.ini, then run this again"))];
+        };
+        let text = match crate::joinnode::first_core_plan_text(repo, site, &node) {
+            Ok(t) => t,
+            Err(e) => return vec![refused("inputs", format!("{site} joins a goatnet, so the input scan reads join-node's plan for its first core, and join-node refuses it: {e:#}"), "fix what join-node names, then run this again")],
+        };
+        let file = PlanFile(std::env::temp_dir().join(format!("goatbuilder-join-node-plan-{site}-{}.txt", std::process::id())));
+        if let Err(e) = std::fs::write(&file.0, text) {
+            return vec![refused("inputs", format!("cannot write join-node's plan for {site} where the scan reads it ({}): {e}", file.0.display()), "free space in the temporary directory, then run this again")];
+        }
+        cmd.arg("--plan-file").arg(&file.0);
+        _plan_file = Some(file);
+    }
+    let out = cmd.output();
     let out = match out {
         Ok(o) => o,
         Err(e) => return vec![refused("inputs", format!("cannot run {}: {e}", rel(repo, &script)), "install python3 with PyYAML")],
@@ -2451,6 +2473,15 @@ pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
         }
     };
     site_input_rows(site, &v)
+}
+
+/// A plan written for the input scan to read, removed when dropped.
+struct PlanFile(PathBuf);
+
+impl Drop for PlanFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 fn site_input_rows(site: &str, v: &serde_json::Value) -> Vec<Check> {
@@ -3679,6 +3710,59 @@ mod tests {
         assert_eq!(rows.iter().filter(|r| !r.ok).count(), 3);
         assert!(rows.iter().any(|r| r.detail.contains("alpha_zone")));
         assert!(rows.iter().any(|r| r.detail.contains("GALAXY_ALPHA_SECRET")));
+    }
+
+    /// A joining site's machines are join-node's: standup refuses it (GB-611),
+    /// so `doctor --site` scans join-node's plan for its first core instead of
+    /// failing on an empty scan. The joiner's own missing inputs are still
+    /// named, and a portal its pins declare absent is not asked for.
+    #[test]
+    fn site_inputs_at_a_joining_site_scan_its_join_node_plan() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let t = tempfile::tempdir().unwrap();
+        let w = |rel: &str, body: &str| {
+            let f = t.path().join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, body).unwrap();
+        };
+        let copy = |rel: &str| {
+            let out = Command::new("cp").arg("-R").arg(repo.join(rel)).arg(t.path().join(rel)).status().unwrap();
+            assert!(out.success(), "copy {rel}");
+        };
+        std::fs::create_dir_all(t.path().join("ops/ansible")).unwrap();
+        copy("ops/scripts");
+        copy("ops/goatbuilder");
+        // The scan reads the plays where its own checkout keeps them; the
+        // site's values are this checkout's.
+        for e in std::fs::read_dir(repo.join("ops/ansible")).unwrap().flatten() {
+            let name = e.file_name();
+            if name != "group_vars" && name != "inventory" {
+                let rel = format!("ops/ansible/{}", name.to_string_lossy());
+                copy(&rel);
+            }
+        }
+        w("ops/goatbuilder/goatbuilder.yaml", "schema: goatbuilder/v1\npreset: full\nrepo:\n  source: example-org/goatnet-from-scratch\n  image_namespace: ghcr.io/example-org\ncomponents:\n  zenoh-router:\n    declared_in: declared/pins.yaml\nenvironments:\n  - name: zagros\n    converger: push-ansible\n    sites:\n      - name: alpha\n        role: founder\n        classes:\n          core: {}\n      - name: beta\n        role: joiner\n        joins: alpha\n        classes:\n          core: {}\npromotion:\n  path:\n    - name: zagros\n      kind: rung\n      environment: zagros\n");
+        w("ops/ansible/group_vars/alpha_hosts/vars.yml", "goatnet_founder: true\nparticipates_in_spock: true\npublic_mgmt_fqdn: netbird.alpha.example\n");
+        w("ops/ansible/group_vars/beta_hosts/vars.yml", "goatnet_founder: false\njoin_founder_site: alpha\nparticipates_in_spock: true\nsite_dns_zone: beta.example\nsite_enrollment_dns: netbird.alpha.example\nnetbird_version: \"0.75.1\"\nmesh_ip_a: \"192.0.2.20\"\n");
+        // What join-node needs declared at a joiner that runs its own SPIRE
+        // server (ADR 1164), and its key service a standby (GB-487).
+        w("ops/ansible/group_vars/beta_hosts/spire.yml", "spire_server_bind_address: 192.0.2.20\ngoat_zenoh_extra_ca_paths: [\"/opt/spire/data/server/spire-ca.pem\"]\nspire_trust_sync_router_trust_file: \"/etc/beta-zenoh/tls/ca-root-cert.pem\"\nspire_trust_sync_restart_containers: [\"beta-zenoh-router\"]\n");
+        w("ops/ansible/group_vars/beta_hosts/grant_keyd.yml", "grant_keyd_standby: true\n");
+        w("ops/ansible/inventory/mgmt-hosts.ini", "[mgmt_hosts:children]\nalpha_hosts\nbeta_hosts\n[alpha_hosts]\nmgmt-alpha-01 ansible_host=192.0.2.10\n[beta_hosts]\nmgmt-beta-01 ansible_host=192.0.2.20\n");
+        w("ops/enrollment/manifests/beta-certs.yaml", "site_id: beta\nout_dir: /s/beta-leaves\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n");
+        w("ops/dns/beta/mesh-hosts", "# beta mesh DNS\n100.127.0.2 isitup.beta.beta.example\n");
+        w("ops/pins/fleet-pins.yaml", "goatnets:\n  zagros:\n    members: [alpha_hosts, beta_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"ghcr.io/example-org/goat-zenoh-portal@sha256:0\"\n    deviations:\n      beta_hosts:\n        absent: true\n        reason: this site runs no portal\n");
+        let rows = site_inputs(t.path(), "beta");
+        let all = rows.iter().map(|r| format!("{} {} {}", r.ok, r.name, r.detail)).collect::<Vec<_>>().join("\n");
+        assert!(!all.contains("produced no result"), "the scan read a plan:\n{all}");
+        assert!(!all.contains("join-node refuses"), "join-node plans the joiner's first core:\n{all}");
+        // mgmt-host-baseline.yml, join-node's phase 5, needs it and the site sets none.
+        assert!(rows.iter().any(|r| !r.ok && r.detail.contains("admin_authorized_keys")), "the joiner's own gaps are named:\n{all}");
+        assert!(!all.contains("portal_cert_sign_ca_id"), "no portal key at a site whose pins declare the portal absent:\n{all}");
+        // A joiner the inventory names no machine of has no first core to plan.
+        w("ops/ansible/inventory/mgmt-hosts.ini", "[mgmt_hosts:children]\nalpha_hosts\n[alpha_hosts]\nmgmt-alpha-01 ansible_host=192.0.2.10\n");
+        let rows = site_inputs(t.path(), "beta");
+        assert!(rows.len() == 1 && !rows[0].ok && rows[0].detail.contains("names no host of beta_hosts"), "{:?}", rows.iter().map(|r| &r.detail).collect::<Vec<_>>());
     }
 
     #[test]
