@@ -51,7 +51,13 @@ Steps, in order; each refuses with its catalog code and exit 1:
              replication sets and forwarded origins and no initial copy; so is
              the founder's subscription from the node, when its slot on the
              node is lost. Then, with the subscription from the founder
-             disabled, every table of its replication sets is truncated here
+             disabled, where the founder and the node both run the change
+             journal (ADR 1290; --catch-up copy turns this off), the
+             founder's journal is applied here from the node's watermark
+             (cj.batch_since there, cj.apply here, a batch at a time, by each
+             row's origin commit time), and the copy plan is read after it: a
+             table that now holds the founder's rows is not copied. Then
+             every table of its replication sets that still differs is truncated here
              in one statement in repair mode (not replicated), copied again
              (spock.sub_resync_table without its own truncate, which cascades
              to the tables that reference the one copied, and those are not
@@ -88,6 +94,9 @@ Steps, in order; each refuses with its catalog code and exit 1:
              roles are dropped; the disabled subscriptions are enabled again, and they
              and the founder's re-created subscription from the node read
              replicating
+             Where the reseed step applied the founder's journal, it is
+             applied once more, for what the founder wrote between the plan
+             and the slot the subscription took
   replay     each row to replay is written again here, parents before
              children, each in its own statement; it then replicates to the
              founder. A row already here as exported is counted, not written.
@@ -1392,6 +1401,94 @@ def owner_copy(node, site, db, fsub, tables, marker):
     return len(tables)
 
 
+# ---- catch-up from the change journal (ADR 1290) -------------------------------
+#
+# Where the founder runs the change journal (ops/postgres/change-journal), the
+# reseed step first applies the founder's journal on the node, by watermark,
+# after the subscription from the founder is disabled and before it decides
+# what to copy. The copy plan then compares each table with the founder as it
+# always does, so a table the journal brought to the founder's rows is left
+# alone and any other table is copied as before: a table the founder does not
+# journal, one the node changed itself, or one whose delete markers the founder
+# pruned. Nothing is truncated on the journal's word; the digests decide. The
+# synced step applies the journal once more, after every copy is over and the
+# subscription replicates, for the changes the founder made between the
+# compare and the slot the subscription took. The node only reads the
+# founder's journal; nothing is written at the founder but cj.settle().
+JOURNAL_BATCH = 2000
+
+
+def journal_missing(side, db, role):
+    """Why `side` cannot take part in a journal catch-up in `db` as `role`
+    ('source' serves batches, 'target' applies them), or '' when it can."""
+    if role == "source":
+        sql = """SELECT CASE WHEN pg_catalog.to_regnamespace('cj') IS NULL THEN 'no change journal'
+                            WHEN pg_catalog.to_regprocedure('cj.batch_since(bigint,integer)') IS NULL
+                              OR pg_catalog.to_regprocedure('cj.settle()') IS NULL THEN 'a change journal without cj.batch_since or cj.settle'
+                            ELSE '' END;"""
+    else:
+        sql = """SELECT CASE WHEN pg_catalog.to_regnamespace('cj') IS NULL THEN 'no change journal'
+                            WHEN pg_catalog.to_regprocedure('cj.apply(text,jsonb)') IS NULL THEN 'a change journal without cj.apply'
+                            ELSE '' END;"""
+    why = side.one(db, sql)
+    if why == "" and role == "source" and side.one(db, "SELECT count(*) FROM cj.tracked;") == "0":
+        why = "a change journal that tracks no table"
+    return why
+
+
+def journal_catch_up(node, site, db, source, label):
+    """Apply `source`'s journal from the founder on the node in `db`, from the
+    node's watermark for it, batch by batch, until a batch is empty. Returns
+    (entries read, the seq reached)."""
+    site.q(db, "BEGIN; SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('cj.settle')); SELECT cj.settle(); COMMIT;")
+    have = node.one(db, f"SELECT coalesce((SELECT seq FROM cj.watermark WHERE source = {lit(source)}), 0);")
+    cursor = int(have or 0)
+    top = int(site.one(db, "SELECT coalesce(max(seq), 0) FROM cj.journal;") or 0)
+    if top < cursor:
+        # The founder's journal numbers below what the node applied: it was
+        # installed again. Read it from the start; an entry the node already
+        # holds is skipped by its commit time.
+        print(f"{label}: {db}: the founder's journal ends at {top}, below the node's watermark {cursor} for {source}: read from the start")
+        cursor = 0
+    start, read = cursor, 0
+    while True:
+        batch = site.one(db, f"SELECT cj.batch_since({lit(cursor)}::bigint, {JOURNAL_BATCH})::text;")
+        entries = json.loads(batch or "[]")
+        if not entries:
+            break
+        last = max(int(e["seq"]) for e in entries)
+        if last <= cursor:
+            raise RuntimeError(f"{db}: the founder's journal served entries at or below {cursor} after it: nothing was applied from that batch")
+        node.q(db, f"CALL cj.apply({lit(source)}, {lit(batch)}::jsonb);")
+        read += len(entries)
+        cursor = last
+    print(f"{label}: {db}: the founder's journal applied from {start} to {cursor}: {read} entries (an entry older than the node's row is skipped)")
+    return read, cursor
+
+
+def journal_untracked(site, db, sets):
+    """The tables of `sets` at the founder that its journal does not track."""
+    return [r[0] for r in site.q(db, f"""SELECT DISTINCT {name_sql('t.set_reloid')}
+                                         FROM spock.replication_set_table t
+                                         JOIN spock.replication_set r ON r.set_id = t.set_id
+                                         JOIN spock.local_node l ON l.node_id = r.set_nodeid
+                                         WHERE r.set_name = ANY({arr(sets)})
+                                           AND NOT EXISTS (SELECT 1 FROM cj.tracked c WHERE c.relid = t.set_reloid) ORDER BY 1;""")]
+
+
+def journal_choice(catch_up, again, source_why, target_why):
+    """'journal', or why the full copy is used, for one database of the reseed step."""
+    if catch_up != "journal":
+        return "--catch-up copy"
+    if again:
+        return "an earlier run of this step truncated it, and its copy stands"
+    if source_why:
+        return f"the founder has {source_why}"
+    if target_why:
+        return f"the node has {target_why}"
+    return "journal"
+
+
 def step_reseed(node, site, peers, j, a):
     dbs = lost_dbs(j)
     quiet(node, [d["db"] for d in dbs])
@@ -1413,9 +1510,12 @@ def step_reseed(node, site, peers, j, a):
     # truncate is in no slot, and a run that stopped in between must still
     # copy it.
     refreshed = j.get("reseed").get("refreshed", [])
+    # The databases whose founder's journal was applied before the copy plan,
+    # with how far: the synced step applies it once more from there.
+    caught = j.get("reseed").get("caught", {})
 
     def save():
-        j.put("reseed", ok=False, paused=paused, copy_roles=roles, truncated=truncated, copied=copied, refreshed=refreshed)
+        j.put("reseed", ok=False, paused=paused, copy_roles=roles, truncated=truncated, copied=copied, refreshed=refreshed, caught=caught)
     if truncated:
         # The node's own rows went with an earlier run's truncate: they are in
         # the accepted export, which the replay step writes back. Compared
@@ -1514,8 +1614,20 @@ def step_reseed(node, site, peers, j, a):
         # a table that is the same as the founder's then stays the same, since
         # every later change reaches it through the subscription.
         node.q(db, f"SELECT spock.sub_disable({lit(fsub)}, immediate := true);")
-        plan = plan_copy(node, site, d)
         again = db in truncated and db in copied
+        choice = journal_choice(getattr(a, "catch_up", "journal"), again,
+                                journal_missing(site, db, "source") if not again else "",
+                                journal_missing(node, db, "target") if not again else "")
+        if choice == "journal":
+            untracked = journal_untracked(site, db, d["founder_sub"]["sets"])
+            if untracked:
+                print(f"reseed: {db}: the founder's journal does not track {', '.join(untracked)}: copied if they differ")
+            n, seq = journal_catch_up(node, site, db, d["site_node"], "reseed")
+            caught[db] = {"source": d["site_node"], "entries": n, "seq": seq}
+            save()
+        else:
+            print(f"reseed: {db}: the full copy plan, without the change journal: {choice}")
+        plan = plan_copy(node, site, d)
         if again and fresh:
             # The subscription from the founder was created again in this run
             # (its slot was lost while the step was stopped): a change the
@@ -1614,7 +1726,7 @@ def step_reseed(node, site, peers, j, a):
         node.q(db, f"SELECT spock.sub_enable({lit(fsub)}, immediate := true);")
         print(f"reseed: {db} {fsub}: {len(copy)} tables copied again from the founder"
               + ("" if again else f"; {len(plan['same'])} left alone, the same as the founder's: {', '.join(plan['same']) or 'none'}"))
-    return {"paused": paused, "copy_roles": roles, "truncated": truncated, "copied": copied, "refreshed": refreshed}
+    return {"paused": paused, "copy_roles": roles, "truncated": truncated, "copied": copied, "refreshed": refreshed, "caught": caught}
 
 
 def step_synced(node, site, peers, j, a):
@@ -1651,6 +1763,11 @@ def step_synced(node, site, peers, j, a):
                               + ("; the subscription from the founder is disabled, so nothing copies: run the reseed step again, which resumes the copy" if off else ""))
             time.sleep(2)
         print(f"synced: {db} {sub}: replicating, every table copied")
+        # The founder's changes between the copy plan's compare and the slot
+        # the subscription took are in its journal: applied once more, now
+        # that no table is being copied.
+        if db in j.get("reseed").get("caught", {}):
+            journal_catch_up(node, site, db, j.get("reseed")["caught"][db]["source"], "synced")
         # The copy is over: each side's copy role is dropped, found by its
         # name, not the journal; a step run again after a stop drops the rest.
         for label, side in (("node", node), ("founder", site)):
@@ -1960,6 +2077,64 @@ def self_test():
     except RuntimeError:
         pass
     assert list(RUN) == list(STEPS)
+    # Catch-up from the change journal: which path each database takes.
+    assert journal_choice("journal", False, "", "") == "journal"
+    assert journal_choice("copy", False, "", "") == "--catch-up copy"
+    assert journal_choice("journal", True, "", "") .startswith("an earlier run of this step truncated it")
+    assert journal_choice("journal", False, "no change journal", "") == "the founder has no change journal"
+    assert journal_choice("journal", False, "", "a change journal without cj.apply") == "the node has a change journal without cj.apply"
+
+    class JSide:
+        """A founder serving journal batches, or a node applying them."""
+        def __init__(self, entries=(), watermark=0, why="", tracked="3"):
+            self.entries, self.watermark, self.why, self.tracked = list(entries), watermark, why, tracked
+            self.applied, self.settled = [], 0
+
+        def q(self, db, sql, raw=False):
+            sql = shown(sql)
+            if "cj.settle()" in sql:
+                self.settled += 1
+            m = re.match(r"CALL cj.apply\('([^']*)', '(.*)'::jsonb\);$", sql, re.S)
+            if m:
+                self.applied.append((m.group(1), json.loads(m.group(2).replace("''", "'"))))
+            return []
+
+        def one(self, db, sql):
+            sql = shown(sql)
+            if "to_regnamespace" in sql:
+                return self.why
+            if "count(*) FROM cj.tracked" in sql:
+                return self.tracked
+            if "FROM cj.watermark" in sql:
+                return str(self.watermark)
+            if "max(seq)" in sql:
+                return str(max([e["seq"] for e in self.entries], default=0))
+            m = re.search(r"cj.batch_since\('(\d+)'::bigint, (\d+)\)", sql)
+            if m:
+                after, lim = int(m.group(1)), int(m.group(2))
+                return json.dumps([e for e in self.entries if e["seq"] > after][:lim])
+            raise AssertionError(sql)
+    entries = [{"seq": i, "relname": "public.peers", "key": {"id": str(i)}} for i in range(1, 2 * JOURNAL_BATCH + 2)]
+    founder, target = JSide(entries), JSide(watermark=5)
+    assert journal_catch_up(target, founder, "netbird", "zagros_a", "t") == (2 * JOURNAL_BATCH + 1 - 5, 2 * JOURNAL_BATCH + 1)
+    assert founder.settled == 1 and [src for src, _ in target.applied] == ["zagros_a"] * 2
+    assert target.applied[0][1][0]["seq"] == 6 and len(target.applied[0][1]) == JOURNAL_BATCH
+    # A founder whose journal numbers below the node's watermark was installed again: read from the start.
+    founder, target = JSide(entries[:3]), JSide(watermark=900)
+    assert journal_catch_up(target, founder, "netbird", "zagros_a", "t") == (3, 3)
+    # An empty journal applies nothing; a batch that does not move forward stops the run.
+    assert journal_catch_up(JSide(), JSide(), "netbird", "zagros_a", "t") == (0, 0)
+    stuck = JSide(entries[:2])
+    stuck.one = lambda db, sql, s0=stuck.one: '[{"seq": 1}]' if "batch_since" in shown(sql) else s0(db, sql)
+    try:
+        journal_catch_up(JSide(watermark=1), stuck, "netbird", "zagros_a", "t")
+        raise AssertionError("a batch at or below the watermark was applied")
+    except RuntimeError as err:
+        assert "at or below 1" in str(err)
+    # Whether a side can take part.
+    assert journal_missing(JSide(why="no change journal"), "netbird", "source") == "no change journal"
+    assert journal_missing(JSide(tracked="0"), "netbird", "source") == "a change journal that tracks no table"
+    assert journal_missing(JSide(tracked="0"), "netbird", "target") == ""
     j = Journal(None)
     j.put("lost", ok=True, dbs=[{"db": "netbird"}])
     assert lost_dbs(j)[0]["db"] == "netbird" and j.get("size") == {}
@@ -2605,6 +2780,8 @@ def main():
     ap.add_argument("--size-fraction", type=float, default=0.25)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--accept", default="", metavar="DIGEST")
+    ap.add_argument("--catch-up", dest="catch_up", choices=("journal", "copy"), default="journal",
+                    help="reseed: apply the founder's change journal (ADR 1290) before deciding what to copy, where both sides run it (journal, the default); or the copy plan alone (copy)")
     ap.add_argument("--copy-as", dest="copy_as", choices=("subscription", "owner"), default="subscription",
                     help="reseed step: copy as the subscription's roles through Spock's table copy (default), or as the "
                          "node's own superuser in one transaction, for a site whose replication login is not a superuser")

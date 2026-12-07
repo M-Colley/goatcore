@@ -9,3 +9,4 @@ ops/ansible/roles/postgres-spock-plan/tasks/main.yml  the deploy plan reads the 
 ops/scripts/join-readiness.py  GB-585's free-disk floor (8 GiB, or twice the cap it reads from each site) is a disk requirement, not a statement of the configured cap
 docs/reference/errors/GB-585.md  GB-585's free-disk floor (8 GiB, or twice the cap read from the site) is a disk requirement, not a statement of the configured cap
 ops/errors/catalog.d/GB-585.yaml  GB-585's free-disk floor (8 GiB, or twice the cap read from the site) is a disk requirement, not a statement of the configured cap
+ops/postgres/spock/tests/journal-catch-up/run.sh  the lab test sets a small cap on purpose, to invalidate a slot quickly; it is not a statement of the configured cap

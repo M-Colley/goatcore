@@ -13,6 +13,8 @@ on:
     paths:
       - 'ops/postgres/spock/**'
       - 'ops/scripts/spock-reseed.py'
+      # The reseed step applies the change journal (journal-catch-up below).
+      - 'ops/postgres/change-journal/sql/**'
       - 'ops/ansible/site-seed-from-peer.yml'
       - 'ops/ansible/templates/seed-from-peer-*'
       - 'ops/ansible/roles/revocation-ledger-bootstrap/**'
@@ -494,6 +496,37 @@ jobs:
         env:
           IMAGE: postgres-spock:smoke
         run: ops/postgres/spock/tests/exporter-every-database/run.sh
+
+  journal-catch-up:
+    # spock-reseed.py's reseed step applies the founder's change journal (ADR
+    # 1290) before its copy plan: two Spock sites, the founder's slot for the
+    # other lost, and only the table the journal does not track is copied.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
+      - name: A site whose slot was lost catches up from the founder's journal
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/spock/tests/journal-catch-up/run.sh
 
   forward-origins:
     # A subscription with forward_origins set in a mesh replicates in a loop.

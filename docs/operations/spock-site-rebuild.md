@@ -209,6 +209,17 @@ drops, keeps nothing; run the step again. No connection string changes and no
 role is given anything. Step 6 then deletes the marker as before. Test:
 `ops/postgres/spock/tests/owner-copy/run.sh`.
 
+Where the founder and the site both run the change journal (ADR 1290,
+`ops/ansible/roles/change-journal`), step 5 first applies the founder's journal
+on the site from the site's watermark, and only then compares each table with
+the founder: a table the journal brought to the founder's rows is not truncated
+or copied, and the rest are copied as above (a table the founder's journal does
+not track, one the site changed itself, or one whose delete markers the founder
+pruned). Its output names both. Step 6 applies the journal once more, for what
+the founder wrote while the subscription took its slot. Nothing is written at
+the founder but `cj.settle()`. `--catch-up copy` turns this off. Test:
+`ops/postgres/spock/tests/journal-catch-up/run.sh`.
+
 A subscription that reads `replicating` while tables it is copying stay
 unfinished is reported by spock-drift-watch
 (`spock_table_sync_pending_tables`) and alerts as `SpockTableCopyStuck`.
