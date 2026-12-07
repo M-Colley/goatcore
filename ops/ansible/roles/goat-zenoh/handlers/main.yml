@@ -16,6 +16,7 @@
       - -d
       - --force-recreate
   changed_when: true
+  when: not (goat_zenoh_restart_owed | default(false) | bool)
 
 # The restart above runs at the end of the play, after the role's own
 # 'Wait for zenoh REST endpoint' task has already passed against the old
@@ -36,3 +37,25 @@
   delay: 3
   until: goat_zenoh_health_after_restart.status == 200
   listen: Restart zenoh router
+  when: not (goat_zenoh_restart_owed | default(false) | bool)
+
+# The owed restart. With goat_zenoh_restart_owed on (a CA stage of a peering whose
+# phase 12 restarts together), the router does not restart here: the handler records
+# the restart this host owes, in the format goat-zenoh-edge's owed restart uses (the
+# stack's directory, then the files to remove once it has restarted: none), and the
+# last play of peering-republisher.yml restarts the router, the edge and the
+# republisher in one task. Its core then changes its leaf in the same moment its edge
+# changes the CA it trusts, so the flow stops once. A later owed restart replaces the
+# mark.
+- name: Owe zenoh router restart
+  ansible.builtin.shell:
+    cmd: >-
+      mkdir -p "$OWED" && printf '%s\n' "$PROJECT" > "$OWED/$STACK.tmp"
+      && mv "$OWED/$STACK.tmp" "$OWED/$STACK"
+  environment:
+    OWED: "{{ goat_restart_owed_dir | default('/var/lib/goat/restart-owed') }}"
+    STACK: "{{ zenoh_stack }}"
+    PROJECT: "{{ goat_zenoh_compose_path | dirname }}"
+  changed_when: true
+  listen: Restart zenoh router
+  when: goat_zenoh_restart_owed | default(false) | bool

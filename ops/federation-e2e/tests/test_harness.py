@@ -2419,8 +2419,28 @@ def readmit_core_may_be_unchanged_checks():
     check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a changed live config with no restart")
     bad = judge(unchanged, "2")
     check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a core deploy that failed")
+    # A restart handler that only printed its name (skipped) is no restart.
+    skipped = changed.replace("RUNNING HANDLER [goat-zenoh : Restart zenoh router] ***\nchanged: [xab-core]\n",
+                              "RUNNING HANDLER [goat-zenoh : Restart zenoh router] ***\nskipping: [xab-core]\n")
+    bad = judge(skipped)
+    check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a changed live config whose restart handler skipped")
+    # With the restart owed (ADMIT_RESTART_OWED=1), the router restarts in phase 12's joint
+    # restart: the deploy must have written the owed mark and not restarted the router.
+    owed = skipped.replace("xab-core : ok", "RUNNING HANDLER [goat-zenoh : Owe zenoh router restart] ***\nchanged: [xab-core]\nxab-core : ok")
+    def judge_owed(out):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "out"); write_text(f, out)
+            return subprocess.run(["bash", "-c", (m.group(0) if m else "") + '\nADMIT_RESTART_OWED=1 core_readmit_judge "$1" 0', "x", f], capture_output=True, text=True)
+    ok = judge_owed(owed)
+    check(m is not None and ok.returncode == 0 and "owed" in ok.stdout, f"engine.sh: core_readmit_judge refuses a changed live config whose restart is owed: {ok.stdout.strip()} {ok.stderr.strip()[-200:]}")
+    bad = judge_owed(changed)
+    check(m is not None and bad.returncode != 0, "engine.sh: core_readmit_judge passes a router restarted now when the restart was to be owed")
+    ok = judge_owed(unchanged)
+    check(m is not None and ok.returncode == 0, "engine.sh: core_readmit_judge refuses an owed re-admission that changes nothing the router reads")
     body = re.search(r"^admit_by_role\(\) \{.*?^\}$", eng, re.S | re.M)
     body = body.group(0) if body else ""
+    check('-e goat_zenoh_restart_owed=true' in body and 'ADMIT_RESTART_OWED' in body,
+          "engine.sh: admit_by_role does not pass goat_zenoh_restart_owed to the core deploy when ADMIT_RESTART_OWED=1")
     check('--expect-in "Restart zenoh router"' in body and "ADMIT_READMIT" in body and "core_readmit_judge" in body,
           "engine.sh: admit_by_role does not keep the restart required on a first admission and judge a re-admission with core_readmit_judge")
     rot = read_text(os.path.join(ROOT, "units", "rotation.sh"))

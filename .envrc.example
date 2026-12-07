@@ -534,6 +534,9 @@ export ADMIT_AUDIT_MEMORY_RESERVATION=""
 # ops/federation-e2e/lib/engine.sh
 export ADMIT_READMIT=""
 
+# ops/federation-e2e/lib/engine.sh
+export ADMIT_RESTART_OWED=""
+
 # ops/ci/check-adr-status-vs-code.sh
 export ADR_STATUS_BASELINE=""
 

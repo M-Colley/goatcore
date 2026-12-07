@@ -1357,10 +1357,18 @@ elif "zenoh-deploy.yml" in a:
     # The role restarts the router when the render changes or admission asks
     # (goat_zenoh_admit_restart); "norestart" stands for a run that does not.
     ask = "goat_zenoh_admit_restart=true" in a
+    owed = "goat_zenoh_restart_owed=true" in a
     log("deploy asks for the restart" if ask else "deploy without asking for the restart")
     out = ["PLAY [core_router] ****", "", "TASK [goat-zenoh : Render zenoh docker-compose.yml] ****",
            "changed: [xaa-core]" if "compose-changed" in md else "ok: [xaa-core]", ""]
-    if (changed or ask) and "norestart" not in md:
+    if (changed or ask) and owed:
+        # goat_zenoh_restart_owed: the role marks the restart owed; phase 12's
+        # joint restart (peering-republisher.yml, below) restarts the router.
+        log("deploy owes the restart")
+        open(ROOT + "/owed", "w").write("owed\n")
+        out += ["RUNNING HANDLER [goat-zenoh : Restart zenoh router] ****", "skipping: [xaa-core]", "",
+                "RUNNING HANDLER [goat-zenoh : Owe zenoh router restart] ****", "changed: [xaa-core]", ""]
+    elif (changed or ask) and "norestart" not in md:
         n = int(re.search(r'"Id": "c([0-9]+)"', open(ROOT + "/docker.json").read()).group(1)) + 1
         with open(ROOT + "/docker.json", "w") as f:
             f.write('[{"Id": "c%d", "State": {"Running": %s, "StartedAt": "2026-12-04T00:00:0%dZ"}}]\n' % (n, "false" if "down" in md else "true", n))
@@ -1371,6 +1379,20 @@ elif "zenoh-deploy.yml" in a:
             out += ["FAILED - RETRYING: [xaa-core]: Wait for zenoh router after restart (%d retries left)." % n for n in (60, 59)]
             out += ["fatal: [xaa-core]: FAILED! => {\"msg\": \"Status code was -1\"}" if "waitfatal" in md else "ok: [xaa-core]", ""]
     sys.stdout.write("\n".join(out + ["PLAY RECAP ****"]) + "\n")
+elif "peering-republisher.yml" in a:
+    md = mode()
+    if "p12fail" in md:
+        sys.exit(2)
+    # The last play restarts what is owed: a restart keeps the container's id
+    # and starts it again; "norestart" stands for one that did not happen.
+    if os.path.exists(ROOT + "/owed") and "norestart" not in md:
+        cur = open(ROOT + "/docker.json").read()
+        cid = re.search(r'"Id": "(c[0-9]+)"', cur).group(1)
+        n = open(LOG).read().count("joint restart of the owed core") + 1
+        with open(ROOT + "/docker.json", "w") as f:
+            f.write('[{"Id": "%s", "State": {"Running": %s, "StartedAt": "2026-12-04T01:00:%02dZ"}}]\n' % (cid, "false" if "down" in md else "true", n))
+        os.remove(ROOT + "/owed")
+        log("joint restart of the owed core")
 "##;
 
 /// `ansible-inventory`, standing in on PATH: logs how it was called, fails
@@ -1569,6 +1591,19 @@ fn refragment(w: &World, fragment: &str) -> String {
     let (out, _) = w.run(&["plan", "hello-ally"]);
     assert!(out.status.success(), "{}", says(&out));
     plan_hash(w)
+}
+
+/// How the journal confirms the admission placed (`<work>/state.json`).
+fn journal_text(w: &World) -> String {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(w.work.join("state.json")).unwrap_or_default()).unwrap_or_default();
+    v["confirmations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["kind"] == "admission-placed")
+        .map(|c| c["how"].as_str().unwrap_or("").to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn role_run(w: &World, bin: &Path, extra: &[&str]) -> (std::process::Output, serde_json::Value) {
@@ -2319,10 +2354,9 @@ fn a_compose_file_that_changes_after_approval_is_refused() {
     }
 }
 
-/// Admission always restarts the router, and checks it came up: a new
-/// container, running, after the role's wait for it passed. A re-run whose
-/// render changes nothing (the core already holds it from a run whose
-/// restart failed) restarts all the same.
+/// Admission always asks for the router's restart, and a deploy, which runs
+/// on through phase 12, owes it to phase 12's joint restart and checks after
+/// it that the router was restarted and runs.
 #[test]
 fn admission_always_restarts_the_router_and_checks_it_came_up() {
     let w = world();
@@ -2334,26 +2368,50 @@ fn admission_always_restarts_the_router_and_checks_it_came_up() {
     std::fs::write(w.root.path().join("mode"), "norestart").unwrap();
     let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-196") && says(&out).contains("not recreated"), "{}", says(&out));
-    // The re-run: the core already holds the render, so the dry run changes
-    // nothing; the restart is still asked for and checked.
-    std::fs::remove_file(w.root.path().join("mode")).unwrap();
+    // Deploy runs on through phase 12, so the restart is owed to its joint
+    // restart and checked after it.
+    assert!(says(&out).contains("GB-196") && says(&out).contains("was not restarted"), "{}", says(&out));
+    // Admission asked the role for the restart, owed to phase 12.
+    assert!(w.log().contains("deploy asks for the restart"), "{}", w.log());
+    assert!(w.log().contains("-e goat_zenoh_admit_restart=true") && w.log().contains("-e goat_zenoh_restart_owed=true"), "{}", w.log());
+    // A run that stops before phase 12's check passes is finished by the next:
+    // an_owed_restart_left_by_a_stopped_run_is_finished_by_the_next.
+}
+
+/// A run that stops between admission and phase 12 leaves the admission
+/// journaled as placed with its restart owed, which is not done: the next run
+/// admits again, phase 12 restarts the router, and only its check after phase
+/// 12 records the admission as restarted.
+#[test]
+fn an_owed_restart_left_by_a_stopped_run_is_finished_by_the_next() {
+    let w = world();
+    let (bin, _) = slot_pool_core(&w);
+    let plan = ready(&w, true);
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
+    std::fs::write(w.root.path().join("mode"), "p12fail").unwrap();
+    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    assert!(!out.status.success(), "{}", says(&out));
+    assert!(w.root.path().join("owed").exists(), "the restart stays owed on the core");
+    let journal = journal_text(&w);
+    assert!(journal.contains("placed, restart owed to phase 12"), "{journal}");
+    std::fs::remove_file(w.root.path().join("mode")).unwrap();
     w.clear_log();
     let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(w.log().contains("deploy asks for the restart"), "{}", w.log());
-    assert!(w.log().contains("-e goat_zenoh_admit_restart=true"), "{}", w.log());
-    assert!(says(&out).contains("c2") && says(&out).contains("running"), "{}", says(&out));
+    assert!(!says(&out).contains("nothing placed, nothing restarted"), "{}", says(&out));
+    assert!(w.log().contains("joint restart of the owed core") && says(&out).contains("is running"), "{}\n{}", w.log(), says(&out));
+    let journal = journal_text(&w);
+    assert!(!journal.contains("placed, restart owed to phase 12") && journal.contains("restarted"), "{journal}");
 }
 
 /// A router recreated but not running, or whose wait did not pass, is
 /// reported (GB-196), never confirmed.
 #[test]
 fn a_router_that_does_not_come_up_is_reported() {
-    for (mode, what) in [("down", "not running"), ("nowait", "Wait for zenoh router after restart"), ("waitfatal", "ended 'fatal: [xaa-core]")] {
+    {
+        let (mode, what) = ("down", "not running");
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         let plan = ready(&w, true);
@@ -2364,6 +2422,66 @@ fn a_router_that_does_not_come_up_is_reported() {
         let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
         assert!(says(&out).contains("GB-196") && says(&out).contains(what), "{mode}: {}", says(&out));
+    }
+}
+
+/// `ready`, then the peering declared with two drivers and a new plan: the
+/// core driver's deploy admits at phase 10 and stops at 11 for the edge
+/// driver, so this run never reaches phase 12's joint restart.
+fn ready_two_drivers(w: &World) -> String {
+    ready(w, true);
+    let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
+    let text = std::fs::read_to_string(&cfg).unwrap();
+    let declared = text.replace("    edge_class: edge\n", "    edge_class: edge\n    drivers: two\n");
+    assert_ne!(declared, text, "the fixture's hello-ally entry moved");
+    std::fs::write(&cfg, declared).unwrap();
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    plan_hash(w)
+}
+
+/// A run that does not reach phase 12's joint restart (two drivers: the core
+/// driver stops at 11) owes nothing: admission restarts the router itself and
+/// checks it came up (src/federate/mod.rs, the owe gate at phase 10).
+#[test]
+fn admission_in_a_run_that_stops_before_phase_12_restarts_the_router_now() {
+    let w = world();
+    let (bin, _) = slot_pool_core(&w);
+    let plan = ready_two_drivers(&w);
+    let (out, _) = review(&w, &bin, &plan);
+    assert!(out.status.success(), "{}", says(&out));
+    let digest = digest_of(&w);
+    w.clear_log();
+    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    assert_eq!(w.state()["phases"]["10"]["outcome"], "passed", "{}\n{}", says(&out), w.state());
+    assert!(w.log().contains("deploy asks for the restart") && !w.log().contains("deploy owes the restart"), "{}", w.log());
+    assert!(w.log().contains("-e goat_zenoh_admit_restart=true") && !w.log().contains("goat_zenoh_restart_owed"), "{}", w.log());
+    assert!(!w.root.path().join("owed").exists(), "nothing is owed on the core");
+    assert!(says(&out).contains("c2") && says(&out).contains("running"), "{}", says(&out));
+    assert!(!journal_text(&w).contains("restart owed to phase 12"), "{}", journal_text(&w));
+}
+
+/// On the restart-now path, a router not recreated, recreated but not
+/// running, or whose wait did not pass, is reported (GB-196), never confirmed.
+#[test]
+fn a_router_restarted_now_that_does_not_come_up_is_reported() {
+    for (mode, what) in [
+        ("norestart", "not recreated"),
+        ("down", "not running"),
+        ("nowait", "Wait for zenoh router after restart"),
+        ("waitfatal", "ended 'fatal: [xaa-core]"),
+    ] {
+        let w = world();
+        let (bin, _) = slot_pool_core(&w);
+        let plan = ready_two_drivers(&w);
+        let (out, _) = review(&w, &bin, &plan);
+        assert!(out.status.success(), "{mode}: {}", says(&out));
+        let digest = digest_of(&w);
+        std::fs::write(w.root.path().join("mode"), mode).unwrap();
+        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        assert!(!out.status.success(), "{mode}: {}", says(&out));
+        assert!(says(&out).contains("GB-196") && says(&out).contains(what), "{mode}: {}", says(&out));
+        assert!(!w.log().contains("goat_zenoh_restart_owed"), "{mode}: {}", w.log());
     }
 }
 

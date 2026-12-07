@@ -202,6 +202,12 @@ pub enum TaskClass {
 /// the render and the leaf change nothing (a re-run after a failed restart).
 pub const ADMIT_RESTART_VAR: &str = "goat_zenoh_admit_restart";
 
+/// The extra variable that owes the router's restart (`=true`): the role's
+/// restart handler writes the core's mark in /var/lib/goat/restart-owed
+/// instead of recreating the router, and the last play of
+/// peering-republisher.yml restarts it beside the edge and the republisher.
+pub const RESTART_OWED_VAR: &str = "goat_zenoh_restart_owed";
+
 /// The render task's name.
 pub const RENDER_TASK: &str = "Render zenoh config.json5 directly (slot-pool mode)";
 
@@ -331,6 +337,11 @@ pub const ADMIT_TASKS: &[(&str, &str, TaskClass)] = &[
         "Render zenoh docker-compose.yml",
         TaskClass::Fixed,
     ),
+    (
+        "goat-zenoh",
+        "An owed restart refuses a changed compose file",
+        TaskClass::Read,
+    ),
 ];
 
 /// The role's handlers the render and the leaf notify: they run whatever the
@@ -338,6 +349,7 @@ pub const ADMIT_TASKS: &[(&str, &str, TaskClass)] = &[
 pub const RESTART_HANDLERS: &[&str] = &[
     "Restart zenoh router",
     "Wait for zenoh router after restart",
+    "Owe zenoh router restart",
 ];
 
 /// Whether a task or handler (`role : name` banner) may report a change in
@@ -1772,6 +1784,17 @@ impl RoleCore {
         self.play_cmd_with(repo, false, None, true).replacen(
             "--tags ",
             &format!("-e {ADMIT_RESTART_VAR}=true --tags "),
+            1,
+        )
+    }
+
+    /// Admission's run when the run goes on through phase 12: the same subset
+    /// as [`Self::admit_restart_cmd`], with the restart owed to phase 12's joint
+    /// restart ([`RESTART_OWED_VAR`]).
+    pub fn admit_owe_cmd(&self, repo: &Path) -> String {
+        self.admit_restart_cmd(repo).replacen(
+            "--tags ",
+            &format!("-e {RESTART_OWED_VAR}=true --tags "),
             1,
         )
     }
@@ -4755,6 +4778,19 @@ mod tests {
             .check_cmd_with_vars(r.path(), Path::new("/w/v.json"))
             .contains(ADMIT_RESTART_VAR));
         assert!(!c.play_cmd(r.path(), false).contains(ADMIT_RESTART_VAR));
+    }
+
+    /// The owed restart asks for the restart and for it to be owed to phase
+    /// 12's joint restart; the restart run now never owes it.
+    #[test]
+    fn the_owed_restart_asks_for_the_restart_owed() {
+        let r = checkout(&[INV, GV]);
+        let c = find(r.path(), "zagros_core").unwrap().unwrap();
+        let owe = c.admit_owe_cmd(r.path());
+        assert!(owe.contains(&format!("-e {ADMIT_RESTART_VAR}=true ")), "{owe}");
+        assert!(owe.contains(&format!("-e {RESTART_OWED_VAR}=true ")), "{owe}");
+        assert!(!c.admit_restart_cmd(r.path()).contains(RESTART_OWED_VAR));
+        assert!(!c.check_cmd_full_diff(r.path()).contains(RESTART_OWED_VAR));
     }
 
     /// The rendered configuration names the CA bundle the router loads, and

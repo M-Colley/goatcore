@@ -804,8 +804,11 @@ PY
   if [ "${ADMIT_READMIT:-}" = 1 ]; then
     # A rotation admits the same peering again (rot_admit): the core may hold the same
     # peering, fragment and leaf, and then no restart is owed (core_readmit_judge).
-    local co="$WORK/$s/core-readmit-$them.out"
-    rec "s$n-$s-$them-core-role-admits" -- bash -c "core_deploy $s > '$co' 2>&1; rc=\$?; cat '$co'; core_readmit_judge '$co' \$rc"
+    # With ADMIT_RESTART_OWED=1 (a CA stage whose phases 11 to 13 follow), the core's
+    # restart is owed to phase 12's joint restart, beside its edge's.
+    local co="$WORK/$s/core-readmit-$them.out" owe=""
+    [ "${ADMIT_RESTART_OWED:-}" = 1 ] && owe="-e goat_zenoh_restart_owed=true"
+    rec "s$n-$s-$them-core-role-admits" -- bash -c "core_deploy $s $owe > '$co' 2>&1; rc=\$?; cat '$co'; ADMIT_RESTART_OWED='${ADMIT_RESTART_OWED:-}' core_readmit_judge '$co' \$rc"
   else
     rec "s$n-$s-$them-core-role-admits" --expect-in "Restart zenoh router" -- bash -c "core_deploy $s"
   fi
@@ -813,12 +816,26 @@ PY
 
 # The verdict on a core deploy that admits a peering again ($1 its output, $2 its exit): it
 # succeeded, and when it changed the router's live config (the role's F-258 publish task) it
-# restarted the router; when it changed nothing the router reads, no restart is owed.
+# restarted the router, or, with ADMIT_RESTART_OWED=1, recorded the restart owed to phase
+# 12 and did not restart; when it changed nothing the router reads, no restart is owed.
 core_readmit_judge() { # $1 output file, $2 exit status
   [ "$2" = 0 ] || { echo "the core deploy exited $2"; return 1; }
-  if sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '/^TASK /{t=$0} /^changed:/ && t ~ /F-258 \| publish assembled live config/ {f=1} END {exit !f}'; then
-    grep -q 'Restart zenoh router' "$1" || { echo "the live config changed and the router was not restarted"; return 1; }
-    echo "the live config changed and the router restarted"
+  local plain ran owed
+  plain="$(sed 's/\x1b\[[0-9;]*m//g' "$1")"
+  # handler_changed <name>: the handler ran and reported changed (not skipped).
+  handler_changed() { printf '%s\n' "$plain" | awk -v h="$1" '/^(TASK|RUNNING HANDLER) /{t=$0} /^changed:/ && index(t, h) {f=1} END {exit !f}'; }
+  if printf '%s\n' "$plain" | awk '/^TASK /{t=$0} /^changed:/ && t ~ /F-258 \| publish assembled live config/ {f=1} END {exit !f}'; then
+    ran=0; owed=0
+    handler_changed "goat-zenoh : Restart zenoh router]" && ran=1
+    handler_changed "goat-zenoh : Owe zenoh router restart]" && owed=1
+    if [ "${ADMIT_RESTART_OWED:-}" = 1 ]; then
+      [ "$ran" = 0 ] || { echo "the router restarted now, but its restart was to be owed to phase 12"; return 1; }
+      [ "$owed" = 1 ] || { echo "the live config changed and no restart was owed"; return 1; }
+      echo "the live config changed and the router's restart is owed to phase 12"
+    else
+      [ "$ran" = 1 ] || { echo "the live config changed and the router was not restarted"; return 1; }
+      echo "the live config changed and the router restarted"
+    fi
   else
     echo "this admission changes nothing the router reads: no restart owed"
   fi

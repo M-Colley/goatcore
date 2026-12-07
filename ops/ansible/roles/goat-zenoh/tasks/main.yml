@@ -1069,7 +1069,22 @@
     src: "docker-compose.yml.j2"
     dest: "{{ goat_zenoh_compose_path }}"
     mode: "0644"
+  register: _goat_zenoh_compose
   notify: Restart zenoh router
+
+# An owed restart (goat_zenoh_restart_owed) is a `docker compose restart` of the running
+# container, which does not read a changed compose file. A run that changes it must
+# recreate the router itself.
+- name: An owed restart refuses a changed compose file
+  tags: [zenoh-admit]
+  ansible.builtin.assert:
+    that:
+      - not (goat_zenoh_restart_owed | default(false) | bool) or _goat_zenoh_compose is not changed
+    fail_msg: >-
+      {{ goat_zenoh_compose_path }} changed in this run, and an owed restart does not
+      recreate the router from it; run again without goat_zenoh_restart_owed so the
+      router is recreated now
+    quiet: true
 
 # ---- Boot-race healer ---------------------------------------------
 # The router's host-port publish is pinned to the netbird mesh IP, which

@@ -1716,6 +1716,12 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             // Confirmation 2, when asked for: the command admits the edge on
             // our core after the person approves what it admits.
             if let (10, Some(r), true) = (ph.n, run.as_mut(), admit::active(s)) {
+                // This run goes on through phase 12 as one driver, whose last play
+                // restarts what is owed together: admission owes the core's restart.
+                s.owe_core_restart = !two_drivers
+                    && s.edge.is_none()
+                    && s.runs(12, o.from, o.to)
+                    && phases.iter().any(|p| p.n == 12 && p.cmd.contains(" -e goat_peering_restart_together=true"));
                 let env_name = o.env.map(String::from).or_else(|| cfg.peerings.iter().find(|p| p.with == o.with).map(|p| p.environment.clone())).unwrap_or_default();
                 let step = admit::admit(repo, &r.paths, o.with, &env_name, &edge_group, s, &mut r.state, &r.id.clone());
                 checks.extend(step.rows);
@@ -1913,6 +1919,21 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     r.end(ph, state::Outcome::Failed, &d);
                     exit = EXIT_REFUSED;
                     break;
+                }
+            }
+            // Phase 12 restarted the core router admission owed: it runs now.
+            if ph.n == 12 {
+                if let Some(owed) = admit::owed_core_from_journal(&r.state) {
+                    let c = admit::owed_core_check(repo, &owed);
+                    let failed = (!c.ok).then(|| c.detail.clone());
+                    checks.push(c);
+                    if let Some(d) = failed {
+                        r.end(ph, state::Outcome::Failed, &d);
+                        exit = EXIT_REFUSED;
+                        break;
+                    }
+                    let id = r.id.clone();
+                    admit::owed_core_done(&mut r.state, &id, &owed);
                 }
             }
             // Phase 14's summary names a package still waiting unconfirmed, in
