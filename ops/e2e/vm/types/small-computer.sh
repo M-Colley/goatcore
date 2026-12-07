@@ -24,6 +24,9 @@
 # architecture, and this is not a Raspberry Pi 5, so that row fails, as declared below.
 # The bench Pi is a later hardware row.
 TARGET=breakglass
+# With RUN_HOST these cases run on a real machine (gate row J12 on hardware): its root on
+# NVMe partition 1 as here, its initramfs reached at its own address on port 22, and the
+# Tang server at an address it reaches (TANG_BIND, TANG_HOST, TANG_PORT).
 VM_ROOT_BUS=nvme
 # The whole root partition is encrypted: a smaller disk is a shorter run.
 VM_DISK_SIZE=8G
@@ -36,9 +39,17 @@ SC="$REPO/ops/rpi-base-image"
 # The root's passphrase, made for this run alone; the recovery keyslot keeps it.
 SC_PASS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 
-# The VM's initramfs, reached as root through dropbear on the VM's SSH port.
+# The VM's initramfs, reached as root through dropbear on the VM's SSH port. A real
+# machine's (RUN_HOST) is reached at its address on port 22 with RUN_HOST_KEY, held to the
+# dropbear host key sc_prepare read on it over its verified SSH (initramfs_known_hosts).
 sc_initramfs() {
-  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes -i "$VM_WORK/key" -p "$VM_PORT" root@127.0.0.1 "$@"
+  local -a kh=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null) at=(-i "$VM_WORK/key" -p "$VM_PORT" root@127.0.0.1)
+  if [ -n "${RUN_HOST:-}" ]; then
+    [ -s "$VM_WORK/initramfs_known_hosts" ] || { echo "no dropbear host key read on ${RUN_HOST#*@}"; return 1; }
+    kh=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$VM_WORK/initramfs_known_hosts")
+    at=(-i "$RUN_HOST_KEY" -p 22 "root@${RUN_HOST#*@}")
+  fi
+  ssh "${kh[@]}" -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes "${at[@]}" "$@"
 }
 
 # sc_wait <initramfs|system> <seconds>: wait until that answers on the VM's SSH port.
@@ -67,25 +78,36 @@ sc_tang_find() {
 # Read by run.sh before the VM is made: what the tang-server step needs on this machine.
 type_preflight() {
   local tangd keygen t
+  # A real machine reaches no loopback here: it needs the address the server listens at
+  # (TANG_BIND) and the one it reaches (TANG_HOST), before anything is encrypted.
+  sc_tang_where || return 1
   sc_tang_find || return 1
   for t in jose socat; do command -v "$t" >/dev/null 2>&1 || { echo "no $t on this machine (package $t)"; return 1; }; done
 }
 
-# tangd on this machine, on a free loopback port, which the VM reaches at 10.0.2.2.
+sc_tang_where() {
+  if [ -n "${RUN_HOST:-}" ] && { [ -z "${TANG_HOST:-}" ] || [ -z "${TANG_BIND:-}" ]; }; then
+    echo "a real machine needs TANG_HOST and TANG_BIND: the address it reaches the Tang server at, and the one the server listens at"; return 1
+  fi
+}
+
+# tangd on this machine, on a free loopback port, which the VM reaches at 10.0.2.2; for a
+# real machine at TANG_BIND (and TANG_PORT, when given), which it reaches at TANG_HOST.
 sc_tang() {
   local tangd keygen p
+  sc_tang_where || return 1
   sc_tang_find || return 1
   mkdir -p "$WORK/tang"; "$keygen" "$WORK/tang" >/dev/null
-  TANG_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
-  setsid socat "TCP-LISTEN:$TANG_PORT,bind=127.0.0.1,reuseaddr,fork" "EXEC:$tangd $WORK/tang" 2>/dev/null &
+  TANG_PORT="${TANG_PORT:-$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')}"
+  setsid socat "TCP-LISTEN:$TANG_PORT,bind=${TANG_BIND:-127.0.0.1},reuseaddr,fork" "EXEC:$tangd $WORK/tang" 2>/dev/null &
   TANG_PID=$!
   for p in "$WORK"/tang/*.jwk; do
     grep -q '"sign"' "$p" && TANG_THP="$(jose jwk thp -i "$p")"
   done
   [ -n "${TANG_THP:-}" ] || { echo "tangd-keygen made no signing key in $WORK/tang"; return 1; }
-  for p in $(seq 1 20); do curl -sf "http://127.0.0.1:$TANG_PORT/adv" >/dev/null && break; sleep 0.5; done
-  curl -sf "http://127.0.0.1:$TANG_PORT/adv" >/dev/null || { echo "tangd does not answer"; return 1; }
-  echo "tangd at http://10.0.2.2:$TANG_PORT for the VM, signing key thumbprint $TANG_THP"
+  for p in $(seq 1 20); do curl -sf "http://${TANG_BIND:-127.0.0.1}:$TANG_PORT/adv" >/dev/null && break; sleep 0.5; done
+  curl -sf "http://${TANG_BIND:-127.0.0.1}:$TANG_PORT/adv" >/dev/null || { echo "tangd does not answer"; return 1; }
+  echo "tangd at http://${TANG_HOST:-10.0.2.2}:$TANG_PORT for the machine, signing key thumbprint $TANG_THP"
 }
 
 # As 03 and 03b prepare the Pi: cryptsetup, e2fsck and resize2fs in the initramfs,
@@ -108,7 +130,7 @@ chmod +x /etc/initramfs-tools/hooks/luks_hooks
 grep -q '^CRYPTSETUP=y' /etc/initramfs-tools/initramfs.conf || echo 'CRYPTSETUP=y' >> /etc/initramfs-tools/initramfs.conf
 sed -i '/^IP=/d' /etc/initramfs-tools/initramfs.conf; echo 'IP=dhcp' >> /etc/initramfs-tools/initramfs.conf
 mkdir -p /etc/dropbear/initramfs /usr/local/share/goat
-printf '%s\n' '$(cat "$VM_WORK/key.pub")' > /etc/dropbear/initramfs/authorized_keys
+printf '%s\n' '$(cat "$KEY_PUB")' > /etc/dropbear/initramfs/authorized_keys
 chmod 600 /etc/dropbear/initramfs/authorized_keys
 cat > /etc/initramfs-tools/scripts/init-premount/goat-vm-hold <<'H'
 #!/bin/sh
@@ -120,6 +142,11 @@ H
 chmod +x /etc/initramfs-tools/scripts/init-premount/goat-vm-hold
 printf 'GRUB_CMDLINE_LINUX="\$GRUB_CMDLINE_LINUX goat.hold"\n' > /etc/default/grub.d/91-goat-vm-hold.cfg
 VM
+  # A real machine: its initramfs's dropbear host key, read here over the verified SSH.
+  if [ -n "${RUN_HOST:-}" ]; then
+    vm_ssh 'sudo dropbearkey -y -f /etc/dropbear/initramfs/dropbear_ed25519_host_key' | grep '^ssh-ed25519 ' | awk -v h="${RUN_HOST#*@}" '{print h, $1, $2}' > "$VM_WORK/initramfs_known_hosts"
+    [ -s "$VM_WORK/initramfs_known_hosts" ] || { echo "no dropbear host key read on ${RUN_HOST#*@}"; return 1; }
+  fi
   vm_ssh 'sudo tee /usr/local/share/goat/encrypt-rootfs.sh >/dev/null' < "$SC/helper-scripts/encrypt-rootfs.sh"
   vm_ssh 'sudo sh -eu' <<'VM'
 update-grub 2>&1 | tail -1
@@ -156,7 +183,7 @@ sc_bind_tang() {
   vm_ssh 'sudo tee /usr/local/share/goat/04-bind-tang.sh >/dev/null' < "$SC/04-bind-tang.sh"
   printf '%s' "$SC_PASS" | vm_ssh 'sudo sh -c "umask 077; cat > /root/vm.lek"'
   local rc=0
-  vm_ssh "sudo rm -f /etc/default/grub.d/91-goat-vm-hold.cfg && sudo update-grub >/dev/null 2>&1 && sudo TANG_URL=http://10.0.2.2:$TANG_PORT TANG_THP=$TANG_THP ROOT_PART=$ROOT_PART LUKS_KEY_FILE=/root/vm.lek bash /usr/local/share/goat/04-bind-tang.sh" || rc=$?
+  vm_ssh "sudo rm -f /etc/default/grub.d/91-goat-vm-hold.cfg && sudo update-grub >/dev/null 2>&1 && sudo TANG_URL=http://${TANG_HOST:-10.0.2.2}:$TANG_PORT TANG_THP=$TANG_THP ROOT_PART=$ROOT_PART LUKS_KEY_FILE=/root/vm.lek bash /usr/local/share/goat/04-bind-tang.sh" || rc=$?
   vm_ssh 'sudo rm -f /root/vm.lek'
   return "$rc"
 }

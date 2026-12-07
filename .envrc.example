@@ -3153,7 +3153,7 @@ export RP_LEDGER=""
 # ops/e2e/system.sh
 export RUNNER_ENVIRONMENT=""
 
-# ops/e2e/vm/run.sh
+# ops/e2e/vm/run.sh, ops/e2e/vm/types/small-computer.sh
 export RUN_HOST=""
 
 # ops/e2e/vm/run.sh
@@ -3400,7 +3400,16 @@ export T2_BASE_URL=""
 export T3_BASE_URL=""
 
 # ops/e2e/vm/types/small-computer.sh
+export TANG_BIND=""
+
+# ops/e2e/vm/types/small-computer.sh
+export TANG_HOST=""
+
+# ops/e2e/vm/types/small-computer.sh
 export TANG_PID=""
+
+# ops/e2e/vm/types/small-computer.sh
+export TANG_PORT=""
 
 # ops/e2e/vm/types/small-computer.sh, ops/rpi-base-image/04-bind-tang.sh …
 export TANG_THP=""
