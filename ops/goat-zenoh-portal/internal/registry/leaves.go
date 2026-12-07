@@ -69,19 +69,6 @@ SELECT slot_id, 0, '', 0,
  WHERE GREATEST(cert_minted_at, bundle_minted_at, collected_at, assigned_at, revoked_at) IS NOT NULL;
 `
 
-// TablesSince1 are the registry tables versions 2 to 4 added that have no
-// multi-writer class yet. store-migrate copies the version 1 set only
-// (TablesV1). They are in neither ReplicatedTables nor LocalTables, and no
-// replication set carries them; carriage_rules and carriage_opt_outs, classed
-// at version 16, slot_leaves, from firstSlotLeavesClassVersion, and
-// carriage_local_rules, classed at version 20, and carriage_pods, classed
-// at version 23, are in ReplicatedTables.
-var TablesSince1 = []string{
-	// migration 3, carriage.go (ADR 1251); carriage_pods is replicated from
-	// migration 23 (ReplicatedTables)
-	"carriage_keyless",
-}
-
 // firstSlotLeavesClassVersion is the registry version at which slot_leaves
 // replicates: a text id made at the writing site and a guard on its rows
 // (migrations/*_slot_leaves_class1.sql, design §5.3). It is read from the

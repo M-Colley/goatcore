@@ -18,8 +18,8 @@ func TestSlotLeavesAreReplicated(t *testing.T) {
 	if !slices.Contains(ReplicatedTables, "slot_leaves") {
 		t.Error("slot_leaves is not in ReplicatedTables")
 	}
-	if slices.Contains(TablesSince1, "slot_leaves") {
-		t.Error("slot_leaves is still in TablesSince1, which no replication set carries")
+	if slices.Contains(LocalTables, "slot_leaves") {
+		t.Error("slot_leaves is also in LocalTables, which no replication set carries")
 	}
 }
 

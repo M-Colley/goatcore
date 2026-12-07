@@ -220,7 +220,7 @@ spock_mesh_netbird_mgmt_tables:
 #       repset: {name: id_console, tables: "{{ spock_mesh_id_console_orgs_tables }}"}
 #
 # Each list is the store's own `Tables` list in Go (for the portal,
-# `ReplicatedTables` and `TablesSince1`) less the tables in
+# `ReplicatedTables` and `LocalTables`) less the tables in
 # spock_mesh_admin_local_tables; ops/ci/check-admin-repset-tables.py holds the
 # three to the Go source, so a new table is a decision made here.
 #
@@ -261,7 +261,8 @@ spock_mesh_portal_registry_tables:
   # Added at schema version 19: leaves issued per slot (class 1, its
   # superseded_at class 2; design 5.3).
   - slot_leaves
-  # Added after version 1 (TablesSince1): carriage (ADR 1251).
+  # Carriage (ADR 1251), added at versions 3 and 4: carriage_pods is class 2
+  # from version 23, carriage_keyless class 1 with no schema change.
   # carriage_pods also carries a pod's last pull, a counter that moves to the
   # per-site store with the others (design 3.2).
   - carriage_pods

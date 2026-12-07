@@ -276,6 +276,10 @@ var ReplicatedTables = []string{
 	"carriage_local_rules",
 	"carriage_local_rule_decisions",
 	"carriage_pods", // migration 23: owner-only (owner_site), its visits in carriage_pod_visits
+	// migration 3 (ADR 1251), class 1 with no schema change (design §5.3):
+	// a keyless source's row is keyed by the slot claimed for it from this
+	// site's range, and is never updated or deleted.
+	"carriage_keyless",
 }
 
 // LocalTables hold one site's own state and are never replicated (design
@@ -298,10 +302,8 @@ var LocalTables = []string{
 	"carriage_pod_visits", // migration 23: what this site saw of each pod's pulls and ledger
 }
 
-// Tables are every table at the current version that has a multi-writer
-// class. TablesSince1 (versions 3 and 4: carriage) have no multi-writer
-// class yet; spock-mesh-peering's list replicates them as written at
-// version 4 (ops/ci/check-admin-repset-tables.py).
+// Tables are every table at the current version: each has a multi-writer
+// class, replicated or local.
 var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
 
 // ApplyOnlyTables are the local tables of schema versions 22 and 25 that only
@@ -316,7 +318,7 @@ func openTables() []string {
 		skip[t] = true
 	}
 	var out []string
-	for _, t := range append(append([]string{}, Tables...), TablesSince1...) {
+	for _, t := range Tables {
 		if !skip[t] {
 			out = append(out, t)
 		}

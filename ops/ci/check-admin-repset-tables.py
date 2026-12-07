@@ -22,15 +22,13 @@ DEFAULTS = REPO / "ops/ansible/roles/spock-mesh-peering/defaults/main.yml"
 # database's name before; this check reads only source files, so the same names
 # serve both layouts.
 # The portal declares its classes itself: ReplicatedTables and LocalTables
-# (schema version 5, slot_leaves from version 19), and TablesSince1, the
-# carriage tables versions 3 and 4 added.
+# (schema version 5 onward); every registry table is in one of them.
 # LOCAL_SOURCES names a store's own local list, which must equal
 # spock_mesh_admin_local_tables for it.
 STORES = {
     "portal_registry": (
         [("ops/goat-zenoh-portal/internal/registry/registry.go", "ReplicatedTables"),
-         ("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables"),
-         ("ops/goat-zenoh-portal/internal/registry/leaves.go", "TablesSince1")],
+         ("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables")],
         "spock_mesh_portal_registry_tables"),
     "id_console_onboard": ([("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
                             ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables"),

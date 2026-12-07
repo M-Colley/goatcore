@@ -133,8 +133,8 @@ func TestCarriagePodReplicatesAndItsVisitsAreEachSitesOwn(t *testing.T) {
 		}
 		return false
 	}
-	if !has(registry.ReplicatedTables, "carriage_pods") || has(registry.TablesSince1, "carriage_pods") {
-		t.Fatalf("carriage_pods is not in ReplicatedTables alone: replicated %v, since 1 %v", registry.ReplicatedTables, registry.TablesSince1)
+	if !has(registry.ReplicatedTables, "carriage_pods") || has(registry.LocalTables, "carriage_pods") {
+		t.Fatalf("carriage_pods is not in ReplicatedTables alone: replicated %v, local %v", registry.ReplicatedTables, registry.LocalTables)
 	}
 	if !has(registry.LocalTables, "carriage_pod_visits") {
 		t.Fatalf("carriage_pod_visits is not in LocalTables: %v", registry.LocalTables)

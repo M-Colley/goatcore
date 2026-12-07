@@ -496,10 +496,8 @@ portal role next runs (§5.4); `store-migrate export` refuses a
 database past version 1, so from then on the way back is a Postgres point-in-time
 restore.
 
-Not built in version 5: a class for the tables versions 2 to 4 added (`slot_leaves`, the
-carriage tables, `registry.TablesSince1`), which are in neither Go list and which the
-`spock-mesh-peering` list replicates as written at version 4 (their classes are designed
-in §5.3);
+Not built in version 5: a class for the tables versions 2 to 4 added (`slot_leaves` and the
+carriage tables), which later versions give them (§5.3: built for every one);
 the alias and govern-admin uniqueness as indexes (a unique index would refuse to build on
 an existing duplicate); class 3 for org offboarding, `network_admin` removal and
 govern-admin removal (P8, P12, P30); the X2 ledger row for a slot revoke: a revoke
@@ -857,15 +855,14 @@ while any site is below version 26 (`spock_mesh_schema_floor`; version 19 is §5
 
 Built for `carriage_rules` and `carriage_opt_outs` (version 16), for `slot_leaves`
 (version 19, `migrations/0019_slot_leaves_class1.sql`) and for `carriage_local_rules`
-(version 20, below), not measured on a goatnet; designed, not built, for the other two.
+(version 20, below) and `carriage_pods` (version 23); `carriage_keyless` needs no schema
+change and is in `ReplicatedTables`. Not measured on a goatnet.
 Versions 2 to 4 added a record of every leaf issued for a slot and the five carriage tables
-(ADR 1251). They were made for one site: `registry.TablesSince1` (`leaves.go`) holds the
-ones not yet classed outside both Go lists, and the `spock-mesh-peering` list names them as
-written at version 4. The inventory classes each of their 18 write paths
+(ADR 1251), made for one site. The inventory classes each of their 18 write paths
 ([island-mode-write-inventory.md](island-mode-write-inventory.md) §3.3, P43 to P60).
-Each table's version moves it into `ReplicatedTables` or `LocalTables` and out of
-`TablesSince1`; the partition harness's scenarios named in the inventory cover each
-(`slot_leaves`: `portal-c1-leaf-quarantine-after-range-move`).
+Every table of the registry is in `ReplicatedTables` or `LocalTables`
+(`TestEveryRegistryTableIsReplicatedOrLocal`); the partition harness's scenarios named in the
+inventory cover each (`slot_leaves`: `portal-c1-leaf-quarantine-after-range-move`).
 
 | Table | Class | Schema and code, designed |
 |---|---|---|
@@ -877,8 +874,7 @@ Each table's version moves it into `ReplicatedTables` or `LocalTables` and out o
 | `carriage_local_rules` | 1; decisions 2 | Built, version 20 (`migrations/0020_carriage_local_rule_decisions.sql`). The id is derived from `(pod_slot, seq)` (`portal_local_rule_id`), so a ledger line sent to two sites is one row; a different line at one `seq` is a collision that `value_collisions` shows. An existing row keeps its random id. The decision (ratify or lapse) is an insert-only `carriage_local_rule_decisions` row unique on the line, as `data_access_decisions`, written at the site that owns the pod's slot (`portal_decide_local_rule`; `GP001` elsewhere, answered 409 `not_owner_site` before the ratify acts). A trigger refuses a decision row written anywhere else, whatever path writes it; it does not fire in Spock's apply, so the owner's decision reaches every site. A lapse the portal records on receipt is a decision only at the owner site; elsewhere the line stays pending with the reason in `arrival_note`, shown as the line's note until the owner decides, so two sites cut off cannot both decide one line. A line's state is read from `carriage_local_rules_effective`. Both tables are in `ReplicatedTables`. |
 
 Each class has its partition-harness case in inventory §10. `ops/ci/check-admin-repset-tables.py`
-then holds the replicated set to `spock_mesh_portal_registry_tables` with the version 4 note
-removed, and `spock_mesh_schema_floor` moves to the new version.
+holds `spock_mesh_portal_registry_tables` to `ReplicatedTables` and `LocalTables`.
 
 ---
 
@@ -1029,7 +1025,7 @@ admin surfaces stay single-homed (ADR 1084 §D3) until 9.2's switch names a clas
 |---|---|---|---|---|
 | P1 | Gate G0: the ADR 1193 revocation guard and the `postgres-spock` image with the apply settings (`discard`, `save_resolutions = on`) on every replicating node | goatnet group_vars, rolled per site with the operator present | `00-verify-config.sql` at start; the harness's own check of the two settings | the previous image pin; the guard stays (it only refuses) |
 | P2 | Every site subscribes to every other site. With `forward_origins` empty, a write made at one non-hub site reaches the hub and not a third site | `spock-mesh-peering` per database, goatnet group_vars | `spock.sub_show_status()` `replicating` for every pair | drop the added subscriptions |
-| P3 | The portal and console databases (`portal_registry`, `id_console_onboard`, `id_console_orgs`; with `admin_stores_shared_database` true, their schemas in `goat_admin`, ADR 1296) in their own repsets, holding each store's declared tables (`Tables`; for the portal, `ReplicatedTables` and `TablesSince1`; for the onboarding store, also its `ReplicatedTables`) less the §3.2 local tables (the portal's `LocalTables`). The lists are written (`spock_mesh_portal_registry_tables`, `spock_mesh_id_console_onboard_tables`, `spock_mesh_id_console_orgs_tables` in the `spock-mesh-peering` defaults, held to the Go source by `ops/ci/check-admin-repset-tables.py`); no goatnet uses them yet. The harness (§6, `admin-stores.sh`) replicates every declared table, the local ones included. The role refuses to wire a database while a store's schema (`schema_migrations`) in it is below the store's floor at this site or any peer, or cannot be read there (`spock_mesh_schema_floor`, keyed by store and read where the store role puts it under either value of the flag; `tasks/schema-floor.yml`); built. The portal registry's floor is version 24 (§5.1 to §5.3); the console's stores have none yet: a store gets one with the first migration an older copy could not apply beside it | `spock-mesh-peering` databases list, goatnet group_vars | drift-watch over every table of the three databases (§4), equal at every pair | remove the databases from the list; each site keeps its rows |
+| P3 | The portal and console databases (`portal_registry`, `id_console_onboard`, `id_console_orgs`; with `admin_stores_shared_database` true, their schemas in `goat_admin`, ADR 1296) in their own repsets, holding each store's declared tables (`Tables`; for the portal, `ReplicatedTables`; for the onboarding store, also its `ReplicatedTables`) less the §3.2 local tables (the portal's `LocalTables`). The lists are written (`spock_mesh_portal_registry_tables`, `spock_mesh_id_console_onboard_tables`, `spock_mesh_id_console_orgs_tables` in the `spock-mesh-peering` defaults, held to the Go source by `ops/ci/check-admin-repset-tables.py`); no goatnet uses them yet. The harness (§6, `admin-stores.sh`) replicates every declared table, the local ones included. The role refuses to wire a database while a store's schema (`schema_migrations`) in it is below the store's floor at this site or any peer, or cannot be read there (`spock_mesh_schema_floor`, keyed by store and read where the store role puts it under either value of the flag; `tasks/schema-floor.yml`); built. The portal registry's floor is version 24 (§5.1 to §5.3); the console's stores have none yet: a store gets one with the first migration an older copy could not apply beside it | `spock-mesh-peering` databases list, goatnet group_vars | drift-watch over every table of the three databases (§4), equal at every pair | remove the databases from the list; each site keeps its rows |
 | P4 | Drift-watch reads `spock.resolutions` as well as rows. A row that last-write-wins replaced on heal compares equal afterwards, so a rows-only compare passes over a lost write (registered as `portal-c1-same-topic-both-sides-loss-reported`) | `spock-drift-watch` role | a harness scenario that loses a row on heal and must fail drift-watch | the previous role version |
 | P5 | Each site's name and the goatnet's hub: the per-host Spock node name (`site_<x>`) and `goatnet_hub_site` (ADR 1205 D1), passed by the portal, console and runner roles as `GOAT_SITE` and `GOAT_HUB_SITE`. A surface given one without the other refuses to start, and a host that declares its site with no hub fails the deploy. Built in the three binaries and roles; no goatnet sets it yet | site: `goatnet_site` in host vars; hub: `goatnet_hub_site` in goatnet group_vars | each surface logs its site and the hub at start | remove `goatnet_site`; the surfaces then run single-site |
 
