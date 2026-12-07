@@ -49,21 +49,27 @@ BASE = {
 
 
 def rendered(**extra):
-    """(the root the role gives the runner, the compose file as YAML) for these group vars,
-    with the play as if run from ops/ansible (playbook_dir)."""
+    """(the root the role gives the runner, resolved; the compose file as YAML) for these
+    group vars.
+
+    The role reads playbook_dir/../<dir> (enrollment, operators, identity), so the play runs
+    from <tmp>/ansible beside a link to each other directory of ops/: nothing is written in
+    the checkout, which other tests copy while this one runs."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
-        play = ROOT / "ops/ansible" / f".test-onboard-runner-root-{os.getpid()}.yml"
+        (d / "ansible").mkdir()
+        for sib in (ROOT / "ops").iterdir():
+            if sib.is_dir() and sib.name != "ansible":
+                (d / sib.name).symlink_to(sib, target_is_directory=True)
+        play = d / "ansible/play.yml"
         play.write_text(PLAY.format(defaults=DEFAULTS, compose=COMPOSE))
-        try:
-            v = dict(BASE, **extra, out=str(d))
-            r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play),
-                                "-e", json.dumps(v)], capture_output=True, text=True, timeout=180)
-        finally:
-            play.unlink()
+        v = dict(BASE, **extra, out=str(d))
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play),
+                            "-e", json.dumps(v)], capture_output=True, text=True, timeout=180)
         if r.returncode != 0:
             raise AssertionError(r.stdout[-3000:] + r.stderr[-2000:])
         root = json.loads((d / "root.json").read_text())["root"]
+        root = os.path.realpath(root) if root else root
         return root, (d / "compose.yml").read_text()
 
 

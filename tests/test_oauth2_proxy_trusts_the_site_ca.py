@@ -102,22 +102,25 @@ def play(role, out):
 
 
 def render(role, **extra):
-    """(the CA source the role derives, env file text, compose YAML or None,
-    compose commands or None) for these group vars, with the play run from
-    ops/ansible (playbook_dir)."""
+    """(the CA source the role derives, resolved; env file text, compose YAML or
+    None, compose commands or None) for these group vars.
+
+    The role derives the root from playbook_dir/../enrollment, so the play runs
+    from <tmp>/ansible beside a link <tmp>/enrollment to ops/enrollment: nothing
+    is written in the checkout, which other tests copy while this one runs."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
-        p = ROOT / "ops/ansible" / f".test-oauth2-proxy-site-ca-{os.getpid()}.yml"
+        (d / "ansible").mkdir()
+        (d / "enrollment").symlink_to(ROOT / "ops/enrollment", target_is_directory=True)
+        p = d / "ansible/play.yml"
         p.write_text(yaml.safe_dump(play(role, d), sort_keys=False))
-        try:
-            r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(p),
-                                "-e", json.dumps(dict(BASE, **extra))],
-                               capture_output=True, text=True, timeout=180)
-        finally:
-            p.unlink()
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(p),
+                            "-e", json.dumps(dict(BASE, **extra))],
+                           capture_output=True, text=True, timeout=180)
         if r.returncode != 0:
             raise AssertionError(r.stdout[-3000:] + r.stderr[-2000:])
         src = json.loads((d / "src.json").read_text())["src"]
+        src = os.path.realpath(src) if src else src
         env = (d / "env").read_text()
         compose = yaml.safe_load((d / "compose.yml").read_text()) if (d / "compose.yml").exists() else None
         cmds = json.loads((d / "cmds.json").read_text()) if (d / "cmds.json").exists() else None
