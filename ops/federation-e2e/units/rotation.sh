@@ -61,9 +61,11 @@ rot_here() { local o="$1"; shift; ( "$@" ) > "$o" 2>&1; }
 # Phase 10's admission on side $2 for its peering with $3, recorded as step $1. A failed one
 # stops the unit there: the steps after it would run on a driver that may be behind its trunk,
 # so they read BLOCKED with this reason instead.
+# ROT_ADMIT_OWED=1: phases 11 to 13 follow, so the admission owes the core's restart to phase
+# 12's joint restart (ADMIT_RESTART_OWED, lib/engine.sh).
 rot_admit() { # $1 step, $2 side, $3 partner
   local f="$FAILS"
-  rec "$1" -- bash -c "FAILS=0; ADMIT_READMIT=1 review_and_admit '$2' '$3' '$N-rot'; [ \"\$FAILS\" = 0 ]"
+  rec "$1" -- bash -c "FAILS=0; ADMIT_RESTART_OWED='${ROT_ADMIT_OWED:-}' ADMIT_READMIT=1 review_and_admit '$2' '$3' '$N-rot'; [ \"\$FAILS\" = 0 ]"
   [ "$FAILS" = "$f" ] || die "$1 failed: $2's admission of its peering with $3 did not complete, so the steps after it are not run"
 }
 # shellcheck source=/dev/null

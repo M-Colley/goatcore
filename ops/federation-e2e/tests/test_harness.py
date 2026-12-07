@@ -2568,6 +2568,31 @@ def ca_gap_both_sides_move_together_checks():
           "ca.sh: rot_ca_both_from_11 can stop the unit while the partner's phases 11-13 run in the background")
 
 
+def ca_admissions_owe_core_restart_checks():
+    """Every admission of the CA key is followed by phases 11 to 13, so it owes the core's
+    restart to phase 12's joint restart (ROT_ADMIT_OWED=1, which rot_admit passes to the
+    admission as ADMIT_RESTART_OWED). The setup's admissions (rot_cores_by_role) are not
+    followed by phase 12, and never owe it. The distrust key's announce moves both sides at
+    once after the partner's step, as the gap and the recovery do."""
+    ca = read_text(os.path.join(ROOT, "units", "rotation-keys.d", "ca.sh"))
+    rot = read_text(os.path.join(ROOT, "units", "rotation.sh"))
+    admits = re.findall(r"^\s*(.*)\brot_admit \"rot-ca-", ca, re.M)
+    check(len(admits) >= 3 and all("ROT_ADMIT_OWED=1" in a for a in admits),
+          f"ca.sh: an admission of the CA key does not owe the core's restart (ROT_ADMIT_OWED=1): {admits}")
+    body = re.search(r"^rot_admit\(\) \{.*?^\}$", rot, re.S | re.M)
+    body = body.group(0) if body else ""
+    check("ADMIT_RESTART_OWED=" in body and "ROT_ADMIT_OWED" in body,
+          "rotation.sh: rot_admit does not pass ROT_ADMIT_OWED to the admission as ADMIT_RESTART_OWED")
+    by_role = re.search(r"^rot_cores_by_role\(\) \{.*?^\}$", rot, re.S | re.M)
+    check(by_role is not None and "OWED" not in by_role.group(0),
+          "rotation.sh: the setup's admissions owe the core's restart, but no phase 12 follows them")
+    step = re.search(r"^rot_partner_step_ca-distrust\(\) \{.*?^\}$", ca, re.S | re.M)
+    step = step.group(0) if step else ""
+    check('ROT_CA_PARTNER_FROM_11=0 rot_ca_partner_takes "$s" "$them" distrust' in step
+          and 'rot_ca_both_from_11 "$s" "$them" distrust' in step and "rot_ca_ours_on" not in step,
+          "ca.sh: the distrust key's announce runs the partner's phases 11-13 and ours one after the other")
+
+
 def driver_pull_meets_staged_copy_checks():
     """goatbuilder's phase 10 stages peerings.yml in the driver's checkout, uncommitted, for
     review. core_declare then commits the reviewed copy to the trunk and pulls it on the driver:
@@ -3095,6 +3120,7 @@ rotation_ca_leg_follows_the_phase_5_stop_checks()
 driver_pull_meets_staged_copy_checks()
 distrust_recovery_moves_site_ca_checks()
 ca_gap_both_sides_move_together_checks()
+ca_admissions_owe_core_restart_checks()
 probe_leaves_from_agreed_issuer_checks()
 rotation_cores_admitted_before_flows_checks()
 readmit_core_may_be_unchanged_checks()

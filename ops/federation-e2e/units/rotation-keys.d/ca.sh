@@ -260,7 +260,8 @@ rot_ca_accept() { # $1 side, $2 partner, $3 stage
 #   3. the partner's phase 6 compares its agreement with the digest of ours, and its phases
 #      run on to phase 10's stop.
 # Then the partner's admission (the setup's review_and_admit, which installs the CA set phase 5
-# placed) and its phases 11 to 13. Our side carries on from phase 7 (rot_ca_ours_on).
+# placed) and its phases 11 to 13. Every admission here is followed by phases 11 to 13, so it owes the
+# core's restart to phase 12's joint restart (ROT_ADMIT_OWED=1). Our side carries on from phase 7 (rot_ca_ours_on).
 rot_ca_partner_takes() { # $1 rotating side, $2 partner, $3 stage, $4... our CA names
   local s="$1" them="$2" t="$3" h w d pub fps ad o rc=0; shift 3
   h="$(drv_host "$s")"; w="/var/lib/goat-federation/$them"
@@ -279,7 +280,7 @@ rot_ca_partner_takes() { # $1 rotating side, $2 partner, $3 stage, $4... our CA 
   o="$RECORD/rot-ca-partner-step-$t-$s.out"; rc=0
   DRIVE_EXTRA="--agreement-digest $ad" rot_here "$o" drive_x "$them" "$s" "$AVENUE" 6 14 || rc=$?
   rec "rot-ca-partner-step-$t-$s" -- bash -c "cat '$o'; exit $rc"
-  rot_admit "rot-ca-partner-admit-$t-$s" "$them" "$s"
+  ROT_ADMIT_OWED=1 rot_admit "rot-ca-partner-admit-$t-$s" "$them" "$s"
   # ROT_CA_PARTNER_FROM_11=0: the caller runs the partner's phases 11 to 13 (rot_ca_both_from_11).
   [ "${ROT_CA_PARTNER_FROM_11:-1}" = 1 ] || return 0
   o="$RECORD/rot-ca-partner-from-11-$t-$s.out"; rc=0
@@ -296,7 +297,7 @@ rot_ca_partner_takes() { # $1 rotating side, $2 partner, $3 stage, $4... our CA 
 # shell, so the step records are written one at a time.
 rot_ca_both_from_11() { # $1 side, $2 partner, $3 stage
   local s="$1" them="$2" t="$3" o op prc=0 rc=0 pid
-  rot_admit "rot-ca-admit-$t-$s" "$s" "$them"
+  ROT_ADMIT_OWED=1 rot_admit "rot-ca-admit-$t-$s" "$s" "$them"
   op="$RECORD/rot-ca-partner-from-11-$t-$s.out"; o="$RECORD/rot-ca-from-11-$t-$s.out"
   ( rc=0; rot_here "$op" drive "$them" "$s" "$AVENUE" 11 13 || rc=$?; echo "$rc" > "$op.rc" ) &
   pid=$!
@@ -323,7 +324,7 @@ rot_ca_ours_on() { # $1 side, $2 partner, $3 stage, [$4 plain | the words after 
       rc=0 ;;
     *) rot_ca_stage "$s" "$them" "$4 --from 7" "rot-ca-on-$t-$s" ;;
   esac
-  rot_admit "rot-ca-admit-$t-$s" "$s" "$them"
+  ROT_ADMIT_OWED=1 rot_admit "rot-ca-admit-$t-$s" "$s" "$them"
   o="$RECORD/rot-ca-from-11-$t-$s.out"; rc=0
   rot_here "$o" drive "$s" "$them" "$AVENUE" 11 13 || rc=$?
   rec "rot-ca-from-11-$t-$s" -- bash -c "cat '$o'; exit $rc"
@@ -384,8 +385,10 @@ rot_partner_step_ca-distrust() { # $1 side, $2 partner, $3 first|second
   local s="$1" them="$2" cur fp d pub fps o rc=0; cur="$(rot_ca_now "$s")"
   fp="$(rot_ca_fp "$WORK/$s/keys/ca-distrusted.pem")"
   rot_ca_record_is "$s" "rot-ca-distrust-announced-$s" announced "current=$(rot_ca_fp "$WORK/$s/keys/$cur.pem")" "next=$fp"
-  rot_ca_partner_takes "$s" "$them" distrust "$cur" ca-distrusted
-  rot_ca_ours_on "$s" "$them" distrust "$(rot_rotate_args_ca-distrust "$s")"
+  # Both sides move at once after the partner's step, as the gap does (rot_ca_both_from_11).
+  ROT_CA_PARTNER_FROM_11=0 rot_ca_partner_takes "$s" "$them" distrust "$cur" ca-distrusted
+  rot_ca_stage "$s" "$them" "$(rot_rotate_args_ca-distrust "$s") --from 7" "rot-ca-on-distrust-$s"
+  rot_ca_both_from_11 "$s" "$them" distrust
   # The partner distrusts it; our leaves stay on our current CA. Distrust runs phases 11 to 14
   # in one call, so it runs as phase 14 does (accept_as, with the acceptance surfaces): its own
   # phase 14 is strict acceptance from the partner's side.
