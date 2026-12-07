@@ -1,0 +1,20 @@
+# A scapegoat machine (docs/design/goatbuilder-build-targets.md): a small
+# computer on a sensor's network that plays the C2 side of the sensor link, for
+# a sensor that sends nothing until it is spoken to first. join-node builds it
+# by push from a reachable Ubuntu host.
+#
+# scapegoat, its own repository, installs it at a pinned, signed release: the
+# release component scapegoat of ops/pins/fleet-pins.yaml, opt-in. Phase 13
+# installs it where the pins have a pin for the machine's group, and is a
+# declared skip that says why where they have none, and then a machine joined
+# as this type speaks to no sensor. Its root is encrypted. It declares no NetBird
+# group yet, so join-node refuses to enrol it (GB-430). No site declares one
+# yet, so standup builds none.
+schema: goatbuilder-target/v1
+type: scapegoat
+families: [small-computer, host-class]
+encryption: root
+phases:
+  - label: "scapegoat (its archive at the pinned, signed release, installed by its own install.sh)"
+    component: scapegoat
+    skip: "scapegoat installs at a pinned, signed release, and it has no pin here: nothing is installed, and this machine speaks to no sensor"

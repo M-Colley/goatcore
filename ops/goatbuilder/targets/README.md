@@ -257,6 +257,14 @@ no octo-pod row; a deployment with pods declares it in its own:
 
 The package's name carries its version, so a new pin moves `files` with it.
 
+## A scapegoat
+
+`scapegoat.yaml` names the release component `scapegoat`, as the tap names
+goatrope. Where the pins have no pin of it for the machine's group, phase 13
+is a declared skip that says which pin is missing, and the machine speaks to
+no sensor. The type declares no `mesh_groups` yet, so a run that reaches
+enrolment is refused at its first phase (GB-430).
+
 ## A first-bite
 
 `first-bite.yaml` names the release component `first-bite`. A machine of it
