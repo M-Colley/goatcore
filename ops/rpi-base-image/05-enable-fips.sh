@@ -7,7 +7,8 @@ set -euo pipefail
 #
 # Free FIPS-MODE path (no Ubuntu Pro, no NIST CMVP cert):
 #   1. Kernel fips=1 (kernel crypto API restricted to approved algos)
-#   2. OpenSSL 3 FIPS provider built from apt-source + activated
+#   2. OpenSSL FIPS provider built from OpenSSL's FIPS-validated release
+#      (OSSL_FIPS_VERSION below, held to its sha256) + activated
 #   3. SSH restricted to FIPS-approved Ciphers/MACs/KEX/HostKeyAlgs
 #   4. dropbear-initramfs removed (not FIPS-validated)
 #   5. initramfs rebuilt
@@ -53,8 +54,9 @@ if ! cryptsetup status rootfs >/dev/null 2>&1; then
     exit 1
 fi
 
-# Read before step 2 installs dpkg-dev: without dpkg-architecture, the machine's own
-# architecture (aarch64 on a Pi) names the directory OpenSSL loads its modules from.
+# Read before step 2 installs build-essential (which brings dpkg-dev): without
+# dpkg-architecture, the machine's own architecture (aarch64 on a Pi) names the
+# directory OpenSSL loads its modules from.
 ARCH_TRIPLET="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "$(uname -m)-linux-gnu")"
 OSSL_MOD_DIR="/usr/lib/${ARCH_TRIPLET}/ossl-modules"
 FIPS_CNF="/usr/lib/ssl/fipsmodule.cnf"
@@ -97,46 +99,56 @@ fi
 # kernel crypto FIPS self-tests + algorithm restrictions.
 
 # ---------------------------------------------------------------
-# Step 2: enable deb-src and install build deps
+# Step 2: install build deps
 # ---------------------------------------------------------------
-step "Step 2/6: Enabling deb-src + installing build deps"
-
-# Ubuntu 24.04 uses deb822 sources at /etc/apt/sources.list.d/ubuntu.sources
-UBUNTU_SOURCES="/etc/apt/sources.list.d/ubuntu.sources"
-if [ -f "$UBUNTU_SOURCES" ]; then
-    if grep -qE '^Types: deb$' "$UBUNTU_SOURCES"; then
-        sed -i 's/^Types: deb$/Types: deb deb-src/' "$UBUNTU_SOURCES"
-        ok "Enabled deb-src in $UBUNTU_SOURCES"
-    else
-        ok "deb-src already enabled"
-    fi
-else
-    # Fallback for older /etc/apt/sources.list layout
-    sed -i 's/^# *deb-src/deb-src/' /etc/apt/sources.list || true
-fi
+step "Step 2/6: Installing build deps"
 
 apt-get update -qq
-apt-get install -y -qq build-essential perl libssl-dev dpkg-dev
+apt-get install -y -qq build-essential perl curl ca-certificates
 
 # ---------------------------------------------------------------
-# Step 3: build OpenSSL FIPS provider from apt source
+# Step 3: build the OpenSSL FIPS provider
 # ---------------------------------------------------------------
-step "Step 3/6: Building OpenSSL FIPS provider (~10–20 min on Pi 5)"
+# From the upstream release OpenSSL lists as FIPS validated (openssl-library.org/source,
+# "FIPS validated"), built by its security policy: enable-fips, make, make install_fips.
+# The system's own OpenSSL loads it. Not from the distribution's source package:
+# Ubuntu 26.04's openssl source carries patches that do not build a FIPS module.
+OSSL_FIPS_VERSION="3.5.9"
+OSSL_FIPS_SHA256="603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+# A machine with no route to github.com takes the tarball from beside this script.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# fips_provider_source DIR: the release tarball into DIR (copied from beside this
+# script when it is there, else downloaded), held to OSSL_FIPS_SHA256, unpacked
+# there; prints the source tree's path.
+fips_provider_source() {
+    local name="openssl-${OSSL_FIPS_VERSION}.tar.gz"
+    local tgz="$1/$name"
+    if [ -f "$SCRIPT_DIR/$name" ]; then
+        info "Using $SCRIPT_DIR/$name" >&2
+        cp "$SCRIPT_DIR/$name" "$tgz" || return 1
+    else
+        curl -fsSL --retry 3 -o "$tgz" "https://github.com/openssl/openssl/releases/download/openssl-${OSSL_FIPS_VERSION}/$name" || {
+            error "could not download $name (or place it beside this script)"; return 1; }
+    fi
+    echo "${OSSL_FIPS_SHA256}  $tgz" | sha256sum -c --quiet - >/dev/null 2>&1 || {
+        error "openssl-${OSSL_FIPS_VERSION}.tar.gz does not match its sha256 ${OSSL_FIPS_SHA256}"; rm -f "$tgz"; return 1; }
+    tar -xzf "$tgz" -C "$1" || return 1
+    echo "$1/openssl-${OSSL_FIPS_VERSION}"
+}
+
+step "Step 3/6: Building OpenSSL FIPS provider (the whole release: the longest step on a Pi 5)"
 
 if [ -f "$OSSL_MOD_DIR/fips.so" ] && [ -f "$FIPS_CNF" ]; then
     ok "fips.so + fipsmodule.cnf already installed — skipping build"
 else
-    BUILD_DIR="/var/tmp/openssl-fips-build"
-    mkdir -p "$BUILD_DIR"
+    # A new directory only root can write: nothing another account placed in
+    # /var/tmp is downloaded into, unpacked or built.
+    BUILD_DIR="$(mktemp -d /var/tmp/openssl-fips-build.XXXXXX)"
     cd "$BUILD_DIR"
 
-    info "Fetching openssl source via apt..."
-    apt-get source openssl
-    OSSL_SRC=$(find . -maxdepth 1 -type d -name 'openssl-*' | head -1)
-    if [ -z "$OSSL_SRC" ]; then
-        error "apt-get source openssl produced no source tree"
-        exit 1
-    fi
+    info "Fetching openssl-${OSSL_FIPS_VERSION}..."
+    OSSL_SRC="$(fips_provider_source "$BUILD_DIR")"
     cd "$OSSL_SRC"
 
     info "Configuring with enable-fips..."
@@ -150,21 +162,17 @@ else
     # saturate the NVMe write queue (especially with DRAM-less drives like
     # WD SN770M), trigger NVMe controller resets, and cascade into ext4 I/O
     # errors that brick the rootfs. j2 is gentle enough to be safe.
-    make -j2 build_libs
-    # NOTE: -j2, not $(nproc). On Pi 5 with NVMe + LUKS, full parallelism can
-    # saturate the NVMe write queue (especially with DRAM-less drives like
-    # WD SN770M), trigger NVMe controller resets, and cascade into ext4 I/O
-    # errors that brick the rootfs. j2 is gentle enough to be safe.
-    make -j2 providers/fips.so
+    make -j2
 
-    info "Installing FIPS module..."
-    install -d "$OSSL_MOD_DIR"
-    install -m 0644 providers/fips.so "$OSSL_MOD_DIR/fips.so"
-
-    info "Running fipsinstall self-tests + writing fipsmodule.cnf..."
-    /usr/bin/openssl fipsinstall \
-        -out "$FIPS_CNF" \
-        -module "$OSSL_MOD_DIR/fips.so"
+    # install_fips installs only fips.so (into $OSSL_MOD_DIR) and fipsmodule.cnf (the
+    # module's integrity HMAC); the system's libcrypto is untouched. The provider runs
+    # its self-tests each time it loads, first in step 4.
+    info "Installing the FIPS module..."
+    make -j2 install_fips
+    [ -f "$OSSL_MOD_DIR/fips.so" ] && [ -f "$FIPS_CNF" ] || {
+        error "make install_fips left no $OSSL_MOD_DIR/fips.so or $FIPS_CNF"; exit 1; }
+    cd /
+    rm -rf "$BUILD_DIR"
 
     ok "FIPS provider installed at $OSSL_MOD_DIR/fips.so"
 fi

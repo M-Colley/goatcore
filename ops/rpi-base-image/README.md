@@ -9,7 +9,7 @@ Builds an encrypted, NVMe-bootable, FIPS-mode-hardened Ubuntu Server 24.04 golde
 - **YubiKey HMAC tap-to-boot** unlock (script `04-enroll-yubikey.sh`). Touch YubiKey at boot → Pi unlocks. Original passphrase remains in LUKS slot 0 as recovery.
 - NVMe boot support (SD → NVMe clone)
 - SSH hardened (key-only, no root login, FIPS-restricted ciphers)
-- OpenSSL 3 FIPS provider built from source + activated
+- OpenSSL FIPS provider built from OpenSSL's FIPS-validated release (3.5.9, held to the sha256 in `05-enable-fips.sh`) + activated; the system's OpenSSL loads it
 - Cloud-init disabled after first boot (prevents re-run on clones, prevents netplan regeneration)
 - Skip `04-enroll-yubikey.sh` if you'd rather just type the LUKS passphrase at every boot — the rest of the build still works.
 
@@ -58,8 +58,8 @@ graph TB
     end
 
     subgraph L2["Layer 2 — OpenSSL 3 FIPS provider"]
-        FIPS[fips.so · built from apt source]
-        CNF[fipsmodule.cnf · KAT results + integrity HMAC]
+        FIPS[fips.so · OpenSSL 3.5.9 validated release, built by its security policy]
+        CNF[fipsmodule.cnf · integrity HMAC · self-tests run at each load]
         OSSL[openssl.cnf · FIPS provider activated beside the default · no default_properties]
     end
 
@@ -99,7 +99,7 @@ graph TB
 |---|---|---|---|
 | 1 | Kernel | `fips=1` boot param activates FIPS-mode crypto API + POST self-tests | `/boot/firmware/cmdline.txt` |
 | 2a | OpenSSL provider | FIPS module binary (`fips.so`) | `/usr/lib/aarch64-linux-gnu/ossl-modules/fips.so` |
-| 2b | OpenSSL self-tests | Integrity HMAC + KAT results from `openssl fipsinstall` | `/usr/lib/ssl/fipsmodule.cnf` |
+| 2b | OpenSSL self-tests | The module's integrity HMAC, written by the release's `make install_fips`; the provider runs its self-tests each time it loads | `/usr/lib/ssl/fipsmodule.cnf` |
 | 2c | OpenSSL activation | `fips_sect` provider loaded and activated beside the default provider; no `default_properties` are set, so a program that asks for no provider can still use a non-approved algorithm (`openssl dgst -md5` works) | `/usr/lib/ssl/openssl.cnf` |
 | 3 | Disk encryption | AES-256-XTS · PBKDF2 (NOT argon2id) · SHA-256 | LUKS2 header on `/dev/nvme0n1p2` |
 | 4 | SSH | Ciphers / MACs / KEX / HostKeyAlgs / PubkeyAcceptedAlgs all restricted | `/etc/ssh/sshd_config.d/10-fips.conf` |
