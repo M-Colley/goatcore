@@ -21,7 +21,9 @@
 //!             enrolment (wt0 absent); expected, and the only failure let pass
 //!   7  GATE   the goatnet CA this site trusts is the site's own, not the shared dev root
 //!   8  GATE   the site declares mesh_enrollment_url, where its nodes enrol
-//!   9  GATE   preflight-enrollment.sh on the node (clock, stale wt0, apex reach);
+//!   9  T      a joiner of a LAN founder: the founder's enrolment name, from its
+//!             zone file, into the node's /etc/hosts.
+//!      GATE   preflight-enrollment.sh on the node (clock, stale wt0, apex reach);
 //!             no setup key is sent (--key-at-enrolment)
 //!  10  A      mesh-enroll-host.yml: a single-use, one-hour key minted where the
 //!             NetBird database is (a joiner: the founder's first host), with the
@@ -32,6 +34,7 @@
 //!             --no-mint: a node with no mesh inventory line gains one)
 //!  11  A      wireguard-kmod.yml again — changed=0 proves the kmod took
 //!  12  GATE   mesh_ip + the mesh inventory filled: preflight passes with no TBD_
+//!             value (a comment naming TBD_ is not one)
 //!  13  A      the class's converge: core (founder pass, or a joiner's three
 //!             passes + the founder-side mirror, then signal federation: a
 //!             gate on both sides' config, the relay pins and DNS, the token
@@ -567,6 +570,28 @@ fn gv_first(file: &Path, key: &str) -> String {
         .ok()
         .and_then(|t| t.lines().find_map(|l| l.trim_start().strip_prefix(key).and_then(|r| r.strip_prefix(':')).map(|v| v.split_whitespace().next().unwrap_or("").replace(['"', '\''], ""))))
         .unwrap_or_default()
+}
+
+/// Phase 12's pattern for a value left undecided in the node's group_vars: a
+/// `TBD_` before any `#` on its line. A comment that names TBD_ (the scaffold's
+/// header, standup-config-preflight.py) is prose, not a value, and every
+/// tutorial joiner copies it from the founder's files.
+const TBD_VALUE: &str = "'^[^#]*TBD_'";
+
+/// The address a LAN founder's zone gives its enrolment name: the founder's
+/// `lan_dns_zone` and the line for `enrol_dns` in ops/dns/<founder>/<zone>.hosts,
+/// the file its render wrote and its LAN name server serves. A joiner's machine
+/// is not yet a client of that name server, so phase 9 writes the name into the
+/// machine's hosts file before the preflight reaches it. None for a founder
+/// with no LAN zone (an internet founder's name is in public DNS).
+fn founder_enrol_address(repo: &Path, founder_site: &str, founder_group: &str, enrol_dns: &str) -> Option<String> {
+    let zone = crate::federate::preflight::group_var(repo, founder_group, "lan_dns_zone")?;
+    let text = std::fs::read_to_string(repo.join("ops/dns").join(founder_site).join(format!("{zone}.hosts"))).ok()?;
+    text.lines().find_map(|l| {
+        let mut words = l.split('#').next().unwrap_or("").split_whitespace();
+        let addr = words.next()?;
+        words.any(|w| w == enrol_dns).then(|| addr.to_string())
+    })
 }
 
 /// The services stage-service-leaves.yml stages a leaf for (its
@@ -3138,11 +3163,17 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
             ev.insert(at, p(o.from.max(1), "GATE", "the node's disk encryption is declared: a node of a family that encrypts with LUKS declares its entries, or its site the exclusion — refused before the node changes (GB-481)", format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
-    // GB-460: a class with its own group resolves the site facts its enrolment reads.
+    // GB-460: a class with its own group resolves the site facts its enrolment
+    // reads; GB-624: a core machine's site declares its NetBird client.
     if !refused {
         if let Some(why) = class_site_facts(repo, target, o)? {
             let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
-            ev.insert(at, p(o.from.max(1), "GATE", &format!("--class {} resolves the site facts its enrolment reads (netbird_version; its site, for the goatnet's root): refused before the node changes (GB-460)", o.class), format!("echo {} >&2; exit 1", sh_quote(&why))));
+            let label = if o.class == "core" {
+                "--class core: the site declares the NetBird client its machines install (netbird_version): refused before the node changes (GB-624)".to_string()
+            } else {
+                format!("--class {} resolves the site facts its enrolment reads (netbird_version; its site, for the goatnet's root): refused before the node changes (GB-460)", o.class)
+            };
+            ev.insert(at, p(o.from.max(1), "GATE", &label, format!("echo {} >&2; exit 1", sh_quote(&why))));
         }
     }
     // GB-589: a machine whose phase 13 runs the agent-only SPIRE node resolves its trust domain.
@@ -3171,6 +3202,20 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
             ev.insert(at, p(o.from.max(1), "GATE", "the founder's ACL lets INFRA reach INFRA, which this joiner's replication needs: refused before the node changes (GB-442)", format!("echo {} >&2; exit 1", sh_quote(why))));
         }
     }
+    // A joiner of a LAN founder resolves the founder's enrolment name from the
+    // founder's zone: phase 9's preflight and phase 10's enrolment reach it
+    // before the machine uses that zone's name server.
+    let names_founder = (joiner && !founder_group.is_empty()).then(|| founder_enrol_address(repo, &founder_site, &founder_group, &enrol_dns)).flatten().map(|addr| {
+        let marker = format!("# join-node: the enrolment name of {founder_site}");
+        let line = format!("{addr} {enrol_dns}  {marker}");
+        p(9, "T", &format!("the node resolves {enrol_dns}, {founder_site}'s enrolment name, at {addr} (its zone, ops/dns/{founder_site}/): written into the node's /etc/hosts, replacing an earlier line of join-node's"), format!(
+            "{node_ssh} {}",
+            sh_quote(&format!(
+                "set -e; t=$(mktemp); grep -vF {m} /etc/hosts > \"$t\" || true; printf '%s\\n' {l} >> \"$t\"; sudo cp \"$t\" /etc/hosts; rm -f \"$t\"; getent hosts {d} | grep -qw {a}",
+                m = sh_quote(&marker), l = sh_quote(&line), d = sh_quote(&enrol_dns), a = sh_quote(&addr)
+            ))
+        ))
+    });
     if refused && o.from <= 10 && o.to >= 10 {
         // At the run's first phase, so a resume (--from 4) is refused before the node changes too.
         let at = ev.iter().position(|ph| ph.n >= 1).unwrap_or(ev.len());
@@ -3188,6 +3233,10 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         record,
         p(11, "A", "WireGuard kernel modules again — changed=0 proves the kmod took, now that wt0 exists", format!("cd '{r}/ops/ansible' && {pre} {inv_before} wireguard-kmod.yml -e target={group} -l {node}")),
     ]);
+    if let Some(ph) = names_founder {
+        let at = ev.iter().position(|e| e.cmd.contains("preflight-enrollment.sh")).expect("phase 9 runs the preflight");
+        ev.insert(at, ph);
+    }
     let luks_row = match &luks {
         NodeLuks::Entries => p(5, "A", "the node's disk encryption, narrowed to the node, before the baseline installs Docker: the installer partition's unlock bound, the docker-data LV carved and mounted (mgmt-host-luks.yml)", format!("cd '{r}/ops/ansible' && {pre} {inv_before} mgmt-host-luks.yml -e target={group} -e site_id={site} -l {node}")),
         NodeLuks::Excluded(at) => p(5, "SKIP", "the node's disk encryption", format!("echo {}", sh_quote(&format!(">> {node} declares no LUKS entry: luks_volumes_mgmt_host: [] in {at} is the declared exclusion")))),
@@ -3224,9 +3273,9 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         // Over the mesh, the declared address is held apart from the one phase 10
         // recorded; through an env door, the mesh inventory is not this run's.
         let mesh_cmp = if o.via == "door" { " && [ -n \"$d\" ]".to_string() } else { format!(" && m=$(python3 ../scripts/inventory-hosts.py {group} --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user {user_w} --host {node}) && [ -n \"$d\" ] && [ \"$d\" != \"$m\" ]") };
-        ev.push(p(12, "GATE", "preflight passes with no TBD_, and the node is still declared at its LAN or out-of-band address in the type's inventory, not at the mesh address phase 10 recorded (nothing may reach it over the mesh, ADR 1131)", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqn 'TBD_' '{r}/ops/ansible/group_vars/{group}/' && cd '{r}/ops/ansible' && {{ d=$(python3 ../scripts/inventory-hosts.py {group} --inventory {typed_file} --ssh-target --user {user_w} --host {node}){mesh_cmp} || {{ echo {missing} >&2; exit 1; }}; }}")));
+        ev.push(p(12, "GATE", "preflight passes with no TBD_, and the node is still declared at its LAN or out-of-band address in the type's inventory, not at the mesh address phase 10 recorded (nothing may reach it over the mesh, ADR 1131)", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' && cd '{r}/ops/ansible' && {{ d=$(python3 ../scripts/inventory-hosts.py {group} --inventory {typed_file} --ssh-target --user {user_w} --host {node}){mesh_cmp} || {{ echo {missing} >&2; exit 1; }}; }}")));
     } else {
-        ev.push(p(12, "GATE", "mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqn 'TBD_' '{r}/ops/ansible/group_vars/{group}/' && ! grep -n 'TBD_' '{r}/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw {node}")));
+        ev.push(p(12, "GATE", "mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' && ! grep -n 'TBD_' '{r}/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw {node}")));
     }
     // What the type converges as: its file's phases, in order.
     let cx = Converge { repo, r: &r, o, gv: &gv, site_group: &site_group, group: &group, upper: &upper, founder_site: &founder_site, founder_group: &founder_group, pre: &pre, inv: &inv_after };
@@ -3415,6 +3464,8 @@ fn declared(repo: &Path, o: &Options) -> Result<()> {
     obs_site_facts(repo, t, o)
 }
 
+/// GB-624: a core machine sits in the site's group and is judged on one fact,
+/// the NetBird client (`netbird_version`) the site's group declares.
 /// GB-460: a machine whose class has its own inventory group (every class but
 /// core and phone, whose machines sit in the site's group) takes none of the
 /// facts the site's group carries, and its enrolment reads two of them for the
@@ -3431,8 +3482,35 @@ fn declared(repo: &Path, o: &Options) -> Result<()> {
 fn class_site_facts(repo: &Path, t: &targets::TargetType, o: &Options) -> Result<Option<String>> {
     // Judged only for a run that enrols the machine (phases 9 and 10): one that
     // stops before them reads neither fact, and one resumed after them has enrolled.
-    if matches!(o.class, "core" | "phone" | "obs") || o.to < 9 || o.from > 10 {
+    if matches!(o.class, "phone" | "obs") || o.to < 9 || o.from > 10 {
         return Ok(None);
+    }
+    if o.class == "core" {
+        // A core machine sits in the site's group, which carries its site; the
+        // NetBird client is the one fact a site can leave undeclared. Read as
+        // Ansible reads it: the site's group, all, the machine's host_vars. A
+        // file that cannot be read (a vault, broken YAML) leaves it unjudged:
+        // the checks that read those files name it.
+        let group = t.group(o.site);
+        let declares = |m: &serde_yaml::Mapping| m.get("netbird_version").is_some_and(|v| match v {
+            serde_yaml::Value::Null => false,
+            serde_yaml::Value::String(s) => !s.trim().is_empty(),
+            _ => true,
+        });
+        let (Ok(own), Ok(all), Ok(host)) = (
+            crate::ansible_yaml::group_vars(repo, &group),
+            crate::ansible_yaml::group_vars(repo, "all"),
+            crate::ansible_yaml::vars_by_file(repo, "host_vars", o.node),
+        ) else {
+            return Ok(None);
+        };
+        if declares(&own) || declares(&all) || host.iter().any(|(_, m)| declares(m)) {
+            return Ok(None);
+        }
+        return Ok(Some(format!(
+            "GB-624: the site's group, {}, does not declare netbird_version: the host baseline (phase 5) installs no NetBird client without it, and phase 9 finds none. Declare it in group_vars/{}/vars.yml. Nothing on the machine was changed",
+            group, group
+        )));
     }
     let resolves = |k: &str| targets::resolves(repo, t, o.site, o.node, k);
     let value = |k: &str| targets::value_of(repo, t, o.site, o.node, k);
@@ -5166,9 +5244,7 @@ mod tests {
         assert_eq!(class_site_facts(t.path(), bg, &Options { to: 6, ..opts("zagros", "breakglass", "zagros") }).unwrap(), None);
         assert_eq!(class_site_facts(t.path(), bg, &Options { from: 11, ..opts("zagros", "breakglass", "zagros") }).unwrap(), None);
         assert!(class_site_facts(t.path(), bg, &Options { from: 9, to: 9, ..opts("zagros", "breakglass", "zagros") }).unwrap().is_some());
-        for class in ["core", "obs"] {
-            assert_eq!(class_site_facts(t.path(), targets.require(class).unwrap(), &opts("zagros-b", class, "zagros")).unwrap(), None);
-        }
+        assert_eq!(class_site_facts(t.path(), targets.require("obs").unwrap(), &opts("zagros-b", "obs", "zagros")).unwrap(), None);
         // Through the plan: the refusal is the run's first phase, before the node changes.
         std::fs::write(g.join("vars.yml"), "breakglass_oob_interface: oob0\n").unwrap();
         let acl = t.path().join("ops/ansible");
@@ -5176,6 +5252,27 @@ mod tests {
         std::fs::write(acl.join("netbird_acl_matrix.yml"), "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: in, sources: [PLATFORM-ADMIN], destinations: [BREAKGLASS], protocol: all, action: accept, bidirectional: false}\n").unwrap();
         let ph = plan(t.path(), &opts("zagros", "breakglass", "zagros")).unwrap();
         assert!(ph.iter().any(|p| p.n == 1 && p.kind == "GATE" && p.cmd.contains("GB-460: node-x, a --class breakglass machine")), "{}", ph[0].cmd);
+    }
+
+    /// A core joiner sits in the site's group, whose netbird_version is the
+    /// NetBird client the host baseline installs; a site that does not declare
+    /// it is refused at the run's first phase (GB-624), not at phase 9's GB-332.
+    #[test]
+    fn a_core_joiner_needs_the_netbird_client_its_site_declares() {
+        let t = joiner_checkout();
+        let targets = targets::load(t.path()).unwrap();
+        let core = targets.require("core").unwrap();
+        let o = opts("zagros-b", "core", "zagros");
+        assert_eq!(class_site_facts(t.path(), core, &o).unwrap(), None);
+        let v = t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml");
+        std::fs::write(&v, "goatnet_founder: false\njoin_founder_site: zagros\nsite_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\n").unwrap();
+        let e = class_site_facts(t.path(), core, &o).unwrap().expect("refused");
+        assert!(e.starts_with("GB-624: the site's group, zagros_b_hosts, does not declare netbird_version"), "{e}");
+        assert!(e.contains("Declare it in group_vars/zagros_b_hosts/vars.yml"), "{e}");
+        // Not judged for a run that stops before enrolment.
+        assert_eq!(class_site_facts(t.path(), core, &Options { to: 6, ..opts("zagros-b", "core", "zagros") }).unwrap(), None);
+        let ph = plan(t.path(), &o).unwrap();
+        assert!(ph.iter().any(|p| p.n == 1 && p.kind == "GATE" && p.cmd.contains("zagros_b_hosts, does not declare netbird_version")), "{:?}", ph.iter().filter(|p| p.n <= 1).map(|p| &p.cmd).collect::<Vec<_>>());
     }
 
     /// A network-jump machine's phase 13 mints its SPIRE join token for
@@ -5312,6 +5409,33 @@ mod tests {
         let text = std::fs::read_to_string(&vars).unwrap();
         std::fs::write(&vars, format!("{text}dashboard_cert_delivery_mode: acme\n")).unwrap();
         assert!(!p9(&t).contains("NETBIRD_MANAGEMENT_CA_PEM"), "an ACME site sends none");
+    }
+
+    /// A joiner of a LAN founder enrols at the founder's name (netbird.<zone>),
+    /// which the founder's LAN zone answers and the joiner's machine does not
+    /// yet ask: phase 9's preflight found the name unreachable (000). Phase 9
+    /// writes it into the node's hosts file from the founder's zone file, before
+    /// the preflight. A founder with no LAN zone in the checkout gets no step.
+    #[test]
+    fn phase_9_writes_a_lan_founders_enrolment_name_before_the_preflight() {
+        let t = joiner_checkout();
+        let ph = |t: &tempfile::TempDir| plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let hosts_step = |phases: &[Phase]| phases.iter().position(|p| p.n == 9 && p.cmd.contains("/etc/hosts"));
+        assert_eq!(hosts_step(&ph(&t)), None, "no LAN zone of the founder: no step");
+        std::fs::write(t.path().join("ops/ansible/group_vars/zagros_hosts/vars.yml"), "lan_dns_zone: example.net\n").unwrap();
+        let dns = t.path().join("ops/dns/zagros");
+        std::fs::create_dir_all(&dns).unwrap();
+        std::fs::write(dns.join("example.net.hosts"), "# the zone\n192.0.2.10    mgmt-zagros-01.example.net\n192.0.2.10    netbird.example.net\n").unwrap();
+        let phases = ph(&t);
+        let at = hosts_step(&phases).expect("a hosts step at phase 9");
+        let pre = phases.iter().position(|p| p.n == 9 && p.cmd.contains("preflight-enrollment.sh")).unwrap();
+        assert!(at < pre, "before the preflight");
+        let cmd = &phases[at].cmd;
+        assert_eq!(phases[at].kind, "T");
+        assert!(cmd.contains("192.0.2.10 netbird.example.net  # join-node: the enrolment name of zagros"), "{cmd}");
+        assert!(cmd.contains("sudo cp") && cmd.contains("getent hosts"), "{cmd}");
+        // The name the step writes is the one the preflight checks.
+        assert!(phases[pre].cmd.contains("https://netbird.example.net"), "{}", phases[pre].cmd);
     }
 
     /// The mesh DNS step writes the site's nameserver group through the
@@ -5853,7 +5977,7 @@ mod tests {
         let t = tempfile::Builder::new().prefix("goatbuilder-P2P-").tempdir().unwrap();
         let gv = t.path().join("ops/ansible/group_vars");
         std::fs::create_dir_all(gv.join("zagros_b_hosts")).unwrap();
-        std::fs::write(gv.join("zagros_b_hosts/vars.yml"), "goatnet_founder: false\njoin_founder_site: zagros\nsite_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\n").unwrap();
+        std::fs::write(gv.join("zagros_b_hosts/vars.yml"), "goatnet_founder: false\njoin_founder_site: zagros\nsite_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\nnetbird_version: \"0.75.1\"\n").unwrap();
         // Its key service is a standby (GB-487).
         std::fs::write(gv.join("zagros_b_hosts/grant_keyd.yml"), "grant_keyd_standby: true\n").unwrap();
         // The LAN address its SPIRE server publishes its attestation port on,
@@ -8400,9 +8524,30 @@ mod tests {
         let r = join_node(&repo(), &opts("uk", "core", "zagros")).unwrap();
         let cmds: Vec<&str> = r.checks.iter().filter(|c| c.name == "cmd").map(|c| c.detail.as_str()).collect();
         let p12 = cmds.iter().find(|c| c.contains("TBD_")).unwrap();
-        assert!(p12.contains("! grep -rqn 'TBD_'") && p12.contains("_hosts/' && ! grep -n 'TBD_'"), "{p12}");
+        assert!(p12.contains("! grep -rqnE '^[^#]*TBD_'") && p12.contains("_hosts/' && ! grep -n 'TBD_'"), "{p12}");
         let p7 = cmds.iter().find(|c| c.contains("ca_id:")).unwrap();
         assert!(p7.contains("-goat-ca-") && !p7.contains("\"?dev-'"), "{p7}");
+    }
+
+    /// Phase 12's TBD_ gate reads values, not comments: the scaffold's header
+    /// ("# Every TBD_ below is a decision this scaffold refused to guess"),
+    /// which tutorial 2's joiner copies with the founder's vars.yml, failed the
+    /// gate at every tutorial joiner. A TBD_ value still refuses, with a comment after it too.
+    #[test]
+    fn phase_12_refuses_a_tbd_value_not_a_comment_naming_tbd() {
+        let t = joiner_checkout();
+        let phases = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let p12 = &phases.iter().find(|p| p.n == 12 && p.cmd.contains("TBD_")).expect("phase 12's TBD_ gate").cmd;
+        let start = p12.find("! grep -rq").expect("the gate's grep");
+        let gate = &p12[start..start + p12[start..].find(" && ").unwrap()];
+        let g = t.path().join("ops/ansible/group_vars/zagros_b_hosts");
+        let passes = || std::process::Command::new("sh").arg("-c").arg(gate).status().unwrap().success();
+        std::fs::write(g.join("spire.yml"), "# SCAFFOLDED from group_vars/zagros_hosts/spire.yml for zagros_b_hosts.\n# Every TBD_ below is a decision this scaffold refused to guess: a secret,\nspire_server_bind_address: 192.0.2.20\n").unwrap();
+        assert!(passes(), "a comment naming TBD_ passes: {gate}");
+        std::fs::write(g.join("spire.yml"), "spire_server_bind_address: TBD_SPIRE_BIND   # was: 192.0.2.10\n").unwrap();
+        assert!(!passes(), "a TBD_ value refuses: {gate}");
+        std::fs::write(g.join("spire.yml"), "  mesh_ip_a: TBD_ZAGROS_B_MESH_IP_A\n").unwrap();
+        assert!(!passes(), "an indented TBD_ value refuses: {gate}");
     }
 
     /// No secret is expanded onto a command line: phase 13 reads them inside

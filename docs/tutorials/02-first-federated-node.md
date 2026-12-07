@@ -190,6 +190,9 @@ already has it, so add only the joiner's.
    too, the joiner's own dashboard client: the copied `auth_audience` is built
    from it, so without it the joiner's management audience is the founder's, and
    the hub refuses to write the joiner's client (GB-476).
+   Keep the copy's `netbird_version`: the joiner's machine installs the same
+   NetBird client as the founder's, and a site that declares none is refused
+   at the run's first phase (GB-624).
 
    The joiner runs its own SPIRE server, federated with the founder's, and its
    key service in standby. Copy the founder's `spire.yml` to
@@ -220,7 +223,10 @@ already has it, so add only the joiner's.
    (`ops/ansible/mesh-enroll-host.yml` refuses a pair that disagrees): `:443`
    when it resolves to another machine, the founder's box on a LAN or the
    relays on the internet; `:8443` only when it resolves to the machine
-   itself.
+   itself. The joiner's machine does not ask the founder's LAN name server for
+   it: on a LAN founder, `join-node`'s phase 9 writes the name, at the address
+   the founder's zone file (`ops/dns/<founder-site>/<zone>.hosts`) gives it,
+   into the machine's `/etc/hosts` before its enrolment checks.
 
    A joining site has no SPIRE agent of its own, so its fabric-health reads a
    static identity. In `group_vars/<joiner node>_hosts/fabric-health.yml`:

@@ -65,7 +65,7 @@ fn zagros() -> tempfile::TempDir {
          deploy: {ssh_user: operator}\n",
     );
     let gv = |site: &str, text: &str| write(d.join(format!("ops/ansible/group_vars/{site}_hosts/vars.yml")), text);
-    let zone = "site_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\n";
+    let zone = "site_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\nnetbird_version: \"0.75.1\"\n";
     gv("zagros", &format!("goatnet_founder: true\nintra_site_pair: true\nhas_obs_host: true\nhas_breakglass_node: true\nhas_network_jump_node: true\n{zone}"));
     gv("zagros_b", &format!("goatnet_founder: false\njoin_founder_site: zagros\nobs_colocated_site_zones:\n  zagros-b: zagros.example.org\nhas_breakglass_node: true\n{zone}"));
     gv("zagros_c", &format!("goatnet_founder: false\njoin_founder_site: zagros\nhas_obs_host: true\nsignal_federation_absent_reason: one relay\ndashboard_cert_delivery_mode: acme\n{zone}"));

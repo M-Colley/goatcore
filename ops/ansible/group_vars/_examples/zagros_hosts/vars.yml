@@ -209,6 +209,9 @@ relay_credentials_ttl: "24h"
 # The host enrols on its own mesh; services bind the LAN address (the router
 # cert's SAN is this address — a LAN site never re-mints it, goatnet-standup.md phase 8).
 install_netbird_daemon: true
+# The NetBird client the host baseline installs (netbird-client-pin), here and on every
+# machine that joins this site with a copy of this file.
+netbird_version: "0.75.1"
 mesh_ip_a: "192.0.2.10"
 federation_peers_for_a: ""
 

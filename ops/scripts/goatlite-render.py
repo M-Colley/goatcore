@@ -111,6 +111,10 @@ DEFAULT_RELAYS = ({"name": "a", "region": "us-east-2"}, {"name": "b", "region": 
 REF_PREFIXES = {"op://": "1password", "bao://": "openbao", "bw://": "vaultwarden"}
 RELAY_DATA_PORT = 33073     # the relay data plane (relay-server.yml, the goat-relay security group)
 RELAY_DNS_PREFIX = "goat-relay"  # terraform/modules/goat-relay: <prefix>-<relay name>.<zone>
+# The NetBird client the site's machines are pinned to (netbird-client-pin installs
+# nothing without it). Held equal to ops/e2e/vm/founder.sh NB_VERSION, and declared in
+# netbird-client-pin's netbird_client_pin_deb_sha256, by tests/test_goatlite_render_netbird.py.
+NETBIRD_CLIENT_VERSION = "0.75.1"
 
 
 class Refuse(Exception):
@@ -391,6 +395,9 @@ def sign_intent(f: dict, rep: "Report") -> None:
 
 def vars_yml(f: dict) -> str:
     n, up, zone, host = f["name"], f["upper"], f["zone"], f["host"]
+    nb_pin = (f"# The NetBird client the host baseline installs (netbird-client-pin), here and on every\n"
+              f"# machine that joins this site with a copy of this file.\n"
+              f'netbird_version: "{NETBIRD_CLIENT_VERSION}"')
     if f["disk_encryption"]:
         luks = f"""# -- Disk encryption: ON (goatnet-standup.md decision 1; os-baseline-and-luks.md R4) --
 # One data disk (goatlite.yaml data_disk, default /dev/nvme0n1 — CHECK IT: phase 2
@@ -533,6 +540,7 @@ aws_profile: "{inet['aws_profile']}"
 # The host enrols on its own mesh in phase 8; the router and mesh CoreDNS bind
 # the mesh address.
 install_netbird_daemon: true
+{nb_pin}
 {mesh_line}"""
         resolver, mesh_mw = "le", "mesh-only-allowlist@file"
         svc_tls = "# ACME TLS for the per-service dynamic routers, mesh-only (traefik-acme.yml)."
@@ -576,6 +584,7 @@ relay_credentials_ttl: "24h"
 # The host enrols on its own mesh; services bind the LAN address (the router
 # cert's SAN is this address — a LAN site never re-mints it, goatnet-standup.md phase 8).
 install_netbird_daemon: true
+{nb_pin}
 mesh_ip_a: "{host}\""""
         resolver, mesh_mw = "", "lan-mesh-allowlist@file"
         svc_tls = "# File-provider TLS for the per-service dynamic routers (no ACME resolver here)."

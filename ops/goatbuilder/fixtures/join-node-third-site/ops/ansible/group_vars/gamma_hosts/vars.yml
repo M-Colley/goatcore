@@ -16,6 +16,7 @@ kratos_secrets_cookie_env: ZAGROS_KRATOS_COOKIE
 site_enrollment_dns: netbird.zagros.example.org
 mesh_enrollment_url: https://netbird.zagros.example.org:443
 site_id: gamma
+netbird_version: "0.75.1"
 site_dns_zone: zagros.example.org
 signal_federation_absent_reason: one management node at gamma holds every peer that signals through it
 # Its key service is a standby (GB-487): the founder's writes keys/**.
