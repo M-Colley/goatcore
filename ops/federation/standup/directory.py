@@ -1233,7 +1233,7 @@ def _rekey_warning(a, their_id: str, new_key: str, body: bytes, theirs: dict, on
 
 
 def offer_new_package(a, their_id: str, bound_key, body: bytes, theirs: dict, on_disk: dict, warnings: list,
-                      via_their_pointer: bool = False, new_key: str | None = None):
+                      via_their_pointer: bool = False, new_key: str | None = None) -> None:
     """ADR 1229: a package from the partner that verifies under the key bound for them and
     differs from the one on disk is a new package (after they rotated their WireGuard key, for
     example). A signature says who signed a package, not which of two is current, so it is
@@ -1309,7 +1309,8 @@ def offer_new_package(a, their_id: str, bound_key, body: bytes, theirs: dict, on
         _write(incoming, body, exclusive=False)
         if new_key:
             _write(rekey[1], (new_key + "\n").encode(), exclusive=False)
-            return _rekey_warning(a, their_id, new_key, body, theirs, on_disk, incoming, warnings)
+            _rekey_warning(a, their_id, new_key, body, theirs, on_disk, incoming, warnings)
+            return
         # A package under the key we hold: any re-binding saved before is over.
         for f in rekey:
             if os.path.isfile(f):

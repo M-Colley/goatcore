@@ -45,6 +45,7 @@ def pins_in(path, pattern, shown):
                 if m and m.group(1):
                     found.append((m.group(1), f"{shown}:{n}"))
     except (OSError, UnicodeDecodeError):
+        # This scan is best effort. Keep the pins already read and continue with other files.
         pass
     return found
 

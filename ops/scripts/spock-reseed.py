@@ -2161,7 +2161,6 @@ def self_test():
             self.edges = edges
 
         def q(self, db, sql):
-            sql = shown(sql)
             return [list(x) for x in self.edges]
 
     # child -> parent, grandchild -> child: parents first, whatever the order given.

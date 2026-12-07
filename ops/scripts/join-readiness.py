@@ -54,7 +54,6 @@ Usage (join-node phase 0 runs it; by hand from ops/ansible):
 from __future__ import annotations
 
 import argparse
-import configparser
 import json
 import os
 import re

@@ -203,7 +203,8 @@ def self_test() -> int:
         ok = (got > 0) == bool(want)
         print(("ok    " if ok else "FAIL  ") + name)
         bad += not ok
-    real_function = is_doc_function(open(CI, encoding="utf-8").read())
+    with open(CI, encoding="utf-8") as ci_file:
+        real_function = is_doc_function(ci_file.read())
     for p, want in (("docs/design/x.md", "yes"), ("crates/a/src/b.rs", "no")):
         got = classify(real_function, [p]).get(p)
         ok = got == want

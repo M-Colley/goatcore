@@ -153,7 +153,8 @@ class MinimalShape(unittest.TestCase):
         # goatbuilder refuses a lite: key its schema does not declare before the renderer
         # runs, so a key the renderer reads but the schema lacks can never be used.
         import ast
-        src = open(os.path.join(HERE, "..", "scripts", "goatlite-render.py")).read()
+        with open(os.path.join(HERE, "..", "scripts", "goatlite-render.py")) as fh:
+            src = fh.read()
         accepted = None
         for node in ast.walk(ast.parse(src)):
             if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) and isinstance(node.right, ast.Set)
@@ -169,7 +170,8 @@ class MinimalShape(unittest.TestCase):
         # and writes it on the lab laptop, which bundles and stands up from it.
         import re
         import yaml
-        sh = open(os.path.join(HERE, "..", "vm-image", "zero-saas", "lab.sh")).read()
+        with open(os.path.join(HERE, "..", "vm-image", "zero-saas", "lab.sh")) as fh:
+            sh = fh.read()
         m = re.search(r'\ngoatlite_yaml\(\) \{\n  cat <<EOF\n(.*?)\nEOF\n\}\n', sh, re.S)
         self.assertIsNotNone(m, "lab.sh: goatlite_yaml() heredoc not found")
         self.assertIn('goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"', sh, "lab.sh writes goatlite_yaml() to the laptop's goatlite.yaml")

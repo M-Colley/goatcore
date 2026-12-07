@@ -141,6 +141,7 @@ def environments(tree: Path) -> dict[str, set[str]]:
     try:
         candidates.append(overlay_repo(tree) / "ops/goatbuilder/goatbuilder.yaml")
     except NotTheOverlay:
+        # The tree's own configuration may still name its environments.
         pass
     for p in candidates:
         if p.is_file():
@@ -592,6 +593,7 @@ def default_holder(repo: Path) -> str:
         if e:
             return e
     except (OSError, subprocess.TimeoutExpired):
+        # Use the local account and host when git cannot supply a holder.
         pass
     return f"{getpass.getuser()}@{socket.gethostname()}"
 
@@ -606,6 +608,7 @@ def _raw_machine_id() -> str:
             if m:
                 return m.group(1)
         except (OSError, subprocess.TimeoutExpired):
+            # Try the machine-id files if macOS did not supply a UUID.
             pass
     for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
         try:
@@ -613,6 +616,7 @@ def _raw_machine_id() -> str:
             if v:
                 return v
         except OSError:
+            # Try the next machine-id file, then use the host name.
             pass
     return socket.gethostname()
 
@@ -649,6 +653,7 @@ def write_refusal(tree: Path, store: "Store") -> str | None:
         try:
             urls.append(store.git(*args).strip())
         except StoreError:
+            # Check the other origin URLs if this lookup fails.
             pass
     url = next((u for u in urls if PUBLIC_ORG.search(u)), "")
     if url:

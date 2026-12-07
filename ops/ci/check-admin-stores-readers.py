@@ -185,7 +185,8 @@ def main(argv: list[str]) -> int:
         print(f"check-admin-stores-readers: {p}")
     if problems:
         return 1
-    reg = yaml.safe_load(open(pathlib.Path(a.repo) / REGISTRY)) or {}
+    with open(pathlib.Path(a.repo) / REGISTRY) as fh:
+        reg = yaml.safe_load(fh) or {}
     n = len(reg.get("files") or [])
     pend = sum(1 for e in reg.get("files") or [] if e.get("class") == "pending")
     print(f"check-admin-stores-readers: ok, every file naming an old admin database is listed ({n} entries, "

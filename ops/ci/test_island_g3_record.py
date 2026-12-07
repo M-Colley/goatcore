@@ -8,7 +8,7 @@ import json
 import os
 import re
 import tempfile
-import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -428,9 +428,8 @@ class Record(unittest.TestCase):
             g3.tree_equal = lambda sha, paths: tree
             g3.links_at = lambda rev, paths: (links or {}).get(rev, [])
         import os
-        from unittest import mock
         try:
-            with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
                 return g3.compute(verify=True, token=token), calls
         finally:
             for s, f in old.items():
@@ -700,9 +699,8 @@ class Record(unittest.TestCase):
             path.write_text("two\n")
             git("commit", "-q", "-am", why)
             self.attest(["portal-c1-a"], head_sha=sha)
-            from unittest import mock
             import os
-            with mock.patch.dict(os.environ, dict(queue, GITHUB_REF=f"refs/heads/gh-readonly-queue/main/pr-{n}-{sha}")):
+            with unittest.mock.patch.dict(os.environ, dict(queue, GITHUB_REF=f"refs/heads/gh-readonly-queue/main/pr-{n}-{sha}")):
                 c, _ = self.verified(job={"head_sha": sha}, run={"head_sha": sha}, real_git=True)
             self.assertEqual(bool(c["1"]), held, why)
             git("checkout", "-q", "--detach", sha)

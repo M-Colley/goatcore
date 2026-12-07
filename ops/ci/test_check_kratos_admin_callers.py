@@ -5,7 +5,6 @@ owner check each fail.
 Run: `python3 -m pytest -q ops/ci/test_check_kratos_admin_callers.py`.
 """
 
-import shutil
 import subprocess
 import sys
 from pathlib import Path
