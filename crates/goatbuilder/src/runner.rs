@@ -290,6 +290,7 @@ struct Pending {
 /// the `step-finish` event of the step that command belongs to, keyed to that
 /// step and no other, with why it failed when it did.
 pub fn background_done(log: &str, exit: Option<i32>) {
+    background_stop(Some(log));
     let mut guard = lock_run();
     let Some(r) = guard.as_mut() else { return };
     // The step may still be the open one: no step opened after it.
@@ -444,7 +445,9 @@ fn say(line: &str) {
             }
         }
         None => {
-            let _ = writeln!(std::io::stderr(), "{line}");
+            let mut e = std::io::stderr();
+            let _ = write!(e, "{}", around_block(line));
+            let _ = e.flush();
         }
     }
 }
@@ -493,6 +496,7 @@ pub fn begin(
 /// End the run; its commands, in the order they started.
 /// End the run: everything the run record writes, or `None` outside a run.
 pub fn end() -> Option<Finished> {
+    background_stop(None);
     let mut r = lock_run().take()?;
     close_phase(&mut r);
     not_waited(&mut r);
@@ -930,6 +934,12 @@ impl Cmd {
                     }
                 }
                 entry.log_note = Some(IN_BACKGROUND.into());
+                // A step that writes its own log and runs beside others gets
+                // its own running line, named by its node or its step id.
+                if let (Some(id), Some(own)) = (entry.phase.clone(), self.own_log.as_ref()) {
+                    let node = lock_run().as_ref().and_then(|r| r.phase.as_ref()).and_then(|p| p.node.clone());
+                    background_ticker(own.display().to_string(), id.clone(), node.unwrap_or(id));
+                }
                 self.record(entry);
                 Ok(c)
             }
@@ -1128,7 +1138,7 @@ impl Cmd {
         }
         // A step in a phase gets a running line while it runs
         // (goatbuilder-output-levels.md); a probe does not.
-        let ticker = entry.phase.as_ref().map(|id| Ticker::start(id.clone(), usual_now(), task));
+        let ticker = entry.phase.as_ref().map(|id| Ticker::start(id.clone(), usual_now(), TaskFrom::Stream(task), None));
         let status = child.wait();
         if let Some(t) = ticker {
             t.stop();
@@ -1323,17 +1333,136 @@ fn redraws() -> bool {
         && std::io::stderr().is_terminal()
 }
 
+/// Where a running line reads its step's current task: the stream the runner
+/// copies (a step in the foreground), or the step's own log file (a step
+/// started in the background, whose output the runner does not read).
+enum TaskFrom {
+    Stream(Task),
+    Log(PathBuf),
+}
+
+impl TaskFrom {
+    fn current(&self) -> Option<String> {
+        match self {
+            TaskFrom::Stream(t) => t.lock().ok().and_then(|g| g.clone()),
+            TaskFrom::Log(p) => last_task(p),
+        }
+    }
+}
+
+/// The last task a log names with a trusted marker (progress::task_marker),
+/// read from its last 64 KiB.
+fn last_task(p: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).ok()?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).ok()?;
+    String::from_utf8_lossy(&b).lines().rev().find_map(crate::progress::task_marker)
+}
+
+/// The running lines drawn on a terminal at normal: one block, one line per
+/// running step in the order the steps started (goatbuilder-output-levels.md,
+/// "The running line"). Each running step holds a slot; a line printed by the
+/// frame erases the block, prints, and draws the block again under it.
+struct Block {
+    /// (slot id, its line once it has one), in the order the steps started.
+    slots: Vec<(u64, Option<String>)>,
+    /// How many lines the block now on the terminal holds.
+    drawn: usize,
+    next: u64,
+}
+
+static BLOCK: Mutex<Block> = Mutex::new(Block { slots: Vec::new(), drawn: 0, next: 1 });
+
+/// What erases a block of `n` lines drawn with the cursor at the end of its
+/// last line, leaving the cursor at the start of its first.
+fn erase_block(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    let mut s = "\r\x1b[2K".to_string();
+    for _ in 1..n {
+        s.push_str("\x1b[1A\x1b[2K");
+    }
+    s
+}
+
+impl Block {
+    fn lines(&self) -> Vec<&str> {
+        self.slots.iter().filter_map(|(_, l)| l.as_deref()).collect()
+    }
+
+    /// Erase the block on the terminal and draw it again from the slots.
+    fn redraw(&mut self) -> String {
+        let lines = self.lines();
+        let out = format!("{}{}", erase_block(self.drawn), lines.join("\n"));
+        self.drawn = lines.len();
+        out
+    }
+}
+
+fn block_join() -> u64 {
+    let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let id = b.next;
+    b.next += 1;
+    b.slots.push((id, None));
+    id
+}
+
+/// Set slot `id`'s line, and redraw the block when it changed.
+fn block_set(id: u64, line: String) {
+    let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = b.slots.iter_mut().find(|(i, _)| *i == id) else { return };
+    if slot.1.as_deref() == Some(line.as_str()) {
+        return;
+    }
+    slot.1 = Some(line);
+    let out = b.redraw();
+    let mut e = std::io::stderr();
+    let _ = write!(e, "{out}");
+    let _ = e.flush();
+}
+
+/// Slot `id`'s step ended: its line goes, and the rest of the block is redrawn.
+fn block_leave(id: u64) {
+    let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = b.slots.iter().position(|(s, _)| *s == id) else { return };
+    let had = b.slots.remove(i).1.is_some();
+    if had || b.drawn > 0 {
+        let out = b.redraw();
+        let mut e = std::io::stderr();
+        let _ = write!(e, "{out}");
+        let _ = e.flush();
+    }
+}
+
+/// A frame line on the terminal while a block is drawn: the block is erased,
+/// the line printed, and the block drawn again under it.
+fn around_block(line: &str) -> String {
+    let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if b.drawn == 0 {
+        return format!("{line}\n");
+    }
+    let erase = erase_block(b.drawn);
+    b.drawn = 0;
+    let again = b.redraw();
+    format!("{erase}{line}\n{again}")
+}
+
 /// The running line of one step (goatbuilder-output-levels.md, "The running
 /// line"): nothing for its first `running_after` seconds; then, on a terminal at
-/// normal, one line redrawn each second and erased when the step ends, and
-/// anywhere else a new line every `running_every` seconds. Never at quiet.
+/// normal, its line in the block, redrawn each second and gone when the step
+/// ends, and anywhere else a new line every `running_every` seconds. Never at
+/// quiet. A step that runs beside others (`label`) names itself in its line.
 struct Ticker {
     done: Arc<std::sync::atomic::AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
 
 impl Ticker {
-    fn start(step: String, usual: Option<u64>, task: Task) -> Ticker {
+    fn start(step: String, usual: Option<u64>, task: TaskFrom, label: Option<String>) -> Ticker {
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = done.clone();
         let level = crate::progress::level();
@@ -1351,36 +1480,40 @@ impl Ticker {
             let t0 = Instant::now();
             let (after, every) = (crate::progress::running_after(), crate::progress::running_every());
             let mut last_print: Option<u64> = None;
-            let mut drawn = false;
+            let slot = redraw.then(block_join);
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 let el = t0.elapsed().as_secs();
                 if el < after || (level == Level::Quiet && !json) {
                     continue;
                 }
-                let current = task.lock().ok().and_then(|g| g.clone());
-                let line = crate::progress::running_line(el, usual, current.as_deref());
-                if redraw {
+                let current = task.current();
+                let shown = match (&label, &current) {
+                    (Some(l), Some(t)) => Some(format!("{l} \u{b7} {t}")),
+                    (Some(l), None) => Some(l.clone()),
+                    (None, t) => t.clone(),
+                };
+                let line = crate::progress::running_line(el, usual, shown.as_deref());
+                if let Some(id) = slot {
                     if last_print != Some(el) {
-                        let mut e = std::io::stderr();
-                        let _ = write!(e, "\r\x1b[2K{line}");
-                        let _ = e.flush();
-                        drawn = true;
+                        block_set(id, line);
                         last_print = Some(el);
                     }
                 } else if last_print.is_none_or(|p| el >= p + every) {
                     if json {
-                        event("step-running", serde_json::json!({"step": step, "elapsed_secs": el, "task": current}));
+                        let mut f = serde_json::json!({"step": step, "elapsed_secs": el, "task": current});
+                        if let Some(l) = &label {
+                            f["node"] = serde_json::json!(l);
+                        }
+                        event("step-running", f);
                     } else {
                         say_at(Level::Normal, &line);
                     }
                     last_print = Some(el);
                 }
             }
-            if drawn {
-                let mut e = std::io::stderr();
-                let _ = write!(e, "\r\x1b[2K");
-                let _ = e.flush();
+            if let Some(id) = slot {
+                block_leave(id);
             }
         });
         Ticker { done, thread }
@@ -1389,6 +1522,35 @@ impl Ticker {
     fn stop(self) {
         self.done.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = self.thread.join();
+    }
+}
+
+/// The running lines of the steps started in the background (the observability
+/// legs, the image pull, phase 12's waves, the relay renewal proof), by the log
+/// each step writes: each stops when the verb waits for its step
+/// (`background_done`) or when the run ends.
+static BACKGROUND: Mutex<Vec<(String, Ticker)>> = Mutex::new(Vec::new());
+
+fn background_ticker(log: String, step: String, label: String) {
+    let t = Ticker::start(step, None, TaskFrom::Log(PathBuf::from(&log)), Some(label));
+    BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).push((log, t));
+}
+
+fn background_stop(log: Option<&str>) {
+    let mut stopped = Vec::new();
+    {
+        let mut g = BACKGROUND.lock().unwrap_or_else(|e| e.into_inner());
+        let mut i = 0;
+        while i < g.len() {
+            if log.is_none_or(|l| g[i].0 == l) {
+                stopped.push(g.remove(i).1);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    for t in stopped {
+        t.stop();
     }
 }
 
@@ -1820,6 +1982,60 @@ mod tests {
         assert!(running[0].ends_with("of usually 7m50s \u{b7} TASK [goat-baseline : install]"), "{f}");
         assert!(!f.contains("secret-value-1234"), "{f}");
         assert!(lines.last().unwrap().starts_with("  ok in "), "{f}");
+    }
+
+    /// Steps that run at the same time each print their own running line (here
+    /// after 1 s, every 1 s, since the sink is not a terminal), named by their
+    /// node or step id, with the task each one's own log last named; a step's
+    /// lines stop when the verb waits for it.
+    #[test]
+    fn steps_that_run_at_the_same_time_each_print_their_own_running_line() {
+        let (_g, _sink) = capture();
+        crate::progress::set_level_in_test(Some(Level::Normal));
+        crate::progress::set_running_secs(1, 1);
+        let t = tempfile::tempdir().unwrap();
+        begin(t.path(), "standup", vec![], None);
+        let spawn = |log: &Path, script: &str| {
+            let f = std::fs::File::create(log).unwrap();
+            Cmd::new("sh").args(["-c", script]).stdout(Stdio::from(f.try_clone().unwrap())).stderr(Stdio::from(f)).logged_at(log).spawn().unwrap()
+        };
+        let (leg, wave) = (t.path().join("obs-host.log"), t.path().join("12-netbird.log"));
+        phase("observability-leg-host", "observability host", "");
+        let mut a = spawn(&leg, "echo 'TASK [goat-baseline : luks]'; echo 'secret-value-1234'; sleep 2.6");
+        phase_node("12", "netbird", "", "netbird-accounts");
+        let mut b = spawn(&wave, "echo 'PLAY [netbird accounts]'; sleep 2.6");
+        let sa = a.wait().unwrap();
+        background_done(&leg.display().to_string(), sa.code());
+        let sb = b.wait().unwrap();
+        background_done(&wave.display().to_string(), sb.code());
+        end();
+        crate::progress::set_running_secs(30, 30);
+        let f = frame();
+        let running: Vec<&str> = f.lines().filter(|l| l.starts_with("  running ")).collect();
+        assert!(running.iter().any(|l| l.ends_with("\u{b7} observability-leg-host \u{b7} TASK [goat-baseline : luks]")), "{f}");
+        assert!(running.iter().any(|l| l.ends_with("\u{b7} netbird-accounts \u{b7} PLAY [netbird accounts]")), "{f}");
+        assert!(!f.contains("secret-value-1234"), "{f}");
+        assert!(BACKGROUND.lock().unwrap().is_empty(), "every step's running line stopped when the verb waited for it");
+    }
+
+    /// On a terminal the running lines are one block in the order the steps
+    /// started; a frame line erases the block, prints, and draws it again
+    /// under itself; a step that ends leaves the block.
+    #[test]
+    fn the_running_lines_on_a_terminal_are_one_block_that_frame_lines_print_above() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut b = Block { slots: vec![(1, Some("  running 31s \u{b7} a".into())), (2, None), (3, Some("  running 40s \u{b7} c".into()))], drawn: 0, next: 4 };
+        assert_eq!(b.redraw(), "  running 31s \u{b7} a\n  running 40s \u{b7} c");
+        assert_eq!(b.drawn, 2);
+        b.slots.remove(0);
+        assert_eq!(b.redraw(), "\r\x1b[2K\x1b[1A\x1b[2K  running 40s \u{b7} c");
+        assert_eq!(erase_block(0), "");
+        assert_eq!(erase_block(1), "\r\x1b[2K");
+        let mut g = BLOCK.lock().unwrap();
+        let saved = std::mem::replace(&mut *g, Block { slots: vec![(9, Some("  running 31s \u{b7} a".into()))], drawn: 1, next: 10 });
+        drop(g);
+        assert_eq!(around_block("Phase 3 \u{b7} mesh"), "\r\x1b[2KPhase 3 \u{b7} mesh\n  running 31s \u{b7} a");
+        *BLOCK.lock().unwrap() = saved;
     }
 
     /// --progress json: stderr is one event per line, each carrying the schema;
