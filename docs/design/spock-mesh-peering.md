@@ -84,6 +84,10 @@ Each peer subscribes to a site at that site's publisher host: `spock_mesh_publis
 
 The replicator password is one value for the whole goatnet (class `cluster` in [`newsite-secrets.sh`](../../ops/scripts/newsite-secrets.sh)). `spock-mesh-peering` and `ory-narrow-repset` read it as `<FOUNDER>_REPLICATOR_PASS` first, the founder being `join_founder_site` (the site's own id at the founder), and as the site's own `<SITE>_REPLICATOR_PASS` second. A machine that never ran a site's join holds the value only under the founder's name, and the founder-side mirror row of every later join runs from such a machine. Each role refuses, before it wires anything, when both names are empty, and names both.
 
+## The replicator may connect to every database it wires
+
+Each peer's subscriptions dial in as the replicator, a REPLICATION LOGIN with no database grants. A database open to PUBLIC lets it connect; `goat_admin` is closed to PUBLIC from its creation ([`01-databases.sql`](../../ops/postgres/spock/init/01-databases.sql), ADR 1296), so `spock-mesh-peering` grants the replicator CONNECT on each database it wires, at this site and at each peer, before the first subscription ([`tasks/replicator-connect.yml`](../../ops/ansible/roles/spock-mesh-peering/tasks/replicator-connect.yml)). It grants only where the login exists and lacks it, so a database open to PUBLIC is left as it is, and CONNECT is all it grants.
+
 ## Status
 
 | Part | Status |
@@ -98,6 +102,7 @@ The replicator password is one value for the whole goatnet (class `cluster` in [
 | The timer running on a deployed mgmt host | built, not measured on a deployment |
 | Refusal of a local publisher host that is also a peer's (GB-441) | built; tested by [`test_spock_mesh_publisher_host_not_shared.py`](../../tests/test_spock_mesh_publisher_host_not_shared.py), which runs the role's own tasks with `ansible-playbook`; not measured on a deployment |
 | The replicator password read under the founder's name first, the site's own second, in both roles | built; tested by [`test_replicator_password_reads_the_founders_name.py`](../../tests/test_replicator_password_reads_the_founders_name.py), which runs each role's own resolve and refuse tasks with `ansible-playbook`; not measured on a deployment |
+| The replicator may connect to each database it wires, at this site and each peer, before the first subscription (`goat_admin` is closed to PUBLIC) | built; tested by [`test_spock_mesh_replicator_connect.py`](../../tests/test_spock_mesh_replicator_connect.py), which runs the role's own task file with `ansible-playbook` against `postgres:16`; not measured on a deployment |
 | An alert on the loop's apply rate, as a second signal | not built |
 | Demonstrating the loop itself in CI | not built: the test writes no rows, so no loop runs in CI |
 | `spock_mesh_expected_subscriptions{datname}` written to node-exporter's textfile directory by this role and `ory-narrow-repset`, one per declared peer site for each database each wires; `SpockMeshSubscriptionsMissing` fires when fewer replicate, including a subscription that never started | built; measured on a five-site Docker mesh and by promtool; the files by `roles/spock-mesh-peering/tests/test-expected-metrics.sh` |

@@ -100,6 +100,12 @@
           GRANT EXECUTE ON FUNCTIONS TO {{ spock_mesh_replicator_user }};
   changed_when: true
 
+- name: "spock-mesh | [{{ spock_db.name }}] the replicator may connect here (tasks/replicator-connect.yml)"
+  ansible.builtin.include_tasks: replicator-connect.yml
+  vars:
+    smrc_host: "{{ inventory_hostname }}"
+    smrc_container: "{{ spock_mesh_postgres_container }}"
+
 # ----------------------------------------------------------------------
 # Local node + per-peer local subscription
 # ----------------------------------------------------------------------
@@ -436,6 +442,18 @@
   loop: "{{ spock_mesh_target_peers }}"
   loop_control:
     label: "[{{ spock_db.name }}] grants on {{ item.inventory_hostname }}"
+
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: the replicator may connect on each peer (tasks/replicator-connect.yml)"
+  # The local subscriptions below dial each peer as the replicator; a peer's
+  # database closed to PUBLIC (goat_admin) refuses the connection without it.
+  ansible.builtin.include_tasks: replicator-connect.yml
+  vars:
+    smrc_host: "{{ smrc_peer.inventory_hostname }}"
+    smrc_container: "{{ hostvars[smrc_peer.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    loop_var: smrc_peer
+    label: "[{{ spock_db.name }}] connect on {{ smrc_peer.inventory_hostname }}"
 
 - name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure peer node exists (idempotent precondition)"
   ansible.builtin.command:
