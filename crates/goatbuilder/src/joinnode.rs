@@ -4594,7 +4594,7 @@ mod tests {
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("obs enrols");
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-INFRA\"]}'"), "{}", p10.cmd);
-        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || names(&t, &p.cmd, "P2P")), "never the founder peer's groups, never P2P");
         // At the founder's own site too, the same one group (an assembled tree
         // has the utility play a founder's obs node needs).
         std::fs::write(acl.join("utility-host-bootstrap.yml"), "---\n").unwrap();
@@ -4671,7 +4671,7 @@ mod tests {
             let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).unwrap_or_else(|| panic!("{site}: a federation-boundary node enrols"));
             assert_eq!(p10.kind, "A", "{site}");
             assert!(p10.cmd.contains("-e '{\"mesh_enroll_placed_group_names\":[\"ZG-PEERING-EDGE\"]}'"), "{site}: {}", p10.cmd);
-            assert!(!p10.cmd.contains("mesh_enroll_group_names") && !p10.cmd.contains("mesh_enroll_groups_from_peer") && !p10.cmd.contains("P2P"), "{site}: the key carries no group: {}", p10.cmd);
+            assert!(!p10.cmd.contains("mesh_enroll_group_names") && !p10.cmd.contains("mesh_enroll_groups_from_peer") && !names(&t, &p10.cmd, "P2P"), "{site}: the key carries no group: {}", p10.cmd);
             assert!(p10.label.contains("with no group") && p10.label.contains("GB-456"), "{site}: {}", p10.label);
         }
         for other in ["obs", "breakglass", "core", "acme", "simple-boundary"] {
@@ -4708,7 +4708,7 @@ mod tests {
             assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{class}: {}", ph[0].cmd);
             let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).unwrap_or_else(|| panic!("{class} enrols"));
             assert!(p10.cmd.contains(&format!("-e '{{\"mesh_enroll_group_names\":[\"ZG-{suffix}\"]}}'")), "{class}: {}", p10.cmd);
-            assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "{class}: never the founder peer's groups, never P2P");
+            assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || names(&t, &p.cmd, "P2P")), "{class}: never the founder peer's groups, never P2P");
             for other in ["obs", "breakglass", "core", "acme", "simple-boundary", "network-tap", "vendor-gateway"].into_iter().filter(|o| *o != class) {
                 let not = declared_group_problem(t.path(), "zagros", other, false, suffix).unwrap();
                 assert!(not.contains(&format!("{suffix} is not a group a {other} type may declare")), "{not}");
@@ -4747,7 +4747,7 @@ mod tests {
         assert!(!ph.iter().any(|p| p.cmd.contains("GB-43")), "{}", ph[0].cmd);
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("vendor-gateway enrols");
         assert!(p10.cmd.contains(&format!("-e '{{\"mesh_enroll_group_names\":[\"ZG-{suffix}\"]}}'")), "{}", p10.cmd);
-        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || names(&t, &p.cmd, "P2P")), "never the founder peer's groups, never P2P");
         for other in ["obs", "breakglass", "core", "simple-boundary", "network-tap", "first-bite", "goat-processors"] {
             let not = declared_group_problem(t.path(), "zagros", other, false, suffix).unwrap();
             assert!(not.contains(&format!("{suffix} is not a group a {other} type may declare")), "{not}");
@@ -4886,7 +4886,7 @@ mod tests {
         let ph = plan1(t.path(), &opts("zagros-b", "goat-processors", "zagros")).unwrap();
         let p10 = ph.iter().find(|p| p.n == 10 && p.cmd.contains("mesh-enroll-host.yml")).expect("goat-processors enrols");
         assert!(p10.cmd.contains("-e '{\"mesh_enroll_group_names\":[\"ZG-FUSION\"]}'"), "{}", p10.cmd);
-        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || p.cmd.contains("P2P")), "never the founder peer's groups, never P2P");
+        assert!(!ph.iter().any(|p| p.cmd.contains("mesh_enroll_groups_from_peer") || names(&t, &p.cmd, "P2P")), "never the founder peer's groups, never P2P");
         for other in ["obs", "breakglass", "core", "acme"] {
             let not = declared_group_problem(t.path(), "zagros", other, false, "FUSION").unwrap();
             assert!(not.contains(&format!("FUSION is not a group a {other} type may declare")), "{not}");
@@ -5623,8 +5623,18 @@ mod tests {
 
     /// A checkout with one founder and one joiner site, for the plan tests
     /// that must also run in a public clone.
+    /// Whether a phase's command names `what`, read without the checkout's
+    /// path: every command starts by changing into the checkout, and a check of
+    /// what the command does must not depend on where the checkout lives.
+    fn names(t: &tempfile::TempDir, cmd: &str, what: &str) -> bool {
+        cmd.replace(&*t.path().to_string_lossy(), "<checkout>").contains(what)
+    }
+
     fn joiner_checkout() -> tempfile::TempDir {
-        let t = tempfile::tempdir().unwrap();
+        // Its path carries a group name, P2P: a check of what a phase's command
+        // says reads the command, never where the checkout happens to live (a
+        // random temp-dir name can hold any three letters).
+        let t = tempfile::Builder::new().prefix("goatbuilder-P2P-").tempdir().unwrap();
         let gv = t.path().join("ops/ansible/group_vars");
         std::fs::create_dir_all(gv.join("zagros_b_hosts")).unwrap();
         std::fs::write(gv.join("zagros_b_hosts/vars.yml"), "goatnet_founder: false\njoin_founder_site: zagros\nsite_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\n").unwrap();
