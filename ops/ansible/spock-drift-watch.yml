@@ -14,6 +14,11 @@
   gather_facts: false
   become: true
   tasks:
+    - name: A peer's drift-watch ends as owed when the peer does not answer (spock_peer_owed_if_down)
+      ansible.builtin.include_tasks: tasks/spock-peer-owed-if-down.yml
+      vars:
+        spock_peer_owed_if_down_play: spock-drift-watch.yml
+
     - name: The peer sites (spock-mesh-peering's tasks/peer-sites.yml)
       ansible.builtin.include_role:
         name: spock-mesh-peering

@@ -2277,7 +2277,7 @@ impl Converge<'_> {
         // peer besides the founder gets the same mirror first.
         for peer in crate::standup::spock_mirror_peers(gv, site, founder_site) {
             let pg = format!("{}_hosts", peer.replace('-', "_"));
-            ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false{skip_key}}}'", sh_word(&pg))));
+            ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false,\"spock_peer_owed_if_down\":true{skip_key}}}'", sh_word(&pg))));
         }
         ev.push(p13("A", &format!("[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}{skip}")));
         // And once the joiner's subscriptions from the founder have caught
@@ -2287,11 +2287,13 @@ impl Converge<'_> {
         // every peer site its own group_vars wire (no peer override, unlike
         // the mirrors): the count of each site's goat_ceiling_refused that
         // SpockCeilingRefused alerts on (ADR 1205 D10).
-        let mut watched = vec![founder_group.to_string()];
-        watched.extend(crate::standup::spock_mirror_peers(gv, site, founder_site).iter().map(|p| format!("{}_hosts", p.replace('-', "_"))));
-        watched.push(node.to_string());
-        for w in &watched {
-            ev.push(p13("A", &format!("[core, joiner] drift-watch on {w}, reading its own site and every peer site it wires (spock-drift-watch.yml)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-drift-watch.yml --limit {}", sh_word(w))));
+        // A peer besides the founder that does not answer ends as owed, as its
+        // mirror does (spock_peer_owed_if_down).
+        let mut watched = vec![(founder_group.to_string(), "")];
+        watched.extend(crate::standup::spock_mirror_peers(gv, site, founder_site).iter().map(|p| (format!("{}_hosts", p.replace('-', "_")), " -e spock_peer_owed_if_down=true")));
+        watched.push((node.to_string(), ""));
+        for (w, owed) in &watched {
+            ev.push(p13("A", &format!("[core, joiner] drift-watch on {w}, reading its own site and every peer site it wires (spock-drift-watch.yml)"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-drift-watch.yml --limit {}{owed}", sh_word(w))));
         }
         Ok(())
     }
@@ -2723,11 +2725,13 @@ impl Converge<'_> {
             ev.push(p13("A", &format!("[admin surfaces] the portal's store alone (portal-deploy.yml, portal_store_only), limited to the node: the registry's schema in {db}, before {db} is seeded; the portal starts after the seed"), format!("cd '{r}/ops/ansible' && {pre} {inv} portal-deploy.yml -e target={site_group} -l {node} -e portal_store_only=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{pg_env}\") }}}}'")));
         }
         ev.push(p13("A", &format!("[admin surfaces] seed {db} from founder {founder_site}: data-only, the tables {db} replicates, into the node's empty tables (refuses a table that holds rows or a node already wired)"), format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} {ADMIN_DB_SEED_PLAY} -e site_id={site}")));
-        let mirror = |g: &str| format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false}}'", sh_word(g));
-        ev.push(p13("A", &format!("[admin surfaces] the founder-side mirror on {founder_group}, peer={site} only: {db} node, repsets, subscription, now that {site}'s {db} holds the founder's rows"), mirror(founder_group)));
+        // A peer besides the founder that does not answer ends its mirror as
+        // owed (spock_peer_owed_if_down); the founder's must run.
+        let mirror = |g: &str, owed: &str| format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false{owed}}}'", sh_word(g));
+        ev.push(p13("A", &format!("[admin surfaces] the founder-side mirror on {founder_group}, peer={site} only: {db} node, repsets, subscription, now that {site}'s {db} holds the founder's rows"), mirror(founder_group, "")));
         for peer in crate::standup::spock_mirror_peers(gv, site, founder_site) {
             let pg = format!("{}_hosts", peer.replace('-', "_"));
-            ev.push(p13("A", &format!("[admin surfaces] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): {db} node, repsets, subscription"), mirror(&pg)));
+            ev.push(p13("A", &format!("[admin surfaces] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): {db} node, repsets, subscription"), mirror(&pg, ",\"spock_peer_owed_if_down\":true")));
         }
         ev.push(p13("A", &format!("[admin surfaces] the joiner's Spock wiring with {db}: node, repsets and subscriptions, polled to replicating"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}")));
     }
@@ -6216,7 +6220,13 @@ mod tests {
         let peer = at("the peer-side mirror on gamma_c_hosts").expect("the other peer's mirror");
         let again = at("the joiner's Spock wiring again").expect("the joiner's wiring");
         assert!(founder < peer && peer < again, "both mirrors come before the joiner's wiring asserts them");
-        assert!(ph[peer].cmd.contains("spock-mesh-wire.yml --limit gamma_c_hosts -e '{\"inter_site_spock_peers\":[\"zagros-b\"],\"ory_spock_reconcile_history\":false}'"), "{}", ph[peer].cmd);
+        // A peer besides the founder that does not answer ends its mirror and its
+        // drift-watch as owed; the founder's must run.
+        assert!(ph[peer].cmd.contains("spock-mesh-wire.yml --limit gamma_c_hosts -e '{\"inter_site_spock_peers\":[\"zagros-b\"],\"ory_spock_reconcile_history\":false,\"spock_peer_owed_if_down\":true}'"), "{}", ph[peer].cmd);
+        assert!(!ph[founder].cmd.contains("spock_peer_owed_if_down"), "{}", ph[founder].cmd);
+        let watch = |g: &str| ph.iter().find(|p| p.cmd.contains(&format!("spock-drift-watch.yml --limit {g}"))).map(|p| p.cmd.clone()).unwrap();
+        assert!(watch("gamma_c_hosts").ends_with("spock-drift-watch.yml --limit gamma_c_hosts -e spock_peer_owed_if_down=true"), "{}", watch("gamma_c_hosts"));
+        assert!(watch("zagros_hosts").ends_with("spock-drift-watch.yml --limit zagros_hosts"), "{}", watch("zagros_hosts"));
         assert_eq!(ph.iter().filter(|p| p.label.contains("peer-side mirror")).count(), 1, "the founder and the joiner itself are not mirrored again");
 
         std::fs::write(&vars, &base).unwrap();

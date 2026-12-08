@@ -1414,6 +1414,15 @@
   gather_facts: false
   become: true
   tasks:
+    - name: The peers this run wires, less each that does not answer (tasks/spock-peers-owed.yml)
+      # A peer that does not answer over SSH is named as owed and left out of
+      # Phase 7B and 7D for this run, so a site can be added or bootstrapped
+      # again while another site is down.
+      ansible.builtin.include_tasks: tasks/spock-peers-owed.yml
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+
     - name: Refuse Spock subscriptions with forward_origins set (GB-351)
       # A subscription with forward_origins set in a mesh replicates in a loop.
       # Reads every subscription here and at each peer, and installs the timer

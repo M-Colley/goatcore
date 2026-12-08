@@ -263,10 +263,25 @@ class ReadinessTest(unittest.TestCase):
         res = self.repo.run(facts={"alpha-core": {"stdout": st}, "beta-core": {"stdout": HEALTHY}})
         self.assertEqual(codes(res), [])
 
-    def test_an_unreadable_peer_is_refused(self):
-        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY}, "beta-core": {"unreachable": True, "msg": "timed out"}})
+    def test_a_founder_that_does_not_answer_is_refused(self):
+        res = self.repo.run(facts={"alpha-core": {"unreachable": True, "msg": "timed out"}, "beta-core": {"stdout": HEALTHY}})
         self.assertEqual(codes(res), ["GB-506"])
         self.assertIn("timed out", res.findings[0].text)
+        self.assertEqual(res.owed, [])
+
+    def test_a_peer_besides_the_founder_that_does_not_answer_is_owed_not_refused(self):
+        # Phase 13 wires the new site to the peers that answer and names this
+        # one as owed (ops/ansible/tasks/spock-peers-owed.yml), so phase 0
+        # does not stop the join for it.
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY}, "beta-core": {"unreachable": True, "msg": "timed out"}})
+        self.assertEqual(codes(res), [])
+        self.assertEqual(len(res.owed), 1)
+        self.assertIn("peer beta (beta-core) did not answer", res.owed[0])
+
+    def test_a_peer_besides_the_founder_that_answers_but_returns_nothing_is_still_refused(self):
+        res = self.repo.run(facts={"alpha-core": {"stdout": HEALTHY}, "beta-core": {"stdout": "", "stderr": "psql: could not connect"}})
+        self.assertEqual(codes(res), ["GB-506"])
+        self.assertEqual(res.owed, [])
 
     def test_a_peer_short_of_disk_for_its_wal_cap_is_refused(self):
         # 4 GiB cap needs 8 GiB (twice the cap, and the 8 GiB floor); 6 GiB free is short.

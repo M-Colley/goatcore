@@ -26,7 +26,11 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
           and inactive slot, no orphaned origin state, no subscription that is
           not replicating from a provider no inventory declares (a retired
           site).
-  GB-506  each existing Spock site's Postgres can be read at all.
+  GB-506  each existing Spock site's Postgres can be read at all. A peer
+          other than the founder whose host does not answer is not refused:
+          it is named on a goatbuilder-owed line, and phase 13 wires the new
+          site to the peers that answer and names it as owed again
+          (ops/ansible/tasks/spock-peers-owed.yml).
   GB-507  this machine has at least 2 GiB free where the run writes.
   GB-508  every existing site the new site's Zenoh router dials declares
           goat_zenoh_connect_endpoints of its own: goat-zenoh renders the
@@ -90,6 +94,7 @@ class Finding:
 class Result:
     ok: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    owed: list[str] = field(default_factory=list)
 
     def fail(self, code: str, text: str) -> None:
         self.findings.append(Finding(code, text))
@@ -707,6 +712,8 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
             f = facts.get(host) if isinstance(facts, dict) else None
             if f is None:
                 check_peer(res, peer, None, facts.get("_error", "no facts returned for it") if isinstance(facts, dict) else None, site, dbs, declared, host)
+            elif f.get("unreachable") and peer != founder:
+                res.owed.append(f"join-readiness: peer {peer} ({host}) did not answer, so it is not read. Phase 13 wires {site} to the peers that answer and names {peer} as owed, with the runs that wire it once it is back")
             elif f.get("unreachable"):
                 check_peer(res, peer, None, f"unreachable: {f.get('msg', '')}".strip(), site, dbs, declared, host)
             else:
@@ -741,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
     res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text, lock=run_lock(repo), mint_group=a.mint_group, mint=mint)
     for line in res.ok:
         print(f"ok    {line}")
+    for line in res.owed:
+        print(f"goatbuilder-owed: {line}")
     for f in res.findings:
         print(f"{f.code}: {f.text}")
     if res.findings:

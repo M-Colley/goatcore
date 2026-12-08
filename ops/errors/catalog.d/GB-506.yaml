@@ -1,7 +1,7 @@
 code: GB-506
 tool: goatbuilder
 title: an existing Spock site's Postgres could not be read
-what: 'join-node phase 0 reads each existing site the new site replicates with over the run''s own transport. The site named could not be read: its host did not answer, it has no host in the inventory with router_role A, or its Postgres returned nothing, or its Spock subscriptions in a database the new site replicates could not be read (a failed read is never taken for no subscriptions). Phase 13 would wire the new site to it and stop. Nothing was changed.'
+what: 'join-node phase 0 reads each existing site the new site replicates with over the run''s own transport. The site named could not be read: its host did not answer (the founder; a site other than the founder whose host does not answer is named as owed instead, and phase 13 wires the new site to the sites that answer), it has no host in the inventory with router_role A, or its Postgres returned nothing, or its Spock subscriptions in a database the new site replicates could not be read (a failed read is never taken for no subscriptions). Phase 13 would wire the new site to it and stop. Nothing was changed.'
 causes:
 - the goatnet's door is closed or idled out
 - the site was retired but is still listed in inter_site_spock_peers

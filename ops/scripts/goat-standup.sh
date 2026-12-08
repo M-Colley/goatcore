@@ -1419,7 +1419,7 @@ step 6 A "[joiner] founder-side mirror (spock-mesh-wire on ${JOIN_FOUNDER_GROUP:
 for _peer in ${SPOCK_PEERS[@]+"${SPOCK_PEERS[@]}"}; do
   _pg="${_peer//-/_}_hosts"
   step 6 A "[joiner] peer-side mirror (spock-mesh-wire on $_pg, peer=$SITE only — both-direction subscriptions; inter_site_spock_peers in group_vars/$GROUP/vars.yml names it)" \
-    "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $(sh_word "$_pg") -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false}'"
+    "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $(sh_word "$_pg") -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false,\"spock_peer_owed_if_down\":true}'"
 done
 step 6 A "[joiner] the joiner's Spock wiring again, now that the founder's half exists (Ory subscription + history reconcile)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $GROUP"
