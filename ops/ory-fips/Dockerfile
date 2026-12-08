@@ -28,7 +28,15 @@
 # the binary needs no cgo, so the whole binary is the one Go toolchain build.
 # `go mod edit -godebug default=go1.26` drops the compatibility settings an old
 # go.mod would otherwise default to (TLS SHA-1 signatures, 3DES, RSA keys under
-# 1024 bits).
+# 1024 bits), and keeps tlssecpmlkem at its Go 1.26 default, on.
+#
+# Key exchange (ADR 1305 decision 5, step 1): tls_groups.go is compiled into
+# each main package. Both programs serve TLS through github.com/ory/graceful,
+# which limits the server to P-256 and X25519 (P-256 alone under fips140);
+# the file adds SecP256r1MLKEM768 beside them. Go's server takes a
+# post-quantum group first whenever the client lists one, so a FIPS client
+# offering SecP256r1MLKEM768 ends on it on all four ports, and a P-256-only
+# client still connects. The probe asserts both.
 
 # Runtime base through the runtime-shell role (ops/base-images/, ADR 1220).
 ARG BASE_RUNTIME_SHELL=cgr.dev/chainguard/wolfi-base:latest@sha256:8509ee4351a2e501b7f98201f2e2642396e82020c61a589cacdcfe74b9de46c1
@@ -52,6 +60,7 @@ WORKDIR /src
 RUN git clone --quiet --depth 1 --branch "${KRATOS_TAG}" https://github.com/ory/kratos.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${KRATOS_COMMIT}" \
  && go mod edit -godebug default=go1.26
+COPY tls_groups.go /src/goat_tls_groups.go
 RUN go build \
       -ldflags "-s -w -X github.com/ory/kratos/driver/config.Version=${KRATOS_TAG} -X github.com/ory/kratos/driver/config.Commit=${KRATOS_COMMIT}" \
       -o /out/kratos . \
@@ -64,6 +73,7 @@ WORKDIR /src
 RUN git clone --quiet --depth 1 --branch "${HYDRA_TAG}" https://github.com/ory/hydra.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${HYDRA_COMMIT}" \
  && go mod edit -godebug default=go1.26
+COPY tls_groups.go /src/goat_tls_groups.go
 RUN go build \
       -ldflags "-s -w -X github.com/ory/hydra/v2/driver/config.Version=${HYDRA_TAG} -X github.com/ory/hydra/v2/driver/config.Commit=${HYDRA_COMMIT}" \
       -o /out/hydra . \

@@ -22,6 +22,13 @@
 #      login, then a Hydra authorization-code flow for that identity, the ID
 #      token's RS256 signature verified against Hydra's published keys, and
 #      the access token introspected as active.
+#   5. The key-exchange group (ADR 1305 decision 7). A TLS client in FIPS
+#      mode (tests/tlsgroup, built with GOFIPS140 and run with
+#      GODEBUG=fips140=only in the Dockerfile's Go image) connects to each of
+#      the four ports three times: offering SecP256r1MLKEM768 first, it ends
+#      on SecP256r1MLKEM768; offering X25519MLKEM768 first and
+#      SecP256r1MLKEM768 second, it ends on SecP256r1MLKEM768, the server's
+#      choice; offering P-256 only, it ends on P-256, as before.
 #
 # Kratos and Hydra cannot require a client certificate on their own ports;
 # the mutual half of the hop into them is the front door's (row 7). The probe's
@@ -30,10 +37,15 @@
 # Needs: docker, openssl, curl, python3. Runs on bash 3.2.
 set -euo pipefail
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
 KRATOS_IMAGE="${1:?usage: probe.sh <kratos-image> <hydra-image>}"
 HYDRA_IMAGE="${2:?usage: probe.sh <kratos-image> <hydra-image>}"
 PG_IMAGE="${PG_IMAGE:-postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412}"
 MODULE="v1.0.0-c2097c7c"
+# The FIPS client is built in the same Go image as the Ory binaries.
+GO_IMAGE="${GO_IMAGE:-$(sed -n 's/^FROM \(golang:[^ ]*\) AS gobuild$/\1/p' "$HERE/../Dockerfile")}"
+[ -n "$GO_IMAGE" ] || { echo "FATAL no gobuild image in $HERE/../Dockerfile"; exit 1; }
 
 KP="${KRATOS_PUBLIC_PORT:-24633}"
 KA="${KRATOS_ADMIN_PORT:-24634}"
@@ -239,6 +251,45 @@ for hop in "kratos-public:$KP" "kratos-admin:$KA" "hydra-public:$HP" "hydra-admi
     [ -z "$got" ] && pass "$name refuses X25519-only key exchange" \
         || fail "$name accepted X25519-only key exchange ($got)"
 done
+
+# --- 5. the key-exchange group ----------------------------------------------
+# One container builds the client once and runs every offer against every
+# port over the probe's network, by the names the certificate carries.
+OFFERS="SecP256r1MLKEM768,CurveP256 X25519MLKEM768,SecP256r1MLKEM768,CurveP256 CurveP256"
+GROUPS_OUT="$(docker run --rm --network "$NET" \
+    -v "$HERE/tlsgroup:/src:ro" -v "$WORK/ca.pem:/ca.pem:ro" \
+    -e GOFIPS140="$MODULE" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 -e OFFERS="$OFFERS" \
+    "$GO_IMAGE" sh -c '
+        go build -trimpath -o /tmp/tlsgroup /src/main.go || exit 3
+        go version -m /tmp/tlsgroup | grep -q "GOFIPS140=$GOFIPS140" || { echo "client lacks GOFIPS140"; exit 3; }
+        for offer in $OFFERS; do
+            GODEBUG=fips140=only /tmp/tlsgroup -ca /ca.pem -groups "$offer" \
+                kratos-public=kratos:4433 kratos-admin=kratos:4434 \
+                hydra-public=hydra:4444 hydra-admin=hydra:4445 | sed "s/^/$offer /"
+        done' 2>&1)" || true
+group_of() { # <offer> <port name>
+    printf '%s\n' "$GROUPS_OUT" | awk -v o="$1" -v n="$2" '$1 == o && $2 == n { $1 = ""; $2 = ""; sub(/^  /, ""); print; exit }'
+}
+for name in kratos-public kratos-admin hydra-public hydra-admin; do
+    got="$(group_of SecP256r1MLKEM768,CurveP256 "$name")"
+    [ "$got" = "SecP256r1MLKEM768" ] \
+        && pass "$name negotiates SecP256r1MLKEM768 with a FIPS client offering it first" \
+        || fail "$name with a FIPS client offering SecP256r1MLKEM768 first ended on '${got}'"
+
+    got="$(group_of X25519MLKEM768,SecP256r1MLKEM768,CurveP256 "$name")"
+    [ "$got" = "SecP256r1MLKEM768" ] \
+        && pass "$name picks SecP256r1MLKEM768 when a FIPS client offers X25519MLKEM768 first" \
+        || fail "$name with a FIPS client offering X25519MLKEM768 then SecP256r1MLKEM768 ended on '${got}'"
+
+    got="$(group_of CurveP256 "$name")"
+    [ "$got" = "CurveP256" ] \
+        && pass "$name still accepts a FIPS client offering P-256 only" \
+        || fail "$name with a FIPS client offering P-256 only ended on '${got}'"
+done
+if [ "$FAILS" -ne 0 ]; then
+    echo "--- FIPS client output"
+    printf '%s\n' "$GROUPS_OUT" | tail -40
+fi
 
 # --- 4. sign-in end to end --------------------------------------------------
 json() { python3 -I -c 'import json,sys; d=json.load(sys.stdin)
