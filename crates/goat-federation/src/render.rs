@@ -117,7 +117,13 @@ pub fn parse_agreement(bytes: &[u8]) -> Result<Agreement, Finding> {
             trust_domain: s("trust_domain")?,
             ca_fingerprint: s("ca_fingerprint")?,
             // Read only from a v2 agreement, as a v1 package's grammar has no such member.
-            ca_fingerprint_next: if v2 { p.get("ca_fingerprint_next").and_then(JVal::as_str).map(str::to_string) } else { None },
+            ca_fingerprint_next: if v2 {
+                p.get("ca_fingerprint_next")
+                    .and_then(JVal::as_str)
+                    .map(str::to_string)
+            } else {
+                None
+            },
             fabric_fips_image: p
                 .get("fabric_fips_image")
                 .and_then(JVal::as_bool)
@@ -595,9 +601,11 @@ pub fn render_all(
         if ingress.is_empty() {
             y.push_str("  []   # nothing arrives under this agreement\n");
         }
-        y.push_str("\n# What they may receive from us: each offered set under THE WIRE NAME it\n\
+        y.push_str(
+            "\n# What they may receive from us: each offered set under THE WIRE NAME it\n\
          # actually crosses as, `from/<us>/<set>/**`. Never the `release/**` staging name,\n\
-         # which the republisher lifts off before anything reaches the edge.\negress:\n");
+         # which the republisher lifts off before anything reaches the edge.\negress:\n",
+        );
         for k in &egress {
             y.push_str(&format!("  - \"{k}\"\n"));
         }
@@ -703,8 +711,7 @@ pub fn render_all(
     out.push(Rendered {
         path: format!(
             "ops/ansible/group_vars/{}/federation-{}.yml",
-            group,
-            them.sovereign_id
+            group, them.sovereign_id
         ),
         body: g,
         note: "Merge this into the edge group's vars. The role \
@@ -746,8 +753,7 @@ pub fn render_all(
         out.push(Rendered {
             path: format!(
                 "ops/ansible/group_vars/{}/federation-{}-republish.yml",
-                group,
-                them.sovereign_id
+                group, them.sovereign_id
             ),
             body: r,
             note: "The release set here and the far side's ingress prefix come from the same \
@@ -1060,13 +1066,35 @@ mod tests {
     /// party's announced next CA; a v1 agreement reads as before, with none.
     #[test]
     fn an_agreement_v2_is_read_with_its_next_ca() {
-        let v2 = |d: &str| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/federation/vectors-v2").join(d).join("agreement.canonical.json")).unwrap();
+        let v2 = |d: &str| {
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../ops/federation/vectors-v2")
+                    .join(d)
+                    .join("agreement.canonical.json"),
+            )
+            .unwrap()
+        };
         let ag = parse_agreement(&v2("compose-next-one-side")).expect("a v2 agreement");
-        let next: Vec<Option<&str>> = ag.parties.iter().map(|p| p.ca_fingerprint_next.as_deref()).collect();
+        let next: Vec<Option<&str>> = ag
+            .parties
+            .iter()
+            .map(|p| p.ca_fingerprint_next.as_deref())
+            .collect();
         assert!(next[0].is_some() && next[1].is_none(), "{next:?}");
-        let v1 = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/federation/vectors/compose-full/agreement.canonical.json")).unwrap();
-        assert!(parse_agreement(&v1).unwrap().parties.iter().all(|p| p.ca_fingerprint_next.is_none()));
-        let v3 = String::from_utf8(v1).unwrap().replace("federation-agreement/v1", "federation-agreement/v3");
+        let v1 = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../ops/federation/vectors/compose-full/agreement.canonical.json"),
+        )
+        .unwrap();
+        assert!(parse_agreement(&v1)
+            .unwrap()
+            .parties
+            .iter()
+            .all(|p| p.ca_fingerprint_next.is_none()));
+        let v3 = String::from_utf8(v1)
+            .unwrap()
+            .replace("federation-agreement/v1", "federation-agreement/v3");
         assert_eq!(parse_agreement(v3.as_bytes()).unwrap_err().rule, "A_SPEC");
     }
     use super::*;
@@ -1080,7 +1108,9 @@ mod tests {
             .into_iter()
             .filter(|r| !r.path.starts_with('('))
             .collect();
-        assert!(files.iter().any(|r| r.path.starts_with("ops/federation/partners/")));
+        assert!(files
+            .iter()
+            .any(|r| r.path.starts_with("ops/federation/partners/")));
         assert!(files.iter().any(|r| r.path.ends_with("-fragment.json5")));
         for r in &files {
             let first = r.body.lines().next().unwrap_or_default();
@@ -1128,7 +1158,10 @@ mod tests {
             .find(|r| r.path.ends_with("federation-xab.yml"))
             .expect("edge group_vars")
             .body;
-        assert!(body.contains("goat_zenoh_edge_key_bundle_key_exprs:"), "{body}");
+        assert!(
+            body.contains("goat_zenoh_edge_key_bundle_key_exprs:"),
+            "{body}"
+        );
         assert!(body.contains("\"keys/weather/**\""), "{body}");
         assert!(body.contains("\"keys/imagery/**\""), "{body}");
         // NEVER the blanket scope — that would hand the partner every audience's
@@ -1247,22 +1280,43 @@ mod tests {
     #[test]
     fn both_parties_render_mirrors_of_one_link() {
         let ag = agreement();
-        let t = ag.transport.as_ref().expect("compose-full carries a transport");
+        let t = ag
+            .transport
+            .as_ref()
+            .expect("compose-full carries a transport");
         let (first, second, _) = link_addresses(&t.link_subnet).expect("a /31 or /30");
         let body = |ours: &str, theirs: &str| {
             render_all(&ag, ours, "sha256:test", Some("edge"), &[])
                 .into_iter()
-                .find(|r| r.path.ends_with(&format!("federation-{theirs}-transport.yml")))
+                .find(|r| {
+                    r.path
+                        .ends_with(&format!("federation-{theirs}-transport.yml"))
+                })
                 .expect("a transport fragment")
                 .body
         };
         let a = body("xaa", "xab");
         let b = body("xab", "xaa");
-        assert!(a.contains(&format!("goat_peering_local_link_ip: \"{first}\"")), "{a}");
-        assert!(a.contains(&format!("goat_peering_remote_link_ip: \"{second}\"")), "{a}");
-        assert!(b.contains(&format!("goat_peering_local_link_ip: \"{second}\"")), "{b}");
-        assert!(b.contains(&format!("goat_peering_remote_link_ip: \"{first}\"")), "{b}");
-        assert!(a.contains(&format!("goat_peering_transport_kind: \"{}\"", t.kind)), "{a}");
+        assert!(
+            a.contains(&format!("goat_peering_local_link_ip: \"{first}\"")),
+            "{a}"
+        );
+        assert!(
+            a.contains(&format!("goat_peering_remote_link_ip: \"{second}\"")),
+            "{a}"
+        );
+        assert!(
+            b.contains(&format!("goat_peering_local_link_ip: \"{second}\"")),
+            "{b}"
+        );
+        assert!(
+            b.contains(&format!("goat_peering_remote_link_ip: \"{first}\"")),
+            "{b}"
+        );
+        assert!(
+            a.contains(&format!("goat_peering_transport_kind: \"{}\"", t.kind)),
+            "{a}"
+        );
         let dials = [&a, &b]
             .iter()
             .filter(|f| !f.contains("goat_zenoh_edge_partner_dial: \"\""))
@@ -1281,14 +1335,22 @@ mod tests {
             .find(|r| r.path.ends_with("acl/xab-fragment.json5"))
             .expect("a core fragment")
             .body;
-        for id in ["fed-w-xab", "fed-w-interest-xab", "fed-r-xab", "fed-r-interest-xab"] {
+        for id in [
+            "fed-w-xab",
+            "fed-w-interest-xab",
+            "fed-r-xab",
+            "fed-r-interest-xab",
+        ] {
             assert!(body.contains(&format!("id: \"{id}\"")), "{id}\n{body}");
         }
         assert!(
             body.contains("rules: [\"fed-w-xab\", \"fed-w-interest-xab\", \"fed-r-xab\", \"fed-r-interest-xab\"]"),
             "{body}"
         );
-        assert!(!body.contains("\"**\""), "no rule names the whole keyspace\n{body}");
+        assert!(
+            !body.contains("\"**\""),
+            "no rule names the whole keyspace\n{body}"
+        );
     }
 
     /// The republisher config and the far side's ingress rule come from one
@@ -1310,7 +1372,10 @@ mod tests {
             body.contains("goat_fed_republisher_cn: \"fed.xaa.xab.republisher.01\""),
             "{body}"
         );
-        assert!(body.contains("goat_fed_republisher_partner_id: \"xab\""), "{body}");
+        assert!(
+            body.contains("goat_fed_republisher_partner_id: \"xab\""),
+            "{body}"
+        );
     }
 
     /// The republisher is admitted to OUR core by its own subject: it reads the
@@ -1323,7 +1388,10 @@ mod tests {
             .find(|r| r.path.ends_with("acl/xab-fragment.json5"))
             .expect("a core fragment")
             .body;
-        assert!(body.contains("cert_common_names: [\"fed.xaa.xab.republisher.01\"]"), "{body}");
+        assert!(
+            body.contains("cert_common_names: [\"fed.xaa.xab.republisher.01\"]"),
+            "{body}"
+        );
         assert!(
             body.contains("rules: [\"fed-rp-r-xab\", \"fed-rp-r-interest-xab\", \"fed-rp-w-xab\", \"fed-rp-w-interest-xab\"], subjects: [\"fed-rp-xab\"]"),
             "{body}"
@@ -1335,13 +1403,28 @@ mod tests {
                 .unwrap_or_default()
                 .to_string()
         };
-        assert!(rule_keys("fed-rp-r-xab").contains("\"release/weather/**\""), "{body}");
+        assert!(
+            rule_keys("fed-rp-r-xab").contains("\"release/weather/**\""),
+            "{body}"
+        );
         assert!(!rule_keys("fed-rp-r-xab").contains("from/"), "{body}");
-        assert!(rule_keys("fed-rp-w-xab").contains("\"from/xaa/weather/**\""), "{body}");
-        assert!(!rule_keys("fed-rp-w-xab").contains("\"from/xaa/**\""), "{body}");
-        assert!(rule_keys("fed-rp-w-interest-xab").contains("\"from/xaa/**\""), "{body}");
+        assert!(
+            rule_keys("fed-rp-w-xab").contains("\"from/xaa/weather/**\""),
+            "{body}"
+        );
+        assert!(
+            !rule_keys("fed-rp-w-xab").contains("\"from/xaa/**\""),
+            "{body}"
+        );
+        assert!(
+            rule_keys("fed-rp-w-interest-xab").contains("\"from/xaa/**\""),
+            "{body}"
+        );
         assert!(!rule_keys("fed-rp-w-xab").contains("release/"), "{body}");
-        assert!(!body.contains("\"**\""), "no rule names the whole keyspace\n{body}");
+        assert!(
+            !body.contains("\"**\""),
+            "no rule names the whole keyspace\n{body}"
+        );
     }
     /// The republisher's mapping, applied to the agreement's release entries.
     #[test]
@@ -1351,11 +1434,20 @@ mod tests {
             wire_keys("from/xaa/**", &s(&["release/all/**", "release/xab/**"])),
             s(&["from/xaa/all/**", "from/xaa/xab/**"])
         );
-        assert_eq!(wire_keys("from/xaa/**", &s(&["release/weather/eu/**"])), s(&["from/xaa/weather/eu/**"]));
+        assert_eq!(
+            wire_keys("from/xaa/**", &s(&["release/weather/eu/**"])),
+            s(&["from/xaa/weather/eu/**"])
+        );
         // Nothing narrower is derivable: the whole wire name, as before.
-        assert_eq!(wire_keys("from/xaa/**", &s(&["release/**"])), s(&["from/xaa/**"]));
+        assert_eq!(
+            wire_keys("from/xaa/**", &s(&["release/**"])),
+            s(&["from/xaa/**"])
+        );
         assert_eq!(wire_keys("from/xaa/**", &[]), s(&["from/xaa/**"]));
-        assert_eq!(wire_keys("from/xaa/**", &s(&["release/all/**", "release/**"])), s(&["from/xaa/**"]));
+        assert_eq!(
+            wire_keys("from/xaa/**", &s(&["release/all/**", "release/**"])),
+            s(&["from/xaa/**"])
+        );
     }
 
     /// Two peerings on one core: the set agreed only with one partner is never in
@@ -1365,9 +1457,20 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let b = wire_keys("from/xaa/**", &s(&["release/all/**", "release/xab/**"]));
         let c = wire_keys("from/xaa/**", &s(&["release/all/**", "release/xac/**"]));
-        assert!(b.contains(&"from/xaa/all/**".to_string()) && c.contains(&"from/xaa/all/**".to_string()));
-        assert!(!b.iter().any(|k| k.starts_with("from/xaa/xac") || k == "from/xaa/**"), "{b:?}");
-        assert!(!c.iter().any(|k| k.starts_with("from/xaa/xab") || k == "from/xaa/**"), "{c:?}");
+        assert!(
+            b.contains(&"from/xaa/all/**".to_string())
+                && c.contains(&"from/xaa/all/**".to_string())
+        );
+        assert!(
+            !b.iter()
+                .any(|k| k.starts_with("from/xaa/xac") || k == "from/xaa/**"),
+            "{b:?}"
+        );
+        assert!(
+            !c.iter()
+                .any(|k| k.starts_with("from/xaa/xab") || k == "from/xaa/**"),
+            "{c:?}"
+        );
     }
 
     /// Every rule that lets our DATA out names the offered sets, not the whole wire
@@ -1386,24 +1489,56 @@ mod tests {
                 .clone()
         };
         let partner = find("partners/xab.yaml");
-        let egress = partner.split("\negress:\n").nth(1).unwrap().split("\n\n").next().unwrap();
-        assert!(egress.contains("from/xaa/weather/**") && !egress.contains("\"from/xaa/**\""), "{partner}");
+        let egress = partner
+            .split("\negress:\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\n")
+            .next()
+            .unwrap();
+        assert!(
+            egress.contains("from/xaa/weather/**") && !egress.contains("\"from/xaa/**\""),
+            "{partner}"
+        );
         let edge = find("group_vars/edge/federation-xab.yml");
-        let e = edge.split("goat_zenoh_edge_egress_key_exprs:\n").nth(1).unwrap().split("\n\n").next().unwrap();
-        assert!(e.contains("from/xaa/weather/**") && !e.contains("\"from/xaa/**\""), "{edge}");
+        let e = edge
+            .split("goat_zenoh_edge_egress_key_exprs:\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\n")
+            .next()
+            .unwrap();
+        assert!(
+            e.contains("from/xaa/weather/**") && !e.contains("\"from/xaa/**\""),
+            "{edge}"
+        );
         let frag = find("acl/xab-fragment.json5");
-        let keys = |id: &str| frag.split(&format!("id: \"{id}\"")).nth(1).and_then(|r| r.split("},").next()).unwrap().to_string();
+        let keys = |id: &str| {
+            frag.split(&format!("id: \"{id}\""))
+                .nth(1)
+                .and_then(|r| r.split("},").next())
+                .unwrap()
+                .to_string()
+        };
         // Data: the sets only.
         for id in ["fed-r-xab", "fed-rp-w-xab"] {
             assert!(keys(id).contains("\"from/xaa/weather/**\""), "{id}\n{frag}");
-            assert!(!keys(id).contains("\"from/xaa/**\""), "{id} grants the whole wire name\n{frag}");
+            assert!(
+                !keys(id).contains("\"from/xaa/**\""),
+                "{id} grants the whole wire name\n{frag}"
+            );
         }
         // Interest: the whole wire name, or a receiver's subscription is refused.
         for id in ["fed-r-interest-xab", "fed-rp-w-interest-xab"] {
             assert!(keys(id).contains("\"from/xaa/**\""), "{id}\n{frag}");
         }
-        let ei = edge.split("goat_zenoh_edge_egress_interest_key_exprs:\n").nth(1).unwrap().split("\n\n").next().unwrap();
+        let ei = edge
+            .split("goat_zenoh_edge_egress_interest_key_exprs:\n")
+            .nth(1)
+            .unwrap()
+            .split("\n\n")
+            .next()
+            .unwrap();
         assert!(ei.contains("\"from/xaa/**\""), "{edge}");
     }
 }
-

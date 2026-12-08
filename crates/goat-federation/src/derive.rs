@@ -275,7 +275,11 @@ pub fn resolve_trust_domain(cert_pem: &Path, spire: Option<&Derived<String>>) ->
         ),
         (None, None) => {
             let spire_why = match spire {
-                Some(Derived { outcome: Err(e), source, .. }) => {
+                Some(Derived {
+                    outcome: Err(e),
+                    source,
+                    ..
+                }) => {
                     format!(" The core's SPIRE server could not answer either ({source}): {e}")
                 }
                 _ => String::new(),
@@ -389,7 +393,9 @@ pub fn spire_trust_domain_on(probe: &dyn Probe, conf_path: &str) -> Derived<Stri
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             return Derived::fail(
                 FIELD,
-                format!("the SPIRE server config at {conf_path} is not readable (permission denied)"),
+                format!(
+                    "the SPIRE server config at {conf_path} is not readable (permission denied)"
+                ),
                 src,
             );
         }
@@ -1702,18 +1708,31 @@ mod tests {
                 .file(state, Ok(text))
         };
         assert_eq!(
-            applied_mtu_on(&with(r#"{"interface": "wg-fed0", "decision": "proceed-no-claim", "transport": {"kind": "wireguard", "mtu": 1300}}"#), "wg-fed0"),
+            applied_mtu_on(
+                &with(
+                    r#"{"interface": "wg-fed0", "decision": "proceed-no-claim", "transport": {"kind": "wireguard", "mtu": 1300}}"#
+                ),
+                "wg-fed0"
+            ),
             Some(1300)
         );
         assert_eq!(applied_mtu_on(&edge_host(), "wg-fed0"), None);
         assert_eq!(
-            applied_mtu_on(&with(r#"{"interface": "wg-fed1", "decision": "proceed-no-claim", "transport": {"mtu": 1300}}"#), "wg-fed0"),
+            applied_mtu_on(
+                &with(
+                    r#"{"interface": "wg-fed1", "decision": "proceed-no-claim", "transport": {"mtu": 1300}}"#
+                ),
+                "wg-fed0"
+            ),
             None
         );
         assert_eq!(applied_mtu_on(&with("not json"), "wg-fed0"), None);
         assert_eq!(applied_mtu_on(&edge_host(), "../x"), None);
         assert!(is_read_only_probe("cat", &["--", state]));
-        assert!(!is_read_only_probe("cat", &["--", "/var/log/goat-peering-wg-../../etc/shadow-state.json"]));
+        assert!(!is_read_only_probe(
+            "cat",
+            &["--", "/var/log/goat-peering-wg-../../etc/shadow-state.json"]
+        ));
         assert!(!is_read_only_probe("cat", &["--", "/var/log/syslog"]));
     }
 
@@ -1770,13 +1789,26 @@ mod tests {
         ] {
             let edge = edge_host().answer(STAT_STATE, stat).file(state, Ok(DOC));
             assert_eq!(applied_mtu_on(&edge, "wg-fed0"), want, "{stat:?}");
-            let read = edge.asked.borrow().iter().any(|a| a == &format!("read {state}"));
+            let read = edge
+                .asked
+                .borrow()
+                .iter()
+                .any(|a| a == &format!("read {state}"));
             assert_eq!(read, want.is_some(), "{stat:?}: {:?}", edge.asked.borrow());
         }
         assert!(is_read_only_probe("stat", &["-c", "%u:%g:%f", "--", state]));
-        assert!(!is_read_only_probe("stat", &["-c", "%u:%g:%f", "--", "/etc/shadow"]));
-        assert!(!is_read_only_probe("stat", &["-L", "-c", "%u:%g:%f", "--", state]));
-        assert!(!is_read_only_probe("stat", &["-c", "%U:%G:%F", "--", state]));
+        assert!(!is_read_only_probe(
+            "stat",
+            &["-c", "%u:%g:%f", "--", "/etc/shadow"]
+        ));
+        assert!(!is_read_only_probe(
+            "stat",
+            &["-L", "-c", "%u:%g:%f", "--", state]
+        ));
+        assert!(!is_read_only_probe(
+            "stat",
+            &["-c", "%U:%G:%F", "--", state]
+        ));
     }
 
     #[test]
@@ -1975,11 +2007,26 @@ plugins {
     fn a_spire_trust_domain_that_is_missing_twice_or_malformed_is_refused() {
         for (conf, why) in [
             ("server {\n  bind_port = \"8081\"\n}\n", "no trust_domain"),
-            ("server {\n  trust_domain = \"a.example\"\n  trust_domain = \"b.example\"\n}\n", "more than once"),
-            ("server {\n  trust_domain = a.example\n}\n", "not a quoted string"),
-            ("server {\n  trust_domain = \"\"\n}\n", "not a SPIFFE trust domain"),
-            ("server {\n  trust_domain = \"Upper.Example\"\n}\n", "not a SPIFFE trust domain"),
-            ("server {\n  trust_domain = \"spiffe://a.example\"\n}\n", "not a SPIFFE trust domain"),
+            (
+                "server {\n  trust_domain = \"a.example\"\n  trust_domain = \"b.example\"\n}\n",
+                "more than once",
+            ),
+            (
+                "server {\n  trust_domain = a.example\n}\n",
+                "not a quoted string",
+            ),
+            (
+                "server {\n  trust_domain = \"\"\n}\n",
+                "not a SPIFFE trust domain",
+            ),
+            (
+                "server {\n  trust_domain = \"Upper.Example\"\n}\n",
+                "not a SPIFFE trust domain",
+            ),
+            (
+                "server {\n  trust_domain = \"spiffe://a.example\"\n}\n",
+                "not a SPIFFE trust domain",
+            ),
         ] {
             let got = server_trust_domain(conf).unwrap_err();
             assert!(got.contains(why), "{conf:?}: {got}");
@@ -1996,7 +2043,10 @@ plugins {
             "/opt/spire/config/server.conf server.trust_domain on core-a"
         );
         // The file is never quoted back, even on failure.
-        let bad = Recorded::new("on core-a").file(SPIRE_SERVER_CONF, Ok("plugins {\n password = \"${SPIRE_DB_PASSWORD}\"\n}\n"));
+        let bad = Recorded::new("on core-a").file(
+            SPIRE_SERVER_CONF,
+            Ok("plugins {\n password = \"${SPIRE_DB_PASSWORD}\"\n}\n"),
+        );
         let d = spire_trust_domain_on(&bad, SPIRE_SERVER_CONF);
         assert!(!d.outcome.unwrap_err().contains("SPIRE_DB_PASSWORD"));
     }
@@ -2004,13 +2054,17 @@ plugins {
     #[test]
     fn an_absent_or_unreadable_spire_config_is_said_as_such() {
         let absent = Recorded::new("on core-a");
-        let why = spire_trust_domain_on(&absent, SPIRE_SERVER_CONF).outcome.unwrap_err();
+        let why = spire_trust_domain_on(&absent, SPIRE_SERVER_CONF)
+            .outcome
+            .unwrap_err();
         assert!(why.contains("no SPIRE server config"), "{why}");
         let denied = Recorded::new("on core-a").file(
             SPIRE_SERVER_CONF,
             Err(std::io::ErrorKind::PermissionDenied.into()),
         );
-        let why = spire_trust_domain_on(&denied, SPIRE_SERVER_CONF).outcome.unwrap_err();
+        let why = spire_trust_domain_on(&denied, SPIRE_SERVER_CONF)
+            .outcome
+            .unwrap_err();
         assert!(why.contains("permission denied"), "{why}");
     }
 
@@ -2037,7 +2091,9 @@ plugins {
         }
         // A path off the list is refused before anything is read.
         let core = Recorded::new("on core-a");
-        let why = spire_trust_domain_on(&core, "/etc/shadow").outcome.unwrap_err();
+        let why = spire_trust_domain_on(&core, "/etc/shadow")
+            .outcome
+            .unwrap_err();
         assert!(why.contains("not a SPIRE server config path"), "{why}");
         assert!(core.asked.borrow().is_empty());
     }
@@ -2090,7 +2146,11 @@ plugins {
         let ok = spire(Ok("spiffe://zagros.example.org"));
         let td = resolve_trust_domain(&cert, Some(&ok));
         assert_eq!(td.outcome.as_deref(), Ok("spiffe://zagros.example.org"));
-        assert!(td.source.starts_with("/opt/spire/config/server.conf"), "{}", td.source);
+        assert!(
+            td.source.starts_with("/opt/spire/config/server.conf"),
+            "{}",
+            td.source
+        );
         assert!(td.source.contains("carries no SPIFFE ID"), "{}", td.source);
     }
 
@@ -2119,11 +2179,22 @@ plugins {
     fn no_spiffe_profile_and_no_spire_fails_naming_both() {
         let (_d, cert) = profile_with(&["urn:goat:zagros:org=x"]);
         let why = resolve_trust_domain(&cert, None).outcome.unwrap_err();
-        assert!(why.contains("no `spiffe://` URI-SAN") && why.contains("SPIRE"), "{why}");
-        let why = resolve_trust_domain(&cert, Some(&spire(Err("no SPIRE server config at /opt/spire/config/server.conf"))))
-            .outcome
-            .unwrap_err();
-        assert!(why.contains("could not answer either") && why.contains("no SPIRE server config"), "{why}");
+        assert!(
+            why.contains("no `spiffe://` URI-SAN") && why.contains("SPIRE"),
+            "{why}"
+        );
+        let why = resolve_trust_domain(
+            &cert,
+            Some(&spire(Err(
+                "no SPIRE server config at /opt/spire/config/server.conf",
+            ))),
+        )
+        .outcome
+        .unwrap_err();
+        assert!(
+            why.contains("could not answer either") && why.contains("no SPIRE server config"),
+            "{why}"
+        );
     }
 
     #[test]

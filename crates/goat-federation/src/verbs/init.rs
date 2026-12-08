@@ -204,7 +204,10 @@ pub fn run_init_measured(
     let mut outcomes = Vec::new();
     let mut underived: Vec<String> = Vec::new();
 
-    let decl_path = a.declaration.clone().unwrap_or_else(|| site.declaration_path());
+    let decl_path = a
+        .declaration
+        .clone()
+        .unwrap_or_else(|| site.declaration_path());
     // Captured here and reused below instead of re-reading the same file a
     // second time — the second read used `.unwrap_or_default()`, so on ANY
     // failure of that redundant read (a TOCTOU remove between the two reads,
@@ -709,7 +712,11 @@ fn agreed_offer(out: Option<&std::path::Path>, applied: i64) -> Result<i64, Stri
         crate::json::parse_document(&text).map_err(|e| format!("{}: {e:?}", p.display()))
     };
     let agreement = read("agreement.json")?;
-    match agreement.get("transport").and_then(|t| t.get("mtu")).and_then(JVal::as_int) {
+    match agreement
+        .get("transport")
+        .and_then(|t| t.get("mtu"))
+        .and_then(JVal::as_int)
+    {
         Some(m) if m == applied => {}
         Some(m) => {
             return Err(format!(
@@ -717,17 +724,29 @@ fn agreed_offer(out: Option<&std::path::Path>, applied: i64) -> Result<i64, Stri
                 work.join("agreement.json").display()
             ))
         }
-        None => return Err(format!("{} has no transport.mtu", work.join("agreement.json").display())),
+        None => {
+            return Err(format!(
+                "{} has no transport.mtu",
+                work.join("agreement.json").display()
+            ))
+        }
     }
     if !work.join(COMPOSED).exists() {
         upgrade_to_composed(work)?;
     }
     read(COMPOSED)
-        .map_err(|e| format!("{e} (phase 6 keeps it beside the agreement; run phase 6 again to make it)"))?
+        .map_err(|e| {
+            format!("{e} (phase 6 keeps it beside the agreement; run phase 6 again to make it)")
+        })?
         .get("transport_offer")
         .and_then(|t| t.get("measured_mtu"))
         .and_then(JVal::as_int)
-        .ok_or_else(|| format!("{} offers no transport_offer.measured_mtu", work.join(COMPOSED).display()))
+        .ok_or_else(|| {
+            format!(
+                "{} offers no transport_offer.measured_mtu",
+                work.join(COMPOSED).display()
+            )
+        })
 }
 
 /// The upgrade path from builds before phase 6 kept ours.composed.json: a
@@ -743,7 +762,10 @@ fn agreed_offer(out: Option<&std::path::Path>, applied: i64) -> Result<i64, Stri
 /// later phase 3 no agreement has used: nothing is written, and the caller
 /// blocks.
 fn upgrade_to_composed(work: &std::path::Path) -> Result<(), String> {
-    let (ours, agreement) = (work.join("ours.canonical.json"), work.join("agreement.json"));
+    let (ours, agreement) = (
+        work.join("ours.canonical.json"),
+        work.join("agreement.json"),
+    );
     let modified = |p: &std::path::Path| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
@@ -762,7 +784,12 @@ fn upgrade_to_composed(work: &std::path::Path) -> Result<(), String> {
     let tmp = work.join(".ours.composed.json.tmp");
     std::fs::copy(&ours, &tmp)
         .and_then(|_| std::fs::rename(&tmp, work.join(COMPOSED)))
-        .map_err(|e| format!("{missing}, and it could not be written from {}: {e}", ours.display()))
+        .map_err(|e| {
+            format!(
+                "{missing}, and it could not be written from {}: {e}",
+                ours.display()
+            )
+        })
 }
 
 /// Phase 6's copy of our package as composed into the agreement, in `<work>`.
@@ -771,13 +798,18 @@ const COMPOSED: &str = "ours.composed.json";
 /// The next CA `--next-ca-fingerprint` names, checked: a v2 package only,
 /// in the package's fingerprint form.
 fn next_ca_of(a: &InitArgs) -> Result<Option<String>, String> {
-    let Some(n) = a.next_ca_fingerprint.as_ref() else { return Ok(None) };
+    let Some(n) = a.next_ca_fingerprint.as_ref() else {
+        return Ok(None);
+    };
     if a.package_version != super::PackageVersion::V2 {
         return Err("--next-ca-fingerprint is announced only in a package v2 (--package-version v2); a v1 package carries one CA".into());
     }
     let hex = n.strip_prefix("sha256:");
-    if !matches!(hex, Some(h) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))) {
-        return Err(format!("--next-ca-fingerprint `{n}` is not sha256:<64 lowercase hex>"));
+    if !matches!(hex, Some(h) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+    {
+        return Err(format!(
+            "--next-ca-fingerprint `{n}` is not sha256:<64 lowercase hex>"
+        ));
     }
     Ok(Some(n.clone()))
 }
@@ -788,7 +820,9 @@ fn identity_obj(cafp: JVal, td: JVal, next: Option<&str>) -> Result<JVal, String
     let mut m = vec![("ca_fingerprint".to_string(), cafp.clone())];
     if let Some(n) = next {
         if matches!(&cafp, JVal::Str(c) if c == n) {
-            return Err(format!("--next-ca-fingerprint {n} is our current CA; a next CA is a different CA"));
+            return Err(format!(
+                "--next-ca-fingerprint {n} is our current CA; a next CA is a different CA"
+            ));
         }
         m.push(("ca_fingerprint_next".into(), JVal::Str(n.to_string())));
     }
@@ -878,18 +912,45 @@ mod tests {
         a.package_version = super::super::PackageVersion::V2;
         assert_eq!(next_ca_of(&a), Ok(Some(NEXT.to_string())));
         a.next_ca_fingerprint = Some("sha256:ABC".into());
-        assert!(next_ca_of(&a).unwrap_err().contains("sha256:<64 lowercase hex>"));
+        assert!(next_ca_of(&a)
+            .unwrap_err()
+            .contains("sha256:<64 lowercase hex>"));
     }
 
     #[test]
     fn the_identity_carries_our_next_ca_beside_the_current_and_never_the_same_one() {
-        let id = identity_obj(JVal::Str(CUR.into()), JVal::Str("spiffe://xaa.example.org".into()), Some(NEXT)).unwrap();
-        let JVal::Obj(m) = id else { panic!("an object") };
+        let id = identity_obj(
+            JVal::Str(CUR.into()),
+            JVal::Str("spiffe://xaa.example.org".into()),
+            Some(NEXT),
+        )
+        .unwrap();
+        let JVal::Obj(m) = id else {
+            panic!("an object")
+        };
         let keys: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["ca_fingerprint", "ca_fingerprint_next", "trust_domain"]);
-        let JVal::Obj(m) = identity_obj(JVal::Str(CUR.into()), JVal::Str("spiffe://xaa.example.org".into()), None).unwrap() else { panic!() };
-        assert_eq!(m.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["ca_fingerprint", "trust_domain"]);
-        let e = identity_obj(JVal::Str(CUR.into()), JVal::Str("spiffe://xaa.example.org".into()), Some(CUR)).unwrap_err();
+        assert_eq!(
+            keys,
+            ["ca_fingerprint", "ca_fingerprint_next", "trust_domain"]
+        );
+        let JVal::Obj(m) = identity_obj(
+            JVal::Str(CUR.into()),
+            JVal::Str("spiffe://xaa.example.org".into()),
+            None,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            m.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["ca_fingerprint", "trust_domain"]
+        );
+        let e = identity_obj(
+            JVal::Str(CUR.into()),
+            JVal::Str("spiffe://xaa.example.org".into()),
+            Some(CUR),
+        )
+        .unwrap_err();
         assert!(e.contains("different CA"), "{e}");
     }
 
@@ -983,7 +1044,10 @@ mod tests {
         let mut out = Vec::new();
         run_init_measured(&site, &args(true), &mut out, &measure).unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains(&site.declaration_path().display().to_string()), "{text}");
+        assert!(
+            text.contains(&site.declaration_path().display().to_string()),
+            "{text}"
+        );
 
         // A named file that is missing says which file.
         let gone = peering.path().join("missing.toml");
@@ -1010,7 +1074,9 @@ mod tests {
         agreed_mtu: Option<i64>,
         our_offer: Option<i64>,
     ) -> String {
-        rerun_at(declared, interface, applied, agreed_mtu, our_offer, our_offer)
+        rerun_at(
+            declared, interface, applied, agreed_mtu, our_offer, our_offer,
+        )
     }
 
     /// [`rerun`], with `ours.canonical.json` (what phase 3 last wrote, on
@@ -1023,17 +1089,22 @@ mod tests {
         our_offer: Option<i64>,
         canonical: Option<i64>,
     ) -> String {
-        let (_d, site) = site_with(&DECL.replace("measured_mtu = 1380", &format!("measured_mtu = {declared}")));
+        let (_d, site) =
+            site_with(&DECL.replace("measured_mtu = 1380", &format!("measured_mtu = {declared}")));
         let work = tempfile::tempdir().unwrap();
         if let Some(m) = agreed_mtu {
             std::fs::write(
                 work.path().join("agreement.json"),
-                format!(r#"{{"transport": {{"kind": "wireguard", "listener": "xaa", "mtu": {m}}}}}"#),
+                format!(
+                    r#"{{"transport": {{"kind": "wireguard", "listener": "xaa", "mtu": {m}}}}}"#
+                ),
             )
             .unwrap();
         }
         let package = |o: i64| {
-            format!(r#"{{"sovereign_id": "xaa", "transport_offer": {{"endpoint": "192.0.2.10:51820", "listener": true, "measured_mtu": {o}}}}}"#)
+            format!(
+                r#"{{"sovereign_id": "xaa", "transport_offer": {{"endpoint": "192.0.2.10:51820", "listener": true, "measured_mtu": {o}}}}}"#
+            )
         };
         if let Some(o) = our_offer {
             std::fs::write(work.path().join("ours.composed.json"), package(o)).unwrap();
@@ -1075,12 +1146,18 @@ mod tests {
     #[test]
     fn an_unchanged_offer_over_the_agreed_mtu_is_skipped_after_a_carrier_rotation() {
         let before = rerun(1380, 1300, None, Some(1300), Some(1380));
-        assert!(before.contains("declared 1380 exceeds interface `wg-fed0` MTU 1300"), "{before}");
+        assert!(
+            before.contains("declared 1380 exceeds interface `wg-fed0` MTU 1300"),
+            "{before}"
+        );
         let after = rerun(1380, 1300, Some(1300), Some(1300), Some(1380));
         assert!(!after.contains("exceeds interface"), "{after}");
         assert!(after.contains("carries the agreed MTU 1300"), "{after}");
         let other = rerun(1380, 1300, Some(1340), Some(1300), Some(1380));
-        assert!(other.contains("declared 1380 exceeds interface `wg-fed0` MTU 1300"), "{other}");
+        assert!(
+            other.contains("declared 1380 exceeds interface `wg-fed0` MTU 1300"),
+            "{other}"
+        );
     }
 
     /// The same re-run after `rotate <partner> transport`: on the side behind
@@ -1108,18 +1185,37 @@ mod tests {
         assert!(!raised.contains("carries the agreed MTU"), "{raised}");
         assert!(raised.contains("blocked"), "{raised}");
         assert!(raised.contains("re-measure"), "{raised}");
-        assert!(raised.contains("1500") && raised.contains("1380"), "{raised}");
-        for (agreed, ours) in [(None, Some(1380)), (Some(1300), None), (Some(1280), Some(1380))] {
+        assert!(
+            raised.contains("1500") && raised.contains("1380"),
+            "{raised}"
+        );
+        for (agreed, ours) in [
+            (None, Some(1380)),
+            (Some(1300), None),
+            (Some(1280), Some(1380)),
+        ] {
             let out = rerun(1380, 1300, Some(1300), agreed, ours);
-            assert!(!out.contains("carries the agreed MTU"), "{agreed:?} {ours:?}: {out}");
-            assert!(out.contains("blocked") && out.contains("re-measure"), "{agreed:?} {ours:?}: {out}");
+            assert!(
+                !out.contains("carries the agreed MTU"),
+                "{agreed:?} {ours:?}: {out}"
+            );
+            assert!(
+                out.contains("blocked") && out.contains("re-measure"),
+                "{agreed:?} {ours:?}: {out}"
+            );
         }
     }
 
     /// Phase 3 on `work` as it stands: the interface MTU is `interface`, the
     /// state file's applied MTU `applied`, the declaration offers `declared`.
-    fn phase3_in(work: &std::path::Path, declared: i64, interface: i64, applied: Option<i64>) -> String {
-        let (_d, site) = site_with(&DECL.replace("measured_mtu = 1380", &format!("measured_mtu = {declared}")));
+    fn phase3_in(
+        work: &std::path::Path,
+        declared: i64,
+        interface: i64,
+        applied: Option<i64>,
+    ) -> String {
+        let (_d, site) =
+            site_with(&DECL.replace("measured_mtu = 1380", &format!("measured_mtu = {declared}")));
         let measure = |i: Option<&str>| {
             Ok(derive::Measured {
                 interface_mtu: i.map(|_| interface),
@@ -1138,11 +1234,17 @@ mod tests {
     /// agreement.json (MTU `agreed`) and ours.canonical.json (offering
     /// `canonical`, written `canonical_age` seconds before the agreement when
     /// positive, after it when negative), and no ours.composed.json.
-    fn stood_up_before_the_copy(agreed: i64, canonical: i64, canonical_age: i64) -> tempfile::TempDir {
+    fn stood_up_before_the_copy(
+        agreed: i64,
+        canonical: i64,
+        canonical_age: i64,
+    ) -> tempfile::TempDir {
         let work = tempfile::tempdir().unwrap();
         std::fs::write(
             work.path().join("agreement.json"),
-            format!(r#"{{"transport": {{"kind": "wireguard", "listener": "xaa", "mtu": {agreed}}}}}"#),
+            format!(
+                r#"{{"transport": {{"kind": "wireguard", "listener": "xaa", "mtu": {agreed}}}}}"#
+            ),
         )
         .unwrap();
         std::fs::write(
@@ -1156,8 +1258,16 @@ mod tests {
         } else {
             agreement_at + std::time::Duration::from_secs((-canonical_age) as u64)
         };
-        for (name, at) in [("agreement.json", agreement_at), ("ours.canonical.json", canonical_at)] {
-            std::fs::File::options().write(true).open(work.path().join(name)).unwrap().set_modified(at).unwrap();
+        for (name, at) in [
+            ("agreement.json", agreement_at),
+            ("ours.canonical.json", canonical_at),
+        ] {
+            std::fs::File::options()
+                .write(true)
+                .open(work.path().join(name))
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
         }
         work
     }
@@ -1173,7 +1283,10 @@ mod tests {
             let work = stood_up_before_the_copy(1300, 1380, age);
             let before = std::fs::read(work.path().join("ours.canonical.json")).unwrap();
             let out = phase3_in(work.path(), 1380, 1300, Some(1300));
-            assert!(out.contains("carries the agreed MTU 1300"), "age {age}: {out}");
+            assert!(
+                out.contains("carries the agreed MTU 1300"),
+                "age {age}: {out}"
+            );
             assert!(!out.contains("blocked"), "age {age}: {out}");
             assert_eq!(
                 std::fs::read(work.path().join("ours.composed.json")).ok(),
@@ -1191,8 +1304,14 @@ mod tests {
         let work = stood_up_before_the_copy(1300, 1380, -60);
         let out = phase3_in(work.path(), 1380, 1300, Some(1300));
         assert!(!out.contains("carries the agreed MTU"), "{out}");
-        assert!(out.contains("blocked") && out.contains("re-measure"), "{out}");
-        assert!(!work.path().join("ours.composed.json").exists(), "a copy was written from a newer package");
+        assert!(
+            out.contains("blocked") && out.contains("re-measure"),
+            "{out}"
+        );
+        assert!(
+            !work.path().join("ours.composed.json").exists(),
+            "a copy was written from a newer package"
+        );
     }
 
     /// `rotate <partner> carrier` (or transport) on a peering stood up before
@@ -1207,7 +1326,10 @@ mod tests {
         let work = stood_up_before_the_copy(1300, 1380, 60);
         let first = phase3_in(work.path(), 1380, 1300, Some(1300));
         assert!(first.contains("carries the agreed MTU 1300"), "{first}");
-        assert!(work.path().join("ours.composed.json").is_file(), "no copy after the first phase 3");
+        assert!(
+            work.path().join("ours.composed.json").is_file(),
+            "no copy after the first phase 3"
+        );
         // Phase 3 rewrote our package (its --out), after the agreement.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         std::fs::write(
@@ -1235,7 +1357,10 @@ mod tests {
     fn an_honest_retry_after_a_stop_before_compose_is_skipped() {
         for canonical in [Some(1380), Some(1500), None] {
             let out = rerun_at(1380, 1300, Some(1300), Some(1300), Some(1380), canonical);
-            assert!(out.contains("carries the agreed MTU 1300"), "{canonical:?}: {out}");
+            assert!(
+                out.contains("carries the agreed MTU 1300"),
+                "{canonical:?}: {out}"
+            );
             assert!(!out.contains("blocked"), "{canonical:?}: {out}");
         }
     }
@@ -1248,11 +1373,17 @@ mod tests {
     fn the_offer_is_read_from_phase_6s_copy_only() {
         let missing = rerun_at(1380, 1300, Some(1300), Some(1300), None, Some(1380));
         assert!(!missing.contains("carries the agreed MTU"), "{missing}");
-        assert!(missing.contains("blocked") && missing.contains("re-measure"), "{missing}");
+        assert!(
+            missing.contains("blocked") && missing.contains("re-measure"),
+            "{missing}"
+        );
         assert!(missing.contains("ours.composed.json"), "{missing}");
         let raised = rerun_at(1500, 1300, Some(1300), Some(1300), Some(1380), Some(1500));
         assert!(!raised.contains("carries the agreed MTU"), "{raised}");
-        assert!(raised.contains("blocked") && raised.contains("re-measure"), "{raised}");
+        assert!(
+            raised.contains("blocked") && raised.contains("re-measure"),
+            "{raised}"
+        );
     }
 
     /// A host that cannot be reached is the caller's error, returned as is.
