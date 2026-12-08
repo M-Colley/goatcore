@@ -2,6 +2,8 @@
 
 **Status:** v1 design exploration, 2026-04-24. Not yet committed to implementation. This document frames the concept, surveys industry precedent, identifies the load-bearing design decisions, and poses the questions that must be answered before the block is scoped. Commit decision belongs to project lead after this design converges.
 
+**The identity plane: ADR 1237.** How a site's people, machines and processes come back after a rebuild is decided separately, in [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) (Proposed): they are carried only in a signed extract and each is checked again before it exists on the rebuilt site. No identity store is restored from pgBackRest or a peer copy; the PostgreSQL restores in §3.2 and §3.3 apply to application data only (ADR 1237 D6). The extract is designed in [`phoenix-site-extract.md`](phoenix-site-extract.md) (designed, not built).
+
 **Position.** We want to make full-system teardown + rebuild a routine engineering practice, not a crisis operation. The discipline this forces (bootstrap-from-zero in hours, not weeks; identity-free peer rediscovery; no hidden state) is itself the payoff. Periodic rebuilds also kick out any squatter or drift — anything that survived a rebuild cycle either reflects deliberate design or is a bug we haven't noticed.
 
 **Framing refined 2026-04-24.** Infrastructure rebuild is the easy half — IaC already solves it. **The hard half is the accumulated cruft of peer join**: bespoke auth setup, hardcoded discovery, per-peer integration modules, config files that mediate between vendor assumptions and ours, operational procedures captured only in someone's head. Every one of these is a dependency the rebuild must re-establish. This document centers the hard half: making every peer, service, and integration **phoenix-native** so rebuild becomes trivial by construction.
@@ -423,6 +425,7 @@ Soft prerequisites:
 
 - `architecture.md` — overall system architecture
 - `shim-pattern.md` — **conventions for vendor-peer shims, codified from the first shim's design work**
+- [`phoenix-site-extract.md`](phoenix-site-extract.md) — the signed extract of a site's identities that ADR 1237 carries across a rebuild
 - `zenoh-data-fabric.md` — data fabric doc, Phase 3+ scope expansion section extends Zenoh to universal peer-interaction substrate
 - [`offline-enrollment.md`](offline-enrollment.md) — capability tokens + re-enrollment flow
 - [`bootstrap-bundle.md`](bootstrap-bundle.md) — cloud-held stateless bundle for rapid site provisioning
