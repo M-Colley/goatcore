@@ -44,6 +44,11 @@ Issue a directive at the hub only:
 INSERT INTO goat_hub_directives (kind, subject, actor) VALUES ('sever_site', 'zagros_b', '<your handle>');
 ```
 
+Right after a `sever_site`, list at the hub what the severed site committed since a stated time
+([ops/postgres/sever-list](../../../postgres/sever-list/README.md), ADR 1205 D11), and revoke each
+listed row through the ADR 1193 ledger or a directive. The list is taken at the sever: Postgres
+keeps a commit's origin only while it keeps that commit's timestamp.
+
 With `spock_hub_directives_owner_reassert: true` each run also re-issues the identities
 this site queued after a partition healed: an identity this site owns, or owned before a
 transfer the other site had not seen, for which it rejected another site's row

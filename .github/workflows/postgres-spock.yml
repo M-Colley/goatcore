@@ -27,6 +27,11 @@ on:
       - 'ops/compose/mgmt-host/docker-compose.obs.yml'
       - 'ops/compose/mgmt-host/monitoring/postgres-exporter-queries.yml'
       - 'ops/ansible/roles/observability/**'
+      # The hub's list of what a severed site committed (sever-list below).
+      - 'ops/postgres/sever-list/**'
+      - 'ops/scripts/sever-list.py'
+      - 'ops/scripts/test_sever_list.py'
+      - 'ops/ansible/sever-list.yml'
       - '.github/workflows/postgres-spock.yml'
   workflow_dispatch:
 
@@ -500,6 +505,44 @@ jobs:
         env:
           IMAGE: postgres-spock:smoke
         run: ops/postgres/spock/tests/exporter-every-database/run.sh
+
+  sever-list:
+    # After a sever, the hub lists the rows the severed site's node committed
+    # since a time (ADR 1205 D11): two Spock sites, real apply both ways.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
+      - name: The wrapper parses and judges what the play read
+        run: python3 -W error::ResourceWarning ops/scripts/test_sever_list.py
+      - name: The list at the hub holds exactly the severed site's later rows
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/sever-list/test-two-site.sh
 
   journal-catch-up:
     # spock-reseed.py's reseed step applies the founder's change journal (ADR

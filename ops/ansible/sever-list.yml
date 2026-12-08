@@ -1,0 +1,84 @@
+---
+# sever-list.yml — at the hub, after a sever: the rows of every Spock
+# database whose current version the severed site committed since a stated
+# time (ADR 1205 D11). ops/scripts/sever-list.py runs it and keeps the record.
+#
+# READ-ONLY: ops/postgres/sever-list/sever-list.sql in a read-only session
+# (default_transaction_read_only), catalog-first search path, on the hub's
+# primary Postgres (router_role A). Nothing is revoked here: the hub's admin
+# revokes each listed row through the ADR 1193 ledger or a directive.
+#
+# Postgres keeps a commit's origin only while it keeps that commit's
+# timestamp, so the list is taken at the sever.
+#
+# Vars (set by sever-list.py):
+#   sever_list_group  the hub site's inventory group
+#   sever_list_node   the severed site's Spock node name (netbird's)
+#   sever_list_since  a timestamp with its offset, e.g. 2026-12-08T10:00:00+00:00
+#   sever_list_out    the JSON file to write on this machine
+#   sever_list_dbs    optional: the Spock databases (default: the hub
+#                     directives applier's, netbird and, with Ory on Spock,
+#                     kratos and hydra)
+- name: "sever-list: what the severed site committed since a time (read-only)"
+  hosts: "{{ sever_list_group | default('__no_hub_group__') }}"
+  gather_facts: false
+  become: true
+  vars:
+    _sl_dbs: "{{ sever_list_dbs | default(['netbird'] + (['kratos', 'hydra'] if (ory_spock_enabled | default(false) | bool) else [])) }}"
+    _sl_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
+  tasks:
+    - name: "sever-list | read each Spock database"
+      when: (router_role | default('A')) | upper == 'A'
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -i
+          - -u
+          - postgres
+          - -e
+          - PGOPTIONS=-c default_transaction_read_only=on -c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - "{{ _sl_container }}"
+          - psql
+          - -X
+          - -At
+          - "-F\t"
+          - -v
+          - ON_ERROR_STOP=1
+          - -d
+          - "{{ item }}"
+          - -v
+          - "node={{ sever_list_node | mandatory }}"
+          - -v
+          - "since={{ sever_list_since | mandatory }}"
+          - -f
+          - "-"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/sever-list/sever-list.sql') }}"
+      loop: "{{ _sl_dbs }}"
+      register: sever_list_read
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: "sever-list | write what was read on this machine"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      ansible.builtin.copy:
+        dest: "{{ sever_list_out | mandatory }}"
+        mode: "0600"
+        content: |
+          {% set out = {} -%}
+          {% for h in ansible_play_hosts_all if (hostvars[h].router_role | default('A')) | upper == 'A' -%}
+          {% set r = hostvars[h].sever_list_read | default({}) -%}
+          {% set dbs = {} -%}
+          {% for x in r.results | default([]) if not (x.skipped | default(false)) -%}
+          {% set _ = dbs.update({x.item: {'rc': x.rc | default(-1),
+                                          'stdout': x.stdout | default(''),
+                                          'stderr': (x.stderr | default(''))[-600:]}}) -%}
+          {% endfor -%}
+          {% set _ = out.update({h: {'databases': dbs,
+                                     'unreachable': r.unreachable | default(false),
+                                     'msg': r.msg | default('')}}) -%}
+          {% endfor -%}
+          {{ out | to_nice_json }}
