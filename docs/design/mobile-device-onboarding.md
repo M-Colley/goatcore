@@ -33,7 +33,7 @@ The onboarding runner mints two setup keys per person instead of one:
 | key | groups | reuse | peer name | who uses it |
 |---|---|---|---|---|
 | device key (exists today) | the manifest's `netbird.auto_groups` | `netbird.usage_limit`, default 5 | `peer-<handle>[-<org>]-<site>-<date>-<hostname>` | laptops and workstations, command-line client |
-| handset key (new) | `<GOATNET>-OBSERVER` only | `netbird.handset_limit`, default 1, clamped 0–5 | same prefix, the app appends the device name | phones and tablets, NetBird app |
+| handset key (new) | `<GOATNET>-OBSERVER` only | `netbird.handset_limit`, clamped 0–5; absent is 0 (no handset key) in the goat CLI, and the console intake form still fills in 1 until its change to 0 merges | same prefix, the app appends the device name | phones and tablets, NetBird app |
 
 The manifest carries the new field beside the existing one:
 

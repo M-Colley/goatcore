@@ -227,7 +227,7 @@ pub enum AdminCmd {
         /// mint a fresh one (a lost or replaced phone, ADR 1175). Touches
         /// nothing else: the device key, the Ory login and the Zenoh slot stay
         /// as they are, and no bundle is rendered. Native only. Refuses when the
-        /// manifest says `netbird.handset_limit: 0`.
+        /// manifest's `netbird.handset_limit` is 0 or absent (the default is 0).
         #[arg(long, conflicts_with_all = ["revoke", "repair", "ansible", "from", "org"])]
         reissue_handset_key: bool,
         /// Mint a fresh DEVICE setup key for an already-onboarded person whose
@@ -5106,7 +5106,7 @@ struct MfNetbird {
     auto_groups: Vec<String>,
     /// How many phones/tablets the person's HANDSET key enrols (ADR 1175).
     /// The handset key is OBSERVER-only whatever `auto_groups` says; `0`
-    /// mints no handset key; absent means `DEFAULT_HANDSET_LIMIT`.
+    /// mints no handset key; absent means `DEFAULT_HANDSET_LIMIT` (0).
     #[serde(default)]
     handset_limit: Option<u32>,
 }
@@ -5224,11 +5224,14 @@ const _: () = assert!(
 );
 
 /// How many phones/tablets one person's HANDSET key enrols when the manifest
-/// does not say (ADR 1175, docs/design/mobile-device-onboarding.md §2.2). The
-/// same default lives in `netbird.handset_limit` of both copies of
-/// operator-manifest.schema.json and in the console's onboard-intake-form.json;
-/// change all of them together. `0` is the explicit "no handset key" value.
-const DEFAULT_HANDSET_LIMIT: u32 = 1;
+/// does not say (ADR 1175, docs/design/mobile-device-onboarding.md §2.2). `0`
+/// mints no handset key: handset and phone work follows goatbuilder 1.0
+/// (docs/design/goatbuilder-v1-gate.md, decided 8 Dec 2026). The same default
+/// is stated in `netbird.handset_limit` of both copies of
+/// operator-manifest.schema.json and set in the console's
+/// onboard-intake-form.json, which still say 1 until their change to 0 merges
+/// after the G3 freeze; keep all of them equal from then on.
+const DEFAULT_HANDSET_LIMIT: u32 = 0;
 /// Upper bound on `netbird.handset_limit` — matches the schema's `maximum`.
 const MAX_HANDSET_LIMIT: u32 = 5;
 
@@ -5382,7 +5385,7 @@ struct NbProvision {
     /// (from the goatnet's `NbEnvConfig.rosenpass`).
     rosenpass: bool,
     /// The OBSERVER-only setup key for the person's phones/tablets (ADR 1175);
-    /// `None` when the manifest set `netbird.handset_limit: 0`.
+    /// `None` when the manifest's `netbird.handset_limit` is 0 or absent.
     handset_key: Option<String>,
     /// NetBird name of that key (`<key_name>-handset`).
     handset_key_name: Option<String>,
@@ -6054,7 +6057,8 @@ impl ReissueDigest<'_> {
 /// handset key the person holds on this goatnet and mint a fresh one (a lost or
 /// replaced phone, ADR 1175 §2.6). Touches nothing else — no device key, no
 /// Ory, no bundle. The manifest's `netbird.handset_limit` sets the reuse count;
-/// `0` or `netbird.enabled: false` refuses, because there is nothing to reissue.
+/// `0`, an absent field (the default is 0) or `netbird.enabled: false` refuses,
+/// because there is nothing to reissue.
 fn require_reissue_active(manifest: &OnboardManifest) -> anyhow::Result<()> {
     anyhow::ensure!(
         !manifest.identity.status.trim().eq_ignore_ascii_case("revoked"),
@@ -6086,8 +6090,8 @@ async fn reissue_handset_key_native(
     let handset_limit = effective_handset_limit(nb);
     if handset_limit == 0 {
         anyhow::bail!(
-            "`{handle}` has netbird.handset_limit: 0 — no handset key is issued for this person. \
-             Raise it in the manifest first."
+            "`{handle}` has netbird.handset_limit 0 (an absent field is 0) — no handset key is \
+             issued for this person. Set it in the manifest first."
         );
     }
     // With no --env the key is for the active context's goatnet: the one its
@@ -14414,9 +14418,11 @@ mod handset_key_tests {
         let without: OnboardManifest =
             serde_yaml::from_str("netbird:\n  enabled: true\n  usage_limit: 3\n").unwrap();
         assert_eq!(without.netbird.handset_limit, None);
+        assert_eq!(DEFAULT_HANDSET_LIMIT, 0, "for 1.0 the default handset limit is 0");
         assert_eq!(
             effective_handset_limit(&without.netbird),
-            DEFAULT_HANDSET_LIMIT
+            0,
+            "a manifest that omits handset_limit mints no handset key"
         );
 
         let zero: OnboardManifest =
