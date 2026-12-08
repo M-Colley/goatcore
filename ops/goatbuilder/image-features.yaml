@@ -21,7 +21,7 @@ grant-keyd:
   # know an option refuses the config. Same shape and the same rule for appending as
   # standby above.
   #   member-hybrid-keys: the options member_hybrid_keys and member_hybrid_key_state
-  #     (members' suite v2 public keys, from hybrid key packages their SVIDs sign).
+  #     (members' suite v2 public keys, from the hybrid key packages they sign).
   #   grant-crypto-suite: the option grant_crypto_suite (the suite new generations are
   #     wrapped with; v1-ecdh-p256 is the rollback value).
   member-hybrid-keys:

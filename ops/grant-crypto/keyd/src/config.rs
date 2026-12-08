@@ -75,8 +75,10 @@ pub struct Config {
     #[serde(default)]
     pub portal_uri_prefix: Option<String>,
     /// Require every member to have a suite `v2` hybrid key package
-    /// (`<cert_dir>/<member-id>.xwing.json`, signed by the member's SVID; see
-    /// `src/hybrid.rs`). Needs `trust_bundle` + `trust_domain`. A member without a
+    /// (`<cert_dir>/<member-id>.xwing.json`, signed by the member's certificate; see
+    /// `src/hybrid.rs`). Needs `trust_bundle` + `trust_domain` (SPIRE members, whose
+    /// SVID signs the package), or `portal_ca_bundle` + `portal_uri_prefix`
+    /// (portal-CA members, whose portal leaf signs it), or both. A member without a
     /// valid package fails its audience, as a missing recipient key does. Off by
     /// default. With it on, bundles wrap with suite `v2` unless `grant_crypto_suite`
     /// says `v1-ecdh-p256`.
@@ -187,10 +189,13 @@ impl Config {
         if self.signer_id.trim().is_empty() {
             return Err(ServiceError::Resolve("config: signer_id is empty".into()));
         }
-        if self.member_hybrid_keys && (self.trust_bundle.is_none() || self.trust_domain.is_none()) {
+        let spire_pair = self.trust_bundle.is_some() && self.trust_domain.is_some();
+        let portal_pair = self.portal_ca_bundle.is_some() && self.portal_uri_prefix.is_some();
+        if self.member_hybrid_keys && !spire_pair && !portal_pair {
             return Err(ServiceError::Resolve(
-                "config: member_hybrid_keys needs trust_bundle and trust_domain (packages are \
-                 verified against the SPIRE trust root)"
+                "config: member_hybrid_keys needs trust_bundle and trust_domain, or \
+                 portal_ca_bundle and portal_uri_prefix (packages are verified against the \
+                 SPIRE trust root or the portal offline-CA root)"
                     .into(),
             ));
         }
@@ -343,11 +348,21 @@ mod tests {
     }
 
     #[test]
-    fn member_hybrid_keys_needs_the_spire_pair() {
+    fn member_hybrid_keys_needs_the_spire_pair_or_the_portal_pair() {
         let without = write(
             r#"{"signer_id":"h1","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true}"#,
         );
         assert!(Config::load(&without).is_err());
+        // The portal pair alone: packages from portal-CA members.
+        let portal = write(
+            r#"{"signer_id":"h6","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"portal_ca_bundle":"/portal-root.pem","portal_uri_prefix":"urn:goat:zagros:org=","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        assert!(Config::load(&portal).unwrap().member_hybrid_keys);
+        // Half a portal pair is not enough.
+        let half = write(
+            r#"{"signer_id":"h7","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"portal_ca_bundle":"/portal-root.pem","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        assert!(Config::load(&half).is_err());
         let with = write(
             r#"{"signer_id":"h2","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
         );

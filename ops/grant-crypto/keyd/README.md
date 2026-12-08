@@ -57,23 +57,31 @@ Design: `grant-keyed-encryption.md`
   for the member whose identity it carries. Supersedes `CertDirRecipientKeys`, which
   remains the explicit break-glass/offline path. Grounded in the live ZAGROS SPIRE
   (trust domain `spiffe://zagros.zagros.example`).
-- **`hybrid::SvidHybridKeys` / `WithHybridKeys`** — member suite `v2` (X-Wing)
+- **`hybrid::MemberHybridKeys` / `WithHybridKeys`** — member suite `v2` (X-Wing)
   public keys. With `member_hybrid_keys: true` (needs `trust_bundle` +
-  `trust_domain`), every member must have `<cert_dir>/<member-id>.xwing.json`, a
-  hybrid key package signed by the member's SVID (format in
-  [WIRE-FORMAT.md](../WIRE-FORMAT.md#member-hybrid-key-package--a-members-suite-v2-public-key)).
-  The SVID is validated against the SPIRE root for exactly that member at the
-  package's issue time, and at receipt for a package grant-keyd has not accepted
+  `trust_domain`, or `portal_ca_bundle` + `portal_uri_prefix`, or both), every
+  member must have `<cert_dir>/<member-id>.xwing.json`, a hybrid key package signed
+  by the certificate the member is identified by (format in
+  [WIRE-FORMAT.md](../WIRE-FORMAT.md#member-hybrid-key-package--a-members-suite-v2-public-key)),
+  on the plane its recipient key resolves on, portal first:
+  - a **portal-CA member** (its `<member-id>.pem` is a valid portal leaf for it):
+    the package names `<portal_uri_prefix><member-id>` and carries a portal leaf,
+    validated against the portal offline-CA root with the member-id = CN = URI-SAN
+    binding;
+  - otherwise a **SPIRE member**: the package names the member's SPIFFE ID and
+    carries its SVID, validated against the SPIRE root for exactly that member.
+
+  A package signed on the other plane is refused. The certificate is validated at
+  the package's issue time, and at receipt for a package grant-keyd has not accepted
   before; the package must be unexpired and live no longer than
   `member_hybrid_key_max_lifetime_secs` (30 days unless set). grant-keyd records the
-  last accepted package per member (`issued_at` and key) in
-  `member_hybrid_key_state` (required, outside `cert_dir`, e.g.
+  last accepted package per member (`issued_at` and key, under the member's full
+  identity) in `member_hybrid_key_state` (required, outside `cert_dir`, e.g.
   `/var/lib/grant-keyd/hybrid-accepted.json`, mode 0600) and refuses any other
   package whose `issued_at` is not higher, so an older package put back cannot undo
   a rotation. A missing or invalid package, or a malformed state file, fails the
   audience. The audience fingerprint covers the hybrid key, so a
-  new package rotates the release-set. Members identified by the portal CA have no
-  package path yet.
+  new package rotates the release-set.
 - **Write suite (`grant_crypto_suite`)** — the one setting for the suite new
   generations are wrapped with. `"v2-x25519-mlkem768"`: an X-Wing slot for every
   member and the bundle labeled v2; a member without a valid hybrid key package fails
@@ -87,11 +95,14 @@ Design: `grant-keyed-encryption.md`
   the suite in use.
 - **`grant-keyd keypackage`** — generates a member's hybrid key and its package:
   `grant-keyd keypackage --member spiffe://<trust-domain>/<id> --svid <leaf.pem>
-  --svid-key <key.pem> --out <id>.xwing.json --seed-out <seed> [--lifetime-days 7]`.
-  The seed (32 bytes, mode 0600, never written over an existing file) is the
+  --svid-key <key.pem> --out <id>.xwing.json --seed-out <seed> [--lifetime-days 7]`
+  for a SPIRE member; for a portal-CA member, `--member
+  <portal_uri_prefix><member-id> --portal-leaf <leaf.pem> --portal-key <key.pem>`
+  in place of `--svid` and `--svid-key` (the leaf PEM with any intermediates after
+  it). The seed (32 bytes, mode 0600, never written over an existing file) is the
   member's secret; the package goes into `cert_dir`. **Rotation:** run it again with
-  a new seed file and replace the package while the SVID that signed it is still
-  valid (grant-keyd reads it on its next sweep); keep the old seed while any
+  a new seed file and replace the package while the certificate that signed it is
+  still valid (grant-keyd reads it on its next sweep); keep the old seed while any
   generation wrapped to it is still needed.
 - **`metrics`** — the daemon's observability surface (see [Metrics](#metrics) below):
   a dependency-free `/metrics` + `/healthz` HTTP listener on `std::net::TcpListener`,
