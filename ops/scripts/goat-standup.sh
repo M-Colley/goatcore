@@ -290,12 +290,15 @@ SITE_UPPER="$(printf '%s' "${SITE//-/_}" | tr '[:lower:]' '[:upper:]')"  # env-v
 INV=(-i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini)
 OBS_GROUP="${SITE//-/_}_obs_hosts"
 RH_GROUP="${SITE//-/_}_relay_health"
-# The plays that run on the site's first management host alone limit to it by
-# the declared naming rule, and check first that a host of the site's group
-# matches: without the check a founder named off the rule, beside another host
-# the pattern matches, let ansible skip the play and exit 0 (GB-355).
-FOUNDER_LIMIT="mgmt-${SITE}-01*"
-FOUNDER_CHECK="python3 ../scripts/inventory-hosts.py $GROUP --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match '$FOUNDER_LIMIT' --require GB-355 >/dev/null"
+# The plays that run on the site's first host alone limit to it. The check each
+# runs first reads the two management inventories for that host into
+# FOUNDER_HOST: the host of the site's group whose line declares router_role=A
+# (ADR 1282's core-a-...), else the hosts named mgmt-<site>-01*. The host is
+# found by its declared role, not its name. When none is found the play is
+# refused (GB-355): a limit that selects no host of the group let ansible skip
+# the play and exit 0.
+FOUNDER_LIMIT='"$FOUNDER_HOST"'
+FOUNDER_CHECK="FOUNDER_HOST=\"\$(python3 ../scripts/inventory-hosts.py $GROUP --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host $SITE --require GB-355)\""
 # Where this machine keeps the project's local state (run logs, CA keys): the
 # deploy.state_dir the checkout declares in ops/goatbuilder/goatbuilder.yaml
 # (read by project-setting.sh), else ~/.goat/state. The builder reads the same
@@ -1593,7 +1596,7 @@ step 9 A "zenoh router" \
 SPIRE_LABEL="SPIRE server on this site, the founder (workload identity)"
 [ "$JOINER" = 1 ] && SPIRE_LABEL="SPIRE server on this site (workload identity)"
 step 9 A "$SPIRE_LABEL" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} spire-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} spire-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # The obs STACK starts now: the router is up, and on an internet site phase 8
 # has just produced the core host's mesh address that obs_scrape_targets names.
@@ -1612,19 +1615,19 @@ fi
 #   internet: the dashboard on its own, then the OIDC clients (per-env file).
 if [ "$PROFILE" = lan ]; then
 step 10 A "[lan] LAN service surface (dashboard + DNS + TLS routes + STUN)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' site-services.yml --tags lan-dns,traefik,stun -e target=$GROUP -e site_id=$SITE -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT site-services.yml --tags lan-dns,traefik,stun -e target=$GROUP -e site_id=$SITE -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}'"
 
 step 10 A "[lan] TLS routes for the mgmt stack (file certs)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' lan-traefik-routes.yml -e target=$GROUP -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT lan-traefik-routes.yml -e target=$GROUP -e site_id=$SITE"
 step 10 A "[lan] dashboard" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' dashboard-deploy.yml -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-deploy.yml -e site_id=$SITE"
 # The dashboard's fences, only where the site turns one on (FENCED above):
 # Traefik already sends the dashboard through the everyday fence where the site
 # sets dashboard_oauth2_proxy_enabled, and each fence ends at once where its
 # switch is off.
 if [ "$FENCED" = 1 ]; then
 step 10 A "[lan] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' dashboard-fence-deploy.yml -e target=$GROUP"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-fence-deploy.yml -e target=$GROUP"
 fi
 
 # Phase 11. [lan] The same browser step the internet profile has, for EVERY LAN
@@ -1646,7 +1649,7 @@ fi
 fi
 else
 step 10 A "[internet] dashboard" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' dashboard-deploy.yml -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-deploy.yml -e site_id=$SITE"
 # site-oidc-clients.yml is the generic play; a site that keeps its own
 # $SITE-oidc-clients.yml gets that one instead.
 OIDC_PLAY=site-oidc-clients.yml
@@ -1655,7 +1658,7 @@ step 10 A "[internet] register OIDC clients ($OIDC_PLAY)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $OIDC_PLAY -e target=$GROUP"
 if [ "$FENCED" = 1 ]; then
 step 10 A "[internet] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' dashboard-fence-deploy.yml -e target=$GROUP"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-fence-deploy.yml -e target=$GROUP"
 fi
 
 # Phase 11. [internet] The browser step: first login, the admin promotion, and the ONE
@@ -1750,7 +1753,7 @@ step 12 GATE "every required NetBird service identity is present and verified" \
 # Ory admin group who signs in afterwards is promoted by the reconcile timer.
 if [ "$PHASE11_MINT" = 1 ]; then
 step 12 A "the dashboard's admin reconcile: a person in the Ory admin group (PLATFORM-ADMIN) who signs in becomes a NetBird admin (the netbird-admin-reconcile timer, installed and run once; ADR 1274)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l '$FOUNDER_LIMIT' netbird-admin-reconcile.yml -e target=$GROUP"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT netbird-admin-reconcile.yml -e target=$GROUP"
 fi
 
 # Phase 12. netbird account baseline: the mesh-DNS nameserver group, and no policy
@@ -1763,7 +1766,7 @@ fi
 #     this site's own group has none, and a rerun of phase 12 failed on it.
 if [ "$JOINER" = 0 ]; then
 step 12 A "netbird account baseline (mesh-DNS nameserver group; no policy)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit '$FOUNDER_LIMIT'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit $FOUNDER_LIMIT"
 fi
 
 # Phase 12. [internet] Mesh CoreDNS, after the account baseline created the mesh-DNS
@@ -1811,7 +1814,7 @@ fi
 #      group or goatnet is a SKIPPED line here, as in goatbuilder.
 PORTAL_ABSENT="$(pins_absent portal)"
 step12_unless_absent "$PORTAL_ABSENT" "portal (registry, certificate minting, grant rows)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} portal-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT' -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} portal-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # Phase 12. pub/sub state-of-record Repl (Block 86) — mirror the portal registry to
 #      Forgejo (+ MinIO shadow) so a rebuild restores fabric STRUCTURE, not just
@@ -1875,7 +1878,7 @@ step12_unless_absent "$(pins_absent onboard-runner)" "onboard-runner (auto-mint 
 #      host and registered in the portal's key directory; the play fails unless
 #      the portal accepts it. Single-homed on the founder.
 step12_unless_absent "$(pins_absent grant-keyd)" "grant-keyd (encryption key distribution)" \
-  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} grant-keyd-deploy.yml -e target=$GROUP -l '$FOUNDER_LIMIT'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} grant-keyd-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT"
 
 # Phase 12. notional publishers/subscribers (synthetic demo traffic) — OPTIONAL per
 #      goatnet. A dev/demo goatnet opts in with synth_vendors_enabled: true in

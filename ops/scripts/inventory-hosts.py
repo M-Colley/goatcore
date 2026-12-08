@@ -9,6 +9,12 @@ Prints nothing and exits 0 when the group does not exist, because "this site has
 no hosts yet" is the normal state before a standup's first phase, not an error.
 With --require it exits 1 instead: standup runs it that way before each play it
 limits to the founder, when the hosts must be there (GB-355).
+
+With --first-host SITE it prints the site's first host as one ansible limit: the
+host of the group whose inventory line declares router_role=A (how ADR 1282 names
+a core pair, and how a goatlite's one box is declared), else, when no host
+declares it, the hosts named mgmt-<SITE>-01*. Standup passes that to `-l` for the
+plays that run on a founder's first host alone.
 """
 import argparse
 import fnmatch
@@ -65,10 +71,16 @@ def main() -> int:
     ap.add_argument("--match", default=None, metavar="PATTERN",
                     help="print only the hosts this ansible limit selects: shell "
                          "globs, several joined by ':'")
+    ap.add_argument("--first-host", default=None, metavar="SITE",
+                    help="print only the site's first host, as one ansible limit "
+                         "(names joined by ':'): the host whose line declares "
+                         "router_role=A, else the hosts named mgmt-SITE-01*")
     ap.add_argument("--require", default=None, metavar="CODE",
                     help="exit 1, printing '<CODE>: ...' on stderr, when no host "
                          "is printed")
     a = ap.parse_args()
+    if a.first_host is not None and (a.match is not None or a.ssh_target):
+        ap.error("--first-host prints a limit of host names: not with --match or --ssh-target")
 
     files = ([Path(x) for x in a.inventory] if a.inventory
              else sorted((REPO / "ops/ansible/inventory").glob("*.ini")))
@@ -77,6 +89,7 @@ def main() -> int:
     # `name key=value` lines that configparser reads as a key with a value, and
     # `[group:children]` sections it has no notion of.
     out = []
+    roles = {}  # host -> the router_role its inventory line declares
     group_user = None
     for f in files:
         if not f.is_file():
@@ -106,6 +119,9 @@ def main() -> int:
                     continue
                 if a.host and host != a.host:
                     continue
+                for p in parts[1:]:
+                    if p.startswith("router_role="):
+                        roles[host] = p.split("=", 1)[1].strip("'\"")
                 if a.ssh_target:
                     kv = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
                     addr = kv.get("ansible_host", "").strip('"')
@@ -121,16 +137,25 @@ def main() -> int:
     if a.match is not None:
         pats = [p for p in a.match.split(":") if p]
         out = [o for o in out if any(fnmatch.fnmatchcase(o.split(" ", 1)[0], p) for p in pats)]
+    if a.first_host is not None:
+        declared = [o for o in out if roles.get(o) == "A"]
+        out = declared or [o for o in out if fnmatch.fnmatchcase(o, f"mgmt-{a.first_host}-01*")]
     if a.ssh_target:
         out = [o.split(" ", 1)[1] for o in out]
     if not out and a.require:
         where = ", ".join(str(f) for f in files)
         groups = " ".join(f"[{g}]" for g in a.group)
+        if a.first_host is not None:
+            print(f"{a.require}: no host of {groups} declares router_role=A, and none is named "
+                  f"'mgmt-{a.first_host}-01*', in {where}, so the play would run on nothing and "
+                  f"report success. Declare router_role=A on the site's first host's line, then "
+                  f"re-run.", file=sys.stderr)
+            return 1
         what = f"the limit '{a.match}' selects no host of {groups}" if a.match is not None else f"no host in {groups}"
         print(f"{a.require}: {what} in {where}, so the play would run on nothing and report "
               f"success. Name the host in the group as the limit expects, then re-run.", file=sys.stderr)
         return 1
-    print("\n".join(out))
+    print((":" if a.first_host is not None else "\n").join(out))
     return 0
 
 

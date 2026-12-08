@@ -249,13 +249,14 @@ def _group_hosts(inv, group):
 
 def check_first_host_name(group, v):
     """[first host] The stand-up limits the plays that run on a site's first
-    management host alone (SPIRE, the LAN services, the dashboard, the portal,
-    grant-keyd) to `mgmt-<site_id>-01*`. A site whose hosts are named otherwise
-    passed every gate, ran eight phases and stopped at the first such play
-    (GB-063). Checked only once the group has hosts in the inventory: before
-    that there is nothing to name. A joining site (goatnet_founder: false) is
-    not judged: standup never runs it, and join-node limits every play to the
-    node it names, so its first core may be named as the site names it."""
+    host alone (SPIRE, the LAN services, the dashboard, the portal, grant-keyd)
+    to the host of its group whose inventory line declares router_role=A, else,
+    where no host declares it, to the hosts named `mgmt-<site_id>-01*`. A site
+    with neither passed every gate, ran eight phases and stopped at the first
+    such play (GB-063). Checked only once the group has hosts in the inventory:
+    before that there is nothing to name. A joining site (goatnet_founder:
+    false) is not judged: standup never runs it, and join-node limits every
+    play to the node it names."""
     if not (str(v.get("mgmt_stack_profile", "")).strip() == "full" or v.get("has_mgmt_api") is True):
         return
     if not bool(v.get("goatnet_founder", True)):
@@ -263,16 +264,19 @@ def check_first_host_name(group, v):
     site = str(v.get("site_id") or "").strip()
     if not site or "{{" in site:
         return
-    hosts = _group_hosts(REPO / "ops" / "ansible" / "inventory" / "mgmt-hosts.ini", group)
-    if not hosts:
+    lines = _group_host_lines(REPO / "ops" / "ansible" / "inventory" / "mgmt-hosts.ini", group)
+    if not lines:
+        return
+    if any(w.split("=", 1)[1].strip("'\"") == "A" for line in lines for w in line.split()[1:] if w.startswith("router_role=")):
         return
     import fnmatch
+    hosts = [line.split()[0] for line in lines]
     want = f"mgmt-{site}-01*"
     if not any(fnmatch.fnmatch(h, want) for h in hosts):
-        fail(f"[first host] no host of [{group}] in inventory/mgmt-hosts.ini is named {want} "
-             f"(found: {', '.join(hosts)}). The stand-up limits its first-host plays to that "
-             f"name and refuses when nothing matches (GB-063). Name the site's first "
-             f"management host {want[:-1]}<suffix>.")
+        fail(f"[first host] no host of [{group}] in inventory/mgmt-hosts.ini declares "
+             f"router_role=A or is named {want} (found: {', '.join(hosts)}). The stand-up "
+             f"limits its first-host plays to that host and refuses when there is none "
+             f"(GB-063). Declare router_role=A on the site's first host's line.")
 
 
 def _group_host_lines(inv, group):

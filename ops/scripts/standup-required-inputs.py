@@ -524,6 +524,33 @@ def group_hosts(group):
     return hosts
 
 
+FOUNDER_HOST_SET = re.compile(r'FOUNDER_HOST="\$\(python3 \S*inventory-hosts\.py (\S+) .*?--first-host (\S+)')
+
+
+def founder_host(cmd, group, site):
+    """The limit standup puts in FOUNDER_HOST before a founder play, as inventory-hosts.py
+    --first-host works it out: the hosts of the group whose line declares router_role=A,
+    else the hosts named mgmt-<site>-01*. A plan's `-l "$FOUNDER_HOST"` is that limit."""
+    m = FOUNDER_HOST_SET.search(cmd)
+    if m:
+        group, site = m.group(1), m.group(2)
+    declared = []
+    for f in sorted((ANS / "inventory").glob("*.ini")):
+        section = None
+        for line in f.read_text(errors="replace").splitlines():
+            st = line.strip()
+            if not st or st.startswith(("#", ";")):
+                continue
+            if st.startswith("["):
+                section = st.strip("[]")
+                continue
+            parts = st.split()
+            if section == group and any(x.split("=", 1)[1].strip("'\"") == "A"
+                                        for x in parts[1:] if x.startswith("router_role=")):
+                declared.append(parts[0])
+    return ":".join(declared) or f"mgmt-{site}-01*"
+
+
 def limit_matches(pattern, group):
     """Does an ansible --limit pattern select any host of the group? (globs and plain names)"""
     import fnmatch
@@ -1010,6 +1037,8 @@ def main():
         if ph["kind"] == "MANUAL":
             continue
         for play, group, extra, limit in plays_in(ph["cmd"], default_group):
+            if limit == "$FOUNDER_HOST":
+                limit = founder_host(ph["cmd"], default_group, a.site)
             if limit and limit != group and (ANS / "group_vars" / limit).is_dir():
                 group = limit   # the limit names another group: that group's hosts and vars apply
             elif limit and not limit_matches(limit, group):

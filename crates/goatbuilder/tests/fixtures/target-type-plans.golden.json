@@ -17193,7 +17193,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "leg",
@@ -17218,7 +17218,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' site-services.yml --tags lan-dns,traefik,stun -e target=zagros_hosts -e site_id=zagros -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_NB_ENCKEY\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" site-services.yml --tags lan-dns,traefik,stun -e target=zagros_hosts -e site_id=zagros -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_NB_ENCKEY\") }}'"
     },
     {
       "name": "phase",
@@ -17228,7 +17228,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' lan-traefik-routes.yml -e target=zagros_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" lan-traefik-routes.yml -e target=zagros_hosts -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -17238,7 +17238,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' dashboard-deploy.yml -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" dashboard-deploy.yml -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -17298,7 +17298,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -17308,7 +17308,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "leg",
@@ -17378,7 +17378,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -17493,7 +17493,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "first_mgmt_host=mgmt-zagros-01*  derived from the site 'zagros' by mgmt-<site>-01*, the site's first management host"
+      "detail": "FOUNDER_HOST=the host declaring router_role=A, else mgmt-zagros-01*  derived from the site 'zagros' by the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"
     },
     {
       "name": "input",
@@ -18409,7 +18409,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "leg",
@@ -18434,7 +18434,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' dashboard-deploy.yml -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" dashboard-deploy.yml -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -18504,7 +18504,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -18524,7 +18524,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "leg",
@@ -18594,7 +18594,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -18724,7 +18724,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "first_mgmt_host=mgmt-zagros-01*  derived from the site 'zagros' by mgmt-<site>-01*, the site's first management host"
+      "detail": "FOUNDER_HOST=the host declaring router_role=A, else mgmt-zagros-01*  derived from the site 'zagros' by the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"
     },
     {
       "name": "input",
@@ -19170,7 +19170,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "first_mgmt_host=mgmt-zagros-01*  derived from the site 'zagros' by mgmt-<site>-01*, the site's first management host"
+      "detail": "FOUNDER_HOST=the host declaring router_role=A, else mgmt-zagros-01*  derived from the site 'zagros' by the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"
     },
     {
       "name": "input",
@@ -19891,7 +19891,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "phase",
@@ -19901,7 +19901,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' site-services.yml --tags lan-dns,traefik,stun -e target=zagros_hosts -e site_id=zagros -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_NB_ENCKEY\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" site-services.yml --tags lan-dns,traefik,stun -e target=zagros_hosts -e site_id=zagros -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_NB_ENCKEY\") }}'"
     },
     {
       "name": "phase",
@@ -19911,7 +19911,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' lan-traefik-routes.yml -e target=zagros_hosts -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" lan-traefik-routes.yml -e target=zagros_hosts -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -19921,7 +19921,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-01*' dashboard-deploy.yml -e site_id=zagros"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" dashboard-deploy.yml -e site_id=zagros"
     },
     {
       "name": "phase",
@@ -19981,7 +19981,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -19991,7 +19991,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_PG_PASS\") }}'"
     },
     {
       "name": "phase",
@@ -20041,7 +20041,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l 'mgmt-zagros-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -20151,7 +20151,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "first_mgmt_host=mgmt-zagros-01*  derived from the site 'zagros' by mgmt-<site>-01*, the site's first management host"
+      "detail": "FOUNDER_HOST=the host declaring router_role=A, else mgmt-zagros-01*  derived from the site 'zagros' by the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"
     },
     {
       "name": "input",
@@ -20867,7 +20867,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_d_hosts -l 'mgmt-zagros-d-01*' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spire-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\" -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}'"
     },
     {
       "name": "phase",
@@ -20877,7 +20877,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-d-01*' site-services.yml --tags lan-dns,traefik,stun -e target=zagros_d_hosts -e site_id=zagros-d -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_D_NB_ENCKEY\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" site-services.yml --tags lan-dns,traefik,stun -e target=zagros_d_hosts -e site_id=zagros-d -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"ZAGROS_D_NB_ENCKEY\") }}'"
     },
     {
       "name": "phase",
@@ -20887,7 +20887,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-d-01*' lan-traefik-routes.yml -e target=zagros_d_hosts -e site_id=zagros-d"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" lan-traefik-routes.yml -e target=zagros_d_hosts -e site_id=zagros-d"
     },
     {
       "name": "phase",
@@ -20897,7 +20897,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l 'mgmt-zagros-d-01*' dashboard-deploy.yml -e site_id=zagros-d"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -l \"$FOUNDER_HOST\" dashboard-deploy.yml -e site_id=zagros-d"
     },
     {
       "name": "phase",
@@ -20957,7 +20957,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit 'mgmt-zagros-d-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini goat-netbird-account-init.yml --limit \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -20967,7 +20967,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_d_hosts -l 'mgmt-zagros-d-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini portal-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\" -e 'postgres_superuser_password={{ lookup(\"env\", \"ZAGROS_D_PG_PASS\") }}'"
     },
     {
       "name": "phase",
@@ -21017,7 +21017,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match 'mgmt-zagros-d-01*' --require GB-355 >/dev/null && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_d_hosts -l 'mgmt-zagros-d-01*'"
+      "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\""
     },
     {
       "name": "phase",
@@ -21127,7 +21127,7 @@
     {
       "name": "input",
       "ok": true,
-      "detail": "first_mgmt_host=mgmt-zagros-d-01*  derived from the site 'zagros-d' by mgmt-<site>-01*, the site's first management host"
+      "detail": "FOUNDER_HOST=the host declaring router_role=A, else mgmt-zagros-d-01*  derived from the site 'zagros-d' by the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"
     },
     {
       "name": "input",

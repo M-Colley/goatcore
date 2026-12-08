@@ -309,22 +309,30 @@ pub(crate) fn spock_mirror_peers(gv: &Path, site: &str, founder: &str) -> Vec<St
         .unwrap_or_default()
 }
 
-/// The limit the plays that run on the site's first management host alone
-/// pass to ansible (`-l`): the declared naming rule, `mgmt-<site>-01*`
-/// (inputs::standup names it `first_mgmt_host`).
+/// The site's first host, as inputs::standup lists it (`FOUNDER_HOST`): the
+/// host of the site's group whose inventory line declares `router_role=A` (the
+/// core pair's A side, ADR 1282's `core-a-...`), else, where no host declares
+/// it, the hosts named `mgmt-<site>-01*`. The plays that run on that host alone
+/// are limited to it (`-l`, [`FOUNDER_LIMIT`]), and [`founder_check`] finds it.
 pub(crate) fn founder_limit(site: &str) -> String {
-    format!("mgmt-{site}-01*")
+    format!("the host declaring router_role=A, else mgmt-{site}-01*")
 }
 
+/// The `-l` value of a founder-limited play: the host [`founder_check`] found,
+/// earlier in the same command.
+const FOUNDER_LIMIT: &str = "\"$FOUNDER_HOST\"";
+
 /// The check a founder-limited play runs first, in its own command, from
-/// ops/ansible: a host of the site's group in the two management inventories
-/// matches the limit, or GB-355 refuses the play. Without it, a founder named
-/// off the rule beside another host the pattern matches let ansible print
-/// "skipping: no hosts matched" and exit 0 having done nothing. It runs when
-/// the play does, not when the plan is made: before phase 1 a site may have
-/// no hosts in the inventory yet.
+/// ops/ansible: it reads the two management inventories for the site's first
+/// host ([`founder_limit`]) into FOUNDER_HOST, which the play is limited to, or
+/// GB-355 refuses the play. The host is found by its declared role, not its
+/// name, so a founder named by ADR 1282 is found as one named mgmt-<site>-01.
+/// Without the check, a limit that selects no host of the group let ansible
+/// print "skipping: no hosts matched" and exit 0 having done nothing. It runs
+/// when the play does, not when the plan is made: before phase 1 a site may
+/// have no hosts in the inventory yet.
 fn founder_check(group: &str, site: &str) -> String {
-    format!("python3 ../scripts/inventory-hosts.py {group} --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --match '{}' --require GB-355 >/dev/null", founder_limit(site))
+    format!("FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py {group} --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host {site} --require GB-355)\"")
 }
 
 /// `python3 ops/scripts/inventory-hosts.py <groups...> [--ssh-target]`, one line per host.
@@ -682,7 +690,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     let p = |n: u32, kind: &'static str, label: String, cmd: String| Event::Phase(Phase { n, kind, label, cmd, stop_after: false });
     // The founder-limited plays: the limit, and the check each runs first (GB-355).
     let fc = founder_check(g, site);
-    let lim = founder_limit(site);
+    let lim = FOUNDER_LIMIT;
 
     let rh = format!("{}_relay_health", site.replace('-', "_"));
     let obs_values = Values { site: site.clone(), group: og.clone(), founder: String::new(), kept: None };
@@ -967,20 +975,20 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     // role's refusal stands.
     ev.push(p(9, "A", "zenoh router".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} zenoh-deploy.yml -e target={g} -e zenoh_slot_fragment_bootstrap_if_unassigned=true")));
     let spire_label = if s.joiner { "SPIRE server on this site (workload identity)" } else { "SPIRE server on this site, the founder (workload identity)" };
-    ev.push(p(9, "A", spire_label.into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} spire-deploy.yml -e target={g} -l '{lim}' -e spire_enabled=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
+    ev.push(p(9, "A", spire_label.into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} spire-deploy.yml -e target={g} -l {lim} -e spire_enabled=true -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'")));
     if s.obs && o.to >= 9 {
         ev.push(Event::LegStart { leg: "stack", label: "observability host: stack (Prometheus/Alertmanager/Grafana) — needs obs_scrape_targets".into(), cmd: leg_o3, log: format!("{}/standup-{site}-obs-stack.log", s.state_dir) });
     }
     if !internet {
-        ev.push(p(10, "A", "[lan] LAN service surface (dashboard + DNS + TLS routes + STUN)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' site-services.yml --tags lan-dns,traefik,stun -e target={g} -e site_id={site} -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}' -e 'netbird_encryption_key={{{{ lookup(\"env\", \"{u}_NB_ENCKEY\") }}}}'")));
-        ev.push(p(10, "A", "[lan] TLS routes for the mgmt stack (file certs)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' lan-traefik-routes.yml -e target={g} -e site_id={site}")));
-        ev.push(p(10, "A", "[lan] dashboard".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' dashboard-deploy.yml -e site_id={site}")));
+        ev.push(p(10, "A", "[lan] LAN service surface (dashboard + DNS + TLS routes + STUN)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} site-services.yml --tags lan-dns,traefik,stun -e target={g} -e site_id={site} -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}' -e 'netbird_encryption_key={{{{ lookup(\"env\", \"{u}_NB_ENCKEY\") }}}}'")));
+        ev.push(p(10, "A", "[lan] TLS routes for the mgmt stack (file certs)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} lan-traefik-routes.yml -e target={g} -e site_id={site}")));
+        ev.push(p(10, "A", "[lan] dashboard".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} dashboard-deploy.yml -e site_id={site}")));
         // The dashboard's fences (dashboard-fence-deploy.yml), only where the
         // site's group_vars turn one on: Traefik already sends the dashboard
         // through the everyday fence when dashboard_oauth2_proxy_enabled is
         // set, and a site without either switch (a goatlite) gets no step.
         if s.fenced {
-            ev.push(p(10, "A", "[lan] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' dashboard-fence-deploy.yml -e target={g}")));
+            ev.push(p(10, "A", "[lan] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} dashboard-fence-deploy.yml -e target={g}")));
         }
         // Phase 11 on a LAN site (goatlite.md §5 row 6): on a declared founder
         // whose posture keeps a store copy, the run makes the bootstrap identity
@@ -997,11 +1005,11 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
             }
         }
     } else {
-        ev.push(p(10, "A", "[internet] dashboard".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' dashboard-deploy.yml -e site_id={site}")));
+        ev.push(p(10, "A", "[internet] dashboard".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} dashboard-deploy.yml -e site_id={site}")));
         let oidc_play = site_play(repo, site, "oidc-clients.yml");
         ev.push(p(10, "A", format!("[internet] register OIDC clients ({oidc_play})"), format!("cd '{r}/ops/ansible' && {pre} {inv} {oidc_play} -e target={g}")));
         if s.fenced {
-            ev.push(p(10, "A", "[internet] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' dashboard-fence-deploy.yml -e target={g}")));
+            ev.push(p(10, "A", "[internet] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} dashboard-fence-deploy.yml -e target={g}")));
         }
         if s.phase11_mint {
             ev.extend(phase11_mint_rows(r, site, g, &s.profile, resume, oe).map(Event::Phase));
@@ -1044,12 +1052,12 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     // the Ory admin group who signs in afterwards (a goatlite's admin is) is
     // promoted by the existing reconcile timer (ADR 1274), installed here.
     if s.phase11_mint {
-        ev.push(p(12, "A", "the dashboard's admin reconcile: a person in the Ory admin group (PLATFORM-ADMIN) who signs in becomes a NetBird admin (the netbird-admin-reconcile timer, installed and run once; ADR 1274)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l '{lim}' netbird-admin-reconcile.yml -e target={g}")));
+        ev.push(p(12, "A", "the dashboard's admin reconcile: a person in the Ory admin group (PLATFORM-ADMIN) who signs in becomes a NetBird admin (the netbird-admin-reconcile timer, installed and run once; ADR 1274)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} -l {lim} netbird-admin-reconcile.yml -e target={g}")));
     }
     // The founder alone holds the NetBird store the play writes: a node join-node
     // added to the site's own group has no postgres-a, and the play failed there.
     if !s.joiner {
-        ev.push(p(12, "A", "netbird account baseline (mesh-DNS nameserver group; no policy)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} goat-netbird-account-init.yml --limit '{lim}'")));
+        ev.push(p(12, "A", "netbird account baseline (mesh-DNS nameserver group; no policy)".into(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} goat-netbird-account-init.yml --limit {lim}")));
     }
     if internet {
         match (&s.mesh_dns, &s.mesh_dns_hub) {
@@ -1086,7 +1094,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         }
         None => ev.push(p(12, "A", label.to_string(), cmd)),
     };
-    row12(&mut ev, "portal (registry, certificate minting, grant rows)", portal_absent.clone(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} portal-deploy.yml -e target={g} -l '{lim}' -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'"));
+    row12(&mut ev, "portal (registry, certificate minting, grant rows)", portal_absent.clone(), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} portal-deploy.yml -e target={g} -l {lim} -e 'postgres_superuser_password={{{{ lookup(\"env\", \"{u}_PG_PASS\") }}}}'"));
     if s.obs && o.to >= 12 {
         ev.push(Event::LegJoin { leg: "host", at: 12 });
     }
@@ -1106,7 +1114,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
     ev.push(p(12, "A", "pubsub-state Repl mirror (Block 86)".into(), format!("cd '{r}/ops/ansible' && if ls group_vars/{g}/pubsub-state.yml >/dev/null 2>&1; then {pre} {inv} pubsub-state-mirror-deploy.yml -e target={g}; else echo 'no group_vars/{g}/pubsub-state.yml — the pub/sub state mirror is not configured for this goatnet; skipping. It needs a Forgejo you run for this goatnet (goatcore ships no Forgejo role): see ops/ansible/roles/pubsub-state-repo/README.md, then re-run --from 12'; fi")));
     row12(&mut ev, "onboarding intake front desk (public, ADR 1062 stage 1)", portal_absent.map(|w| format!("{w}, and the intake forwards to that portal")), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-intake-deploy.yml -e target={g} -e site_id={site}"));
     row12(&mut ev, "onboard-runner (auto-mint on approval, ADR 1062 stage 3)", absent("onboard-runner"), format!("cd '{r}/ops/ansible' && {pre} {inv} onboard-runner-deploy.yml -e target={g} -e site_id={site}"));
-    row12(&mut ev, "grant-keyd (encryption key distribution)", absent("grant-keyd"), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} grant-keyd-deploy.yml -e target={g} -l '{lim}'"));
+    row12(&mut ev, "grant-keyd (encryption key distribution)", absent("grant-keyd"), format!("cd '{r}/ops/ansible' && {fc} && {pre} {inv} grant-keyd-deploy.yml -e target={g} -l {lim}"));
     ev.push(p(12, "A", "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)".into(), format!("cd '{r}/ops/ansible' && {{ [ ! -e group_vars/{g}/synth-vendors.yml ] || [ -r group_vars/{g}/synth-vendors.yml ] || {{ echo 'cannot read group_vars/{g}/synth-vendors.yml' >&2; false; }}; }} && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/synth-vendors.yml 2>/dev/null; then {pre} {inv} zenoh-synth-vendors-slot-pool-deploy.yml -e target={g}; else echo 'synth_vendors_enabled not true for {g} — notional pub/sub not requested, skipping'; fi")));
     if internet && !s.joiner {
         ev.push(p(12, "A", "[internet] dead-man watcher on the goatnet's relay-health box (only where its group declares deadman_watch_enabled)".into(), format!("cd '{r}/ops/ansible' && if [ -f inventory/{site}-relay-health.ini ]; then {pre} -i inventory/{site}-relay-health.ini deadman-watch-deploy.yml -e target={rh}; else echo 'no inventory/{site}-relay-health.ini — this goatnet declares no relay-health box; skipping'; fi")));
@@ -4070,7 +4078,7 @@ mod tests {
             let at = p10.iter().position(|p| p.label.starts_with(&format!("[{profile}] fences in front of the dashboard"))).unwrap_or_else(|| panic!("{profile}: phase 10 has no fence step"));
             assert!(p10[at - 1].label.starts_with(after), "{profile}: the fences follow {after}, not {}", p10[at - 1].label);
             assert!(p10[at].cmd.contains("dashboard-fence-deploy.yml -e target=zagros_hosts"), "{}", p10[at].cmd);
-            assert!(p10[at].cmd.contains("-l '"), "the fences are limited to the founder: {}", p10[at].cmd);
+            assert!(p10[at].cmd.contains("-l \"$FOUNDER_HOST\""), "the fences are limited to the founder: {}", p10[at].cmd);
             assert_eq!(p10[at].kind, "A");
         }
         let decls = load_teardown(&repo_root()).unwrap();
@@ -4499,7 +4507,7 @@ mod tests {
         assert!(dns[1].1.contains("hub (alpha, alpha_hosts"), "{}", dns[1].1);
     }
 
-    /// Six plays reach the founder alone through `-l 'mgmt-<site>-01*'`, the
+    /// Six plays reach the founder alone through `-l "$FOUNDER_HOST"`, the
     /// declared naming rule (SPIRE, the LAN service surface, the LAN TLS
     /// routes, the dashboard, the portal, grant-keyd). An inventory whose
     /// founder is named otherwise, beside another host the pattern does match,
@@ -4516,7 +4524,7 @@ mod tests {
         std::fs::create_dir_all(root.join("ops/scripts")).unwrap();
         std::fs::create_dir_all(root.join("ops/ansible/inventory")).unwrap();
         std::fs::copy(repo_root().join("ops/scripts/inventory-hosts.py"), root.join("ops/scripts/inventory-hosts.py")).unwrap();
-        let limit = "-l 'mgmt-zagros-01*'";
+        let limit = "-l \"$FOUNDER_HOST\"";
         let mut checks = Vec::new();
         for (profile, plays) in [("lan", 6), ("internet", 4)] {
             let mut s = test_site(false);
@@ -4527,7 +4535,7 @@ mod tests {
             assert_eq!(limited.len(), plays, "{profile}: {limited:#?}");
             for l in limited {
                 let (check, play) = l.2.split_once(" && PRE ").unwrap_or_else(|| panic!("{profile} phase {}: no play after a check: {}", l.0, l.2));
-                assert!(check.ends_with("--match 'mgmt-zagros-01*' --require GB-355 >/dev/null"), "{profile} phase {} {}: the check must come first: {}", l.0, l.1, l.2);
+                assert!(check.ends_with("--first-host zagros --require GB-355)\""), "{profile} phase {} {}: the check must come first: {}", l.0, l.1, l.2);
                 assert!(play.contains(limit));
                 checks.push(check.to_string());
             }
@@ -4546,12 +4554,23 @@ mod tests {
             }
         }
         // The founder named by the rule, in the mesh inventory a later file
-        // adds: every check passes and prints nothing.
+        // adds: every check passes, prints nothing, and limits to that host.
         std::fs::write(root.join("ops/ansible/inventory/mgmt-hosts-mesh.ini"), "[zagros_hosts]\nmgmt-zagros-01 ansible_host=100.127.0.10\n").unwrap();
         for c in &checks {
             let out = run(c);
             assert_eq!(out.status.code(), Some(0), "{c}\n{}", String::from_utf8_lossy(&out.stderr));
             assert!(out.stdout.is_empty() && out.stderr.is_empty());
+            assert_eq!(String::from_utf8_lossy(&run(&format!("{c} && printf %s \"$FOUNDER_HOST\"")).stdout), "mgmt-zagros-01");
+        }
+        // GBI-44: a founder whose core pair is named by ADR 1282 and declares
+        // its router_role. The A side is the first host; the name rule above
+        // would select none of them, and the play would be refused.
+        std::fs::remove_file(root.join("ops/ansible/inventory/mgmt-hosts-mesh.ini")).unwrap();
+        std::fs::write(root.join("ops/ansible/inventory/mgmt-hosts.ini"), "[zagros_hosts]\ncore-b-lab-zagros-pi ansible_host=192.0.2.11 router_role=B\ncore-a-lab-zagros-karbon ansible_host=192.0.2.10 router_role=A\n").unwrap();
+        for c in &checks {
+            let out = run(&format!("{c} && printf %s \"$FOUNDER_HOST\""));
+            assert_eq!(out.status.code(), Some(0), "{c}\n{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "core-a-lab-zagros-karbon", "{c}");
         }
     }
 
@@ -4571,8 +4590,8 @@ mod tests {
             let base: Vec<&(u32, String, String)> = lines.iter().filter(|l| l.2.contains("goat-netbird-account-init.yml")).collect();
             assert_eq!(base.len(), 1, "{profile}: {base:#?}");
             let (check, play) = base[0].2.split_once(" && PRE ").unwrap_or_else(|| panic!("{profile}: no check before the play: {}", base[0].2));
-            assert!(check.ends_with("--match 'mgmt-zagros-01*' --require GB-355 >/dev/null"), "{profile}: {}", base[0].2);
-            assert!(play.ends_with("goat-netbird-account-init.yml --limit 'mgmt-zagros-01*'"), "{profile}: {}", base[0].2);
+            assert!(check.ends_with("--first-host zagros --require GB-355)\""), "{profile}: {}", base[0].2);
+            assert!(play.ends_with("goat-netbird-account-init.yml --limit \"$FOUNDER_HOST\""), "{profile}: {}", base[0].2);
         }
         let mut j = test_site(true);
         j.profile = "lan".into();

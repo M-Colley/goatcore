@@ -62,8 +62,9 @@ class MgmtHostsMembership(unittest.TestCase):
 
 
 class FirstHostName(unittest.TestCase):
-    """The stand-up's first-host plays are limited to mgmt-<site_id>-01*; a site
-    whose hosts are named otherwise is refused at phase 1, not at the first such play."""
+    """The stand-up's first-host plays are limited to the host declaring
+    router_role=A, else to mgmt-<site_id>-01*; a site with neither is refused at
+    phase 1, not at the first such play."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -93,6 +94,15 @@ class FirstHostName(unittest.TestCase):
         self.assertEqual(len(fails), 1)
         self.assertIn("mgmt-zagros-01*", fails[0])
         self.assertIn("zagros-core-a", fails[0])
+
+    def test_a_founder_named_by_adr_1282_declaring_router_role_a_passes(self):
+        """GBI-44: core-a-<rung>-<site>-<hw> with router_role=A is the first host."""
+        self.assertEqual(self.check(["core-a-lab-zagros-karbon router_role=A", "core-b-lab-zagros-pi router_role=B"]), [])
+
+    def test_router_role_b_alone_does_not_name_the_first_host(self):
+        fails = self.check(["core-b-lab-zagros-pi router_role=B"])
+        self.assertEqual(len(fails), 1)
+        self.assertIn("router_role=A", fails[0])
 
     def test_no_hosts_yet_is_not_judged(self):
         self.assertEqual(self.check([]), [])

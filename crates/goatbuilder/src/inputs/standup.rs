@@ -97,9 +97,9 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         site_rule("inventory/<site>-relay-health.ini"),
     ));
     v.push(Input::new(
-        "first_mgmt_host",
+        "FOUNDER_HOST",
         crate::standup::founder_limit(site),
-        site_rule("mgmt-<site>-01*, the site's first management host"),
+        site_rule("the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"),
     ));
     for i in s.inv.split_whitespace().filter(|w| *w != "-i") {
         v.push(Input::new(

@@ -78,22 +78,32 @@ both avenues and as `goatbuilder doctor --site <s>`.
 GB-063 is a note at phase 1, where a new site may have no hosts in the
 inventory yet. The plays that run on the founder alone (SPIRE, the LAN service
 surface, the LAN TLS routes, the dashboard, the NetBird admin reconcile, the
-NetBird account baseline, the portal, grant-keyd) are limited with
-`-l 'mgmt-<site>-01*'`, the declared naming rule. The account baseline writes
+NetBird account baseline, the portal, grant-keyd) are limited to the site's
+first host: the host of `<site>_hosts` whose inventory line declares
+`router_role=A` (the A side of an ADR 1282 core pair, `core-a-...`, or a
+goatlite's one box), else, where no host declares it, the hosts named
+`mgmt-<site>-01*`. The host is found by its declared role, so a founder named by
+ADR 1282 is found as one named `mgmt-<site>-01`. The account baseline writes
 the NetBird store, which only the founder holds: limited to the site's group,
 it also ran on a node join-node had added to that group, and a rerun of phase
 12 failed there (`standup::tests::the_account_baseline_reaches_the_founder_alone`). When the play runs,
-its own command checks first that a host of `<site>_hosts` in
-`inventory/mgmt-hosts.ini` and `inventory/mgmt-hosts-mesh.ini` matches the
-limit (`ops/scripts/inventory-hosts.py --match <limit> --require GB-355`). It
-refuses the play with GB-355 when none does. Without the check, a founder named
-off the rule, beside another host the pattern matches, let ansible print
-"skipping: no hosts matched" and exit 0 having done nothing. Both avenues run
-it (`founder_check` in `crates/goatbuilder/src/standup.rs`, `FOUNDER_CHECK` in
-`ops/scripts/goat-standup.sh`). **Built**: tested by
+its own command first reads that host from `inventory/mgmt-hosts.ini` and
+`inventory/mgmt-hosts-mesh.ini` into `FOUNDER_HOST`
+(`ops/scripts/inventory-hosts.py <site>_hosts --first-host <site> --require
+GB-355`), and the play runs with `-l "$FOUNDER_HOST"`. It refuses the play with
+GB-355 when there is no such host. Without the check, a limit that selects no
+host of the group let ansible print "skipping: no hosts matched" and exit 0
+having done nothing. Both avenues run it (`founder_check` in
+`crates/goatbuilder/src/standup.rs`, `FOUNDER_CHECK` in
+`ops/scripts/goat-standup.sh`), and the phase-1 preflight
+(`check_first_host_name` in `ops/scripts/standup-config-preflight.py`) applies
+the same rule. **Built**: tested by
 `standup::tests::a_founder_limit_that_selects_no_host_of_the_group_is_refused`,
-which runs each check against an off-pattern founder (refused) and a founder
-named by the rule (passes). **Not measured** on a running site.
+which runs each check against a founder that neither declares the role nor
+follows the name rule (refused), a founder named by the rule (limits to it) and
+an ADR 1282 core pair (limits to the `router_role=A` host), and by
+`tests/goat-standup-lan-services.bats` for the shell avenue. **Not measured** on
+a running site.
 
 Measured on 2026-10-29, with the secrets check off:
 
