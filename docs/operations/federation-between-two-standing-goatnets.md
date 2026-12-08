@@ -105,6 +105,11 @@ address, or set `goat_federation_probe_rest_ip` to that address.
      (`ops/scripts/create-founder-identity.sh <goatnet>` installs it), so set
      `GOAT_CONTEXT=<goatnet>` in the shell that runs `goatbuilder`. Without the profile
      certificate and CA bundle in the context it reads, `plan` refuses (GB-144).
+   - **No AWS credentials on a goatnet with no cloud account.** When `goatbuilder.yaml`
+     declares `deploy.cloud: none` (`goatbuilder grow` writes it for a goatlite on its LAN),
+     every phase runs its plays and probes with `GOAT_AWS_MODE=none`, so `aws-vault` is never
+     called even where it is installed. The dry run lists it among the inputs. A
+     `GOAT_AWS_MODE` you set yourself wins.
 
    The `federation.toml` that `plan` checks is the one `allocate` generates for the peering,
    `ops/federation/<env>/peerings/<peering>/federation.toml`, from the environment's own file
@@ -116,11 +121,15 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    - the peering in `goatbuilder.yaml` `peerings:` (`with: <partner>`, `environment`, `site`,
      `edge_class`), with `offer:` only if this partner receives fewer release sets than
      `federation.toml` offers;
-   - `secrets.federation` (the paths of your signing key, CA certificate and CA key). A CA key
-     encrypted with age (on a goatnet that began as a goatlite,
-     `<state_dir>/<goatnet>-ca/ca.key.age`) is opened in phase 8 only with
-     `goat_federation_ca_key_from_age: true` in the edge group's group_vars (or
-     `FED_CA_KEY_FROM_AGE=1`); without it the run stops at phase 8, after phases 1 to 7;
+   - `secrets.federation` (the paths of your signing key, CA certificate and CA key). On a
+     goatnet that began as a goatlite the CA key is encrypted with age, at
+     `<state_dir>/<goatnet>-ca/ca.key.age`. Leave `ca_key` out for it, or name that `.age`
+     file: either way `goatbuilder` reads it as the age-encrypted key, never as a plain key.
+     Then set `goat_federation_ca_key_from_age: true` in the edge group's group_vars (or
+     `FED_CA_KEY_FROM_AGE=1`): phase 8 opens the age-encrypted key only with it, and without
+     it `plan` and phase 1 refuse (GB-130) and name it. Phase 8 decrypts the key with your age
+     identity, `~/.config/age/keys.txt` unless `goat_federation_age_identity` or
+     `FED_AGE_IDENTITY` names another;
    - when `goatbuilder` runs on another machine than the edge host (a laptop or a workspace),
      `goat_zenoh_edge_install_certs: true` in a hand-written file under
      `ops/ansible/group_vars/<edge_group>/` (for example `certs.yml`), or under

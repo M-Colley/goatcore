@@ -473,6 +473,36 @@ class SigningCA(unittest.TestCase):
             r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, failing, from_age="1")
             self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"))
 
+    def test_an_age_encrypted_key_named_as_a_plain_key_says_where_to_name_it(self):
+        # C4 round 3 stop S2: FED_CA_KEY pointed at ca.key.age was read as a
+        # plain key ("not a private key openssl can read"). Named that way it
+        # is refused with the place an age-encrypted key is named instead, by
+        # its name or its header, and never decrypted.
+        real = live.run
+        asked = []
+
+        def runner(argv, **kw):
+            if argv[0] == "age":
+                asked.append(argv)
+            return real(argv, **kw)
+        with tempfile.TemporaryDirectory() as t:
+            by_name = Path(t) / "ca.key.age"
+            by_name.write_bytes(b"age-encryption.org/v1\n-> X25519 x\n")
+            armored = Path(t) / "ca-key"
+            armored.write_bytes(b"-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n-----END AGE ENCRYPTED FILE-----\n")
+            for key in (by_name, armored):
+                for from_age in ("", "1"):
+                    r = live.check_signing_ca(str(self.cert), str(key), "", "", runner, from_age=from_age)
+                    self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"), r)
+                    self.assertIn("encrypted with age", r.detail)
+                    self.assertNotIn("openssl can read", r.detail)
+                    self.assertIn("FED_CA_KEY_AGE", r.fix)
+                    self.assertIn("secrets.federation.ca_key", r.fix)
+                    self.assertIn("goat_federation_ca_key_from_age: true", r.fix)
+        self.assertEqual(asked, [])
+        # A plain PEM key is still read as one.
+        self.assertEqual(live.check_signing_ca(str(self.cert), str(self.key), "", "").outcome, live.PASS)
+
     def test_age_key_without_the_opt_in_is_not_opened(self):
         # Phase 8 opens the age-encrypted key only with the opt-in; without
         # it, plan names the opt-in and never decrypts.

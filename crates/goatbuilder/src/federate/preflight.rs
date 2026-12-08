@@ -388,6 +388,19 @@ fn from_deployment(
             "goatbuilder.yaml deploy.aws_profile, else default",
         ),
     ];
+    // A goatnet with no cloud account (deploy.cloud: none, or a goatlite on its
+    // LAN) sends no play through aws-vault: every play and probe the run
+    // starts goes through ops/scripts/with-aws, which picks aws-vault whenever
+    // it is installed unless GOAT_AWS_MODE says otherwise. The other verbs set
+    // it the same way (settings::needs_no_aws); one the person set wins.
+    if crate::settings::needs_no_aws(repo) {
+        let why = if crate::settings::declares_no_cloud(repo) {
+            "goatbuilder.yaml deploy.cloud: none (no cloud account: no play goes through aws-vault)"
+        } else {
+            "goatlite.yaml preset: lite with no lite.internet (a goatlite on its LAN: no play goes through aws-vault)"
+        };
+        v.push(input("GOAT_AWS_MODE", Some("none".to_string()), why));
+    }
     let a = alloc.cloned().unwrap_or_default();
     v.push(input(
         "FED_WG_INTERFACE",

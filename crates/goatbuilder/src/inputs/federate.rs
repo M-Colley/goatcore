@@ -405,6 +405,13 @@ fn classify(repo: &Path, d: &Decl, edge_group: &str, source: &str) -> Source {
             "deploy.aws_profile",
         );
     }
+    if source.starts_with("goatbuilder.yaml deploy.cloud") {
+        return Source::file(
+            d.path.clone(),
+            yaml_line(&d.text, &[Seg::Key("deploy"), Seg::Key("cloud")]),
+            "deploy.cloud",
+        );
+    }
     if source.starts_with("the allocated core group") {
         return Source::derived(
             format!("peerings[{}].with", d.index),

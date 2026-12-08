@@ -11,7 +11,11 @@
 //!
 //! - `secrets.federation`: the paths of our package signing key, our CA
 //!   certificate and our CA key (FED_SIGNING_KEY, FED_CA_CERT, FED_CA_KEY). A
-//!   relative path is read inside the active goat context directory.
+//!   relative path is read inside the active goat context directory. A CA key
+//!   encrypted with age (a name ending `.age`, or a file that starts with an
+//!   age header) is the age-encrypted key, FED_CA_KEY_AGE, which phase 8
+//!   opens with the opt-in `goat_federation_ca_key_from_age: true`; it is
+//!   never read as a plain key.
 //! - `environments[].peering_directory`: the peering directory this
 //!   environment's peerings exchange through, and the CA its TLS certificate
 //!   chains to when that is not a public one (FED_DIRECTORY_URL, SSL_CERT_FILE).
@@ -63,6 +67,22 @@ fn in_context(declared: &str, context: &Path) -> String {
     context.join(declared).display().to_string()
 }
 
+/// Whether the key at `path` is encrypted with age: its name ends `.age`, or
+/// the file starts with an age header (binary or armored). A file that cannot
+/// be read counts by its name alone.
+pub fn age_encrypted(path: &str) -> bool {
+    if path.ends_with(".age") {
+        return true;
+    }
+    let mut head = [0u8; 34];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .unwrap_or(0);
+    let head = &head[..n];
+    head.starts_with(b"age-encryption.org/")
+        || head.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----")
+}
+
 /// The inputs this deployment declares in goatbuilder.yaml for the peering, in
 /// the order preflight reports them. Empty when it declares none.
 pub fn declared_inputs(cfg: &config::Config, peering: &config::Peering) -> Vec<Input> {
@@ -83,7 +103,11 @@ pub fn declared_inputs(cfg: &config::Config, peering: &config::Peering) -> Vec<I
         };
         path("FED_SIGNING_KEY", "signing_key", &fed.signing_key);
         path("FED_CA_CERT", "ca_cert", &fed.ca_cert);
-        path("FED_CA_KEY", "ca_key", &fed.ca_key);
+        let ca_key_name = match fed.ca_key.as_deref() {
+            Some(p) if age_encrypted(&in_context(p, &context)) => "FED_CA_KEY_AGE",
+            _ => "FED_CA_KEY",
+        };
+        path(ca_key_name, "ca_key", &fed.ca_key);
     }
     let env = cfg
         .environments
@@ -195,6 +219,72 @@ mod tests {
         let d = declared_inputs(&c, &c.peerings[0]);
         assert_eq!(d.len(), 1);
         assert!(d[0].value.as_deref().unwrap().ends_with("/s.key"));
+    }
+
+    /// C4 round 3 stop S2: a goatlite's CA key is `<state_dir>/<site>-ca/ca.key.age`.
+    /// Declared as secrets.federation.ca_key it is the age-encrypted key phase
+    /// 8 opens with the opt-in (FED_CA_KEY_AGE), never a plain key file
+    /// (FED_CA_KEY), which phase 1 would refuse as unreadable (GB-141).
+    #[test]
+    fn an_age_encrypted_ca_key_is_the_age_key_not_a_plain_key_file() {
+        let c = cfg(
+            serde_json::json!({"secrets": {"store": "env-file", "federation": {
+            "ca_cert": "/srv/fed/ca.pem", "ca_key": "/state/argo-ca/ca.key.age"}}}),
+        );
+        let d = declared_inputs(&c, &c.peerings[0]);
+        assert!(get(&d, "FED_CA_KEY").is_none(), "{d:?}");
+        let age = get(&d, "FED_CA_KEY_AGE").expect("FED_CA_KEY_AGE");
+        assert_eq!(age.value.as_deref(), Some("/state/argo-ca/ca.key.age"));
+        assert!(
+            age.source.contains("secrets.federation.ca_key"),
+            "{}",
+            age.source
+        );
+        // By its header too, whatever its name.
+        let dir = tempfile::tempdir().unwrap();
+        let armored = dir.path().join("ca-key");
+        std::fs::write(
+            &armored,
+            "-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n-----END AGE ENCRYPTED FILE-----\n",
+        )
+        .unwrap();
+        let binary = dir.path().join("ca-key.bin");
+        std::fs::write(&binary, "age-encryption.org/v1\n-> X25519 x\n").unwrap();
+        let plain = dir.path().join("ca-key.pem");
+        std::fs::write(&plain, "not age\n").unwrap();
+        for (p, name) in [
+            (&armored, "FED_CA_KEY_AGE"),
+            (&binary, "FED_CA_KEY_AGE"),
+            (&plain, "FED_CA_KEY"),
+        ] {
+            let c = cfg(
+                serde_json::json!({"secrets": {"store": "env-file", "federation": {
+                "ca_key": p.display().to_string()}}}),
+            );
+            let d = declared_inputs(&c, &c.peerings[0]);
+            assert_eq!(
+                d.iter().map(|i| i.name).collect::<Vec<_>>(),
+                [name],
+                "{}",
+                p.display()
+            );
+        }
+        // It replaces the key preflight derived from the state directory by
+        // convention, as any declaration beats a convention.
+        let mut inputs = vec![input(
+            "FED_CA_KEY_AGE",
+            Some("/conv/ca.key.age".into()),
+            "<deploy.state_dir>/argo-ca/ca.key.age",
+        )];
+        overlay(&mut inputs, d_age());
+        assert_eq!(inputs[0].value.as_deref(), Some("/decl/ca.key.age"));
+    }
+
+    fn d_age() -> Vec<Input> {
+        let c = cfg(
+            serde_json::json!({"secrets": {"store": "env-file", "federation": {"ca_key": "/decl/ca.key.age"}}}),
+        );
+        declared_inputs(&c, &c.peerings[0])
     }
 
     #[test]

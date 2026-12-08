@@ -93,3 +93,103 @@ fn phase_8_names_the_core_from_the_declarations() {
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(mint(&w), "mint san=198.51.100.7");
 }
+
+/// The stand-in world with each phase-1 run and each play recording what it
+/// was handed: `preflight GOAT_AWS_MODE=.. FED_CA_KEY=.. FED_CA_KEY_AGE=..` and
+/// `with-aws GOAT_AWS_MODE=..`, in a log of their own. The world's own
+/// preflight stub still answers.
+fn recording(w: &federate_world::World) -> std::path::PathBuf {
+    let seen = w.root.path().join("seen");
+    let standup = w.repo.join("ops/federation/standup");
+    std::fs::rename(standup.join("preflight.py"), standup.join("preflight-stub.py")).unwrap();
+    exe(
+        &standup.join("preflight.py"),
+        &format!(
+            "#!/usr/bin/env python3\nimport os, sys\ng = lambda k: os.environ.get(k, '')\nopen('{s}', 'a').write('preflight GOAT_AWS_MODE=%s FED_CA_KEY=%s FED_CA_KEY_AGE=%s\\n' % (g('GOAT_AWS_MODE'), g('FED_CA_KEY'), g('FED_CA_KEY_AGE')))\nos.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'preflight-stub.py')] + sys.argv[1:])\n",
+            s = seen.display()
+        ),
+    );
+    exe(
+        &w.repo.join("ops/scripts/with-aws"),
+        &format!(
+            "#!/bin/sh\necho \"with-aws GOAT_AWS_MODE=${{GOAT_AWS_MODE:-}}\" >> '{}'\nwhile [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"\n",
+            seen.display()
+        ),
+    );
+    seen
+}
+
+fn declare(w: &federate_world::World, extra: &str) {
+    let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
+    let mut text = std::fs::read_to_string(&cfg).unwrap();
+    text.push_str(extra);
+    std::fs::write(&cfg, text).unwrap();
+}
+
+/// C4 round 3 stop S3: a goatnet grown from a goatlite declares
+/// `deploy.cloud: none`, and `goatbuilder federate` sent its phase-1 probe and
+/// its plays through aws-vault anyway (`ops/scripts/with-aws` picks aws-vault
+/// whenever it is installed), so phase 1 failed on the keyring. Every phase now
+/// runs with GOAT_AWS_MODE=none, as the other verbs' Ansible calls do; a
+/// deployment that declares a cloud is unchanged, and a GOAT_AWS_MODE the
+/// person set wins.
+#[test]
+fn a_goatnet_with_no_cloud_account_sends_no_phase_through_aws_vault() {
+    let w = world();
+    let seen = recording(&w);
+    let lines = || std::fs::read_to_string(&seen).unwrap_or_default();
+
+    // Undeclared: as before, with-aws chooses.
+    let (out, _) = w.run(&["hello-ally", "--to", "2"]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert!(lines().contains("with-aws GOAT_AWS_MODE=\n"), "{}", lines());
+    assert!(!lines().contains("GOAT_AWS_MODE=none"), "{}", lines());
+
+    declare(&w, "deploy:\n  cloud: none\n");
+    std::fs::remove_file(&seen).unwrap();
+    let (out, _) = w.run(&["hello-ally", "--to", "2"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let l = lines();
+    assert!(l.contains("preflight GOAT_AWS_MODE=none "), "phase 1: {l}");
+    assert!(l.contains("with-aws GOAT_AWS_MODE=none\n"), "phase 2's play: {l}");
+    assert!(!l.contains("with-aws GOAT_AWS_MODE=\n"), "a play still chose aws-vault: {l}");
+    // The dry run lists it among the inputs, with where it comes from.
+    let (out, v) = w.run(&["hello-ally", "--dry-run"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let listed = serde_json::to_string(&v).unwrap();
+    assert!(listed.contains("GOAT_AWS_MODE=none  (from goatbuilder.yaml deploy.cloud: none"), "{listed}");
+
+    // A GOAT_AWS_MODE the person set is theirs.
+    std::fs::remove_file(&seen).unwrap();
+    let out = w
+        .command(&["hello-ally", "--to", "2"])
+        .env("GOAT_AWS_MODE", "profile")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", says(&out));
+    assert!(lines().contains("with-aws GOAT_AWS_MODE=profile\n"), "{}", lines());
+    assert!(!lines().contains("GOAT_AWS_MODE=none"), "{}", lines());
+}
+
+/// C4 round 3 stop S2: a goatlite's CA key is `<state_dir>/<site>-ca/ca.key.age`.
+/// Named as secrets.federation.ca_key, phase 1 read it as a plain key file
+/// (FED_CA_KEY) and refused it (GB-141). It reaches phase 1 as the
+/// age-encrypted key (FED_CA_KEY_AGE), which phase 8 opens with the opt-in.
+#[test]
+fn an_age_encrypted_ca_key_in_secrets_federation_reaches_phase_1_as_the_age_key() {
+    let w = world();
+    let seen = recording(&w);
+    let key = w.root.path().join("state/zagros-ca/ca.key.age");
+    write(&key, "age-encryption.org/v1\n");
+    declare(
+        &w,
+        &format!("secrets:\n  store: env-file\n  federation:\n    ca_key: {}\n", key.display()),
+    );
+    let (out, _) = w.run(&["hello-ally", "--to", "1"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let l = std::fs::read_to_string(&seen).unwrap_or_default();
+    assert!(
+        l.contains(&format!("FED_CA_KEY= FED_CA_KEY_AGE={}\n", key.display())),
+        "{l}"
+    );
+}

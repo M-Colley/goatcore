@@ -1349,7 +1349,13 @@ fn store_drop_cmd(
 }
 
 fn run_bash(repo: &Path, cmd: &str) -> Result<bool> {
-    Ok(crate::federate::runenv::command("bash")
+    let mut c = crate::federate::runenv::command("bash");
+    // A goatnet with no cloud account sends no play through aws-vault, as the
+    // forward run does not (preflight.rs, GOAT_AWS_MODE).
+    if crate::settings::sets_aws_mode_none_with(repo, &|k| crate::federate::runenv::var(k).ok()) {
+        c.env("GOAT_AWS_MODE", "none");
+    }
+    Ok(c
         .args(["-euo", "pipefail", "-c", cmd])
         .current_dir(repo)
         .status()

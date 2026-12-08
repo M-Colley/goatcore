@@ -855,6 +855,23 @@ def _ca_key_source():
     return mod
 
 
+AGE_HEADERS = (b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----")
+
+
+def age_encrypted(path):
+    """Whether the key file at `path` is encrypted with age: its name ends
+    `.age`, or it starts with an age header (binary or armored). Reads the
+    header only; nothing is decrypted."""
+    if str(path).endswith(".age"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return False
+    return head.startswith(AGE_HEADERS)
+
+
 def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None, from_age=""):
     """`from_age` is FED_CA_KEY_FROM_AGE: the key is the one phase 8 would sign
     with, by phase 8's own rule (ca_key_source.py), and only that one is
@@ -887,6 +904,12 @@ def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None, fro
         if not Path(ca_key).is_file():
             return Result("signing-ca", label, FAIL, f"{ca_key} does not exist", "GB-141",
                           "FED_CA_KEY names our CA's private key (PEM).")
+        if age_encrypted(ca_key):
+            return Result("signing-ca", label, FAIL,
+                          f"{ca_key} is encrypted with age, and FED_CA_KEY is read as a plain PEM key", "GB-141",
+                          "Name it as the age-encrypted key: secrets.federation.ca_key in goatbuilder.yaml,\n"
+                          "goat_federation_ca_key_age in the edge group's vars, or FED_CA_KEY_AGE (not FED_CA_KEY /\n"
+                          f"goat_federation_ca_key); and opt in: {ca_key_source.OPT_IN}.")
         key_pub = _pubkey_of_key(Path(ca_key).read_bytes(), runner)
         how = ca_key
     elif kind == "age":
