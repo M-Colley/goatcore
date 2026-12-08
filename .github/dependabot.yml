@@ -36,6 +36,7 @@ updates:
       - /ops/smoketest
       - /ops/snitch
       - /ops/spire-fips
+      - /ops/traefik-fips
       - /ops/zenoh/loadgen
       - /ops/zenoh/overlay
       - /ops/zenoh/pqc-image

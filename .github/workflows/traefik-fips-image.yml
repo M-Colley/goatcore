@@ -1,0 +1,69 @@
+name: traefik-fips-image
+
+# Builds ops/traefik-fips/Dockerfile: Traefik on the Go Cryptographic Module,
+# FIPS 140-3 validated (CMVP certificate 5247). Row 8 of
+# docs/design/validated-encryption-every-hop.md.
+#
+# probe:  builds the image natively on amd64 and arm64 and runs
+#         ops/traefik-fips/tests/probe.sh against it: the module in use at
+#         runtime, TLS on the front-door and mutual-TLS option sets accepting
+#         an approved handshake and refusing ChaCha20, X25519 and (mutual TLS)
+#         a client with no certificate, and the key-exchange group a FIPS-mode
+#         client ends on (SecP256r1MLKEM768 when it offers it first, P-256
+#         when it offers only P-256).
+# image:  the shared multi-arch build (_image-build.yml). Pull requests build
+#         only; a main push publishes goat-traefik-fips.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/traefik-fips/**'
+      - '.github/workflows/traefik-fips-image.yml'
+    tags: ['traefik-fips/v*']
+  pull_request:
+    paths:
+      - 'ops/traefik-fips/**'
+      - '.github/workflows/traefik-fips-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t traefik-fips:probe ops/traefik-fips
+      - name: Probe the module, the TLS hop and the key-exchange group
+        run: bash ops/traefik-fips/tests/probe.sh traefik-fips:probe
+
+  image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+    with:
+      image_name: goat-traefik-fips
+      tag_prefix: traefik-fips
+      context: ops/traefik-fips
+      description: "Traefik v3.7.16 built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"
