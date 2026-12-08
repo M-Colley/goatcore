@@ -10,7 +10,9 @@
 #      gitignored operator state) to {{ traefik_tls_root }}/mgmt-identity/.
 #   2. Renders templates/lan-traefik/lan-mgmt-dynamic.yml.j2 →
 #      /etc/traefik/dynamic/lan-mgmt-<site_id>.yml (routers for the apex,
-#      signal gRPC mux, Ory, dashboard — TLS from the file cert).
+#      signal gRPC mux, Ory, dashboard, and the identity console at
+#      admin.auth.<site_id>.<zone> when id_admin_console_enabled — TLS from
+#      the file cert).
 #   3. Renders the docker-compose.lan-tls.yml override (mounts the cert tree
 #      into traefik; volumes merge additively) and re-ups traefik with it.
 #   4. Verifies: on-host TLS handshake against the apex SNI shows the
@@ -191,3 +193,93 @@
     - name: lan-routes | verification result
       ansible.builtin.debug:
         msg: "{{ lan_tls_verify.stdout_lines }}"
+
+    # The identity console's name is served from the same leaf, so the leaf must
+    # name it: a leaf minted before its manifest did is kept by
+    # mint-site-certs.sh, and Traefik would answer with a certificate the
+    # browser refuses while this play went green. The apex check above has
+    # already waited out the reload.
+    - name: lan-routes | verify the identity console's name is on the leaf Traefik serves for it
+      when: id_admin_console_enabled | default(false) | bool
+      vars:
+        lan_console_name: "admin.auth.{{ site_id }}.{{ site_dns_zone }}"
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        echo QUIT | openssl s_client -connect 127.0.0.1:443
+        -servername {{ lan_console_name }} 2>/dev/null
+        | openssl x509 -noout -checkhost {{ lan_console_name }}
+      args:
+        executable: /bin/bash
+      register: lan_console_tls
+      changed_when: false
+      failed_when: false
+      retries: 3
+      delay: 5
+      until: "'does match certificate' in lan_console_tls.stdout"
+
+    - name: lan-routes | refuse when the leaf does not name the identity console
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - "'does match certificate' not in lan_console_tls.stdout"
+      ansible.builtin.fail:
+        msg: >-
+          GB-641 admin.auth.{{ site_id }}.{{ site_dns_zone }} is served on a
+          certificate that does not name it ({{ lan_console_tls.stdout | default('no answer', true) | trim }}).
+          The mgmt-identity leaf predates the console's name in its manifest, and
+          mint-site-certs.sh keeps a leaf that exists. Add
+          admin.auth.{{ site_id }}.{{ site_dns_zone }} to the mgmt-identity sans in
+          ops/enrollment/manifests/{{ site_id }}-certs.yaml, move the old
+          mgmt-identity-cert.pem and mgmt-identity-key.pem aside, run
+          ops/scripts/mint-site-certs.sh {{ site_id }} --only mgmt-identity, and
+          re-run this play (docs/operations/host-site-node-credentialing.md).
+
+    # The check above dials 127.0.0.1 with the name as SNI, so it passes without
+    # DNS. A person reaches the console by its name: ask the site's LAN DNS
+    # (lan-coredns, on lan_bind_ip) for it, as the role's own smoke test asks for
+    # the mgmt host. A zone file rendered before the console was named lacks it,
+    # and nothing rewrites an existing zone.
+    - name: lan-routes | the site's LAN DNS answers the identity console's name
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+      vars:
+        lan_console_name: "admin.auth.{{ site_id }}.{{ site_dns_zone }}"
+        lan_dns_server: "{{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}"
+      ansible.builtin.command:
+        cmd: >-
+          dig @{{ lan_dns_server }} -p {{ lan_coredns_port | default(53) }}
+          {{ lan_console_name }} A +short +time=2 +tries=2
+      register: lan_console_dns
+      changed_when: false
+      failed_when: false
+
+    # A site that does not run lan-coredns serves its names from DNS this play
+    # cannot read: say so, rather than skip in silence.
+    - name: lan-routes | the identity console's name was not checked in DNS (no lan-coredns at this site)
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - not (lan_coredns_enabled | default(false) | bool)
+      ansible.builtin.debug:
+        msg: >-
+          NOT CHECKED: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS. This site
+          does not run lan-coredns (lan_coredns_enabled is not true), so this play
+          has no DNS of the site's to ask. The site's own DNS must answer that name
+          with the host's LAN address, or a person cannot reach the console by name
+          (docs/operations/host-site-node-credentialing.md).
+
+    - name: lan-routes | refuse when the site's LAN DNS does not answer the identity console's name
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - lan_console_dns.rc != 0 or (lan_console_dns.stdout | trim) == ''
+      ansible.builtin.fail:
+        msg: >-
+          GB-641 admin.auth.{{ site_id }}.{{ site_dns_zone }} has no answer from the
+          site's LAN DNS ({{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}:{{ lan_coredns_port | default(53) }}:
+          {{ (lan_console_dns.stdout ~ ' ' ~ lan_console_dns.stderr) | trim | default('empty answer', true) }}).
+          The zone file predates the console's name. Add the line
+          "<the host's LAN address> admin.auth.{{ site_id }}.{{ site_dns_zone }}" to
+          ops/dns/{{ site_id }}/{{ lan_dns_zone | default(site_id ~ '.lan') }}.hosts (the address
+          of its auth.{{ site_id }}.{{ site_dns_zone }} line), re-run
+          lan-coredns-deploy.yml -e target={{ target }}, then this play
+          (docs/operations/host-site-node-credentialing.md).

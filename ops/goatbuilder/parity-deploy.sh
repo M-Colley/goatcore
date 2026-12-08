@@ -9,7 +9,8 @@
 # step would require, and the secrets each side says the play needs and are
 # not set here (role-default bindings included: A|B|C means any one of them),
 # for a release component what each side fetched and verified, or why it
-# refuses, and what each side says a real run would refuse before any host
+# refuses, per group the play that follows the component's own
+# (push::then_play), and what each side says a real run would refuse before any host
 # (fresh source, a pin with no digest, an intent that does not verify, a release
 # that does not verify, unset secrets). Any difference fails. No host is touched.
 #
@@ -70,6 +71,8 @@ for line in sys.stdin:
     m = re.match(r"(\S+): (GB-381 .*)", line)
     if m: print("would-refuse release", m.group(1), m.group(2)); continue
     if line.startswith("DRY: would read the file "): print("file", line[len("DRY: "):]); continue
+    m = re.match(r"DRY: then (\S+): .* -e target=(\S+)", line)
+    if m: print("then", m.group(2), m.group(1)); continue
     m = re.search(r"DRY: a real run would refuse before any host \((.*)\)", line)
     if m: print("verdict-refused", m.group(1)); continue
     m = re.match(r"(\S+): no \S+ in \S+ — nothing declared, skipping", line)
@@ -112,6 +115,8 @@ for c in r["checks"]:
         g = n.split("/")[1]
         print("release", g, d[len("release verified: "):]) if c["ok"] else print("would-refuse release", g, d)
     elif n.endswith("/file"): print("file", d[len("DRY: "):])
+    elif n.endswith("/then"):
+        m = re.match(r"DRY: then (\S+):", d); print("then", n.split("/")[1], m.group(1))
     elif "nothing declared, skipping" in d:
         print("undeclared", n.split("/")[1])
     if not c["ok"]:

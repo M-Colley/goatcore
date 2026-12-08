@@ -137,6 +137,7 @@ leaves:
       - mgmt.zagros.zagros.lan
       - dashboard.zagros.zagros.lan
       - auth.zagros.zagros.lan
+      - admin.auth.zagros.zagros.lan
       - oauth2.zagros.zagros.lan
       - portal.zagros.zagros.lan
       - TBD_ZAGROS_MESH_IP_A

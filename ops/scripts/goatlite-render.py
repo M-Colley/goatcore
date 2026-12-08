@@ -864,7 +864,7 @@ netbird_selfheal_enabled: false
 # The names a goatlite answers for. CoreDNS's hosts plugin has no wildcards, so
 # each one is listed.
 ZONE_SERVICES = (
-    "admin-dashboard", "airdefenders", "auth", "brief", "compliance", "consistency",
+    "admin-dashboard", "admin.auth", "airdefenders", "auth", "brief", "compliance", "consistency",
     "dashboard", "dataflows", "flashlight", "goat-docs", "goat-get", "goat-map",
     "grafana", "gym", "herd", "id-admin-console", "isitup", "mgmt", "mgmt-admin",
     "mgmt-read", "microscope", "minio", "minio-console", "netview", "netview-response",
@@ -1201,6 +1201,7 @@ def manifest_yaml(f: dict) -> str:
       - mgmt.{n}.{zone}
       - dashboard.{n}.{zone}
       - auth.{n}.{zone}
+      - admin.auth.{n}.{zone}
       - oauth2.{n}.{zone}
       - portal.{n}.{zone}
       - TBD_{up}_MESH_IP_A

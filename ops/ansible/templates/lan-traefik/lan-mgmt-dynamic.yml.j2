@@ -20,7 +20,7 @@
 tls:
   certificates:
     # Internal-CA multi-SAN leaf covering the apex + <svc>.{{ site_id }}.{{ site_dns_zone }}
-    # (+ admin.auth second-level). Minted at bootstrap; delivered by
+    # (+ admin.auth.<site>.<zone> for the identity console). Minted at bootstrap; delivered by
     # lan-traefik-routes.yml.
     - certFile: "{{ tls_root }}/mgmt-identity/cert.pem"
       keyFile: "{{ tls_root }}/mgmt-identity/key.pem"
@@ -223,6 +223,23 @@ http:
         - dashboard-root-to-access-control
       tls: {}
 
+{% if id_admin_console_enabled | default(false) | bool %}
+    # admin.auth.<site>: the identity console behind its admin fence, on the
+    # same internal-CA leaf (its SAN list names admin.auth.<site>.<zone>).
+    # id-admin-console-deploy.yml is followed by this play, as by
+    # traefik-acme.yml at an internet site, so the router lands.
+    lan-id-admin-console:
+      priority: 50
+      rule: "Host(`admin.auth.{{ site_id }}.{{ site_dns_zone }}`)"
+      entryPoints:
+        - websecure
+      service: lan-id-admin-console
+      middlewares:
+        - lan-mesh-allowlist
+        - goat-ratelimit
+      tls: {}
+
+{% endif %}
   services:
     lan-signal:
       loadBalancer:
@@ -262,4 +279,13 @@ http:
 {% else %}
           # netbirdio/dashboard container (nginx-served React SPA, :80).
           - url: "http://dashboard:80"
+{% endif %}
+{% if id_admin_console_enabled | default(false) | bool %}
+
+    lan-id-admin-console:
+      loadBalancer:
+        servers:
+          # L7 admin fence (ADR 0860): oauth2-proxy-id-console gates on the
+          # ADMINS group claim before forwarding to goat-id-console:8080.
+          - url: "http://oauth2-proxy-id-console:4180"
 {% endif %}

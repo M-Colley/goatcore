@@ -6,6 +6,7 @@
 192.0.2.10    mgmt-zagros-01 mgmt-zagros-01.zagros.lan
 192.0.2.10    netbird.zagros.lan
 192.0.2.10    admin-dashboard.zagros.zagros.lan
+192.0.2.10    admin.auth.zagros.zagros.lan
 192.0.2.10    airdefenders.zagros.zagros.lan
 192.0.2.10    auth.zagros.zagros.lan
 192.0.2.10    brief.zagros.zagros.lan
