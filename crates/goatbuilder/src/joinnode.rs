@@ -380,16 +380,27 @@ fn python_refusal(phases: &[Phase], from: u32, to: u32, python3_has_yaml: bool, 
     let runs_python3 = |cmd: &str| cmd.split_whitespace().any(|w| w.rsplit(['$', '(', '{', '=']).next() == Some("python3"));
     let ph = phases.iter().find(|p| p.n >= from && p.n <= to && p.kind != "MANUAL" && runs_python3(&p.cmd))?;
     let found = other.map(|o| format!(" {o} can, but the phases run python3 from PATH.")).unwrap_or_default();
+    let fix = match other.and_then(activation_line) {
+        Some(line) => format!("Activate its environment in this terminal with `{line}`, or install PyYAML for this python3 (pip install pyyaml), then re-run"),
+        None => "Activate the Python environment that carries PyYAML in this terminal, or install it for this python3 (pip install pyyaml), then re-run".to_string(),
+    };
     Some(
         goat_errors::coded(
             "GB-610",
             format!(
-                "phase {} (\"{}\") runs a script with python3, and the python3 on this PATH cannot import yaml (PyYAML), so the run would stop there partway through the node; no phase has run.{found} Activate the Python environment that carries PyYAML in this terminal, or install it for this python3 (pip install pyyaml), then re-run",
+                "phase {} (\"{}\") runs a script with python3, and the python3 on this PATH cannot import yaml (PyYAML), so the run would stop there partway through the node; no phase has run.{found} {fix}",
                 ph.n, ph.label,
             ),
         )
         .into(),
     )
+}
+
+/// The line that activates the virtual environment `python` belongs to: the
+/// `activate` script beside it, when there is one.
+fn activation_line(python: &str) -> Option<String> {
+    let activate = Path::new(python).parent()?.join("activate");
+    activate.is_file().then(|| format!(". {}", sh_word(&activate.display().to_string())))
 }
 
 /// What a plan prints where `--address` is left out and nothing declares the node's address.
@@ -6183,6 +6194,26 @@ mod tests {
         assert!(python_refusal(&phases, 1, 2, false, None).is_none(), "no phase in 1..=2 runs python3 (phase 2 is manual)");
         let e = python_refusal(&phases, 12, 12, false, None).expect("a $(python3 ...) word is a python3 run");
         assert!(!format!("{e:#}").contains(" can, "), "no other interpreter is named when none was found");
+    }
+
+    /// GBI-5: when the interpreter GB-610 found sits in a virtual environment
+    /// (an `activate` script beside it), the refusal names the line that
+    /// activates it; an interpreter with no `activate` beside it gets the
+    /// general advice.
+    #[test]
+    fn gb610_names_the_line_that_activates_the_environment_it_found() {
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("venvs/goat/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("activate"), "").unwrap();
+        let py = bin.join("python3").display().to_string();
+        let phases = vec![Phase { n: 3, kind: "GATE", label: "phase 3".into(), cmd: "python3 '/r/x.py'".into(), writes: vec![] }];
+        let text = format!("{:#}", python_refusal(&phases, 0, 15, false, Some(&py)).expect("refused"));
+        let line = format!(". {}", sh_word(&bin.join("activate").display().to_string()));
+        assert!(text.contains(&format!("`{line}`")) && text.contains("pip install pyyaml"), "{text}");
+        let bare = t.path().join("opt/bin/python3").display().to_string();
+        let text = format!("{:#}", python_refusal(&phases, 0, 15, false, Some(&bare)).expect("refused"));
+        assert!(!text.contains("activate`") && text.contains("Activate the Python environment that carries PyYAML"), "{text}");
     }
 
     /// A machine installed with its own login account is reached as that

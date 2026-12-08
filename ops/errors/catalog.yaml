@@ -6867,7 +6867,7 @@ entries:
       - "the terminal has not activated the Python environment that carries PyYAML"
       - "a fresh machine whose system python3 has no PyYAML"
     fixes:
-      - "activate the Python environment that carries PyYAML in this terminal, then re-run with the same --from"
+      - "activate the Python environment that carries PyYAML in this terminal (the refusal prints its activate line when the interpreter it found has one beside it), then re-run with the same --from"
       - "pip install pyyaml   (for the python3 on PATH)"
     read: docs/design/goatbuilder.md
     matches:
