@@ -139,6 +139,80 @@ pub fn refusal(
     ))
 }
 
+/// The refusal phase 12 gets when the role's install is on but a file
+/// `goatbuilder federate allocate` generated for the edge group still names
+/// files in `<work>/pki` (GB-628): allocate rendered it before the switch was
+/// set, and the role, which installs the material and derives those paths
+/// itself, would refuse each such value. `rendered` is each (file, variable,
+/// value) the edge group's generated files set: the mounted files of
+/// [`MOUNTED`] and the core endpoints' CA override. The fix is a second
+/// allocate, never an edit of a generated file.
+pub fn rendered_before_install(
+    installs: bool,
+    rendered: &[(String, String, String)],
+    edge_group: &str,
+    work: &str,
+) -> Option<String> {
+    if !installs {
+        return None;
+    }
+    let pki = format!("{}/pki/", work.trim_end_matches('/'));
+    let stale: Vec<String> = rendered
+        .iter()
+        .filter(|(_, _, v)| v.contains(&pki))
+        .map(|(f, k, _)| format!("{k} ({f})"))
+        .collect();
+    if stale.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "GB-628: goat_zenoh_edge_install_certs is on for {edge_group}, but the files goatbuilder federate \
+         allocate generated for it name files in {pki}, the directory phase 8 writes on this machine: {}. \
+         They were rendered before the switch was set; with it on, the role installs the leaves and our CA \
+         on the edge and refuses any of these values. Run goatbuilder federate allocate again (it renders \
+         the paths the role installs to), then goatbuilder federate plan, and resume from phase 12. Do not \
+         edit the generated files.",
+        stale.join(", ")
+    ))
+}
+
+/// Each (file, variable, value) the files allocate generated for `edge_group`
+/// set among [`MOUNTED`] and `goat_zenoh_edge_core_endpoints` (each endpoint).
+fn generated_mounts(repo: &Path, edge_group: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for f in super::preflight::group_files(repo, edge_group) {
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        if !text.starts_with(super::peering_files::MARKER) {
+            continue;
+        }
+        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+            continue;
+        };
+        let rel = f.strip_prefix(repo).unwrap_or(&f).display().to_string();
+        for k in MOUNTED {
+            if let Some(v) = doc.get(*k).and_then(|v| v.as_str()) {
+                out.push((rel.clone(), k.to_string(), v.to_string()));
+            }
+        }
+        for ep in doc
+            .get("goat_zenoh_edge_core_endpoints")
+            .and_then(|v| v.as_sequence())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+        {
+            out.push((
+                rel.clone(),
+                "goat_zenoh_edge_core_endpoints".to_string(),
+                ep.to_string(),
+            ));
+        }
+    }
+    out
+}
+
 /// This machine's own names, as an inventory may name it: its host name, short
 /// and full, lower-cased.
 pub fn own_names() -> Vec<String> {
@@ -169,7 +243,14 @@ pub fn check(repo: &Path, edge_group: &str, work: &str) -> Option<String> {
             super::preflight::group_var(repo, edge_group, k).map(|v| (k.to_string(), v))
         })
         .collect();
-    refusal(&hosts, &own_names(), installs, &mounted, edge_group, work)
+    refusal(&hosts, &own_names(), installs, &mounted, edge_group, work).or_else(|| {
+        rendered_before_install(
+            installs,
+            &generated_mounts(repo, edge_group),
+            edge_group,
+            work,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -317,6 +398,56 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// The role's install turned on after allocate rendered the edge's files:
+    /// the generated files still name <work>/pki, which the role refuses, so
+    /// phase 12 is refused first with the one fix, a second allocate. Once
+    /// allocate has rendered them with the switch on, nothing is refused.
+    #[test]
+    fn the_install_set_after_allocate_asks_for_allocate_again_before_phase_12() {
+        let d = tempfile::tempdir().unwrap();
+        let g = d.path().join("ops/ansible/group_vars/xab_edge");
+        std::fs::create_dir_all(&g).unwrap();
+        let header = format!("{}: the edge values\n", super::super::peering_files::MARKER);
+        std::fs::write(
+            g.join("peering-values.yml"),
+            format!("{header}goat_zenoh_edge_outward_cert: \"/var/lib/goat-federation/xab/pki/peering-outward.pem\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            g.join("peering-deployment.yml"),
+            format!("{header}goat_zenoh_edge_core_endpoints:\n  - \"tls/192.0.2.10:7447#root_ca_certificate_file=/var/lib/goat-federation/xab/pki/our-ca.pem\"\n"),
+        )
+        .unwrap();
+        let work = "/var/lib/goat-federation/xab";
+        // Off: not this refusal.
+        assert_eq!(check(d.path(), "xab_edge", work), None);
+        std::fs::write(g.join("certs.yml"), "goat_zenoh_edge_install_certs: true\n").unwrap();
+        let r = check(d.path(), "xab_edge", work).expect("refused");
+        assert!(r.starts_with("GB-628: "), "{r}");
+        for part in [
+            "goat_zenoh_edge_outward_cert (ops/ansible/group_vars/xab_edge/peering-values.yml)",
+            "goat_zenoh_edge_core_endpoints (ops/ansible/group_vars/xab_edge/peering-deployment.yml)",
+            "Run goatbuilder federate allocate again",
+            "Do not edit the generated files",
+        ] {
+            assert!(r.contains(part), "{part}: {r}");
+        }
+        // A hand file naming <work>/pki is not a generated file: not this refusal.
+        assert_eq!(rendered_before_install(true, &[], "xab_edge", work), None);
+        // Rendered with the switch on: the edge's own paths, nothing refused.
+        std::fs::write(
+            g.join("peering-values.yml"),
+            format!("{header}goat_zenoh_edge_cert_dir: \"/etc/goat-zenoh-edge-xab/tls\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            g.join("peering-deployment.yml"),
+            format!("{header}goat_zenoh_edge_our_ca_path: \"/etc/goat-zenoh-edge-xab/tls/our-ca.pem\"\ngoat_zenoh_edge_core_endpoints:\n  - \"tls/192.0.2.10:7447#root_ca_certificate_file=/etc/goat-zenoh-edge-xab/tls/our-ca.pem\"\n"),
+        )
+        .unwrap();
+        assert_eq!(check(d.path(), "xab_edge", work), None);
     }
 
     fn work_paths() -> Vec<(String, String)> {

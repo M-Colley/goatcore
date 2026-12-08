@@ -160,7 +160,10 @@ address, or set `goat_federation_probe_rest_ip` to that address.
      `group_vars/peering_edges/` or `group_vars/all/` for every edge. Phase 8 places the leaves
      and our CA on the machine that runs `goatbuilder`, and the role then copies them to the edge;
      `goatbuilder` does not read the switch from a site group's group_vars. Without it, phase 12
-     refuses ([GB-275](../reference/errors/GB-275.md)). Set it before `allocate` (step 3);
+     refuses ([GB-275](../reference/errors/GB-275.md)). Set it before `allocate` (step 3): with
+     it on, `allocate` renders the paths the role installs to on the edge, not the
+     `<work>/pki` paths on this machine. Set later, run `allocate` again before phase 12, or
+     phase 12 refuses ([GB-628](../reference/errors/GB-628.md));
    - `environments[].peering_directory` (the directory's `url`, and `ca_cert` if its
      certificate is not a public one);
    - the edge and core in your site inventory, if the peering does not name `hosts:`;
@@ -208,6 +211,18 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    goatbuilder federate allocate <partner> --dry-run
    goatbuilder federate allocate <partner>
    ```
+
+   `allocate` reads the switches of step 2 from your hand-written files under
+   `ops/ansible/group_vars/<edge_group>/` and leaves those files as they are. A hand-written
+   file there that sets only switches (`goat_federation_no_directory`,
+   `goat_federation_ca_key_from_age`, `goat_zenoh_edge_install_certs`,
+   `goat_federation_partner_core_cn` and the like) is not taken for a peering that already
+   runs. One that sets a value of the peering itself (a tunnel port or interface, a certificate
+   path, your own core's address or `goat_zenoh_edge_core_cn`, the partner's
+   `goat_zenoh_edge_partner_cn` or the ingress or egress key expressions) is: `allocate` then refuses to move it
+   ([GB-230](../reference/errors/GB-230.md)), naming the file. Do not edit the files
+   `allocate` generates (`peering-values.yml`, `peering-deployment.yml`); pin a value under the
+   peering's `values:` in `goatbuilder.yaml` and run `allocate` again.
 
 4. **The dry run**, to read every phase and command before anything changes:
 
