@@ -205,6 +205,31 @@ fn a_machine_of_the_wrong_family_is_refused() {
     assert_eq!(rc, 0, "{out}");
 }
 
+/// An obs machine may be a small computer (GBI-51): the stack's images run on
+/// arm64, and the Raspberry Pi builder encrypts the root, so the group declares
+/// no data volume of its own and keeps Docker's data on that root. join-node and
+/// standup both plan it; a core machine on one is still refused.
+#[test]
+fn an_obs_machine_on_a_small_computer_is_planned() {
+    let t = checkout();
+    write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_obs_hosts]\nobs-1\n");
+    write(t.path(), "ops/ansible/utility-host-bootstrap.yml", "---\n");
+    write(
+        t.path(),
+        "ops/ansible/group_vars/zagros_obs_hosts/vars.yml",
+        "obs_scrape_targets:\n  - {name: core-a-node, addr: \"192.0.2.10:9100\", job: node_exporter}\nluks_volumes_mgmt_host: []\ndocker_engine_data_root: /opt/docker-data/docker\n",
+    );
+    write(t.path(), "ops/ansible/host_vars/obs-1.yml", "platform_family: small-computer\n");
+    let (rc, out) = run(t.path(), &join("obs", "obs-1", &["--dry-run"]));
+    assert!(rc == 0 && !out.contains("GB-376") && out.contains("obs-host-bootstrap.yml"), "{rc} {out}");
+    write(t.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\nhas_obs_host: true\n");
+    let (rc, out) = run(t.path(), &["standup", "zagros", "--site", "zagros", "--profile", "lan", "--dry-run"]);
+    assert!(!out.contains("GB-376"), "{rc} {out}");
+    write(t.path(), "ops/ansible/host_vars/mgmt-zagros-01-a.yml", "platform_family: small-computer\n");
+    let (rc, out) = run(t.path(), &join("core", "mgmt-zagros-01-a", &["--dry-run"]));
+    assert!(rc != 0 && out.contains("GB-376") && out.contains("the type core accepts only: host-class, cloud"), "{rc} {out}");
+}
+
 #[test]
 fn a_type_file_with_an_unknown_field_is_refused() {
     let t = checkout();
