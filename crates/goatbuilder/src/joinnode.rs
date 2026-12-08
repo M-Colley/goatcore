@@ -148,7 +148,18 @@ fn declared_inventories(via: &str, typed: &str) -> String {
 /// address (`standup-mesh-record.py --add-missing`).
 fn mesh_placeholder(repo: &Path, node: &str) -> Option<String> {
     let rel = "inventory/mgmt-hosts-mesh.ini";
-    let text = std::fs::read_to_string(repo.join("ops/ansible").join(rel)).ok()?;
+    let (group, t, a) = mesh_line(repo, node)?;
+    if usable_address(&a) {
+        return None;
+    }
+    Some(format!("GB-606: ops/ansible/{rel} declares the node before it is enrolled, `{t}` under [{group}], and {a:?} is not an address. Every phase before enrolment (5 to 10) loads that inventory after the goatnet's, so the line wins over the node's LAN address and the first play fails on a host name nothing resolves. Remove the line: phase 10 writes it with the address the node enrols at. Nothing was changed."))
+}
+
+/// The node's first line in the mesh inventory that gives it an
+/// `ansible_host`, as (its group, the line, the value). None when the file or
+/// such a line is not there.
+fn mesh_line(repo: &Path, node: &str) -> Option<(String, String, String)> {
+    let text = std::fs::read_to_string(repo.join("ops/ansible/inventory/mgmt-hosts-mesh.ini")).ok()?;
     let mut group = String::new();
     for line in text.lines() {
         let t = line.trim();
@@ -160,13 +171,36 @@ fn mesh_placeholder(repo: &Path, node: &str) -> Option<String> {
         if words.next() != Some(node) {
             continue;
         }
-        let Some(a) = words.find_map(|w| w.strip_prefix("ansible_host=")).map(|v| v.trim_matches(|c| c == '"' || c == '\'')) else { continue };
-        if usable_address(a) {
-            return None;
+        if let Some(a) = words.find_map(|w| w.strip_prefix("ansible_host=")).map(|v| v.trim_matches(|c| c == '"' || c == '\'')) {
+            return Some((group, t.to_string(), a.to_string()));
         }
-        return Some(format!("GB-606: ops/ansible/{rel} declares the node before it is enrolled, `{t}` under [{group}], and {a:?} is not an address. Every phase before enrolment (5 to 10) loads that inventory after the goatnet's, so the line wins over the node's LAN address and the first play fails on a host name nothing resolves. Remove the line: phase 10 writes it with the address the node enrols at. Nothing was changed."));
     }
     None
+}
+
+/// The sign-in step a joining site's run ends with once it has deployed the
+/// site's read-only NetBird dashboard (phase 13's `dashboard-deploy.yml`
+/// step): the dashboard's address, the founder's login (accounts replicate
+/// from the founder; no bootstrap password is made at a joiner), and the
+/// one /etc/hosts line with the four names a sign-in resolves
+/// (standup::dashboard_host_names) at the node's mesh address, the one phase
+/// 10 records in the mesh inventory. Before that address is recorded (a dry
+/// run, or a node not yet enrolled), the line names where it comes from.
+/// None when the plan deploys no dashboard.
+fn dashboard_sign_in(repo: &Path, o: &Options, phases: &[Phase]) -> Option<String> {
+    if !phases.iter().any(|p| p.n == 13 && p.cmd.contains("dashboard-deploy.yml")) {
+        return None;
+    }
+    let site_group = format!("{}_hosts", o.site.replace('-', "_"));
+    let var = |k: &str| crate::federate::preflight::group_var(repo, &site_group, k).or_else(|| crate::federate::preflight::group_var(repo, "all", k));
+    let id = var("site_id").unwrap_or_else(|| o.site.to_string());
+    let zone = var("site_dns_zone").unwrap_or_default();
+    let founder = var("join_founder_site").unwrap_or_else(|| "the founder".to_string());
+    let names = crate::standup::dashboard_host_names(&id, &zone);
+    let dashboard = names.split(' ').next().unwrap_or_default();
+    let node = o.node;
+    let addr = mesh_line(repo, node).map(|(_, _, a)| a).filter(|a| usable_address(a) && a.parse::<std::net::IpAddr>().is_ok()).unwrap_or_else(|| format!("<{node}'s mesh address, which phase 10 records in ops/ansible/inventory/mgmt-hosts-mesh.ini>"));
+    Some(format!("sign in to {}'s NetBird dashboard at https://{dashboard}/ with the login you use at {founder}: accounts replicate from the founder, so this site has no bootstrap password and no first login. Where this machine does not resolve the four names a sign-in uses, pin them in /etc/hosts as one line: '{addr} {names}'", o.site))
 }
 
 /// An address join-node may put in a command as it is: an IP address or a
@@ -4533,6 +4567,11 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     if !o.dry_run && !timings.is_empty() {
         checks.push(row("timings", crate::standup::timing_summary(&timings, run_started.elapsed().as_secs())));
     }
+    // The read-only dashboard's sign-in, once the run has deployed it (a
+    // real run that got through phase 13) or would (a dry run through 13).
+    if o.to >= 13 && (o.dry_run || (exit == EXIT_OK && timings.iter().any(|t| t.0 >= 13))) {
+        checks.extend(dashboard_sign_in(repo, o, &phases).map(|s| row("sign-in", s)));
+    }
     // What the site does not run yet, in the plan and in a real run's summary alike.
     checks.extend(not_run(repo, o, Some(&phases)));
     if o.dry_run {
@@ -8345,6 +8384,47 @@ mod tests {
         // Without the flag: no step; the model's gap names it.
         std::fs::write(&gv, format!("{base}auth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n")).unwrap();
         assert!(steps(&plan(t.path(), &o).unwrap()).is_empty());
+    }
+
+    /// GBI-26: a joining site's run that deploys its read-only NetBird
+    /// dashboard ends with the sign-in step: the dashboard's address, the
+    /// founder's login (no bootstrap password at a joiner), and the one
+    /// /etc/hosts line with the four names a sign-in resolves under
+    /// `<site_id>.<site_dns_zone>`, at the node's mesh address once phase 10
+    /// has recorded it. A run that deploys no dashboard prints no such step.
+    #[test]
+    fn a_read_only_joiners_run_ends_with_the_dashboard_sign_in() {
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        let gv = gvd.join("zagros_b_hosts/vars.yml");
+        let base = format!("{}site_id: zagros-b\nauth_audience: zagros-b-mgmt\ngoatnet_hub_site: zagros\n", std::fs::read_to_string(&gv).unwrap());
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        std::fs::write(gvd.join("zagros_hosts/hub.yml"), "goatnet_hub_site: zagros\n").unwrap();
+        fake_model(t.path(), r#"{"netbird-dashboard": {"present": true, "class": "mgmt", "hosts": ["node-x"], "gap": null}}"#);
+        let o = opts("zagros-b", "core", "zagros");
+        let sign_in = |o: &Options| execute(t.path(), o).unwrap().checks.into_iter().filter(|c| c.name == "sign-in").map(|c| c.detail).collect::<Vec<_>>();
+        let names = "dashboard.zagros-b.zagros.example.org mgmt.zagros-b.zagros.example.org oauth2.zagros-b.zagros.example.org auth.zagros-b.zagros.example.org";
+
+        // No dashboard at the site: no sign-in step.
+        std::fs::write(&gv, &base).unwrap();
+        assert!(sign_in(&o).is_empty(), "{:?}", sign_in(&o));
+
+        // The read-only dashboard: before phase 10 records the node's mesh
+        // address, the line says where it comes from.
+        std::fs::write(&gv, format!("{base}netbird_dashboard_read_only: true\n")).unwrap();
+        let rows = sign_in(&o);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("https://dashboard.zagros-b.zagros.example.org/ with the login you use at zagros"), "{}", rows[0]);
+        assert!(rows[0].contains("no bootstrap password") && !rows[0].contains(".bootstrap-passwords"), "{}", rows[0]);
+        assert!(rows[0].contains(&format!("'<node-x's mesh address, which phase 10 records in ops/ansible/inventory/mgmt-hosts-mesh.ini> {names}'")), "{}", rows[0]);
+
+        // Once the mesh inventory gives the node its address, the line carries it.
+        std::fs::write(t.path().join("ops/ansible/inventory/mgmt-hosts-mesh.ini"), "[zagros_b_hosts]\nnode-x ansible_host=100.64.0.7\n").unwrap();
+        let rows = sign_in(&o);
+        assert!(rows[0].ends_with(&format!("'100.64.0.7 {names}'")), "{}", rows[0]);
+
+        // A plan that stops before phase 13 deploys nothing, so says nothing.
+        assert!(sign_in(&Options { to: 12, ..opts("zagros-b", "core", "zagros") }).is_empty());
     }
 
     /// The read-only dashboard's client takes its hub as the OIDC surfaces and

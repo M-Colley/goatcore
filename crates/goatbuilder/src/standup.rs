@@ -577,8 +577,6 @@ fn declares_founder(gv: &Path, lite: bool) -> bool {
     gv_matches(gv, "goatnet_founder", "true") || (lite && !gv.is_file())
 }
 
-/// Phase 11 on a joining site while the founder's token is not available: the
-/// person stores the founder's token, never a first login or a mint here.
 /// Phase 11's /etc/hosts step: the four names a dashboard sign-in resolves
 /// under `<site>.<zone>` (the dashboard, the management API, Hydra as the
 /// dashboard's AUTH_AUTHORITY, Kratos), on one line at the first host's mesh
@@ -586,11 +584,22 @@ fn declares_founder(gv: &Path, lite: bool) -> bool {
 /// site_dns_zone is told where it goes. ops/scripts/goat-standup.sh and
 /// ops/scripts/standup-bootstrap-token.py print the same words.
 fn dashboard_hosts_step(site: &str, group: &str, zone: &str) -> String {
-    let z = if zone.is_empty() { "<site_dns_zone>" } else { zone };
-    let names = ["dashboard", "mgmt", "oauth2", "auth"].map(|n| format!("{n}.{site}.{z}")).join(" ");
+    let names = dashboard_host_names(site, zone);
     format!("pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/{group}/vars.yml): '<mesh_ip_a> {names}'")
 }
 
+/// The four names a dashboard sign-in resolves, space-separated: the
+/// dashboard, the management API, Hydra (the dashboard's AUTH_AUTHORITY,
+/// `https://oauth2.<site_id>.<site_dns_zone>/`) and Kratos, each under
+/// `<site>.<zone>`; `<site_dns_zone>` where the site declares none.
+/// join-node's sign-in step at a joining site prints the same names.
+pub(crate) fn dashboard_host_names(site: &str, zone: &str) -> String {
+    let z = if zone.is_empty() { "<site_dns_zone>" } else { zone };
+    ["dashboard", "mgmt", "oauth2", "auth"].map(|n| format!("{n}.{site}.{z}")).join(" ")
+}
+
+/// Phase 11 on a joining site while the founder's token is not available: the
+/// person stores the founder's token, never a first login or a mint here.
 fn joiner_phase11_cmd(founder_token: &str, upper: &str, resume: &str) -> String {
     format!("a joining site takes the founder's bootstrap NetBird token (ADR 1274): NetBird's users and tokens replicate from the founder, so this site never logs in first and never mints one. Store {founder_token} under the declared secrets posture (goatbuilder secrets hint {founder_token} says where); the founder site's standup made it in its phase 11. Each later phase of this run reads it as {upper}_NB_API_TOKEN, in its own environment only. THEN resume: {resume} --from 12")
 }
