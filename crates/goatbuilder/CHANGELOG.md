@@ -10,6 +10,148 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.4 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: goat-get serves goat-cli v0.5.21, whose status reads a declared-absent portal as N/A
+
+goat-get serves `goat-cli-v0.5.21` in place of `goat-cli-v0.5.20`, so the goat that tutorial 01
+installs (the release `goat_get_release_tag` names) prints the portal row of a site that runs no
+portal as N/A with its reason (`portal_absent`), instead of failing `goat status` at a joining
+site. (#2741)
+
+#### Fixed: federate phase 12's receive-store check reads the configuration the restarted core will run with
+
+The edge's ingress storage inspection and key storage comparison read the core configuration the
+restarted core router will run with: on a core whose router reads `config.json5` through a
+single-file bind mount, the host file at the mount's source, not the running container's copy. Before,
+phase 12 refused "require a matching receive store for each admitted ingress scope" on two goatlites,
+because phase 10 had rewritten the host file and the router's restart was still owed. (#2727)
+
+#### Changed: a core pair declared before its standby is refused with GB-625
+
+A site that sets `intra_site_pair: true` with no `mesh_ip_b` or no `router_role=B` host in its
+inventory is refused by phase 1's config preflight with GB-625; `goatbuilder explain GB-625` names the
+two ways out: set `intra_site_pair: false` until the standby joins, or join the standby first. (#2625)
+
+#### Fixed: the admin-stores merge preflight passes at a goatnet whose databases have a Spock node
+
+`ops/postgres/admin-stores-merge/drive.sh preflight` stopped with exit 5 and changed nothing on Spock 5.0.11 (`operator is not unique: text || "char"`). It casts `sync_status` to text. (#2722)
+
+#### Fixed: doctor --site at a joining site scans its join-node plan
+
+Since standup refuses a joining site (GB-611), `goatbuilder doctor --site <joiner>` exited 1 whatever the site's configuration, with "the input scan for <site> produced no result". At a joining site (`goatnet_founder: false`) doctor now scans the plan of join-node, the verb that builds its machines. (#2715)
+
+#### Fixed: phase 12 skips the admin surfaces fleet-pins.yaml declares absent
+
+Phase 12 plans the portal, its public intake, onboard-runner and grant-keyd through the pins, as
+phase 14 plans a type's services. A component `ops/pins/fleet-pins.yaml` declares `absent: true`
+for the site's group or its goatnet is a SKIPPED line naming the deviation and runs no play;
+`doctor --site` no longer asks such a site for `portal_cert_sign_ca_id`, and the config preflight
+no longer counts it as a site the portal renders into. `goat-standup.sh` changes alike. First
+shipped in 0.18.3. (#2469)
+
+#### Added: the Pi base image enforces the OpenSSL FIPS Provider 3.1.2
+
+`ops/rpi-base-image` enables and enforces the OpenSSL FIPS Provider 3.1.2 (CMVP certificate 4985) and records it on the image; the small-computer VM type's new step `fips-enforced` runs `goat-fips-check` on the rebooted machine. (#2708)
+
+#### Fixed: spock drift-watch reads each site and its Spock peers
+
+`spock_drift_watch_peers` was empty on every goatnet, so drift-watch stayed dormant and `SpockCeilingRefused` (ADR 1205 D10) could not fire. Left empty, drift-watch now reads the site itself and every peer site its Spock node wires, from the source `spock_mesh_target_peers` uses, as the replicator login. (#2696)
+
+#### Fixed: the Spock replicator may connect to goat_admin at every site the mesh wires
+
+`goat_admin` is closed to PUBLIC from its creation, and the replicator login had no grant on it, so the first subscription to `goat_admin` on a new goatnet failed with `permission denied for database "goat_admin"`. The replicator is granted CONNECT on `goat_admin` at this site and each peer. (#2725)
+
+#### Fixed: standup phase 7 deploys the relay through goat-relay, whose relay reloads a renewed certificate
+
+`goatbuilder standup` phase 7 on an internet goatnet ran `relay-server.yml`,
+which installs no certbot deploy hook: certbot renewed the relay certificate
+on disk, the NetBird relay container kept serving the one it started with, and
+every relay failed when that certificate expired. Phase 7 now runs
+`goat-relay-colocated.yml` on the same relay hosts: goat-relay with the hook
+that re-stages a renewed certificate and restarts it, coturn STUN and rathole.
+The certificate stays Let's Encrypt: by DNS-01 where the relay inventory
+declares it, else by HTTP-01, as `relay-server.yml` issued it. Under either,
+the deploy runs the renewal hook and fails unless goat-relay restarted and
+serves the certificate on disk, and the renewal dry run proves the challenge
+works; the hook fails when the restart fails.
+A step before it writes `inventory/<site>-goat-relay-alias.ini` when the
+overlay keeps none. On a goatnet whose relays run the NetBird relay container,
+`goatbuilder standup <env> --site <site> --from 7 --to 7` replaces it on the
+same certificate. `goat-standup.sh` runs the same rows. First shipped in 0.18.3. (#2692)
+
+#### Fixed: a refused SSH key during standup's first phases points at your own key, not goat admin ssh-key
+
+When a standup phase from 1 to 12, or one of its background steps, stopped on `Permission denied (publickey)`, the interpreted row (X-SSH-001) offered `goat admin ssh-key`, which registers a key through a goatnet that does not exist yet. At those steps it now offers the key on your laptop instead: `ssh-add` it into the agent, name it with `IdentityFile` in `~/.ssh/config`, or put its `.pub` line on the box's user with `ssh-copy-id`. These are the steps tutorial 0 section 1 uses. From phase 13 on, and in join-node, federate and the other verbs, the row still offers `goat admin ssh-key`. `goatbuilder explain X-SSH-001` prints both lists. First shipped in 0.18.3. (#2706)
+
+### For someone contributing
+
+#### Added: ADR 1304 and ADR 1305 (Proposed)
+
+ADR 1304 puts the partner IPsec edge on OpenSSL FIPS 3.1.2 (`fips-updates` is not validated) (#2710); ADR 1305 has every mutual-TLS hop negotiate SecP256r1MLKEM768 inside its validated module (#2719).
+
+#### Added: a 50-peer NetBird load test
+
+`ops/netbird-loadtest` runs 50 peers against goat's NetBird management, signal and relay. (#2711)
+
+#### Added: grant-keyd resolves each member's hybrid key from a package its SVID signs
+
+grant-keyd resolves each member's hybrid (suite v2) key from a key package signed by the member's
+SVID. (#2718)
+
+#### Added: grant-crypto writers wrap suite v2, v1 the rollback
+
+grant-keyd wraps new generations with the suite `grant_crypto_suite` names. Unset, it writes
+`v2-x25519-mlkem768` (an X-Wing slot for every member) when `member_hybrid_keys` is on, and
+otherwise `v1-ecdh-p256` with a startup warning; the `grant_keyd_write_suite{suite}` metric reports
+the suite in use. `v1-ecdh-p256` set explicitly is the rollback; an explicit v2 without
+`member_hybrid_keys` is refused at startup. The `grant-keyd` role does not pass either setting yet.
+(#2723)
+
+#### Added: the simple boundary host on the OpenSSL FIPS provider
+
+Two simple-bn role switches, both off by default: `simple_bn_monitor_tls` (the monitors serve TLS
+1.3 only, with client certificates) and `simple_bn_fips` (the role and the monitors require the
+host's OpenSSL FIPS provider), with a probe that proves the module in the running processes. (#2703)
+
+#### Changed: goat 0.5.21 released
+
+goat-cli 0.5.21 is tagged; its `goat status` reads a portal the site declares absent as N/A. (#2728)
+
+#### Changed: gate records
+
+Row A6 measured on main: CI run 47931153303 at `c264907a` (#2724); the G3 record from main's
+partition-harness run 47938788236 (#2730).
+
+#### Changed: CI and repository housekeeping
+
+`peering-role-tests` gets a 35-minute limit (#2717); deploy-e2e does not start for Markdown under the drivers' paths (#2561); eleven operator scripts no file references are deleted (#2565); the goat CLI book's 29 translation files drop obsolete `#~` entries (#2548); the relay comparison's raw iperf data stays in history, not the tree (#2551).
+
+#### Changed: 15 CodeQL quality findings cleared in Python scripts and tests
+
+Four file handles are closed, six intentional exception fallbacks are documented, three imports
+and one unused assignment are cleaned up, and the federation directory helper returns `None`
+explicitly. First shipped in 0.18.3. (#2653)
+
+#### Changed: the G3 record attests island-write classes 1 to 5
+
+The island-write class G3 record attests classes 1 to 5 from main's partition-harness run 47916686862. (#2720)
+
+#### Changed: gate row B3, signing measured on main
+
+Gate row B3, key `signing`, is measured on main in the federation test environment: key-rotation
+run `2c68c2e0d2ca-20261207T191008-2509808` at `2c68c2e0`. First shipped in 0.18.3. (#2709)
+
+#### Added: grant-crypto readers open suite v2 (X-Wing hybrid)
+
+Every reader opens suite `v2-x25519-mlkem768`: the Go reference and the Rust core (#2713), then the C ABI and the Go, Python and TypeScript bindings (#2716).
+
+### To be removed
+
+Nothing.
+
 ## 0.18.3 — 2026-12-07
 
 ### For someone deploying
