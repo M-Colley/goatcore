@@ -1,0 +1,13 @@
+code: GB-630
+tool: goatbuilder
+title: deploy needs the admission digest without a terminal
+what: "goatbuilder federate deploy reached phase 10 with no terminal to ask and no --approve-admission, so it cannot admit the edge on our core. It printed the summary of what our core would admit, wrote it to <work>/admission/review.md, and named the approval digest and the command that carries on. Nothing on the core changed."
+causes:
+  - the first deploy of an approved plan without a terminal, before anyone has read what our core admits
+fixes:
+  - "read the summary (or <work>/admission/review.md), then run the command the refusal names: goatbuilder federate deploy <partner> --yes --approve-plan <plan hash> --approve-admission <digest>"
+  - "to admit by hand instead, run deploy with --no-confirm, which stops at phase 10 for the steps by hand, then deploy --from 11"
+read: docs/operations/sovereign-federation-runbook.md
+exit: 1
+matches:
+  - "^GB-630: "

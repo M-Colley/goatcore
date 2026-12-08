@@ -53,14 +53,19 @@ fn plan_hash(w: &World) -> String {
     plan["hash"].as_str().unwrap().to_string()
 }
 
-/// The digest to approve, from the stop's row.
+/// The digest to approve, from the fix line of the stop or refusal that asks
+/// for it (GB-197 with --review-in-pr, GB-630 without a terminal).
 fn admission_digest(v: &serde_json::Value) -> String {
-    let d = rows(v, "stopped")
-        .into_iter()
-        .find(|d| d.contains("--approve-admission"))
+    let fix = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "stopped" || c["name"] == "failed")
+        .filter_map(|c| c["fix"].as_str())
+        .find(|f| f.contains("--approve-admission sha256:"))
         .expect("the stop names the digest")
         .to_string();
-    d.split("--approve-admission ")
+    fix.split("--approve-admission ")
         .nth(1)
         .unwrap()
         .split_whitespace()
@@ -206,11 +211,73 @@ fn another_digest_or_an_unconfirmed_agreement_changes_nothing() {
     assert!(!w.log().contains("restart"), "{}", w.log());
 }
 
+/// Without a terminal and without --approve-admission, deploy says which value
+/// it lacks (C4 round 3 stop S4): the summary of what our core would admit, its
+/// digest, the review file, and the command that carries on, refused with
+/// GB-630 and a non-zero exit, nothing on the core changed. The command it
+/// names then admits and carries on through phase 13.
 #[test]
-fn without_the_flags_phase_10_stops_as_before() {
+fn without_a_terminal_deploy_names_the_admission_digest_and_refuses() {
     let w = world();
     let plan = ready(&w, true);
     let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan]);
+    let text = says(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert_eq!(phases_run(&v), [10], "{text}");
+    assert!(
+        !rows(&v, "note").iter().any(|d| d.contains("OPERATOR STEP")),
+        "not the by-hand stop: {text}"
+    );
+    let summary = rows(&v, "admission").join("\n");
+    assert!(
+        summary.contains("fed.xab.xaa.01") && summary.contains("Approval digest:"),
+        "the summary is shown: {text}"
+    );
+    let failed = rows(&v, "failed");
+    let refusal = failed
+        .iter()
+        .find(|d| d.starts_with("GB-630"))
+        .unwrap_or_else(|| panic!("refused with GB-630: {text}"));
+    let digest = refusal
+        .split("by its digest, ")
+        .nth(1)
+        .and_then(|r| r.split(';').next())
+        .unwrap()
+        .to_string();
+    assert!(digest.starts_with("sha256:"), "{refusal}");
+    assert!(
+        summary.contains(&format!("Approval digest:   {digest}")),
+        "the refusal names the summary's digest: {text}"
+    );
+    let carry_on = format!("--approve-plan {plan} --approve-admission {digest} --yes");
+    let fixes: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "failed")
+        .filter_map(|c| c["fix"].as_str())
+        .collect();
+    assert!(
+        fixes.iter().any(|f| f.contains("goatbuilder federate deploy hello-ally") && f.contains(&carry_on)),
+        "the fix names the command that carries on: {fixes:?}"
+    );
+    let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
+    assert!(review.contains(&carry_on), "{review}");
+    assert!(!w.root.path().join("core/config.json5").exists(), "nothing on the core changed");
+
+    // The command it named carries on: admitted, then 11 to 13.
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
+    assert!(w.root.path().join("core/config.json5").exists());
+}
+
+/// --no-confirm keeps the admission by hand: phase 10 stops for the operator.
+#[test]
+fn with_no_confirm_phase_10_stops_for_the_admission_by_hand() {
+    let w = world();
+    let plan = ready(&w, true);
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--no-confirm"]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(phases_run(&v), [10]);
     assert!(

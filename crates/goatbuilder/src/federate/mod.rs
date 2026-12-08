@@ -682,7 +682,7 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
             w = o.with
         ));
         s.push_str(&crate::tutor::fill(
-            "deploy asks you to approve the plan, then what our core admits, and runs phases 10 to 13. Without a terminal, pass what you approved: --approve-plan <plan hash> --approve-admission <digest>.",
+            "deploy asks you to approve the plan, then what our core admits, and runs phases 10 to 13. Without a terminal, add --yes and pass the plan hash with --approve-plan: deploy shows what our core admits and its digest, and stops (GB-630); run it again with --approve-admission <digest>.",
             "  ",
             "  ",
         ));
@@ -1757,7 +1757,7 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     stopped = true;
                     break;
                 }
-                checks.push(row("note", format!("goatbuilder runs phase 10 for you: goatbuilder federate plan {w}, then goatbuilder federate deploy {w} --approve-plan <plan hash> --approve-admission <digest> (at a terminal it asks for both), then goatbuilder federate test {w}", w = o.with)));
+                checks.push(row("note", format!("goatbuilder runs phase 10 for you: goatbuilder federate plan {w}, then goatbuilder federate deploy {w} --approve-plan <plan hash> --approve-admission <digest> (at a terminal it asks for both; without one, deploy without --approve-admission shows the digest and stops), then goatbuilder federate test {w}", w = o.with)));
             }
             if named_the_command {
                 checks.push(row("note", format!("^ OPERATOR STEP — or by hand instead, the fallback: do the above, then re-run with --from {}", ph.n + 1)));

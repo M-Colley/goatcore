@@ -989,12 +989,21 @@ pub struct Admission {
     pub approve: Option<String>,
     /// `--review-in-pr`.
     pub review_in_pr: bool,
+    /// `--no-confirm`: phase 10 stops for the admission by hand.
+    pub by_hand: bool,
 }
 
-/// Whether confirmation 2 was asked for in this run. Only a deploy, which
-/// executes an approved and rechecked plan, admits the edge by the command.
+/// Whether phase 10 admits by the command in this run. Only a deploy, which
+/// executes an approved and rechecked plan, admits the edge by the command,
+/// and it does unless `--no-confirm` asks for the admission by hand: without
+/// a terminal and without `--approve-admission` it shows the summary and its
+/// digest and refuses (GB-630), so the run says which value it lacks.
 pub fn active(s: &Surface) -> bool {
-    s.plan.is_some() && (s.admission.approve.is_some() || s.admission.review_in_pr || s.values.ask)
+    s.plan.is_some()
+        && (s.admission.approve.is_some()
+            || s.admission.review_in_pr
+            || s.values.ask
+            || !s.admission.by_hand)
 }
 
 fn stop(code: &str, detail: impl Into<String>, fix: impl Into<String>) -> Step {
@@ -1195,7 +1204,7 @@ pub fn admit(
         .again
         .clone()
         .unwrap_or_else(|| format!("goatbuilder federate {with} --from 10"));
-    let by_hand = format!("run it again without the admission flags so phase 10 stops, admit by hand, then: {again} --from 11");
+    let by_hand = format!("run it again with --no-confirm so phase 10 stops, admit by hand, then: {again} --from 11");
     let read_json = |p: &Path| {
         std::fs::read(p)
             .ok()
@@ -1731,19 +1740,27 @@ pub fn admit(
     }
 
     // The decision.
-    let interactive = s.values.ask && s.asker().interactive();
-    let review = |sum: &str| -> Step {
+    let terminal = s.asker().interactive();
+    let interactive = s.values.ask && terminal;
+    // Without a terminal the next run needs --yes as well (GB-008).
+    let approve_cmd = format!(
+        "{again} --approve-admission {digest}{}",
+        if terminal { "" } else { " --yes" }
+    );
+    let write_review = |sum: &str| -> PathBuf {
         let file = paths.work.join("admission/review.md");
         let _ = std::fs::write(
             &file,
-            format!(
-                "{sum}\nTo approve after review:\n\n    {again} --approve-admission {digest}\n"
-            ),
+            format!("{sum}\nTo approve after review:\n\n    {approve_cmd}\n"),
         );
+        file
+    };
+    let review = |sum: &str| -> Step {
+        let file = write_review(sum);
         stop(
             "GB-197",
             format!("admission written for review to {}; nothing on the core changed", file.display()),
-            format!("open a pull request with {} and {}, and after it is approved run: {again} --approve-admission {digest}", file.display(), staged.display()),
+            format!("open a pull request with {} and {}, and after it is approved run: {approve_cmd}", file.display(), staged.display()),
         )
     };
     let how = match s.admission.approve.clone() {
@@ -1752,7 +1769,7 @@ pub fn admit(
             return fail(
                 "GB-194",
                 format!("--approve-admission {v} is not the digest of what would be admitted now ({digest}); something changed since it was approved"),
-                "read the summary again (run without --approve-admission), then approve the digest it shows",
+                "read the summary again (run the same command without --approve-admission: it shows the summary and the digest), then approve the digest it shows",
             )
         }
         None if s.admission.review_in_pr => return review(&sum),
@@ -1765,11 +1782,15 @@ pub fn admit(
                 _ => return stop("GB-197", "the admission was not approved; nothing on the core changed", format!("when you are ready, run: {again}")),
             }
         }
+        // No terminal and no --approve-admission: the value the run lacks is
+        // the digest, so the run shows the summary, keeps it for review, and
+        // refuses naming the digest and the command that carries on.
         None => {
-            let mut step = stop(
-                "GB-197",
-                format!("waiting for the admission to be approved: read the summary, then pass --approve-admission {digest} (or --review-in-pr)"),
-                format!("{again} --approve-admission {digest}"),
+            let file = write_review(&sum);
+            let mut step = fail(
+                "GB-630",
+                format!("no terminal to ask and no --approve-admission: phase 10 needs the admission approved by its digest, {digest}; the summary above is also in {}; nothing on the core changed", file.display()),
+                format!("read the summary, then run: {approve_cmd}"),
             );
             step.rows.insert(0, ok("admission", sum));
             return step;

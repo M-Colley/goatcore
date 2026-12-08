@@ -82,8 +82,9 @@ At phase 10, goatbuilder runs this for you:
   goatbuilder federate test hello-ally
 
   deploy asks you to approve the plan, then what our core admits, and runs
-  phases 10 to 13. Without a terminal, pass what you approved: --approve-plan
-  <plan hash> --approve-admission <digest>.
+  phases 10 to 13. Without a terminal, add --yes and pass the plan hash with
+  --approve-plan: deploy shows what our core admits and its digest, and stops
+  (GB-630); run it again with --approve-admission <digest>.
   By hand instead, the fallback: review what apply rendered, admit the edge on
   our core yourself (goatbuilder explain federate 10 lists the steps), then
   carry on with --from 11.

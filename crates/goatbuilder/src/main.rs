@@ -2353,13 +2353,13 @@ fn main() {
                 let name = partner.as_deref().unwrap_or(with);
                 let o = federate::Options { with: name, env: env.as_deref(), r#as: as_party.as_deref(), edge_group: edge_group.as_deref(), work: work.as_deref(), mock: cli.mock.as_deref(), from: *from, to: *to, dry_run: *dry_run, table: matches!(cli.output, OutputFormat::Table) };
                 match with {
-                    "deploy" => federate::deploy::deploy(&repo, &o, plan.as_deref(), approve_plan.as_deref(), &mut federate::prompt::Terminal, federate::Admission { approve: approve_admission.clone(), review_in_pr: *review_in_pr }, federate::prompt::ask_by_default(*confirm, *no_confirm)),
+                    "deploy" => federate::deploy::deploy(&repo, &o, plan.as_deref(), approve_plan.as_deref(), &mut federate::prompt::Terminal, federate::Admission { approve: approve_admission.clone(), review_in_pr: *review_in_pr, by_hand: *no_confirm }, federate::prompt::ask_by_default(*confirm, *no_confirm)),
                     "test" => federate::deploy::test_bilateral(&repo, &o, *bilateral),
                     // `allocate <peering>`: that peering alone, beside hand-written ones.
                     "allocate" if partner.is_some() => federate::peering_files::run_scoped(&repo, &federate::Options { with, ..o }, partner.as_deref()),
                     _ => {
                         let values = federate::Values { ask: federate::prompt::ask_by_default(*confirm, *no_confirm), partner_key: partner_key.clone(), partner_ca_fingerprint: partner_ca_fingerprint.clone(), agreement_digest: agreement_digest.clone(), pointer_package: place_pointer_package.clone(), partner_package: accept_partner_package.clone() };
-                        let admission = federate::Admission { approve: approve_admission.clone(), review_in_pr: *review_in_pr };
+                        let admission = federate::Admission { approve: approve_admission.clone(), review_in_pr: *review_in_pr, by_hand: *no_confirm };
                         let ask = values.ask;
                         // With a person at the terminal, phase 10 hands over to
                         // plan, deploy and test: one command, the two prompts.

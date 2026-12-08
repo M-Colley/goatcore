@@ -338,7 +338,8 @@ phases:
     goatbuilder runs it for you:
     goatbuilder federate plan <peering>,
     then goatbuilder federate deploy <peering> --approve-plan <plan hash> --approve-admission <digest> (at a terminal,
-    deploy asks for both approvals);
+    deploy asks for both approvals; without one,
+    deploy without --approve-admission shows what our core admits and the digest, and stops);
     by hand instead,
     the steps under By hand,
     then --from 11

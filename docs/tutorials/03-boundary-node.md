@@ -294,13 +294,15 @@ Without a terminal, run the stages yourself:
 
 ```text
 goatbuilder federate plan <peering> --env <env>
-goatbuilder federate deploy <peering> --env <env> --approve-plan <hash> --review-in-pr
-goatbuilder federate deploy <peering> --env <env> --approve-plan <hash> --approve-admission <digest>
-goatbuilder federate test <peering> --env <env>
+goatbuilder federate deploy <peering> --env <env> --yes --approve-plan <hash> --review-in-pr
+goatbuilder federate deploy <peering> --env <env> --yes --approve-plan <hash> --approve-admission <digest>
+goatbuilder federate test <peering> --env <env> --yes
 ```
 
 `--review-in-pr` writes what your core will admit to a file for a pull request
 and stops; after the review, `--approve-admission` takes the digest it names.
+Without either flag, `deploy` prints the same summary, writes it to the same
+file and refuses (GB-630), naming the digest and the command that carries on.
 `--no-confirm` keeps both confirmations by hand, as before: the run stops at 5
 and 10 and resumes with `--from 6` and `--from 11`.
 

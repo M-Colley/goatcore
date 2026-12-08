@@ -104,12 +104,16 @@ same procedure is:
 goatbuilder federate <partner> --yes --partner-key <base64> --partner-ca-fingerprint <sha256> \
   --agreement-digest <sha256>            # phases 1 to 9; stops at 10
 goatbuilder federate plan <partner>
-goatbuilder federate deploy <partner> --approve-plan <plan hash> --approve-admission <digest>
-goatbuilder federate test <partner>
+goatbuilder federate deploy <partner> --yes --approve-plan <plan hash>   # shows the admission; refuses, GB-630
+goatbuilder federate deploy <partner> --yes --approve-plan <plan hash> --approve-admission <digest>
+goatbuilder federate test <partner> --yes
 ```
 
 A run that stops for a value it does not have yet (their key at phase 5, the agreement digest at
-phase 6, the admission digest at 10) says which, and the same command with it carries on.
+phase 6, the admission digest at 10) says which, and the same command with it carries on. At 10,
+`deploy` without `--approve-admission` prints what your core would admit, writes the same summary
+to `<work>/admission/review.md`, and refuses with GB-630, naming the digest and the command that
+carries on; nothing on the core changes. Read the summary, then run that command.
 
 You make one decision and answer the run's prompts at phases 5, 6 and 10; the commands do, check
 and record the rest. At phase 5 you type the verifying key the partner reads aloud and confirm

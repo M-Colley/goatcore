@@ -224,7 +224,7 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    |---|---|---|
    | 5 | type the verifying key the partner reads aloud; confirm they read their CA fingerprint | the key and fingerprint they read, not the ones the directory delivered. If their package is not in the directory yet, the run says so: run the same command again once they have run theirs |
    | 6 | is the agreement digest the same on both sides | read yours aloud; theirs must match digit for digit |
-   | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access rules, certificates and files the summary lists. On a goatlite core (the goat-zenoh role in `per-uuid-slot-pool` mode) the rules are the role's dry run of your core's configuration with the partner's entry, and the agreed fragment follows as what was agreed. Typing `pr` writes the summary for review instead, and stops |
+   | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access rules, certificates and files the summary lists. On a goatlite core (the goat-zenoh role in `per-uuid-slot-pool` mode) the rules are the role's dry run of your core's configuration with the partner's entry, and the agreed fragment follows as what was agreed. Typing `pr` writes the summary for review instead, and stops. Without a terminal, `deploy <partner> --yes --approve-plan <plan hash>` prints the summary and its digest and refuses (GB-630); the same command with `--approve-admission <digest>` carries on |
 
    After phase 10 the run carries on through phase 14 by itself. Phase 12 restarts your core
    router and then waits for it to answer on its port again before it checks that the edge

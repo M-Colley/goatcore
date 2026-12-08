@@ -57,8 +57,8 @@ fn deploy_runs_the_live_check_then_the_plays_and_records_what_it_holds() {
     let w = world();
     let hash = ready(&w);
     w.clear_log();
-    // First deploy: the live preflight, then the by-hand admission stop.
-    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &hash]);
+    // First deploy: the live preflight, then the by-hand admission stop (--no-confirm).
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &hash, "--no-confirm"]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(phases_run(&v), [10], "{}", says(&out));
     assert!(
@@ -323,7 +323,7 @@ fn a_dry_run_checks_a_given_hash_and_the_plans_inputs_and_runs_nothing() {
 fn a_failed_deploy_keeps_its_claims_and_a_redeploy_keeps_deployed() {
     let w = world();
     let hash = ready(&w);
-    w.run(&["deploy", "hello-ally", "--approve-plan", &hash]);
+    w.run(&["deploy", "hello-ally", "--approve-plan", &hash, "--no-confirm"]);
     std::fs::write(&w.fail_12, "").unwrap();
     let (out, v) = w.run(&[
         "deploy",

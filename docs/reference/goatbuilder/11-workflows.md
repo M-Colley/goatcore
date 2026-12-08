@@ -157,8 +157,9 @@ stages, each also runnable alone:
 
 ```bash
 goatbuilder federate plan <partner>      # validate and explain; nothing that carries traffic changes
-goatbuilder federate deploy <partner> --approve-plan <hash> --approve-admission <digest>
-goatbuilder federate test <partner>      # acceptance; evidence in <work>/evidence/acceptance/
+goatbuilder federate deploy <partner> --yes --approve-plan <hash>   # shows the admission and its digest; refuses, GB-630
+goatbuilder federate deploy <partner> --yes --approve-plan <hash> --approve-admission <digest>
+goatbuilder federate test <partner> --yes   # acceptance; evidence in <work>/evidence/acceptance/
 goatbuilder federate status <partner>    # health and the last evidence, with its age
 ```
 
