@@ -41,19 +41,41 @@
     # inventory's own values (group_vars and host_vars, beside the inventory and
     # the playbook) and never a caller's -e.
     - name: lan-routes | read whether the inventory sets lan_routes_check_console_dns
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
       delegate_to: localhost
       become: false
+      vars:
+        # The controller's own ansible-inventory: beside the Python running this
+        # play (a venv, Homebrew, pipx), else the first on PATH (a pip --user
+        # install puts it in ~/.local/bin while the Python stays the system's).
+        lan_routes_inventory_beside: "{{ (ansible_playbook_python | dirname) ~ '/ansible-inventory' }}"
       ansible.builtin.command:
-        # The controller's own ansible-inventory, beside the Python running this play.
-        argv: "{{ [(ansible_playbook_python | dirname) ~ '/ansible-inventory'] + (ansible_inventory_sources | map('regex_replace', '^', '--inventory=') | list) + ['--playbook-dir', playbook_dir, '--host', inventory_hostname] }}"
+        argv: "{{ [lan_routes_inventory_beside if lan_routes_inventory_beside is exists else 'ansible-inventory'] + (ansible_inventory_sources | map('regex_replace', '^', '--inventory=') | list) + ['--playbook-dir', playbook_dir, '--host', inventory_hostname] }}"
         chdir: "{{ playbook_dir }}"
       register: lan_routes_inventory_vars
       changed_when: false
+      failed_when: false
+
+    - name: lan-routes | refuse when the inventory's own values cannot be read
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - lan_routes_inventory_vars.rc | default(1) != 0
+      ansible.builtin.fail:
+        msg: >-
+          GB-643 the play could not read {{ inventory_hostname }}'s inventory values
+          with ansible-inventory ({{ (lan_routes_inventory_vars.msg | default(lan_routes_inventory_vars.stderr | default(''))) | trim | truncate(300) }}).
+          It looks beside the Python running this play
+          ({{ (ansible_playbook_python | dirname) ~ '/ansible-inventory' }}), then on PATH.
+          Install Ansible so ansible-inventory is in one of them (a venv, as
+          docs/tutorials/00-goatlite.md does, puts both together), then re-run.
 
     - name: lan-routes | refuse lan_routes_check_console_dns from the inventory
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
@@ -280,6 +302,7 @@
     # refusal out of one run: that run comes before the site's lan-coredns is
     # deployed, and the run after the console's play asks.
     - name: lan-routes | the site's LAN DNS answers the identity console's name
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
@@ -298,6 +321,7 @@
     # A site that does not run lan-coredns serves its names from DNS this play
     # cannot read: say so, rather than skip in silence.
     - name: lan-routes | the identity console's name was not checked in DNS (no lan-coredns at this site)
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - not (lan_coredns_enabled | default(false) | bool)
@@ -310,6 +334,7 @@
           (docs/operations/host-site-node-credentialing.md).
 
     - name: lan-routes | the identity console's name is checked in DNS by a later run (its LAN DNS is not deployed yet)
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
@@ -324,6 +349,7 @@
           for the name and refuses with GB-641 when it has no answer.
 
     - name: lan-routes | refuse when the site's LAN DNS does not answer the identity console's name
+      tags: [console-dns]
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool

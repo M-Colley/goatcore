@@ -317,6 +317,7 @@ class PlaySaysWhenItCannotCheckDns(unittest.TestCase):
 
 
 GUARD = ["lan-routes | read whether the inventory sets lan_routes_check_console_dns",
+         "lan-routes | refuse when the inventory's own values cannot be read",
          "lan-routes | refuse lan_routes_check_console_dns from the inventory"]
 
 
@@ -326,7 +327,7 @@ class ASiteFileCannotTurnTheCheckOff(unittest.TestCase):
     group_vars or host_vars that set the switch are refused (GB-642), a caller's
     -e turns it off, and with neither the check is on."""
 
-    def run_guard(self, site_file=None, host_file=None, extra=None):
+    def run_guard(self, site_file=None, host_file=None, extra=None, more=(), path=None):
         play = yaml.safe_load(PLAY.read_text())[0]
         tasks = [t for t in play["tasks"] if t["name"] in GUARD]
         self.assertEqual([t["name"] for t in tasks], GUARD)
@@ -345,8 +346,10 @@ class ASiteFileCannotTurnTheCheckOff(unittest.TestCase):
                            "site_dns_zone": ZONE, "id_admin_console_enabled": True, "lan_coredns_enabled": True},
                   "tasks": tasks + [{"name": "effective", "ansible.builtin.debug": {"msg": "effective={{ lan_routes_check_console_dns | bool }}"}}]}]
         (d / "guard.yml").write_text(yaml.safe_dump(guard, sort_keys=False))
-        cmd = ["ansible-playbook", "-i", str(d / "inventory/hosts.ini"), str(d / "guard.yml")] + (["-e", f"lan_routes_check_console_dns={extra}"] if extra else [])
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=d)
+        playbook = str(Path(shutil.which("ansible-playbook")).resolve())
+        cmd = [playbook, "-i", str(d / "inventory/hosts.ini"), str(d / "guard.yml")] + (["-e", f"lan_routes_check_console_dns={extra}"] if extra else []) + list(more)
+        env = dict(__import__("os").environ, **({"PATH": path} if path is not None else {}))
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=d, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def test_a_site_file_that_sets_it_false_is_refused(self):
@@ -373,6 +376,37 @@ class ASiteFileCannotTurnTheCheckOff(unittest.TestCase):
         rc, out = self.run_guard()
         self.assertEqual(rc, 0, out)
         self.assertIn("effective=True", out)
+
+    def test_without_ansible_inventory_beside_the_interpreter_it_is_found_on_path(self):
+        # A pip --user install: the entry points are on PATH, not beside the
+        # interpreter (simulated by pointing the task's own lookup at nothing).
+        rc, out = self.run_guard(site_file="false", more=["-e", "lan_routes_inventory_beside=/nonexistent/ansible-inventory"])
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("GB-642", out)
+        rc, out = self.run_guard(more=["-e", "lan_routes_inventory_beside=/nonexistent/ansible-inventory"])
+        self.assertEqual(rc, 0, out)
+
+    @unittest.skipIf(shutil.which("ansible-inventory", path="/usr/bin:/bin"), "a system ansible-inventory is on the bare PATH")
+    def test_with_ansible_inventory_in_neither_place_the_play_says_so(self):
+        rc, out = self.run_guard(more=["-e", "lan_routes_inventory_beside=/nonexistent/ansible-inventory"], path="/usr/bin:/bin")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("GB-643", out)
+        self.assertIn("then on PATH", out)
+
+
+class TheConsoleDnsTasksRunAlone(unittest.TestCase):
+    """join-node's strict DNS step after lan-coredns runs the play with
+    --tags console-dns: the guard and the DNS tasks carry the tag, and no task
+    that changes the host does."""
+
+    def test_the_dns_tasks_and_only_they_carry_the_tag(self):
+        tagged = [t["name"] for t in yaml.safe_load(PLAY.read_text())[0]["tasks"] if "console-dns" in t.get("tags", [])]
+        self.assertEqual(tagged, GUARD + [
+            "lan-routes | the site's LAN DNS answers the identity console's name",
+            "lan-routes | the identity console's name was not checked in DNS (no lan-coredns at this site)",
+            "lan-routes | the identity console's name is checked in DNS by a later run (its LAN DNS is not deployed yet)",
+            "lan-routes | refuse when the site's LAN DNS does not answer the identity console's name",
+        ])
 
 
 LATER = "lan-routes | the identity console's name is checked in DNS by a later run (its LAN DNS is not deployed yet)"

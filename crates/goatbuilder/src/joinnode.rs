@@ -2050,25 +2050,42 @@ struct Converge<'a> {
 /// The label of a LAN site's front door step.
 const FRONT_DOOR_LAN: &str = "[front door] the site's LAN TLS routes (lan-traefik-routes.yml, the internal-CA mgmt-identity leaf), limited to the node: a LAN site (no dashboard_cert_delivery_mode: acme) whose signal federation is declared off";
 
+/// The label of the strict DNS step a deferred front door adds after lan-coredns.
+const CONSOLE_DNS_AFTER_LAN_DNS: &str = "[site services] the identity console's name in the site's LAN DNS (lan-traefik-routes.yml --tags console-dns), limited to the node, now that lan-coredns is deployed: the front door left the question to this step";
+
 /// GB-641 at a LAN joiner: the front door runs lan-traefik-routes.yml before
 /// the site services deploy lan-coredns, so the play's question to the site's
-/// LAN DNS for the identity console's name meets nothing listening. When this
-/// run also plans the console's own Traefik run after it (which comes after
-/// lan-coredns and passes the check on, strictly), the front door leaves the
-/// question to that run (`-e lan_routes_check_console_dns=false`). Otherwise
-/// the front door is the only run of the play, and it asks.
-fn defer_front_door_console_dns(ev: &mut [Phase], node: &str) {
+/// LAN DNS for the identity console's name would meet nothing listening. No
+/// run ends without the question asked strictly once:
+///
+/// - this run deploys lan-coredns after the front door: the front door leaves
+///   the question (`-e lan_routes_check_console_dns=false`), and a strict run
+///   asks it after lan-coredns. That is the console's own Traefik run where
+///   this run plans one later; otherwise a step right after lan-coredns runs
+///   the play's DNS tasks alone (`--tags console-dns`, with `true`). A core
+///   node whose site places the console on another node gets that step.
+/// - this run plans the console's own Traefik run after the front door and no
+///   lan-coredns: the front door leaves the question to that run.
+/// - otherwise the front door is the only run of the play, and it asks.
+fn defer_front_door_console_dns(ev: &mut Vec<Phase>, node: &str) {
     let Some(door) = ev.iter().position(|p| p.n == 13 && p.label == FRONT_DOOR_LAN) else { return };
-    let strict_later = ev[door..].iter().any(|p| p.n == 13 && p.label.starts_with("[admin surfaces] id-admin-console's Traefik router (lan-traefik-routes.yml)") && p.cmd.contains(" -e lan_routes_check_console_dns=true "));
-    if !strict_later {
-        return;
-    }
     let tail = format!(" -l {node}");
+    let Some(head) = ev[door].cmd.strip_suffix(&tail).map(str::to_string) else { return };
+    let strict = |p: &Phase| p.n == 13 && p.cmd.contains(" lan-traefik-routes.yml ") && p.cmd.contains(" -e lan_routes_check_console_dns=true ");
+    let lan_dns = ev[door..].iter().position(|p| p.n == 13 && p.cmd.contains(" lan-coredns-deploy.yml ") && p.cmd.ends_with(&tail)).map(|i| door + i);
+    let by = match lan_dns {
+        Some(at) => {
+            if !ev[at..].iter().any(strict) {
+                ev.insert(at + 1, p13("A", CONSOLE_DNS_AFTER_LAN_DNS, format!("{head} -e lan_routes_check_console_dns=true --tags console-dns{tail}")));
+            }
+            "a strict run of the play's DNS tasks after lan-coredns is deployed, later in this run"
+        }
+        None if ev[door..].iter().any(strict) => "the console's own Traefik run, later in this run",
+        None => return,
+    };
     let d = &mut ev[door];
-    if let Some(head) = d.cmd.strip_suffix(&tail) {
-        d.cmd = format!("{head} -e lan_routes_check_console_dns=false{tail}");
-        d.label = format!("{FRONT_DOOR_LAN}; the identity console's name is asked of the site's LAN DNS by the console's own Traefik run later in this run, once lan-coredns is deployed");
-    }
+    d.cmd = format!("{head} -e lan_routes_check_console_dns=false{tail}");
+    d.label = format!("{FRONT_DOOR_LAN}; the identity console's name is asked of the site's LAN DNS by {by}");
 }
 
 /// One of phase 13's steps.
@@ -8570,14 +8587,29 @@ mod tests {
         assert!(ph[router].cmd.ends_with(" lan-traefik-routes.yml -e target=zagros_b_hosts -e site_id=zagros-b -e lan_routes_check_console_dns=true -l node-x"), "{}", ph[router].cmd);
         // Only the front door turns the check off.
         assert_eq!(cmds.iter().filter(|c| c.contains("lan_routes_check_console_dns=false")).count(), 1, "{cmds:#?}");
-        // The console placed on another node of the site: this run plans no
-        // console's Traefik run, so the front door asks the LAN DNS itself.
+        // With the console on this node, no extra step: its own Traefik run asks.
+        assert!(ph.iter().all(|p| !p.label.starts_with("[site services] the identity console's name")), "{cmds:#?}");
+        assert!(ph[door].label.ends_with("by a strict run of the play's DNS tasks after lan-coredns is deployed, later in this run"), "{}", ph[door].label);
+        // The console placed on another node of the site, lan-coredns on this
+        // one: the front door defers, and a strict run of the play's DNS tasks
+        // follows lan-coredns, so the run still ends with the question asked.
         fake_model(t.path(), r#"{"lan-coredns": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-y"]}}"#);
         let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let cmds: Vec<&String> = ph.iter().map(|p| &p.cmd).collect();
         let door = ph.iter().position(|p| p.label.starts_with("[front door]")).unwrap_or_else(|| panic!("no front door: {cmds:#?}"));
+        let dns = ph.iter().position(|p| p.n == 13 && p.cmd.contains(" lan-coredns-deploy.yml -e target=zagros_b_hosts")).unwrap_or_else(|| panic!("no lan-coredns: {cmds:#?}"));
+        assert!(ph[door].cmd.ends_with(" lan-traefik-routes.yml -e target=zagros_b_hosts -e site_id=zagros-b -e lan_routes_check_console_dns=false -l node-x"), "{}", ph[door].cmd);
+        assert!(door < dns, "{cmds:#?}");
+        let check = &ph[dns + 1];
+        assert!(check.label.starts_with("[site services] the identity console's name in the site's LAN DNS"), "{}", check.label);
+        assert!(check.cmd.ends_with(" lan-traefik-routes.yml -e target=zagros_b_hosts -e site_id=zagros-b -e lan_routes_check_console_dns=true --tags console-dns -l node-x"), "{}", check.cmd);
+        assert!(cmds.iter().all(|c| !c.contains("id-admin-console-deploy.yml")), "no console here: {cmds:#?}");
+        // No lan-coredns in this run and no console's Traefik run: the door asks.
+        fake_model(t.path(), r#"{"id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-y"]}, "goat-docs": {"present": false, "class": "mgmt", "hosts": ["node-x"]}}"#);
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let cmds: Vec<&String> = ph.iter().map(|p| &p.cmd).collect();
+        let door = ph.iter().position(|p| p.label.starts_with("[front door]")).unwrap_or_else(|| panic!("no front door: {cmds:#?}"));
         assert!(ph[door].cmd.ends_with(" lan-traefik-routes.yml -e target=zagros_b_hosts -e site_id=zagros-b -l node-x"), "{}", ph[door].cmd);
-        assert!(!ph[door].label.contains("later in this run"), "{}", ph[door].label);
         assert!(cmds.iter().all(|c| !c.contains("lan_routes_check_console_dns")), "{cmds:#?}");
     }
 
